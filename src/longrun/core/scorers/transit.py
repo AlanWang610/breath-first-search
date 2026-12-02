@@ -23,7 +23,7 @@ because one combined span over-claims — a station running 05:00–24:00 on wee
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
@@ -42,6 +42,7 @@ from longrun.core.scorers.base import record_coverage, unavailable
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
+    from longrun.core.models.transit import DepartureBoard
 
 name = "transit"
 
@@ -56,6 +57,14 @@ ENDPOINT_REACH_M = 1000.0
 #: reported with its true distance even when nothing is within reach: "the closest station
 #: is 2.4 km away" is a useful answer and "none found" is not.
 SEARCH_BUFFER_M = 5000.0
+
+#: Walking pace to a stop, metres per second, over the straight-line distance (ADR 0065).
+#: Slower than an ordinary walk on purpose: this is the walk at the end of a long run, and a
+#: board read for a runner who arrives later than it assumed shows a train they have missed.
+WALK_TO_STOP_M_PER_S = 1.2
+
+#: Where a departure board's coverage line comes from: the timetable, not the stop layer.
+TIMETABLE_SOURCE = "transit_timetable"
 
 SEVERITY_BY_CODE: dict[str, float] = {
     "finish_unserved": 0.7,
@@ -146,6 +155,65 @@ def nearest_stop(frame: Any, lat: float, lon: float, route: Route) -> tuple[dict
     return best
 
 
+def departure_board(
+    ctx: ScorerContext,
+    stop: dict[str, Any],
+    at: datetime,
+    distance_m: float,
+    lat: float,
+    lon: float,
+) -> DepartureBoard | None:
+    """The board at `stop` for a runner who leaves the route at `at` and walks `distance_m`.
+
+    `None` when no timetable is configured on the context at all, which is a hand-built
+    context rather than a plan; a plan always has one, and a corridor frozen before M26 answers
+    `no_timetable` for every stop. The clock is resolved for the stop's own time and place
+    (ADR 0008), so a board on the night the clocks change compares like with like.
+    """
+    from longrun.core.geo.solar import utc_offset_for
+
+    if ctx.timetable is None or not stop.get("stop_key"):
+        return None
+    arrive = at + timedelta(seconds=distance_m / WALK_TO_STOP_M_PER_S)
+    offset, _how = utc_offset_for(lat, lon, arrive, ctx.utc_offset_hours)
+    return ctx.timetable.board(str(stop["stop_key"]), arrive, utc_offset_hours=offset)
+
+
+def record_departures(result: ScorerResult, kind: str) -> None:
+    """One coverage line for the boards a scorer read, or none when it read none.
+
+    Checked when every board was read, with any caveat kept in the reason, as `access_hours`
+    keeps one. Otherwise unchecked, saying how many stops and why the first could not be read:
+    a board nobody could read is a source that did not answer, and the sheet has to say so.
+    """
+    boards = result.departures
+    if not boards:
+        return
+    vintage = "+".join(sorted({b.vintage for b in boards if b.vintage})) or None
+    unread = [b for b in boards if not b.checked]
+    if unread:
+        result.coverage.append(
+            CoverageEntry(
+                source=TIMETABLE_SOURCE,
+                kind=kind,
+                checked=False,
+                reason=f"{len(unread)} of {len(boards)} stop(s): {unread[0].reason}",
+                vintage=vintage,
+            )
+        )
+        return
+    caveats = sorted({b.caveat for b in boards if b.caveat})
+    result.coverage.append(
+        CoverageEntry(
+            source=TIMETABLE_SOURCE,
+            kind=kind,
+            checked=True,
+            reason="; ".join(caveats) or None,
+            vintage=vintage,
+        )
+    )
+
+
 def _describe(stop: dict[str, Any]) -> str:
     routes = str(stop.get("routes") or "").strip()
     modes = str(stop.get("modes") or "").strip()
@@ -184,6 +252,15 @@ def transit(
         values[f"{label}_stop_m"] = round(distance, 1)
         values[f"{label}_stop"] = _describe(stop)
         values[f"{label}_served"] = None if served is None else (served and within)
+
+        if label == "finish":
+            # The finish's board, at the stop the runner would walk to, however far: "the
+            # nearest station is 1.9 km away and the next train leaves at 18:28" is the
+            # answer a runner deciding whether to walk it wants (M26.9). No start board:
+            # nobody arrives at a start to leave from it.
+            board = departure_board(ctx, stop, when, distance, point.lat, point.lon)
+            if board is not None:
+                result.departures.append(board)
 
         if label == "finish" and within and served is False:
             result.flags.append(
@@ -235,6 +312,7 @@ def transit(
             kind="transit_service",
             vintage=ctx.layers.vintage(STOPS_LAYER),
         )
+    record_departures(result, "transit_departures")
     return result
 
 

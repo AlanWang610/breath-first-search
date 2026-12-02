@@ -769,3 +769,129 @@ def test_a_trip_whose_rows_are_scattered_is_counted(tmp_path: Path) -> None:
         list(departures(archive, table))
 
     assert table.scattered_trips == 2
+
+
+# --- departures at the stop, at the time the runner gets there (M26.9) ----------
+
+
+class _Timetable:
+    """Answers every board with what the test hands it, and records what was asked."""
+
+    def __init__(self, checked: bool = True, reason_code: Any = None) -> None:
+        self.asked: list[tuple[str, datetime, float | None]] = []
+        self.checked = checked
+        self.reason_code = reason_code
+
+    def has_timetable(self) -> bool:
+        return True
+
+    def vintage(self) -> str | None:
+        return "gtfs-t@1"
+
+    def board(self, stop_key: str, arrive_at: datetime, *, utc_offset_hours: float | None) -> Any:
+        from longrun.core.models.transit import BoardLine, DepartureBoard
+
+        self.asked.append((stop_key, arrive_at, utc_offset_hours))
+        lines = (
+            [
+                BoardLine(
+                    route="1", mode="subway", headsign="Home", next=[arrive_at.replace(second=0)]
+                )
+            ]
+            if self.checked and self.reason_code is None
+            else []
+        )
+        return DepartureBoard(
+            stop_key=stop_key,
+            station="A Station",
+            arrive_at=arrive_at,
+            checked=self.checked,
+            reason_code=self.reason_code,
+            reason=None if self.checked else "no timetable was frozen for this corridor",
+            lines=lines,
+            vintage="gtfs-t@1",
+        )
+
+
+def _ctx_with(layers: Any, timetable: Any) -> ScorerContext:
+    ctx = _ctx(layers)
+    ctx.timetable = timetable
+    return ctx
+
+
+def test_the_finish_board_is_read_at_the_finish_eta_plus_the_walk() -> None:
+    """2 km at 1.2 m/s is 27.8 minutes: the train a runner can catch, not the one at the ETA."""
+    frame = _stops_frame([_stop() | {"stop_id": "S1", "stop_key": "t:S1"}], [Point(LON, LAT)])
+    route = _route()
+    finish_at = datetime(2026, 9, 14, 17, 40)
+    timetable = _Timetable()
+    result = transit_mod.transit(
+        route,
+        _segments(route),
+        _ctx_with(_Layers(transit_stops=frame), timetable),
+        [finish_at] * len(route.points),
+    )
+
+    (stop_key, arrive, offset), *_ = timetable.asked
+    distance = _summary(result)["finish_stop_m"]
+    assert stop_key == "t:S1"
+    assert (
+        abs((arrive - finish_at).total_seconds() - distance / transit_mod.WALK_TO_STOP_M_PER_S) < 1
+    )
+    assert offset == -7.0, "San Francisco in September, looked up for the stop's own time"
+    assert len(result.departures) == 1
+    (entry,) = [c for c in result.coverage if c.source == "transit_timetable"]
+    assert (entry.kind, entry.checked, entry.vintage) == ("transit_departures", True, "gtfs-t@1")
+
+
+def test_a_board_moves_no_measurement() -> None:
+    """A sibling list, as waypoints are: `measurements_hash` cannot see it."""
+    frame = _stops_frame([_stop() | {"stop_id": "S1", "stop_key": "t:S1"}], [Point(LON, LAT)])
+    route = _route()
+    etas = [MONDAY] * len(route.points)
+    without = transit_mod.transit(route, _segments(route), _ctx(_Layers(transit_stops=frame)), etas)
+    with_board = transit_mod.transit(
+        route, _segments(route), _ctx_with(_Layers(transit_stops=frame), _Timetable()), etas
+    )
+
+    assert with_board.measurements == without.measurements
+    assert with_board.flags == without.flags
+    assert without.departures == [] and not any(
+        c.source == "transit_timetable" for c in without.coverage
+    ), "no timetable configured: no board and no coverage line"
+
+
+def test_a_bailout_waypoint_says_when_the_next_train_leaves() -> None:
+    near = Point(LON + 30 * STEP, LAT + 0.0002)
+    frame = _stops_frame([_stop() | {"stop_id": "S1", "stop_key": "t:S1"}], [near])
+    route = _route()
+    result = bailouts_mod.bailouts(
+        route,
+        _segments(route),
+        _ctx_with(_Layers(transit_stops=frame), _Timetable()),
+        [MONDAY] * len(route.points),
+    )
+
+    (waypoint,) = result.waypoints
+    assert waypoint.detail is not None and waypoint.detail.startswith("1 to Home ")
+    assert len(result.departures) == 1
+    (entry,) = [c for c in result.coverage if c.source == "transit_timetable"]
+    assert (entry.kind, entry.checked) == ("bailout_departures", True)
+
+
+def test_a_bailout_with_no_frozen_timetable_keeps_its_old_line_and_says_why() -> None:
+    near = Point(LON + 30 * STEP, LAT + 0.0002)
+    frame = _stops_frame([_stop() | {"stop_id": "S1", "stop_key": "t:S1"}], [near])
+    route = _route()
+    result = bailouts_mod.bailouts(
+        route,
+        _segments(route),
+        _ctx_with(_Layers(transit_stops=frame), _Timetable(False, "no_timetable")),
+        [MONDAY] * len(route.points),
+    )
+
+    (waypoint,) = result.waypoints
+    assert waypoint.detail == f"in service at {MONDAY:%H:%M}"
+    (entry,) = [c for c in result.coverage if c.source == "transit_timetable"]
+    assert entry.checked is False
+    assert entry.reason == "1 of 1 stop(s): no timetable was frozen for this corridor"

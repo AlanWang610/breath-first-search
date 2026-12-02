@@ -41,7 +41,12 @@ from longrun.core.models.measurement import (
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, WAYS_LAYER, row_tags
 from longrun.core.scorers.base import record_coverage, unavailable
-from longrun.core.scorers.transit import STOPS_LAYER, in_service
+from longrun.core.scorers.transit import (
+    STOPS_LAYER,
+    departure_board,
+    in_service,
+    record_departures,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -223,6 +228,19 @@ def bailouts(
         if stop_at is not None and stop_m is not None and stop_m <= BAILOUT_REACH_M:
             label = str((stop_row or {}).get("name") or "transit stop")
             if not any(w.position == stop_at for w in result.waypoints):
+                detail = f"in service at {eta:%H:%M}" if eta else None
+                # M26.9: when the next train leaves, read at the time the runner reaches the
+                # stop. A corridor with no frozen timetable keeps the old line rather than
+                # trading a true statement for "no timetable"; its coverage says the rest.
+                board = (
+                    departure_board(ctx, stop_row or {}, eta, stop_m, stop_at.lat, stop_at.lon)
+                    if eta is not None
+                    else None
+                )
+                if board is not None:
+                    result.departures.append(board)
+                    if board.reason_code != "no_timetable":
+                        detail = board.summary()
                 result.waypoints.append(
                     PlanWaypoint(
                         position=stop_at,
@@ -232,7 +250,7 @@ def bailouts(
                         scorer=name,
                         offset_m=round(stop_m, 1),
                         eta=eta,
-                        detail=f"in service at {eta:%H:%M}" if eta else None,
+                        detail=detail,
                     )
                 )
 
@@ -251,6 +269,7 @@ def bailouts(
     )
 
     _record(result, ctx, stops, ways, unknown_service)
+    record_departures(result, "bailout_departures")
     return result
 
 
