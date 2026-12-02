@@ -67,7 +67,7 @@ PAGE_URL = "https://www.nps.gov/ozar/planyourvisit/conditions.htm"
 PUBLISHER = "Ozark National Scenic Riverways"
 
 
-def _book(*jurisdictions: str) -> PageBook:
+def _book(*jurisdictions: str, url: str = PAGE_URL) -> PageBook:
     """An adopted page for each jurisdiction, over a box the corridor sits inside."""
     return PageBook(
         adopted=[
@@ -76,7 +76,7 @@ def _book(*jurisdictions: str) -> PageBook:
                 jurisdiction=jurisdiction,
                 extent=Extent(bbox=(-92.0, 36.5, -91.0, 37.5)),
                 publisher=PUBLISHER,
-                url=PAGE_URL,
+                url=url,
                 kinds=("closures", "trail_status", "access_hours"),
                 zone="America/Chicago",
                 licence=PageLicence(basis="public_domain", evidence=PAGE_URL, read_on=DAY),
@@ -489,7 +489,7 @@ def test_one_unreadable_record_loses_only_itself(monkeypatch: pytest.MonkeyPatch
     assert [f.detail for f in found.features] == [f"{PUBLISHER}: Big Spring road closed"]
     answer = found.answers[0]
     assert answer.checked and answer.count == 1
-    assert answer.vintage and answer.vintage.startswith("1 record(s) dropped as unreadable")
+    assert answer.vintage and "1 record(s) dropped as unreadable" in answer.vintage
 
 
 def test_a_page_none_of_whose_records_can_be_read_is_not_an_empty_answer(
@@ -568,7 +568,16 @@ def test_tier_four_reads_from_its_own_pool_and_names_its_ceiling(
         budget,
         adapters=[],
         extractor=ModelExtractor(
-            _book(UNCOVERED.id, "padus:NGO:29"), fetch=_fetched, read=page_reader(agent=_Agent())
+            # Two pages: one page read for two jurisdictions is one reading (M22.10), and
+            # the second would replay it rather than meet the ceiling.
+            PageBook(
+                adopted=[
+                    *_book(UNCOVERED.id).adopted,
+                    *_book("padus:NGO:29", url="https://example.org/fee-area").adopted,
+                ]
+            ),
+            fetch=_fetched,
+            read=page_reader(agent=_Agent()),
         ),
     )
     second = Jurisdiction(id="padus:NGO:29", level="park", name="Current River Fee")
@@ -742,3 +751,135 @@ def test_two_pages_for_one_place_are_one_answer_that_says_what_failed() -> None:
 
     assert merged.answered and len(merged.features) == 1
     assert merged.vintage == "not read: HTTP 404 from x"
+
+
+# --- M22.10: a reading is recorded without the page it was read from ---------
+
+
+class _Reader:
+    """A scripted reader that says which model and wording it is, as `page_reader`'s does."""
+
+    model = "anthropic:test"
+    prompt_version = "2"
+
+    def __init__(self, answer: Extraction) -> None:
+        self.answer = answer
+        self.calls = 0
+
+    def __call__(self, prompt: str, budget: Budget) -> Extraction:
+        self.calls += 1
+        return self.answer
+
+
+PAGE_TEXT = "Big Spring road is closed for culvert work through December 31. " * 8
+
+
+def _recorded(cache: SqliteCache) -> Any:
+    from longrun.adapters.extraction.model import READ_TOOL, reading_args
+    from longrun.core.data.cache import args_hash
+
+    row = _book(UNCOVERED.id).adopted[0]
+    request = ExtractionRequest(UNCOVERED, "closures", CORRIDOR, DAY)
+    return cache.get(READ_TOOL, args_hash(reading_args(row, request)), DAY.isoformat())
+
+
+def test_a_fresh_reading_is_recorded_with_its_facts_and_never_its_page() -> None:
+    """ADR 0063: what may be committed is what was read - the records, the model, the
+    wording, a hash of the text - never the text."""
+    from longrun.adapters.extraction.model import READING_FIELDS
+
+    cache = SqliteCache()
+    reader = _Reader(Extraction(closures=[ExtractedClosure(what="Big Spring road closed")]))
+    extractor = ModelExtractor(
+        _book(UNCOVERED.id),
+        fetch=lambda row, request, ctx: PAGE_TEXT,
+        read=reader,
+        today=lambda: date(2026, 12, 2),
+    )
+
+    found = AdapterRegistry(cache, Budget(), adapters=[], extractor=extractor).fetch(
+        "closures", [UNCOVERED], CORRIDOR, DAY
+    )
+
+    answer = found.answers[0]
+    assert answer.checked and answer.tier == 4 and answer.count == 1
+    assert answer.vintage == f"read 2026-12-02 from {PAGE_URL}"
+    record = _recorded(cache)
+    assert set(record) == READING_FIELDS
+    assert (record["model"], record["prompt_version"], record["text_chars"]) == (
+        "anthropic:test",
+        "2",
+        len(PAGE_TEXT),
+    )
+    assert "culvert work" not in str(record), "the page's text was recorded"
+
+
+def test_a_recorded_reading_replays_with_no_key_and_no_fetch() -> None:
+    """The peek M17 gave a keyless adapter, given to tier 4: a golden replays in CI, which
+    has no key by design, and a second plan the same day costs nothing."""
+    cache = SqliteCache()
+    first = ModelExtractor(
+        _book(UNCOVERED.id),
+        fetch=lambda row, request, ctx: PAGE_TEXT,
+        read=_Reader(Extraction(closures=[ExtractedClosure(what="Big Spring road closed")])),
+    )
+    AdapterRegistry(cache, Budget(), adapters=[], extractor=first).fetch(
+        "closures", [UNCOVERED], CORRIDOR, DAY
+    )
+
+    def no_fetch(row: Any, request: Any, ctx: Any) -> str:
+        raise AssertionError("a recorded reading fetched its page")
+
+    replay = ModelExtractor(_book(UNCOVERED.id), fetch=no_fetch, read=None, unavailable="no key")
+    budget = Budget()
+    found = AdapterRegistry(cache, budget, adapters=[], extractor=replay).fetch(
+        "closures", [UNCOVERED], CORRIDOR, DAY
+    )
+
+    assert found.answers[0].checked
+    assert [f.detail for f in found.features] == [f"{PUBLISHER}: Big Spring road closed"]
+    assert budget.extraction_calls_used == 0 and budget.api_calls_used == 0
+
+
+def test_offline_with_a_key_and_nothing_recorded_is_not_in_the_cassette() -> None:
+    from longrun.adapters.extraction.text import fetch_page_text
+
+    extractor = ModelExtractor(
+        _book(UNCOVERED.id), fetch=fetch_page_text, read=_Reader(Extraction(says_nothing=True))
+    )
+    registry = AdapterRegistry(
+        SqliteCache(offline=True), Budget(), adapters=[], extractor=extractor, offline=True
+    )
+
+    answer = registry.fetch("closures", [UNCOVERED], CORRIDOR, DAY).answers[0]
+
+    assert not answer.checked
+    assert answer.reason == f"{PAGE_URL}: not in the cassette"
+
+
+def test_a_field_past_a_facts_length_is_clipped_for_the_record() -> None:
+    from longrun.adapters.extraction.model import READING_TEXT_LIMIT, bounded
+
+    reading = bounded(Extraction(closures=[ExtractedClosure(what="x" * 5000)]))
+
+    assert len(reading.closures[0].what) == READING_TEXT_LIMIT
+
+
+def test_one_page_read_for_two_jurisdictions_is_one_reading() -> None:
+    """The Riverways' conditions page answers for `padus:NPS` and for `padus:OTHF` on the
+    same ground. A reading is keyed by the page, not the jurisdiction, and stamped with the
+    asking jurisdiction after the cache - so the page is read once, each jurisdiction says
+    it answered, and the one closure is one flag (`_distinct`, M17), not two."""
+    reader = _Reader(Extraction(closures=[ExtractedClosure(what="Big Spring road closed")]))
+    nps = Jurisdiction(id="padus:NPS", level="park", name="NPS")
+    extractor = ModelExtractor(
+        _book(UNCOVERED.id, nps.id), fetch=lambda row, request, ctx: PAGE_TEXT, read=reader
+    )
+
+    found = AdapterRegistry(SqliteCache(), Budget(), adapters=[], extractor=extractor).fetch(
+        "closures", [UNCOVERED, nps], CORRIDOR, DAY
+    )
+
+    assert reader.calls == 1
+    assert [(a.checked, a.count) for a in found.answers] == [(True, 1), (True, 1)]
+    assert len(found.features) == 1

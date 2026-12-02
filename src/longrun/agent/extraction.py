@@ -28,7 +28,7 @@ def page_reader(settings: ModelSettings | None = None, *, agent: Any = None) -> 
     `agent` is for a test handing in a `TestModel` or `FunctionModel` agent; production
     builds one from `settings`, which default to the environment. The reader charges tier
     4's own pool (`ask(site="extraction")`, M22.2) and says which model it is, so a recorded
-    reading can say which model read it (M22.10).
+    reading can say which model and which wording read it (M22.10).
     """
     settings = settings or settings_from_env()
     if agent is None:
@@ -42,6 +42,7 @@ def page_reader(settings: ModelSettings | None = None, *, agent: Any = None) -> 
         return answer if isinstance(answer, Extraction) else None
 
     read.model = settings.name  # type: ignore[attr-defined]
+    read.prompt_version = prompts.VERSION  # type: ignore[attr-defined]
     return read
 
 

@@ -22,6 +22,9 @@ none, rather than inventing a source. That is a smaller claim than §7.10's
 
 from __future__ import annotations
 
+import hashlib
+from collections.abc import Callable
+from datetime import date
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel, Field
@@ -51,6 +54,30 @@ MAX_CONFIDENCE = 0.5
 #: asked, so one reading can answer every candidate route. (`{}`, not an empty
 #: `GeometryCollection`: `access_hours` tests `if first.geometry`, and that dict is truthy.)
 WHOLE_JURISDICTION: dict[str, Any] = {}
+
+#: The cache tool a reading is recorded under (M22.10), and the only tier-4 tool a golden
+#: cassette may hold (ADR 0063): what was read, when, by which model and prompt, and the
+#: records - never the page's text, which lives under `extraction.page` in the user's cache.
+READ_TOOL = "extraction.read"
+
+#: Every field a recorded reading carries. `tests/contract/test_golden_cassette_families`
+#: holds a golden's readings to exactly these.
+READING_FIELDS = frozenset(
+    {
+        "url",
+        "kind",
+        "publisher",
+        "read_on",
+        "model",
+        "prompt_version",
+        "text_sha256",
+        "text_chars",
+        "reading",
+    }
+)
+
+#: The longest string a recorded reading may hold: a fact's length, not a page's.
+READING_TEXT_LIMIT = 400
 
 #: Said when the plan's tier-4 reading pool is spent (M22.2). Read by the registry as a
 #: ceiling rather than a failure: it is a statement about this plan's budget, not the page.
@@ -232,6 +259,7 @@ class ModelExtractor:
         fetch: TextFetcher | None = None,
         read: Reader | None = None,
         unavailable: str = NO_READER_REASON,
+        today: Callable[[], date] = date.today,
     ) -> None:
         from longrun.adapters.extraction.pages import PageBook
 
@@ -240,6 +268,8 @@ class ModelExtractor:
         self.fetch = fetch
         self.read = read
         self.unavailable = unavailable
+        #: When a reading happened, for its record - not the plan's day, which it is keyed by.
+        self.today = today
 
     def wants(self, request: ExtractionRequest) -> bool:
         """Whether this request would make a reading - what the registry charges a slot for.
@@ -265,9 +295,21 @@ class ModelExtractor:
         return _merged([self._one(row, request, ctx) for row in rows])
 
     def _one(self, row: PageRow, request: ExtractionRequest, ctx: AdapterContext) -> AdapterResult:
-        """One adopted page, read for one kind."""
-        from longrun.adapters.base import AdapterResult, describe
+        """One adopted page, read for one kind: a recorded reading if there is one.
 
+        **Peek first** (M22.10), the way a keyed adapter with no key peeks (M17): a reading
+        recorded for this page, kind and day replays with no key, no fetch and no call - so
+        a golden replays in CI, which has no key by design, and a second plan on the same
+        day costs nothing. Only a miss goes on to fetch and read, and a fresh reading is
+        recorded for the next one.
+        """
+        from longrun.adapters.base import AdapterResult, describe
+        from longrun.core.data.cache import args_hash, peek
+
+        args = reading_args(row, request)
+        recorded = peek(ctx.cache, READ_TOOL, args, request.day)
+        if recorded is not None:
+            return self._from_record(recorded, row, request)
         if self.read is None:
             # Nothing was tried, so it is a skip rather than a failure (ADR 0047 §4), the
             # way a keyed adapter with no key is: the attempt says so and spends nothing.
@@ -287,9 +329,38 @@ class ModelExtractor:
         answer = self.read(framed(text, request, publisher=row.publisher), budget)
         if answer is None:
             return AdapterResult(reason=f"{row.url}: tier-4 extraction returned nothing")
-        return to_result(
-            grounded(answer, text, row.url), request, zone=row.zone, publisher=row.publisher
-        )
+        record = {
+            **args,
+            "read_on": self.today().isoformat(),
+            "model": getattr(self.read, "model", None),
+            "prompt_version": getattr(self.read, "prompt_version", None),
+            "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "text_chars": len(text),
+            "reading": bounded(grounded(answer, text, row.url)).model_dump(mode="json"),
+        }
+        # `put`, not `fetch`: the miss was already established by the peek, and an offline
+        # cache's `put` is a no-op rather than a `CacheMiss`.
+        day = request.day.isoformat()
+        ctx.cache.put(READ_TOOL, args_hash(args), day, record)
+        return self._from_record(record, row, request)
+
+    def _from_record(
+        self, record: dict[str, Any], row: PageRow, request: ExtractionRequest
+    ) -> AdapterResult:
+        """A recorded reading as the answer a live one was - `to_result` is pure for this."""
+        from dataclasses import replace
+
+        from longrun.adapters.base import AdapterResult
+
+        try:
+            answer = Extraction.model_validate(record["reading"])
+        except Exception as exc:  # noqa: BLE001 - a recording that will not read is a reason
+            return AdapterResult(reason=f"{row.url}: the recorded reading will not load ({exc})")
+        result = to_result(answer, request, zone=row.zone, publisher=row.publisher)
+        if not result.answered:
+            return result
+        read = f"read {record.get('read_on')} from {row.url}"
+        return replace(result, vintage=f"{read}; {result.vintage}" if result.vintage else read)
 
 
 def grounded(answer: Extraction, text: str, page_url: str) -> Extraction:
@@ -312,6 +383,41 @@ def grounded(answer: Extraction, text: str, page_url: str) -> Extraction:
             "hours": [
                 h.model_copy(update={"source_url": kept(h.source_url)}) for h in answer.hours
             ],
+        }
+    )
+
+
+def reading_args(row: PageRow, request: ExtractionRequest) -> dict[str, str]:
+    """What a reading is keyed by, with the plan's day: the page, the kind, the publisher.
+
+    Not the model or the prompt version - those go in the value. A golden recorded on a
+    past date can never be read again, so a key that moved with the prompt would strand it;
+    a value that records them says which wording produced the reading it replays.
+    """
+    return {"url": row.url, "kind": request.kind, "publisher": row.publisher}
+
+
+def bounded(answer: Extraction) -> Extraction:
+    """A reading whose every string is a fact's length, not a page's (ADR 0063).
+
+    A recorded reading may be committed; the page may not. A record's `what` that runs past
+    `READING_TEXT_LIMIT` characters is the model copying the page rather than stating a
+    fact, and it is clipped - one field of one record, never the page a reading was made
+    from, which is refused whole when it is too long (M22.9).
+    """
+
+    def clip(value: Any) -> Any:
+        if isinstance(value, str) and len(value) > READING_TEXT_LIMIT:
+            return value[: READING_TEXT_LIMIT - 1] + "…"
+        return value
+
+    def each(model: BaseModel) -> Any:
+        return model.model_copy(update={k: clip(v) for k, v in model.model_dump().items()})
+
+    return answer.model_copy(
+        update={
+            "closures": [each(c) for c in answer.closures],
+            "hours": [each(h) for h in answer.hours],
         }
     )
 
@@ -586,6 +692,9 @@ __all__ = [
     "MAX_CONFIDENCE",
     "NOTICE_CATEGORIES",
     "NOT_ABOUT_PUBLISHER_REASON",
+    "READING_FIELDS",
+    "READING_TEXT_LIMIT",
+    "READ_TOOL",
     "NO_FETCHER_REASON",
     "NO_READER_REASON",
     "SPEED_SURVEY_REASON",
@@ -597,7 +706,9 @@ __all__ = [
     "ModelExtractor",
     "Reader",
     "TextFetcher",
+    "bounded",
     "grounded",
+    "reading_args",
     "framed",
     "to_result",
     "zone_of",
