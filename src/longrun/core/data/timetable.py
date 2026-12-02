@@ -56,6 +56,16 @@ CLUSTER_M = 150.0
 #: "Tonight" ends here, for the last-departure-tonight line: a train at 00:57 is tonight's.
 NIGHT_ENDS = time(4, 0)
 
+#: Walking pace to a stop, metres per second, over the straight-line distance (ADR 0065).
+#: Slower than an ordinary walk on purpose: this is the walk at the end of a long run, and a
+#: board read for a runner who arrives later than it assumed shows a train they have missed.
+#: Here rather than in a scorer so `boards_near` can use it: `core/data` may not import from
+#: `core/scorers`.
+WALK_TO_STOP_M_PER_S = 1.2
+
+#: Boards `boards_near` returns at most, nearest station first.
+NEAR_LIMIT = 5
+
 
 class SliceFeed(BaseModel):
     """A feed as `gtfs.feeds` recorded it, carried into the slice."""
@@ -407,6 +417,60 @@ def _offset(zone: str | None, when: datetime) -> float | None:
     return None if delta is None else delta.total_seconds() / 3600.0
 
 
+def boards_near(
+    layers: Any,
+    timetable: Any,
+    lat: float,
+    lon: float,
+    at: datetime,
+    *,
+    radius_m: float = 1000.0,
+    limit: int = NEAR_LIMIT,
+) -> list[tuple[DepartureBoard, float]]:
+    """Boards at the stations within `radius_m` of a point, nearest first (`transit_at`).
+
+    One board per station, read at the time a runner leaving the point now would reach it,
+    with the walk beside it. Stops come from the stop layer, as a scorer's do; a station's
+    other platforms are on its board already, so a station is not listed twice.
+    """
+    from longrun.core.geo.segments import corridor
+    from longrun.core.geo.solar import utc_offset_for
+    from longrun.core.models.geometry import Route, RoutePoint
+
+    # A two-point "route" a metre long: `corridor` buffers a line, and this is a point.
+    here = Route(
+        id="transit_at",
+        points=[
+            RoutePoint(lat=lat, lon=lon, cum_dist_m=0.0),
+            RoutePoint(lat=lat + 1e-5, lon=lon, cum_dist_m=1.1),
+        ],
+    )
+    frame = layers.points_in_corridor(corridor(here, buffer_m=radius_m), [], layer="transit_stops")
+    found: list[tuple[float, str]] = []
+    for _, row in frame.iterrows():
+        geometry = row.geometry
+        key = row.get("stop_key")
+        if geometry is None or geometry.is_empty or not key:
+            continue
+        distance = haversine_m(lat, lon, geometry.y, geometry.x)
+        if distance <= radius_m:
+            found.append((distance, str(key)))
+    boards: list[tuple[DepartureBoard, float]] = []
+    seen: set[str] = set()
+    for distance, key in sorted(found):
+        arrive = at + timedelta(seconds=distance / WALK_TO_STOP_M_PER_S)
+        offset, _how = utc_offset_for(lat, lon, arrive, None)
+        board = timetable.board(key, arrive, utc_offset_hours=offset)
+        station = board.station or key
+        if station in seen:
+            continue
+        seen.add(station)
+        boards.append((board, round(distance, 1)))
+        if len(boards) >= limit:
+            break
+    return boards
+
+
 class FileTimetable:
     """The `Timetable` a plan reads: the slice beside a fixture's GeoPackages, or none.
 
@@ -450,12 +514,14 @@ __all__ = [
     "NIGHT_ENDS",
     "PER_LINE",
     "SLICE_FILE",
+    "WALK_TO_STOP_M_PER_S",
     "FileTimetable",
     "SliceFeed",
     "SliceService",
     "SliceStop",
     "TimetableSlice",
     "board",
+    "boards_near",
     "read_slice",
     "write_slice",
 ]

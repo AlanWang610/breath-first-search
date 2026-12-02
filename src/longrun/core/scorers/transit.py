@@ -27,6 +27,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.timetable import WALK_TO_STOP_M_PER_S as TIMETABLE_WALK_M_PER_S
 from longrun.core.geo.segments import corridor
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import Route, Segment
@@ -58,10 +59,9 @@ ENDPOINT_REACH_M = 1000.0
 #: is 2.4 km away" is a useful answer and "none found" is not.
 SEARCH_BUFFER_M = 5000.0
 
-#: Walking pace to a stop, metres per second, over the straight-line distance (ADR 0065).
-#: Slower than an ordinary walk on purpose: this is the walk at the end of a long run, and a
-#: board read for a runner who arrives later than it assumed shows a train they have missed.
-WALK_TO_STOP_M_PER_S = 1.2
+#: The walk to a stop, defined beside the board it feeds (ADR 0065), and named here too
+#: because this is where a reader of the scorer looks for it.
+WALK_TO_STOP_M_PER_S = TIMETABLE_WALK_M_PER_S
 
 #: Where a departure board's coverage line comes from: the timetable, not the stop layer.
 TIMETABLE_SOURCE = "transit_timetable"

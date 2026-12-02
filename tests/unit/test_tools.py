@@ -28,12 +28,12 @@ def tools() -> dict[str, Any]:
     return {tool.name: tool for tool in server._tool_manager.list_tools()}
 
 
-#: Scope 7's own names, read off the tool tables: the five this build cannot answer. They
-#: are registered anyway and say why. `imagery_tile` left this set with ADR 0023.
-#: Tools registered and honest about not working. M10 removed `cue_sheet` from this set
-#: by building it and M11 removed `pin_waypoint` by giving a stored request an owner to be
-#: edited through; `render` follows when the SVG renderer lands.
-ABSENT = {"transit_at", "place_notes", "render"}
+#: Scope 7's own names, read off the tool tables, that this build cannot answer. They are
+#: registered anyway and say why. `imagery_tile` left this set with ADR 0023, `cue_sheet` in
+#: M10 by being built, `pin_waypoint` in M11 by giving a stored request an owner to be edited
+#: through, and `transit_at` in M26 by reading a frozen timetable (ADR 0065); `render`
+#: follows when the SVG renderer lands.
+ABSENT = {"place_notes", "render"}
 
 
 def test_every_scorer_is_reachable_as_a_tool(tools: dict[str, Any]) -> None:
@@ -314,3 +314,66 @@ def test_the_route_tool_draws_with_the_runners_saved_vector(
     assert sent == [to_custom_model(fitted, profile), None]
     assert fitted_answer["drawn_with"] == "fitted for runner-1: unpaved=2"
     assert "was not used" in neutral_answer["drawn_with"]
+
+
+# --- transit_at, which left ABSENT in M26 ------------------------------------------------
+
+
+def _transit_tool(root: Any) -> Any:
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    server = build_server(ToolSettings(root=root))
+    return next(t for t in server._tool_manager.list_tools() if t.name == "transit_at")
+
+
+def test_transit_at_answers_with_the_boards_near_a_point(tmp_path: Any) -> None:
+    """A point, a date and a time in; the nearest station's board, read at the walk, out."""
+    from datetime import date
+
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from longrun.core.data.timetable import (
+        SLICE_FILE,
+        SliceFeed,
+        SliceService,
+        SliceStop,
+        TimetableSlice,
+        write_slice,
+    )
+
+    gpd.GeoDataFrame(
+        {"stop_key": ["t:P1"], "feed": ["t"], "name": ["Central"]},
+        geometry=[Point(-122.3970, 37.7930)],
+        crs="EPSG:4326",
+    ).to_file(tmp_path / "transit_stops.gpkg", driver="GPKG")
+    write_slice(
+        TimetableSlice(
+            feeds={"t": SliceFeed(feed="t", version="1", timezone="America/Los_Angeles")},
+            stops={"t:P1": SliceStop(station="t:C", name="Central", lat=37.7930, lon=-122.3970)},
+            services={"t:SAT": SliceService(days="0000010")},
+            patterns=[("1", "subway", "Home")],
+            departures=[("t:P1", "t:SAT", 18 * 3600 + 20 * 60, 0)],
+        ),
+        tmp_path / SLICE_FILE,
+    )
+
+    answer = _transit_tool(tmp_path).fn(
+        lat=37.7936, lon=-122.3965, date=str(date(2026, 9, 12)), time="18:00"
+    )
+
+    assert answer["checked"] is True
+    (board,) = answer["boards"]
+    assert board["station"] == "Central" and 50 < board["walk_m"] < 120
+    assert board["summary"] == "1 to Home 18:20"
+
+
+def test_transit_at_with_no_timetable_is_a_reason_and_not_a_gap(tmp_path: Any) -> None:
+    """The tool exists; this data root has no slice. `blocked_on` is for a capability the
+    build lacks, so it is left off - the `gpx_read` rule in `tools/base.unavailable`."""
+    answer = _transit_tool(tmp_path).fn(lat=37.79, lon=-122.40, date="2026-09-12")
+
+    assert answer["checked"] is False
+    assert "no timetable is frozen" in answer["reason"]
+    assert "blocked_on" not in answer
