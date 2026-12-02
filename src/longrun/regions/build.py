@@ -340,7 +340,9 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     blocked.extend(refused)
     if feeds:
         counts["gtfs_stops"] = sum(
-            load_gtfs(ctx.connection, ctx.spec.name, feeds, sources=ctx.spec.gtfs).values()
+            load_gtfs(
+                ctx.connection, ctx.spec.name, feeds, sources=ctx.spec.gtfs, log=ctx.log
+            ).values()
         )
     elif not refused:
         blocked.append("gtfs (no feeds in the spec)")

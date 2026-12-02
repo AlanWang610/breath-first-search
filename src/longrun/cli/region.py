@@ -220,7 +220,7 @@ def load_gtfs(
         parsed[feed_id] = path
 
     with _connect(dsn) as connection:
-        counts = run(connection, region, parsed, sources=sources)
+        counts = run(connection, region, parsed, sources=sources, log=typer.echo)
     for feed_id, count in counts.items():
         typer.echo(f"  {feed_id}: {count:,} stop(s)")
     if not any(counts.values()):

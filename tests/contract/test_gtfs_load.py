@@ -125,3 +125,27 @@ def test_a_reload_replaces_a_feeds_row_rather_than_adding_one(conn: Any, tmp_pat
         r.version for r in read_feed_records(conn, REGION, schema=SCHEMA) if r.feed == "one"
     ]
     assert versions == ["8"]
+
+
+def test_a_feeds_timetable_lands_by_service_and_a_reload_replaces_it(
+    conn: Any, tmp_path: Path
+) -> None:
+    """M26.5: the rows a departure board is read from. One stop time per trip here, and it
+    is the trip's last, so nobody boards there: zero departures, the terminal dropped."""
+    load_gtfs(conn, REGION, {"three": _feed(tmp_path, "three", "1", 37.81)}, schema=SCHEMA)
+
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT feed, service_id, days FROM {SCHEMA}.services WHERE feed = 'three'")
+        assert cur.fetchall() == [("three", "WEEK", "1111100")]
+        cur.execute(f"SELECT count(*) FROM {SCHEMA}.departures WHERE feed = 'three'")
+        assert cur.fetchone()[0] == 0
+        cur.execute(f"SELECT station_key, station_name FROM {SCHEMA}.stations WHERE feed = 'three'")
+        assert cur.fetchall() == [("three:S1", "three Stop")]
+
+    load_gtfs(conn, REGION, {"three": _feed(tmp_path, "three", "2", 37.81)}, schema=SCHEMA)
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT count(*) FROM {SCHEMA}.services WHERE feed = 'three'")
+        assert cur.fetchone()[0] == 1, "a reload replaces a feed's rows rather than adding"
+    assert [
+        r.untimed_rows for r in read_feed_records(conn, REGION, schema=SCHEMA) if r.feed == "three"
+    ] == [0]

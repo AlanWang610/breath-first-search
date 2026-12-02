@@ -660,3 +660,112 @@ def test_the_coverage_report_shows_the_calendar_and_its_warnings(tmp_path: Path)
         "gtfs feed t: version 72, calendar 2026-08-10 to 2027-01-10, clock America/Los_Angeles"
     )
     assert lines[1].startswith("  warning: t its declared window ends 2026-08-30")
+
+
+# --- the timetable, by service (M26.5) ------------------------------------------
+
+
+def _timetable_feed(tmp_path: Path) -> Path:
+    """Two platforms under one station, a trip that ends there, a drop-off-only stop."""
+    return _feed(
+        tmp_path,
+        **{
+            "stops.txt": (
+                "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"
+                f"STN,Embarcadero,{LAT},{LON},1,\n"
+                f"P1,Embarcadero Platform 1,{LAT},{LON},0,STN\n"
+                f"P2,Embarcadero Platform 2,{LAT},{LON + 0.0002},0,STN\n"
+                f"S2,Far Stop,{LAT + 0.05},{LON},0,\n"
+                f"S3,Drop Only,{LAT + 0.06},{LON},0,\n"
+            ),
+            "routes.txt": (
+                "route_id,route_short_name,route_long_name,route_type\n"
+                "R1,Red-S,Richmond - Millbrae,1\n"
+            ),
+            "trips.txt": (
+                "trip_id,route_id,service_id,trip_headsign\nT1,R1,WEEK,Millbrae\nT2,R1,WEEK,\n"
+            ),
+            "calendar_dates.txt": "service_id,date,exception_type\nWEEK,20260907,2\n",
+            "stop_times.txt": (
+                "trip_id,stop_id,arrival_time,departure_time,stop_sequence,pickup_type\n"
+                "T1,P1,18:28:00,18:28:00,1,0\n"
+                "T1,S3,18:40:00,18:40:00,2,1\n"
+                "T1,S2,18:50:00,18:50:00,3,0\n"
+                "T2,P2,24:57:00,24:57:00,1,0\n"
+                "T2,S2,25:10:00,25:10:00,2,0\n"
+            ),
+        },
+    )
+
+
+def test_a_timetable_keeps_only_the_stop_times_a_passenger_can_board(tmp_path: Path) -> None:
+    """A trip's last stop is where everyone gets off, and `pickup_type=1` is drop-off only.
+    Both were counted as departures by the summary; neither belongs on a board."""
+    import zipfile as zf
+
+    from longrun.core.data.gtfs import departures, read_timetable
+
+    with zf.ZipFile(_timetable_feed(tmp_path)) as archive:
+        table = read_timetable(archive, "t")
+        rows = list(departures(archive, table))
+
+    assert [(r.stop_key, r.seconds) for r in rows] == [("t:P1", 66480), ("t:P2", 89820)]
+    assert (table.trips, table.no_pickup, table.untimed) == (2, 1, 0)
+
+
+def test_a_departure_after_midnight_and_its_headsign_survive(tmp_path: Path) -> None:
+    import zipfile as zf
+
+    from longrun.core.data.gtfs import departures, read_timetable
+
+    with zf.ZipFile(_timetable_feed(tmp_path)) as archive:
+        table = read_timetable(archive, "t")
+        late = [r for r in departures(archive, table) if r.stop_key == "t:P2"]
+
+    assert late[0].seconds == 24 * 3600 + 57 * 60, "00:57 of the next morning, kept as 24:57"
+    # No trip headsign: the route's long name stands in, as a board would print it.
+    assert (late[0].route, late[0].mode, late[0].headsign) == (
+        "Red-S",
+        "subway",
+        "Richmond - Millbrae",
+    )
+
+
+def test_platforms_board_under_their_station_and_a_removal_is_kept(tmp_path: Path) -> None:
+    """A board is about one date, so "not Labor Day" is information it can use - unlike the
+    per-stop summary, which has to drop it."""
+    import zipfile as zf
+
+    from longrun.core.data.gtfs import read_timetable
+
+    with zf.ZipFile(_timetable_feed(tmp_path)) as archive:
+        table = read_timetable(archive, "t")
+
+    assert table.stations["t:P1"][:2] == ("t:STN", "Embarcadero")
+    assert table.stations["t:P2"][:2] == ("t:STN", "Embarcadero")
+    assert table.stations["t:S2"][:2] == ("t:S2", "Far Stop")
+    assert "t:STN" not in table.stations, "a station is a parent, not a place to board"
+    assert table.exceptions == {("WEEK", date(2026, 9, 7)): False}
+    assert table.services["WEEK"][0] == "1111100"
+
+
+def test_a_trip_whose_rows_are_scattered_is_counted(tmp_path: Path) -> None:
+    import zipfile as zf
+
+    from longrun.core.data.gtfs import departures, read_timetable
+
+    path = _feed(
+        tmp_path,
+        **{
+            "stop_times.txt": (
+                "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
+                "T1,S1,06:00:00,06:00:00,1\nT2,S1,07:00:00,07:00:00,1\n"
+                "T1,S2,06:20:00,06:20:00,2\nT2,S2,07:20:00,07:20:00,2\n"
+            )
+        },
+    )
+    with zf.ZipFile(path) as archive:
+        table = read_timetable(archive, "t")
+        list(departures(archive, table))
+
+    assert table.scattered_trips == 2

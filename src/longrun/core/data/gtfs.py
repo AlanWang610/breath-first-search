@@ -85,6 +85,8 @@ from pydantic import BaseModel, ConfigDict
 from longrun.core.data.national import NationalSource
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Iterator
+
     from geopandas import GeoDataFrame
 
 #: Where the summary lands, and the layer name a scorer asks for.
@@ -513,6 +515,10 @@ class FeedRecord:
     licence: str | None = None
     licence_url: str | None = None
     redistribution: str | None = None
+    #: Boardable stop times with neither a departure nor an arrival time, which GTFS allows
+    #: for interpolated stops and which a timetable read here does not interpolate. Counted
+    #: when the departures are loaded (M26.5); `None` before that.
+    untimed_rows: int | None = None
 
     @property
     def vintage(self) -> str:
@@ -620,6 +626,7 @@ FEEDS_COLUMNS: dict[str, str] = {
     "licence": "text",
     "licence_url": "text",
     "redistribution": "text",
+    "untimed_rows": "integer",
 }
 
 
@@ -627,23 +634,7 @@ def record_feed(connection: Any, region: str, record: FeedRecord, *, schema: str
     """Upsert one feed's row into `<schema>.feeds`. The caller commits."""
     columns = ", ".join(f"{name} {sql}" for name, sql in FEEDS_COLUMNS.items())
     names = ["feed", *FEEDS_COLUMNS]
-    values = [
-        record.feed,
-        region,
-        record.version,
-        record.publisher,
-        record.declared_start,
-        record.declared_end,
-        record.calendar_start,
-        record.calendar_end,
-        record.timezone,
-        record.uses_frequencies,
-        record.sha256,
-        record.source_url,
-        record.licence,
-        record.licence_url,
-        record.redistribution,
-    ]
+    values = [record.feed, region, *(getattr(record, name) for name in names[2:])]
     updates = ", ".join(f"{name} = EXCLUDED.{name}" for name in FEEDS_COLUMNS)
     with connection.cursor() as cursor:
         cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
@@ -680,6 +671,250 @@ def read_feed_records(connection: Any, region: str, *, schema: str = "gtfs") -> 
     return [FeedRecord(**dict(zip(names, row, strict=True))) for row in rows]
 
 
+# --- the timetable, by service (M26.5) ------------------------------------------------
+#
+# What a departure board needs, loaded at region build as GTFS itself stores it: services
+# and their exceptions, and departures keyed by service rather than by date. Resolving every
+# date in advance would multiply the rows by the number of days a feed covers - 150 to 365 -
+# and the service-id indirection is the compression GTFS already chose. Which services run on
+# a date is resolved at plan time, by `core.data.timetable`, from these same rows.
+
+
+@dataclass(frozen=True)
+class Departure:
+    """One boardable stop time: a place a passenger can get on, and when."""
+
+    stop_key: str
+    service_id: str
+    #: Seconds after the service day's midnight, kept past 24:00 as `parse_time` keeps it.
+    seconds: int
+    route: str
+    mode: str
+    headsign: str
+
+
+@dataclass
+class FeedTimetable:
+    """A feed's services, exceptions and stations, read whole; departures streamed."""
+
+    feed: str
+    #: service_id -> (seven 0/1 characters Monday first, start date, end date).
+    services: dict[str, tuple[str, date | None, date | None]] = field(default_factory=dict)
+    #: (service_id, date) -> added (True) or removed (False). Removals are kept here, unlike
+    #: in the per-stop summary: a board is about one date and can say "not this Tuesday".
+    exceptions: dict[tuple[str, date], bool] = field(default_factory=dict)
+    #: stop_key -> (station_key, station name, lat, lon), for every boardable stop.
+    stations: dict[str, tuple[str, str, float, float]] = field(default_factory=dict)
+    #: Filled while `departures()` runs, so read them after it is exhausted.
+    untimed: int = 0
+    trips: int = 0
+    no_pickup: int = 0
+    scattered_trips: int = 0
+
+
+def _stream_csv(archive: zipfile.ZipFile, member: str) -> Any:
+    """One member as a stream, for the one that does not fit comfortably in memory.
+
+    `_read_csv` reads the whole member, which is fine for every table but `stop_times.txt`:
+    MBTA's is 180 MB uncompressed.
+    """
+    try:
+        handle = archive.open(member)
+    except KeyError:
+        return iter(())
+    return csv.DictReader(io.TextIOWrapper(handle, encoding="utf-8-sig", newline=""))
+
+
+def read_timetable(archive: zipfile.ZipFile, feed: str) -> FeedTimetable:
+    """Everything but the departures: services, exceptions, and where each stop boards."""
+    table = FeedTimetable(feed=feed)
+    for row in _read_csv(archive, "calendar.txt"):
+        days = "".join("1" if row.get(day) == "1" else "0" for day in CALENDAR_DAYS)
+        table.services[row.get("service_id") or ""] = (
+            days,
+            parse_service_date(row.get("start_date") or ""),
+            parse_service_date(row.get("end_date") or ""),
+        )
+    for row in _read_csv(archive, "calendar_dates.txt"):
+        when = parse_service_date(row.get("date") or "")
+        kind = (row.get("exception_type") or "").strip()
+        if when is None or kind not in ("1", "2"):
+            continue
+        table.exceptions[(row.get("service_id") or "", when)] = kind == "1"
+
+    rows = {row.get("stop_id") or "": row for row in _read_csv(archive, "stops.txt")}
+    for stop_id, row in rows.items():
+        if (row.get("location_type") or "") not in BOARDABLE_LOCATION_TYPES:
+            continue
+        try:
+            lat, lon = float(row["stop_lat"]), float(row["stop_lon"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        parent = (row.get("parent_station") or "").strip()
+        # A platform's station is its parent; a stop with none is its own station. Named by
+        # the station, because "Embarcadero" is what a runner looks for, not "M16-2".
+        station = rows.get(parent) if parent else None
+        table.stations[f"{feed}:{stop_id}"] = (
+            f"{feed}:{parent}" if station is not None else f"{feed}:{stop_id}",
+            ((station or row).get("stop_name") or stop_id).strip(),
+            lat,
+            lon,
+        )
+    return table
+
+
+def departures(archive: zipfile.ZipFile, table: FeedTimetable) -> Iterator[Departure]:
+    """Every boardable stop time, streamed, in file order.
+
+    Boardable means a passenger can get on: not `pickup_type=1`, and not a trip's last stop,
+    which every trip has and nobody boards. A trip's rows are buffered while they are
+    contiguous - true of every feed this project loads - to find its last stop by
+    `stop_sequence`; a trip whose rows are scattered is counted (`scattered_trips`), because
+    each scattered run would drop its own last row.
+    """
+    routes: dict[str, tuple[str, str, str]] = {}
+    for row in _read_csv(archive, "routes.txt"):
+        label = (row.get("route_short_name") or row.get("route_long_name") or "").strip()
+        mode = ROUTE_MODES.get((row.get("route_type") or "").strip(), "other")
+        long_name = (row.get("route_long_name") or "").strip()
+        routes[row.get("route_id") or ""] = (label, mode, long_name)
+    trips: dict[str, tuple[str, str, str]] = {}
+    for row in _read_csv(archive, "trips.txt"):
+        trips[row.get("trip_id") or ""] = (
+            row.get("route_id") or "",
+            row.get("service_id") or "",
+            (row.get("trip_headsign") or "").strip(),
+        )
+
+    def boardable(trip: str, rows: list[dict[str, str]]) -> Iterator[Departure]:
+        route_id, service_id, trip_headsign = trips.get(trip, ("", "", ""))
+        label, mode, long_name = routes.get(route_id, ("", "other", ""))
+        ordered = sorted(rows, key=lambda r: _sequence(r.get("stop_sequence")))
+        table.trips += 1
+        for row in ordered[:-1]:
+            stop_key = f"{table.feed}:{row.get('stop_id') or ''}"
+            if stop_key not in table.stations:
+                continue
+            if (row.get("pickup_type") or "").strip() == "1":
+                table.no_pickup += 1
+                continue
+            seconds = parse_time(row.get("departure_time") or row.get("arrival_time") or "")
+            if seconds is None:
+                table.untimed += 1
+                continue
+            headsign = (row.get("stop_headsign") or "").strip() or trip_headsign or long_name
+            yield Departure(stop_key, service_id, seconds, label, mode, headsign or label)
+
+    seen: set[str] = set()
+    buffered: list[dict[str, str]] = []
+    current: str | None = None
+    for row in _stream_csv(archive, "stop_times.txt"):
+        trip = row.get("trip_id") or ""
+        if trip != current:
+            if current is not None:
+                yield from boardable(current, buffered)
+            if trip in seen:
+                table.scattered_trips += 1
+            seen.add(trip)
+            current, buffered = trip, []
+        buffered.append(row)
+    if current is not None:
+        yield from boardable(current, buffered)
+
+
+def _sequence(value: str | None) -> int:
+    try:
+        return int((value or "").strip())
+    except ValueError:
+        return 0
+
+
+#: The timetable tables, as DDL. Keyed by feed throughout, so a reload replaces one feed's
+#: rows without touching another's.
+TIMETABLE_DDL: tuple[str, ...] = (
+    "CREATE TABLE IF NOT EXISTS {schema}.services (feed text NOT NULL, service_id text NOT NULL, "
+    "days text NOT NULL, start_date date, end_date date, PRIMARY KEY (feed, service_id))",
+    "CREATE TABLE IF NOT EXISTS {schema}.service_dates (feed text NOT NULL, "
+    "service_id text NOT NULL, day date NOT NULL, added boolean NOT NULL, "
+    "PRIMARY KEY (feed, service_id, day))",
+    "CREATE TABLE IF NOT EXISTS {schema}.stations (stop_key text PRIMARY KEY, "
+    "feed text NOT NULL, station_key text NOT NULL, station_name text, "
+    "lat double precision NOT NULL, lon double precision NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS {schema}.departures (stop_key text NOT NULL, "
+    "feed text NOT NULL, service_id text NOT NULL, departure_s integer NOT NULL, "
+    "route text, mode text, headsign text)",
+)
+
+
+def load_timetable(
+    connection: Any, feed: str, path: Path, *, schema: str = "gtfs"
+) -> dict[str, int]:
+    """Replace one feed's services, exceptions, stations and departures. The caller commits.
+
+    Streamed into `COPY` and never held whole: MBTA is 3.9 million stop times. The indexes
+    are created after the rows land, which is the cheap order for a bulk load.
+    """
+    with zipfile.ZipFile(path) as archive, connection.cursor() as cursor:
+        cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        for statement in TIMETABLE_DDL:
+            cursor.execute(statement.format(schema=schema))
+        for name in ("services", "service_dates", "stations", "departures"):
+            cursor.execute(f"DELETE FROM {schema}.{name} WHERE feed = %s", (feed,))
+
+        table = read_timetable(archive, feed)
+        with cursor.copy(
+            f"COPY {schema}.services (feed, service_id, days, start_date, end_date) FROM STDIN"
+        ) as copy:
+            for service_id, (days, start, end) in table.services.items():
+                copy.write_row((feed, service_id, days, start, end))
+        with cursor.copy(
+            f"COPY {schema}.service_dates (feed, service_id, day, added) FROM STDIN"
+        ) as copy:
+            for (service_id, day), added in table.exceptions.items():
+                copy.write_row((feed, service_id, day, added))
+        with cursor.copy(
+            f"COPY {schema}.stations (stop_key, feed, station_key, station_name, lat, lon) "
+            "FROM STDIN"
+        ) as copy:
+            for stop_key, (station_key, name, lat, lon) in table.stations.items():
+                copy.write_row((stop_key, feed, station_key, name, lat, lon))
+        written = 0
+        with cursor.copy(
+            f"COPY {schema}.departures "
+            "(stop_key, feed, service_id, departure_s, route, mode, headsign) FROM STDIN"
+        ) as copy:
+            for row in departures(archive, table):
+                copy.write_row(
+                    (
+                        row.stop_key,
+                        feed,
+                        row.service_id,
+                        row.seconds,
+                        row.route,
+                        row.mode,
+                        row.headsign,
+                    )
+                )
+                written += 1
+        cursor.execute(
+            f"CREATE INDEX IF NOT EXISTS departures_stop_key_idx ON {schema}.departures (stop_key)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS stations_station_key_idx "
+            f"ON {schema}.stations (station_key)"
+        )
+    return {
+        "services": len(table.services),
+        "service_dates": len(table.exceptions),
+        "stations": len(table.stations),
+        "departures": written,
+        "untimed": table.untimed,
+        "no_pickup": table.no_pickup,
+        "trips": table.trips,
+        "scattered_trips": table.scattered_trips,
+    }
+
+
 def load_gtfs(
     connection: Any,
     region: str,
@@ -687,6 +922,7 @@ def load_gtfs(
     *,
     sources: dict[str, FeedSource] | None = None,
     schema: str = "gtfs",
+    log: Any = None,
 ) -> dict[str, int]:
     """Load one summary row per stop, for each named feed, into `gtfs.stops`.
 
@@ -722,7 +958,16 @@ def load_gtfs(
             source=f"gtfs_{feed}",
             source_url=record.source_url,
         )
+        # M26.5: the timetable the summary was collapsed from, for a departure board.
+        timetable = load_timetable(connection, feed, path, schema=schema)
+        record = replace(record, untimed_rows=timetable["untimed"])
         record_feed(connection, region, record, schema=schema)
+        if log is not None:
+            log(
+                f"  gtfs {feed}: {timetable['departures']:,} departure(s) from "
+                f"{timetable['trips']:,} trip(s), {timetable['services']} service(s), "
+                f"{timetable['untimed']} untimed, {timetable['scattered_trips']} scattered"
+            )
     if counts:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -749,7 +994,13 @@ __all__ = [
     "check_feed",
     "day_types",
     "day_types_for",
+    "Departure",
+    "FeedTimetable",
+    "TIMETABLE_DDL",
+    "departures",
     "describe_feed",
+    "load_timetable",
+    "read_timetable",
     "load_gtfs",
     "read_feed_records",
     "record_feed",
