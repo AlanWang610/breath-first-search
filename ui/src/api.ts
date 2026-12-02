@@ -127,6 +127,18 @@ export interface Plan {
   metrics: Partial<Metrics>;
   elevation: { gain_m: number; loss_m: number; has_elevation: boolean } | null;
   profile: Record<string, { value: unknown; provenance: string; weight: number }>;
+  /** Only the part of `Manifest` the page reads. Optional: a plan's JSON is hand-typed here. */
+  manifest?: { drawn_with?: DrawnWith | null };
+}
+
+/**
+ * `core.routing.custom_model.DrawnWith`: the vector a plan's lines were drawn with, and why
+ * (ADR 0021, 0051). `text` is composed once on the server so no surface words it apart.
+ */
+export interface DrawnWith {
+  params: Record<string, number>;
+  source: "neutral" | "fitted" | "asked-neutral" | "avoid-high-stress";
+  text: string;
 }
 
 export interface PlanSummary {

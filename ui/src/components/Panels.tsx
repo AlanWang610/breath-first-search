@@ -8,6 +8,7 @@
  * that printed `0`, or omitted the row, would throw all of it away at the last step.
  */
 import type { CoverageEntry, Plan, Region, TradeOff } from "../api";
+import { drawnWithLine } from "../lib/vector";
 
 function fmt(value: number | null | undefined, digits = 1, suffix = ""): string {
   return value === null || value === undefined ? "not measured" : `${value.toFixed(digits)}${suffix}`;
@@ -34,6 +35,10 @@ export function MetricsPanel({ plan }: { plan: Plan }) {
         {/* `null` is threaded all the way here on purpose. A 1.0 would read as "already
             as short as possible", which is a measurement nobody made. */}
         <dd>{m.detour_ratio === null || m.detour_ratio === undefined ? "not measured" : `${m.detour_ratio.toFixed(3)}×`}</dd>
+        {/* ADR 0021's line, until M25 only on the HTML sheet. The metrics above depend on
+            it: the same request drawn with a runner's fit is a different line. */}
+        <dt>Drawn with</dt>
+        <dd className="drawn-with">{drawnWithLine(plan)}</dd>
       </dl>
       {(m.reasons ?? []).map((reason) => (
         <p key={reason} className="muted small">

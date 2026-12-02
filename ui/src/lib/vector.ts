@@ -77,6 +77,19 @@ export function effectiveChoice(picked: VectorChoice | null, saved: boolean): Ve
   return picked !== null && offered.includes(picked) ? picked : offered[0];
 }
 
+/**
+ * The line the page shows for which vector drew a plan (M25.5).
+ *
+ * The server's own sentence when there is one. `null` is two different plans — the runner's
+ * own line, which nobody routed, and a plan stored before M24, which said nothing — and the
+ * page cannot tell them apart, so it says both rather than guess.
+ */
+export function drawnWithLine(plan: Pick<Plan, "manifest">): string {
+  return (
+    plan.manifest?.drawn_with?.text ?? "not recorded: your own line, or a plan stored before M24"
+  );
+}
+
 /** The `POST /api/plans` body this form asks for. */
 export function planBody(form: PlanForm): PlanBody {
   return {

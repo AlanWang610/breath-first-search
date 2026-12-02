@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Plan } from "../api";
-import { effectiveChoice, hasSavedFit, planBody, vectorOptions, type PlanForm } from "./vector";
+import {
+  drawnWithLine,
+  effectiveChoice,
+  hasSavedFit,
+  planBody,
+  vectorOptions,
+  type PlanForm,
+} from "./vector";
 
 function profileWith(params: Record<string, number> | null): Plan["profile"] {
   return {
@@ -86,5 +93,27 @@ describe("the body the form sends", () => {
     }
     expect(planBody({ ...FORM, vector: "neutral" }).neutral).toBe(true);
     expect(planBody({ ...FORM, vector: "avoid-high-stress" }).avoid_high_stress).toBe(true);
+  });
+});
+
+describe("the line that says which vector drew a plan", () => {
+  it("is the server's own sentence when the plan recorded one", () => {
+    const plan = {
+      manifest: {
+        drawn_with: {
+          params: { ...NEUTRAL, lts3: 0.25 },
+          source: "fitted" as const,
+          text: "fitted for runner-1: lts3=0.25",
+        },
+      },
+    };
+    expect(drawnWithLine(plan)).toBe("fitted for runner-1: lts3=0.25");
+  });
+
+  it("says it was not recorded, rather than guessing which plan this is", () => {
+    // `null` is both a repair-mode line and a plan from before M24; a stale page may also
+    // have no `manifest` at all.
+    expect(drawnWithLine({ manifest: { drawn_with: null } })).toMatch(/^not recorded/);
+    expect(drawnWithLine({})).toMatch(/^not recorded/);
   });
 });
