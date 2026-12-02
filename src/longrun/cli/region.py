@@ -170,6 +170,7 @@ def load_gtfs(
     Feeds are named rather than discovered: scope 13 asks for "all intersecting GTFS
     feeds", and discovery needs a registry with its own key and its own licence.
     """
+    from longrun.core.data.gtfs import FeedNotAZip, check_feed
     from longrun.core.data.gtfs import load_gtfs as run
 
     parsed: dict[str, Path] = {}
@@ -182,6 +183,13 @@ def load_gtfs(
         if not path.exists():
             typer.echo(f"error: no such feed: {path}", err=True)
             raise typer.Exit(code=2)
+        # Before connecting: a web page saved as a zip is an input error, the same as a
+        # missing file, and needs no database to say so (M26.1).
+        try:
+            check_feed(path)
+        except FeedNotAZip as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from exc
         parsed[feed_id] = path
 
     with _connect(dsn) as connection:

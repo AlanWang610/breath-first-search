@@ -39,7 +39,7 @@ huc4:
   - "0107"
 
 # MBTA, which is the point of region 1. This is the first region with transit worth the
-# name - the Bay Area has BART and Caltrain, Phoenix honestly reports zero stops, and the
+# name - the Bay Area loads BART alone, Phoenix honestly reports zero stops, and the
 # Ozarks has no agency at all. `stop_density` and `bailouts` have never had a dense feed to
 # answer from.
 gtfs:

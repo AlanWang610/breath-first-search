@@ -287,6 +287,62 @@ def merge_service_days(
     return merged
 
 
+class FeedNotAZip(ValueError):
+    """A file named as a GTFS feed that is not a zip archive at all (M26.1).
+
+    `data/gtfs/caltrain.zip` was 628 KB of HTML: the agency's developer page, saved under the
+    name the feed should have had. `zipfile` refuses it with "File is not a zip file", which
+    names the symptom and not the cause, and a region build that met it would have stopped
+    with every other feed unloaded behind it.
+    """
+
+
+#: How many leading bytes a refusal quotes. Enough to show `<!DOCTYPE html>`, which is what
+#: a download that landed on a web page instead of a file almost always starts with.
+SNIFF_BYTES = 40
+
+
+def check_feed(path: Path) -> None:
+    """Refuse a feed that is not a zip, and say what it is instead.
+
+    Checked before anything is read rather than left to `zipfile` to discover, because the
+    useful sentence is "this is an HTML page" - which is the usual way a hand download of a
+    GTFS feed goes wrong - and only the first bytes can say it.
+    """
+    if zipfile.is_zipfile(path):
+        return
+    with open(path, "rb") as handle:
+        head = handle.read(SNIFF_BYTES)
+    lowered = head.lstrip().lower()
+    what = (
+        "an HTML page" if lowered.startswith((b"<!doctype html", b"<html")) else "not a zip archive"
+    )
+    shown = head.decode("utf-8", errors="replace").strip()
+    raise FeedNotAZip(f"{path.name} is {what}, not a GTFS zip (it starts {shown!r})")
+
+
+def usable_feeds(feeds: dict[str, Path]) -> tuple[dict[str, Path], list[str]]:
+    """The feeds a build can load, and a sentence for each it cannot.
+
+    A missing file is skipped without a sentence, as it always was: a spec may name a feed
+    nobody has downloaded on this machine. A file that is present and is not a zip is a
+    different fact - somebody downloaded *something* - so it is named, and the other feeds
+    load anyway rather than waiting behind it.
+    """
+    usable: dict[str, Path] = {}
+    refused: list[str] = []
+    for name, path in feeds.items():
+        if not path.exists():
+            continue
+        try:
+            check_feed(path)
+        except FeedNotAZip as exc:
+            refused.append(f"gtfs {name}: {exc}")
+            continue
+        usable[name] = path
+    return usable, refused
+
+
 def _read_csv(archive: zipfile.ZipFile, member: str) -> Any:
     """Stream one GTFS table. A missing optional member is an empty table, not an error."""
     try:
@@ -304,6 +360,7 @@ def summarise_feed(path: Path, feed: str) -> list[StopSummary]:
     Streams `stop_times.txt`, which is the only member large enough to matter — 50,000 rows
     for BART, and two orders of magnitude more for a large bus operator.
     """
+    check_feed(path)
     with zipfile.ZipFile(path) as archive:
         stops: dict[str, StopSummary] = {}
         for row in _read_csv(archive, "stops.txt"):
@@ -428,8 +485,10 @@ __all__ = [
     "CALENDAR_DAYS",
     "GTFS_STOPS",
     "ROUTE_MODES",
+    "FeedNotAZip",
     "StopSummary",
     "added_service_days",
+    "check_feed",
     "day_types",
     "day_types_for",
     "load_gtfs",
@@ -438,4 +497,5 @@ __all__ = [
     "parse_time",
     "summaries_to_frame",
     "summarise_feed",
+    "usable_feeds",
 ]

@@ -516,3 +516,58 @@ def test_each_missing_source_is_named_separately(source: str) -> None:
     result = _run_bailouts(_Layers(**both))
     entry = next(c for c in result.coverage if c.source == source)
     assert not entry.checked
+
+
+# --- a feed that is not a feed (M26.1) ----------------------------------------
+
+
+def test_a_web_page_saved_as_a_feed_is_refused_by_name(tmp_path: Path) -> None:
+    """`data/gtfs/caltrain.zip` was the agency's developer page. `zipfile` would have said
+    "File is not a zip file"; the useful sentence is what the file is instead."""
+    from longrun.core.data.gtfs import FeedNotAZip
+
+    page = tmp_path / "caltrain.zip"
+    page.write_text('<!DOCTYPE html>\n<html lang="en">', encoding="utf-8")
+
+    with pytest.raises(FeedNotAZip, match="an HTML page, not a GTFS zip"):
+        summarise_feed(page, "caltrain")
+
+
+def test_a_bad_feed_is_named_and_the_good_ones_still_load(tmp_path: Path) -> None:
+    """A region build met one broken file and would have stopped with every other feed
+    unloaded behind it. A missing file is still skipped silently, as it always was."""
+    from longrun.core.data.gtfs import usable_feeds
+
+    good = _feed(tmp_path)
+    page = tmp_path / "page.zip"
+    page.write_bytes(b"\x00\x01 not a zip")
+
+    usable, refused = usable_feeds({"good": good, "page": page, "absent": tmp_path / "absent.zip"})
+
+    assert usable == {"good": good}
+    assert len(refused) == 1 and refused[0].startswith("gtfs page: page.zip is not a zip archive")
+
+
+def test_load_gtfs_refuses_a_web_page_before_connecting(tmp_path: Path) -> None:
+    """Exit 2 with the reason, and no database needed to say it."""
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+
+    page = tmp_path / "caltrain.zip"
+    page.write_text("<!DOCTYPE html><html>", encoding="utf-8")
+    result = CliRunner().invoke(
+        app,
+        [
+            "load-gtfs",
+            "--region",
+            "bayarea",
+            "--feeds",
+            f"caltrain={page}",
+            "--dsn",
+            "postgresql://nowhere/x",
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert "an HTML page" in result.output

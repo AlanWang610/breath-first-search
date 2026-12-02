@@ -323,12 +323,14 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     else:
         blocked.append("nhd (no huc4 in the spec)")
 
-    feeds = {name: path for name, path in ctx.spec.gtfs.items() if path.exists()}
-    if feeds:
-        from longrun.core.data.gtfs import load_gtfs
+    from longrun.core.data.gtfs import load_gtfs, usable_feeds
 
+    # A feed that is not a zip is named and skipped, and the rest still load (M26.1).
+    feeds, refused = usable_feeds(ctx.spec.gtfs)
+    blocked.extend(refused)
+    if feeds:
         counts["gtfs_stops"] = sum(load_gtfs(ctx.connection, ctx.spec.name, feeds).values())
-    else:
+    elif not refused:
         blocked.append("gtfs (no feeds in the spec)")
 
     from longrun.core.data.padus import load_padus
