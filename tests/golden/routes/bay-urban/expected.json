@@ -306,7 +306,7 @@
       "checked": false,
       "jurisdiction": "San Francisco Maritime National Historical Park (padus:NPS)",
       "kind": "closures",
-      "reason": "tier 1 wzdx.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: no page in pages.yaml covers padus:NPS where this route crosses it",
+      "reason": "tier 1 wzdx.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: pages.yaml refuses padus:NPS for closures: script rendered (Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY; the HTML states none of them)",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -360,7 +360,7 @@
       "checked": false,
       "jurisdiction": "San Francisco Maritime National Historical Park (padus:NPS)",
       "kind": "trail_status",
-      "reason": "tier 3 portal.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: no page in pages.yaml covers padus:NPS where this route crosses it",
+      "reason": "tier 3 portal.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: pages.yaml refuses padus:NPS for trail_status: script rendered (Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY; the HTML states none of them)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -414,7 +414,7 @@
       "checked": false,
       "jurisdiction": "San Francisco Maritime National Historical Park (padus:NPS)",
       "kind": "access_hours",
-      "reason": "tier 3 portal.nps_hours: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: no page in pages.yaml covers padus:NPS where this route crosses it",
+      "reason": "tier 3 portal.nps_hours: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: pages.yaml refuses padus:NPS for access_hours: script rendered (Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY; the HTML states none of them)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
