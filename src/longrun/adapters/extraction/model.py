@@ -189,16 +189,19 @@ class ModelExtractor:
         """
         from pydantic import ValidationError
 
+        zone = zone_of(request.polygon)
         features: list[Any] = []
         dropped: list[str] = []
         for closure in closures:
             try:
-                features.append(self._feature(closure, request))
+                features.append(self._feature(closure, request, zone))
             except (ValidationError, ValueError) as exc:
                 dropped.append(_first_error(exc))
         return features, dropped
 
-    def _feature(self, closure: ExtractedClosure, request: ExtractionRequest) -> Any:
+    def _feature(
+        self, closure: ExtractedClosure, request: ExtractionRequest, zone: str | None
+    ) -> Any:
         from longrun.core.models.features import Feature
 
         return Feature(
@@ -211,8 +214,8 @@ class ModelExtractor:
             confidence=min(float(closure.confidence), MAX_CONFIDENCE),
             tier=4,
             jurisdiction=request.jurisdiction.id,
-            start=_when(closure.starts),
-            end=_when(closure.ends),
+            start=_when(closure.starts, zone, end=False),
+            end=_when(closure.ends, zone, end=True),
             # What makes a record promotable: `draft_adapter` needs a URL and this is the
             # only place one can come from. `None` when the page named none, which is the
             # honest state and the one a promotion refuses rather than filling in.
@@ -221,15 +224,53 @@ class ModelExtractor:
         )
 
 
-def _when(value: str | None) -> Any:
-    """An ISO date the page gave, or nothing. Never a date this invented."""
-    from datetime import datetime
+def _when(value: str | None, zone: str | None, *, end: bool) -> Any:
+    """A date the page gave, as the naive UTC instant it names (ADR 0046), or nothing.
+
+    A page states local wall-clock dates, and a date alone is a whole local day: a start is
+    its first second, an end its last - "closed through the 30th" includes the 30th. Until
+    M22 this was a bare `fromisoformat`, which read "2026-09-30" as midnight at the *start*
+    of the 30th and as UTC: a closure ending that day had lifted before anyone reached it,
+    and every time on the page was off by the zone's offset. ADR 0046 named this function
+    as the one producer still emitting local times.
+
+    A stated offset is honoured. With no zone the clock is read as UTC, which is what it
+    was read as before; `zone_of` finds one for any corridor on land. Never a date this
+    invented: what will not parse is `None`, an open bound.
+    """
+    from datetime import UTC, datetime, time
+
+    from longrun.adapters.base import local_to_utc
 
     if not value:
         return None
+    text = value.strip()
     try:
-        return datetime.fromisoformat(value)
+        moment = datetime.fromisoformat(text)
     except ValueError:
+        return None
+    if moment.tzinfo is not None:
+        return moment.astimezone(UTC).replace(tzinfo=None)
+    if len(text) == 10:  # a date alone: YYYY-MM-DD
+        moment = datetime.combine(moment.date(), time(23, 59, 59) if end else time(0))
+    return local_to_utc(moment, zone) if zone else moment
+
+
+def zone_of(polygon: Any) -> str | None:
+    """The IANA zone at a corridor's centre, for reading a page's local dates.
+
+    The *place's* zone rather than the route's offset, for ADR 0046's reason: a date is
+    converted at its own date, so a closure straddling a DST change is right at both ends.
+    `None` when there is no shape to read or no zone covers it.
+    """
+    try:
+        import tzfpy
+        from shapely.geometry import shape
+
+        geometry = shape(polygon) if isinstance(polygon, dict) else polygon
+        centre = geometry.centroid
+        return tzfpy.get_tz(float(centre.x), float(centre.y)) or None
+    except Exception:  # noqa: BLE001 - no shape, or no zone covers it
         return None
 
 

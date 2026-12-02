@@ -529,3 +529,50 @@ def test_tier_four_reads_from_its_own_pool_and_names_its_ceiling(
     assert (budget.extraction_calls_used, budget.model_calls_used) == (1, 0)
     assert budget.model_tokens_used == 7
     assert any("tier-4 extraction ceiling" in note for note in budget.degradation)
+
+
+# --- M22.4: a date on a page is a local day that lasts until its end ---------
+
+
+def _dated(monkeypatch: pytest.MonkeyPatch, starts: str | None, ends: str | None) -> Feature:
+    result = _extract_with(
+        monkeypatch,
+        Extraction(closures=[ExtractedClosure(what="road closed", starts=starts, ends=ends)]),
+    )
+    assert result.features, result.reason
+    return result.features[0]
+
+
+def test_a_date_alone_is_a_whole_local_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ "Closed through the 30th" includes the 30th. `fromisoformat("2026-09-30")` read the
+    end as midnight at the *start* of the 30th, and as UTC - so a closure ending that day
+    had lifted before anyone reached it. The Riverways are on Central time: CDT in
+    September, five hours behind UTC."""
+    from datetime import datetime
+
+    feature = _dated(monkeypatch, "2026-09-01", "2026-09-30")
+
+    assert feature.start == datetime(2026, 9, 1, 5, 0)
+    assert feature.end == datetime(2026, 10, 1, 4, 59, 59)
+
+
+def test_a_local_time_is_converted_at_its_own_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each end converted at its own date (ADR 0046): CST in January is six hours behind,
+    CDT in March after the change is five."""
+    from datetime import datetime
+
+    feature = _dated(monkeypatch, "2026-01-15T08:00", "2026-03-20T08:00")
+
+    assert feature.start == datetime(2026, 1, 15, 14, 0)
+    assert feature.end == datetime(2026, 3, 20, 13, 0)
+
+
+def test_a_stated_offset_is_honoured_and_a_vague_date_is_an_open_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import datetime
+
+    feature = _dated(monkeypatch, "2026-09-30T08:00-07:00", "until further notice")
+
+    assert feature.start == datetime(2026, 9, 30, 15, 0)
+    assert feature.end is None, "a date nobody can read is not a date this invents"
