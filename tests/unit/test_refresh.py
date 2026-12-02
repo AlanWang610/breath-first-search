@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
@@ -20,6 +22,7 @@ from longrun.core.models.request import PlanRequest
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.refresh import rescore_plan
 from longrun.core.preferences.store import load_defaults
+from longrun.core.routing.custom_model import CustomModelParams, DrawnWith
 from longrun.core.scorers.freshness import TIME_INDEPENDENT
 
 MADE_AT = datetime(2026, 3, 15, 7, 30)
@@ -165,6 +168,34 @@ def test_a_refresh_reports_what_it_did_rather_than_what_the_route_looks_like(
     assert any("re-scored" in line and "carried" in line for line in lines)
     assert not any("same line" in line for line in lines)
     assert out.delta.finish_before != out.delta.finish_after
+
+
+@pytest.mark.parametrize("edit", [False, True], ids=["refresh", "edit"])
+def test_a_rescore_keeps_the_vector_the_line_was_drawn_with(tmp_path: Path, edit: bool) -> None:
+    """M25.1: neither a refresh nor an edit redraws, so neither forgets what drew the line.
+
+    The fresh manifest was seeded with the pins alone, so choosing an alternative on a plan
+    drawn with the runner's own fit stored `drawn_with: null` - the sheet then said nobody
+    routed it, and the UI's vector line went blank after the first gesture.
+    """
+    drawn = DrawnWith(
+        params=CustomModelParams(lts3=0.25), source="fitted", text="fitted for runner-1: lts3=0.25"
+    )
+    stored = _stored_plan(tmp_path)
+    stored = stored.model_copy(
+        update={"manifest": stored.manifest.model_copy(update={"drawn_with": drawn})}
+    )
+
+    out = rescore_plan(
+        stored,
+        _ctx(tmp_path, REFRESHED_AT),
+        start_at=REFRESHED_AT,
+        route=stored.route if edit else None,
+    )
+
+    assert out.plan.manifest.drawn_with == drawn
+    reloaded = Plan.model_validate_json(out.plan.model_dump_json())
+    assert reloaded.manifest.drawn_with == drawn
 
 
 def test_the_refreshed_plan_round_trips_through_json(tmp_path: Path) -> None:
