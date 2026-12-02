@@ -17,13 +17,13 @@ on a Saturday" a corridor query like every other scorer's.
 slices them per region; collapsing 50,000 BART stop times into 50 stop summaries at build
 time is exactly that, and it moves the cost off the ~3-minute plan budget (§6.4).
 
-What this gives up is `transit_at`'s exact departure board (§7.7). That is a tool rather
-than a scorer, it needs GTFS-RT to be worth much, and it should be added as its own path
-when something needs it — not smuggled in as a table nothing can read. M16 looked at
-building that path and did not: RT is delta-encoded against the static `stop_times` this
-module deliberately does not load, so it is two data paths rather than one, and a board is
-valid for thirty seconds against a cache keyed by the *day*
-([ADR 0043](../../../../docs/decisions/0043-gtfs-rt-departure-boards-are-not-built.md)).
+**The departure board has its own path now (M26, ADR 0065)**, and it is the one M16 said it
+should be: not a table smuggled onto a stop for nothing to read, but the timetable by
+service (`load_timetable`, below), a slice of it frozen beside a corridor's fixtures, and a
+`Timetable` seam a scorer is handed. It reads the *schedule*, not GTFS-RT: a plan is made
+for a date ahead, and a live feed describes the next hour. RT stays unbuilt for the reasons
+[ADR 0043](../../../../docs/decisions/0043-gtfs-rt-departure-boards-are-not-built.md)
+gives.
 
 **Feeds are named by the caller, not discovered.** §13 step 2 says "all intersecting GTFS
 feeds", and discovery needs a registry (the Mobility Database, transit.land) with its own

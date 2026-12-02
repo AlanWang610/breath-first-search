@@ -168,9 +168,9 @@ def load_gtfs(
 ) -> None:
     """Summarise GTFS feeds into `gtfs.stops` (scope 7.7).
 
-    One row per boardable stop carrying what serves it and when, not a timetable — every
-    `LayerStore` method is a corridor query, so a departures table would be unreachable by
-    any scorer. See `core/data/gtfs.py`.
+    One row per boardable stop carrying what serves it and when, for the corridor
+    question, and since M26.5 the timetable by service beside it, which a freeze slices for
+    a departure board (ADR 0065). See `core/data/gtfs.py`.
 
     Feeds are named rather than discovered: scope 13 asks for "all intersecting GTFS
     feeds", and discovery needs a registry with its own key and its own licence.

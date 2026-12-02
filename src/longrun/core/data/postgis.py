@@ -65,9 +65,10 @@ DEFAULT_LAYER_TABLES: dict[str, str] = {
     "buildings": "overture.buildings",
     "flowlines": "nhd.flowlines",
     "boundaries": "tiger.boundaries",
-    # Service *summaries* per stop, not a timetable: every LayerStore method is a
-    # corridor query, so precomputing at build time is what makes transit reachable
-    # through the seam at all. See core/data/gtfs.py.
+    # Service *summaries* per stop, for the corridor question "is a stop here useful at
+    # this hour". The timetable itself (`gtfs.departures` and its siblings, M26.5) is not
+    # a layer: a board is a lookup by stop and time, and reaches a plan through the
+    # `Timetable` seam instead (ADR 0065). See core/data/gtfs.py and core/data/timetable.py.
     "transit_stops": "gtfs.stops",
     # `national.load_fcc_bdc` writes this (M13.4), from a file somebody downloads by hand:
     # the FCC needs no credential and its CDN 403s every non-browser request. Mapped since
