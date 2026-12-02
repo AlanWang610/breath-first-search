@@ -3,7 +3,9 @@
   "hpms_vintage": null,
   "dem_resolution_m": 10.0,
   "canopy_version": null,
-  "gtfs_feed_versions": {},
+  "gtfs_feed_versions": {
+    "bart": "72"
+  },
   "adapter_versions": {},
   "layer_vintages": {
     "buildings": "overture-2026-08-19.0",
@@ -12,7 +14,7 @@
     "amenities": "2026-09-04",
     "railways": "2026-09-04",
     "flowlines": "nhd-hu4",
-    "transit_stops": "gtfs-bart",
+    "transit_stops": "gtfs-bart@72",
     "parks": "padus-4.1"
   },
   "extra": {

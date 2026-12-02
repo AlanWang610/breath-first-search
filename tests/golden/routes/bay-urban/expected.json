@@ -435,7 +435,7 @@
       "reason": null,
       "source": "transit_stops",
       "tier": null,
-      "vintage": "gtfs-bart"
+      "vintage": "gtfs-bart@72"
     },
     {
       "checked": true,
@@ -444,7 +444,7 @@
       "reason": null,
       "source": "transit_stops",
       "tier": null,
-      "vintage": "gtfs-bart"
+      "vintage": "gtfs-bart@72"
     },
     {
       "checked": true,

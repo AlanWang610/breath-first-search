@@ -166,15 +166,14 @@ something to do in passing.
 
 ## Known weakness
 
-**The `transit_stops` vintage is wrong and is left that way.** `snapshot.json` pins
-`transit_stops: "gtfs-mbta"` for a corridor with no transit agency.
-`PostGISLayerStore.vintage()` takes the most recent `meta.layer_vintage` row for the schema
-and has no idea which region is asking; no GTFS feed has ever been loaded for the Ozarks
-because none exists, so it returned Boston's. Nothing here reads a stop that came from Boston
-— the layer froze zero features — but the pin claims a feed this corridor does not have,
-which is the precise error this route exists to catch. Recorded in `snapshot.json`'s `extra`
-rather than hand-corrected: correcting it by hand would hide the finding, and fixing it
-properly means giving the store a region, which is more than a golden should change.
+**The `transit_stops` vintage was wrong, and M26.3 fixed it rather than hand-correcting it.**
+`snapshot.json` pinned `transit_stops: "gtfs-mbta"` for a corridor with no transit agency:
+`PostGISLayerStore.vintage()` took the most recent `meta.layer_vintage` row for the schema
+with no idea which region was asking, and no GTFS feed has ever been loaded for the Ozarks
+because none exists, so it returned Boston's. The store now takes a region, the pin is read
+off the frozen frame's own `feed` column, and re-freezing this route's empty stop layer
+removed the pin. The two coverage lines that carried `gtfs-mbta` now carry no vintage, which
+is the true answer for a corridor no agency serves.
 
 **Elevation is terrain-only.** `sun_exposure` reports `shade measured from dem; buildings and
 canopy unavailable` at a mean sky-view factor of 0.966, over a route under closed
