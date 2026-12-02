@@ -46,7 +46,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LABELS_DIR, PLANS_DIR, WORK_DIR } from "./playwright.config";
+import { LABELS_DIR, PLANS_DIR, PROFILE_PATH, WORK_DIR } from "./playwright.config";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -114,6 +114,10 @@ export default async function globalSetup(): Promise<void> {
   // Verdicts from an earlier run: the server writes this directory only when a test judges
   // something, so emptying it under a live server removes nothing the server is holding.
   fs.rmSync(LABELS_DIR, { recursive: true, force: true });
+
+  // No saved fit at the start of a run. The server reads the profile per request, so a test
+  // that needs one writes it to `PROFILE_PATH` and it is read on the next call.
+  fs.rmSync(path.dirname(PROFILE_PATH), { recursive: true, force: true });
 
   fs.rmSync(SEED_DIR, { recursive: true, force: true });
   fs.mkdirSync(SEED_DIR, { recursive: true });

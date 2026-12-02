@@ -47,6 +47,15 @@ export const PLANS_DIR = path.join(WORK_DIR, "plans");
  */
 export const LABELS_DIR = path.join(WORK_DIR, "labels");
 
+/**
+ * The preference profile the server reads (M25.3). Here, and never the runner's
+ * `~/.longrun/profile.yaml`: since M24 that file can hold a vector fitted to the runner's own
+ * answers, and a suite reading it would show a "your saved fit" choice on one machine and not
+ * on another. `tests/conftest.py` closed the same hole for pytest. `seed.ts` deletes the
+ * file, so a run starts with no fit; a test that needs one writes it.
+ */
+export const PROFILE_PATH = path.join(WORK_DIR, "profile", "profile.yaml");
+
 export const PORT = 8123;
 export const BASE_URL = `http://127.0.0.1:${PORT}`;
 
@@ -115,6 +124,8 @@ export default defineConfig({
       // A labeler of the suite's own, so the Judge panel can record — into `LABELS_DIR`.
       LONGRUN_LABELER: "gesture-suite",
       LONGRUN_LABELS_DIR: LABELS_DIR,
+      // A profile of the suite's own; see `PROFILE_PATH`.
+      LONGRUN_PROFILE_PATH: PROFILE_PATH,
     },
   },
 
