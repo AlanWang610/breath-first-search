@@ -47,6 +47,7 @@ PageRefusalReason = Literal[
     "script_rendered",  # the text is drawn by script; the HTML holds none of it
     "not_the_manager",  # the pages found are someone else's
     "needs_login",
+    "blocks_readers",  # refuses every non-browser request (a 403), so no plan could read it
     "private_land",  # a private manager; nothing public to read
     "too_large",  # past the text ceiling, and a page cut short reads as "nothing closed"
     "covered",  # a tier 1-3 adapter already answers; names it in `adapter`

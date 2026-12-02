@@ -26,7 +26,8 @@
 #   extent: {bbox: [...]}
 #   kind: closures
 #   reason: no_page                    # no_page | pdf_only | script_rendered | not_the_manager
-#                                      # | needs_login | private_land | too_large | covered
+#                                      # | needs_login | blocks_readers | private_land
+#                                      # | too_large | covered
 #   adapter: wzdx.modot                # only for `covered`
 #   checked: [...]                     # at least one
 #   read_on: 2026-12-02

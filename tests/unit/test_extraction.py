@@ -947,3 +947,18 @@ def test_a_recording_keeps_page_text_and_readings_out_of_the_cassette() -> None:
     assert [t for t, _, _ in cassette.keys()] == ["adapter.wzdx.modot"]
     assert sorted(t for t, _, _ in scratch.keys()) == sorted([PAGE_TOOL, READ_TOOL])
     assert routed.calls is cassette.calls
+
+
+# --- correction: a page whose content is drawn by script ---------------------
+
+
+def test_a_page_whose_content_is_drawn_by_script_is_not_nothing_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Riverways' conditions page: an "Alerts" heading with nothing under it until a
+    script fills it, and enough navigation and footer to clear the 200-character floor. A
+    reading of it must be a reason, never "checked, nothing closed"."""
+    result = _extract_with(monkeypatch, Extraction(content_missing=True, says_nothing=True))
+
+    assert not result.answered
+    assert result.reason and "drawn by script" in result.reason

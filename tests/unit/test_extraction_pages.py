@@ -165,3 +165,10 @@ def test_an_nps_unit_extent_is_the_units_own_boxes() -> None:
     assert riverways.boxes()
     assert riverways.meets(CORRIDOR.bounds)
     assert not riverways.meets((-122.5, 37.7, -122.3, 37.8))
+
+
+def test_a_site_that_refuses_every_automated_reader_is_its_own_reason(tmp_path: Path) -> None:
+    """kcparks.org answers a plain GET with a 403. No plan could read it either."""
+    book = read(_write(tmp_path, _refusal(reason="blocks_readers")))
+
+    assert [r.reason for r in book.refused] == ["blocks_readers"]

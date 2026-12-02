@@ -83,6 +83,10 @@ for when in dates_as_written whenever it says anything; a relative date ("next w
 For opening hours, one rule per facility, in OSM opening_hours syntax: "Mo-Su 06:00-22:00",
 "Mo-Fr 08:00-17:00; Sa,Su 09:00-17:00", "sunrise-sunset". Say what the rule applies to.
 
+If the part of the page that would state them is empty, or says it is loading - a
+heading with nothing under it, "Loading..." - the page draws it by script: set
+content_missing, never says_nothing. "Nothing closed" from an empty shell is a false answer.
+
 If the page states nothing of the kinds asked for, set says_nothing. A URL goes in
 source_url only if the page text states it; never construct or guess one.
 

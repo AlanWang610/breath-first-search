@@ -119,6 +119,17 @@ NOT_ABOUT_PUBLISHER_REASON = (
     "is reported"
 )
 
+#: Said when the part of a page that would state the kinds asked for is empty or still
+#: "loading": it is drawn by script, and its HTML states nothing (M22 correction). Found on
+#: the first real page `pages show` read - the Riverways' conditions page, whose "Alerts"
+#: heading has nothing under it until a script fills it from the NPS data API, and whose
+#: navigation and footer still clear `text.MIN_TEXT_CHARS`. Read as "nothing closed", it
+#: would have been the false negative tier 4 must never produce.
+SCRIPT_DRAWN_REASON = (
+    "the page's own content is drawn by script and its HTML states nothing to read, so "
+    "nothing is reported"
+)
+
 
 class ExtractedClosure(BaseModel):
     """One notice a page made - a closure, an alert - with its own uncertainty attached.
@@ -198,6 +209,11 @@ class Extraction(BaseModel):
         True,
         description="False if the page is not about the publisher named above - say so "
         "rather than reading it.",
+    )
+    content_missing: bool = Field(
+        False,
+        description="True if the section that would state the kinds asked for is empty or "
+        "says it is loading - the page draws it by script. Never report that as nothing.",
     )
     closures: list[ExtractedClosure] = Field(
         default_factory=list, description="Closures, restrictions and alerts the page states."
@@ -492,6 +508,8 @@ def to_result(
 
     if not answer.page_is_about_publisher:
         return AdapterResult(reason=NOT_ABOUT_PUBLISHER_REASON)
+    if answer.content_missing:
+        return AdapterResult(reason=SCRIPT_DRAWN_REASON)
     records: list[Any] = list(answer.hours if request.kind == "access_hours" else answer.closures)
     if answer.says_nothing or not records:
         # "The page says nothing" is a *checked* answer and a useful one - it is the
@@ -697,6 +715,7 @@ __all__ = [
     "READ_TOOL",
     "NO_FETCHER_REASON",
     "NO_READER_REASON",
+    "SCRIPT_DRAWN_REASON",
     "SPEED_SURVEY_REASON",
     "TIER_FOUR_KINDS",
     "WHOLE_JURISDICTION",
