@@ -47,6 +47,7 @@ from longrun.adapters.base import (
     scope_of,
     valid_jurisdiction_id,
 )
+from longrun.adapters.extraction.model import EXTRACTION_CEILING_REASON
 from longrun.adapters.extraction.seam import ExtractionRequest, Extractor, NullExtractor
 from longrun.core.models.context import DEADLINE_REASON
 
@@ -551,18 +552,25 @@ class AdapterRegistry:
         memo = (jurisdiction.id, kind, day.isoformat())
         result = self._extracted_memo.get(memo)
         if result is None:
-            live = bool(getattr(self._extractor, "live", True))
+            request = ExtractionRequest(
+                jurisdiction=jurisdiction, kind=kind, polygon=polygon, day=day
+            )
+            # Charged only for a request that would make a reading (M22.2): a live extractor
+            # with no page for this place answers with a sentence, and a sentence is not a
+            # fetch. An extractor that does not say is charged, as before.
+            wants = getattr(self._extractor, "wants", None)
+            charged = bool(getattr(self._extractor, "live", True)) and (
+                wants is None or bool(wants(request))
+            )
             spent = self._fetches.get(kind, 0)
-            if live and self._max_fetches is not None and spent >= self._max_fetches:
+            if charged and self._max_fetches is not None and spent >= self._max_fetches:
                 result = AdapterResult(reason=_ceiling_reason())
             else:
-                if live:
+                if charged:
                     self._fetches[kind] = spent + 1
                 try:
                     result = self._extractor.extract(
-                        ExtractionRequest(
-                            jurisdiction=jurisdiction, kind=kind, polygon=polygon, day=day
-                        ),
+                        request,
                         AdapterContext(
                             cache=self._cache,
                             budget=self._budget,
@@ -573,6 +581,10 @@ class AdapterRegistry:
                     )
                 except Exception as exc:  # noqa: BLE001 - a model is an enrichment
                     result = AdapterResult(reason=describe(exc))
+                if charged and result.key_missing:
+                    # Nothing was tried, so nothing was spent (ADR 0047 §4) - the rule a
+                    # keyed adapter with no key already follows in `_ask`.
+                    self._fetches[kind] = spent
                 self._extracted_memo[memo] = result
 
         attempts = (
@@ -715,7 +727,8 @@ def _outcome(result: AdapterResult) -> AttemptOutcome:
         return "answered"
     if result.key_missing:
         return "skipped"
-    if result.reason == _ceiling_reason():
+    if result.reason in (_ceiling_reason(), EXTRACTION_CEILING_REASON):
+        # Either ceiling is about this plan's budget, not about the source (M22.2).
         return "ceiling"
     if (result.reason or "").startswith(DEADLINE_REASON):
         # The plan's clock, not the source (M18): a ceiling ends the climb (ADR 0047 §3),

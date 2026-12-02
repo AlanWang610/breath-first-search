@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import Budget
@@ -89,18 +89,26 @@ def ask(
     prompt: str,
     *,
     budget: Budget | None = None,
+    site: Literal["plan", "extraction"] = "plan",
 ) -> Any | None:
     """Run one call at a fixed call site, or return `None`.
 
     The budget is charged **before** the call, not after: a call that was made and then
     failed still cost what it cost, and a counter that only records successes understates
     exactly the runs a reader would want to look at.
+
+    `site` says which pool pays (M22.2). Tier-4 extraction has its own, so a route through
+    four uncovered parks cannot spend the calls the trade-off sentences need; the four plan
+    sites share the other.
     """
     from longrun.core.models.context import BudgetExceeded
 
     if budget is not None:
         try:
-            budget.spend_model_call()
+            if site == "extraction":
+                budget.spend_extraction_call()
+            else:
+                budget.spend_model_call()
         except BudgetExceeded:
             return None
     try:

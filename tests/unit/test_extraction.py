@@ -423,3 +423,82 @@ def test_a_page_none_of_whose_records_can_be_read_is_not_an_empty_answer(
 
     assert not result.answered
     assert result.reason and result.reason.startswith("none of the page's 1 record(s)")
+
+
+# --- M22.2: tier 4 is metered on its own -------------------------------------
+
+
+def test_an_extractor_with_no_page_for_a_place_spends_no_fetch_slot() -> None:
+    """A live extractor answering "no page" was charged a slot per jurisdiction, so a route
+    through twenty uncovered parks spent the plan's whole per-kind ceiling on sentences."""
+    registry = _registry(ModelExtractor(pages=None))
+    crossed = [
+        Jurisdiction(id=f"padus:OTHF:{10 + i:02d}", level="park", name=f"Park {i}")
+        for i in range(MAX_ADAPTER_FETCHES + 4)
+    ]
+
+    found = registry.fetch("closures", crossed, CORRIDOR, DAY)
+
+    assert all("ceiling" not in (a.reason or "") for a in found.answers)
+    assert registry._fetches.get("closures", 0) == 0
+
+
+def test_an_extraction_with_no_key_is_a_skip_that_spends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No key means nothing was tried: a skipped attempt (ADR 0047 §4), and the slot it was
+    charged on the way in is given back - the rule a keyed adapter already follows."""
+    from longrun.agent import model as agent_model
+
+    def unavailable(*args: object, **kwargs: object) -> object:
+        raise agent_model.ModelUnavailable("ANTHROPIC_API_KEY is not set")
+
+    monkeypatch.setattr(agent_model, "build_agent", unavailable)
+    registry = _registry(ModelExtractor(pages=lambda request: "a page of text"))
+
+    answer = registry.fetch("closures", [UNCOVERED], CORRIDOR, DAY).answers[0]
+
+    assert not answer.checked
+    assert [a.outcome for a in answer.attempts] == ["skipped"]
+    assert registry._fetches.get("closures", 0) == 0
+
+
+class _Run:
+    output = Extraction(says_nothing=True)
+
+    def usage(self) -> object:
+        return type("Usage", (), {"total_tokens": 7})()
+
+
+class _Agent:
+    def run_sync(self, prompt: str) -> _Run:
+        return _Run()
+
+
+def test_tier_four_reads_from_its_own_pool_and_names_its_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`ModelExtractor` charged the plan's twelve model calls - the ones intent, trade-offs
+    and questions share - while `Budget`'s comment said tier 4 was capped elsewhere. It has
+    its own pool, and the reading past it is a named ceiling rather than a call `ask`
+    swallowed as "returned nothing"."""
+    from longrun.agent import model as agent_model
+
+    monkeypatch.setattr(agent_model, "build_agent", lambda *a, **k: _Agent())
+    budget = Budget(extraction_calls_max=1)
+    registry = AdapterRegistry(
+        SqliteCache(),
+        budget,
+        adapters=[],
+        extractor=ModelExtractor(pages=lambda request: "a page of text"),
+    )
+    second = Jurisdiction(id="padus:NGO:29", level="park", name="Current River Fee")
+
+    found = registry.fetch("closures", [UNCOVERED, second], CORRIDOR, DAY)
+
+    first, past = found.answers
+    assert first.checked and first.tier == 4
+    assert not past.checked and [a.outcome for a in past.attempts] == ["ceiling"]
+    assert (budget.extraction_calls_used, budget.model_calls_used) == (1, 0)
+    assert budget.model_tokens_used == 7
+    assert any("tier-4 extraction ceiling" in note for note in budget.degradation)

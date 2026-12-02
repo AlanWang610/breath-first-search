@@ -43,6 +43,11 @@ NO_SOURCE_REASON = (
 )
 
 
+#: Said when the plan's tier-4 reading pool is spent (M22.2). Read by the registry as a
+#: ceiling rather than a failure: it is a statement about this plan's budget, not the page.
+EXTRACTION_CEILING_REASON = "tier-4 extraction ceiling reached for this plan"
+
+
 class ExtractedClosure(BaseModel):
     """One statement a page made, with its own uncertainty attached."""
 
@@ -89,10 +94,21 @@ class ModelExtractor:
     """
 
     tier = 4
+    #: It reads pages, so the registry meters it - but only for a request it `wants`
+    #: (M22.2). `NullExtractor` says `False` here and is never charged.
+    live = True
 
     def __init__(self, pages: Any = None, budget: Budget | None = None) -> None:
         self.pages = pages
         self.budget = budget
+
+    def wants(self, request: ExtractionRequest) -> bool:
+        """Whether this request would make a reading - what the registry charges a slot for.
+
+        A jurisdiction with no page to read is a sentence, not a fetch, and charging it
+        spent the plan's per-kind ceiling on places nobody could have answered for.
+        """
+        return self.pages is not None
 
     def extract(self, request: ExtractionRequest, ctx: AdapterContext) -> AdapterResult:
         from longrun.adapters.base import AdapterResult
@@ -106,9 +122,18 @@ class ModelExtractor:
         try:
             agent = build_agent(Extraction, prompts.EXTRACTION)
         except ModelUnavailable as exc:
-            return AdapterResult(reason=str(exc))
+            # Nothing was tried, so it is a skip rather than a failure (ADR 0047 §4), the
+            # way a keyed adapter with no key is: the attempt says so and spends nothing.
+            return AdapterResult(reason=str(exc), key_missing=True)
 
-        answer = ask(agent, str(text), budget=self.budget or getattr(ctx, "budget", None))
+        budget = self.budget or ctx.budget
+        if budget.extraction_exhausted:
+            note = f"tier-4 extraction ceiling ({budget.extraction_calls_max} readings) reached"
+            if note not in budget.degradation:
+                budget.degradation.append(note)
+            return AdapterResult(reason=EXTRACTION_CEILING_REASON)
+
+        answer = ask(agent, str(text), budget=budget, site="extraction")
         if answer is None:
             return AdapterResult(reason="tier-4 extraction returned nothing")
         if answer.says_nothing or not answer.closures:
@@ -245,4 +270,11 @@ def _describe(closure: ExtractedClosure) -> str:
     return " ".join(parts)
 
 
-__all__ = ["MAX_CONFIDENCE", "NO_SOURCE_REASON", "Extraction", "ExtractedClosure", "ModelExtractor"]
+__all__ = [
+    "EXTRACTION_CEILING_REASON",
+    "MAX_CONFIDENCE",
+    "NO_SOURCE_REASON",
+    "Extraction",
+    "ExtractedClosure",
+    "ModelExtractor",
+]
