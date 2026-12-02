@@ -69,10 +69,13 @@ class NullExtractor:
 
     live = False
 
+    #: Since M22.11 every plan and every cassette recording is handed the real extractor
+    #: (`runtime.plan_extractor`), so this is said only by a registry built without one - a
+    #: region build's, or a test's. It used to be the sentence every plan printed, and
+    #: "nothing in this build fetches a page" stopped being true in M22.9.
     reason = (
-        "tier-4 extraction is not wired up: a model extractor exists "
-        "(adapters/extraction/model.py) and nothing in this build searches for or fetches "
-        "a jurisdiction's closure page for it to read"
+        "tier-4 extraction is not asked by this registry: it was built without an extractor, "
+        "which a region build or a test does and a plan never does"
     )
 
     def extract(self, request: ExtractionRequest, ctx: AdapterContext) -> AdapterResult:

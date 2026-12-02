@@ -32,6 +32,10 @@ def page_reader(settings: ModelSettings | None = None, *, agent: Any = None) -> 
     """
     settings = settings or settings_from_env()
     if agent is None:
+        if not settings.available:
+            # Asked before `build_agent`, which imports pydantic-ai first: every plan asks
+            # for a reader (M22.11), and one with no key should not pay for the import.
+            return None
         try:
             agent = build_agent(Extraction, prompts.EXTRACTION, settings)
         except ModelUnavailable:

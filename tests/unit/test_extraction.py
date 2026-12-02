@@ -883,3 +883,67 @@ def test_one_page_read_for_two_jurisdictions_is_one_reading() -> None:
     assert reader.calls == 1
     assert [(a.checked, a.count) for a in found.answers] == [(True, 1), (True, 1)]
     assert len(found.features) == 1
+
+
+# --- M22.11: every plan reads the curated pages ------------------------------
+
+
+def test_a_plan_is_handed_the_real_extractor(tmp_path: Any) -> None:
+    """`runtime.open_context` built its registry with no extractor, so every plan asked
+    `NullExtractor` - which said "nothing in this build fetches a page" until M22.9 made it
+    false. Every plan now asks the extractor that reads `pages.yaml`."""
+    from datetime import datetime
+
+    from longrun.adapters.extraction.pages import default_book
+    from longrun.core.models.geometry import Route, RoutePoint
+    from longrun.core.models.plan import SnapshotPins
+    from longrun.core.preferences.store import load_defaults
+    from longrun.runtime import open_context
+
+    route = Route(
+        id="r",
+        points=[
+            RoutePoint(lat=37.15, lon=-91.4 + i * 0.001, cum_dist_m=i * 90.0) for i in range(3)
+        ],
+    )
+    with open_context(
+        route=route,
+        root=tmp_path,
+        snapshot=SnapshotPins(),
+        start_at=datetime(2026, 12, 5, 8, 0),
+        profile=load_defaults(),
+        offline=True,
+    ) as ctx:
+        extractor = ctx.features._extractor  # type: ignore[union-attr]
+
+    assert isinstance(extractor, ModelExtractor)
+    assert extractor.book is default_book()
+    assert extractor.read is None, "the suite runs with no key"
+    assert "ANTHROPIC_API_KEY" in extractor.unavailable
+
+
+def test_a_recording_asks_the_extractor_a_plan_asks() -> None:
+    """`build_registry`'s own docstring: the day tier 4 is wired into planning and not into
+    recording, the two ask different questions and a golden replays a cassette that answers
+    none of the plan's."""
+    import inspect
+
+    from longrun.cli import freeze
+
+    source = inspect.getsource(freeze._record_adapters)
+    assert "extractor=plan_extractor()" in source
+
+
+def test_a_recording_keeps_page_text_and_readings_out_of_the_cassette() -> None:
+    from longrun.adapters.extraction.model import READ_TOOL
+    from longrun.adapters.extraction.text import PAGE_TOOL
+    from longrun.core.data.cache import RoutedCache
+
+    cassette, scratch = SqliteCache(), SqliteCache()
+    routed = RoutedCache(cassette, scratch, (PAGE_TOOL, READ_TOOL))
+    for tool in (PAGE_TOOL, READ_TOOL, "adapter.wzdx.modot"):
+        routed.put(tool, "h", "2026-12-05", {"x": 1})
+
+    assert [t for t, _, _ in cassette.keys()] == ["adapter.wzdx.modot"]
+    assert sorted(t for t, _, _ in scratch.keys()) == sorted([PAGE_TOOL, READ_TOOL])
+    assert routed.calls is cassette.calls

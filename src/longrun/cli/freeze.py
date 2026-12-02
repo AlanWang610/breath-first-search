@@ -576,19 +576,28 @@ def _record_adapters(route: Any, ctx: Any, when: datetime) -> list[str]:
     A WZDx feed for a past date can no more be re-fetched than a forecast can, so record
     before the pinned date arrives and treat the file as permanent.
     """
+    from longrun.adapters.extraction.model import READ_TOOL
+    from longrun.adapters.extraction.text import PAGE_TOOL
     from longrun.adapters.registry import build_registry
+    from longrun.core.data.cache import RoutedCache, SqliteCache
     from longrun.core.data.jurisdictions import (
         SCORED_KINDS,
         jurisdictions_for,
         route_jurisdictions,
     )
     from longrun.core.geo.segments import corridor, corridor_polygon
+    from longrun.runtime import plan_extractor
 
     scan = route_jurisdictions(route, ctx)
     if not scan.jurisdictions:
         return [f"adapters: nothing to ask - {'; '.join(scan.reasons) or 'no jurisdictions'}"]
 
-    registry = build_registry(ctx.cache, ctx.budget, offline=False)
+    # The extractor a plan asks (M22.11), so recording asks what replaying will. But a
+    # page's text may never enter a cassette (ADR 0063), and until a recording asks for
+    # readings by name (M22.15) neither may a reading: both go to a scratch cache that is
+    # thrown away when this returns.
+    cache = RoutedCache(ctx.cache, SqliteCache(), (PAGE_TOOL, READ_TOOL))
+    registry = build_registry(cache, ctx.budget, offline=False, extractor=plan_extractor())
     polygon = corridor_polygon(corridor(route))
     lines: list[str] = []
     # The questions a plan will put, and only those: each kind asks the jurisdictions its
