@@ -305,6 +305,34 @@ def read(path: Path = PAGES) -> PageBook:
     return book
 
 
+def append(path: Path, row: dict[str, Any]) -> list[LoadFailure]:
+    """Append one row to the list as text, re-read it, and revert if it no longer reads.
+
+    Text rather than a re-dump, so every comment a reviewer wrote survives (M22.14). The
+    file is checked whole after the write: a row that would add a load failure - a typo, a
+    page adopted twice - is taken back out, and the failures it caused are returned. Nothing
+    is returned when the row went in.
+    """
+    import yaml
+
+    before = path.read_text(encoding="utf-8")
+    baseline = len(read(path).failures)
+    text = before.rstrip("\n")
+    if text.endswith("pages: []"):
+        text = text[: -len(" []")]
+    block = yaml.safe_dump(
+        [row], sort_keys=False, allow_unicode=True, width=100, default_flow_style=None
+    )
+    indented = "\n".join(f"  {line}" if line else line for line in block.splitlines())
+    path.write_text(f"{text}\n{indented}\n", encoding="utf-8", newline="\n")
+    after = read(path)
+    if len(after.failures) > baseline:
+        path.write_text(before, encoding="utf-8", newline="\n")
+        return after.failures[baseline:] or after.failures
+    default_book.cache_clear()
+    return []
+
+
 @lru_cache(maxsize=1)
 def default_book() -> PageBook:
     """The committed list, read once per process."""
@@ -328,6 +356,7 @@ __all__ = [
     "PageRefusal",
     "PageRefusalReason",
     "PageRow",
+    "append",
     "default_book",
     "read",
 ]

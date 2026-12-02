@@ -261,8 +261,272 @@ def write_candidates(out: Path, searched: list[Discovery]) -> None:
     out.write_text(yaml.safe_dump(document, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 
+# --- review: show, adopt, refuse (M22.14) -------------------------------------------
+
+#: Hosts whose pages are works of the US federal government, and so public domain (17
+#: U.S.C. 105). A hint for the reviewer, never a decision: the row records what the site's
+#: own disclaimer says, and the user decided a reading of any adopted page may be committed
+#: (ADR 0063), so the basis is recorded rather than enforced.
+FEDERAL_HOSTS = (
+    "nps.gov",
+    "fs.usda.gov",
+    "usda.gov",
+    "blm.gov",
+    "fws.gov",
+    "doi.gov",
+    "usgs.gov",
+    "noaa.gov",
+    "usace.army.mil",
+)
+
+
+def licence_hint(url: str) -> tuple[str, str]:
+    """A suggested licence basis for a page, and the sentence that says why."""
+    host = url.split("://", 1)[-1].split("/", 1)[0].lower()
+    if any(host == h or host.endswith("." + h) for h in FEDERAL_HOSTS):
+        return (
+            "public_domain",
+            "a federal page: a work of the US federal government is public domain "
+            "(17 U.S.C. 105) - cite the site's disclaimer as evidence",
+        )
+    return (
+        "none",
+        "a state, local or private page: not public domain by default (ADR 0038) - record "
+        "what its terms say",
+    )
+
+
+def suggested_zone(extent: dict[str, Any]) -> str | None:
+    """The IANA zone at an extent's centre, for a row's `zone`."""
+    from longrun.adapters.extraction.pages import Extent
+
+    try:
+        boxes = Extent.model_validate(extent).boxes()
+        import tzfpy
+
+        west, south, east, north = boxes[0]
+        return tzfpy.get_tz((west + east) / 2, (south + north) / 2) or None
+    except Exception:  # noqa: BLE001 - a hint, not a decision
+        return None
+
+
+def _picked(
+    candidates: Path | None, target: int, candidate: int | None
+) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]:
+    """One target from a candidates file, the candidate chosen, and the whole entry."""
+    import yaml
+
+    if candidates is None or not candidates.is_file():
+        typer.echo(f"error: no candidates file at {candidates}", err=True)
+        raise typer.Exit(code=2)
+    entries = (yaml.safe_load(candidates.read_text(encoding="utf-8")) or {}).get("targets") or []
+    if not 0 <= target < len(entries):
+        typer.echo(
+            f"error: --target {target} is not in {candidates} (0-{len(entries) - 1})", err=True
+        )
+        raise typer.Exit(code=2)
+    entry = entries[target]
+    if candidate is None:
+        return entry["target"], None, entry
+    found = entry.get("candidates") or []
+    if not 0 <= candidate < len(found):
+        typer.echo(f"error: target {target} has no --candidate {candidate}", err=True)
+        raise typer.Exit(code=2)
+    return entry["target"], found[candidate], entry
+
+
+def _extent(bbox: str | None, nps_unit: str | None) -> dict[str, Any] | None:
+    if nps_unit:
+        return {"nps_unit": nps_unit}
+    if bbox:
+        return {"bbox": [float(v) for v in bbox.split(",")]}
+    return None
+
+
+@pages.command("show")
+def show_command(
+    candidates: Path | None = typer.Argument(None, help="A candidates file from `discover`."),
+    target: int = typer.Option(0, "--target", help="Which target in the file."),
+    candidate: int = typer.Option(0, "--candidate", help="Which of its candidates."),
+    url: str | None = typer.Option(None, "--url", help="Show this page instead (hand mode)."),
+    bbox: str | None = typer.Option(None, "--bbox", help="W,S,E,N, for --url's zone."),
+    nps_unit: str | None = typer.Option(None, "--nps-unit", help="NPS unit, for --url's zone."),
+) -> None:
+    """Fetch one page and show what tier 4 would read: its text, a licence hint, a zone.
+
+    A plain GET - no model, no search, nothing billed - through the same reader a plan uses
+    (`http.get_bytes`, `text.page_text`), so a page it refuses here is one a plan would.
+    """
+    from longrun.adapters.base import AdapterContext
+    from longrun.adapters.extraction.text import PageRefused, page_text
+    from longrun.adapters.http import get_bytes
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.models.context import Budget
+
+    extent = _extent(bbox, nps_unit)
+    if url is None:
+        found_target, picked, _ = _picked(candidates, target, candidate)
+        assert picked is not None
+        url, extent = str(picked["url"]), found_target["extent"]
+        typer.echo(f"target:    {found_target['jurisdiction']} ({found_target.get('name')})")
+        typer.echo(f"publisher: {picked.get('publisher')} - {picked.get('why', '')}")
+    typer.echo(f"page:      {url}")
+    try:
+        body, content_type = get_bytes(url, AdapterContext(cache=SqliteCache(), budget=Budget()))
+        text = page_text(body, content_type)
+    except PageRefused as exc:
+        typer.echo(f"refused:   {exc}")
+        raise typer.Exit(code=1) from exc
+    except Exception as exc:  # noqa: BLE001 - a fetch that failed is the answer here
+        typer.echo(f"failed:    {type(exc).__name__}: {exc}")
+        raise typer.Exit(code=1) from exc
+    basis, why = licence_hint(url)
+    typer.echo(f"type:      {content_type or 'not declared'}")
+    typer.echo(f"text:      {len(text):,} characters")
+    typer.echo(f"licence:   {basis} - {why}")
+    typer.echo(f"zone:      {suggested_zone(extent) if extent else 'give --bbox or --nps-unit'}")
+    typer.echo("")
+    typer.echo(text[:1200] + ("\n..." if len(text) > 1200 else ""))
+
+
+@pages.command("adopt")
+def adopt_command(
+    candidates: Path | None = typer.Argument(None, help="A candidates file from `discover`."),
+    target: int = typer.Option(0, "--target", help="Which target in the file."),
+    candidate: int = typer.Option(0, "--candidate", help="Which of its candidates."),
+    kinds: str = typer.Option(..., "--kinds", help="What the page states, comma-separated."),
+    licence: str | None = typer.Option(None, "--licence", help="public_domain or none."),
+    evidence: str | None = typer.Option(None, "--evidence", help="Where the terms were read."),
+    zone: str | None = typer.Option(None, "--zone", help="IANA zone; default from the extent."),
+    note: str | None = typer.Option(None, "--note", help="Anything a later reader needs."),
+    jurisdiction: str | None = typer.Option(None, "--jurisdiction", help="Hand mode: the id."),
+    bbox: str | None = typer.Option(None, "--bbox", help="Hand mode: W,S,E,N."),
+    nps_unit: str | None = typer.Option(None, "--nps-unit", help="Hand mode: an NPS unit."),
+    publisher: str | None = typer.Option(None, "--publisher", help="Hand mode: who runs it."),
+    url: str | None = typer.Option(None, "--url", help="Hand mode: the page."),
+    pages_path: Path | None = typer.Option(None, "--pages", help="The list (default: packaged)."),
+) -> None:
+    """Adopt a page into `pages.yaml`: from a candidate, or by hand with --jurisdiction --url.
+
+    Appended as text and the list re-read; a row that would not load is taken back out and
+    named, and nothing is written.
+    """
+    from longrun.adapters.extraction.pages import PAGES, PageRow
+
+    today = date.today().isoformat()
+    if jurisdiction or url:
+        if not (jurisdiction and url and publisher):
+            typer.echo("error: hand mode needs --jurisdiction, --url and --publisher", err=True)
+            raise typer.Exit(code=2)
+        extent, found_by, checked = _extent(bbox, nps_unit), "hand", [url]
+    else:
+        found_target, picked, entry = _picked(candidates, target, candidate)
+        assert picked is not None
+        jurisdiction, url, publisher = (
+            found_target["jurisdiction"],
+            picked["url"],
+            picked["publisher"],
+        )
+        extent, found_by = found_target["extent"], "discovery"
+        checked = [c["url"] for c in entry.get("candidates") or []] + list(
+            entry.get("composed") or []
+        )
+    assert jurisdiction is not None and url is not None
+    basis, _ = licence_hint(url)
+    row: dict[str, Any] = {
+        "status": "adopted",
+        "jurisdiction": jurisdiction,
+        **({"extent": extent} if extent else {}),
+        "publisher": publisher,
+        "url": url,
+        "kinds": [k.strip() for k in kinds.split(",") if k.strip()],
+        "zone": zone or (suggested_zone(extent) if extent else None),
+        "licence": {"basis": licence or basis, "evidence": evidence or url, "read_on": today},
+        "read_on": today,
+        "found_by": found_by,
+        "checked": checked,
+        **({"note": note} if note else {}),
+    }
+    _write(pages_path or PAGES, row, PageRow)
+
+
+@pages.command("refuse")
+def refuse_command(
+    candidates: Path | None = typer.Argument(None, help="A candidates file from `discover`."),
+    target: int = typer.Option(0, "--target", help="Which target in the file."),
+    reason: str = typer.Option(..., "--reason", help="no_page, pdf_only, ... (closed set)."),
+    note: str = typer.Option(..., "--note", help="What was found, in a sentence."),
+    kinds: str | None = typer.Option(None, "--kinds", help="Default: the target's kinds."),
+    adapter: str | None = typer.Option(None, "--adapter", help="For `covered`: who answers."),
+    checked: list[str] = typer.Option([], "--checked", help="What was read; repeatable."),
+    jurisdiction: str | None = typer.Option(None, "--jurisdiction", help="Hand mode: the id."),
+    bbox: str | None = typer.Option(None, "--bbox", help="Hand mode: W,S,E,N."),
+    nps_unit: str | None = typer.Option(None, "--nps-unit", help="Hand mode: an NPS unit."),
+    pages_path: Path | None = typer.Option(None, "--pages", help="The list (default: packaged)."),
+) -> None:
+    """Refuse a jurisdiction's page in `pages.yaml`, one row per kind, saying why and what
+    was checked - from a discovery's target, or by hand with --jurisdiction."""
+    from longrun.adapters.extraction.pages import PAGES, PageRefusal
+
+    if jurisdiction:
+        extent, wanted, read = _extent(bbox, nps_unit), kinds, list(checked)
+    else:
+        found_target, _, entry = _picked(candidates, target, None)
+        jurisdiction, extent = found_target["jurisdiction"], found_target["extent"]
+        wanted = kinds or ",".join(found_target["kinds"])
+        read = [c["url"] for c in entry.get("candidates") or []] + list(entry.get("composed") or [])
+        if entry.get("reason"):
+            read.append(f"longrun pages discover: {entry['reason']}")
+        read += list(checked)
+    if not wanted:
+        typer.echo("error: hand mode needs --kinds", err=True)
+        raise typer.Exit(code=2)
+    for kind in (k.strip() for k in wanted.split(",") if k.strip()):
+        row: dict[str, Any] = {
+            "status": "refused",
+            "jurisdiction": jurisdiction,
+            **({"extent": extent} if extent else {}),
+            "kind": kind,
+            "reason": reason,
+            **({"adapter": adapter} if adapter else {}),
+            "checked": read,
+            "read_on": date.today().isoformat(),
+            "note": note,
+        }
+        _write(pages_path or PAGES, row, PageRefusal)
+
+
+def _write(path: Path, row: dict[str, Any], model: Any) -> None:
+    """Validate one row, append it, and say what happened - or why nothing was written."""
+    from pydantic import ValidationError
+
+    from longrun.adapters.extraction.pages import _first, append
+
+    try:
+        model.model_validate(row)
+    except ValidationError as exc:
+        typer.echo(f"error: {_first(exc)}; nothing written", err=True)
+        raise typer.Exit(code=2) from exc
+    failures = append(path, row)
+    if failures:
+        for failure in failures:
+            typer.echo(f"error: {failure.name}: {failure.reason}; nothing written", err=True)
+        raise typer.Exit(code=2)
+    kind = row.get("kind") or ",".join(row.get("kinds", []))
+    typer.echo(f"{row['status']} {row['jurisdiction']} for {kind} in {path}")
+
+
 def register(app: typer.Typer) -> None:
     app.add_typer(pages)
 
 
-__all__ = ["DEFAULT_CANDIDATES", "pages", "register", "route_targets", "write_candidates"]
+__all__ = [
+    "DEFAULT_CANDIDATES",
+    "FEDERAL_HOSTS",
+    "licence_hint",
+    "pages",
+    "register",
+    "route_targets",
+    "suggested_zone",
+    "write_candidates",
+]
