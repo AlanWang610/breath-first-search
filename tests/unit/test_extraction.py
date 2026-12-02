@@ -537,7 +537,7 @@ def test_an_extraction_with_no_key_is_a_skip_that_spends_nothing(
 
     assert not answer.checked
     assert [a.outcome for a in answer.attempts] == ["skipped"]
-    assert answer.reason == "no key"
+    assert answer.reason == f"{PAGE_URL} is adopted for closures; no key"
     assert registry._fetches.get("closures", 0) == 0
 
 

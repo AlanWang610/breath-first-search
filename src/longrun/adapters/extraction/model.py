@@ -328,8 +328,12 @@ class ModelExtractor:
             return self._from_record(recorded, row, request)
         if self.read is None:
             # Nothing was tried, so it is a skip rather than a failure (ADR 0047 §4), the
-            # way a keyed adapter with no key is: the attempt says so and spends nothing.
-            return AdapterResult(reason=self.unavailable, key_missing=True)
+            # way a keyed adapter with no key is: the attempt says so and spends nothing -
+            # and names the page it would have read, which is the part a reader can act on.
+            return AdapterResult(
+                reason=f"{row.url} is adopted for {request.kind}; {self.unavailable}",
+                key_missing=True,
+            )
         if self.fetch is None:
             return AdapterResult(reason=NO_FETCHER_REASON)
         budget = self.budget or ctx.budget

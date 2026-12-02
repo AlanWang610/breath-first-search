@@ -72,3 +72,124 @@ pages:
     read_on: '2026-12-02'
     note: Riverways land PAD-US files under another federal manager; the Riverways' own pages draw their
       alerts and hours by script, and their HTML states none of them
+  - status: refused
+    jurisdiction: padus:CITY:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: trail_status
+    reason: blocks_readers
+    checked: ['https://kcparks.org/', 'https://kcparks.org/park-rules/']
+    read_on: '2026-12-02'
+    note: Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan
+      could read it
+  - status: refused
+    jurisdiction: padus:CITY:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: access_hours
+    reason: blocks_readers
+    checked: ['https://kcparks.org/', 'https://kcparks.org/park-rules/']
+    read_on: '2026-12-02'
+    note: Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan
+      could read it
+  - status: refused
+    jurisdiction: padus:PVT:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: trail_status
+    reason: private_land
+    checked: ['PAD-US: manager type PVT, unit Legacy']
+    read_on: '2026-12-02'
+    note: a private landowner, which publishes nothing a plan may read
+  - status: refused
+    jurisdiction: padus:PVT:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: access_hours
+    reason: private_land
+    checked: ['PAD-US: manager type PVT, unit Legacy']
+    read_on: '2026-12-02'
+    note: a private landowner, which publishes nothing a plan may read
+  - status: adopted
+    jurisdiction: padus:NGO:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    publisher: The Nelson-Atkins Museum of Art
+    url: https://nelson-atkins.org/visit/
+    kinds: [access_hours]
+    zone: America/Chicago
+    licence: {basis: none, evidence: 'https://nelson-atkins.org/visit/', read_on: '2026-12-02'}
+    read_on: '2026-12-02'
+    found_by: hand
+    checked: ['https://nelson-atkins.org/visit/']
+    note: states the Donald J. Hall Sculpture Park's grounds hours (sunrise to sundown) beside the museum's
+      building hours, which tier 4 passes over
+  - status: refused
+    jurisdiction: padus:NGO:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: trail_status
+    reason: no_page
+    checked: ['https://nelson-atkins.org/visit/']
+    read_on: '2026-12-02'
+    note: a museum and its sculpture park post no trail alerts
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: goga}
+    kind: closures
+    reason: script_rendered
+    checked: ['https://www.nps.gov/goga/planyourvisit/conditions.htm']
+    read_on: '2026-12-02'
+    note: Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: goga}
+    kind: trail_status
+    reason: script_rendered
+    checked: ['https://www.nps.gov/goga/planyourvisit/conditions.htm']
+    read_on: '2026-12-02'
+    note: Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: goga}
+    kind: access_hours
+    reason: script_rendered
+    checked: ['https://www.nps.gov/goga/planyourvisit/conditions.htm']
+    read_on: '2026-12-02'
+    note: Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: safr}
+    kind: closures
+    reason: script_rendered
+    checked: ['https://www.nps.gov/safr/planyourvisit/conditions.htm', 'https://www.nps.gov/safr/planyourvisit/hours.htm']
+    read_on: '2026-12-02'
+    note: SF Maritime's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: safr}
+    kind: trail_status
+    reason: script_rendered
+    checked: ['https://www.nps.gov/safr/planyourvisit/conditions.htm', 'https://www.nps.gov/safr/planyourvisit/hours.htm']
+    read_on: '2026-12-02'
+    note: SF Maritime's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: safr}
+    kind: access_hours
+    reason: script_rendered
+    checked: ['https://www.nps.gov/safr/planyourvisit/conditions.htm', 'https://www.nps.gov/safr/planyourvisit/hours.htm']
+    read_on: '2026-12-02'
+    note: SF Maritime's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
