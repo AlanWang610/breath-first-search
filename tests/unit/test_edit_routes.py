@@ -244,3 +244,61 @@ def test_an_area_already_in_the_policy_is_not_sent_twice() -> None:
     redraw(pad, router)  # type: ignore[arg-type]
 
     assert router.asked["avoid_polygons"] == [area]
+
+
+# --- redrawing a stored plan with the vector it was drawn with ----------------
+
+
+def _stored(drawn: object = None):  # type: ignore[no-untyped-def]
+    from datetime import date
+
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.models.plan import Manifest, Plan
+    from longrun.core.models.request import PlanRequest
+
+    request = PlanRequest(
+        date=date(2026, 3, 15),
+        start=LatLon(lat=BASE_LAT, lon=BASE_LON),
+        end=LatLon(lat=BASE_LAT, lon=BASE_LON + 10 * STEP_DEG),
+    )
+    return Plan(id="p", request=request, route=_line(), manifest=Manifest(drawn_with=drawn))
+
+
+def test_a_stored_plan_drawn_with_a_fit_is_redrawn_with_that_fit() -> None:
+    """M25.2: `longrun edit reroute` built its scratchpad with the default policy, so a plan
+    drawn with the runner's own fit was redrawn neutral - and the comment beside it said the
+    policy was the plan's own. The vector comes from `manifest.drawn_with`, built the way
+    `cli/plan.py` built it."""
+    from longrun.core.plan.edits import carrier, redraw
+    from longrun.core.routing.custom_model import CustomModelParams, DrawnWith, to_custom_model
+
+    fitted = CustomModelParams(lts3=0.25, path_bonus=0.5)
+    stored = _stored(DrawnWith(params=fitted, source="fitted", text="fitted for runner-1"))
+    router = _StubRouter()
+    redraw(carrier(stored), router)  # type: ignore[arg-type]
+
+    sent = router.asked["custom_model"]
+    assert sent, "a fitted plan was redrawn with no custom model"
+    assert sent == to_custom_model(fitted, stored.profile)
+
+
+def test_a_stored_plan_asked_neutral_is_redrawn_neutral() -> None:
+    """The runner's fit is not what drew an `asked-neutral` line, so it does not draw the next."""
+    from longrun.core.plan.edits import carrier, redraw
+    from longrun.core.routing.custom_model import DrawnWith
+
+    stored = _stored(DrawnWith(source="asked-neutral", text="neutral, as asked"))
+    router = _StubRouter()
+    redraw(carrier(stored), router)  # type: ignore[arg-type]
+
+    assert router.asked["custom_model"] is None
+
+
+def test_a_plan_with_no_recorded_vector_is_redrawn_neutral() -> None:
+    """Repair mode, or a plan stored before M24: nothing to carry, so stock `foot_priority`."""
+    from longrun.core.plan.edits import carrier
+
+    pad = carrier(_stored(None))
+
+    assert pad.policy.custom_model is None
+    assert pad.plan_id == "p" and pad.route is not None
