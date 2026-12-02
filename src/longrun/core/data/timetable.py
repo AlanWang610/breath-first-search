@@ -251,8 +251,14 @@ def board(
     if stop is None:
         return unread("stop_not_in_timetable", f"{stop_key} is not in the frozen timetable")
 
+    terms: dict[str, Any] = {
+        "vintage": feed.vintage,
+        "licence": feed.licence,
+        "attribution": feed.attribution,
+    }
+
     def no(code: Any, reason: str) -> DepartureBoard:
-        return unread(code, reason, station=stop.name).model_copy(update={"vintage": feed.vintage})
+        return unread(code, reason, station=stop.name).model_copy(update=terms)
 
     if feed.uses_frequencies:
         return no(
@@ -311,6 +317,8 @@ def board(
         checked=True,
         caveat=caveat,
         vintage=feed.vintage,
+        licence=feed.licence,
+        attribution=feed.attribution,
     )
 
     if not any(t.date() == day for t, _ in candidates):

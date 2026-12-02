@@ -87,6 +87,10 @@ class DepartureBoard(BaseModel):
     #: train, or tomorrow's first - so an empty board still says when the next one is.
     first_after: datetime | None = None
     vintage: str | None = None
+    #: The feed's licence and the credit it requires, carried from the region spec through the
+    #: slice so a sheet can print them without naming an agency in code (M26.11).
+    licence: str | None = None
+    attribution: str | None = None
 
     @property
     def next_in_min(self) -> float | None:
