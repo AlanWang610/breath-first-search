@@ -1,0 +1,241 @@
+"""Discovery: a search proposes candidates, and only URLs its searches returned (M22.13).
+
+No model and no search here. A fake agent answers with real pydantic-ai message parts - a
+`NativeToolReturnPart` is what the web search's results arrive as - so what is under test is
+the rule that matters: a candidate URL must have been in the results. The live search is the
+`network` test at the bottom, which is billed and skips without a key.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip("pydantic_ai", reason="the `agent` extra is not installed")
+
+from pydantic_ai.messages import ModelResponse, NativeToolReturnPart, TextPart  # noqa: E402
+from typer.testing import CliRunner  # noqa: E402
+
+from longrun.agent.discovery import (  # noqa: E402
+    Candidate,
+    Found,
+    Target,
+    cached_discover,
+    discover,
+    prompt_for,
+    searched_urls,
+)
+from longrun.cli.main import app  # noqa: E402
+from longrun.core.data.cache import SqliteCache  # noqa: E402
+from longrun.core.models.context import Budget  # noqa: E402
+
+OFFICIAL = "https://www.nps.gov/ozar/planyourvisit/conditions.htm"
+TARGET = Target(
+    jurisdiction="padus:NPS",
+    name="Ozark National Scenic Riverway",
+    kinds=["trail_status", "access_hours"],
+    extent={"nps_unit": "ozar"},
+    state="Missouri",
+    parks=["ozar"],
+)
+
+
+def _results(*urls: str) -> list[Any]:
+    return [
+        ModelResponse(
+            parts=[
+                NativeToolReturnPart(
+                    tool_name="web_search",
+                    content=[{"type": "web_search_result", "url": u, "title": "t"} for u in urls],
+                ),
+                TextPart(content="Here is what I found, including https://made-up.example/x"),
+            ]
+        )
+    ]
+
+
+@dataclass
+class _Run:
+    output: Found
+    messages: list[Any]
+
+    def all_messages(self) -> list[Any]:
+        return self.messages
+
+
+@dataclass
+class _Agent:
+    output: Found
+    results: list[str]
+    prompts: list[str] = field(default_factory=list)
+
+    def run_sync(self, prompt: str) -> _Run:
+        self.prompts.append(prompt)
+        return _Run(self.output, _results(*self.results))
+
+
+def test_only_a_url_the_searches_returned_is_a_candidate() -> None:
+    """A URL is the one thing on a row a reviewer cannot check by reading it, so one the
+    model composed - a plausible path on the right domain - is dropped and reported. URLs
+    in the model's own text do not count as searched."""
+    composed = "https://www.nps.gov/ozar/alerts.htm"
+    agent = _Agent(
+        Found(
+            candidates=[
+                Candidate(url=OFFICIAL + "#top", publisher="NPS", kinds=["trail_status"]),
+                Candidate(url=composed, publisher="NPS"),
+                Candidate(url="https://made-up.example/x", publisher="?"),
+            ]
+        ),
+        results=[OFFICIAL + "/", "https://www.nps.gov/ozar/index.htm"],
+    )
+
+    found = discover(TARGET, agent, Budget())
+
+    assert [c.url for c in found.candidates] == [OFFICIAL + "#top"]
+    assert found.composed == [composed, "https://made-up.example/x"]
+    assert found.searched == 2
+
+
+def test_a_url_counts_as_searched_only_from_a_search_result() -> None:
+    """Read from the native tool returns - the results themselves - never from the model's
+    own text, which is where a composed URL would come from."""
+    seen = searched_urls(_results("https://WWW.NPS.GOV/ozar/", "https://www.nps.gov/ozar/x#y"))
+
+    assert seen == {"https://www.nps.gov/ozar", "https://www.nps.gov/ozar/x"}
+    assert "https://made-up.example/x" not in seen
+
+
+def test_a_search_whose_every_url_was_composed_says_so() -> None:
+    agent = _Agent(Found(candidates=[Candidate(url="https://x.example/a", publisher="x")]), [])
+
+    found = discover(TARGET, agent, Budget())
+
+    assert not found.candidates
+    assert found.reason == "every URL the model gave was missing from its search results"
+
+
+def test_discovery_spends_its_own_budget_before_the_call() -> None:
+    agent = _Agent(Found(none_found="the park posts alerts only on social media"), [])
+    budget = Budget(model_calls_max=1)
+
+    first = discover(TARGET, agent, budget)
+    second = discover(TARGET, agent, budget)
+
+    assert first.reason == "the park posts alerts only on social media"
+    assert second.reason and "budget exhausted" in second.reason
+    assert len(agent.prompts) == 1
+
+
+def test_a_search_that_fails_is_the_targets_reason() -> None:
+    class Failing:
+        def run_sync(self, prompt: str) -> Any:
+            raise RuntimeError("overloaded")
+
+    assert discover(TARGET, Failing(), Budget()).reason == "RuntimeError: overloaded"
+
+
+def test_a_second_run_the_same_day_replays_from_the_users_cache() -> None:
+    agent = _Agent(Found(candidates=[Candidate(url=OFFICIAL, publisher="NPS")]), results=[OFFICIAL])
+    cache = SqliteCache()
+
+    cached_discover(TARGET, agent, Budget(), cache, model="m", today=date(2026, 12, 5))
+    again = cached_discover(TARGET, agent, Budget(), cache, model="m", today=date(2026, 12, 5))
+
+    assert [c.url for c in again.candidates] == [OFFICIAL]
+    assert len(agent.prompts) == 1
+
+
+def test_the_prompt_says_who_and_where_in_words_a_search_engine_knows() -> None:
+    """A PAD-US code is opaque to a search engine, and `padus:CITY:29`'s name is only the
+    first park PAD-US listed under it."""
+    prompt = prompt_for(
+        Target(
+            jurisdiction="padus:CITY:29",
+            name="Neighborhood 407",
+            kinds=["access_hours"],
+            extent={"bbox": [-94.66, 39.01, -94.55, 39.08]},
+            state="Missouri",
+            places=["Kansas City"],
+        )
+    )
+
+    assert "the city's parks department (padus:CITY:29)" in prompt
+    assert "in Missouri around Kansas City" in prompt
+    assert "opening hours" in prompt
+
+
+# --- the command --------------------------------------------------------------
+
+runner = CliRunner()
+
+
+def test_a_dry_run_lists_a_goldens_targets_and_searches_nothing() -> None:
+    result = runner.invoke(app, ["pages", "discover", "--golden", "ozarks-thin", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "padus:NPS (Ozark National Scenic Riverway) at ozar" in result.output
+    assert "3 target(s); --dry-run searched none" in result.output
+
+
+def test_a_jurisdiction_a_page_already_answers_for_is_not_a_target() -> None:
+    from longrun.adapters.extraction.pages import Extent, PageBook, PageLicence, PageRow
+    from longrun.cli.pages import _route_inputs, route_targets
+
+    route, root, pins = _route_inputs("ozarks-thin", None, None, None)
+    adopted = PageRow(
+        status="adopted",
+        jurisdiction="padus:NPS",
+        extent=Extent(nps_unit="ozar"),
+        publisher="NPS",
+        url=OFFICIAL,
+        kinds=("trail_status", "access_hours"),
+        zone="America/Chicago",
+        licence=PageLicence(basis="public_domain", evidence=OFFICIAL, read_on=date(2026, 12, 5)),
+        read_on=date(2026, 12, 5),
+        found_by="hand",
+    )
+
+    found = route_targets(
+        route, root, pins, ["trail_status", "access_hours"], PageBook(adopted=[adopted])
+    )
+
+    assert sorted(t.jurisdiction for t in found) == ["padus:NGO:29", "padus:OTHF"]
+
+
+def test_discovery_does_not_run_offline_or_without_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    args = ["pages", "discover", "--jurisdiction", "padus:NPS", "--bbox", "-91.5,37.1,-91.3,37.2"]
+
+    no_key = runner.invoke(app, args)
+    assert no_key.exit_code == 2 and "ANTHROPIC_API_KEY" in no_key.output
+
+    monkeypatch.setenv("LONGRUN_OFFLINE", "1")
+    offline = runner.invoke(app, args)
+    assert offline.exit_code == 2 and "does not run offline" in offline.output
+
+
+# --- the live search: billed, and only with a key ----------------------------
+
+
+@pytest.mark.network
+def test_a_live_search_finds_the_riverways_own_page(tmp_path: Path) -> None:
+    """One real search (up to five web searches and one model call), for a park whose page
+    is not in doubt. Skips without a key, and is never part of the hermetic suite."""
+    from pydantic_ai import models
+
+    from longrun.agent.discovery import search_agent
+    from longrun.agent.model import settings_from_env
+
+    settings = settings_from_env()
+    if not settings.available or not os.environ.get("ANTHROPIC_API_KEY"):
+        pytest.skip("ANTHROPIC_API_KEY is not set")
+    with models.override_allow_model_requests(True):
+        found = discover(TARGET, search_agent(settings), Budget(model_calls_max=1))
+
+    assert found.candidates, found.reason
+    assert all("nps.gov" in c.url for c in found.candidates)

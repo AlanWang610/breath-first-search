@@ -221,6 +221,17 @@ class PageBook:
             and (row.extent is None or bounds is None or row.extent.meets(bounds))
         ]
 
+    def decided(self, request: ExtractionRequest) -> bool:
+        """Whether a row adopts or refuses a page for this jurisdiction and kind here - what
+        `longrun pages discover` asks before searching, so nothing decided is searched twice."""
+        bounds = _bounds(request.polygon)
+        return bool(self.select(request)) or any(
+            refusal.jurisdiction == request.jurisdiction.id
+            and refusal.kind == request.kind
+            and (refusal.extent is None or bounds is None or refusal.extent.meets(bounds))
+            for refusal in self.refused
+        )
+
     def reason(self, request: ExtractionRequest) -> str:
         """The sentence for a jurisdiction no page answers for here."""
         jid = request.jurisdiction.id

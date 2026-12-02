@@ -271,6 +271,19 @@ class AdapterRegistry:
             if matches(a, kind, jurisdiction)
         ]
 
+    def keyless_claimants(self, kind: FeatureKind, jurisdiction: Jurisdiction) -> list[str]:
+        """The tier 1-3 adapters that answer for this jurisdiction with no key (M22.13).
+
+        What `longrun pages discover` asks before searching: a jurisdiction such an adapter
+        covers needs no page, and one covered only by a keyed adapter still does - the key
+        may be missing where the plan runs, and a golden is recorded without one.
+        """
+        return [
+            a.name
+            for a in self._adapters
+            if matches(a, kind, jurisdiction) and int(a.tier) <= 3 and key_of(a) is None
+        ]
+
     def fetch(
         self,
         kind: FeatureKind,

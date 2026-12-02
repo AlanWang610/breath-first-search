@@ -19,6 +19,7 @@ from longrun.cli import (
     jobs,
     label,
     metrics,
+    pages,
     plan,
     refresh,
     region,
@@ -68,6 +69,7 @@ history.register(app)
 metrics.register(app)
 tune.register(app)
 label.register(app)
+pages.register(app)
 api.register(app)
 transit.register(app)
 

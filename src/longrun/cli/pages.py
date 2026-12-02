@@ -1,0 +1,268 @@
+"""`longrun pages`: find, show, adopt and refuse the pages tier 4 reads (M22.13, M22.14).
+
+`pages.yaml` is the only place a tier-4 page comes from at plan time (M22.8). These commands
+are how it grows. `discover` asks a model to search for a jurisdiction's own page and writes
+candidates to a file outside the tree; it never writes a row. A person reads a candidate
+with `show` and decides with `adopt` or `refuse` (ADR 0064).
+
+`discover` is billed - web searches and a model call per target - so it refuses to run
+offline or without a key, and `--dry-run` lists the targets it would search without
+searching any.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import typer
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.adapters.extraction.pages import PageBook
+    from longrun.agent.discovery import Discovery, Target
+    from longrun.core.models.geometry import Route
+    from longrun.core.models.plan import SnapshotPins
+
+pages = typer.Typer(
+    name="pages",
+    help="Tier-4 pages: discover candidates, show one, adopt or refuse it (M22.13).",
+    no_args_is_help=True,
+)
+
+#: Where `discover` writes its candidates: under `data/`, which is gitignored. A candidate is
+#: a proposal from a search, and nothing a search proposed belongs in the tree unreviewed.
+DEFAULT_CANDIDATES = Path("data/pages/candidates.yaml")
+
+#: The kinds tier 4 reads.
+ALL_KINDS = "closures,trail_status,access_hours"
+
+#: How far a target's box reaches past the corridor, in degrees (about 2 km): a page about a
+#: city's parks answers for more than the strip the route ran along.
+PAD_DEG = 0.02
+
+
+@pages.command("discover")
+def discover_command(
+    golden: str | None = typer.Option(None, "--golden", help="A golden route by name."),
+    route_path: Path | None = typer.Option(None, "--route", help="A route GPX."),
+    fixtures: Path | None = typer.Option(None, "--fixtures", help="Layers for --route."),
+    snapshot_path: Path | None = typer.Option(None, "--snapshot", help="Pins for --route."),
+    jurisdiction: str | None = typer.Option(None, "--jurisdiction", help="One id to search."),
+    bbox: str | None = typer.Option(None, "--bbox", help="W,S,E,N for --jurisdiction."),
+    name: str | None = typer.Option(None, "--name", help="What --jurisdiction is called."),
+    kinds: str = typer.Option(ALL_KINDS, "--kinds", help="Comma-separated kinds to look for."),
+    max_targets: int = typer.Option(10, "--max-targets", min=1, help="Searches, at most."),
+    out: Path = typer.Option(DEFAULT_CANDIDATES, "--out", help="Where candidates are written."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="List targets; search nothing."),
+) -> None:
+    """Search for the pages a route's tier-4 jurisdictions have none of, and write candidates.
+
+    Targets come from a golden (`--golden`), a route (`--route --fixtures`), or one
+    jurisdiction (`--jurisdiction --bbox`). A target is a jurisdiction the route sends to tier
+    4 - no tier 1-3 adapter answers for it without a key - with no adopted or refused page
+    where the route crosses it. Billed: refused offline, or with no model key.
+    """
+    from longrun.adapters.extraction.pages import default_book
+
+    wanted = [k.strip() for k in kinds.split(",") if k.strip()]
+    book = default_book()
+    if jurisdiction:
+        if not bbox:
+            typer.echo("error: --jurisdiction needs --bbox W,S,E,N", err=True)
+            raise typer.Exit(code=2)
+        found = [_explicit_target(jurisdiction, bbox, name, wanted)]
+    else:
+        route, root, pins = _route_inputs(golden, route_path, fixtures, snapshot_path)
+        found = route_targets(route, root, pins, wanted, book)
+
+    if not found:
+        typer.echo("no targets: every tier-4 jurisdiction on this route is decided or covered")
+        return
+    for index, target in enumerate(found):
+        place = target.extent.get("nps_unit") or ",".join(f"{v:g}" for v in target.extent["bbox"])
+        typer.echo(f"[{index}] {target.jurisdiction} ({target.name}) at {place}: {target.kinds}")
+    if dry_run:
+        typer.echo(f"{len(found)} target(s); --dry-run searched none")
+        return
+
+    searched = _search(found[:max_targets])
+    if len(found) > max_targets:
+        typer.echo(f"searched the first {max_targets} of {len(found)} targets (--max-targets)")
+    write_candidates(out, searched)
+    typer.echo(f"wrote {out}: review with `longrun pages show {out} --target N --candidate M`")
+
+
+def _search(targets: list[Target]) -> list[Discovery]:
+    """Search each target, through the user's cache, on a budget of its own."""
+    from longrun.agent.discovery import cached_discover, search_agent
+    from longrun.agent.model import settings_from_env
+    from longrun.core.data.cache import SqliteCache, cache_path_from_env, offline_from_env
+    from longrun.core.models.context import Budget
+
+    if offline_from_env():
+        typer.echo("error: discovery searches the web; it does not run offline", err=True)
+        raise typer.Exit(code=2)
+    settings = settings_from_env()
+    if not settings.available:
+        typer.echo(f"error: {settings.missing_reason}", err=True)
+        raise typer.Exit(code=2)
+
+    agent = search_agent(settings)
+    budget = Budget(model_calls_max=len(targets))
+    out: list[Discovery] = []
+    with SqliteCache(cache_path_from_env()) as cache:
+        for target in targets:
+            found = cached_discover(
+                target, agent, budget, cache, model=settings.name, today=date.today()
+            )
+            kept = ", ".join(c.url for c in found.candidates) or found.reason or "nothing"
+            dropped = f"; dropped {len(found.composed)} composed URL(s)" if found.composed else ""
+            typer.echo(f"{target.jurisdiction}: {kept}{dropped}")
+            out.append(found)
+    typer.echo(f"{budget.model_calls_used} model call(s), {budget.model_tokens_used} token(s)")
+    return out
+
+
+def route_targets(
+    route: Route, root: Path, pins: SnapshotPins, kinds: list[str], book: PageBook
+) -> list[Target]:
+    """The jurisdictions a route sends to tier 4 with no page decided, one target each.
+
+    What a plan would ask, found the way a plan finds it: the route's jurisdictions from its
+    fixtures, the kinds each scorer asks, and the production registry's claimants. A
+    stateless PAD-US code is skipped - no page may answer for it - and so is anything a
+    keyless tier 1-3 adapter covers, or `pages.yaml` already decides. The National Park
+    Service is searched per park unit the corridor meets, because one page per park is how
+    the parks publish.
+    """
+    from longrun.adapters.extraction.pages import Extent, _qualified
+    from longrun.adapters.extraction.seam import ExtractionRequest
+    from longrun.adapters.portals.nps_units import units_meeting
+    from longrun.agent.discovery import Target
+    from longrun.core.data.jurisdictions import jurisdictions_for, route_jurisdictions
+    from longrun.core.geo.segments import corridor, corridor_polygon
+    from longrun.core.preferences.store import load_defaults
+    from longrun.runtime import open_context
+
+    today = date.today()
+    start = datetime.combine(today, time(8))
+    with open_context(
+        route=route, root=root, snapshot=pins, start_at=start, profile=load_defaults(), offline=True
+    ) as ctx:
+        scan = route_jurisdictions(route, ctx)
+        registry = ctx.features
+        polygon = corridor_polygon(corridor(route))
+        west, south, east, north = polygon.bounds
+        state = next((j.name for j in scan.jurisdictions if j.level == "state"), None)
+        places = [j.name for j in scan.jurisdictions if j.level == "place" and j.name]
+        box = (
+            round(west - PAD_DEG, 2),
+            round(south - PAD_DEG, 2),
+            round(east + PAD_DEG, 2),
+            round(north + PAD_DEG, 2),
+        )
+
+        targets: dict[tuple[str, str], Target] = {}
+        for kind in kinds:
+            for found in jurisdictions_for(kind, scan):  # type: ignore[arg-type]
+                try:
+                    _qualified(found.id)
+                except ValueError:
+                    continue
+                if registry is not None and registry.keyless_claimants(kind, found):  # type: ignore[attr-defined]
+                    continue
+                if book.decided(ExtractionRequest(found, kind, polygon, today)):  # type: ignore[arg-type]
+                    continue
+                extents: list[dict[str, Any]]
+                if found.id == "padus:NPS":
+                    extents = [{"nps_unit": code} for code in units_meeting(polygon.bounds)]
+                else:
+                    extents = [{"bbox": list(box)}]
+                for extent in extents:
+                    Extent.model_validate(extent)
+                    key = (found.id, str(extent))
+                    if key in targets:
+                        targets[key].kinds.append(kind)
+                        continue
+                    targets[key] = Target(
+                        jurisdiction=found.id,
+                        name=found.name,
+                        kinds=[kind],
+                        extent=extent,
+                        state=state,
+                        places=places,
+                        parks=[extent["nps_unit"]] if "nps_unit" in extent else [],
+                    )
+    return list(targets.values())
+
+
+def _explicit_target(jurisdiction: str, bbox: str, name: str | None, kinds: list[str]) -> Target:
+    from longrun.adapters.extraction.pages import Extent, _qualified
+    from longrun.agent.discovery import Target
+
+    try:
+        _qualified(jurisdiction)
+        box = [float(v) for v in bbox.split(",")]
+        Extent(bbox=tuple(box))  # type: ignore[arg-type]
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    return Target(jurisdiction=jurisdiction, name=name, kinds=kinds, extent={"bbox": box})
+
+
+def _route_inputs(
+    golden: str | None,
+    route_path: Path | None,
+    fixtures: Path | None,
+    snapshot_path: Path | None,
+) -> tuple[Route, Path, SnapshotPins]:
+    from longrun.core.models.plan import SnapshotPins
+    from longrun.goldens import DEFAULT_GOLDENS_DIR, find_golden
+    from longrun.tools.base import read_route
+
+    if golden:
+        directory = find_golden(DEFAULT_GOLDENS_DIR, golden)
+        if directory is None or not (directory / "route.gpx").is_file():
+            typer.echo(f"error: no golden {golden!r} with a route.gpx", err=True)
+            raise typer.Exit(code=2)
+        route_path, fixtures = directory / "route.gpx", directory / "fixtures"
+        snapshot_path = directory / "snapshot.json"
+    if route_path is None or fixtures is None:
+        typer.echo("error: give --golden, --route with --fixtures, or --jurisdiction", err=True)
+        raise typer.Exit(code=2)
+    pins = (
+        SnapshotPins.model_validate_json(snapshot_path.read_text(encoding="utf-8"))
+        if snapshot_path is not None and snapshot_path.is_file()
+        else SnapshotPins()
+    )
+    return read_route(str(route_path)), fixtures, pins
+
+
+def write_candidates(out: Path, searched: list[Discovery]) -> None:
+    """The review file: every target, what its search proposed, and what it dropped."""
+    import yaml
+
+    document: dict[str, Any] = {
+        "written_on": date.today().isoformat(),
+        "note": "candidates from `longrun pages discover`; none is a row until adopted",
+        "targets": [
+            {
+                "target": found.target.model_dump(mode="json"),
+                "candidates": [c.model_dump(mode="json") for c in found.candidates],
+                "composed": found.composed,
+                "reason": found.reason,
+                "searched": found.searched,
+            }
+            for found in searched
+        ],
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(yaml.safe_dump(document, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+def register(app: typer.Typer) -> None:
+    app.add_typer(pages)
+
+
+__all__ = ["DEFAULT_CANDIDATES", "pages", "register", "route_targets", "write_candidates"]
