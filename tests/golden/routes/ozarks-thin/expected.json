@@ -279,7 +279,7 @@
       "checked": false,
       "jurisdiction": "Current River Fee (padus:NGO:29)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "no page in pages.yaml covers padus:NGO:29 where this route crosses it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -288,7 +288,7 @@
       "checked": false,
       "jurisdiction": "Ozark National Scenic Riverway (padus:NPS)",
       "kind": "trail_status",
-      "reason": "tier 3 portal.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "tier 3 portal.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: no page in pages.yaml covers padus:NPS where this route crosses it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -297,7 +297,7 @@
       "checked": false,
       "jurisdiction": "Ozark National Scenic Riverway (padus:OTHF)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "no page in pages.yaml covers padus:OTHF where this route crosses it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -306,7 +306,7 @@
       "checked": false,
       "jurisdiction": "Current River Fee (padus:NGO:29)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "no page in pages.yaml covers padus:NGO:29 where this route crosses it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -315,7 +315,7 @@
       "checked": false,
       "jurisdiction": "Ozark National Scenic Riverway (padus:NPS)",
       "kind": "access_hours",
-      "reason": "tier 3 portal.nps_hours: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "tier 3 portal.nps_hours: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: no page in pages.yaml covers padus:NPS where this route crosses it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -324,7 +324,7 @@
       "checked": false,
       "jurisdiction": "Ozark National Scenic Riverway (padus:OTHF)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "no page in pages.yaml covers padus:OTHF where this route crosses it",
       "source": "access_hours",
       "tier": null,
       "vintage": null

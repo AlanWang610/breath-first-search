@@ -279,7 +279,7 @@
       "checked": false,
       "jurisdiction": "South Park (padus:CITY)",
       "kind": "closures",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -288,7 +288,7 @@
       "checked": false,
       "jurisdiction": "Brannan Street Wharf (padus:JNT)",
       "kind": "closures",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:JNT names every such manager in the country, so no page may be matched to it",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -297,7 +297,7 @@
       "checked": false,
       "jurisdiction": "Yerba Buena Gardens (padus:NGO)",
       "kind": "closures",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:NGO names every such manager in the country, so no page may be matched to it",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -306,7 +306,7 @@
       "checked": false,
       "jurisdiction": "San Francisco Maritime National Historical Park (padus:NPS)",
       "kind": "closures",
-      "reason": "tier 1 wzdx.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "tier 1 wzdx.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: no page in pages.yaml covers padus:NPS where this route crosses it",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -315,7 +315,7 @@
       "checked": false,
       "jurisdiction": "101 California Plaza (padus:PVT)",
       "kind": "closures",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:PVT names every such manager in the country, so no page may be matched to it",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -333,7 +333,7 @@
       "checked": false,
       "jurisdiction": "South Park (padus:CITY)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -342,7 +342,7 @@
       "checked": false,
       "jurisdiction": "Brannan Street Wharf (padus:JNT)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:JNT names every such manager in the country, so no page may be matched to it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -351,7 +351,7 @@
       "checked": false,
       "jurisdiction": "Yerba Buena Gardens (padus:NGO)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:NGO names every such manager in the country, so no page may be matched to it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -360,7 +360,7 @@
       "checked": false,
       "jurisdiction": "San Francisco Maritime National Historical Park (padus:NPS)",
       "kind": "trail_status",
-      "reason": "tier 3 portal.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "tier 3 portal.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: no page in pages.yaml covers padus:NPS where this route crosses it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -369,7 +369,7 @@
       "checked": false,
       "jurisdiction": "101 California Plaza (padus:PVT)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:PVT names every such manager in the country, so no page may be matched to it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -387,7 +387,7 @@
       "checked": false,
       "jurisdiction": "South Park (padus:CITY)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -396,7 +396,7 @@
       "checked": false,
       "jurisdiction": "Brannan Street Wharf (padus:JNT)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:JNT names every such manager in the country, so no page may be matched to it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -405,7 +405,7 @@
       "checked": false,
       "jurisdiction": "Yerba Buena Gardens (padus:NGO)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:NGO names every such manager in the country, so no page may be matched to it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -414,7 +414,7 @@
       "checked": false,
       "jurisdiction": "San Francisco Maritime National Historical Park (padus:NPS)",
       "kind": "access_hours",
-      "reason": "tier 3 portal.nps_hours: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "tier 3 portal.nps_hours: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: no page in pages.yaml covers padus:NPS where this route crosses it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -423,7 +423,7 @@
       "checked": false,
       "jurisdiction": "101 California Plaza (padus:PVT)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:PVT names every such manager in the country, so no page may be matched to it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
