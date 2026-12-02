@@ -53,7 +53,9 @@ touched it. This one keeps the caveat honest.
 
 ## Fixtures: four layers, not nine
 
-`ways`, `amenities`, `transit_stops` and `dem`, copied from `bay-urban`. The first three
+`ways`, `amenities`, `transit_stops` and `dem`, copied from `bay-urban`, and since M26.8
+`transit_timetable.json`: BART v72's departures from the same six stops, so a bailout says
+when the next train leaves. It is byte for byte `bay-urban`'s slice. The first three
 are what make `bailouts` and `services_along` *answer* rather than abstain — and a route
 with no flags gives the loop nothing to do, which would pin zero rounds and detect no
 regression in them. `buildings`, `parks`, `railways`, `flowlines` and `nodes` would be

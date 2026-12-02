@@ -15,7 +15,8 @@
     "railways": "2026-09-04",
     "flowlines": "nhd-hu4",
     "transit_stops": "gtfs-bart@72",
-    "parks": "padus-4.1"
+    "parks": "padus-4.1",
+    "transit_timetable": "gtfs-bart@72"
   },
   "extra": {
     "buildings": "Overture 2026-08-19.0 buildings theme, via duckdb over S3",

@@ -33,6 +33,7 @@ figure has something to measure. Peak irradiance is 279 W/m² against the synthe
 | Parks | PAD-US | **absent** — that loader is still M3 |
 | Railways, flowlines | OSM, USGS NHD HUC4 1805 | real — 162 railway ways, and **zero** flowlines, which is the right answer downtown |
 | Transit stops | BART GTFS, summarised per stop | real — 6 stops in the corridor, service spans per day type |
+| Transit timetable | BART GTFS v72, sliced for those stops (M26.8) | real — 5,466 departures, 5 services, 20 calendar exceptions, 357 KB; committed on the grant ADR 0066 records |
 
 All fifteen implemented scorers now measure. `transit` flags the finish: Fort Mason is
 1.9 km from Embarcadero station, past the 1 km an endpoint counts as served within, so
