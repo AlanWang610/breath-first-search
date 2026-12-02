@@ -440,6 +440,15 @@
     {
       "checked": true,
       "jurisdiction": null,
+      "kind": "transit_departures",
+      "reason": "outside the window gtfs-bart@72 declares, 2026-01-12 to 2026-08-30; read from its calendar",
+      "source": "transit_timetable",
+      "tier": null,
+      "vintage": "gtfs-bart@72"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
       "kind": "bailout_transit",
       "reason": null,
       "source": "transit_stops",
@@ -454,6 +463,15 @@
       "source": "ways",
       "tier": null,
       "vintage": "2026-09-04"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "bailout_departures",
+      "reason": "outside the window gtfs-bart@72 declares, 2026-01-12 to 2026-08-30; read from its calendar",
+      "source": "transit_timetable",
+      "tier": null,
+      "vintage": "gtfs-bart@72"
     },
     {
       "checked": true,
@@ -930,6 +948,16 @@
       "worst": []
     },
     "bailouts": {
+      "departures": {
+        "boards": 1,
+        "next_in_min": [
+          4.1
+        ],
+        "read": 1,
+        "reasons": {
+          "departures": 1
+        }
+      },
       "flags": {
         "hard": 0,
         "soft": 0
@@ -1368,6 +1396,16 @@
       "worst": []
     },
     "transit": {
+      "departures": {
+        "boards": 1,
+        "next_in_min": [
+          2.6
+        ],
+        "read": 1,
+        "reasons": {
+          "departures": 1
+        }
+      },
       "flags": {
         "hard": 0,
         "soft": 1
