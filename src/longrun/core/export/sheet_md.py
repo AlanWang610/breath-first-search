@@ -261,7 +261,12 @@ def _manifest_section(plan: Plan) -> list[str]:
         "DEM resolution (m)": snapshot.dem_resolution_m,
         "Canopy version": snapshot.canopy_version,
     }
-    recorded = {k: v for k, v in pins.items() if v is not None}
+    recorded: dict[str, object] = {k: v for k, v in pins.items() if v is not None}
+    # Scope 6.4 names GTFS feed versions among the pins, and until M26.3 nothing filled them.
+    if snapshot.gtfs_feed_versions:
+        recorded["GTFS feeds"] = ", ".join(
+            f"{feed} {version}" for feed, version in sorted(snapshot.gtfs_feed_versions.items())
+        )
     if recorded:
         out.extend(f"- {k}: {v}" for k, v in recorded.items())
     else:

@@ -368,3 +368,27 @@ def test_vintage_prefers_a_region_row_over_a_national_one(
         )
         assert postgis_store.vintage("ways") == "region-2026-09-01"
     conn.rollback()
+
+
+def test_a_region_scoped_vintage_never_answers_with_another_regions_row(conn: Any) -> None:
+    """M26.3: unscoped, `ozarks-thin` pinned Boston's GTFS feed for a county with no agency.
+
+    A region with no row of its own and no national row has no vintage. A region with two
+    sources in one schema - two feeds - names both, in a stable order.
+    """
+    tables = {"ways": f"{TEST_SCHEMA}.ways"}
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage) VALUES "
+            "(%s, '_pytest_b', 'bayarea', 'feed-b@2'), "
+            "(%s, '_pytest_a', 'bayarea', 'feed-a@1'), "
+            "(%s, '_pytest_m', 'boston', 'feed-m@9')",
+            (TEST_SCHEMA, TEST_SCHEMA, TEST_SCHEMA),
+        )
+        bay = PostGISLayerStore(conn, tables=tables, region="bayarea")
+        kc = PostGISLayerStore(conn, tables=tables, region="kcmetro")
+
+        assert bay.vintage("ways") == "feed-a@1+feed-b@2"
+        assert kc.vintage("ways") is None
+        assert kc.source_vintage("ways", "_pytest_m") == "feed-m@9"
+    conn.rollback()

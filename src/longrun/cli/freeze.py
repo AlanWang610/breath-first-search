@@ -182,6 +182,11 @@ def freeze_fixture(
         "--dem",
         help="DEM to clip: a path or a /vsicurl/ URL. A remote one may not exit; see below.",
     ),
+    region: str | None = typer.Option(
+        None,
+        "--region",
+        help="Region whose vintages to pin. Default: the route's snapshot.json `region`.",
+    ),
 ) -> None:
     """Freeze a route's corridor from PostGIS into committed fixtures.
 
@@ -230,6 +235,11 @@ def freeze_fixture(
     out.mkdir(parents=True, exist_ok=True)
     box = corridor(route, buffer_m=buffer_m)
     pins = SnapshotPins()
+    snapshot = out.parent / "snapshot.json"
+    # M26.3: a vintage is asked of the region the route is in. Unscoped, it was the newest
+    # row for the schema anywhere, and `ozarks-thin` pinned Boston's feed.
+    region = region or _snapshot_region(snapshot)
+    refrozen: set[str] = set()
 
     with connection:
         # `--schema` is the option `PostGISLayerStore`'s `tables` parameter exists for: a
@@ -243,7 +253,7 @@ def freeze_fixture(
             if schema
             else None
         )
-        store = PostGISLayerStore(connection, tables=tables)
+        store = PostGISLayerStore(connection, tables=tables, region=region)
         for layer in wanted:
             # A layer that does not exist is reported and skipped, never written as an
             # empty file: an empty GeoPackage in a fixture is indistinguishable from a
@@ -251,8 +261,13 @@ def freeze_fixture(
             if not store.has_layer(layer):
                 typer.echo(f"skipped {layer}: no such table in this database")
                 continue
-            count = _write_layer(_everything_in_corridor(store, layer, box), out / f"{layer}.gpkg")
-            vintage = store.vintage(layer)
+            frame = _everything_in_corridor(store, layer, box)
+            count = _write_layer(frame, out / f"{layer}.gpkg")
+            refrozen.add(layer)
+            if layer == "transit_stops":
+                vintage = _transit_vintage(store, frame, pins)
+            else:
+                vintage = store.vintage(layer)
             if vintage is not None:
                 pins.layer_vintages[layer] = vintage
                 # Scope 6.4 asks for the extract date by name, and until the OSM loader
@@ -266,13 +281,47 @@ def freeze_fixture(
         pins.dem_resolution_m = _clip_dem(dem, box, out / "dem.tif")
         typer.echo(f"froze dem: {pins.dem_resolution_m:.0f} m resolution")
 
-    snapshot = out.parent / "snapshot.json"
-    merged = _merge_pins(snapshot, pins)
+    merged = _merge_pins(snapshot, pins, refrozen=refrozen)
     snapshot.write_text(merged.model_dump_json(indent=2) + "\n", encoding="utf-8")
     typer.echo(f"wrote {snapshot}")
 
 
-def _merge_pins(snapshot: Path, fresh: SnapshotPins) -> SnapshotPins:
+def _snapshot_region(snapshot: Path) -> str | None:
+    """The region a route's `snapshot.json` already records, if it records one."""
+    if not snapshot.exists():
+        return None
+    try:
+        return SnapshotPins.model_validate_json(snapshot.read_text(encoding="utf-8")).region
+    except (ValueError, OSError):
+        return None
+
+
+def _transit_vintage(store: Any, frame: GeoDataFrame, pins: SnapshotPins) -> str | None:
+    """The vintage of the feeds a frozen `transit_stops` frame actually holds (M26.3).
+
+    Read off the frame's `feed` column rather than asked of the region: a pin is a statement
+    about what the fixture contains, and a corridor with six BART stations holds BART whatever
+    else its region loaded. An empty frame holds no feed and pins none - `null`, which is the
+    true answer for a corridor no agency serves, where `gtfs-bart` was another region's.
+
+    Also writes `gtfs_feed_versions`, which scope 6.4 names and nothing filled until now.
+    """
+    if frame.empty or "feed" not in frame.columns:
+        return None
+    vintages: list[str] = []
+    for feed in sorted({str(value) for value in frame["feed"].dropna()}):
+        vintage = store.source_vintage("transit_stops", f"gtfs_{feed}")
+        if vintage is None:
+            # Loaded before M26.2, with no row of its own: say so rather than guess a version.
+            vintage = f"gtfs-{feed}@unrecorded"
+        vintages.append(vintage)
+        pins.gtfs_feed_versions[feed] = vintage.partition("@")[2]
+    return "+".join(vintages) or None
+
+
+def _merge_pins(
+    snapshot: Path, fresh: SnapshotPins, *, refrozen: set[str] | None = None
+) -> SnapshotPins:
     """Fold this run's pins into whatever the route already recorded.
 
     A freeze names its layers, so most runs re-freeze *some* of them. Writing the pins
@@ -284,6 +333,11 @@ def _merge_pins(snapshot: Path, fresh: SnapshotPins) -> SnapshotPins:
     the tile index is 15 MB and this corridor is downtown"). Those are provenance a
     reviewer wrote, and no freeze should be able to delete them. Delete the file to start
     clean; that is the deliberate act, and overwriting is not.
+
+    **A layer this run re-froze takes this run's pin, including having none** (M26.3). The
+    old rule only ever added, so re-freezing `ozarks-thin`'s empty stop layer could never
+    remove the `gtfs-mbta` pin it should not have had. `refrozen` is the layers this run
+    wrote; for those, an absent fresh pin removes the old one.
     """
     if not snapshot.exists():
         return fresh
@@ -295,6 +349,11 @@ def _merge_pins(snapshot: Path, fresh: SnapshotPins) -> SnapshotPins:
         return fresh
 
     merged = previous.model_copy(deep=True)
+    for layer in refrozen or set():
+        if layer not in fresh.layer_vintages:
+            merged.layer_vintages.pop(layer, None)
+    if "transit_stops" in (refrozen or set()):
+        merged.gtfs_feed_versions = dict(fresh.gtfs_feed_versions)
     merged.layer_vintages.update(fresh.layer_vintages)
     merged.extra.update(fresh.extra)
     if fresh.dem_resolution_m is not None:
