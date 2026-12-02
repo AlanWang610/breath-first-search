@@ -370,3 +370,56 @@ def _extract_with(monkeypatch: pytest.MonkeyPatch, answer: Extraction) -> Adapte
         ExtractionRequest(jurisdiction=UNCOVERED, kind="closures", polygon=CORRIDOR, day=DAY),
         AdapterContext(cache=SqliteCache(), budget=Budget()),
     )
+
+
+# --- M22.1: what a page said, held record by record --------------------------
+
+
+def test_a_page_that_says_nothing_is_a_checked_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ "The page states no closure" was returned as the result's *reason*, and a reason is
+    what makes an `AdapterResult` unanswered - so the registry reported a page that was read
+    and found empty as `checked=False, tier=None`, exactly like a page nobody read. The
+    comment beside it said the opposite. A `FakeExtractor` covered the registry and hid it.
+    """
+    extractor = _scripted_extractor(monkeypatch, Extraction(says_nothing=True))
+
+    answer = _registry(extractor).fetch("closures", [UNCOVERED], CORRIDOR, DAY).answers[0]
+
+    assert answer.checked and answer.tier == 4 and answer.count == 0
+    assert answer.confidence is None
+
+
+def test_one_unreadable_record_loses_only_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One record whose end precedes its start raised out of `extract`, and the registry
+    reported the whole page failed: the good closures beside it were lost to one misread
+    date. It is dropped, and the answer says how many were."""
+    extractor = _scripted_extractor(
+        monkeypatch,
+        Extraction(
+            closures=[
+                ExtractedClosure(what="Big Spring road closed"),
+                ExtractedClosure(what="ford impassable", starts="2026-09-30", ends="2026-09-01"),
+            ]
+        ),
+    )
+
+    found = _registry(extractor).fetch("closures", [UNCOVERED], CORRIDOR, DAY)
+
+    assert [f.detail for f in found.features] == ["Big Spring road closed"]
+    answer = found.answers[0]
+    assert answer.checked and answer.count == 1
+    assert answer.vintage and answer.vintage.startswith("1 record(s) dropped as unreadable")
+
+
+def test_a_page_none_of_whose_records_can_be_read_is_not_an_empty_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The page said something and none of it could be held. Reporting that as "checked,
+    nothing closed" would be a confident answer about records nobody could read."""
+    result = _extract_with(
+        monkeypatch,
+        Extraction(closures=[ExtractedClosure(what="x", starts="2026-09-30", ends="2026-09-01")]),
+    )
+
+    assert not result.answered
+    assert result.reason and result.reason.startswith("none of the page's 1 record(s)")

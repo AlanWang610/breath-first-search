@@ -589,6 +589,9 @@ class AdapterRegistry:
                 tier=4 if result.answered else None,
                 adapter="extraction" if result.answered else None,
                 count=len(_distinct(list(result.features))),
+                # What a partly readable page lost travels with the answer (M22.1), the way
+                # a ladder's vintage does: "3 records, 1 dropped" is not "3 records".
+                vintage=result.vintage if result.answered else None,
                 reason=render_attempts(attempts, checked=result.answered),
                 confidence=(
                     round(sum(confidences) / len(confidences), EXTRACTION_CONFIDENCE_DP)

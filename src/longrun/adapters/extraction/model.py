@@ -114,17 +114,48 @@ class ModelExtractor:
         if answer.says_nothing or not answer.closures:
             # "The page says nothing" is a *checked* answer and a useful one - it is the
             # difference between a jurisdiction nobody asked and one that was asked and had
-            # nothing to report (scope 12's three states).
-            return AdapterResult(features=[], reason="the page states no closure")
+            # nothing to report (scope 12's three states). So it carries no reason: a reason
+            # is what makes an `AdapterResult` unanswered, and until M22 this one had
+            # "the page states no closure" as its reason, which reported the page unread.
+            return AdapterResult(features=[])
 
+        features, dropped = self._features(answer.closures, request)
+        if not features:
+            # Every record was unreadable. That is not "nothing closed" - the page said
+            # something and none of it could be held - so it is a reason, not an answer.
+            return AdapterResult(
+                reason=f"none of the page's {len(dropped)} record(s) could be read: {dropped[0]}"
+            )
         return AdapterResult(
-            features=[self._feature(c, request) for c in answer.closures],
+            features=features,
             reason=None,
+            vintage=_dropped_note(dropped),
             # The first URL any record gave. `AdapterResult.source_url` is one string for
             # one answer and a page that cites two endpoints is not a reason to drop both;
             # the per-record URL is on the `Feature`, which is what `promote` reads.
-            source_url=next((c.source_url for c in answer.closures if c.source_url), None),
+            source_url=next((f.source_url for f in features if f.source_url), None),
         )
+
+    def _features(
+        self, closures: list[ExtractedClosure], request: ExtractionRequest
+    ) -> tuple[list[Any], list[str]]:
+        """Each record on its own: one that will not become a `Feature` loses only itself.
+
+        Until M22 the list was built in one comprehension, so a single record whose end
+        preceded its start raised out of `extract` and the registry reported the whole page
+        as a failure - six good closures lost to one misread date. A record that fails is
+        counted and named instead, as `catalog.to_features` does with a bad row.
+        """
+        from pydantic import ValidationError
+
+        features: list[Any] = []
+        dropped: list[str] = []
+        for closure in closures:
+            try:
+                features.append(self._feature(closure, request))
+            except (ValidationError, ValueError) as exc:
+                dropped.append(_first_error(exc))
+        return features, dropped
 
     def _feature(self, closure: ExtractedClosure, request: ExtractionRequest) -> Any:
         from longrun.core.models.features import Feature
@@ -183,6 +214,22 @@ def _when(value: str | None) -> Any:
         return datetime.fromisoformat(value)
     except ValueError:
         return None
+
+
+def _first_error(exc: Exception) -> str:
+    """One readable line for a record that failed, without pydantic's URL footer."""
+    from pydantic import ValidationError
+
+    if isinstance(exc, ValidationError) and exc.errors():
+        return str(exc.errors()[0].get("msg", exc)).removeprefix("Value error, ")
+    return str(exc)
+
+
+def _dropped_note(dropped: list[str]) -> str | None:
+    """What a partly readable page lost, for the coverage entry's vintage."""
+    if not dropped:
+        return None
+    return f"{len(dropped)} record(s) dropped as unreadable ({dropped[0]})"
 
 
 def _describe(closure: ExtractedClosure) -> str:
