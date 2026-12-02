@@ -725,6 +725,34 @@ def test_a_sunrise_rule_is_read_against_the_sun_at_the_gate(
 # --- check 6: fail > skip > pass (ADR 0013) ---------------------------------
 
 
+def test_check_six_is_neither_failed_nor_cleared_by_a_page_a_model_read() -> None:
+    """M22.7. A tier-4 reading cannot fail a route - its records are soft - and it must not
+    clear one: "checked, nothing closed" from a model's reading of a page would have turned
+    check 6 from skipped into passed on an unverified tier. A tier-1 answer beside it still
+    clears its own jurisdiction; the reading is named as read only at tier 4."""
+    from longrun.core.models.coverage import CoverageEntry
+    from longrun.core.models.measurement import ScorerResult
+
+    def answered(jurisdiction: str, tier: int) -> CoverageEntry:
+        return CoverageEntry(
+            source="closures", kind="closures", checked=True, jurisdiction=jurisdiction, tier=tier
+        )
+
+    read_only = ScorerResult(name="closures", coverage=[answered("Riverways (padus:NPS)", 4)])
+    check = _check6(read_only)
+    assert check.status == "skipped"
+    assert "Riverways (padus:NPS) (read only at tier 4)" in (check.detail or "")
+
+    with_a_feed = ScorerResult(
+        name="closures",
+        coverage=[answered("Missouri (tiger:state:29)", 1), answered("Riverways (padus:NPS)", 4)],
+    )
+    assert _check6(with_a_feed).status == "skipped"
+
+    feeds_only = ScorerResult(name="closures", coverage=[answered("Missouri (tiger:state:29)", 1)])
+    assert _check6(feeds_only).status == "passed"
+
+
 def _check6(result: Any) -> Any:
     from longrun.core.verify import checks
     from longrun.core.verify.runner import _offenders_from, _unanswered
