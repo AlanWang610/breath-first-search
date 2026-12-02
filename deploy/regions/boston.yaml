@@ -43,7 +43,11 @@ huc4:
 # Ozarks has no agency at all. `stop_density` and `bailouts` have never had a dense feed to
 # answer from.
 gtfs:
-  mbta: ../../data/gtfs/mbta.zip
+  mbta:
+    path: ../../data/gtfs/mbta.zip
+    # Where the zip came from (M26.2). The terms it is published under, and whether a
+    # slice may be committed, are recorded beside it by ADR 0066.
+    url: https://cdn.mbta.com/MBTA_GTFS.zip
 
 # What the build found, 2026-09-13:
 #

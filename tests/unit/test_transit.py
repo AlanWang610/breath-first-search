@@ -571,3 +571,92 @@ def test_load_gtfs_refuses_a_web_page_before_connecting(tmp_path: Path) -> None:
 
     assert result.exit_code == 2
     assert "an HTML page" in result.output
+
+
+# --- what a feed is (M26.2) -----------------------------------------------------
+
+
+def _described(tmp_path: Path, **override: str) -> Any:
+    from longrun.core.data.gtfs import describe_feed
+
+    files = {
+        "feed_info.txt": (
+            "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,"
+            "feed_version\nAn Agency,https://example.org,en,20260112,20260830,72\n"
+        ),
+        "agency.txt": (
+            "agency_id,agency_name,agency_url,agency_timezone\n"
+            "A,An Agency,https://example.org,America/Los_Angeles\n"
+        ),
+        "calendar_dates.txt": "service_id,date,exception_type\nWEEK,20270110,1\n",
+        "calendar.txt": (
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            "start_date,end_date\nWEEK,1,1,1,1,1,0,0,20260810,20270108\n"
+        ),
+    }
+    files.update(override)
+    return describe_feed(_feed(tmp_path, **files), "t")
+
+
+def test_a_feed_records_both_its_declared_window_and_its_calendars(tmp_path: Path) -> None:
+    """BART v72 declares 2026-01-12 to 2026-08-30 and runs calendar rows to 2027-01-10. The
+    calendar is widened by an added date, because that date is service the feed runs."""
+    record = _described(tmp_path)
+
+    assert record.vintage == "gtfs-t@72"
+    assert (record.declared_start, record.declared_end) == (date(2026, 1, 12), date(2026, 8, 30))
+    assert (record.calendar_start, record.calendar_end) == (date(2026, 8, 10), date(2027, 1, 10))
+    assert record.timezone == "America/Los_Angeles"
+    assert record.uses_frequencies is False
+
+
+def test_a_feed_with_no_version_is_named_by_its_bytes(tmp_path: Path) -> None:
+    """A vintage that cannot change when the feed does is not a vintage."""
+    record = _described(tmp_path, **{"feed_info.txt": ""})
+
+    assert record.version == record.sha256[:12]
+    assert record.declared_end is None
+
+
+def test_agencies_that_disagree_about_the_clock_are_recorded_as_mixed(tmp_path: Path) -> None:
+    record = _described(
+        tmp_path,
+        **{
+            "agency.txt": (
+                "agency_id,agency_name,agency_url,agency_timezone\n"
+                "A,A,https://a.example,America/New_York\nB,B,https://b.example,America/Chicago\n"
+            ),
+            "frequencies.txt": (
+                "trip_id,start_time,end_time,headway_secs\nT1,06:00:00,09:00:00,600\n"
+            ),
+        },
+    )
+
+    assert record.timezone == "mixed"
+    assert record.uses_frequencies is True
+
+
+def test_a_lagging_declared_window_and_an_ending_calendar_are_both_warned_about(
+    tmp_path: Path,
+) -> None:
+    record = _described(tmp_path)
+
+    lagging, *rest = record.warnings(date(2026, 12, 2))
+    assert "before its own calendar does (2027-01-10)" in lagging
+    assert rest == [], "the calendar runs past the next 30 days"
+
+    ending = record.warnings(date(2026, 12, 20))[-1]
+    assert ending == "its calendar ends 2027-01-10; download a newer feed"
+    ended = record.warnings(date(2027, 2, 1))[-1]
+    assert ended.startswith("its calendar ended 2027-01-10")
+
+
+def test_the_coverage_report_shows_the_calendar_and_its_warnings(tmp_path: Path) -> None:
+    from longrun.regions.build import feed_lines
+
+    lines = feed_lines([_described(tmp_path)], date(2026, 12, 2))
+
+    assert lines[0] == (
+        "gtfs feed t: version 72, calendar 2026-08-10 to 2027-01-10, clock America/Los_Angeles"
+    )
+    assert lines[1].startswith("  warning: t its declared window ends 2026-08-30")

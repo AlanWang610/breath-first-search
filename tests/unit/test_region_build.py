@@ -85,7 +85,32 @@ def test_gtfs_feeds_are_a_mapping_of_id_to_path(tmp_path: Path) -> None:
     (tmp_path / "bart.zip").write_bytes(b"")
     spec = RegionSpec.load(_spec_dir(tmp_path, gtfs={"bart": "bart.zip"}))
     assert set(spec.gtfs) == {"bart"}
-    assert spec.gtfs["bart"].name == "bart.zip"
+    assert spec.gtfs["bart"].path.name == "bart.zip"
+
+
+def test_a_gtfs_feed_may_declare_where_it_came_from_and_on_what_terms(tmp_path: Path) -> None:
+    """M26.2: GTFS has no licence field, so a spec records the terms beside the path."""
+    (tmp_path / "bart.zip").write_bytes(b"")
+    spec = RegionSpec.load(
+        _spec_dir(
+            tmp_path,
+            gtfs={
+                "bart": {
+                    "path": "bart.zip",
+                    "url": "https://example.org/gtfs.zip",
+                    "licence": "An Agency developer licence",
+                }
+            },
+        )
+    )
+
+    feed = spec.gtfs["bart"]
+    assert feed.path.is_absolute() and feed.path.name == "bart.zip"
+    assert (feed.url, feed.licence, feed.redistribution) == (
+        "https://example.org/gtfs.zip",
+        "An Agency developer licence",
+        None,
+    )
 
 
 def test_a_spec_with_nothing_but_a_polygon_is_valid(tmp_path: Path) -> None:

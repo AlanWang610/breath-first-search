@@ -396,6 +396,7 @@ def load_frame(
     region: str,
     vintage: str | None = None,
     source_url: str | None = None,
+    source: str | None = None,
 ) -> int:
     """Upsert a normalised frame into its table and record the vintage.
 
@@ -404,6 +405,10 @@ def load_frame(
     feature. `DISTINCT ON` because a source staged per watershed or per state repeats a
     feature that spans the boundary, and Postgres refuses to update one row twice in a
     statement rather than picking a winner.
+
+    `source` names the `meta.layer_vintage` row when one table holds several sources of the
+    same kind - two GTFS feeds in one region (M26.2) - and defaults to `spec.source`. Without
+    it the second feed's vintage overwrote the first's, and the region recorded one feed.
     """
     names = [spec.key, *spec.columns, "geom"]
     types = ["text", *spec.columns.values(), "text"]
@@ -447,7 +452,7 @@ def load_frame(
             "VALUES (%s, %s, %s, %s, %s) "
             "ON CONFLICT (layer_schema, source, region) DO UPDATE SET "
             "vintage = EXCLUDED.vintage, source_url = EXCLUDED.source_url, loaded_at = now()",
-            (spec.schema, spec.source, region, vintage or spec.vintage, source_url),
+            (spec.schema, source or spec.source, region, vintage or spec.vintage, source_url),
         )
     connection.commit()
     return written

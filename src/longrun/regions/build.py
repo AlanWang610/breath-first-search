@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
+from longrun.core.data.gtfs import FeedSource, read_feed_records
 from longrun.core.data.jurisdictions import PLACE_COUNTY_SHARE, from_padus_row, from_tiger_row
 from longrun.core.models.jurisdiction import Jurisdiction
 
@@ -112,7 +113,9 @@ class RegionSpec(BaseModel):
     #: a question a region author already knows the answer to.
     huc4: list[str] = Field(default_factory=list)
     #: Feed id -> local GTFS zip. Same reasoning: discovery needs a registry with a key.
-    gtfs: dict[str, Path] = Field(default_factory=dict)
+    #: Each entry is a bare path or `{path, url, licence, licence_url, redistribution}`
+    #: (M26.2): GTFS carries no licence of its own, so the terms are declared beside it.
+    gtfs: dict[str, FeedSource] = Field(default_factory=dict)
     #: Two-digit state FIPS -> hand-downloaded FCC mobile coverage file (M13.4). Declared for
     #: a third reason, different from the two above: nothing can fetch it. The download page
     #: needs no credential and its CDN 403s every non-browser request, so the file arrives by
@@ -144,7 +147,7 @@ class RegionSpec(BaseModel):
         for key in ("polygon", "osm_extract", "downloads"):
             if raw.get(key):
                 raw[key] = _resolve(root, raw[key])
-        raw["gtfs"] = {k: _resolve(root, v) for k, v in (raw.get("gtfs") or {}).items()}
+        raw["gtfs"] = {k: _feed_source(root, v) for k, v in (raw.get("gtfs") or {}).items()}
         raw["cell_coverage"] = {
             str(k): _resolve(root, v) for k, v in (raw.get("cell_coverage") or {}).items()
         }
@@ -158,6 +161,13 @@ class RegionSpec(BaseModel):
         if frame.crs is not None and frame.crs.to_epsg() != 4326:
             frame = frame.to_crs(epsg=4326)
         return frame.union_all()
+
+
+def _feed_source(root: Path, value: Any) -> dict[str, Any]:
+    """A spec's GTFS entry as `FeedSource` fields: a bare path, or a mapping with one."""
+    entry = {"path": value} if isinstance(value, str | Path) else dict(value)
+    entry["path"] = _resolve(root, entry["path"])
+    return entry
 
 
 def _resolve(root: Path, value: str | Path) -> Path:
@@ -326,10 +336,12 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     from longrun.core.data.gtfs import load_gtfs, usable_feeds
 
     # A feed that is not a zip is named and skipped, and the rest still load (M26.1).
-    feeds, refused = usable_feeds(ctx.spec.gtfs)
+    feeds, refused = usable_feeds({name: feed.path for name, feed in ctx.spec.gtfs.items()})
     blocked.extend(refused)
     if feeds:
-        counts["gtfs_stops"] = sum(load_gtfs(ctx.connection, ctx.spec.name, feeds).values())
+        counts["gtfs_stops"] = sum(
+            load_gtfs(ctx.connection, ctx.spec.name, feeds, sources=ctx.spec.gtfs).values()
+        )
     elif not refused:
         blocked.append("gtfs (no feeds in the spec)")
 
@@ -746,6 +758,30 @@ def coverage_report(ctx: BuildContext) -> list[str]:
             count = cursor.fetchone()[0]
         state = f"{count:,} row(s)" if count else "0 rows IN THIS REGION"
         lines.append(f"{layer}: {state}, vintage {store.vintage(layer) or 'unrecorded'}")
+    lines.extend(
+        feed_lines(read_feed_records(ctx.connection, ctx.spec.name), datetime.now(UTC).date())
+    )
+    return lines
+
+
+def feed_lines(records: list[Any], today: Any) -> list[str]:
+    """One line per GTFS feed the region loaded, and one per thing to know about it (M26.2).
+
+    The calendar window is the one ADR 0065 reads departures from, so it is the one shown;
+    the declared window appears only when it disagrees, as a warning.
+    """
+    lines: list[str] = []
+    for record in records:
+        window = (
+            f"{record.calendar_start} to {record.calendar_end}"
+            if record.calendar_start and record.calendar_end
+            else "no readable calendar"
+        )
+        lines.append(
+            f"gtfs feed {record.feed}: version {record.version}, calendar {window}, "
+            f"clock {record.timezone or 'unstated'}"
+        )
+        lines.extend(f"  warning: {record.feed} {text}" for text in record.warnings(today))
     return lines
 
 

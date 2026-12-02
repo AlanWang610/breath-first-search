@@ -24,4 +24,8 @@ huc4:
 # `bailouts` therefore make a statement about the loaded feeds, not about the Bay Area,
 # and the coverage report is where that distinction has to survive.
 gtfs:
-  bart: ../../data/gtfs/bart.zip
+  bart:
+    path: ../../data/gtfs/bart.zip
+    # Where the zip came from (M26.2). The terms it is published under, and whether a
+    # slice may be committed, are recorded beside it by ADR 0066.
+    url: https://www.bart.gov/dev/schedules/google_transit.zip

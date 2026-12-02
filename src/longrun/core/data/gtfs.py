@@ -59,23 +59,32 @@ for, and losing it loudly here is better than encoding it wrongly.
 Neither this nor `calendar.txt`'s own `start_date`/`end_date` is tested for validity, so a
 feed whose service ended last year still summarises as served. That is pre-existing and
 unchanged; the vintage on `meta.layer_vintage` is what a reader has to go on.
+
+**Since M26.2 each feed says what it is.** `gtfs.feeds` holds one row per feed: its version,
+the window its publisher declares, the window its own calendar actually covers, its clock and
+where it came from. The two windows are recorded separately because they disagree in the
+wild - BART's version 72 declares 2026-01-12 to 2026-08-30 in `feed_info.txt` and runs
+calendar rows to 2027-01-10 - and the vintage on `meta.layer_vintage` is per feed, as
+`gtfs-<feed>@<version>`, rather than one `gtfs` row that a second feed overwrote.
 """
 
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel, ConfigDict
 
 from longrun.core.data.national import NationalSource
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pathlib import Path
-
     from geopandas import GeoDataFrame
 
 #: Where the summary lands, and the layer name a scorer asks for.
@@ -449,12 +458,235 @@ def summaries_to_frame(summaries: list[StopSummary], feed: str) -> GeoDataFrame:
     )
 
 
+# --- what a feed is (M26.2) ---------------------------------------------------------
+
+
+class FeedSource(BaseModel):
+    """Where a feed came from and on what terms, as a region spec declares it.
+
+    A spec may still name a bare path (`bart: ../../data/gtfs/bart.zip`); `RegionSpec.load`
+    reads that as a `FeedSource` with nothing else known. The terms are declared rather than
+    read because GTFS has nowhere to carry them: neither `feed_info.txt` nor any other member
+    has a licence field, so ADR 0038's "a feed declares its own licence" cannot be applied to
+    the payload and has to be recorded beside it (ADR 0066).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: Path
+    #: Where the zip was downloaded from, credential-free.
+    url: str | None = None
+    #: The terms the agency publishes its feed under, by name.
+    licence: str | None = None
+    licence_url: str | None = None
+    #: On what basis a slice of this feed may be committed to the repository, or `None` when
+    #: nobody has granted one. ADR 0066: a grant the repository owner made by name.
+    redistribution: str | None = None
+
+
+@dataclass(frozen=True)
+class FeedRecord:
+    """One feed as its own files describe it, plus what the spec declared about it."""
+
+    feed: str
+    #: `feed_info.feed_version`, else the first twelve hex digits of the zip's sha256, so a
+    #: feed that publishes no version still has a vintage that changes when it does.
+    version: str
+    publisher: str | None
+    #: The window `feed_info.txt` declares. Optional in GTFS, and observed to lag the feed's
+    #: own calendar by months; the coverage report says so when it does.
+    declared_start: date | None
+    declared_end: date | None
+    #: The window the feed's calendar rows actually cover: `calendar.txt` start and end dates
+    #: widened by any added date in `calendar_dates.txt`. This is the one that decides
+    #: whether a departure can be read for a date (ADR 0065).
+    calendar_start: date | None
+    calendar_end: date | None
+    #: `agency_timezone`, when every agency in the feed agrees on one; `"mixed"` when they
+    #: do not; `None` when the feed states none.
+    timezone: str | None
+    #: Whether `frequencies.txt` defines any trips by headway, which a timetable read from
+    #: `stop_times.txt` alone would miss.
+    uses_frequencies: bool
+    sha256: str
+    source_url: str | None = None
+    licence: str | None = None
+    licence_url: str | None = None
+    redistribution: str | None = None
+
+    @property
+    def vintage(self) -> str:
+        """What `meta.layer_vintage` and every coverage entry carry for this feed."""
+        return f"gtfs-{self.feed}@{self.version}"
+
+    def warnings(self, today: date) -> list[str]:
+        """What a region build's coverage report should say about this feed's windows.
+
+        Two facts, both of which a plan made from the feed would otherwise discover only as
+        a timetable that stops answering: a declared window that ends before the calendar
+        does (whose word to trust is ADR 0065's question, and the calendar wins), and a
+        calendar that runs out within `EXPIRY_WARNING_DAYS`.
+        """
+        found: list[str] = []
+        if (
+            self.declared_end is not None
+            and self.calendar_end is not None
+            and self.declared_end < self.calendar_end
+        ):
+            found.append(
+                f"its declared window ends {self.declared_end}, before its own calendar "
+                f"does ({self.calendar_end}); departures are read from the calendar"
+            )
+        if self.calendar_end is not None and self.calendar_end < today + timedelta(
+            days=EXPIRY_WARNING_DAYS
+        ):
+            verb = "ended" if self.calendar_end < today else "ends"
+            found.append(f"its calendar {verb} {self.calendar_end}; download a newer feed")
+        return found
+
+
+#: How close to the end of a feed's calendar the coverage report starts warning. A month is
+#: about how often agencies republish, so a feed inside it is one republication behind.
+EXPIRY_WARNING_DAYS = 30
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def describe_feed(path: Path, feed: str, source: FeedSource | None = None) -> FeedRecord:
+    """Read what a feed says about itself, without streaming `stop_times.txt`.
+
+    Everything here comes from the small members - `feed_info`, `agency`, `calendar`,
+    `calendar_dates`, `frequencies` - so describing MBTA costs a hash of 30 MB and not a pass
+    over four million stop times.
+    """
+    check_feed(path)
+    sha = _sha256(path)
+    with zipfile.ZipFile(path) as archive:
+        info: dict[str, str] = next(iter(_read_csv(archive, "feed_info.txt")), {})
+        zones = {
+            (row.get("agency_timezone") or "").strip()
+            for row in _read_csv(archive, "agency.txt")
+            if (row.get("agency_timezone") or "").strip()
+        }
+        bounds: list[date] = []
+        for row in _read_csv(archive, "calendar.txt"):
+            for column in ("start_date", "end_date"):
+                parsed = parse_service_date(row.get(column) or "")
+                if parsed is not None:
+                    bounds.append(parsed)
+        for day_set in added_service_days(_read_csv(archive, "calendar_dates.txt")).values():
+            bounds.extend(day_set)
+        uses_frequencies = any(True for _ in _read_csv(archive, "frequencies.txt"))
+
+    version = (info.get("feed_version") or "").strip() or sha[:12]
+    return FeedRecord(
+        feed=feed,
+        version=version,
+        publisher=(info.get("feed_publisher_name") or "").strip() or None,
+        declared_start=parse_service_date(info.get("feed_start_date") or ""),
+        declared_end=parse_service_date(info.get("feed_end_date") or ""),
+        calendar_start=min(bounds) if bounds else None,
+        calendar_end=max(bounds) if bounds else None,
+        timezone=None if not zones else zones.pop() if len(zones) == 1 else "mixed",
+        uses_frequencies=uses_frequencies,
+        sha256=sha,
+        source_url=None if source is None else source.url,
+        licence=None if source is None else source.licence,
+        licence_url=None if source is None else source.licence_url,
+        redistribution=None if source is None else source.redistribution,
+    )
+
+
+#: `gtfs.feeds`: one row per feed, written beside its stops. Not a `NationalSource` because it
+#: has no geometry, and `load_frame` is a writer for layers a corridor query can reach.
+FEEDS_COLUMNS: dict[str, str] = {
+    "region": "text",
+    "version": "text NOT NULL",
+    "publisher": "text",
+    "declared_start": "date",
+    "declared_end": "date",
+    "calendar_start": "date",
+    "calendar_end": "date",
+    "timezone": "text",
+    "uses_frequencies": "boolean NOT NULL DEFAULT false",
+    "sha256": "text NOT NULL",
+    "source_url": "text",
+    "licence": "text",
+    "licence_url": "text",
+    "redistribution": "text",
+}
+
+
+def record_feed(connection: Any, region: str, record: FeedRecord, *, schema: str = "gtfs") -> None:
+    """Upsert one feed's row into `<schema>.feeds`. The caller commits."""
+    columns = ", ".join(f"{name} {sql}" for name, sql in FEEDS_COLUMNS.items())
+    names = ["feed", *FEEDS_COLUMNS]
+    values = [
+        record.feed,
+        region,
+        record.version,
+        record.publisher,
+        record.declared_start,
+        record.declared_end,
+        record.calendar_start,
+        record.calendar_end,
+        record.timezone,
+        record.uses_frequencies,
+        record.sha256,
+        record.source_url,
+        record.licence,
+        record.licence_url,
+        record.redistribution,
+    ]
+    updates = ", ".join(f"{name} = EXCLUDED.{name}" for name in FEEDS_COLUMNS)
+    with connection.cursor() as cursor:
+        cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        cursor.execute(
+            f"CREATE TABLE IF NOT EXISTS {schema}.feeds (feed text PRIMARY KEY, {columns}, "
+            "loaded_at timestamptz NOT NULL DEFAULT now())"
+        )
+        for name, sql in FEEDS_COLUMNS.items():
+            # Bare type for the ALTER: a NOT NULL added to an existing table with rows fails.
+            cursor.execute(
+                f"ALTER TABLE {schema}.feeds ADD COLUMN IF NOT EXISTS {name} {sql.split()[0]}"
+            )
+        cursor.execute(
+            f"INSERT INTO {schema}.feeds ({', '.join(names)}) "
+            f"VALUES ({', '.join(['%s'] * len(names))}) "
+            f"ON CONFLICT (feed) DO UPDATE SET {updates}, loaded_at = now()",
+            values,
+        )
+
+
+def read_feed_records(connection: Any, region: str, *, schema: str = "gtfs") -> list[FeedRecord]:
+    """The feeds a region loaded, as `record_feed` wrote them. Empty when none ever was."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass(%s) IS NOT NULL", (f"{schema}.feeds",))
+        exists = cursor.fetchone()
+        if not (exists and exists[0]):
+            return []
+        names = ["feed", *(name for name in FEEDS_COLUMNS if name != "region")]
+        cursor.execute(
+            f"SELECT {', '.join(names)} FROM {schema}.feeds WHERE region = %s ORDER BY feed",
+            (region,),
+        )
+        rows = cursor.fetchall()
+    return [FeedRecord(**dict(zip(names, row, strict=True))) for row in rows]
+
+
 def load_gtfs(
     connection: Any,
     region: str,
     feeds: dict[str, Path],
     *,
-    source_urls: dict[str, str] | None = None,
+    sources: dict[str, FeedSource] | None = None,
+    schema: str = "gtfs",
 ) -> dict[str, int]:
     """Load one summary row per stop, for each named feed, into `gtfs.stops`.
 
@@ -462,36 +694,65 @@ def load_gtfs(
     The id has to be stable across builds: it is what keeps two agencies that both number
     a stop `1` from overwriting each other, and what lets a reload replace a feed's rows
     rather than duplicate them.
+
+    **One vintage row per feed** (M26.2), as `source = gtfs_<feed>`. Until then every feed
+    wrote `source = gtfs`, so a region with two feeds kept the vintage of whichever loaded
+    last, and a reader had no way to know there had been a first. The region's old shared
+    row is removed once its feeds have their own.
+
+    `schema` exists for the contract tier, which loads into a throwaway schema the way
+    `test_national_load.py` does, so a test run never touches a real region's rows.
     """
+    from dataclasses import replace
+
     from longrun.core.data.national import load_frame
 
-    urls = source_urls or {}
+    spec = GTFS_STOPS if schema == GTFS_STOPS.schema else replace(GTFS_STOPS, schema=schema)
+    declared = sources or {}
     counts: dict[str, int] = {}
     for feed, path in feeds.items():
+        record = describe_feed(path, feed, declared.get(feed))
         frame = summaries_to_frame(summarise_feed(path, feed), feed)
         counts[feed] = load_frame(
             connection,
             frame,
-            GTFS_STOPS,
+            spec,
             region=region,
-            vintage=f"gtfs-{feed}",
-            source_url=urls.get(feed),
+            vintage=record.vintage,
+            source=f"gtfs_{feed}",
+            source_url=record.source_url,
         )
+        record_feed(connection, region, record, schema=schema)
+    if counts:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM meta.layer_vintage "
+                "WHERE layer_schema = %s AND source = 'gtfs' AND region = %s",
+                (schema, region),
+            )
+    connection.commit()
     return counts
 
 
 __all__ = [
     "BOARDABLE_LOCATION_TYPES",
     "CALENDAR_DAYS",
+    "EXPIRY_WARNING_DAYS",
+    "FEEDS_COLUMNS",
     "GTFS_STOPS",
     "ROUTE_MODES",
     "FeedNotAZip",
+    "FeedRecord",
+    "FeedSource",
     "StopSummary",
     "added_service_days",
     "check_feed",
     "day_types",
     "day_types_for",
+    "describe_feed",
     "load_gtfs",
+    "read_feed_records",
+    "record_feed",
     "merge_service_days",
     "parse_service_date",
     "parse_time",

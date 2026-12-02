@@ -155,9 +155,14 @@ def load_nhd(
 
 
 def load_gtfs(
-    region: str = typer.Option(..., "--region", help="Region name for meta.layer_vintage."),
-    feeds: str = typer.Option(
-        ..., "--feeds", help="Comma-separated `id=path.zip` pairs, e.g. bart=data/gtfs/bart.zip."
+    region: str | None = typer.Option(
+        None, "--region", help="Region name for meta.layer_vintage. Default: the spec's."
+    ),
+    feeds: str | None = typer.Option(
+        None, "--feeds", help="Comma-separated `id=path.zip` pairs, e.g. bart=data/gtfs/bart.zip."
+    ),
+    spec_path: Path | None = typer.Option(
+        None, "--spec", help="Load the feeds a region spec declares, with their sources."
     ),
     dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
 ) -> None:
@@ -169,12 +174,34 @@ def load_gtfs(
 
     Feeds are named rather than discovered: scope 13 asks for "all intersecting GTFS
     feeds", and discovery needs a registry with its own key and its own licence.
+
+    `--spec` (M26.2) loads what a region spec declares - each feed with the url and terms
+    written beside it - without re-running the rest of the region's layers step. `--feeds`
+    names zips by hand and records no source.
     """
-    from longrun.core.data.gtfs import FeedNotAZip, check_feed
+    from longrun.core.data.gtfs import FeedNotAZip, FeedSource, check_feed, usable_feeds
     from longrun.core.data.gtfs import load_gtfs as run
 
+    if (feeds is None) == (spec_path is None):
+        typer.echo("error: give exactly one of --feeds and --spec", err=True)
+        raise typer.Exit(code=2)
+
     parsed: dict[str, Path] = {}
-    for item in feeds.split(","):
+    sources: dict[str, FeedSource] | None = None
+    if spec_path is not None:
+        from longrun.regions.build import RegionSpec
+
+        spec = RegionSpec.load(spec_path)
+        region = region or spec.name
+        parsed, refused = usable_feeds({name: feed.path for name, feed in spec.gtfs.items()})
+        for line in refused:
+            typer.echo(f"skipped {line}", err=True)
+        sources = spec.gtfs
+    if region is None:
+        typer.echo("error: --region is required with --feeds", err=True)
+        raise typer.Exit(code=2)
+
+    for item in (feeds or "").split(",") if feeds else []:
         feed_id, _, location = item.strip().partition("=")
         if not feed_id or not location:
             typer.echo(f"error: expected id=path, got {item!r}", err=True)
@@ -193,7 +220,7 @@ def load_gtfs(
         parsed[feed_id] = path
 
     with _connect(dsn) as connection:
-        counts = run(connection, region, parsed)
+        counts = run(connection, region, parsed, sources=sources)
     for feed_id, count in counts.items():
         typer.echo(f"  {feed_id}: {count:,} stop(s)")
     if not any(counts.values()):
