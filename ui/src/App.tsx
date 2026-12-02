@@ -42,6 +42,13 @@ import {
 import { api } from "./api";
 import type { Health, JobView, Measured, Plan, PlanSummary, Region } from "./api";
 import { lineFromVertices, polygonFromVertices, type Vertex } from "./lib/plan";
+import {
+  effectiveChoice,
+  hasSavedFit,
+  planBody,
+  vectorOptions,
+  type VectorChoice,
+} from "./lib/vector";
 
 const POLL_MS = 1500;
 
@@ -81,6 +88,11 @@ export default function App() {
   const [end, setEnd] = useState("37.7715,-122.4686");
   const [date, setDate] = useState("2026-09-15");
   const [startTime, setStartTime] = useState("08:00");
+  // `null` until the person picks: the default follows the profile, which may load after the
+  // form renders (lib/vector.ts).
+  const [vectorPick, setVectorPick] = useState<VectorChoice | null>(null);
+  const savedFit = hasSavedFit(profile);
+  const vector = effectiveChoice(vectorPick, savedFit);
 
   // Direct manipulation (scope 10.3). `selection` is a pair of distances and never a
   // segment id: `segment_id` is positional, so an id read before an edit names different
@@ -171,7 +183,7 @@ export default function App() {
     setError(null);
     setBusy(true);
     try {
-      const view = await api.submit({ start, end, date, start_time: startTime });
+      const view = await api.submit(planBody({ start, end, date, startTime, vector }));
       setJob(view);
       poll(view.job_id);
     } catch (e) {
@@ -297,6 +309,21 @@ export default function App() {
                 Start{" "}
                 <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
               </label>
+              <fieldset className="vector" role="radiogroup" aria-label="Draw with">
+                <legend>Draw with</legend>
+                {vectorOptions(savedFit).map((option) => (
+                  <label key={option.choice} className="choice">
+                    <input
+                      type="radio"
+                      name="vector"
+                      value={option.choice}
+                      checked={vector === option.choice}
+                      onChange={() => setVectorPick(option.choice)}
+                    />{" "}
+                    {option.label}
+                  </label>
+                ))}
+              </fieldset>
               <button onClick={submit} disabled={busy}>
                 {busy ? "planning…" : "Plan"}
               </button>

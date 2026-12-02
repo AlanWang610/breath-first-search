@@ -14,6 +14,7 @@ pacing caveats, and a `detour_ratio` of `null` meaning nobody measured.
 from __future__ import annotations
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -294,6 +295,98 @@ def test_a_submission_asking_for_two_vectors_is_refused(client: Any) -> None:
 
     assert response.status_code == 422
     assert "two vectors" in response.text
+
+
+@pytest.mark.parametrize(
+    ("flags", "source", "has_terms"),
+    [
+        ({}, "fitted", True),
+        ({"neutral": True}, "asked-neutral", False),
+        ({"avoid_high_stress": True}, "avoid-high-stress", True),
+    ],
+    ids=["saved-fit", "neutral", "avoid-high-stress"],
+)
+def test_a_submissions_vector_is_the_one_its_plan_is_drawn_with_and_says_so(
+    plans: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: dict[str, bool],
+    source: str,
+    has_terms: bool,
+) -> None:
+    """M25.6: the three choices the plan form offers, end to end through `_run_plan`.
+
+    `test_a_submission_takes_the_same_fields_the_cli_does` checks only that `neutral` is a
+    field. Nothing checked that it reached the router or the stored plan, and the UI now
+    sends it - so the runner's saved fit is in a profile here, a stub stands in for
+    GraphHopper, and what the stub was sent and what `plan.json` records are both read.
+    """
+    import yaml
+
+    from longrun.api.app import PlanSubmission, _run_plan
+
+    fitted = {"lts2": 1.0, "lts3": 0.25, "lts4": 1.0, "unpaved": 1.0, "path_bonus": 0.5}
+    profile = Path(os.environ["LONGRUN_PROFILE_PATH"])
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    profile.write_text(
+        yaml.safe_dump(
+            {
+                "routing": {
+                    "value": {"params": {**fitted, "missing_sidewalk": 1.0}, "labeler": "r1"},
+                    "weight": 0.0,
+                    "provenance": "INFERRED",
+                    "updated": "2026-10-23",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    sent: list[object] = []
+
+    class _Router:
+        name = "stub"
+
+        def __init__(self, url: str) -> None:
+            pass
+
+        def route(self, waypoints: list[LatLon], **kwargs: object) -> Route:
+            sent.append(kwargs.get("custom_model"))
+            return Route(
+                id="stub",
+                points=[
+                    RoutePoint(lat=37.7955, lon=-122.3937 - i * 0.001, cum_dist_m=i * 88.0)
+                    for i in range(12)
+                ],
+                source="generated",
+            )
+
+    monkeypatch.setattr("longrun.core.routing.graphhopper.GraphHopperRouter", _Router)
+    # A pass-through for the cache wrapper: what is under test is the body the router is
+    # sent, and an offline cache would refuse it as a miss before the stub saw it.
+    monkeypatch.setattr(
+        "longrun.core.routing.cached.CachedRouter", lambda router, *args, **kwargs: router
+    )
+    monkeypatch.setenv("LONGRUN_FIXTURES", str(tmp_path / "empty"))
+    monkeypatch.setenv("LONGRUN_OFFLINE", "1")
+
+    submission = PlanSubmission(
+        start="37.7955,-122.3937",
+        end="37.7955,-122.4047",
+        date=date(2026, 9, 15),
+        rounds=0,
+        **flags,
+    )
+    _run_plan(submission, plans, lambda *message: None)
+
+    (stored,) = plans.glob("*/plan.json")
+    drawn = Plan.model_validate_json(stored.read_text(encoding="utf-8")).manifest.drawn_with
+    assert drawn is not None and drawn.source == source
+    assert bool(sent[0]) is has_terms, f"the router was sent {sent[0]!r}"
+    if source == "fitted":
+        assert "lts3=0.25" in drawn.text
+    else:
+        assert "was not used" in drawn.text, "the runner is told their fit was set aside"
 
 
 def test_a_submission_can_say_what_to_stay_off(client: Any, runner: Any) -> None:

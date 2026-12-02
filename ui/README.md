@@ -160,12 +160,13 @@ scores for itself from `tests/golden/routes/` (ADR 0041 — nothing is committed
 | **avoid** | corners counted as they are placed; the polygon stored and numbered by the server; an over-cap area refused **in the server's own words with its size** |
 | **choose** | a drawn line spliced in, auto-locked as the runner's, re-scored offline against the golden's fixtures, and the unmeasured middle drawn as a break rather than as flat ground |
 | **timeline scrub** | the distance named, the cursor drawn, the map marker walking the route, and all of it cleared on leaving the strip |
+| **draw with** | the vector choice the form offers with and without a saved fit (written to the suite's own profile), and the two flags each choice sends — read off an intercepted `POST /api/plans`; a plan with no recorded vector says so |
 | **the camera across a write** | a pan survives a lock, its poll and its re-render; `Fit to route` brings it back; a different plan still refits |
 
 The last row is the one M12 flagged as the reason M12.4 exists and nothing checked.
 
-**What is still hand-driven only.** `POST /api/plans` — the submit form. It needs a
-GraphHopper server, which the hermetic suite does not have and must not reach, and driving
+**What is still hand-driven only.** `POST /api/plans` reaching the server — the submit
+form's *body* is checked (above), its plan is not. It needs a GraphHopper server, which the hermetic suite does not have and must not reach, and driving
 it against whatever a developer happens to have running is the difference between a test and
 a coincidence. The map's own MapLibre controls (zoom buttons, scroll zoom, double-click
 zoom) are also uncovered: they are the library's behaviour rather than this project's, and

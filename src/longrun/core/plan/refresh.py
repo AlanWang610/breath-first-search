@@ -181,7 +181,15 @@ def rescore_plan(
     # the first refresh. The carried scorers' original timings are deliberately left out:
     # `total_elapsed_s` should answer "what did this run cost", and that seven scorers did
     # not run is already reported by `carried_from` on their own results.
-    manifest = manifest or Manifest(snapshot=stored.manifest.snapshot.model_copy(deep=True))
+    #
+    # `drawn_with` is carried for the same reason the pins are: it is what the line *is*, not
+    # what this pass cost. Nothing here routes - a refresh keeps the line and an edit is handed
+    # one drawn under the plan's own policy - so a fresh manifest without it said "nobody
+    # routed this" about a plan drawn with the runner's own fit (ADR 0051).
+    manifest = manifest or Manifest(
+        snapshot=stored.manifest.snapshot.model_copy(deep=True),
+        drawn_with=stored.manifest.drawn_with,
+    )
 
     scored = score_once(
         line,

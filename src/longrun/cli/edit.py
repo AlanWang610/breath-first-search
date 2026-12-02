@@ -256,10 +256,10 @@ def reroute_command(
     """
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
-    from longrun.core.plan.edits import redraw
-    from longrun.core.plan.scratchpad import Scratchpad
+    from longrun.core.plan.edits import carrier, redraw
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
     from longrun.core.routing.cached import CachedRouter
+    from longrun.core.routing.custom_model import drawn_with
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.regions.routers import resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S
@@ -273,7 +273,16 @@ def reroute_command(
     # A scratchpad is what `redraw` reads, and the one this builds is a carrier rather than a
     # resume point: the policy is the plan's own, so the new line is drawn with the costing
     # model the old one was, plus whatever areas the request has grown since.
-    pad = Scratchpad(plan_id=plan.id, request=plan.request, route=plan.route)
+    pad = carrier(plan)
+    if plan.manifest.drawn_with is None:
+        # Repair mode, or a plan stored before M24: nothing recorded a vector, so the line is
+        # drawn neutral, and the stored plan now says so rather than "nobody routed this".
+        typer.echo("this plan records no vector (repair mode, or stored before M24): neutral")
+        plan = plan.model_copy(
+            update={"manifest": plan.manifest.model_copy(update={"drawn_with": drawn_with(None)})}
+        )
+    else:
+        typer.echo(f"drawing with the plan's own vector: {plan.manifest.drawn_with.text}")
     with SqliteCache(cache_path or cache_path_from_env(), offline=offline) as cache:
         budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
         chosen = resolve(waypoints, region=region, explicit=router_url)

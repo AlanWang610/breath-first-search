@@ -212,6 +212,40 @@ def splice(route: Route, start_m: float, end_m: float, replacement: Route) -> Ro
     )
 
 
+def carrier(plan: Plan) -> Scratchpad:
+    """A scratchpad to redraw a stored plan through, carrying the vector its line was drawn with.
+
+    `Plan` stores no `RoutingPolicy` - only the scratchpad does - so a redraw from a stored
+    plan has to rebuild the costing model, and `manifest.drawn_with` is the record of what it
+    was (ADR 0051). It is rebuilt the way `cli/plan.py` and `api/app.py` built it, from the
+    params and the plan's own profile, and not from the runner's profile as it stands today:
+    that may have a different fit saved since, and the line this one replaces was drawn
+    before it.
+
+    Until M25 the CLI built `Scratchpad(plan_id, request, route)` with the default policy, so
+    a plan drawn with the runner's fit was redrawn neutral while the comment beside it said
+    "the policy is the plan's own". A plan with no record - repair mode, or one stored before
+    M24 - has nothing to carry and is drawn neutral; `drawn_with(None)` says so in the same
+    words a neutral plan's sheet uses.
+
+    The avoid areas are the request's: `redraw` adds them itself, and an area resolved from a
+    name was never stored on the plan to be carried.
+    """
+    from longrun.core.models.routing import RoutingPolicy
+    from longrun.core.plan.scratchpad import Scratchpad
+    from longrun.core.routing.custom_model import drawn_with, to_custom_model
+
+    drawn = plan.manifest.drawn_with or drawn_with(None)
+    model = to_custom_model(drawn.params, plan.profile) or None
+    return Scratchpad(
+        plan_id=plan.id,
+        request=plan.request,
+        route=plan.route,
+        profile=plan.profile,
+        policy=RoutingPolicy(custom_model=dict(model) if model else None),
+    )
+
+
 def redraw(
     pad: Scratchpad,
     router: Router,
@@ -266,6 +300,7 @@ def redraw(
 
 __all__ = [
     "NotAnEdit",
+    "carrier",
     "distance_along",
     "insert_via",
     "lock_range",
