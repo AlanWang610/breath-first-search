@@ -22,7 +22,7 @@ none, rather than inventing a source. That is a smaller claim than §7.10's
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -190,12 +190,29 @@ class Extraction(BaseModel):
     )
 
 
-class ModelExtractor:
-    """An `Extractor` that reads text it is handed.
+class Reader(Protocol):
+    """A model reading one framed page: the reading, or `None` if the call failed.
 
-    `pages` is a callable returning the text for a jurisdiction, or `None`. Injected rather
-    than built in, because the thing that would fetch a page does not exist - and a default
-    that quietly returned nothing would make this look wired when it is not.
+    Built in `agent/extraction.py` and handed in (M22.6) - this module may not import
+    `longrun.agent`, and until M22 it did, lazily, from inside `extract`: an upward import
+    from the adapter layer that no test watched.
+    """
+
+    def __call__(self, prompt: str, budget: Budget) -> Extraction | None: ...
+
+
+#: Said when nothing was handed in to read with. `runtime` passes the model layer's own
+#: sentence, which names the missing key; this is the fallback for a caller that did not.
+NO_READER_REASON = "no model is configured to read pages for tier 4"
+
+
+class ModelExtractor:
+    """An `Extractor` that reads text it is handed, with a model it is handed.
+
+    `pages` is a callable returning the text for a jurisdiction, or `None`. `read` is the
+    model call (`agent.extraction.page_reader`), or `None` when no model is configured -
+    a skip that spends nothing (ADR 0047 §4), with `unavailable` as its reason. Both are
+    injected rather than built in: this layer neither fetches nor calls a model on its own.
     """
 
     tier = 4
@@ -203,9 +220,18 @@ class ModelExtractor:
     #: (M22.2). `NullExtractor` says `False` here and is never charged.
     live = True
 
-    def __init__(self, pages: Any = None, budget: Budget | None = None) -> None:
+    def __init__(
+        self,
+        pages: Any = None,
+        budget: Budget | None = None,
+        *,
+        read: Reader | None = None,
+        unavailable: str = NO_READER_REASON,
+    ) -> None:
         self.pages = pages
         self.budget = budget
+        self.read = read
+        self.unavailable = unavailable
 
     def wants(self, request: ExtractionRequest) -> bool:
         """Whether this request would make a reading - what the registry charges a slot for.
@@ -217,21 +243,16 @@ class ModelExtractor:
 
     def extract(self, request: ExtractionRequest, ctx: AdapterContext) -> AdapterResult:
         from longrun.adapters.base import AdapterResult
-        from longrun.agent import prompts
-        from longrun.agent.model import ModelUnavailable, ask, build_agent
 
         if request.kind not in TIER_FOUR_KINDS:
             return AdapterResult(reason=SPEED_SURVEY_REASON)
         text = self.pages(request) if self.pages is not None else None
         if not text:
             return AdapterResult(reason=NO_SOURCE_REASON)
-
-        try:
-            agent = build_agent(Extraction, prompts.EXTRACTION)
-        except ModelUnavailable as exc:
+        if self.read is None:
             # Nothing was tried, so it is a skip rather than a failure (ADR 0047 §4), the
             # way a keyed adapter with no key is: the attempt says so and spends nothing.
-            return AdapterResult(reason=str(exc), key_missing=True)
+            return AdapterResult(reason=self.unavailable, key_missing=True)
 
         budget = self.budget or ctx.budget
         if budget.extraction_exhausted:
@@ -240,7 +261,7 @@ class ModelExtractor:
                 budget.degradation.append(note)
             return AdapterResult(reason=EXTRACTION_CEILING_REASON)
 
-        answer = ask(agent, framed(str(text), request), budget=budget, site="extraction")
+        answer = self.read(framed(str(text), request), budget)
         if answer is None:
             return AdapterResult(reason="tier-4 extraction returned nothing")
         return to_result(answer, request, zone=zone_of(request.polygon))
@@ -481,6 +502,7 @@ __all__ = [
     "MAX_CONFIDENCE",
     "NOTICE_CATEGORIES",
     "NOT_ABOUT_PUBLISHER_REASON",
+    "NO_READER_REASON",
     "NO_SOURCE_REASON",
     "SPEED_SURVEY_REASON",
     "TIER_FOUR_KINDS",
@@ -489,6 +511,7 @@ __all__ = [
     "ExtractedHours",
     "Extraction",
     "ModelExtractor",
+    "Reader",
     "framed",
     "to_result",
     "zone_of",

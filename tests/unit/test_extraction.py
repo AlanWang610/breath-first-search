@@ -382,15 +382,11 @@ def test_an_over_confident_extraction_degrades_rather_than_raising(
 def _scripted_extractor(monkeypatch: pytest.MonkeyPatch, answer: Extraction) -> ModelExtractor:
     """The real `ModelExtractor` over a scripted answer, with no model anywhere.
 
-    `extract` imports `build_agent` and `ask` from `longrun.agent.model` at call time, so
-    replacing them on that module is enough and no pydantic-ai agent is ever constructed -
-    which `conftest._block_model` requires and ADR 0015 is the reason for.
+    Since M22.6 the model call is handed in as `read`, so a scripted reader is all a test
+    needs - no pydantic-ai agent is built, which `conftest._block_model` requires and ADR
+    0015 is the reason for. (`monkeypatch` is kept in the signature for the callers.)
     """
-    from longrun.agent import model as agent_model
-
-    monkeypatch.setattr(agent_model, "build_agent", lambda *a, **k: object())
-    monkeypatch.setattr(agent_model, "ask", lambda *a, **k: answer)
-    return ModelExtractor(pages=lambda request: "a page of text")
+    return ModelExtractor(pages=lambda request: "a page of text", read=lambda prompt, b: answer)
 
 
 def _extract_with(
@@ -479,18 +475,15 @@ def test_an_extraction_with_no_key_is_a_skip_that_spends_nothing(
 ) -> None:
     """No key means nothing was tried: a skipped attempt (ADR 0047 §4), and the slot it was
     charged on the way in is given back - the rule a keyed adapter already follows."""
-    from longrun.agent import model as agent_model
-
-    def unavailable(*args: object, **kwargs: object) -> object:
-        raise agent_model.ModelUnavailable("ANTHROPIC_API_KEY is not set")
-
-    monkeypatch.setattr(agent_model, "build_agent", unavailable)
-    registry = _registry(ModelExtractor(pages=lambda request: "a page of text"))
+    registry = _registry(
+        ModelExtractor(pages=lambda request: "a page of text", read=None, unavailable="no key")
+    )
 
     answer = registry.fetch("closures", [UNCOVERED], CORRIDOR, DAY).answers[0]
 
     assert not answer.checked
     assert [a.outcome for a in answer.attempts] == ["skipped"]
+    assert answer.reason == "no key"
     assert registry._fetches.get("closures", 0) == 0
 
 
@@ -513,15 +506,16 @@ def test_tier_four_reads_from_its_own_pool_and_names_its_ceiling(
     and questions share - while `Budget`'s comment said tier 4 was capped elsewhere. It has
     its own pool, and the reading past it is a named ceiling rather than a call `ask`
     swallowed as "returned nothing"."""
-    from longrun.agent import model as agent_model
+    from longrun.agent.extraction import page_reader
 
-    monkeypatch.setattr(agent_model, "build_agent", lambda *a, **k: _Agent())
     budget = Budget(extraction_calls_max=1)
     registry = AdapterRegistry(
         SqliteCache(),
         budget,
         adapters=[],
-        extractor=ModelExtractor(pages=lambda request: "a page of text"),
+        extractor=ModelExtractor(
+            pages=lambda request: "a page of text", read=page_reader(agent=_Agent())
+        ),
     )
     second = Jurisdiction(id="padus:NGO:29", level="park", name="Current River Fee")
 

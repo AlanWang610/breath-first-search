@@ -100,6 +100,36 @@ def test_a_model_call_past_the_budget_is_simply_not_made() -> None:
     assert budget.model_calls_used == 0
 
 
+def test_tier_four_reads_with_no_model_when_none_is_configured() -> None:
+    """`None` is the reader, and the extractor reports it as a skip (ADR 0047 §4)."""
+    from longrun.agent.extraction import page_reader, unavailable_reason
+
+    assert page_reader(ModelSettings(key=None)) is None
+    assert KEY_ENV_VAR in unavailable_reason(ModelSettings(key=None))
+
+
+def test_a_page_reading_charges_tier_fours_own_pool() -> None:
+    """M22.2's pool, reached through M22.6's reader: a reading is never one of the plan's
+    twelve calls, and the reader says which model it is so a recorded reading can too."""
+    from pydantic_ai import Agent
+
+    from longrun.adapters.extraction.model import Extraction
+    from longrun.agent.extraction import page_reader
+
+    budget = Budget()
+    read = page_reader(
+        ModelSettings(name="test-model", key="k"),
+        agent=Agent(TestModel(), output_type=Extraction),
+    )
+    assert read is not None
+    with models.override_allow_model_requests(True):
+        answer = read("Publisher: x <<<PAGE nothing PAGE>>>", budget)
+
+    assert isinstance(answer, Extraction)
+    assert (budget.extraction_calls_used, budget.model_calls_used) == (1, 0)
+    assert read.model == "test-model"  # type: ignore[attr-defined]
+
+
 def test_a_proposal_about_a_safety_floor_is_refused() -> None:
     """Scope 6.3 puts floors outside the profile, and `floors.py` refuses to lower them.
 
