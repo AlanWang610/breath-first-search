@@ -111,15 +111,19 @@ def test_the_extraction_is_asked_about_the_corridor_rather_than_about_nothing() 
     assert extractor.seen[0].polygon is CORRIDOR
 
 
-def test_a_tier_four_record_lands_on_the_polygon_it_was_asked_about(
+def test_a_tier_four_record_is_about_its_jurisdiction_not_the_corridor_it_was_asked_from(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The other half of the same bug, at the end that produces the geometry.
+    """M22.3, superseding M13.5's version of this test.
 
-    Run through the **registry** with a real `ModelExtractor` rather than by calling
-    `_geometry` with a polygon this test chose. A test of the helper alone passes happily
-    throughout the period the registry is handing it `None`, which is the whole period the
-    bug existed - it is the join that was broken, so it is the join that gets asserted.
+    M13.5 made a record carry the corridor polygon it was asked about, because `None` had
+    left it in an empty `GeometryCollection`. That was the right diagnosis and the wrong
+    cure: `closures` measures the route's distance to the polygon's *ring* - about the
+    corridor's 400 m half-width - finds it past `CLOSURE_BUFFER_M * 3`, and drops the record
+    while the answer still counts it. A page says "the north trail is closed" and means
+    somewhere its reader knows; the record says so by having no geometry, which every scorer
+    reads as the whole jurisdiction. Run through the registry, because it is the join that
+    was broken twice.
     """
     extractor = _scripted_extractor(
         monkeypatch, Extraction(closures=[ExtractedClosure(what="bridge out")])
@@ -128,9 +132,32 @@ def test_a_tier_four_record_lands_on_the_polygon_it_was_asked_about(
     found = _registry(extractor).fetch("closures", [UNCOVERED], CORRIDOR, DAY)
 
     assert found.features, "the extraction produced no record to check"
-    geometry = found.features[0].geometry
-    assert geometry["type"] == "Polygon"
-    assert geometry.get("coordinates"), "an empty GeometryCollection is the bug, not the fix"
+    assert found.features[0].geometry == {}
+
+
+def test_a_reading_is_memoized_by_what_the_extractor_would_read() -> None:
+    """Pages are chosen by where a route crosses a jurisdiction, so two candidates through
+    different parts of one can meet different pages. The memo was (jurisdiction, kind, day)
+    alone, and the first candidate's reading answered for every one after it."""
+
+    @dataclass
+    class ByCorridor(FakeExtractor):
+        def memo_key(self, request: ExtractionRequest) -> tuple[str, ...]:
+            return (f"page-for-{request.polygon.bounds[0]:.2f}",)
+
+    elsewhere = Polygon([(-92.45, 37.14), (-92.35, 37.14), (-92.35, 37.16), (-92.45, 37.16)])
+    keyed = ByCorridor()
+    registry = _registry(keyed)
+    registry.fetch("closures", [UNCOVERED], CORRIDOR, DAY)
+    registry.fetch("closures", [UNCOVERED], CORRIDOR, DAY)
+    registry.fetch("closures", [UNCOVERED], elsewhere, DAY)
+    assert len(keyed.seen) == 2, "one reading per page, and the same page read once"
+
+    plain = FakeExtractor()
+    registry = _registry(plain)
+    registry.fetch("closures", [UNCOVERED], CORRIDOR, DAY)
+    registry.fetch("closures", [UNCOVERED], elsewhere, DAY)
+    assert len(plain.seen) == 1, "an extractor that names nothing keeps the old memo"
 
 
 def test_an_extracted_record_reaches_the_feature_set_and_not_only_the_count() -> None:

@@ -251,7 +251,7 @@ class AdapterRegistry:
         self._max_fetches = max_fetches
         self._fetches: dict[str, int] = {}
         self._memo: dict[tuple[Any, ...], AdapterResult] = {}
-        self._extracted_memo: dict[tuple[str, str, str], AdapterResult] = {}
+        self._extracted_memo: dict[tuple[str, ...], AdapterResult] = {}
 
     # --- FeatureSource -------------------------------------------------------
 
@@ -546,15 +546,20 @@ class AdapterRegistry:
         it spends a fetch slot only when the extractor is live: `NullExtractor` reads
         nothing, so charging it was charging for a sentence. A raising extractor is a
         reason, exactly as a raising adapter is in `_ask`.
+
+        **Plus whatever the extractor says the answer depends on** (M22.3). "The page does
+        not" stopped being true when pages are chosen by where the route crosses a
+        jurisdiction: two candidates through different parts of a state can meet different
+        pages, and the first one's reading must not answer for the second. An extractor's
+        `memo_key(request)` names what it would read - its pages' URLs - and joins the key.
         """
         from longrun.core.models.features import Attempt, JurisdictionAnswer, render_attempts
 
-        memo = (jurisdiction.id, kind, day.isoformat())
+        request = ExtractionRequest(jurisdiction=jurisdiction, kind=kind, polygon=polygon, day=day)
+        keyed = getattr(self._extractor, "memo_key", None)
+        memo = (jurisdiction.id, kind, day.isoformat(), *(keyed(request) if keyed else ()))
         result = self._extracted_memo.get(memo)
         if result is None:
-            request = ExtractionRequest(
-                jurisdiction=jurisdiction, kind=kind, polygon=polygon, day=day
-            )
             # Charged only for a request that would make a reading (M22.2): a live extractor
             # with no page for this place answers with a sentence, and a sentence is not a
             # fetch. An extractor that does not say is charged, as before.

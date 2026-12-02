@@ -347,6 +347,23 @@ def test_a_closure_about_a_whole_jurisdiction_is_a_note_never_a_failure(
     assert _check6(result).status == "passed"
 
 
+def test_a_tier_four_reading_is_a_jurisdiction_wide_note(ctx_factory: Any, tmp_path: Any) -> None:
+    """Every tier-4 record has no geometry (M22.3): a page names a jurisdiction and a place
+    in it, never a coordinate. So a reading reaches this note rather than being dropped as
+    off-route - soft, on no segment, and invisible to check 6 at any confidence."""
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    read = _feature(
+        geometry={}, tier=4, confidence=0.3, category="extracted", jurisdiction="county"
+    )
+    result = cl.closures(route, segments, ctx_factory([read]), [START] * len(segments))
+    assert [(f.kind, f.segment_id, f.reason_code) for f in result.flags] == [
+        (FlagKind.SOFT, "route", "closure_jurisdiction_wide")
+    ]
+    assert "tier 4" in (result.flags[0].detail or "")
+
+
 def test_a_feed_record_with_no_geometry_is_still_dropped(ctx_factory: Any, tmp_path: Any) -> None:
     """A structured feed does not publish county-wide closures; a tier-1 record with no
     geometry is a fault in the feed, and no route grows a key for it."""
@@ -492,6 +509,36 @@ def test_trail_alerts_are_soft_and_comfort(ctx_factory: Any, tmp_path: Any) -> N
     # No parks layer, so no agency resolves and nothing is asked - the honest path.
     result = ts.trail_status(route, segments, ctx, [START] * len(segments))
     assert not [f for f in result.flags if f.kind is FlagKind.HARD]
+
+
+def test_a_park_wide_alert_is_placed_where_the_route_enters_the_park(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """An alert with no geometry was placed at 0 m - the route's start - wherever the park
+    was, and timed against the start's ETA. Every tier-4 reading is such an alert (M22.3),
+    so the start would have collected all of them. It is placed at the park entry, the rule
+    `access_hours` has followed since M18."""
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    alert = Feature(
+        kind="trail_status",
+        category="extracted",
+        geometry={},
+        tier=4,
+        confidence=0.3,
+        jurisdiction="padus:NPS",
+        detail="Big Spring trail closed",
+    )
+    result = ts.trail_status(route, segments, ctx_factory([alert]), [START] * len(segments))
+
+    assert [f.reason_code for f in result.flags] == ["trail_alert"]
+    entry = next(p for p in route.points if p.lon > -122.392)
+    placed = next(s for s in segments if s.id == result.flags[0].segment_id)
+    assert placed.cum_start_m <= entry.cum_dist_m < placed.cum_start_m + placed.length_m
+    assert placed.cum_start_m > 0, "placed at the start, where the park is not"
+    assert "park-wide, entered at" in (result.flags[0].detail or "")
 
 
 def test_a_serious_category_outranks_an_advisory() -> None:

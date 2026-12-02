@@ -43,6 +43,22 @@ NO_SOURCE_REASON = (
 )
 
 
+#: The geometry of every tier-4 record: none, which every scorer reads as "the whole
+#: jurisdiction" (M22.3). A page says "the north trail is closed" and means somewhere its
+#: reader is expected to know, and nothing here knows it.
+#:
+#: Until M22 a record carried the *corridor polygon* it was asked from. `closures` measured
+#: the route's distance to that polygon's ring - about the corridor's 400 m half-width -
+#: found it past `CLOSURE_BUFFER_M * 3` and dropped the record while the answer still
+#: counted it: "tier 4 answered, 3 records" and no flag, the M13.5 symptom by another road.
+#: `{}` reaches the paths written for a record about a jurisdiction: a soft route-level note
+#: in `closures` (tier 3 and up, never hard), a park-wide alert placed where the route
+#: enters the park in `trail_status`, and a rule tested at each park entry in
+#: `access_hours`. And with no geometry a reading no longer depends on the corridor that
+#: asked, so one reading can answer every candidate route. (`{}`, not an empty
+#: `GeometryCollection`: `access_hours` tests `if first.geometry`, and that dict is truthy.)
+WHOLE_JURISDICTION: dict[str, Any] = {}
+
 #: Said when the plan's tier-4 reading pool is spent (M22.2). Read by the registry as a
 #: ceiling rather than a failure: it is a statement about this plan's budget, not the page.
 EXTRACTION_CEILING_REASON = "tier-4 extraction ceiling reached for this plan"
@@ -188,7 +204,7 @@ class ModelExtractor:
         return Feature(
             kind=request.kind,
             category="extracted",
-            geometry=_geometry(request.polygon),
+            geometry=dict(WHOLE_JURISDICTION),
             # Whatever the model claimed, capped. The validator would reject a higher
             # value; capping here means an over-confident answer degrades rather than
             # raising, which is what every other unreliable source in this project does.
@@ -203,30 +219,6 @@ class ModelExtractor:
             source_url=closure.source_url,
             detail=_describe(closure),
         )
-
-
-def _geometry(polygon: Any) -> dict[str, Any]:
-    """The polygon the question was asked about, as GeoJSON.
-
-    A tier-4 record has no geometry of its own - a page says "the north trail is closed"
-    and means somewhere the reader is expected to know. The jurisdiction's own shape is
-    the honest extent, and confidence at 0.5 or below is what says so.
-
-    **The fallback is a last resort and must stay rare.** An empty `GeometryCollection`
-    makes `runs_along` return `inf`, and `closures` then drops the record while
-    `JurisdictionAnswer.count` still counts it - "tier 4 answered, 3 records" with no flag
-    anywhere. Until M13.5 the registry passed `polygon=None` on every call, so that was the
-    *only* outcome a live extractor could have produced. It now passes the corridor polygon
-    it was asked about, and what is left here catches a shape that will not map.
-    """
-    if isinstance(polygon, dict):
-        return polygon
-    try:
-        from shapely.geometry import mapping
-
-        return dict(mapping(polygon))
-    except Exception:  # noqa: BLE001 - a shape that will not map is not worth a failed plan
-        return {"type": "GeometryCollection", "geometries": []}
 
 
 def _when(value: str | None) -> Any:
