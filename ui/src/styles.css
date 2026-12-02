@@ -142,6 +142,13 @@ ul, ol { margin: 0; padding-left: 1.1rem; }
 .judge .choice { display: inline-flex; align-items: center; gap: 0.2rem; }
 .problems { padding-left: 1rem; margin: 0.5rem 0; }
 
+/* The plan form's vector choice (M25.4). */
+.vector { border: 0; padding: 0; margin: 0 0 0.75rem; }
+.vector legend { color: var(--muted); font-size: 0.85rem; padding: 0; margin-bottom: 0.25rem; }
+.vector .choice { display: flex; align-items: center; gap: 0.35rem; margin-bottom: 0.2rem; }
+.vector input { width: auto; margin: 0; }
+.drawn-with { color: var(--muted); font-size: 0.85rem; margin: 0.25rem 0 0.5rem; }
+
 /* Plan and Review (ADR 0049). */
 .tabs { display: inline-flex; gap: 0.25rem; margin-left: 1rem; }
 .tab { background: transparent; border: 1px solid var(--line); color: var(--muted); }
