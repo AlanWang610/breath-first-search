@@ -88,6 +88,8 @@ export interface StoredPlan {
       detail: string | null;
     }[];
   }[];
+  /** ADR 0051's record, read by `vector.spec.ts`. `null` for a line nobody routed. */
+  manifest: { drawn_with: { source: string; text: string } | null };
 }
 
 export class App {

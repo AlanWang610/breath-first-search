@@ -32,7 +32,9 @@ failure in a new costume:
 - **Three sources are absent for three different reasons**: HPMS has no reachable endpoint
   (ADR 0012), FCC mobile coverage is a manual download nobody has made (`deploy/README.md`),
   and Overture buildings load per corridor rather than per region (ADR 0009).
-- **`ui/` has no automated tests**, only `tsc --noEmit`, and CI does not enter the directory.
+- **The submit form is driven by hand.** `ui/` has a Vitest tier and a Playwright tier, both
+  in CI (`ui/README.md`), but a real `POST /api/plans` needs GraphHopper, so the browser
+  suite checks the body the form sends and stops there.
 - **Tier-4 extraction is not wired up.** The seam, the schema and the bounds are tested; no
   page fetcher exists, and every uncovered jurisdiction reports that rather than "no
   closures".
