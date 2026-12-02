@@ -28,20 +28,13 @@ from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.adapters.base import AdapterContext, AdapterResult
+    from longrun.adapters.extraction.pages import PageBook, PageRow
     from longrun.adapters.extraction.seam import ExtractionRequest
     from longrun.core.models.context import Budget
 
 #: The ceiling `Feature` enforces anyway, restated where the value is produced so the two
 #: cannot drift apart quietly.
 MAX_CONFIDENCE = 0.5
-
-#: Where a page's text would come from, if anything fetched one. Named so the gap is a
-#: named gap rather than an absence nobody wrote down.
-NO_SOURCE_REASON = (
-    "tier-4 extraction has no page to read: nothing in this build searches for or fetches "
-    "a jurisdiction's closure page, so there is no text to extract from"
-)
-
 
 #: The geometry of every tier-4 record: none, which every scorer reads as "the whole
 #: jurisdiction" (M22.3). A page says "the north trail is closed" and means somewhere its
@@ -206,13 +199,24 @@ class Reader(Protocol):
 NO_READER_REASON = "no model is configured to read pages for tier 4"
 
 
-class ModelExtractor:
-    """An `Extractor` that reads text it is handed, with a model it is handed.
+class TextFetcher(Protocol):
+    """One adopted page's text, or an exception saying why there is none (M22.9)."""
 
-    `pages` is a callable returning the text for a jurisdiction, or `None`. `read` is the
-    model call (`agent.extraction.page_reader`), or `None` when no model is configured -
-    a skip that spends nothing (ADR 0047 §4), with `unavailable` as its reason. Both are
-    injected rather than built in: this layer neither fetches nor calls a model on its own.
+    def __call__(self, row: PageRow, request: ExtractionRequest, ctx: AdapterContext) -> str: ...
+
+
+#: Said when nothing was handed in to fetch a page with.
+NO_FETCHER_REASON = "nothing in this process fetches a page for tier 4"
+
+
+class ModelExtractor:
+    """An `Extractor` that reads the pages `pages.yaml` adopts, with a model it is handed.
+
+    Three things are injected, and this layer builds none of them: the page book (which
+    page answers for which jurisdiction, M22.8), `fetch` (a page's text, M22.9), and `read`
+    (the model call, `agent.extraction.page_reader`, M22.6). A jurisdiction with no adopted
+    page is the book's own sentence and costs nothing; with no reader it is a skip (ADR
+    0047 §4).
     """
 
     tier = 4
@@ -222,14 +226,18 @@ class ModelExtractor:
 
     def __init__(
         self,
-        pages: Any = None,
+        book: PageBook | None = None,
         budget: Budget | None = None,
         *,
+        fetch: TextFetcher | None = None,
         read: Reader | None = None,
         unavailable: str = NO_READER_REASON,
     ) -> None:
-        self.pages = pages
+        from longrun.adapters.extraction.pages import PageBook
+
+        self.book = book if book is not None else PageBook()
         self.budget = budget
+        self.fetch = fetch
         self.read = read
         self.unavailable = unavailable
 
@@ -239,32 +247,98 @@ class ModelExtractor:
         A jurisdiction with no page to read is a sentence, not a fetch, and charging it
         spent the plan's per-kind ceiling on places nobody could have answered for.
         """
-        return self.pages is not None and request.kind in TIER_FOUR_KINDS
+        return request.kind in TIER_FOUR_KINDS and bool(self.book.select(request))
+
+    def memo_key(self, request: ExtractionRequest) -> tuple[str, ...]:
+        """What this request would read: the pages' URLs, which join the registry's memo
+        (M22.3) because two corridors through one jurisdiction can meet different pages."""
+        return tuple(row.url for row in self.book.select(request))
 
     def extract(self, request: ExtractionRequest, ctx: AdapterContext) -> AdapterResult:
         from longrun.adapters.base import AdapterResult
 
         if request.kind not in TIER_FOUR_KINDS:
             return AdapterResult(reason=SPEED_SURVEY_REASON)
-        text = self.pages(request) if self.pages is not None else None
-        if not text:
-            return AdapterResult(reason=NO_SOURCE_REASON)
+        rows = self.book.select(request)
+        if not rows:
+            return AdapterResult(reason=self.book.reason(request))
+        return _merged([self._one(row, request, ctx) for row in rows])
+
+    def _one(self, row: PageRow, request: ExtractionRequest, ctx: AdapterContext) -> AdapterResult:
+        """One adopted page, read for one kind."""
+        from longrun.adapters.base import AdapterResult, describe
+
         if self.read is None:
             # Nothing was tried, so it is a skip rather than a failure (ADR 0047 §4), the
             # way a keyed adapter with no key is: the attempt says so and spends nothing.
             return AdapterResult(reason=self.unavailable, key_missing=True)
-
+        if self.fetch is None:
+            return AdapterResult(reason=NO_FETCHER_REASON)
         budget = self.budget or ctx.budget
         if budget.extraction_exhausted:
             note = f"tier-4 extraction ceiling ({budget.extraction_calls_max} readings) reached"
             if note not in budget.degradation:
                 budget.degradation.append(note)
             return AdapterResult(reason=EXTRACTION_CEILING_REASON)
-
-        answer = self.read(framed(str(text), request), budget)
+        try:
+            text = self.fetch(row, request, ctx)
+        except Exception as exc:  # noqa: BLE001 - one page's failure is a reason
+            return AdapterResult(reason=f"{row.url}: {describe(exc)}")
+        answer = self.read(framed(text, request, publisher=row.publisher), budget)
         if answer is None:
-            return AdapterResult(reason="tier-4 extraction returned nothing")
-        return to_result(answer, request, zone=zone_of(request.polygon))
+            return AdapterResult(reason=f"{row.url}: tier-4 extraction returned nothing")
+        return to_result(
+            grounded(answer, text, row.url), request, zone=row.zone, publisher=row.publisher
+        )
+
+
+def grounded(answer: Extraction, text: str, page_url: str) -> Extraction:
+    """A reading whose every URL the page states, or is the page's own (M22.8).
+
+    A `source_url` exists so a reviewer can open it (M13.5), and a model composing a
+    plausible one is the failure that field could introduce. One the page text does not
+    contain verbatim is replaced by the URL that was read - which a reviewer can open, and
+    which is never a guess.
+    """
+
+    def kept(url: str | None) -> str:
+        return url if url and url in text else page_url
+
+    return answer.model_copy(
+        update={
+            "closures": [
+                c.model_copy(update={"source_url": kept(c.source_url)}) for c in answer.closures
+            ],
+            "hours": [
+                h.model_copy(update={"source_url": kept(h.source_url)}) for h in answer.hours
+            ],
+        }
+    )
+
+
+def _merged(results: list[AdapterResult]) -> AdapterResult:
+    """One jurisdiction's pages as one answer: answered if any page was read.
+
+    A page that failed beside one that answered is said in the vintage, as a dropped record
+    is: two pages, one read, is not the same claim as one page read.
+    """
+    from longrun.adapters.base import AdapterResult
+
+    if len(results) == 1:
+        return results[0]
+    answered = [r for r in results if r.answered]
+    if not answered:
+        return AdapterResult(
+            reason="; ".join(dict.fromkeys(r.reason or "no reason given" for r in results)),
+            key_missing=all(r.key_missing for r in results),
+        )
+    failed = [r.reason for r in results if not r.answered and r.reason]
+    notes = [r.vintage for r in answered if r.vintage] + [f"not read: {f}" for f in failed]
+    return AdapterResult(
+        features=[f for r in answered for f in r.features],
+        vintage="; ".join(dict.fromkeys(notes)) or None,
+        source_url=next((r.source_url for r in answered if r.source_url), None),
+    )
 
 
 def framed(text: str, request: ExtractionRequest, *, publisher: str | None = None) -> str:
@@ -297,7 +371,13 @@ def framed(text: str, request: ExtractionRequest, *, publisher: str | None = Non
     )
 
 
-def to_result(answer: Extraction, request: ExtractionRequest, *, zone: str | None) -> AdapterResult:
+def to_result(
+    answer: Extraction,
+    request: ExtractionRequest,
+    *,
+    zone: str | None,
+    publisher: str | None = None,
+) -> AdapterResult:
     """A model's reading of one page, as the answer the registry carries.
 
     Pure, so a recorded reading becomes the same answer a live one did (M22.10).
@@ -315,7 +395,7 @@ def to_result(answer: Extraction, request: ExtractionRequest, *, zone: str | Non
         # "the page states no closure" as its reason, which reported the page unread.
         return AdapterResult(features=[])
 
-    features, dropped = _features(records, request, zone)
+    features, dropped = _features(records, request, zone, publisher)
     if not features and dropped:
         # Every record was unreadable. That is not "nothing closed" - the page said
         # something and none of it could be held - so it is a reason, not an answer.
@@ -334,7 +414,7 @@ def to_result(answer: Extraction, request: ExtractionRequest, *, zone: str | Non
 
 
 def _features(
-    records: list[Any], request: ExtractionRequest, zone: str | None
+    records: list[Any], request: ExtractionRequest, zone: str | None, publisher: str | None
 ) -> tuple[list[Any], list[str]]:
     """Each record on its own: one that will not become a `Feature` loses only itself.
 
@@ -355,13 +435,15 @@ def _features(
                     continue
                 features.append(_hours_feature(record, request, zone))
             else:
-                features.append(_notice_feature(record, request, zone))
+                features.append(_notice_feature(record, request, zone, publisher))
         except (ValidationError, ValueError) as exc:
             dropped.append(_first_error(exc))
     return features, dropped
 
 
-def _notice_feature(closure: ExtractedClosure, request: ExtractionRequest, zone: str | None) -> Any:
+def _notice_feature(
+    closure: ExtractedClosure, request: ExtractionRequest, zone: str | None, publisher: str | None
+) -> Any:
     from longrun.core.models.features import Feature
 
     category = closure.category.strip().lower().replace(" ", "_")
@@ -381,7 +463,9 @@ def _notice_feature(closure: ExtractedClosure, request: ExtractionRequest, zone:
         # only place one can come from. `None` when the page named none, which is the
         # honest state and the one a promotion refuses rather than filling in.
         source_url=closure.source_url,
-        detail=_describe(closure),
+        # Who said it, first: a jurisdiction-wide note reads "all of padus:CITY:29", and the
+        # publisher is what tells a reader which of Missouri's city park departments spoke.
+        detail=f"{publisher}: {_describe(closure)}" if publisher else _describe(closure),
     )
 
 
@@ -502,8 +586,8 @@ __all__ = [
     "MAX_CONFIDENCE",
     "NOTICE_CATEGORIES",
     "NOT_ABOUT_PUBLISHER_REASON",
+    "NO_FETCHER_REASON",
     "NO_READER_REASON",
-    "NO_SOURCE_REASON",
     "SPEED_SURVEY_REASON",
     "TIER_FOUR_KINDS",
     "WHOLE_JURISDICTION",
@@ -512,6 +596,8 @@ __all__ = [
     "Extraction",
     "ModelExtractor",
     "Reader",
+    "TextFetcher",
+    "grounded",
     "framed",
     "to_result",
     "zone_of",

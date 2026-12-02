@@ -1,0 +1,35 @@
+# Tier-4 pages: which public page a model reads for a jurisdiction, and which are refused
+# (M22.8, ADR 0062). Read by `adapters/extraction/pages.py`; a row that does not validate is
+# a load failure naming it, never an exception.
+#
+# One list, append-only. `longrun pages adopt` and `longrun pages refuse` append a row as
+# text and re-read the file, reverting if it no longer validates - so a comment written
+# here survives every review.
+#
+# An adopted row:
+#   status: adopted
+#   jurisdiction: padus:NPS            # exact id; a non-federal PAD-US code needs its state
+#   extent: {nps_unit: ozar}           # or {bbox: [west, south, east, north]}; required for padus
+#   publisher: Ozark National Scenic Riverways
+#   url: https://...                   # https only
+#   kinds: [trail_status]              # closures | trail_status | access_hours
+#   zone: America/Chicago              # the page's local clock (ADR 0046)
+#   licence: {basis: public_domain, evidence: https://..., read_on: 2026-12-02}
+#   read_on: 2026-12-02
+#   found_by: discovery                # or hand
+#   checked: [...]                     # what was read to decide
+#   note: ...
+#
+# A refused row:
+#   status: refused
+#   jurisdiction: padus:CITY:29
+#   extent: {bbox: [...]}
+#   kind: closures
+#   reason: no_page                    # no_page | pdf_only | script_rendered | not_the_manager
+#                                      # | needs_login | private_land | too_large | covered
+#   adapter: wzdx.modot                # only for `covered`
+#   checked: [...]                     # at least one
+#   read_on: 2026-12-02
+#   note: ...
+
+pages: []

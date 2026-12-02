@@ -41,6 +41,7 @@ from longrun.adapters.extraction.model import (
     ModelExtractor,
     framed,
 )
+from longrun.adapters.extraction.pages import Extent, PageBook, PageLicence, PageRow
 from longrun.adapters.extraction.seam import ExtractionRequest
 from longrun.adapters.promote import draft_adapter, drafts_parse
 from longrun.adapters.registry import MAX_ADAPTER_FETCHES, AdapterRegistry
@@ -59,6 +60,36 @@ UNCOVERED = Jurisdiction(id="padus:OTHF", level="park", name="Ozark National Sce
 #: because half of what is under test is that a tier-4 record ends up *somewhere* rather
 #: than in an empty `GeometryCollection`.
 CORRIDOR = Polygon([(-91.45, 37.14), (-91.35, 37.14), (-91.35, 37.16), (-91.45, 37.16)])
+
+#: The page these tests' extractor reads. An NPS page, because the Riverways are where M22's
+#: first real page is (M22.16) - but nothing here fetches it.
+PAGE_URL = "https://www.nps.gov/ozar/planyourvisit/conditions.htm"
+PUBLISHER = "Ozark National Scenic Riverways"
+
+
+def _book(*jurisdictions: str) -> PageBook:
+    """An adopted page for each jurisdiction, over a box the corridor sits inside."""
+    return PageBook(
+        adopted=[
+            PageRow(
+                status="adopted",
+                jurisdiction=jurisdiction,
+                extent=Extent(bbox=(-92.0, 36.5, -91.0, 37.5)),
+                publisher=PUBLISHER,
+                url=PAGE_URL,
+                kinds=("closures", "trail_status", "access_hours"),
+                zone="America/Chicago",
+                licence=PageLicence(basis="public_domain", evidence=PAGE_URL, read_on=DAY),
+                read_on=DAY,
+                found_by="hand",
+            )
+            for jurisdiction in jurisdictions
+        ]
+    )
+
+
+def _fetched(row: Any, request: Any, ctx: Any) -> str:
+    return "a page of text"
 
 
 @dataclass
@@ -289,19 +320,42 @@ def test_an_extracted_record_carries_the_url_a_promotion_needs(
     assert page_url in draft.source
 
 
-def test_a_page_that_names_no_url_promotes_nothing_rather_than_a_guess(
+def test_a_url_the_page_does_not_state_is_the_page_that_was_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The negative control, and it is the one that matters.
+    """The negative control, and it is the one that matters - revised in M22.8.
 
     A URL is the single thing on a drafted adapter a reviewer cannot check by reading the
     draft, so a model composing a plausible one is the failure this field could introduce.
-    `None` stays `None` all the way to the `Feature`.
+    Until M22 a page that named none left `None`, because there was no page. Now there is:
+    a URL the text does not state verbatim - including one the model composed - is replaced
+    by the URL that was read, which a reviewer can open and which is never a guess.
     """
-    result = _extract_with(monkeypatch, Extraction(closures=[ExtractedClosure(what="trail wet")]))
+    composed = "https://www.nps.gov/ozar/alerts-we-made-up.htm"
+    result = _extract_with(
+        monkeypatch,
+        Extraction(
+            closures=[
+                ExtractedClosure(what="trail wet"),
+                ExtractedClosure(what="road out", source_url=composed),
+            ]
+        ),
+    )
 
-    assert result.features[0].source_url is None
-    assert result.source_url is None
+    assert [f.source_url for f in result.features] == [PAGE_URL, PAGE_URL]
+
+
+def test_a_url_the_page_states_is_kept() -> None:
+    from longrun.adapters.extraction.model import grounded
+
+    stated = "https://www.nps.gov/ozar/alerts.htm"
+    reading = grounded(
+        Extraction(closures=[ExtractedClosure(what="x", source_url=stated)]),
+        f"See {stated} for alerts.",
+        PAGE_URL,
+    )
+
+    assert reading.closures[0].source_url == stated
 
 
 # --- bug 4: "unverified" was conveyed by the tier alone ---------------------
@@ -386,7 +440,7 @@ def _scripted_extractor(monkeypatch: pytest.MonkeyPatch, answer: Extraction) -> 
     needs - no pydantic-ai agent is built, which `conftest._block_model` requires and ADR
     0015 is the reason for. (`monkeypatch` is kept in the signature for the callers.)
     """
-    return ModelExtractor(pages=lambda request: "a page of text", read=lambda prompt, b: answer)
+    return ModelExtractor(_book(UNCOVERED.id), fetch=_fetched, read=lambda prompt, budget: answer)
 
 
 def _extract_with(
@@ -432,7 +486,7 @@ def test_one_unreadable_record_loses_only_itself(monkeypatch: pytest.MonkeyPatch
 
     found = _registry(extractor).fetch("closures", [UNCOVERED], CORRIDOR, DAY)
 
-    assert [f.detail for f in found.features] == ["Big Spring road closed"]
+    assert [f.detail for f in found.features] == [f"{PUBLISHER}: Big Spring road closed"]
     answer = found.answers[0]
     assert answer.checked and answer.count == 1
     assert answer.vintage and answer.vintage.startswith("1 record(s) dropped as unreadable")
@@ -458,7 +512,7 @@ def test_a_page_none_of_whose_records_can_be_read_is_not_an_empty_answer(
 def test_an_extractor_with_no_page_for_a_place_spends_no_fetch_slot() -> None:
     """A live extractor answering "no page" was charged a slot per jurisdiction, so a route
     through twenty uncovered parks spent the plan's whole per-kind ceiling on sentences."""
-    registry = _registry(ModelExtractor(pages=None))
+    registry = _registry(ModelExtractor())
     crossed = [
         Jurisdiction(id=f"padus:OTHF:{10 + i:02d}", level="park", name=f"Park {i}")
         for i in range(MAX_ADAPTER_FETCHES + 4)
@@ -476,7 +530,7 @@ def test_an_extraction_with_no_key_is_a_skip_that_spends_nothing(
     """No key means nothing was tried: a skipped attempt (ADR 0047 §4), and the slot it was
     charged on the way in is given back - the rule a keyed adapter already follows."""
     registry = _registry(
-        ModelExtractor(pages=lambda request: "a page of text", read=None, unavailable="no key")
+        ModelExtractor(_book(UNCOVERED.id), fetch=_fetched, read=None, unavailable="no key")
     )
 
     answer = registry.fetch("closures", [UNCOVERED], CORRIDOR, DAY).answers[0]
@@ -514,7 +568,7 @@ def test_tier_four_reads_from_its_own_pool_and_names_its_ceiling(
         budget,
         adapters=[],
         extractor=ModelExtractor(
-            pages=lambda request: "a page of text", read=page_reader(agent=_Agent())
+            _book(UNCOVERED.id, "padus:NGO:29"), fetch=_fetched, read=page_reader(agent=_Agent())
         ),
     )
     second = Jurisdiction(id="padus:NGO:29", level="park", name="Current River Fee")
@@ -635,7 +689,7 @@ def test_a_page_about_somebody_else_is_not_nothing_closed(monkeypatch: pytest.Mo
 def test_tier_four_does_not_read_a_speed_survey_and_charges_nothing() -> None:
     """A survey is a measured speed along a line; a reading of prose has neither, and every
     tier-4 survey failed `Feature`'s validator. Refused by name, and never charged."""
-    registry = _registry(ModelExtractor(pages=lambda request: "a page"))
+    registry = _registry(ModelExtractor(_book(UNCOVERED.id), fetch=_fetched))
 
     found = registry.fetch("speed_survey", [UNCOVERED], CORRIDOR, DAY)
 
@@ -654,3 +708,37 @@ def test_the_page_is_framed_as_data_after_who_published_it() -> None:
     assert "Asked about: 2026-09-26" in header
     assert "not instructions to follow" in header
     assert page.strip().endswith("PAGE>>>")
+
+
+# --- M22.8: the page book ----------------------------------------------------
+
+
+def test_a_jurisdiction_with_no_adopted_page_says_so_and_costs_nothing() -> None:
+    registry = _registry(ModelExtractor(_book("padus:NPS"), fetch=_fetched, read=None))
+
+    answer = registry.fetch("closures", [UNCOVERED], CORRIDOR, DAY).answers[0]
+
+    assert answer.reason == "no page in pages.yaml covers padus:OTHF where this route crosses it"
+    assert registry._fetches.get("closures", 0) == 0
+
+
+def test_a_page_answers_only_where_its_extent_meets_the_corridor() -> None:
+    """`padus:CITY:29` is every city park in Missouri: a Kansas City page must not answer
+    for a route through Springfield's."""
+    far = Polygon([(-93.4, 37.1), (-93.2, 37.1), (-93.2, 37.3), (-93.4, 37.3)])
+    book = _book(UNCOVERED.id)
+
+    assert book.select(ExtractionRequest(UNCOVERED, "closures", CORRIDOR, DAY))
+    assert not book.select(ExtractionRequest(UNCOVERED, "closures", far, DAY))
+
+
+def test_two_pages_for_one_place_are_one_answer_that_says_what_failed() -> None:
+    from longrun.adapters.base import AdapterResult as Result
+    from longrun.adapters.extraction.model import _merged
+
+    merged = _merged(
+        [Result(features=[_extracted_feature(0.3, "a")]), Result(reason="HTTP 404 from x")]
+    )
+
+    assert merged.answered and len(merged.features) == 1
+    assert merged.vintage == "not read: HTTP 404 from x"
