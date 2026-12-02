@@ -72,6 +72,27 @@ def get_json(
     Spends nothing - the caller's producer spends the API call, as it always has, so a
     cassette replay costs nothing.
     """
+    body, _ = get_bytes(
+        url, ctx, params=params, headers=headers, timeout_s=timeout_s, max_bytes=max_bytes
+    )
+    return json.loads(body)
+
+
+def get_bytes(
+    url: str,
+    ctx: AdapterContext,
+    *,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    timeout_s: float = HTTP_TIMEOUT_S,
+    max_bytes: int = MAX_FEED_BYTES,
+) -> tuple[bytes, str]:
+    """GET a body and its declared content type, streamed under the same rules as a feed.
+
+    Split out of `get_json` for tier 4's pages (M22.9), which are HTML: the same ceiling,
+    the same deadline per chunk, the same refusal that names a host and never a query
+    string. A page needs its content type besides, to be refused when it is a PDF.
+    """
     import httpx
 
     with httpx.stream(
@@ -90,7 +111,8 @@ def get_json(
             if len(body) > max_bytes:
                 raise FeedTooLarge(f"the feed ran past {max_bytes:,} bytes")
             ctx.budget.check_deadline()
-    return json.loads(bytes(body))
+        content_type = response.headers.get("content-type", "")
+    return bytes(body), content_type
 
 
 __all__ = [
@@ -99,5 +121,6 @@ __all__ = [
     "MAX_FEED_BYTES",
     "FeedRefused",
     "FeedTooLarge",
+    "get_bytes",
     "get_json",
 ]
