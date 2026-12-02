@@ -29,3 +29,9 @@ gtfs:
     # Where the zip came from (M26.2). The terms it is published under, and whether a
     # slice may be committed, are recorded beside it by ADR 0066.
     url: https://www.bart.gov/dev/schedules/google_transit.zip
+    licence: BART Developer License Agreement
+    licence_url: https://www.bart.gov/schedules/developers/developer-license-agreement
+    # GTFS carries no licence, so ADR 0038's test cannot be applied to the payload. The terms
+    # grant "non-exclusive, limited and revocable rights to use, reproduce, and redistribute
+    # BART Data"; ADR 0066 quotes them and records the grant this line stands for.
+    redistribution: the licence grants use, reproduction and redistribution (ADR 0066)

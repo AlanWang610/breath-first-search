@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import zipfile
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -149,3 +150,57 @@ def test_a_feeds_timetable_lands_by_service_and_a_reload_replaces_it(
     assert [
         r.untimed_rows for r in read_feed_records(conn, REGION, schema=SCHEMA) if r.feed == "three"
     ] == [0]
+
+
+def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_path: Path) -> None:
+    """M26.7: one model, two readers. The slice a freeze takes from the database is the one
+    `FileTimetable` reads back, platform siblings included, with the feed's terms on it."""
+    from datetime import datetime
+
+    from longrun.core.data.gtfs import timetable_slice
+    from longrun.core.data.timetable import SLICE_FILE, FileTimetable, read_slice, write_slice
+
+    files = {
+        "feed_info.txt": "feed_publisher_name,feed_publisher_url,feed_lang,feed_version\nA,https://a.example,en,9\n",
+        "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,A,https://a.example,America/Los_Angeles\n",
+        "stops.txt": (
+            "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"
+            "STN,Central,37.79,-122.4,1,\nP1,Central 1,37.79,-122.4,0,STN\n"
+            "P2,Central 2,37.7901,-122.4001,0,STN\nEND,End,37.80,-122.4,0,\n"
+        ),
+        "routes.txt": "route_id,route_short_name,route_type\nR1,1,1\n",
+        "trips.txt": "trip_id,route_id,service_id,trip_headsign\nT1,R1,SAT,End\nT2,R1,SAT,End\n",
+        "calendar.txt": (
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            "start_date,end_date\nSAT,0,0,0,0,0,1,0,20260801,20270131\n"
+        ),
+        "calendar_dates.txt": "service_id,date,exception_type\nSAT,20260919,2\n",
+        "stop_times.txt": (
+            "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
+            "T1,P1,18:28:00,18:28:00,1\nT1,END,18:40:00,18:40:00,2\n"
+            "T2,P2,18:32:00,18:32:00,1\nT2,END,18:44:00,18:44:00,2\n"
+        ),
+    }
+    path = tmp_path / "four.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        for member, body in files.items():
+            archive.writestr(member, body)
+    load_gtfs(
+        conn,
+        REGION,
+        {"four": path},
+        sources={"four": FeedSource(path=path, licence="A licence", redistribution="granted")},
+        schema=SCHEMA,
+    )
+
+    taken = timetable_slice(conn, ["four:P1"], schema=SCHEMA)
+    assert sorted(taken.stops) == ["four:P1", "four:P2"], "a platform brings its sibling"
+    assert taken.feeds["four"].redistribution == "granted"
+    assert taken.exceptions == [("four:SAT", date(2026, 9, 19), False)]
+
+    write_slice(taken, tmp_path / SLICE_FILE)
+    assert read_slice(tmp_path / SLICE_FILE).feeds == taken.feeds
+    board = FileTimetable(tmp_path).board(
+        "four:P1", datetime(2026, 9, 12, 18, 9), utc_offset_hours=-7.0
+    )
+    assert [f"{t:%H:%M}" for line in board.lines for t in line.next] == ["18:28", "18:32"]

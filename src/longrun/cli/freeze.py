@@ -66,8 +66,14 @@ DEFAULT_LAYERS: tuple[str, ...] = (
     "railways",
     "flowlines",
     "transit_stops",
+    "transit_timetable",
     "boundaries",
 )
+
+#: Freeze targets that are not a `LayerStore` layer. `transit_timetable` is the slice of the
+#: timetable a fixture's stops board from (M26.7), written as `transit_timetable.json` and
+#: read through the `Timetable` seam rather than as a layer (ADR 0065).
+FILE_TARGETS = frozenset({"transit_timetable"})
 
 #: Boundary levels a fixture carries. States are excluded deliberately: every row of
 #: `tiger.boundaries` carries `statefp`, so a route's state is a column read off the
@@ -216,11 +222,13 @@ def freeze_fixture(
         raise typer.Exit(code=2) from exc
 
     wanted = [name.strip() for name in layers.split(",") if name.strip()]
-    unknown = [name for name in wanted if name not in DEFAULT_LAYER_TABLES]
+    unknown = [
+        name for name in wanted if name not in DEFAULT_LAYER_TABLES and name not in FILE_TARGETS
+    ]
     if unknown:
         typer.echo(
             f"error: no table mapped for {', '.join(unknown)}; "
-            f"known layers are {', '.join(sorted(DEFAULT_LAYER_TABLES))}",
+            f"known layers are {', '.join(sorted({*DEFAULT_LAYER_TABLES, *FILE_TARGETS}))}",
             err=True,
         )
         raise typer.Exit(code=2)
@@ -255,6 +263,8 @@ def freeze_fixture(
         )
         store = PostGISLayerStore(connection, tables=tables, region=region)
         for layer in wanted:
+            if layer in FILE_TARGETS:
+                continue
             # A layer that does not exist is reported and skipped, never written as an
             # empty file: an empty GeoPackage in a fixture is indistinguishable from a
             # corridor that genuinely contains nothing, and scope 3.6 needs those apart.
@@ -277,6 +287,10 @@ def freeze_fixture(
                     pins.osm_extract_date = vintage
             typer.echo(f"froze {layer}: {count} features, vintage {vintage or 'unrecorded'}")
 
+        if "transit_timetable" in wanted:
+            _freeze_timetable(connection, store, box, out, schema or "gtfs", pins)
+            refrozen.add("transit_timetable")
+
     if dem:
         pins.dem_resolution_m = _clip_dem(dem, box, out / "dem.tif")
         typer.echo(f"froze dem: {pins.dem_resolution_m:.0f} m resolution")
@@ -284,6 +298,51 @@ def freeze_fixture(
     merged = _merge_pins(snapshot, pins, refrozen=refrozen)
     snapshot.write_text(merged.model_dump_json(indent=2) + "\n", encoding="utf-8")
     typer.echo(f"wrote {snapshot}")
+
+
+def _freeze_timetable(
+    connection: Any,
+    store: PostGISLayerStore,
+    box: Corridor,
+    out: Path,
+    schema: str,
+    pins: SnapshotPins,
+) -> None:
+    """Write the timetable slice for the stops this fixture carries (M26.7).
+
+    The stops come from the fixture's own `transit_stops.gpkg` when it has one, so the slice
+    answers for exactly the stops a scorer will be handed; otherwise from the corridor. A
+    corridor with no stop writes no slice, and removes a stale one: no file is what
+    `FileTimetable` reads as `no_timetable`, and a board is only asked for at a stop.
+    """
+    import geopandas as gpd
+
+    from longrun.core.data.gtfs import timetable_slice
+    from longrun.core.data.timetable import SLICE_FILE, write_slice
+
+    stops_file = out / "transit_stops.gpkg"
+    if stops_file.exists():
+        frame = gpd.read_file(stops_file)
+    elif store.has_layer("transit_stops"):
+        frame = store.points_in_corridor(box, [], layer="transit_stops")
+    else:
+        frame = gpd.GeoDataFrame()
+    keys = list(frame["stop_key"]) if "stop_key" in frame.columns else []
+    path = out / SLICE_FILE
+    timetable = timetable_slice(connection, keys, schema=schema)
+    if not timetable.stops:
+        if path.exists():
+            path.unlink()
+        typer.echo("froze transit_timetable: no stop in this fixture, so no slice")
+        return
+    size = write_slice(timetable, path)
+    vintage = "+".join(timetable.feeds[feed].vintage for feed in sorted(timetable.feeds))
+    if vintage:
+        pins.layer_vintages["transit_timetable"] = vintage
+    typer.echo(
+        f"froze transit_timetable: {len(timetable.stops)} stops, "
+        f"{len(timetable.departures):,} departures, {size / 1024:.0f} KB, vintage {vintage}"
+    )
 
 
 def _snapshot_region(snapshot: Path) -> str | None:

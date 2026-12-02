@@ -89,6 +89,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from geopandas import GeoDataFrame
 
+    from longrun.core.data.timetable import TimetableSlice
+
 #: Where the summary lands, and the layer name a scorer asks for.
 GTFS_STOPS = NationalSource(
     layer="transit_stops",
@@ -484,6 +486,9 @@ class FeedSource(BaseModel):
     #: On what basis a slice of this feed may be committed to the repository, or `None` when
     #: nobody has granted one. ADR 0066: a grant the repository owner made by name.
     redistribution: str | None = None
+    #: The credit the licence requires, in the words a plan sheet prints. MassDOT's terms
+    #: oblige a licensee to "clearly acknowledge MassDOT as the provider of the Data".
+    attribution: str | None = None
 
 
 @dataclass(frozen=True)
@@ -515,6 +520,7 @@ class FeedRecord:
     licence: str | None = None
     licence_url: str | None = None
     redistribution: str | None = None
+    attribution: str | None = None
     #: Boardable stop times with neither a departure nor an arrival time, which GTFS allows
     #: for interpolated stops and which a timetable read here does not interpolate. Counted
     #: when the departures are loaded (M26.5); `None` before that.
@@ -606,6 +612,7 @@ def describe_feed(path: Path, feed: str, source: FeedSource | None = None) -> Fe
         licence=None if source is None else source.licence,
         licence_url=None if source is None else source.licence_url,
         redistribution=None if source is None else source.redistribution,
+        attribution=None if source is None else source.attribution,
     )
 
 
@@ -626,6 +633,7 @@ FEEDS_COLUMNS: dict[str, str] = {
     "licence": "text",
     "licence_url": "text",
     "redistribution": "text",
+    "attribution": "text",
     "untimed_rows": "integer",
 }
 
@@ -915,6 +923,115 @@ def load_timetable(
     }
 
 
+def timetable_slice(connection: Any, stop_keys: Any, *, schema: str = "gtfs") -> TimetableSlice:
+    """The part of a region's timetable these stops board from, for a fixture (M26.7).
+
+    Each stop brings its station's other platforms and any stop of its feed within
+    `CLUSTER_M`, because that is what a board at plan time groups together: a fixture
+    holding one platform of Embarcadero would print half a board. Then every departure from
+    those stops, the services and exceptions those departures name, and each feed's record
+    - licence, attribution and redistribution basis included - so the slice carries the
+    terms it was committed under.
+    """
+    from longrun.core.data.timetable import (
+        CLUSTER_M,
+        SliceFeed,
+        SliceService,
+        SliceStop,
+        TimetableSlice,
+    )
+    from longrun.core.geo.gpx import haversine_m
+
+    asked = sorted({str(key) for key in stop_keys if key})
+    if not asked:
+        return TimetableSlice()
+    #: Degrees comfortably wider than `CLUSTER_M` at any US latitude, as a prefilter.
+    margin = 0.005
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT stop_key, feed, station_key, station_name, lat, lon FROM {schema}.stations "
+            "WHERE stop_key = ANY(%s)",
+            (asked,),
+        )
+        seeds = cursor.fetchall()
+        stops: dict[str, SliceStop] = {}
+        for _key, feed, station, _name, lat, lon in seeds:
+            cursor.execute(
+                f"SELECT stop_key, station_key, station_name, lat, lon FROM {schema}.stations "
+                "WHERE feed = %s AND (station_key = %s OR "
+                "(lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s))",
+                (feed, station, lat - margin, lat + margin, lon - margin, lon + margin),
+            )
+            for key, other_station, name, other_lat, other_lon in cursor.fetchall():
+                if (
+                    other_station == station
+                    or haversine_m(lat, lon, other_lat, other_lon) <= CLUSTER_M
+                ):
+                    stops[key] = SliceStop(
+                        station=other_station, name=name or key, lat=other_lat, lon=other_lon
+                    )
+        keys = sorted(stops)
+        cursor.execute(
+            f"SELECT stop_key, feed, service_id, departure_s, route, mode, headsign "
+            f"FROM {schema}.departures WHERE stop_key = ANY(%s)",
+            (keys,),
+        )
+        rows = cursor.fetchall()
+        patterns: dict[tuple[str, str, str], int] = {}
+        departures: list[tuple[str, str, int, int]] = []
+        services_used: set[str] = set()
+        feeds_used: set[str] = set()
+        for key, feed, service_id, seconds, route, mode, headsign in rows:
+            pattern = (route or "", mode or "other", headsign or "")
+            index = patterns.setdefault(pattern, len(patterns))
+            service = f"{feed}:{service_id}"
+            departures.append((key, service, int(seconds), index))
+            services_used.add(service)
+            feeds_used.add(feed)
+        used = sorted(services_used)
+        cursor.execute(
+            f"SELECT feed, service_id, days, start_date, end_date FROM {schema}.services "
+            "WHERE feed || ':' || service_id = ANY(%s)",
+            (used,),
+        )
+        services = {
+            f"{feed}:{service_id}": SliceService(days=days, start=start, end=end)
+            for feed, service_id, days, start, end in cursor.fetchall()
+        }
+        cursor.execute(
+            f"SELECT feed, service_id, day, added FROM {schema}.service_dates "
+            "WHERE feed || ':' || service_id = ANY(%s)",
+            (used,),
+        )
+        exceptions = [
+            (f"{feed}:{service_id}", day, bool(added))
+            for feed, service_id, day, added in cursor.fetchall()
+        ]
+        names = ["feed", *(name for name in FEEDS_COLUMNS if name != "region")]
+        cursor.execute(
+            f"SELECT {', '.join(names)} FROM {schema}.feeds WHERE feed = ANY(%s)",
+            (sorted(feeds_used | {key.partition(":")[0] for key in keys}),),
+        )
+        feeds = {
+            row[0]: SliceFeed(
+                **{
+                    name: value
+                    for name, value in zip(names, row, strict=True)
+                    if name in SliceFeed.model_fields
+                }
+            )
+            for row in cursor.fetchall()
+        }
+    return TimetableSlice(
+        feeds=feeds,
+        stops=stops,
+        services=services,
+        exceptions=exceptions,
+        patterns=list(patterns),
+        departures=departures,
+    )
+
+
 def load_gtfs(
     connection: Any,
     region: str,
@@ -1009,5 +1126,6 @@ __all__ = [
     "parse_time",
     "summaries_to_frame",
     "summarise_feed",
+    "timetable_slice",
     "usable_feeds",
 ]

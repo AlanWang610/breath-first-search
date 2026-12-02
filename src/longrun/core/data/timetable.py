@@ -76,6 +76,7 @@ class SliceFeed(BaseModel):
     licence: str | None = None
     licence_url: str | None = None
     redistribution: str | None = None
+    attribution: str | None = None
 
     @property
     def vintage(self) -> str:
