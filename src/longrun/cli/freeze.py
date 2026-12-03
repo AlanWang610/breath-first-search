@@ -193,6 +193,11 @@ def freeze_fixture(
         "--region",
         help="Region whose vintages to pin. Default: the route's snapshot.json `region`.",
     ),
+    timetable_for: Path | None = typer.Option(
+        None,
+        "--timetable-for",
+        help="Slice the timetable for only the stops this plan.json asked boards for.",
+    ),
 ) -> None:
     """Freeze a route's corridor from PostGIS into committed fixtures.
 
@@ -288,7 +293,8 @@ def freeze_fixture(
             typer.echo(f"froze {layer}: {count} features, vintage {vintage or 'unrecorded'}")
 
         if "transit_timetable" in wanted:
-            _freeze_timetable(connection, store, box, out, schema or "gtfs", pins)
+            only = None if timetable_for is None else asked_stops(timetable_for)
+            _freeze_timetable(connection, store, box, out, schema or "gtfs", pins, only=only)
             refrozen.add("transit_timetable")
 
     if dem:
@@ -307,8 +313,17 @@ def _freeze_timetable(
     out: Path,
     schema: str,
     pins: SnapshotPins,
+    *,
+    only: list[str] | None = None,
 ) -> None:
     """Write the timetable slice for the stops this fixture carries (M26.7).
+
+    `only` narrows it to the stops a plan asked boards for (M26.13). A corridor through a bus
+    network is hundreds of stops - boston-winter's 400 m holds 291, and their slice is 16 MB,
+    twice the headroom ADR 0031 leaves - while its plan asks about nine. Which stops a plan
+    asks about does not depend on the timetable (`transit` takes the nearest stop, `bailouts`
+    the nearest served one by the summary), so a slice taken from a plan scored without one
+    covers the plan scored with it.
 
     The stops come from the fixture's own `transit_stops.gpkg` when it has one, so the slice
     answers for exactly the stops a scorer will be handed; otherwise from the corridor. A
@@ -321,7 +336,9 @@ def _freeze_timetable(
     from longrun.core.data.timetable import SLICE_FILE, write_slice
 
     stops_file = out / "transit_stops.gpkg"
-    if stops_file.exists():
+    if only is not None:
+        frame = gpd.GeoDataFrame({"stop_key": only})
+    elif stops_file.exists():
         frame = gpd.read_file(stops_file)
     elif store.has_layer("transit_stops"):
         frame = store.points_in_corridor(box, [], layer="transit_stops")
@@ -343,6 +360,14 @@ def _freeze_timetable(
         f"froze transit_timetable: {len(timetable.stops)} stops, "
         f"{len(timetable.departures):,} departures, {size / 1024:.0f} KB, vintage {vintage}"
     )
+
+
+def asked_stops(plan_path: Path) -> list[str]:
+    """The stops a stored plan asked departure boards for, from its scorers' `departures`."""
+    from longrun.core.models.plan import Plan
+
+    plan = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
+    return sorted({board.stop_key for result in plan.results for board in result.departures})
 
 
 def _snapshot_region(snapshot: Path) -> str | None:

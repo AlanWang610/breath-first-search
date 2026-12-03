@@ -112,3 +112,38 @@ def test_the_sheet_names_the_feeds_a_plan_was_scored_with() -> None:
     )
 
     assert "- GTFS feeds: bart 72" in _manifest_section(plan)
+
+
+def test_a_timetable_can_be_sliced_for_the_stops_a_plan_asked_about(tmp_path: Path) -> None:
+    """M26.13: a bus corridor's 291 stops are 16 MB of timetable; its plan asks about nine."""
+    from datetime import datetime
+
+    from longrun.cli.freeze import asked_stops
+    from longrun.core.models.geometry import Route, RoutePoint
+    from longrun.core.models.measurement import ScorerResult
+    from longrun.core.models.plan import Plan
+    from longrun.core.models.request import PlanRequest
+    from longrun.core.models.transit import DepartureBoard
+
+    def board(key: str) -> DepartureBoard:
+        return DepartureBoard(stop_key=key, arrive_at=datetime(2026, 1, 15, 17, 0), checked=False)
+
+    plan = Plan(
+        id="p",
+        request=PlanRequest(mode="repair", date="2026-01-15"),
+        route=Route(
+            id="r",
+            points=[
+                RoutePoint(lat=42.37, lon=-71.13, cum_dist_m=0.0),
+                RoutePoint(lat=42.36, lon=-71.12, cum_dist_m=1400.0),
+            ],
+        ),
+        results=[
+            ScorerResult(name="transit", departures=[board("t:9")]),
+            ScorerResult(name="bailouts", departures=[board("t:2"), board("t:9")]),
+        ],
+    )
+    path = tmp_path / "plan.json"
+    path.write_text(plan.model_dump_json(), encoding="utf-8")
+
+    assert asked_stops(path) == ["t:2", "t:9"]
