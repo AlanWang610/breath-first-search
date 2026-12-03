@@ -60,6 +60,14 @@ Neither this nor `calendar.txt`'s own `start_date`/`end_date` is tested for vali
 feed whose service ended last year still summarises as served. That is pre-existing and
 unchanged; the vintage on `meta.layer_vintage` is what a reader has to go on.
 
+**Since M26.15 a departure is one a passenger can board**: drop-off-only stop times and a
+trip's last stop are not counted, as the board (M26.5) never counted them. What the summary
+still over-claims is a pair of *alternating* services - BART's two Saturday services run on
+alternate weeks, both say `saturday=1`, and Embarcadero's Saturday count is their sum. Fixing
+that means summarising a representative resolved date per day type, and that rule disagrees
+with the one above about added dates; ADR 0065 records it as a follow-up rather than this
+module choosing between them silently. A departure board resolves the date and is exact.
+
 **Since M26.2 each feed says what it is.** `gtfs.feeds` holds one row per feed: its version,
 the window its publisher declares, the window its own calendar actually covers, its clock and
 where it came from. The two windows are recorded separately because they disagree in the
@@ -411,7 +419,7 @@ def summarise_feed(path: Path, feed: str) -> list[StopSummary]:
                 row.get("service_id") or "",
             )
 
-        for row in _read_csv(archive, "stop_times.txt"):
+        for row in _boardable(_stream_csv(archive, "stop_times.txt")):
             stop = stops.get(row.get("stop_id") or "")
             if stop is None:
                 continue
@@ -426,6 +434,35 @@ def summarise_feed(path: Path, feed: str) -> list[StopSummary]:
             stop.observe(seconds, services.get(service_id, set()))
 
     return [s for s in stops.values() if s.served]
+
+
+def _boardable(rows: Any) -> Iterator[dict[str, str]]:
+    """Stop times a passenger can board at: not `pickup_type=1`, not a trip's last stop (M26.15).
+
+    The summary counted both, so it over-claimed "a departure here": MBTA has 154,446
+    drop-off-only rows, and every trip's last stop is where everyone gets off. The board
+    excluded them from the start (M26.5), and a summary that disagreed with the board about
+    what a departure is would be two answers to one question. A trip's rows are buffered
+    while contiguous to find its last stop, as `departures` does.
+    """
+    buffered: list[dict[str, str]] = []
+    current: str | None = None
+    for row in rows:
+        trip = row.get("trip_id") or ""
+        if trip != current and buffered:
+            yield from _boardable_trip(buffered)
+            buffered = []
+        current = trip
+        buffered.append(row)
+    if buffered:
+        yield from _boardable_trip(buffered)
+
+
+def _boardable_trip(rows: list[dict[str, str]]) -> Iterator[dict[str, str]]:
+    ordered = sorted(rows, key=lambda r: _sequence(r.get("stop_sequence")))
+    for row in ordered[:-1]:
+        if (row.get("pickup_type") or "").strip() != "1":
+            yield row
 
 
 def summaries_to_frame(summaries: list[StopSummary], feed: str) -> GeoDataFrame:

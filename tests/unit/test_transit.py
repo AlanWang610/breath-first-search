@@ -61,16 +61,21 @@ def _feed(tmp_path: Path, **override: str) -> Path:
             f"STN,A Station,{LAT},{LON},1\n"
         ),
         "routes.txt": "route_id,route_short_name,route_type\nR1,Line 1,1\n",
-        "trips.txt": "trip_id,route_id,service_id\nT1,R1,WEEK\nT2,R1,WEEK\n",
+        "trips.txt": "trip_id,route_id,service_id\nT1,R1,WEEK\nT2,R1,WEEK\nT3,R1,WEEK\n",
         "calendar.txt": (
             "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday\n"
             "WEEK,1,1,1,1,1,0,0\n"
         ),
+        # Every trip runs on to another stop, because a trip's last stop is where everyone
+        # gets off and is not a departure (M26.15); T3 is the way back, so S2 boards too.
         "stop_times.txt": (
             "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
             "T1,S1,06:00:00,06:00:00,1\n"
             "T1,S2,06:20:00,06:20:00,2\n"
             "T2,S1,25:10:00,25:10:00,1\n"
+            "T2,S2,25:30:00,25:30:00,2\n"
+            "T3,S2,07:00:00,07:00:00,1\n"
+            "T3,S1,07:20:00,07:20:00,2\n"
         ),
     }
     files.update(override)
@@ -129,7 +134,8 @@ def _dates_only_feed(tmp_path: Path, exceptions: str) -> Path:
         archive.writestr(
             "stop_times.txt",
             "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
-            "T1,S1,06:00:00,06:00:00,1\n",
+            "T1,S1,06:00:00,06:00:00,1\n"
+            "T1,X,06:20:00,06:20:00,2\n",
         )
     return path
 
@@ -234,7 +240,7 @@ def test_a_byte_order_mark_does_not_hide_the_first_column(tmp_path: Path) -> Non
         archive.writestr("trips.txt", "trip_id,route_id,service_id\nT,R,W\n")
         archive.writestr(
             "stop_times.txt",
-            "trip_id,stop_id,departure_time,stop_sequence\nT,S1,06:00:00,1\n",
+            "trip_id,stop_id,departure_time,stop_sequence\nT,S1,06:00:00,1\nT,X,06:20:00,2\n",
         )
     assert [s.stop_id for s in summarise_feed(path, "t")] == ["S1"]
 
@@ -895,3 +901,26 @@ def test_a_bailout_with_no_frozen_timetable_keeps_its_old_line_and_says_why() ->
     (entry,) = [c for c in result.coverage if c.source == "transit_timetable"]
     assert entry.checked is False
     assert entry.reason == "1 of 1 stop(s): no timetable was frozen for this corridor"
+
+
+# --- the summary counts what a passenger can board (M26.15) -------------------------
+
+
+def test_the_summary_does_not_count_drop_offs_or_a_trips_last_stop(tmp_path: Path) -> None:
+    """MBTA has 154,446 drop-off-only rows, and every trip ends somewhere nobody boards.
+    The board never counted either; the summary now agrees with it."""
+    path = _feed(
+        tmp_path,
+        **{
+            "stop_times.txt": (
+                "trip_id,stop_id,arrival_time,departure_time,stop_sequence,pickup_type\n"
+                "T1,S1,06:00:00,06:00:00,1,0\n"
+                "T1,S2,06:20:00,06:20:00,2,1\n"
+                "T1,S1,06:40:00,06:40:00,3,0\n"
+            )
+        },
+    )
+    summaries = {s.stop_id: s for s in summarise_feed(path, "t")}
+
+    assert summaries["S1"].departures["weekday"] == 1, "06:40 is T1's last stop"
+    assert "S2" not in summaries, "drop-off only, so never a departure"
