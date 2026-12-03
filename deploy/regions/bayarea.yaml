@@ -19,10 +19,12 @@ osm_extract: ../../data/osm/bayarea.osm.pbf
 huc4:
   - "1805"
 
-# BART only. Muni, AC Transit, Caltrain and SamTrans all serve this region and are not
-# here: 511.org needs a key and the direct agency URLs are not all stable. `transit` and
+# BART and Caltrain. Muni, AC Transit and SamTrans also serve this region and are not here:
+# 511.org needs a key, and their direct agency URLs are not all stable. `transit` and
 # `bailouts` therefore make a statement about the loaded feeds, not about the Bay Area,
-# and the coverage report is where that distinction has to survive.
+# and the coverage report is where that distinction has to survive. Caltrain joined in
+# M26.14: its developer page links a stable Trillium-hosted zip, and the file that sat in
+# data/gtfs/caltrain.zip until then was that page's HTML.
 gtfs:
   bart:
     path: ../../data/gtfs/bart.zip
@@ -34,4 +36,13 @@ gtfs:
     # GTFS carries no licence, so ADR 0038's test cannot be applied to the payload. The terms
     # grant "non-exclusive, limited and revocable rights to use, reproduce, and redistribute
     # BART Data"; ADR 0066 quotes them and records the grant this line stands for.
+    redistribution: the licence grants use, reproduction and redistribution (ADR 0066)
+  caltrain:
+    path: ../../data/gtfs/caltrain.zip
+    url: https://data.trilliumtransit.com/gtfs/caltrain-ca-us/caltrain-ca-us.zip
+    licence: PCJPB Developer License Agreement
+    licence_url: https://www.caltrain.com/developer-resources
+    # The Peninsula Corridor Joint Powers Board "grants you (Licensee) non-exclusive, limited
+    # and revocable rights to use, reproduce, and redistribute PCJPB Data"; its marks and the
+    # Caltrain logo may not be used with it. ADR 0066.
     redistribution: the licence grants use, reproduction and redistribution (ADR 0066)
