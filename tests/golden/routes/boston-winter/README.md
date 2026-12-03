@@ -67,6 +67,18 @@ What was dropped and where it is pinned instead: `nodes` → `synthetic-hazards`
 (sun_exposure over 8,480 Overture footprints). None of them is what *this* route is for: `lit`
 lives on `ways`, and darkness is arithmetic.
 
+**M26.13 put `transit_stops` back, with the timetable**, because this is now the only golden
+that tests whether a departure board refuses a date its timetable does not cover. The stops
+are the 400 m corridor's 291 (147 KB). The timetable is MBTA's "Fall 2026" feed, sliced with
+`freeze-fixture --timetable-for` to the nine stops the plan asks about, plus their platforms
+and 150 m neighbours: 17 stops, 22,497 departures, 1.3 MB. Sliced over all 291 stops it was
+16 MB, twice the suite's headroom.
+
+The feed's calendar runs 2026-09-04 to 2026-12-12, and this route is 2026-01-15. So every board
+says `date_outside_calendar`, and names the window, rather than showing a fall timetable's
+trains on a January evening. That refusal is the point of carrying it. `transit` and
+`bailouts` now measure against real stops, so this route's measurement hash moved in M26.13.
+
 **The suite was 48.49 MB against its 50 MB cap when this route landed** — 1.5 MB of headroom,
 which is not enough for a seventh route. This entry said the next route to want space should
 force a decision rather than shave itself, and name the honest options: trim `bay-urban`
