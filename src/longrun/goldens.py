@@ -59,6 +59,23 @@ def find_golden(goldens: Path, name: str) -> Path | None:
     return directory if is_golden(directory) else None
 
 
+def fixtures_of(directory: Path) -> Path:
+    """A golden's layers: its own `fixtures/`, or a sibling's named by `fixtures_from:`.
+
+    For a golden that asks a different question of the same ground (M22): a second date on
+    kc-stateline's route needs kc-stateline's layers, and a copy would be 9.7 MB against
+    ADR 0031's 64 MB cap for nothing. Named by golden, never by path, for `find_golden`'s
+    reason. `ui/gestures/seed.ts` reads only its own seeds' `fixtures/`, none of which share.
+    """
+    shared = load_request(directory).get("fixtures_from")
+    if not shared:
+        return directory / "fixtures"
+    sibling = find_golden(directory.parent, str(shared))
+    if sibling is None:
+        raise ValueError(f"{directory.name}: fixtures_from names no golden {shared!r}")
+    return sibling / "fixtures"
+
+
 def golden_args(directory: Path, out_dir: Path) -> list[str]:
     """The `longrun` argv that runs one golden into `out_dir`.
 
@@ -87,7 +104,7 @@ def golden_args(directory: Path, out_dir: Path) -> list[str]:
         args = ["repair", str(directory / "route.gpx"), *pinned]
     args += [
         "--fixtures",
-        str(directory / "fixtures"),
+        str(fixtures_of(directory)),
         "--profile",
         str(directory / "profile.yaml"),
         "--snapshot",
@@ -109,6 +126,7 @@ __all__ = [
     "DEFAULT_GOLDENS_DIR",
     "UNREACHABLE_ROUTER",
     "find_golden",
+    "fixtures_of",
     "golden_args",
     "golden_names",
     "is_golden",

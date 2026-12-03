@@ -248,7 +248,7 @@ def _route_inputs(
     snapshot_path: Path | None,
 ) -> tuple[Route, Path, SnapshotPins]:
     from longrun.core.models.plan import SnapshotPins
-    from longrun.goldens import DEFAULT_GOLDENS_DIR, find_golden
+    from longrun.goldens import DEFAULT_GOLDENS_DIR, find_golden, fixtures_of
     from longrun.tools.base import read_route
 
     if golden:
@@ -256,7 +256,7 @@ def _route_inputs(
         if directory is None or not (directory / "route.gpx").is_file():
             typer.echo(f"error: no golden {golden!r} with a route.gpx", err=True)
             raise typer.Exit(code=2)
-        route_path, fixtures = directory / "route.gpx", directory / "fixtures"
+        route_path, fixtures = directory / "route.gpx", fixtures_of(directory)
         snapshot_path = directory / "snapshot.json"
     if route_path is None or fixtures is None:
         typer.echo("error: give --golden, --route with --fixtures, or --jurisdiction", err=True)
