@@ -1,6 +1,8 @@
-"""Tier 4: LLM search-and-extract from agency pages and PDFs.
+"""Tier 4: a model's reading of an agency's own page (ADR 0062).
 
-The fallback when no registered adapter covers a jurisdiction. Output carries confidence
-<= 0.5 and a source URL, and is marked unverified in the coverage manifest. This is the
-one place in adapters/ where a model is in the loop.
+The fallback when no ladder answers for a jurisdiction. The page comes from `pages.yaml`
+(`pages.py`), its text from `text.py`, the reading from a model the extractor is handed
+(`model.py`; the call itself is `agent/extraction.py`). Output carries confidence <= 0.5,
+names its publisher and the page, and is marked unverified in the coverage manifest.
+HTML only: a PDF is refused, not read.
 """

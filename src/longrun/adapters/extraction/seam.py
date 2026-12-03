@@ -1,29 +1,21 @@
-"""Tier 4, without a model in it (scope 7.10).
+"""Tier 4's shape, without a model in it (scope 7.10).
 
 §7.10 makes tier-4 extraction the fallback for a jurisdiction no adapter covers: *"Missing
 adapter → generic tier-4 search-and-extract with confidence ≤0.5 and a manifest entry
-marked unverified."* This module is that fallback's shape, and `NullExtractor` is what
-occupies it until M5.
-
-**The model is deferred on purpose, and the purpose is not caution about cost.** `agent/`
-is where the five fixed LLM call sites live, along with the prompts, their versioning, and
-the budget that governs them; M5 builds it. Putting the project's first model call here
-would put it outside the layer designed to own it, and `tests/README.md` already scopes
-what tier 4 owes a test suite: *"tier-4 extraction is tested for schema and confidence
-bounds, not content"* - which is testable now, against no model at all.
+marked unverified."* This module is that fallback's shape: what is asked
+(`ExtractionRequest`), who answers (`Extractor`), and `NullExtractor` for a registry built
+without one - a region build's, or a test's. Every plan is handed `model.ModelExtractor`.
 
 What is real here is the bound. `Feature`'s validator rejects tier 4 above confidence 0.5,
 so a tier-4 record **provably cannot** produce a hard flag under M4.5's `MIN_HARD_FLAG_TIER`
-rule. That is the part worth having early: a verification gate that could be tripped by a
-model reading a PDF is worse than no gate, and the model that would do it does not exist
-yet in either sense.
+rule - a verification gate that could be tripped by a model reading a page is worse than no
+gate.
 
-**The search is still not built, and ADR 0035 is why rather than a backlog entry.** Its
-argument is the one M13.5 turned up: until then the registry discarded every record this
-path produced while still counting it, so a search would have fed a consumer that threw
-away what it found. Those bugs are fixed; the crawler is deferred, and the cheaper thing to
-try first is named in the ADR - a region spec that carries the page URLs a region author
-already knows, which needs no discovery step at all.
+**There is no crawler, by decision.** A page comes from `pages.yaml`, which a person grows
+with `longrun pages discover` / `adopt` / `refuse` (ADR 0062, ADR 0064). ADR 0035 named that
+shape before any of it was built; its argument - a source is not worth building before the
+path that consumes it can be shown to carry what it produces - is why M22 fixed the path
+first.
 """
 
 from __future__ import annotations
@@ -69,10 +61,13 @@ class NullExtractor:
 
     live = False
 
+    #: Since M22.11 every plan and every cassette recording is handed the real extractor
+    #: (`runtime.plan_extractor`), so this is said only by a registry built without one - a
+    #: region build's, or a test's. It used to be the sentence every plan printed, and
+    #: "nothing in this build fetches a page" stopped being true in M22.9.
     reason = (
-        "tier-4 extraction is not wired up: a model extractor exists "
-        "(adapters/extraction/model.py) and nothing in this build searches for or fetches "
-        "a jurisdiction's closure page for it to read"
+        "tier-4 extraction is not asked by this registry: it was built without an extractor, "
+        "which a region build or a test does and a plan never does"
     )
 
     def extract(self, request: ExtractionRequest, ctx: AdapterContext) -> AdapterResult:

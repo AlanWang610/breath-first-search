@@ -214,3 +214,51 @@ def test_the_command_reports_as_json() -> None:
     payload = json.loads(result.output)
     assert payload["summary"]["closures"]["places_total"] > 19000
     assert {"tier", "adapters", "key_missing"} <= set(payload["rows"][0])
+
+
+def test_tier_four_is_reported_beside_coverage_and_never_counted_in_it() -> None:
+    """M22.21: a curated page is a reading waiting on a model key, not a claim that anything
+    was read - so it is its own block, by kind, and moves no coverage figure."""
+    from datetime import date
+
+    from longrun.adapters.extraction.pages import PageBook, PageLicence, PageRefusal, PageRow
+    from longrun.regions.coverage import tier_four
+
+    day = date(2026, 12, 2)
+    url = "https://nelson-atkins.org/visit/"
+    book = PageBook(
+        adopted=[
+            PageRow(
+                status="adopted",
+                jurisdiction="tiger:place:2938000",
+                publisher="x",
+                url=url,
+                kinds=("access_hours",),
+                zone="America/Chicago",
+                licence=PageLicence(basis="none", evidence=url, read_on=day),
+                read_on=day,
+                found_by="hand",
+            )
+        ],
+        refused=[
+            PageRefusal(
+                status="refused",
+                jurisdiction="padus:PVT:29",
+                kind="access_hours",
+                reason="private_land",
+                checked=["PAD-US"],
+                read_on=day,
+                note="private",
+            )
+        ],
+    )
+
+    found = tier_four(book, ["access_hours", "closures"], readable=False)
+
+    assert found["access_hours"] == {
+        "pages": 1,
+        "jurisdictions": ["tiger:place:2938000"],
+        "refused": {"private_land": 1},
+        "readable": False,
+    }
+    assert found["closures"]["pages"] == 0

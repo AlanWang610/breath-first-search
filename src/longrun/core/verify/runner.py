@@ -50,14 +50,19 @@ def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str
     entry of the kind is unchecked, which is right for check 8 - a crossing whose
     signalization was never known cannot be judged at all - and wrong for check 6, where a
     closure that *was* found is a fact regardless of who else stayed silent.
+
+    **A tier-4 answer is unanswered here** (M22.7). A model's reading of a page cannot fail
+    a route - `MIN_HARD_FLAG_TIER` keeps its records soft - and it must not clear one
+    either: "checked, nothing closed" from a reading would turn check 6 from skipped into
+    passed on the strength of an unverified tier. So it is named, as read only at tier 4.
     """
     result = next((r for r in results if r.name == scorer), None)
     if result is None:
         return []
     return [
-        entry.jurisdiction or entry.source
+        (entry.jurisdiction or entry.source) + (" (read only at tier 4)" if entry.checked else "")
         for entry in result.coverage
-        if entry.kind == kind and not entry.checked
+        if entry.kind == kind and (not entry.checked or entry.tier == 4)
     ]
 
 

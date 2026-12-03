@@ -56,7 +56,9 @@ The five that followed are one per dimension scope §11 asks for contrast on, no
 of the same: `phoenix-heat` (region 2, WBGT in ordinary conditions), `kc-stateline`
 (region 4, two DOTs on one route), `boston-winter` (region 1, the first plan run in the
 dark), `ozarks-thin` (region 3, the coverage manifest with most of the data missing), and
-`loop-bayarea`, which is the only one that runs the scope §8.1 loop. Each route's own
+`loop-bayarea`, which is the only one that runs the scope §8.1 loop. `kc-reading` (M22) is
+kc-stateline's route on another day, for the one thing none of them shows: a tier-4 reading
+replayed from its cassette. Each route's own
 README opens by saying which of those it is; a new one that cannot finish that sentence is
 the tax this section warns about.
 

@@ -347,6 +347,23 @@ def test_a_closure_about_a_whole_jurisdiction_is_a_note_never_a_failure(
     assert _check6(result).status == "passed"
 
 
+def test_a_tier_four_reading_is_a_jurisdiction_wide_note(ctx_factory: Any, tmp_path: Any) -> None:
+    """Every tier-4 record has no geometry (M22.3): a page names a jurisdiction and a place
+    in it, never a coordinate. So a reading reaches this note rather than being dropped as
+    off-route - soft, on no segment, and invisible to check 6 at any confidence."""
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    read = _feature(
+        geometry={}, tier=4, confidence=0.3, category="extracted", jurisdiction="county"
+    )
+    result = cl.closures(route, segments, ctx_factory([read]), [START] * len(segments))
+    assert [(f.kind, f.segment_id, f.reason_code) for f in result.flags] == [
+        (FlagKind.SOFT, "route", "closure_jurisdiction_wide")
+    ]
+    assert "tier 4" in (result.flags[0].detail or "")
+
+
 def test_a_feed_record_with_no_geometry_is_still_dropped(ctx_factory: Any, tmp_path: Any) -> None:
     """A structured feed does not publish county-wide closures; a tier-1 record with no
     geometry is a fault in the feed, and no route grows a key for it."""
@@ -492,6 +509,36 @@ def test_trail_alerts_are_soft_and_comfort(ctx_factory: Any, tmp_path: Any) -> N
     # No parks layer, so no agency resolves and nothing is asked - the honest path.
     result = ts.trail_status(route, segments, ctx, [START] * len(segments))
     assert not [f for f in result.flags if f.kind is FlagKind.HARD]
+
+
+def test_a_park_wide_alert_is_placed_where_the_route_enters_the_park(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """An alert with no geometry was placed at 0 m - the route's start - wherever the park
+    was, and timed against the start's ETA. Every tier-4 reading is such an alert (M22.3),
+    so the start would have collected all of them. It is placed at the park entry, the rule
+    `access_hours` has followed since M18."""
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    alert = Feature(
+        kind="trail_status",
+        category="extracted",
+        geometry={},
+        tier=4,
+        confidence=0.3,
+        jurisdiction="padus:NPS",
+        detail="Big Spring trail closed",
+    )
+    result = ts.trail_status(route, segments, ctx_factory([alert]), [START] * len(segments))
+
+    assert [f.reason_code for f in result.flags] == ["trail_alert"]
+    entry = next(p for p in route.points if p.lon > -122.392)
+    placed = next(s for s in segments if s.id == result.flags[0].segment_id)
+    assert placed.cum_start_m <= entry.cum_dist_m < placed.cum_start_m + placed.length_m
+    assert placed.cum_start_m > 0, "placed at the start, where the park is not"
+    assert "park-wide, entered at" in (result.flags[0].detail or "")
 
 
 def test_a_serious_category_outranks_an_advisory() -> None:
@@ -676,6 +723,34 @@ def test_a_sunrise_rule_is_read_against_the_sun_at_the_gate(
 
 
 # --- check 6: fail > skip > pass (ADR 0013) ---------------------------------
+
+
+def test_check_six_is_neither_failed_nor_cleared_by_a_page_a_model_read() -> None:
+    """M22.7. A tier-4 reading cannot fail a route - its records are soft - and it must not
+    clear one: "checked, nothing closed" from a model's reading of a page would have turned
+    check 6 from skipped into passed on an unverified tier. A tier-1 answer beside it still
+    clears its own jurisdiction; the reading is named as read only at tier 4."""
+    from longrun.core.models.coverage import CoverageEntry
+    from longrun.core.models.measurement import ScorerResult
+
+    def answered(jurisdiction: str, tier: int) -> CoverageEntry:
+        return CoverageEntry(
+            source="closures", kind="closures", checked=True, jurisdiction=jurisdiction, tier=tier
+        )
+
+    read_only = ScorerResult(name="closures", coverage=[answered("Riverways (padus:NPS)", 4)])
+    check = _check6(read_only)
+    assert check.status == "skipped"
+    assert "Riverways (padus:NPS) (read only at tier 4)" in (check.detail or "")
+
+    with_a_feed = ScorerResult(
+        name="closures",
+        coverage=[answered("Missouri (tiger:state:29)", 1), answered("Riverways (padus:NPS)", 4)],
+    )
+    assert _check6(with_a_feed).status == "skipped"
+
+    feeds_only = ScorerResult(name="closures", coverage=[answered("Missouri (tiger:state:29)", 1)])
+    assert _check6(feeds_only).status == "passed"
 
 
 def _check6(result: Any) -> Any:

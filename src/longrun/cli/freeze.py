@@ -465,6 +465,11 @@ def freeze_cassette(
     with_routes: bool = typer.Option(
         False, "--with-routes", help="Also record router answers: map-match and detours."
     ),
+    with_extraction: bool = typer.Option(
+        False,
+        "--with-extraction",
+        help="Also record tier-4 readings - never page text. Implies --with-adapters; billed.",
+    ),
     router_url: str | None = typer.Option(None, "--router", help="GraphHopper base URL."),
     graph: str | None = typer.Option(
         None, "--graph", help="Graph identity for the route cache key, e.g. the extract date."
@@ -485,6 +490,16 @@ def freeze_cassette(
     except GpxError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
+    if with_extraction:
+        # A reading is a model call per adopted page, so a recording that asks for readings
+        # with no model to make them would record nothing and say "recorded" (M22.15).
+        from longrun.agent.model import settings_from_env
+
+        settings = settings_from_env()
+        if not settings.available:
+            typer.echo(f"error: --with-extraction reads pages: {settings.missing_reason}", err=True)
+            raise typer.Exit(code=2)
+        with_adapters = True
 
     # The forecast and air-quality passes read no layers, so this defaulted to the route
     # directory and nobody noticed. An adapter pass needs `boundaries` and `parks`, which
@@ -507,7 +522,9 @@ def freeze_cassette(
         # Recorded here rather than in a separate command because a golden needs both, and
         # a cassette that carries one and not the other is a route that half-scores.
         air = route_air_quality(route, ctx, date.date())
-        adapters = _record_adapters(route, ctx, date) if with_adapters else None
+        adapters = (
+            _record_adapters(route, ctx, date, readings=with_extraction) if with_adapters else None
+        )
         routes = _record_routes(route, ctx, router_url, graph) if with_routes else None
         recorded = len(cache.keys())
 
@@ -565,7 +582,7 @@ def _record_routes(route: Any, ctx: Any, url: str | None, graph: str | None) -> 
     return lines
 
 
-def _record_adapters(route: Any, ctx: Any, when: datetime) -> list[str]:
+def _record_adapters(route: Any, ctx: Any, when: datetime, *, readings: bool = False) -> list[str]:
     """Record every jurisdiction adapter this route would ask, into the same cassette.
 
     The same argument as the forecast pass: this goes through the *production* registry, so
@@ -576,19 +593,30 @@ def _record_adapters(route: Any, ctx: Any, when: datetime) -> list[str]:
     A WZDx feed for a past date can no more be re-fetched than a forecast can, so record
     before the pinned date arrives and treat the file as permanent.
     """
+    from longrun.adapters.extraction.model import READ_TOOL
+    from longrun.adapters.extraction.text import PAGE_TOOL
     from longrun.adapters.registry import build_registry
+    from longrun.core.data.cache import RoutedCache, SqliteCache
     from longrun.core.data.jurisdictions import (
         SCORED_KINDS,
         jurisdictions_for,
         route_jurisdictions,
     )
     from longrun.core.geo.segments import corridor, corridor_polygon
+    from longrun.runtime import plan_extractor
 
     scan = route_jurisdictions(route, ctx)
     if not scan.jurisdictions:
         return [f"adapters: nothing to ask - {'; '.join(scan.reasons) or 'no jurisdictions'}"]
 
-    registry = build_registry(ctx.cache, ctx.budget, offline=False)
+    # The extractor a plan asks (M22.11), so recording asks what replaying will. A page's
+    # text may never enter a cassette (ADR 0063), so it goes to a scratch cache thrown away
+    # when this returns. A reading - the facts read, never the page - enters the cassette
+    # only when the recording asks for it by name (`--with-extraction`, M22.15); otherwise
+    # it goes to the scratch cache too.
+    kept_out = (PAGE_TOOL,) if readings else (PAGE_TOOL, READ_TOOL)
+    cache = RoutedCache(ctx.cache, SqliteCache(), kept_out)
+    registry = build_registry(cache, ctx.budget, offline=False, extractor=plan_extractor())
     polygon = corridor_polygon(corridor(route))
     lines: list[str] = []
     # The questions a plan will put, and only those: each kind asks the jurisdictions its

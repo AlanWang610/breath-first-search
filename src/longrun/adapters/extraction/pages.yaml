@@ -1,0 +1,239 @@
+# Tier-4 pages: which public page a model reads for a jurisdiction, and which are refused
+# (M22.8, ADR 0062). Read by `adapters/extraction/pages.py`; a row that does not validate is
+# a load failure naming it, never an exception.
+#
+# One list, append-only. `longrun pages adopt` and `longrun pages refuse` append a row as
+# text and re-read the file, reverting if it no longer validates - so a comment written
+# here survives every review.
+#
+# An adopted row:
+#   status: adopted
+#   jurisdiction: padus:NPS            # exact id; a non-federal PAD-US code needs its state
+#   extent: {nps_unit: ozar}           # or {bbox: [west, south, east, north]}; required for padus
+#   publisher: Ozark National Scenic Riverways
+#   url: https://...                   # https only
+#   kinds: [trail_status]              # closures | trail_status | access_hours
+#   zone: America/Chicago              # the page's local clock (ADR 0046)
+#   licence: {basis: public_domain, evidence: https://..., read_on: 2026-12-02}
+#   read_on: 2026-12-02
+#   found_by: discovery                # or hand
+#   checked: [...]                     # what was read to decide
+#   note: ...
+#
+# A refused row:
+#   status: refused
+#   jurisdiction: padus:CITY:29
+#   extent: {bbox: [...]}
+#   kind: closures
+#   reason: no_page                    # no_page | pdf_only | script_rendered | not_the_manager
+#                                      # | needs_login | blocks_readers | private_land
+#                                      # | too_large | covered
+#   adapter: wzdx.modot                # only for `covered`
+#   checked: [...]                     # at least one
+#   read_on: 2026-12-02
+#   note: ...
+
+pages:
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: ozar}
+    kind: trail_status
+    reason: script_rendered
+    checked: ['https://www.nps.gov/ozar/planyourvisit/conditions.htm', 'https://www.nps.gov/ozar/planyourvisit/hours.htm']
+    read_on: '2026-12-02'
+    note: the Riverways' alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 with LONGRUN_NPS_API_KEY; the HTML states none of them
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: ozar}
+    kind: access_hours
+    reason: script_rendered
+    checked: ['https://www.nps.gov/ozar/planyourvisit/conditions.htm', 'https://www.nps.gov/ozar/planyourvisit/hours.htm']
+    read_on: '2026-12-02'
+    note: the Riverways' alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 with LONGRUN_NPS_API_KEY; the HTML states none of them
+  - status: refused
+    jurisdiction: padus:OTHF
+    extent:
+      bbox: [-91.48, 37.11, -91.32, 37.2]
+    kind: trail_status
+    reason: script_rendered
+    checked: ['https://www.nps.gov/ozar/planyourvisit/conditions.htm', 'https://www.nps.gov/ozar/planyourvisit/hours.htm']
+    read_on: '2026-12-02'
+    note: Riverways land PAD-US files under another federal manager; the Riverways' own pages draw their
+      alerts and hours by script, and their HTML states none of them
+  - status: refused
+    jurisdiction: padus:OTHF
+    extent:
+      bbox: [-91.48, 37.11, -91.32, 37.2]
+    kind: access_hours
+    reason: script_rendered
+    checked: ['https://www.nps.gov/ozar/planyourvisit/conditions.htm', 'https://www.nps.gov/ozar/planyourvisit/hours.htm']
+    read_on: '2026-12-02'
+    note: Riverways land PAD-US files under another federal manager; the Riverways' own pages draw their
+      alerts and hours by script, and their HTML states none of them
+  - status: refused
+    jurisdiction: padus:CITY:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: trail_status
+    reason: blocks_readers
+    checked: ['https://kcparks.org/', 'https://kcparks.org/park-rules/']
+    read_on: '2026-12-02'
+    note: Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan
+      could read it
+  - status: refused
+    jurisdiction: padus:CITY:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: access_hours
+    reason: blocks_readers
+    checked: ['https://kcparks.org/', 'https://kcparks.org/park-rules/']
+    read_on: '2026-12-02'
+    note: Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan
+      could read it
+  - status: refused
+    jurisdiction: padus:PVT:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: trail_status
+    reason: private_land
+    checked: ['PAD-US: manager type PVT, unit Legacy']
+    read_on: '2026-12-02'
+    note: a private landowner, which publishes nothing a plan may read
+  - status: refused
+    jurisdiction: padus:PVT:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: access_hours
+    reason: private_land
+    checked: ['PAD-US: manager type PVT, unit Legacy']
+    read_on: '2026-12-02'
+    note: a private landowner, which publishes nothing a plan may read
+  - status: adopted
+    jurisdiction: padus:NGO:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    publisher: The Nelson-Atkins Museum of Art
+    url: https://nelson-atkins.org/visit/
+    kinds: [access_hours]
+    zone: America/Chicago
+    licence: {basis: none, evidence: 'https://nelson-atkins.org/visit/', read_on: '2026-12-02'}
+    read_on: '2026-12-02'
+    found_by: hand
+    checked: ['https://nelson-atkins.org/visit/']
+    note: states the Donald J. Hall Sculpture Park's grounds hours (sunrise to sundown) beside the museum's
+      building hours, which tier 4 passes over
+  - status: refused
+    jurisdiction: padus:NGO:29
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: trail_status
+    reason: no_page
+    checked: ['https://nelson-atkins.org/visit/']
+    read_on: '2026-12-02'
+    note: a museum and its sculpture park post no trail alerts
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: goga}
+    kind: closures
+    reason: script_rendered
+    checked: ['https://www.nps.gov/goga/planyourvisit/conditions.htm']
+    read_on: '2026-12-02'
+    note: Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: goga}
+    kind: trail_status
+    reason: script_rendered
+    checked: ['https://www.nps.gov/goga/planyourvisit/conditions.htm']
+    read_on: '2026-12-02'
+    note: Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: goga}
+    kind: access_hours
+    reason: script_rendered
+    checked: ['https://www.nps.gov/goga/planyourvisit/conditions.htm']
+    read_on: '2026-12-02'
+    note: Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: safr}
+    kind: closures
+    reason: script_rendered
+    checked: ['https://www.nps.gov/safr/planyourvisit/conditions.htm', 'https://www.nps.gov/safr/planyourvisit/hours.htm']
+    read_on: '2026-12-02'
+    note: SF Maritime's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: safr}
+    kind: trail_status
+    reason: script_rendered
+    checked: ['https://www.nps.gov/safr/planyourvisit/conditions.htm', 'https://www.nps.gov/safr/planyourvisit/hours.htm']
+    read_on: '2026-12-02'
+    note: SF Maritime's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
+  - status: refused
+    jurisdiction: padus:NPS
+    extent: {nps_unit: safr}
+    kind: access_hours
+    reason: script_rendered
+    checked: ['https://www.nps.gov/safr/planyourvisit/conditions.htm', 'https://www.nps.gov/safr/planyourvisit/hours.htm']
+    read_on: '2026-12-02'
+    note: SF Maritime's alerts and hours are drawn by script from the NPS data API, which portal.nps and
+      portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
+      the HTML states none of them
+  - status: refused
+    jurisdiction: padus:CITY:20
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: trail_status
+    reason: no_page
+    checked: ['longrun pages discover: The only official result for the park in question is the City of
+        Roeland Park''s own facility listing for Granada Park (roelandpark.net/facilities/facility/details/Granada-Park-4),
+        which gives the park''s address, amenities (benches, picnic tables, playground, skate park, sun
+        shelter) and city contact information, but states no opening hours, alert, or closure/trail-status
+        information for the grounds, so it does not qualify as a candidate under the stated criteria. The
+        remaining results returned for this area are not the manager''s own page: they are third-party aggregators
+        (MapQuest), social media (Facebook/Instagram pages for the skate-park community and for a different
+        city''s Parks & Rec department), a local news article about a past renovation, a Wikipedia page
+        for an unrelated Granada Theater, and a Los Angeles County parks page for a different, same-named
+        Granada Park far outside the requested bounding box. No dedicated city alerts/closures or hours
+        page for Roeland Park''s Granada Park or surrounding grounds appeared in the available search results,
+        and a search-tool usage limit was reached before a further, more targeted search (e.g., for a general
+        Roeland Park/Westwood parks-and-recreation alerts or hours page) could be completed.', 'https://www.roelandpark.net/facilities/facility/details/Granada-Park-4']
+    read_on: '2026-12-02'
+    note: the City of Roeland Park's own page for Granada Park lists its address and amenities and states
+      no hours, alerts or closures; no other official page appeared in the search
+  - status: refused
+    jurisdiction: padus:CITY:20
+    extent:
+      bbox: [-94.66, 39.01, -94.55, 39.08]
+    kind: access_hours
+    reason: no_page
+    checked: ['longrun pages discover: The only official result for the park in question is the City of
+        Roeland Park''s own facility listing for Granada Park (roelandpark.net/facilities/facility/details/Granada-Park-4),
+        which gives the park''s address, amenities (benches, picnic tables, playground, skate park, sun
+        shelter) and city contact information, but states no opening hours, alert, or closure/trail-status
+        information for the grounds, so it does not qualify as a candidate under the stated criteria. The
+        remaining results returned for this area are not the manager''s own page: they are third-party aggregators
+        (MapQuest), social media (Facebook/Instagram pages for the skate-park community and for a different
+        city''s Parks & Rec department), a local news article about a past renovation, a Wikipedia page
+        for an unrelated Granada Theater, and a Los Angeles County parks page for a different, same-named
+        Granada Park far outside the requested bounding box. No dedicated city alerts/closures or hours
+        page for Roeland Park''s Granada Park or surrounding grounds appeared in the available search results,
+        and a search-tool usage limit was reached before a further, more targeted search (e.g., for a general
+        Roeland Park/Westwood parks-and-recreation alerts or hours page) could be completed.', 'https://www.roelandpark.net/facilities/facility/details/Granada-Park-4']
+    read_on: '2026-12-02'
+    note: the City of Roeland Park's own page for Granada Park lists its address and amenities and states
+      no hours, alerts or closures; no other official page appeared in the search

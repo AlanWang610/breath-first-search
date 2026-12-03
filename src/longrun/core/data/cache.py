@@ -191,6 +191,37 @@ class SqliteCache:
         self.close()
 
 
+class RoutedCache:
+    """A cache that keeps some tools somewhere else (M22.11).
+
+    `freeze-cassette` records into a golden's `cache.sqlite`, which is committed. A tier-4
+    page's text may never be (ADR 0063) - it carries its publisher's terms - so it goes to a
+    scratch cache that is thrown away, and everything else to the cassette. Offline-ness and
+    the call log are the cassette's: this is one door with two rooms behind it.
+    """
+
+    def __init__(self, primary: Cache, elsewhere: Cache, tools: tuple[str, ...]) -> None:
+        self.primary = primary
+        self.elsewhere = elsewhere
+        self.tools = tools
+        #: The cassette's own log, shared rather than copied, so a trip through either room
+        #: is a trip through the one door.
+        self.calls = primary.calls
+
+    @property
+    def offline(self) -> bool:
+        return self.primary.offline
+
+    def _to(self, tool: str) -> Cache:
+        return self.elsewhere if tool.startswith(self.tools) else self.primary
+
+    def get(self, tool: str, args_hash: str, day: str) -> Any | None:
+        return self._to(tool).get(tool, args_hash, day)
+
+    def put(self, tool: str, args_hash: str, day: str, value: Any) -> None:
+        self._to(tool).put(tool, args_hash, day, value)
+
+
 def fetch(cache: Cache, tool: str, args: Any, day: date | str, producer: Callable[[], Any]) -> Any:
     """Return a cached value, calling `producer()` only on a miss.
 

@@ -288,7 +288,7 @@
       "checked": false,
       "jurisdiction": "Rosedale (padus:CITY)",
       "kind": "closures",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -351,7 +351,7 @@
       "checked": false,
       "jurisdiction": "Rosedale (padus:CITY)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -360,7 +360,7 @@
       "checked": false,
       "jurisdiction": "Granada (padus:CITY:20)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "pages.yaml refuses padus:CITY:20 for trail_status: no page (the City of Roeland Park's own page for Granada Park lists its address and amenities and states no hours, alerts or closures; no other official page appeared in the search)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -369,7 +369,7 @@
       "checked": false,
       "jurisdiction": "Neighborhood 407 (padus:CITY:29)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "pages.yaml refuses padus:CITY:29 for trail_status: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -378,7 +378,7 @@
       "checked": false,
       "jurisdiction": "The Nelson-Atkins Museum Of Art (padus:NGO:29)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "pages.yaml refuses padus:NGO:29 for trail_status: no page (a museum and its sculpture park post no trail alerts)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -387,7 +387,7 @@
       "checked": false,
       "jurisdiction": "Shawnee Indian Mission (padus:OTHS:20)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "no page in pages.yaml covers padus:OTHS:20 where this route crosses it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -396,7 +396,7 @@
       "checked": false,
       "jurisdiction": "Legacy (padus:PVT:29)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "pages.yaml refuses padus:PVT:29 for trail_status: private land (a private landowner, which publishes nothing a plan may read)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -414,7 +414,7 @@
       "checked": false,
       "jurisdiction": "Rosedale (padus:CITY)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -423,7 +423,7 @@
       "checked": false,
       "jurisdiction": "Granada (padus:CITY:20)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "pages.yaml refuses padus:CITY:20 for access_hours: no page (the City of Roeland Park's own page for Granada Park lists its address and amenities and states no hours, alerts or closures; no other official page appeared in the search)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -432,7 +432,7 @@
       "checked": false,
       "jurisdiction": "Neighborhood 407 (padus:CITY:29)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "pages.yaml refuses padus:CITY:29 for access_hours: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -441,7 +441,7 @@
       "checked": false,
       "jurisdiction": "The Nelson-Atkins Museum Of Art (padus:NGO:29)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "https://nelson-atkins.org/visit/ is adopted for access_hours; ANTHROPIC_API_KEY is not set; the five LLM call sites degrade to their deterministic paths (ADR 0015)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -450,7 +450,7 @@
       "checked": false,
       "jurisdiction": "Shawnee Indian Mission (padus:OTHS:20)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "no page in pages.yaml covers padus:OTHS:20 where this route crosses it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -459,7 +459,7 @@
       "checked": false,
       "jurisdiction": "Legacy (padus:PVT:29)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "pages.yaml refuses padus:PVT:29 for access_hours: private land (a private landowner, which publishes nothing a plan may read)",
       "source": "access_hours",
       "tier": null,
       "vintage": null

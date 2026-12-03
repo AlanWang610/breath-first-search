@@ -31,6 +31,7 @@ from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.pacing.model import eta_at_distance
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_at
+from longrun.core.scorers.closures import _coordinates
 
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import datetime
@@ -133,10 +134,11 @@ def trail_status(
     counts: dict[str, dict[str, int]] = {}
 
     for feature in found.features:
-        placed = _place(feature, frame)
+        placed = _place(feature, frame, scan)
         if placed is None:
             continue
         cum_m, offset_m = placed
+        park_wide = not _coordinates(feature.geometry)
         segment = segment_at(segments, cum_m)
         segment_id = segment.id if segment is not None else ROUTE_SUMMARY_ID
         # At the alert's own distance; this indexed the per-point ETAs by segment number.
@@ -158,7 +160,11 @@ def trail_status(
                 reason_code="trail_alert",
                 detail=(
                     f"{feature.detail or feature.category or 'alert'} "
-                    f"({offset_m:.0f} m from the route, tier {feature.tier})"
+                    + (
+                        f"(park-wide, entered at {cum_m / 1000:.1f} km, tier {feature.tier})"
+                        if park_wide
+                        else f"({offset_m:.0f} m from the route, tier {feature.tier})"
+                    )
                 ),
             )
         )
@@ -166,14 +172,22 @@ def trail_status(
     return _summarise(result, segments, counts, agencies=len(agencies))
 
 
-def _place(feature: Feature, frame: RouteFrame) -> tuple[float, float] | None:
-    """Where an alert meets the route, or `None` if it does not come near it."""
-    from longrun.core.scorers.closures import _coordinates
+def _place(
+    feature: Feature, frame: RouteFrame, scan: JurisdictionScan
+) -> tuple[float, float] | None:
+    """Where an alert meets the route, or `None` if it does not come near it.
 
+    An alert with no geometry is about the whole park, and it is placed where the route
+    **enters** that agency's ground (`JurisdictionScan.spans`) - the rule `access_hours`
+    has followed since M18. It used to be placed at 0 m, the route's start, wherever the
+    park was, and timed against the start's ETA. Every tier-4 reading is such an alert
+    (M22.3), so the start would have collected all of them. With no span on record it falls
+    back to 0 m, as it always did.
+    """
     coords = _coordinates(feature.geometry)
     if not coords:
-        # An alert with no geometry is about the whole park, which is where the route is.
-        return 0.0, 0.0
+        entries = sorted({start for start, _ in scan.spans.get(feature.jurisdiction or "", ())})
+        return (entries[0] if entries else 0.0), 0.0
     cum_m, offset_m = frame.locate_path(coords)
     return (cum_m, offset_m) if offset_m <= ALERT_REACH_M else None
 

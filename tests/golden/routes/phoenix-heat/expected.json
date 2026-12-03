@@ -252,7 +252,7 @@
       "checked": false,
       "jurisdiction": "East Lake Park (padus:CITY)",
       "kind": "closures",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -261,7 +261,7 @@
       "checked": false,
       "jurisdiction": "State Trust Land (padus:SDOL)",
       "kind": "closures",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:SDOL names every such manager in the country, so no page may be matched to it",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -279,7 +279,7 @@
       "checked": false,
       "jurisdiction": "East Lake Park (padus:CITY)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -288,7 +288,7 @@
       "checked": false,
       "jurisdiction": "State Trust Land (padus:SDOL)",
       "kind": "trail_status",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:SDOL names every such manager in the country, so no page may be matched to it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -306,7 +306,7 @@
       "checked": false,
       "jurisdiction": "East Lake Park (padus:CITY)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -315,7 +315,7 @@
       "checked": false,
       "jurisdiction": "State Trust Land (padus:SDOL)",
       "kind": "access_hours",
-      "reason": "tier-4 extraction is not wired up: a model extractor exists (adapters/extraction/model.py) and nothing in this build searches for or fetches a jurisdiction's closure page for it to read",
+      "reason": "padus:SDOL names every such manager in the country, so no page may be matched to it",
       "source": "access_hours",
       "tier": null,
       "vintage": null

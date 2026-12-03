@@ -67,9 +67,8 @@ while its seasonal *validity* - which is a pair of dates - uses `start`/`end` as
   say so; they stay pure functions over one frame, and the scorer converts at the call.
 * No golden moved. The gates that read the window had nothing within reach to read it on.
 * Tier-4 extraction (`adapters/extraction/model.py`) reads dates off a page, which are local
-  wall clocks. It is not wired into any plan, and M22 converts them with the jurisdiction's
-  zone when it is; until then its `_when` is the one producer still emitting local times,
-  and this sentence is the marker.
+  wall clocks. **Done in M22.4:** `_when` converts them with the page row's zone, a date
+  alone lasting the whole local day; it was the one producer still emitting local times.
 * One offset per route, as ADR 0045 accepts: a route crossing a time-zone line reads every
   window on its start's clock. The largest error is an hour, at the line.
 

@@ -13,7 +13,7 @@ after it stopped being true, which made it the most-read wrong sentence in the r
 
 What is actually here: all **21 scorers** of scope §7, all **10 `gpx_verify` checks**, the
 §8.1 planning loop, the MCP tool surface, a Typer CLI, a FastAPI job runner and a React
-map client. Seven golden routes run the whole pipeline end to end through the CLI with no
+map client. Eight golden routes run the whole pipeline end to end through the CLI with no
 model in the loop, and five regions are buildable — Bay Area, Boston, Phoenix, Kansas City
 and the Ozarks — each with a GraphHopper graph carrying LTS as an encoded value.
 
@@ -35,9 +35,12 @@ failure in a new costume:
 - **The submit form is driven by hand.** `ui/` has a Vitest tier and a Playwright tier, both
   in CI (`ui/README.md`), but a real `POST /api/plans` needs GraphHopper, so the browser
   suite checks the body the form sends and stops there.
-- **Tier-4 extraction is not wired up.** The seam, the schema and the bounds are tested; no
-  page fetcher exists, and every uncovered jurisdiction reports that rather than "no
-  closures".
+- **Tier 4 reads one page, and only with a key.** Every plan asks the extractor that reads
+  `adapters/extraction/pages.yaml` (ADR 0062), but the list is new: one page adopted (the
+  Nelson-Atkins' grounds hours) and fifteen refused - every National Park Service page is
+  drawn by script. A reading needs `ANTHROPIC_API_KEY`; without one a recorded reading
+  replays and nothing new is read. No golden yet records a reading, and discovery
+  (`longrun pages discover`, ADR 0064) has not been run live.
 
 ## Layout
 

@@ -122,6 +122,20 @@ def test_the_budget_is_the_plans_and_not_the_passs(tmp_path: Path) -> None:
     assert budget.api_calls_used == 3
 
 
+def test_a_plans_manifest_records_what_it_spent_on_a_model(tmp_path: Path) -> None:
+    """M22.2: `Manifest.model_calls_used` was printed on the HTML sheet and written by
+    nothing, so every plan said it called no model. Tier-4 readings happen inside scoring,
+    which is where the manifest learns its budget; both pools are counted."""
+    budget = Budget()
+    budget.spend_model_call(tokens=40)
+    budget.spend_extraction_call(tokens=2)
+    manifest = Manifest()
+
+    score_once(_route(), _request(), _ctx(tmp_path, budget), start_at=START, manifest=manifest)
+
+    assert (manifest.model_calls_used, manifest.model_tokens_used) == (2, 42)
+
+
 def test_a_pass_becomes_a_plan_carrying_that_passs_coverage(tmp_path: Path) -> None:
     """`build_plan` is the other half of the split, and the seam the loop assembles through."""
     ctx = _ctx(tmp_path, Budget())

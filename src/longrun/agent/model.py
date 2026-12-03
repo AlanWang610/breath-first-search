@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import Budget
@@ -30,6 +30,18 @@ KEY_ENV_VAR = "ANTHROPIC_API_KEY"
 #: Tier-4 extraction does not get a better model, because it does not get a better
 #: outcome: `MAX_EXTRACTION_CONFIDENCE = 0.5` caps what any model may claim there.
 DEFAULT_MODEL = "anthropic:claude-sonnet-5"
+
+#: The SDK retries a billed call is allowed, for the two sites whose spend is stated up
+#: front - discovery and tier-4 reading (M22). None: the Anthropic SDK retries a timed-out
+#: request twice by default, below where pydantic-ai counts requests, and each retry can run
+#: its own server-side searches. M22's second live discovery timed out after ten minutes,
+#: and what it cost could not be stated because of exactly this.
+BOUNDED_RETRIES = 0
+
+#: Seconds one bounded request may take before it fails. Long enough for a search turn of
+#: two searches or a reading of a 60,000-character page; short enough that a hung request
+#: fails in three minutes instead of the SDK's ten.
+BOUNDED_TIMEOUT_S = 180.0
 
 
 class ModelUnavailable(RuntimeError):
@@ -69,19 +81,49 @@ def settings_from_env(env: dict[str, str] | None = None) -> ModelSettings:
 
 
 def build_agent[T](
-    output_type: type[T], instructions: str, settings: ModelSettings | None = None
+    output_type: type[T],
+    instructions: str,
+    settings: ModelSettings | None = None,
+    *,
+    bounded: bool = False,
 ) -> Any:
     """A pydantic-ai agent with a structured output type.
 
     Imported inside the function: `pydantic-ai` is the `agent` extra and `core/` must
     import on a bare `uv sync`, so nothing above may pay for it at import time either.
+
+    `bounded` gives the agent a client with no SDK retries and a fixed timeout
+    (`bounded_model`) - for a site whose worst-case spend is stated before it runs.
     """
     from pydantic_ai import Agent
 
     settings = settings or settings_from_env()
     if not settings.available:
         raise ModelUnavailable(settings.missing_reason)
-    return Agent(settings.name, output_type=output_type, instructions=instructions)
+    model = bounded_model(settings) if bounded else settings.name
+    return Agent(model, output_type=output_type, instructions=instructions)
+
+
+def bounded_model(settings: ModelSettings) -> Any:
+    """The configured model on a client that never retries and gives up after a timeout.
+
+    Only an Anthropic model is bounded here - it is the only provider this project names.
+    Another provider's model is returned as its name, unbounded, and the caller's stated
+    worst case would then not hold; `is_bounded` says which.
+    """
+    if not settings.name.startswith("anthropic:"):
+        return settings.name
+    from anthropic import AsyncAnthropic
+    from pydantic_ai.models.anthropic import AnthropicModel
+    from pydantic_ai.providers.anthropic import AnthropicProvider
+
+    client = AsyncAnthropic(
+        api_key=settings.key, max_retries=BOUNDED_RETRIES, timeout=BOUNDED_TIMEOUT_S
+    )
+    return AnthropicModel(
+        settings.name.removeprefix("anthropic:"),
+        provider=AnthropicProvider(anthropic_client=client),
+    )
 
 
 def ask(
@@ -89,18 +131,26 @@ def ask(
     prompt: str,
     *,
     budget: Budget | None = None,
+    site: Literal["plan", "extraction"] = "plan",
 ) -> Any | None:
     """Run one call at a fixed call site, or return `None`.
 
     The budget is charged **before** the call, not after: a call that was made and then
     failed still cost what it cost, and a counter that only records successes understates
     exactly the runs a reader would want to look at.
+
+    `site` says which pool pays (M22.2). Tier-4 extraction has its own, so a route through
+    four uncovered parks cannot spend the calls the trade-off sentences need; the four plan
+    sites share the other.
     """
     from longrun.core.models.context import BudgetExceeded
 
     if budget is not None:
         try:
-            budget.spend_model_call()
+            if site == "extraction":
+                budget.spend_extraction_call()
+            else:
+                budget.spend_model_call()
         except BudgetExceeded:
             return None
     try:
@@ -126,12 +176,15 @@ def _tokens(result: Any) -> int:
 
 
 __all__ = [
+    "BOUNDED_RETRIES",
+    "BOUNDED_TIMEOUT_S",
     "DEFAULT_MODEL",
     "KEY_ENV_VAR",
     "MODEL_ENV_VAR",
     "ModelSettings",
     "ModelUnavailable",
     "ask",
+    "bounded_model",
     "build_agent",
     "settings_from_env",
 ]

@@ -428,6 +428,7 @@ def adapter_coverage(
         coverage_table,
         load_table,
         summarise,
+        tier_four,
     )
     from longrun.regions.coverage import (
         largest as largest_places,
@@ -448,6 +449,13 @@ def adapter_coverage(
     decided_by = decisions(read_catalog())
     summary = summarise(rows, table)
     agencies = {k: claimed_agencies(adapters, k) for k in kinds}  # type: ignore[arg-type]
+    # Tier 4 beside the coverage, never in it (M22.21): a curated page is a reading waiting
+    # on a model key, not a claim that anything was read.
+    from longrun.adapters.extraction.pages import read as read_pages
+    from longrun.agent.model import settings_from_env
+
+    book = read_pages()
+    pages = tier_four(book, kinds, readable=settings_from_env().available)
 
     if as_json:
         typer.echo(
@@ -456,6 +464,8 @@ def adapter_coverage(
                     "summary": summary,
                     "agencies": agencies,
                     "failures": [asdict(f) for f in failures],
+                    "tier_four": pages,
+                    "page_failures": [asdict(f) for f in book.failures],
                     "rows": [asdict(r) for r in rows if state is None or r.statefp == state],
                 },
                 indent=2,
@@ -465,10 +475,22 @@ def adapter_coverage(
         return
 
     names = {e.statefp: e.name for e in table if e.level == "state"}
-    for failure in failures:
+    for failure in [*failures, *book.failures]:
         typer.echo(f"load failure: {failure.name}: {failure.reason}")
     for k in kinds:
         typer.echo(f"\n{k}")
+        four = pages.get(k)
+        if four and (four["pages"] or four["refused"]):
+            how = (
+                "readable with the model key set"
+                if four["readable"]
+                else "no model key: a recorded reading replays, nothing new is read"
+            )
+            refused = ", ".join(f"{n} {why}" for why, n in four["refused"].items()) or "none"
+            typer.echo(
+                f"  tier 4 (pages.yaml, not counted as coverage): {four['pages']} page(s) for "
+                f"{len(four['jurisdictions'])} jurisdiction(s), {how}; refused: {refused}"
+            )
         if k in ("trail_status", "access_hours"):
             claimed = agencies[k]
             if not claimed:

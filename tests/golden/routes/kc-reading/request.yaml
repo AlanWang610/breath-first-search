@@ -1,0 +1,19 @@
+# kc-stateline's route on another day, for one thing kc-stateline cannot show: a tier-4
+# reading (M22, replacing the `ozarks-alerts` golden the plan named - the Riverways' pages
+# turned out to be drawn by script, so there was no page there a model could read).
+#
+# The route crosses the Nelson-Atkins' grounds (`padus:NGO:29`), and `pages.yaml` adopts the
+# museum's visit page for `access_hours`: it states the Donald J. Hall Sculpture Park is open
+# "from sunrise to sundown". The cassette holds what a model read off that page - the facts,
+# never the page (ADR 0063) - so this golden replays the reading with no key.
+#
+# 2026-12-05, a Saturday, three days after it was recorded: inside both Open-Meteo windows
+# (air quality forecasts about seven days). Pinned forever, like every golden's date.
+date: 2026-12-05
+start: "08:00"
+
+# Central Standard Time in December, UTC-6.
+utc_offset_hours: -6
+
+# kc-stateline's layers, shared rather than copied (ADR 0031's cap): the same ground.
+fixtures_from: kc-stateline

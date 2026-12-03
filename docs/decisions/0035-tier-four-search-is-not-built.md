@@ -1,6 +1,8 @@
 # 0035 — Tier-4 search is not built, and the reason is what the path does with what it finds
 
-Status: **accepted**, M13, 2026-09-22.
+Status: **accepted**, M13, 2026-09-22. **Superseded in part by ADR 0062** (M22): the
+curated page list this ADR named as the cheaper shape is built, and discovery runs from a
+CLI (ADR 0064); the arguments below are why it was built that way.
 
 ## Context
 

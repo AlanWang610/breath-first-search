@@ -47,6 +47,7 @@ from longrun.adapters.base import (
     scope_of,
     valid_jurisdiction_id,
 )
+from longrun.adapters.extraction.model import EXTRACTION_CEILING_REASON
 from longrun.adapters.extraction.seam import ExtractionRequest, Extractor, NullExtractor
 from longrun.core.models.context import DEADLINE_REASON
 
@@ -250,7 +251,7 @@ class AdapterRegistry:
         self._max_fetches = max_fetches
         self._fetches: dict[str, int] = {}
         self._memo: dict[tuple[Any, ...], AdapterResult] = {}
-        self._extracted_memo: dict[tuple[str, str, str], AdapterResult] = {}
+        self._extracted_memo: dict[tuple[str, ...], AdapterResult] = {}
 
     # --- FeatureSource -------------------------------------------------------
 
@@ -268,6 +269,19 @@ class AdapterRegistry:
             )
             for a in self._adapters
             if matches(a, kind, jurisdiction)
+        ]
+
+    def keyless_claimants(self, kind: FeatureKind, jurisdiction: Jurisdiction) -> list[str]:
+        """The tier 1-3 adapters that answer for this jurisdiction with no key (M22.13).
+
+        What `longrun pages discover` asks before searching: a jurisdiction such an adapter
+        covers needs no page, and one covered only by a keyed adapter still does - the key
+        may be missing where the plan runs, and a golden is recorded without one.
+        """
+        return [
+            a.name
+            for a in self._adapters
+            if matches(a, kind, jurisdiction) and int(a.tier) <= 3 and key_of(a) is None
         ]
 
     def fetch(
@@ -532,9 +546,10 @@ class AdapterRegistry:
     ) -> tuple[JurisdictionAnswer, list[Feature]]:
         """§7.10's fallback: no ladder answered, so tier-4 search-and-extract.
 
-        With `NullExtractor` this is always an honest `checked=False`, reported *through*
-        the tier-4 path so wiring a real extractor changes one constructor argument and not
-        the shape of a coverage entry. What M13.5 fixed here stays fixed: the records are
+        Every plan's registry is handed `ModelExtractor` (M22.11); with `NullExtractor` - a
+        region build's - this is an honest `checked=False`, reported *through* the tier-4
+        path, so the two differ by one constructor argument and not by the shape of a
+        coverage entry. What M13.5 fixed here stays fixed: the records are
         returned (they have no `AdapterResult` in `fetch`'s loop), the corridor is passed,
         and the confidence is the rounded **mean** over the records - one confident line
         must not speak for a page of vague ones.
@@ -545,24 +560,36 @@ class AdapterRegistry:
         it spends a fetch slot only when the extractor is live: `NullExtractor` reads
         nothing, so charging it was charging for a sentence. A raising extractor is a
         reason, exactly as a raising adapter is in `_ask`.
+
+        **Plus whatever the extractor says the answer depends on** (M22.3). "The page does
+        not" stopped being true when pages are chosen by where the route crosses a
+        jurisdiction: two candidates through different parts of a state can meet different
+        pages, and the first one's reading must not answer for the second. An extractor's
+        `memo_key(request)` names what it would read - its pages' URLs - and joins the key.
         """
         from longrun.core.models.features import Attempt, JurisdictionAnswer, render_attempts
 
-        memo = (jurisdiction.id, kind, day.isoformat())
+        request = ExtractionRequest(jurisdiction=jurisdiction, kind=kind, polygon=polygon, day=day)
+        keyed = getattr(self._extractor, "memo_key", None)
+        memo = (jurisdiction.id, kind, day.isoformat(), *(keyed(request) if keyed else ()))
         result = self._extracted_memo.get(memo)
         if result is None:
-            live = bool(getattr(self._extractor, "live", True))
+            # Charged only for a request that would make a reading (M22.2): a live extractor
+            # with no page for this place answers with a sentence, and a sentence is not a
+            # fetch. An extractor that does not say is charged, as before.
+            wants = getattr(self._extractor, "wants", None)
+            charged = bool(getattr(self._extractor, "live", True)) and (
+                wants is None or bool(wants(request))
+            )
             spent = self._fetches.get(kind, 0)
-            if live and self._max_fetches is not None and spent >= self._max_fetches:
+            if charged and self._max_fetches is not None and spent >= self._max_fetches:
                 result = AdapterResult(reason=_ceiling_reason())
             else:
-                if live:
+                if charged:
                     self._fetches[kind] = spent + 1
                 try:
                     result = self._extractor.extract(
-                        ExtractionRequest(
-                            jurisdiction=jurisdiction, kind=kind, polygon=polygon, day=day
-                        ),
+                        request,
                         AdapterContext(
                             cache=self._cache,
                             budget=self._budget,
@@ -573,6 +600,10 @@ class AdapterRegistry:
                     )
                 except Exception as exc:  # noqa: BLE001 - a model is an enrichment
                     result = AdapterResult(reason=describe(exc))
+                if charged and result.key_missing:
+                    # Nothing was tried, so nothing was spent (ADR 0047 §4) - the rule a
+                    # keyed adapter with no key already follows in `_ask`.
+                    self._fetches[kind] = spent
                 self._extracted_memo[memo] = result
 
         attempts = (
@@ -589,6 +620,9 @@ class AdapterRegistry:
                 tier=4 if result.answered else None,
                 adapter="extraction" if result.answered else None,
                 count=len(_distinct(list(result.features))),
+                # What a partly readable page lost travels with the answer (M22.1), the way
+                # a ladder's vintage does: "3 records, 1 dropped" is not "3 records".
+                vintage=result.vintage if result.answered else None,
                 reason=render_attempts(attempts, checked=result.answered),
                 confidence=(
                     round(sum(confidences) / len(confidences), EXTRACTION_CONFIDENCE_DP)
@@ -614,8 +648,9 @@ def build_registry(
     constructor for both (M17).
 
     `runtime.open_context` and `freeze-cassette` each built their own, identically for now.
-    The day tier 4 is wired into one and not the other, recording and planning ask
-    different questions, and a golden replays a cassette that answers none of the plan's.
+    Both pass `runtime.plan_extractor()` (M22.11): were tier 4 wired into one and not the
+    other, recording and planning would ask different questions, and a golden would replay
+    a cassette that answers none of the plan's.
     """
     return AdapterRegistry(
         cache,
@@ -712,7 +747,8 @@ def _outcome(result: AdapterResult) -> AttemptOutcome:
         return "answered"
     if result.key_missing:
         return "skipped"
-    if result.reason == _ceiling_reason():
+    if result.reason in (_ceiling_reason(), EXTRACTION_CEILING_REASON):
+        # Either ceiling is about this plan's budget, not about the source (M22.2).
         return "ceiling"
     if (result.reason or "").startswith(DEADLINE_REASON):
         # The plan's clock, not the source (M18): a ceiling ends the climb (ADR 0047 §3),

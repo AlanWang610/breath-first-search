@@ -9,12 +9,13 @@ Tiers, most to least reliable:
     1  wzdx/        WZDx work-zone feeds
     2  state511/    state 511 APIs
     3  portals/     city and county open-data portals
-    4  extraction/  LLM extraction from agency pages and PDFs, confidence <= 0.5
+    4  extraction/  a model's reading of a curated agency page (pages.yaml), confidence <= 0.5
 
 Discovery spatial-joins the route buffer against TIGER and PAD-US to get jurisdiction IDs,
 then looks each up in the registry. Every id a jurisdiction sits in is a ladder of whoever
 claims it, climbed from tier 1: an answer stops it, a failure falls through, and a
-jurisdiction no ladder answered goes to tier 4 and is recorded as unverified (ADR 0047).
+jurisdiction no ladder answered goes to tier 4 - a page `pages.yaml` adopts for it, read
+by a model - and is recorded as unverified (ADR 0047, ADR 0062).
 Tiers 3 and 4 are brittle by design; every plan reports which tiers returned data for each
 jurisdiction crossed, and `longrun adapter-coverage` reports the same for the country.
 

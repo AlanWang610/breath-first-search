@@ -370,6 +370,31 @@ def largest(
     return sorted(places, key=lambda r: -(r.population or 0))[:n]
 
 
+def tier_four(book: Any, kinds: Sequence[str], *, readable: bool) -> dict[str, Any]:
+    """What `pages.yaml` curates per kind (M22.21) - reported beside coverage, never in it.
+
+    A page is a reading waiting to happen: unverified, capped at tier-4 confidence, and
+    possible only with a model key. Counting one as claimed coverage would let a list of
+    URLs raise "population in a covered county" without a single closure being read, so
+    this is its own block: the pages adopted, the jurisdictions they answer for, the
+    refusals by reason, and whether this process could read any of them.
+    """
+    out: dict[str, Any] = {}
+    for kind in kinds:
+        rows = [r for r in book.adopted if kind in r.kinds]
+        refused: dict[str, int] = {}
+        for refusal in book.refused:
+            if refusal.kind == kind:
+                refused[refusal.reason] = refused.get(refusal.reason, 0) + 1
+        out[kind] = {
+            "pages": len(rows),
+            "jurisdictions": sorted({r.jurisdiction for r in rows}),
+            "refused": dict(sorted(refused.items())),
+            "readable": readable,
+        }
+    return out
+
+
 __all__ = [
     "COLUMNS",
     "LARGEST_DEFAULT",
@@ -382,5 +407,6 @@ __all__ = [
     "largest",
     "load_table",
     "summarise",
+    "tier_four",
     "write_table",
 ]

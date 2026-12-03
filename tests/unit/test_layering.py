@@ -54,6 +54,33 @@ def test_core_does_not_import_outer_layers(path: Path) -> None:
     assert not offenders, f"{path.relative_to(SRC)} imports outer layers: {offenders}"
 
 
+#: `adapters/` sits beside `core/`, under everything that orchestrates (M22.6). Tier-4
+#: extraction imported `longrun.agent` lazily from inside `ModelExtractor.extract` from M5
+#: to M22 - an upward import this file had no rule against, because `ast.walk` sees an
+#: import inside a function as readily as one at the top and nobody had asked it to look.
+#: The model call is now handed in (`agent.extraction.page_reader`).
+FORBIDDEN_FROM_ADAPTERS = (
+    "longrun.agent",
+    "longrun.tools",
+    "longrun.cli",
+    "longrun.api",
+    "longrun.jobs",
+    "longrun.runtime",
+)
+
+
+@pytest.mark.parametrize("path", _python_files("adapters"), ids=lambda p: p.name)
+def test_adapters_do_not_import_the_layers_that_orchestrate_them(path: Path) -> None:
+    imported = _imported_modules(ast.parse(path.read_text(encoding="utf-8"), str(path)))
+    offenders = sorted(
+        name
+        for name in imported
+        for forbidden in FORBIDDEN_FROM_ADAPTERS
+        if name == forbidden or name.startswith(forbidden + ".")
+    )
+    assert not offenders, f"{path.relative_to(SRC)} imports outer layers: {offenders}"
+
+
 @pytest.mark.parametrize("path", _python_files("core"), ids=lambda p: p.name)
 def test_core_has_no_implicit_clock(path: Path) -> None:
     """Time is always a parameter in core/ (scope 3.3).

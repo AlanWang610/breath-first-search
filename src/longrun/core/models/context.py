@@ -87,9 +87,17 @@ class Budget:
     #: Scope 4.1 fixes the LLM to five call sites and scope 6.4 budgets everything else,
     #: so this is the ceiling the scope implies and does not state. Twelve: one intent
     #: parse, up to five trade-off comparisons across five rounds, three elicitation
-    #: questions, a preference proposal, and slack. Tier-4 extraction is capped
-    #: separately, by the adapter fetch limits it already lives behind.
+    #: questions, a preference proposal, and slack. Tier-4 extraction is *not* in it: it has
+    #: its own pool below (M22.2). This comment said it was "capped separately, by the
+    #: adapter fetch limits it already lives behind" from M13 to M22, and it was not -
+    #: `ModelExtractor` charged this pool, so a route through four uncovered parks could
+    #: spend a third of it and silently starve the trade-off sentences later in the plan.
     model_calls_max: int = 12
+    #: Tier-4 page readings one plan may make (M22.2). Its own pool so it cannot take a
+    #: trade-off sentence's call, and small because one reading is ten to thirty seconds
+    #: against a 180-second plan: the first plan in an area pays, later ones replay.
+    extraction_calls_max: int = 6
+    extraction_calls_used: int = 0
     api_calls_used: int = 0
     imagery_tiles_used: int = 0
     raster_windows_used: int = 0
@@ -135,6 +143,21 @@ class Budget:
         if self.model_calls_used + 1 > self.model_calls_max:
             raise BudgetExceeded(f"model call budget exhausted ({self.model_calls_max} calls)")
         self.model_calls_used += 1
+        self.model_tokens_used += max(0, tokens)
+
+    @property
+    def extraction_exhausted(self) -> bool:
+        """Whether tier 4 may read another page in this plan. Asked before a reading starts,
+        so the ceiling is a named reason rather than a call `ask` swallows as `None`."""
+        return self.extraction_calls_used >= self.extraction_calls_max
+
+    def spend_extraction_call(self, tokens: int = 0) -> None:
+        """Charge one tier-4 page reading, from its own pool (M22.2)."""
+        if self.extraction_exhausted:
+            raise BudgetExceeded(
+                f"tier-4 extraction budget exhausted ({self.extraction_calls_max} readings)"
+            )
+        self.extraction_calls_used += 1
         self.model_tokens_used += max(0, tokens)
 
     def check_deadline(self) -> None:

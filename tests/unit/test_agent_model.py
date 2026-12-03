@@ -100,6 +100,36 @@ def test_a_model_call_past_the_budget_is_simply_not_made() -> None:
     assert budget.model_calls_used == 0
 
 
+def test_tier_four_reads_with_no_model_when_none_is_configured() -> None:
+    """`None` is the reader, and the extractor reports it as a skip (ADR 0047 §4)."""
+    from longrun.agent.extraction import page_reader, unavailable_reason
+
+    assert page_reader(ModelSettings(key=None)) is None
+    assert KEY_ENV_VAR in unavailable_reason(ModelSettings(key=None))
+
+
+def test_a_page_reading_charges_tier_fours_own_pool() -> None:
+    """M22.2's pool, reached through M22.6's reader: a reading is never one of the plan's
+    twelve calls, and the reader says which model it is so a recorded reading can too."""
+    from pydantic_ai import Agent
+
+    from longrun.adapters.extraction.model import Extraction
+    from longrun.agent.extraction import page_reader
+
+    budget = Budget()
+    read = page_reader(
+        ModelSettings(name="test-model", key="k"),
+        agent=Agent(TestModel(), output_type=Extraction),
+    )
+    assert read is not None
+    with models.override_allow_model_requests(True):
+        answer = read("Publisher: x <<<PAGE nothing PAGE>>>", budget)
+
+    assert isinstance(answer, Extraction)
+    assert (budget.extraction_calls_used, budget.model_calls_used) == (1, 0)
+    assert read.model == "test-model"  # type: ignore[attr-defined]
+
+
 def test_a_proposal_about_a_safety_floor_is_refused() -> None:
     """Scope 6.3 puts floors outside the profile, and `floors.py` refuses to lower them.
 
@@ -162,3 +192,22 @@ def test_a_real_model_reads_a_real_request() -> None:
     assert parsed.target_km == pytest.approx(25.0, abs=2.0)
     assert parsed.start_name and "ferry" in parsed.start_name.lower()
     assert parsed.date == date(2026, 3, 15)
+
+
+def test_a_bounded_client_never_retries_and_gives_up_after_its_timeout() -> None:
+    """M22's second live discovery timed out after ten minutes, and the SDK's two default
+    retries - below where pydantic-ai counts requests - meant its cost could not be
+    stated. Discovery and tier-4 reading run on a client with neither."""
+    from longrun.agent.discovery import search_agent
+    from longrun.agent.model import BOUNDED_RETRIES, BOUNDED_TIMEOUT_S, bounded_model
+
+    settings = ModelSettings(name="anthropic:claude-sonnet-5", key="k")
+    model = bounded_model(settings)
+    assert (model.client.max_retries, model.client.timeout) == (0, 180.0)
+    assert (BOUNDED_RETRIES, BOUNDED_TIMEOUT_S) == (0, 180.0)
+
+    searcher = search_agent(settings).model
+    assert (searcher.client.max_retries, searcher.client.timeout) == (0, 180.0)
+
+    reader = build_agent(intent.Intent, "x", settings, bounded=True).model
+    assert (reader.client.max_retries, reader.client.timeout) == (0, 180.0)

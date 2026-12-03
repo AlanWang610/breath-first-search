@@ -98,13 +98,41 @@ def open_context(
             profile=profile,
             budget=budget,
             snapshot=snapshot.layer_vintages,
-            features=build_registry(cache, budget, offline=offline),
+            features=build_registry(cache, budget, offline=offline, extractor=plan_extractor()),
             utc_offset_hours=utc_offset,
             start_window=start_window,
             # Always a `FileTimetable`: a corridor frozen before M26 has no slice, and every
             # board it is asked for says `no_timetable` rather than nothing at all.
             timetable=FileTimetable(root),
         )
+
+
+def plan_extractor() -> Any:
+    """The tier-4 extractor a plan asks, and a cassette recording asks the same one (M22.11).
+
+    Built here because this is the one layer that may see both halves: the page book, the
+    fetcher and the extractor from `adapters/`, and the model call from `agent/` - which
+    `adapters/` may not import (M22.6). `build_registry`'s docstring named the failure this
+    prevents: the day tier 4 is wired into planning and not into recording, the two ask
+    different questions and a golden replays a cassette that answers none of the plan's.
+
+    With no model configured, or no `agent` extra installed, the reader is `None` and a
+    page's reading is a skip that still replays whatever was recorded.
+    """
+    from longrun.adapters.extraction.model import ModelExtractor
+    from longrun.adapters.extraction.pages import default_book
+    from longrun.adapters.extraction.text import fetch_page_text
+
+    try:
+        from longrun.agent.extraction import page_reader, unavailable_reason
+
+        read, unavailable = page_reader(), unavailable_reason()
+    except ImportError:
+        read, unavailable = (
+            None,
+            "the agent extra is not installed; tier 4 has no model to read with",
+        )
+    return ModelExtractor(default_book(), fetch=fetch_page_text, read=read, unavailable=unavailable)
 
 
 @contextmanager
@@ -130,4 +158,4 @@ def remote_raster_map(route: Any, enabled: bool) -> dict[str, str]:
     return {"dem": three_dep_url(middle.lat, middle.lon)}
 
 
-__all__ = ["PLAN_LATENCY_BUDGET_S", "open_context", "remote_raster_map"]
+__all__ = ["PLAN_LATENCY_BUDGET_S", "open_context", "plan_extractor", "remote_raster_map"]
