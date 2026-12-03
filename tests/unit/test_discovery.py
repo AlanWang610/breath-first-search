@@ -175,12 +175,43 @@ def test_the_prompt_says_who_and_where_in_words_a_search_engine_knows() -> None:
 runner = CliRunner()
 
 
-def test_a_dry_run_lists_a_goldens_targets_and_searches_nothing() -> None:
-    result = runner.invoke(app, ["pages", "discover", "--golden", "ozarks-thin", "--dry-run"])
+def test_a_dry_run_lists_its_targets_and_searches_nothing() -> None:
+    """Explicit, so the test does not count targets the seeding is meant to decide - the
+    golden form of it pinned ozarks-thin's three, and M22.16 then decided two."""
+    result = runner.invoke(
+        app,
+        [
+            "pages",
+            "discover",
+            "--jurisdiction",
+            "padus:CITY:20",
+            "--bbox",
+            "-94.66,39.01,-94.55,39.08",
+            "--name",
+            "Granada",
+            "--dry-run",
+        ],
+    )
 
     assert result.exit_code == 0, result.output
-    assert "padus:NPS (Ozark National Scenic Riverway) at ozar" in result.output
-    assert "3 target(s); --dry-run searched none" in result.output
+    assert "padus:CITY:20 (Granada)" in result.output
+    assert "1 target(s); --dry-run searched none" in result.output
+
+
+def test_a_goldens_targets_are_what_a_plan_would_send_to_tier_four() -> None:
+    """ozarks-thin against an empty list: the Riverways under NPS (per park unit), the same
+    land under another federal manager, and the NGO fee area."""
+    from longrun.adapters.extraction.pages import PageBook
+    from longrun.cli.pages import _route_inputs, route_targets
+
+    route, root, pins = _route_inputs("ozarks-thin", None, None, None)
+    found = route_targets(route, root, pins, ["trail_status", "access_hours"], PageBook())
+
+    assert sorted((t.jurisdiction, str(t.extent.get("nps_unit"))) for t in found) == [
+        ("padus:NGO:29", "None"),
+        ("padus:NPS", "ozar"),
+        ("padus:OTHF", "None"),
+    ]
 
 
 def test_a_jurisdiction_a_page_already_answers_for_is_not_a_target() -> None:
