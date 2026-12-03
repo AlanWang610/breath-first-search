@@ -68,7 +68,9 @@ def _feed(directory: Path, name: str, version: str, lat: float) -> Path:
             "start_date,end_date\nWEEK,1,1,1,1,1,0,0,20260801,20270131\n"
         ),
         "stop_times.txt": (
-            "trip_id,stop_id,arrival_time,departure_time,stop_sequence\nT1,S1,08:00:00,08:00:00,1\n"
+            "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
+            # An onward stop, so S1 is not the trip's last and is a departure (M26.15).
+            "T1,S1,08:00:00,08:00:00,1\nT1,END,08:20:00,08:20:00,2\n"
         ),
     }
     path = directory / f"{name}.zip"
@@ -131,15 +133,15 @@ def test_a_reload_replaces_a_feeds_row_rather_than_adding_one(conn: Any, tmp_pat
 def test_a_feeds_timetable_lands_by_service_and_a_reload_replaces_it(
     conn: Any, tmp_path: Path
 ) -> None:
-    """M26.5: the rows a departure board is read from. One stop time per trip here, and it
-    is the trip's last, so nobody boards there: zero departures, the terminal dropped."""
+    """M26.5: the rows a departure board is read from. One trip, S1 then a stop not in
+    `stops.txt`: one departure at S1, and the trip's last stop dropped."""
     load_gtfs(conn, REGION, {"three": _feed(tmp_path, "three", "1", 37.81)}, schema=SCHEMA)
 
     with conn.cursor() as cur:
         cur.execute(f"SELECT feed, service_id, days FROM {SCHEMA}.services WHERE feed = 'three'")
         assert cur.fetchall() == [("three", "WEEK", "1111100")]
         cur.execute(f"SELECT count(*) FROM {SCHEMA}.departures WHERE feed = 'three'")
-        assert cur.fetchone()[0] == 0
+        assert cur.fetchone()[0] == 1
         cur.execute(f"SELECT station_key, station_name FROM {SCHEMA}.stations WHERE feed = 'three'")
         assert cur.fetchall() == [("three:S1", "three Stop")]
 
