@@ -1,6 +1,6 @@
 # 0043 — GTFS-RT departure boards are not built, and `transit_at` stays honestly absent
 
-Status: **accepted**, M16, 2026-09-23.
+Status: **accepted**, M16, 2026-09-23; **amended** M26, 2026-12-02, by ADR 0065.
 
 ## Context
 
@@ -88,3 +88,17 @@ at that point three of the four obstacles above are down to two.
 **A publisher whose RT feed carries a redistribution grant.** One CC0 agency feed would make
 a cassette possible and a golden route testable, which would turn this from a path that
 cannot be covered into one that can.
+
+## Amendment, 2026-12-02 (M26, ADR 0065)
+
+The revisit condition above was met: `bailouts` now wants a departure, not a service span. It
+gets one for the **static half only**: a departure read from the published schedule at the
+time the runner reaches the stop.
+- **Obstacle 1** (no seam) is answered by a `Timetable` protocol of its own, injected like
+  `FeatureSource`. Coverage survives because a board carries `checked`, a reason and a vintage.
+- **Obstacle 3** (a day-keyed cache) does not arise: a frozen schedule is read with no fetch at
+  plan time.
+- **Obstacles 2 and 4** still stand, and they are RT's: a delta feed against `stop_times`, and
+  a recording whose terms rarely grant redistribution. So GTFS-RT stays unbuilt,
+  `gtfs-realtime-bindings` stays out, and `transit_at` reads the schedule.
+
