@@ -12,6 +12,7 @@ searching any.
 
 from __future__ import annotations
 
+import sys
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -118,9 +119,17 @@ def _search(targets: list[Target]) -> list[Discovery]:
             )
             kept = ", ".join(c.url for c in found.candidates) or found.reason or "nothing"
             dropped = f"; dropped {len(found.composed)} composed URL(s)" if found.composed else ""
-            typer.echo(f"{target.jurisdiction}: {kept}{dropped}")
+            typer.echo(
+                f"{target.jurisdiction}: {kept}{dropped} ({found.requests} request(s), "
+                f"{found.searches} search(es), {found.search_errors} refused past max_uses)"
+            )
             out.append(found)
-    typer.echo(f"{budget.model_calls_used} model call(s), {budget.model_tokens_used} token(s)")
+    typer.echo(
+        f"{budget.model_calls_used} target(s) asked in "
+        f"{sum(f.requests for f in out)} API request(s), "
+        f"{sum(f.searches for f in out)} web search(es) returned results, "
+        f"{sum(f.search_errors for f in out)} refused, {budget.model_tokens_used} token(s)"
+    )
     return out
 
 
@@ -253,6 +262,7 @@ def write_candidates(out: Path, searched: list[Discovery]) -> None:
                 "composed": found.composed,
                 "reason": found.reason,
                 "searched": found.searched,
+                "searches": found.searches,
             }
             for found in searched
         ],
@@ -386,7 +396,11 @@ def show_command(
     typer.echo(f"licence:   {basis} - {why}")
     typer.echo(f"zone:      {suggested_zone(extent) if extent else 'give --bbox or --nps-unit'}")
     typer.echo("")
-    typer.echo(text[:1200] + ("\n..." if len(text) > 1200 else ""))
+    preview = text[:1200] + ("\n..." if len(text) > 1200 else "")
+    # A page's text is anybody's characters, and a Windows console's code page is not
+    # UTF-8: printing "\u25ba" there raised, and took the review down with it.
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    typer.echo(preview.encode(encoding, errors="replace").decode(encoding))
 
 
 @pages.command("adopt")

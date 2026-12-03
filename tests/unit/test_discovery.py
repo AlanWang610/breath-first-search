@@ -18,7 +18,12 @@ import pytest
 
 pytest.importorskip("pydantic_ai", reason="the `agent` extra is not installed")
 
-from pydantic_ai.messages import ModelResponse, NativeToolReturnPart, TextPart  # noqa: E402
+from pydantic_ai.messages import (  # noqa: E402
+    ModelResponse,
+    NativeToolCallPart,
+    NativeToolReturnPart,
+    TextPart,
+)
 from typer.testing import CliRunner  # noqa: E402
 
 from longrun.agent.discovery import (  # noqa: E402
@@ -49,6 +54,7 @@ def _results(*urls: str) -> list[Any]:
     return [
         ModelResponse(
             parts=[
+                NativeToolCallPart(tool_name="web_search", args={"query": "q"}),
                 NativeToolReturnPart(
                     tool_name="web_search",
                     content=[{"type": "web_search_result", "url": u, "title": "t"} for u in urls],
@@ -100,6 +106,7 @@ def test_only_a_url_the_searches_returned_is_a_candidate() -> None:
     assert [c.url for c in found.candidates] == [OFFICIAL + "#top"]
     assert found.composed == [composed, "https://made-up.example/x"]
     assert found.searched == 2
+    assert (found.searches, found.search_errors) == (1, 0)
 
 
 def test_a_url_counts_as_searched_only_from_a_search_result() -> None:
@@ -270,3 +277,19 @@ def test_a_live_search_finds_the_riverways_own_page(tmp_path: Path) -> None:
 
     assert found.candidates, found.reason
     assert all("nps.gov" in c.url for c in found.candidates)
+
+
+def test_a_search_refused_past_max_uses_is_counted_apart_from_a_search() -> None:
+    """The first live run counted calls: 44 for two targets, most of them the provider's
+    "max uses exceeded" answers, which are not billed as searches."""
+    from longrun.agent.discovery import searches_made
+
+    refused = ModelResponse(
+        parts=[
+            NativeToolReturnPart(
+                tool_name="web_search", content={"error_code": "max_uses_exceeded"}
+            )
+        ]
+    )
+
+    assert searches_made([*_results(OFFICIAL), refused, refused]) == (1, 2)

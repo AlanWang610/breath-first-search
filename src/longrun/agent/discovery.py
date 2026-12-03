@@ -113,6 +113,14 @@ class Discovery:
     composed: list[str] = field(default_factory=list)
     reason: str | None = None
     searched: int = 0
+    #: Web searches that returned results - what is billed per search.
+    searches: int = 0
+    #: Search calls the provider refused (past `max_uses`): made, answered with an error,
+    #: and not billed as searches. Counted apart so a run's spend can be stated (M22).
+    search_errors: int = 0
+    #: API requests the run made. One "model call" against the budget can be several
+    #: requests - a search turn is continued - and each request carries its own `max_uses`.
+    requests: int = 0
 
 
 def prompt_for(target: Target) -> str:
@@ -171,6 +179,26 @@ def searched_urls(messages: Any) -> set[str]:
     return found
 
 
+def searches_made(messages: Any) -> tuple[int, int]:
+    """Web searches that returned results, and search calls answered with an error.
+
+    Counted from the native tool *returns*: a search past `max_uses` is still a call the
+    model made, but the provider answers it with an error object rather than a list of
+    results, and does not bill it as a search. The first kilometre of M22's first live run
+    counted calls, and reported 44 for two targets whose billed searches were far fewer.
+    """
+    ok = errors = 0
+    for message in messages or ():
+        for part in getattr(message, "parts", ()):
+            if type(part).__name__ != "NativeToolReturnPart":
+                continue
+            if isinstance(getattr(part, "content", None), list):
+                ok += 1
+            else:
+                errors += 1
+    return ok, errors
+
+
 def _normal(url: str) -> str:
     """A URL as compared: no fragment, no trailing slash, lower-case scheme and host."""
     head, _, _ = url.strip().partition("#")
@@ -220,6 +248,13 @@ def discover(target: Target, agent: Any, budget: Budget) -> Discovery:
     output: Found = run.output
     seen = searched_urls(run.all_messages())
     found.searched = len(seen)
+    found.searches, found.search_errors = searches_made(run.all_messages())
+    try:
+        usage = run.usage()
+        found.requests = int(getattr(usage, "requests", 0) or 0)
+        budget.model_tokens_used += int(getattr(usage, "total_tokens", 0) or 0)
+    except Exception:  # noqa: BLE001 - usage reporting is not worth a failed search
+        pass
     for candidate in output.candidates[:3]:
         if _normal(candidate.url) in seen:
             found.candidates.append(candidate)
@@ -265,6 +300,7 @@ def cached_discover(
             composed=list(recorded["composed"]),
             reason=recorded.get("reason"),
             searched=int(recorded.get("searched", 0)),
+            searches=0,
         )
     found = discover(target, agent, budget)
     if found.candidates or found.composed:
@@ -277,6 +313,7 @@ def cached_discover(
                 "composed": found.composed,
                 "reason": found.reason,
                 "searched": found.searched,
+                "searches": found.searches,
             },
         )
     return found
@@ -301,4 +338,5 @@ __all__ = [
     "prompt_for",
     "search_agent",
     "searched_urls",
+    "searches_made",
 ]
