@@ -1,7 +1,7 @@
 # 0066 — GTFS is recorded per feed, and a slice is committed only on a grant made by name
 
-Status: **proposed**, M26, 2026-12-02. Each grant below is the repository owner's to accept
-or decline at review of the M26 PR. Applies the ADR 0059 pattern (Caltrans) to GTFS.
+Status: **accepted**, M26, 2026-12-03. The repository owner granted all three feeds below
+by name at review of the M26 PR (#24). Applies the ADR 0059 pattern (Caltrans) to GTFS.
 
 ## Context
 
@@ -31,7 +31,9 @@ basis by name, per agency, at review.
   carry the feed, and a follow-up moves them to a synthetic timetable. The decision is a
   person's; the suite is what makes it binding.
 
-## The grants proposed, with the terms read on 2026-12-02
+## The grants, made by the repository owner on 2026-12-03, with the terms read on 2026-12-02
+
+Each feed was granted by name at review of #24: `bart`, `mbta` and `caltrain`. None was declined.
 
 | Feed | Licence | Operative terms | Committed in |
 |---|---|---|---|
