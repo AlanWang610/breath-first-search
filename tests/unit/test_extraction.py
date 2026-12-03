@@ -932,6 +932,8 @@ def test_a_recording_asks_the_extractor_a_plan_asks() -> None:
 
     source = inspect.getsource(freeze._record_adapters)
     assert "extractor=plan_extractor()" in source
+    # M22.15: a reading enters the cassette only when asked for; the page text never does.
+    assert "kept_out = (PAGE_TOOL,) if readings else (PAGE_TOOL, READ_TOOL)" in source
 
 
 def test_a_recording_keeps_page_text_and_readings_out_of_the_cassette() -> None:
@@ -962,3 +964,41 @@ def test_a_page_whose_content_is_drawn_by_script_is_not_nothing_closed(
 
     assert not result.answered
     assert result.reason and "drawn by script" in result.reason
+
+
+# --- M22.15: freeze-cassette --with-extraction -------------------------------
+
+
+def test_a_recording_that_asks_for_readings_needs_a_model(tmp_path: Any) -> None:
+    """A reading is a model call per adopted page; with no key the recording would record
+    nothing and say it had. Refused by name before anything is written."""
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+
+    gpx = tmp_path / "route.gpx"
+    gpx.write_text(
+        '<?xml version="1.0"?><gpx version="1.1" creator="t" '
+        'xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>'
+        '<trkpt lat="37.15" lon="-91.40"/><trkpt lat="37.15" lon="-91.39"/>'
+        "</trkseg></trk></gpx>",
+        encoding="utf-8",
+    )
+    out = tmp_path / "cache.sqlite"
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "freeze-cassette",
+            str(gpx),
+            "--date",
+            "2026-12-05",
+            "--out",
+            str(out),
+            "--with-extraction",
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert "ANTHROPIC_API_KEY" in result.output
+    assert not out.exists()
