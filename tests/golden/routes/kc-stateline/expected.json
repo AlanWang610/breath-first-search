@@ -360,7 +360,7 @@
       "checked": false,
       "jurisdiction": "Granada (padus:CITY:20)",
       "kind": "trail_status",
-      "reason": "no page in pages.yaml covers padus:CITY:20 where this route crosses it",
+      "reason": "pages.yaml refuses padus:CITY:20 for trail_status: no page (the City of Roeland Park's own page for Granada Park lists its address and amenities and states no hours, alerts or closures; no other official page appeared in the search)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -423,7 +423,7 @@
       "checked": false,
       "jurisdiction": "Granada (padus:CITY:20)",
       "kind": "access_hours",
-      "reason": "no page in pages.yaml covers padus:CITY:20 where this route crosses it",
+      "reason": "pages.yaml refuses padus:CITY:20 for access_hours: no page (the City of Roeland Park's own page for Granada Park lists its address and amenities and states no hours, alerts or closures; no other official page appeared in the search)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
