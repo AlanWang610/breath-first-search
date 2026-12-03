@@ -24,6 +24,14 @@ model read off it.
 - Readings are keyed by page, kind, publisher and day - not model or prompt version, which
   go in the value - so a golden recorded on a past date stays replayable.
 
+## Applied
+
+The first reading committed under this decision is `kc-reading`'s (M22): the Nelson-Atkins'
+visit page, a private site whose row records licence basis `none` - committable only
+because of this decision, and recorded as such. The reading holds one rule and one quoted
+sentence of the page ("free to visit and open from sunrise to sundown"); the page's 6,584
+characters are represented only by their hash and length.
+
 ## Consequences
 
 `freeze-cassette --with-extraction` records readings and routes page text to a scratch

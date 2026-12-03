@@ -26,6 +26,7 @@ GOLDENS = Path(__file__).resolve().parents[1] / "golden" / "routes"
 #: Tool-name prefixes a golden may record, and why each may.
 ALLOWED = (
     "open_meteo.",  # forecasts and air quality, CC-BY 4.0 (ADR 0006)
+    "nws.",  # the National Weather Service's forecast: US federal, public domain
     "graphhopper.",  # routes this project's own router drew from ODbL data
     "adapter.wzdx.",  # CC0 feeds, checked by `test_payload_licences` (ADR 0038)
     "adapter.state511.caltrans",  # the user's named exception (ADR 0059)
