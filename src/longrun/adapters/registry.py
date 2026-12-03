@@ -546,9 +546,10 @@ class AdapterRegistry:
     ) -> tuple[JurisdictionAnswer, list[Feature]]:
         """§7.10's fallback: no ladder answered, so tier-4 search-and-extract.
 
-        With `NullExtractor` this is always an honest `checked=False`, reported *through*
-        the tier-4 path so wiring a real extractor changes one constructor argument and not
-        the shape of a coverage entry. What M13.5 fixed here stays fixed: the records are
+        Every plan's registry is handed `ModelExtractor` (M22.11); with `NullExtractor` - a
+        region build's - this is an honest `checked=False`, reported *through* the tier-4
+        path, so the two differ by one constructor argument and not by the shape of a
+        coverage entry. What M13.5 fixed here stays fixed: the records are
         returned (they have no `AdapterResult` in `fetch`'s loop), the corridor is passed,
         and the confidence is the rounded **mean** over the records - one confident line
         must not speak for a page of vague ones.
@@ -647,8 +648,9 @@ def build_registry(
     constructor for both (M17).
 
     `runtime.open_context` and `freeze-cassette` each built their own, identically for now.
-    The day tier 4 is wired into one and not the other, recording and planning ask
-    different questions, and a golden replays a cassette that answers none of the plan's.
+    Both pass `runtime.plan_extractor()` (M22.11): were tier 4 wired into one and not the
+    other, recording and planning would ask different questions, and a golden would replay
+    a cassette that answers none of the plan's.
     """
     return AdapterRegistry(
         cache,

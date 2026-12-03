@@ -39,8 +39,11 @@ answered by its state's single fetch. That is `registry._plan`'s whole reason fo
 and a route crossing a state line is the only shape that shows it.
 
 The four PAD-US agencies — `padus:CITY`, `padus:NGO`, `padus:OTHS`, `padus:PVT` — have no
-*closure* adapter and fall to the tier-4 seam, which reports honestly that no model is wired
-up. Note that `padus:CITY` carries **no state qualifier** here: with Kansas and Missouri
+*closure* adapter and fall to tier 4. Since M22 each line says why no page was read there:
+a stateless code can have no page, `pages.yaml` refuses Kansas City's parks (its site
+answers every reader with a 403) and the private manager, adopts the Nelson-Atkins' grounds
+hours (a skip that names the page, because the suite has no model key), and
+`padus:CITY:20` and `padus:OTHS:20` still wait on discovery. Note that `padus:CITY` carries **no state qualifier** here: with Kansas and Missouri
 both in play, `jurisdictions_from_frames` refuses to guess which one a city park belongs to.
 That is the degradation path `test_a_park_on_a_two_state_route_stays_unqualified_rather_than_picking_one`
 describes, happening for real.

@@ -1,23 +1,22 @@
-"""Tier 4 with a model in it (scope 7.10; ADR 0013, 0015).
+"""Tier 4 with a model in it (scope 7.10; ADR 0013, 0015, 0062).
 
-`NullExtractor` said "M5 owns the model call sites" and this is that. What it does *not*
-change is the shape: the registry takes an `Extractor` and this is one, so wiring it is the
-single constructor argument `registry.py` said it would be.
+The registry takes an `Extractor` and this is the one every plan is handed
+(`runtime.plan_extractor`, M22.11). It reads what `pages.yaml` adopts for a jurisdiction,
+where the route crosses it: the text through `text.fetch_page_text`, the reading through a
+model call it is handed (`agent/extraction.py`), and a reading already recorded - in a
+golden's cassette, or the user's cache - before either.
 
-**This is the fifth call site and the weakest one, on purpose.** A tier-4 record is an
-unverified reading of a page nobody wrote for a machine. Two mechanisms already make that
-safe and neither is new here:
+**The fifth call site and the weakest one, on purpose.** A tier-4 record is an unverified
+reading of a page nobody wrote for a machine, and four things keep it that way:
 
-* `Feature`'s validator rejects tier 4 above `MAX_EXTRACTION_CONFIDENCE = 0.5`, so nothing
-  this produces can clear `MIN_HARD_FLAG_TIER = 2`. A verification gate that could be
-  tripped by a model reading a PDF is worse than no gate, and this one provably cannot.
-* Every answer is a `CoverageEntry` at tier 4, so a sheet says which tier answered for each
-  jurisdiction - scope 7.6's requirement, and the reason the tier reaches the sheet at all.
-
-What is genuinely missing is the *search*: there is no crawler, no page fetcher and no URL
-to read. So this extracts from text it is **given** and reports honestly when it is given
-none, rather than inventing a source. That is a smaller claim than §7.10's
-"search-and-extract" and it is the claim this build can actually support.
+* `Feature`'s validator rejects tier 4 above 0.5, so nothing here can clear
+  `MIN_HARD_FLAG_TIER`; and check 6 treats a tier-4 answer as unanswered (M22.7), so a
+  reading can neither fail nor clear a route.
+* Every record is about its whole jurisdiction (`{}` geometry, M22.3), names its
+  publisher, and carries a URL the page states or the page's own.
+* A page that says nothing is a checked answer; one whose content is drawn by script, or
+  that is about somebody else, is a reason - never "nothing closed".
+* It has its own budget (M22.2), and a recorded reading never holds the page (ADR 0063).
 """
 
 from __future__ import annotations

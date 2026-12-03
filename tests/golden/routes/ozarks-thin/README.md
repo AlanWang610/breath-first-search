@@ -76,7 +76,9 @@ feed does describe roads inside the park — but it is coverage of *Missouri roa
 asking the state on the park's behalf, and says nothing about a trail. The `trail_status`
 lines for the same three jurisdictions are the honest counterpart: `padus:NPS` is matched by
 the tier-3 NPS alerts adapter and reports `LONGRUN_NPS_API_KEY is not set` by name, while
-`padus:OTHF` and `padus:NGO:29` fall to the tier-4 seam and say it is not wired up. Three
+`padus:OTHF` and `padus:NGO:29` fall to tier 4. Since M22, `pages.yaml` refuses the
+Riverways' pages - their alerts and hours are drawn by script from the same NPS data API -
+for `padus:NPS` and `padus:OTHF`, and `padus:NGO:29` says no page covers it yet. Three
 jurisdictions, three different reasons, none of them "no closures here".
 
 What §11 got right: no GTFS (0 stops), sparse tagging (51.3% unknown surface, zero drinking
@@ -183,8 +185,8 @@ has never been fetched for any region. 0.966 is honest about a bare-earth DEM an
 about the shade a runner gets, and `canopy: NOT CHECKED` is all that stands between the two.
 
 **It is `rounds: 0` and pins nothing about arbitration**, and nothing here exercises tier-4
-extraction with a model — two jurisdictions reach the seam and report `NullExtractor`'s
-honest reason, the same answer `kc-stateline` records. The cassette does hold one detour, and
+extraction with a model — the Riverways' pages are refused as script-drawn and the fee
+area has no page yet (M22.16), so no reading is recorded here. The cassette does hold one detour, and
 its number is worth knowing: the only alternative around the 4.2–5.2 km span is **26.87 km**
 against a 10.4 km route. In a county with one road a reroute is not a small correction, and a
 loop golden here would be testing that rather than arbitration. `loop-bayarea` stays the loop

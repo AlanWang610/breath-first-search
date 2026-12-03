@@ -35,9 +35,12 @@ failure in a new costume:
 - **The submit form is driven by hand.** `ui/` has a Vitest tier and a Playwright tier, both
   in CI (`ui/README.md`), but a real `POST /api/plans` needs GraphHopper, so the browser
   suite checks the body the form sends and stops there.
-- **Tier-4 extraction is not wired up.** The seam, the schema and the bounds are tested; no
-  page fetcher exists, and every uncovered jurisdiction reports that rather than "no
-  closures".
+- **Tier 4 reads one page, and only with a key.** Every plan asks the extractor that reads
+  `adapters/extraction/pages.yaml` (ADR 0062), but the list is new: one page adopted (the
+  Nelson-Atkins' grounds hours) and fifteen refused - every National Park Service page is
+  drawn by script. A reading needs `ANTHROPIC_API_KEY`; without one a recorded reading
+  replays and nothing new is read. No golden yet records a reading, and discovery
+  (`longrun pages discover`, ADR 0064) has not been run live.
 
 ## Layout
 
