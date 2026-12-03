@@ -6,7 +6,6 @@ would not load is taken back out. Every test works on a copy of the packaged `pa
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +25,11 @@ URL = "https://parks.example.gov/conditions"
 
 @pytest.fixture
 def pages_file(tmp_path: Path) -> Path:
+    """The packaged list's header over an empty list - not a copy of its rows, which the
+    seeding grows (M22.16, M22.19) and these tests must not count."""
+    header = PAGES.read_text(encoding="utf-8").split("\npages:")[0]
     copy = tmp_path / "pages.yaml"
-    shutil.copy(PAGES, copy)
+    copy.write_text(header + "\npages: []\n", encoding="utf-8")
     return copy
 
 
