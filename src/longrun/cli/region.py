@@ -155,25 +155,53 @@ def load_nhd(
 
 
 def load_gtfs(
-    region: str = typer.Option(..., "--region", help="Region name for meta.layer_vintage."),
-    feeds: str = typer.Option(
-        ..., "--feeds", help="Comma-separated `id=path.zip` pairs, e.g. bart=data/gtfs/bart.zip."
+    region: str | None = typer.Option(
+        None, "--region", help="Region name for meta.layer_vintage. Default: the spec's."
+    ),
+    feeds: str | None = typer.Option(
+        None, "--feeds", help="Comma-separated `id=path.zip` pairs, e.g. bart=data/gtfs/bart.zip."
+    ),
+    spec_path: Path | None = typer.Option(
+        None, "--spec", help="Load the feeds a region spec declares, with their sources."
     ),
     dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
 ) -> None:
     """Summarise GTFS feeds into `gtfs.stops` (scope 7.7).
 
-    One row per boardable stop carrying what serves it and when, not a timetable — every
-    `LayerStore` method is a corridor query, so a departures table would be unreachable by
-    any scorer. See `core/data/gtfs.py`.
+    One row per boardable stop carrying what serves it and when, for the corridor
+    question, and since M26.5 the timetable by service beside it, which a freeze slices for
+    a departure board (ADR 0065). See `core/data/gtfs.py`.
 
     Feeds are named rather than discovered: scope 13 asks for "all intersecting GTFS
     feeds", and discovery needs a registry with its own key and its own licence.
+
+    `--spec` (M26.2) loads what a region spec declares - each feed with the url and terms
+    written beside it - without re-running the rest of the region's layers step. `--feeds`
+    names zips by hand and records no source.
     """
+    from longrun.core.data.gtfs import FeedNotAZip, FeedSource, check_feed, usable_feeds
     from longrun.core.data.gtfs import load_gtfs as run
 
+    if (feeds is None) == (spec_path is None):
+        typer.echo("error: give exactly one of --feeds and --spec", err=True)
+        raise typer.Exit(code=2)
+
     parsed: dict[str, Path] = {}
-    for item in feeds.split(","):
+    sources: dict[str, FeedSource] | None = None
+    if spec_path is not None:
+        from longrun.regions.build import RegionSpec
+
+        spec = RegionSpec.load(spec_path)
+        region = region or spec.name
+        parsed, refused = usable_feeds({name: feed.path for name, feed in spec.gtfs.items()})
+        for line in refused:
+            typer.echo(f"skipped {line}", err=True)
+        sources = spec.gtfs
+    if region is None:
+        typer.echo("error: --region is required with --feeds", err=True)
+        raise typer.Exit(code=2)
+
+    for item in (feeds or "").split(",") if feeds else []:
         feed_id, _, location = item.strip().partition("=")
         if not feed_id or not location:
             typer.echo(f"error: expected id=path, got {item!r}", err=True)
@@ -182,10 +210,17 @@ def load_gtfs(
         if not path.exists():
             typer.echo(f"error: no such feed: {path}", err=True)
             raise typer.Exit(code=2)
+        # Before connecting: a web page saved as a zip is an input error, the same as a
+        # missing file, and needs no database to say so (M26.1).
+        try:
+            check_feed(path)
+        except FeedNotAZip as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from exc
         parsed[feed_id] = path
 
     with _connect(dsn) as connection:
-        counts = run(connection, region, parsed)
+        counts = run(connection, region, parsed, sources=sources, log=typer.echo)
     for feed_id, count in counts.items():
         typer.echo(f"  {feed_id}: {count:,} stop(s)")
     if not any(counts.values()):

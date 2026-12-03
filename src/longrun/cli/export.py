@@ -93,11 +93,19 @@ def _write_course(plan: Plan, out: Path | None, *, gpx: bool, fit: bool) -> None
             # The GPX keeps each waypoint's TRUE position; the course formats put a point
             # on the line. `core/export/course.py` says why.
             written = gpx_write(
-                plan.route, out, waypoints=[(w.position, w.label, w.kind) for w in plan.waypoints]
+                plan.route,
+                out,
+                waypoints=[(w.position, w.label, w.kind, w.detail) for w in plan.waypoints],
             )
             notes: list[str] = []
         elif fit:
             written, notes = fit_write(plan.route, plan.waypoints, out, etas=plan.etas)
+            # A FIT course point has a short name and a type, and nowhere to put a timetable.
+            if any(result.departures for result in plan.results):
+                notes.append(
+                    "note: departures are not carried on a FIT course point; "
+                    "the GPX and the plan sheet have them"
+                )
         else:
             written, notes = tcx_write(plan.route, plan.waypoints, out, etas=plan.etas)
     except ExportError as exc:

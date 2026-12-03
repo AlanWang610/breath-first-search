@@ -76,7 +76,7 @@ def _scorer_digest(result: ScorerResult) -> dict[str, Any]:
     summary = next((m for m in result.measurements if m.segment_id == ROUTE_SUMMARY_ID), None)
 
     confidences = [m.confidence for m in result.measurements]
-    return {
+    digest: dict[str, Any] = {
         "measured_segments": len(result.measurements),
         "summary": (
             {key: _round(value, SEVERITY_DP) for key, value in sorted(summary.values.items())}
@@ -110,6 +110,19 @@ def _scorer_digest(result: ScorerResult) -> dict[str, Any]:
         # should read differently - `kc-stateline` crosses two states and finds no toilet.
         "waypoints": dict(sorted(Counter(w.kind for w in result.waypoints).items())),
     }
+    # M26.9, and only when a scorer read a board, so every golden that has no stop is
+    # untouched by the key's existence. Minutes to the next departure rather than the times
+    # themselves: a time is a fact about the timetable, the wait is the fact about the run.
+    if result.departures:
+        digest["departures"] = {
+            "boards": len(result.departures),
+            "read": sum(1 for board in result.departures if board.checked),
+            "reasons": dict(
+                sorted(Counter(b.reason_code or "departures" for b in result.departures).items())
+            ),
+            "next_in_min": [board.next_in_min for board in result.departures],
+        }
+    return digest
 
 
 def measurements_hash(plan: Plan) -> str:

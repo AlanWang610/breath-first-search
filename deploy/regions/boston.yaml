@@ -39,11 +39,22 @@ huc4:
   - "0107"
 
 # MBTA, which is the point of region 1. This is the first region with transit worth the
-# name - the Bay Area has BART and Caltrain, Phoenix honestly reports zero stops, and the
+# name - the Bay Area loads BART alone, Phoenix honestly reports zero stops, and the
 # Ozarks has no agency at all. `stop_density` and `bailouts` have never had a dense feed to
 # answer from.
 gtfs:
-  mbta: ../../data/gtfs/mbta.zip
+  mbta:
+    path: ../../data/gtfs/mbta.zip
+    # Where the zip came from (M26.2). The terms it is published under, and whether a
+    # slice may be committed, are recorded beside it by ADR 0066.
+    url: https://cdn.mbta.com/MBTA_GTFS.zip
+    licence: MassDOT Developers License Agreement
+    licence_url: https://cdn.mbta.com/sites/default/files/2023-08/mbta-massdot-develop-license-agreement.pdf
+    # Section 3.1 grants "non-exclusive, limited, and revocable rights to use, reproduce, and
+    # redistribute the Data"; 4.1 obliges a licensee to "clearly acknowledge MassDOT as the
+    # provider of the Data", which is the attribution below. ADR 0066.
+    redistribution: the licence grants use, reproduction and redistribution (ADR 0066)
+    attribution: Schedule data provided by MassDOT
 
 # What the build found, 2026-09-13:
 #

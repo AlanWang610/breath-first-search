@@ -3,10 +3,14 @@
   "hpms_vintage": null,
   "dem_resolution_m": 7.599417890961887,
   "canopy_version": null,
-  "gtfs_feed_versions": {},
+  "gtfs_feed_versions": {
+    "mbta": "Fall 2026, 2026-09-11T20:42:05+00:00, version D"
+  },
   "adapter_versions": {},
   "layer_vintages": {
-    "ways": "2026-09-13"
+    "ways": "2026-09-13",
+    "transit_stops": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D",
+    "transit_timetable": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
   },
   "region": "boston",
   "graph": "2026-09-13+lts1",

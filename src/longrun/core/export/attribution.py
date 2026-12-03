@@ -413,6 +413,8 @@ DERIVED_SOURCES: dict[str, str] = {
     "dem": "3dep",
     "elevation": "3dep",
     "canopy_raster": "canopy",
+    # M26.9: departure boards are read from the agency's GTFS, under the agency's terms.
+    "transit_timetable": "gtfs",
 }
 
 

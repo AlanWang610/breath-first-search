@@ -5,5 +5,7 @@ Planned modules:
     rasters.py       COG store with windowed reads; DEM, canopy, cached SVF tiles
     cache.py         external API results keyed by (tool, args hash, date)
     overture.py      GeoParquet on S3 via DuckDB spatial with a bbox filter
-    gtfs.py          feed ingest from Mobility Database / Transitland; GTFS-RT where published
+    gtfs.py          named feeds from a region spec: per-stop summaries, and the timetable by
+                     service (M26.5); no discovery registry, and no GTFS-RT (ADR 0065)
+    timetable.py     a frozen slice of that timetable, and the departure board read from it
 """

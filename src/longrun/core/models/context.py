@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 if TYPE_CHECKING:  # pragma: no cover
-    from longrun.core.data.base import Cache, FeatureSource, LayerStore, RasterStore
+    from longrun.core.data.base import Cache, FeatureSource, LayerStore, RasterStore, Timetable
     from longrun.core.models.coverage import CoverageManifest
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.models.request import TimeWindow
@@ -189,3 +189,7 @@ class ScorerContext:
     #: start, which is the question "would earlier be better" rather than "when, within
     #: these hours" - and those are different questions with different answers.
     start_window: TimeWindow | None = None
+    #: Departures by stop and time, from the schedule frozen beside the fixtures (M26.6,
+    #: ADR 0065). `None` rather than an empty timetable, for the reason `features` gives:
+    #: "nothing was configured" and "a timetable that runs nothing here" are different claims.
+    timetable: Timetable | None = None

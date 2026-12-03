@@ -87,6 +87,7 @@ def open_context(
         # break a command that never asked for one. `discover()` reports rather than raises,
         # but the import itself is still work nobody asked for on most invocations.
         from longrun.adapters.registry import build_registry
+        from longrun.core.data.timetable import FileTimetable
 
         yield ScorerContext(
             layers=layers,
@@ -100,6 +101,9 @@ def open_context(
             features=build_registry(cache, budget, offline=offline),
             utc_offset_hours=utc_offset,
             start_window=start_window,
+            # Always a `FileTimetable`: a corridor frozen before M26 has no slice, and every
+            # board it is asked for says `no_timetable` rather than nothing at all.
+            timetable=FileTimetable(root),
         )
 
 

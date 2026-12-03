@@ -12,6 +12,7 @@ is expressed in distance along the route.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, cast
 
@@ -23,6 +24,10 @@ from longrun.core.models.waypoint import WaypointKind
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import LatLon
+
+    #: A waypoint as `gpx_write` takes it: position, name and kind, and an optional
+    #: description (M26.11). Here because `LatLon` is a type-checking import.
+    GpxWaypoint = tuple[LatLon, str, WaypointKind] | tuple[LatLon, str, WaypointKind, str | None]
 
 #: Points closer together than this add no shape and inflate every per-point loop.
 DEFAULT_DEDUPE_M = 1.0
@@ -214,9 +219,7 @@ def _source_of(gpx: gpxpy.gpx.GPX) -> RouteSource:
     return "imported"
 
 
-def gpx_string(
-    route: Route, waypoints: list[tuple[LatLon, str, WaypointKind]] | None = None
-) -> str:
+def gpx_string(route: Route, waypoints: Sequence[GpxWaypoint] | None = None) -> str:
     """The same GPX 1.1 `gpx_write` writes, as a string.
 
     Split out because GraphHopper's `/match` takes a GPX **body** rather than JSON, and
@@ -229,7 +232,7 @@ def gpx_string(
 def gpx_write(
     route: Route,
     destination: str | Path,
-    waypoints: list[tuple[LatLon, str, WaypointKind]] | None = None,
+    waypoints: Sequence[GpxWaypoint] | None = None,
 ) -> Path:
     """Emit GPX 1.1 with the route as a track, plus typed waypoints (scope 9)."""
     path = Path(destination)
@@ -237,9 +240,7 @@ def gpx_write(
     return path
 
 
-def _build(
-    route: Route, waypoints: list[tuple[LatLon, str, WaypointKind]] | None = None
-) -> gpxpy.gpx.GPX:
+def _build(route: Route, waypoints: Sequence[GpxWaypoint] | None = None) -> gpxpy.gpx.GPX:
     gpx = gpxpy.gpx.GPX()
     gpx.creator = "longrun"
 
@@ -256,10 +257,16 @@ def _build(
     track.segments.append(segment)
     gpx.tracks.append(track)
 
-    for position, label, kind in waypoints or []:
+    for position, label, kind, *rest in waypoints or []:
+        # An optional fourth element is the waypoint's description (M26.11): a bailout's next
+        # departures, which a GPS unit shows when the runner opens the point.
         gpx.waypoints.append(
             gpxpy.gpx.GPXWaypoint(
-                latitude=position.lat, longitude=position.lon, name=label, type=kind
+                latitude=position.lat,
+                longitude=position.lon,
+                name=label,
+                type=kind,
+                description=rest[0] if rest and rest[0] else None,
             )
         )
 

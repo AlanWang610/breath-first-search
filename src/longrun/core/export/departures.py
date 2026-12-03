@@ -1,0 +1,95 @@
+"""Getting out: the departure boards a plan read, shaped for a sheet (scope 9, ADR 0065).
+
+Scope 9 asks for "bailout and crew points with times", and until M26 the sheet listed the
+segments with *no* exit and never the exits themselves. The markdown and the HTML sheets
+render the same content from here, so the two cannot disagree about when a train leaves.
+
+Nothing here names an agency. A feed's credit and terms come from the board, which carries
+them from the region spec through the slice (ADR 0060: jurisdiction-specific words live in
+data and adapters, never in `core/`).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.plan import Plan
+    from longrun.core.models.transit import DepartureBoard
+
+
+@dataclass(frozen=True)
+class BailoutRow:
+    """One bailout stop: where along the route, when the runner reaches it, and what leaves."""
+
+    km: float
+    reached: datetime | None
+    station: str
+    walk_m: float | None
+    departures: str
+
+
+def finish_board(plan: Plan) -> DepartureBoard | None:
+    """The board `transit` read at the finish's nearest stop, if it read one."""
+    result = plan.result("transit")
+    return result.departures[0] if result is not None and result.departures else None
+
+
+def bailout_rows(plan: Plan) -> list[BailoutRow]:
+    """Every bailout waypoint, with the time the runner reaches its stop.
+
+    The departures column is the waypoint's `detail`, which `bailouts` wrote from the board,
+    so this cannot word a board differently from the course file the runner carries.
+    """
+    from longrun.core.scorers.transit import WALK_TO_STOP_M_PER_S
+
+    rows: list[BailoutRow] = []
+    for waypoint in plan.waypoints:
+        if waypoint.kind != "bailout":
+            continue
+        reached = waypoint.eta
+        if reached is not None and waypoint.offset_m is not None:
+            reached = reached + timedelta(seconds=waypoint.offset_m / WALK_TO_STOP_M_PER_S)
+        rows.append(
+            BailoutRow(
+                km=waypoint.cum_dist_m / 1000.0,
+                reached=reached,
+                station=waypoint.label,
+                walk_m=waypoint.offset_m,
+                departures=waypoint.detail or "not read",
+            )
+        )
+    return rows
+
+
+def unread(plan: Plan) -> list[str]:
+    """Why a board could not be read, one line per kind that could not, for the sheet."""
+    return [
+        f"{entry.kind.replace('_', ' ')}: not read - {entry.reason}"
+        for entry in plan.coverage.entries
+        if entry.source == "transit_timetable" and not entry.checked
+    ]
+
+
+def feed_credits(plan: Plan) -> list[str]:
+    """One credit per feed a board was read from: what its licence requires, and the terms.
+
+    Separate from the scope 14 table's `gtfs` row, which can only say "per agency": the
+    terms are per feed, and MassDOT's require the credit to be printed.
+    """
+    seen: dict[str, DepartureBoard] = {}
+    for result in plan.results:
+        for board in result.departures:
+            if board.vintage and board.vintage not in seen:
+                seen[board.vintage] = board
+    lines: list[str] = []
+    for vintage in sorted(seen):
+        board = seen[vintage]
+        credit = f"{board.attribution}; " if board.attribution else ""
+        lines.append(f"Transit schedule {vintage}: {credit}{board.licence or 'terms not recorded'}")
+    return lines
+
+
+__all__ = ["BailoutRow", "bailout_rows", "feed_credits", "finish_board", "unread"]

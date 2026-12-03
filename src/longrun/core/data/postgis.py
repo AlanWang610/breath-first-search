@@ -65,9 +65,10 @@ DEFAULT_LAYER_TABLES: dict[str, str] = {
     "buildings": "overture.buildings",
     "flowlines": "nhd.flowlines",
     "boundaries": "tiger.boundaries",
-    # Service *summaries* per stop, not a timetable: every LayerStore method is a
-    # corridor query, so precomputing at build time is what makes transit reachable
-    # through the seam at all. See core/data/gtfs.py.
+    # Service *summaries* per stop, for the corridor question "is a stop here useful at
+    # this hour". The timetable itself (`gtfs.departures` and its siblings, M26.5) is not
+    # a layer: a board is a lookup by stop and time, and reaches a plan through the
+    # `Timetable` seam instead (ADR 0065). See core/data/gtfs.py and core/data/timetable.py.
     "transit_stops": "gtfs.stops",
     # `national.load_fcc_bdc` writes this (M13.4), from a file somebody downloads by hand:
     # the FCC needs no credential and its CDN 403s every non-browser request. Mapped since
@@ -96,16 +97,27 @@ TAGS_COLUMN = "tags"
 class PostGISLayerStore:
     """Vector layers read from PostGIS. Satisfies `core.data.base.LayerStore`."""
 
-    def __init__(self, connection: Any, tables: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        connection: Any,
+        tables: dict[str, str] | None = None,
+        *,
+        region: str | None = None,
+    ) -> None:
         """Wrap an open psycopg connection.
 
         The connection is injected rather than opened here: a region build runs many
         queries inside one transaction, and a store that owned its own connection would
         either leak one per instance or commit in the middle of a build.
+
+        `region` scopes `vintage()` to the region that asked (M26.3). Without it a vintage
+        is the most recent row for the schema, which is how `ozarks-thin` came to pin
+        `gtfs-mbta` for a county with no transit agency at all.
         """
         self._conn = connection
         self._tables = dict(DEFAULT_LAYER_TABLES) if tables is None else dict(tables)
         self._vintages: dict[str, str] = {}
+        self._region = region
 
     # --- layer resolution ---------------------------------------------------
 
@@ -235,11 +247,55 @@ class PostGISLayerStore:
         if table is None:
             return None
         schema = table.partition(".")[0]
+        if self._region is None:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    "SELECT vintage FROM meta.layer_vintage WHERE layer_schema = %s "
+                    "ORDER BY (region = '') ASC, loaded_at DESC LIMIT 1",
+                    (schema,),
+                )
+                row = cur.fetchone()
+            return None if row is None else str(row[0])
+        return self._region_vintage(schema)
+
+    def _region_vintage(self, schema: str) -> str | None:
+        """This region's vintage for a schema, or the national one, or `None` (M26.3).
+
+        A region row wins over a national one, as before. What changed is that another
+        region's row no longer answers: Kansas City has no GTFS feed, and the honest vintage
+        for a layer nothing was loaded into is none at all. A region with several sources
+        in one schema - two GTFS feeds - joins them with `+` in a stable order, because the
+        layer holds both and a pin naming one would be a statement about half of it.
+        """
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT vintage FROM meta.layer_vintage WHERE layer_schema = %s "
-                "ORDER BY (region = '') ASC, loaded_at DESC LIMIT 1",
-                (schema,),
+                "SELECT region, source, vintage FROM meta.layer_vintage "
+                "WHERE layer_schema = %s AND region IN (%s, '') "
+                "ORDER BY (region = '') ASC, source ASC, loaded_at DESC",
+                (schema, self._region),
+            )
+            rows = cur.fetchall()
+        own = [str(vintage) for region, _source, vintage in rows if region == self._region]
+        if own:
+            return "+".join(own)
+        national = [str(vintage) for region, _source, vintage in rows if region == ""]
+        return national[0] if national else None
+
+    def source_vintage(self, layer: str, source: str) -> str | None:
+        """One source's vintage within a layer's schema, whichever region loaded it.
+
+        For a layer whose rows name their source - `transit_stops` carries `feed` - so a pin
+        can say which feeds a frozen frame actually holds, rather than which ones its region
+        loaded. A feed's version is the same whichever region loaded it.
+        """
+        table = self._tables.get(layer)
+        if table is None:
+            return None
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT vintage FROM meta.layer_vintage WHERE layer_schema = %s AND source = %s "
+                "ORDER BY loaded_at DESC LIMIT 1",
+                (table.partition(".")[0], source),
             )
             row = cur.fetchone()
         return None if row is None else str(row[0])

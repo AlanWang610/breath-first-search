@@ -61,16 +61,21 @@ def _feed(tmp_path: Path, **override: str) -> Path:
             f"STN,A Station,{LAT},{LON},1\n"
         ),
         "routes.txt": "route_id,route_short_name,route_type\nR1,Line 1,1\n",
-        "trips.txt": "trip_id,route_id,service_id\nT1,R1,WEEK\nT2,R1,WEEK\n",
+        "trips.txt": "trip_id,route_id,service_id\nT1,R1,WEEK\nT2,R1,WEEK\nT3,R1,WEEK\n",
         "calendar.txt": (
             "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday\n"
             "WEEK,1,1,1,1,1,0,0\n"
         ),
+        # Every trip runs on to another stop, because a trip's last stop is where everyone
+        # gets off and is not a departure (M26.15); T3 is the way back, so S2 boards too.
         "stop_times.txt": (
             "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
             "T1,S1,06:00:00,06:00:00,1\n"
             "T1,S2,06:20:00,06:20:00,2\n"
             "T2,S1,25:10:00,25:10:00,1\n"
+            "T2,S2,25:30:00,25:30:00,2\n"
+            "T3,S2,07:00:00,07:00:00,1\n"
+            "T3,S1,07:20:00,07:20:00,2\n"
         ),
     }
     files.update(override)
@@ -129,7 +134,8 @@ def _dates_only_feed(tmp_path: Path, exceptions: str) -> Path:
         archive.writestr(
             "stop_times.txt",
             "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
-            "T1,S1,06:00:00,06:00:00,1\n",
+            "T1,S1,06:00:00,06:00:00,1\n"
+            "T1,X,06:20:00,06:20:00,2\n",
         )
     return path
 
@@ -234,7 +240,7 @@ def test_a_byte_order_mark_does_not_hide_the_first_column(tmp_path: Path) -> Non
         archive.writestr("trips.txt", "trip_id,route_id,service_id\nT,R,W\n")
         archive.writestr(
             "stop_times.txt",
-            "trip_id,stop_id,departure_time,stop_sequence\nT,S1,06:00:00,1\n",
+            "trip_id,stop_id,departure_time,stop_sequence\nT,S1,06:00:00,1\nT,X,06:20:00,2\n",
         )
     assert [s.stop_id for s in summarise_feed(path, "t")] == ["S1"]
 
@@ -516,3 +522,405 @@ def test_each_missing_source_is_named_separately(source: str) -> None:
     result = _run_bailouts(_Layers(**both))
     entry = next(c for c in result.coverage if c.source == source)
     assert not entry.checked
+
+
+# --- a feed that is not a feed (M26.1) ----------------------------------------
+
+
+def test_a_web_page_saved_as_a_feed_is_refused_by_name(tmp_path: Path) -> None:
+    """`data/gtfs/caltrain.zip` was the agency's developer page. `zipfile` would have said
+    "File is not a zip file"; the useful sentence is what the file is instead."""
+    from longrun.core.data.gtfs import FeedNotAZip
+
+    page = tmp_path / "caltrain.zip"
+    page.write_text('<!DOCTYPE html>\n<html lang="en">', encoding="utf-8")
+
+    with pytest.raises(FeedNotAZip, match="an HTML page, not a GTFS zip"):
+        summarise_feed(page, "caltrain")
+
+
+def test_a_bad_feed_is_named_and_the_good_ones_still_load(tmp_path: Path) -> None:
+    """A region build met one broken file and would have stopped with every other feed
+    unloaded behind it. A missing file is still skipped silently, as it always was."""
+    from longrun.core.data.gtfs import usable_feeds
+
+    good = _feed(tmp_path)
+    page = tmp_path / "page.zip"
+    page.write_bytes(b"\x00\x01 not a zip")
+
+    usable, refused = usable_feeds({"good": good, "page": page, "absent": tmp_path / "absent.zip"})
+
+    assert usable == {"good": good}
+    assert len(refused) == 1 and refused[0].startswith("gtfs page: page.zip is not a zip archive")
+
+
+def test_load_gtfs_refuses_a_web_page_before_connecting(tmp_path: Path) -> None:
+    """Exit 2 with the reason, and no database needed to say it."""
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+
+    page = tmp_path / "caltrain.zip"
+    page.write_text("<!DOCTYPE html><html>", encoding="utf-8")
+    result = CliRunner().invoke(
+        app,
+        [
+            "load-gtfs",
+            "--region",
+            "bayarea",
+            "--feeds",
+            f"caltrain={page}",
+            "--dsn",
+            "postgresql://nowhere/x",
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert "an HTML page" in result.output
+
+
+# --- what a feed is (M26.2) -----------------------------------------------------
+
+
+def _described(tmp_path: Path, **override: str) -> Any:
+    from longrun.core.data.gtfs import describe_feed
+
+    files = {
+        "feed_info.txt": (
+            "feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,"
+            "feed_version\nAn Agency,https://example.org,en,20260112,20260830,72\n"
+        ),
+        "agency.txt": (
+            "agency_id,agency_name,agency_url,agency_timezone\n"
+            "A,An Agency,https://example.org,America/Los_Angeles\n"
+        ),
+        "calendar_dates.txt": "service_id,date,exception_type\nWEEK,20270110,1\n",
+        "calendar.txt": (
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            "start_date,end_date\nWEEK,1,1,1,1,1,0,0,20260810,20270108\n"
+        ),
+    }
+    files.update(override)
+    return describe_feed(_feed(tmp_path, **files), "t")
+
+
+def test_a_feed_records_both_its_declared_window_and_its_calendars(tmp_path: Path) -> None:
+    """BART v72 declares 2026-01-12 to 2026-08-30 and runs calendar rows to 2027-01-10. The
+    calendar is widened by an added date, because that date is service the feed runs."""
+    record = _described(tmp_path)
+
+    assert record.vintage == "gtfs-t@72"
+    assert (record.declared_start, record.declared_end) == (date(2026, 1, 12), date(2026, 8, 30))
+    assert (record.calendar_start, record.calendar_end) == (date(2026, 8, 10), date(2027, 1, 10))
+    assert record.timezone == "America/Los_Angeles"
+    assert record.uses_frequencies is False
+
+
+def test_a_feed_with_no_version_is_named_by_its_bytes(tmp_path: Path) -> None:
+    """A vintage that cannot change when the feed does is not a vintage."""
+    record = _described(tmp_path, **{"feed_info.txt": ""})
+
+    assert record.version == record.sha256[:12]
+    assert record.declared_end is None
+
+
+def test_agencies_that_disagree_about_the_clock_are_recorded_as_mixed(tmp_path: Path) -> None:
+    record = _described(
+        tmp_path,
+        **{
+            "agency.txt": (
+                "agency_id,agency_name,agency_url,agency_timezone\n"
+                "A,A,https://a.example,America/New_York\nB,B,https://b.example,America/Chicago\n"
+            ),
+            "frequencies.txt": (
+                "trip_id,start_time,end_time,headway_secs\nT1,06:00:00,09:00:00,600\n"
+            ),
+        },
+    )
+
+    assert record.timezone == "mixed"
+    assert record.uses_frequencies is True
+
+
+def test_a_lagging_declared_window_and_an_ending_calendar_are_both_warned_about(
+    tmp_path: Path,
+) -> None:
+    record = _described(tmp_path)
+
+    lagging, *rest = record.warnings(date(2026, 12, 2))
+    assert "before its own calendar does (2027-01-10)" in lagging
+    assert rest == [], "the calendar runs past the next 30 days"
+
+    ending = record.warnings(date(2026, 12, 20))[-1]
+    assert ending == "its calendar ends 2027-01-10; download a newer feed"
+    ended = record.warnings(date(2027, 2, 1))[-1]
+    assert ended.startswith("its calendar ended 2027-01-10")
+
+
+def test_the_coverage_report_shows_the_calendar_and_its_warnings(tmp_path: Path) -> None:
+    from longrun.regions.build import feed_lines
+
+    lines = feed_lines([_described(tmp_path)], date(2026, 12, 2))
+
+    assert lines[0] == (
+        "gtfs feed t: version 72, calendar 2026-08-10 to 2027-01-10, clock America/Los_Angeles"
+    )
+    assert lines[1].startswith("  warning: t its declared window ends 2026-08-30")
+
+
+# --- the timetable, by service (M26.5) ------------------------------------------
+
+
+def _timetable_feed(tmp_path: Path) -> Path:
+    """Two platforms under one station, a trip that ends there, a drop-off-only stop."""
+    return _feed(
+        tmp_path,
+        **{
+            "stops.txt": (
+                "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"
+                f"STN,Embarcadero,{LAT},{LON},1,\n"
+                f"P1,Embarcadero Platform 1,{LAT},{LON},0,STN\n"
+                f"P2,Embarcadero Platform 2,{LAT},{LON + 0.0002},0,STN\n"
+                f"S2,Far Stop,{LAT + 0.05},{LON},0,\n"
+                f"S3,Drop Only,{LAT + 0.06},{LON},0,\n"
+            ),
+            "routes.txt": (
+                "route_id,route_short_name,route_long_name,route_type\n"
+                "R1,Red-S,Richmond - Millbrae,1\n"
+            ),
+            "trips.txt": (
+                "trip_id,route_id,service_id,trip_headsign\nT1,R1,WEEK,Millbrae\nT2,R1,WEEK,\n"
+            ),
+            "calendar_dates.txt": "service_id,date,exception_type\nWEEK,20260907,2\n",
+            "stop_times.txt": (
+                "trip_id,stop_id,arrival_time,departure_time,stop_sequence,pickup_type\n"
+                "T1,P1,18:28:00,18:28:00,1,0\n"
+                "T1,S3,18:40:00,18:40:00,2,1\n"
+                "T1,S2,18:50:00,18:50:00,3,0\n"
+                "T2,P2,24:57:00,24:57:00,1,0\n"
+                "T2,S2,25:10:00,25:10:00,2,0\n"
+            ),
+        },
+    )
+
+
+def test_a_timetable_keeps_only_the_stop_times_a_passenger_can_board(tmp_path: Path) -> None:
+    """A trip's last stop is where everyone gets off, and `pickup_type=1` is drop-off only.
+    Both were counted as departures by the summary; neither belongs on a board."""
+    import zipfile as zf
+
+    from longrun.core.data.gtfs import departures, read_timetable
+
+    with zf.ZipFile(_timetable_feed(tmp_path)) as archive:
+        table = read_timetable(archive, "t")
+        rows = list(departures(archive, table))
+
+    assert [(r.stop_key, r.seconds) for r in rows] == [("t:P1", 66480), ("t:P2", 89820)]
+    assert (table.trips, table.no_pickup, table.untimed) == (2, 1, 0)
+
+
+def test_a_departure_after_midnight_and_its_headsign_survive(tmp_path: Path) -> None:
+    import zipfile as zf
+
+    from longrun.core.data.gtfs import departures, read_timetable
+
+    with zf.ZipFile(_timetable_feed(tmp_path)) as archive:
+        table = read_timetable(archive, "t")
+        late = [r for r in departures(archive, table) if r.stop_key == "t:P2"]
+
+    assert late[0].seconds == 24 * 3600 + 57 * 60, "00:57 of the next morning, kept as 24:57"
+    # No trip headsign: the route's long name stands in, as a board would print it.
+    assert (late[0].route, late[0].mode, late[0].headsign) == (
+        "Red-S",
+        "subway",
+        "Richmond - Millbrae",
+    )
+
+
+def test_platforms_board_under_their_station_and_a_removal_is_kept(tmp_path: Path) -> None:
+    """A board is about one date, so "not Labor Day" is information it can use - unlike the
+    per-stop summary, which has to drop it."""
+    import zipfile as zf
+
+    from longrun.core.data.gtfs import read_timetable
+
+    with zf.ZipFile(_timetable_feed(tmp_path)) as archive:
+        table = read_timetable(archive, "t")
+
+    assert table.stations["t:P1"][:2] == ("t:STN", "Embarcadero")
+    assert table.stations["t:P2"][:2] == ("t:STN", "Embarcadero")
+    assert table.stations["t:S2"][:2] == ("t:S2", "Far Stop")
+    assert "t:STN" not in table.stations, "a station is a parent, not a place to board"
+    assert table.exceptions == {("WEEK", date(2026, 9, 7)): False}
+    assert table.services["WEEK"][0] == "1111100"
+
+
+def test_a_trip_whose_rows_are_scattered_is_counted(tmp_path: Path) -> None:
+    import zipfile as zf
+
+    from longrun.core.data.gtfs import departures, read_timetable
+
+    path = _feed(
+        tmp_path,
+        **{
+            "stop_times.txt": (
+                "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
+                "T1,S1,06:00:00,06:00:00,1\nT2,S1,07:00:00,07:00:00,1\n"
+                "T1,S2,06:20:00,06:20:00,2\nT2,S2,07:20:00,07:20:00,2\n"
+            )
+        },
+    )
+    with zf.ZipFile(path) as archive:
+        table = read_timetable(archive, "t")
+        list(departures(archive, table))
+
+    assert table.scattered_trips == 2
+
+
+# --- departures at the stop, at the time the runner gets there (M26.9) ----------
+
+
+class _Timetable:
+    """Answers every board with what the test hands it, and records what was asked."""
+
+    def __init__(self, checked: bool = True, reason_code: Any = None) -> None:
+        self.asked: list[tuple[str, datetime, float | None]] = []
+        self.checked = checked
+        self.reason_code = reason_code
+
+    def has_timetable(self) -> bool:
+        return True
+
+    def vintage(self) -> str | None:
+        return "gtfs-t@1"
+
+    def board(self, stop_key: str, arrive_at: datetime, *, utc_offset_hours: float | None) -> Any:
+        from longrun.core.models.transit import BoardLine, DepartureBoard
+
+        self.asked.append((stop_key, arrive_at, utc_offset_hours))
+        lines = (
+            [
+                BoardLine(
+                    route="1", mode="subway", headsign="Home", next=[arrive_at.replace(second=0)]
+                )
+            ]
+            if self.checked and self.reason_code is None
+            else []
+        )
+        return DepartureBoard(
+            stop_key=stop_key,
+            station="A Station",
+            arrive_at=arrive_at,
+            checked=self.checked,
+            reason_code=self.reason_code,
+            reason=None if self.checked else "no timetable was frozen for this corridor",
+            lines=lines,
+            vintage="gtfs-t@1",
+        )
+
+
+def _ctx_with(layers: Any, timetable: Any) -> ScorerContext:
+    ctx = _ctx(layers)
+    ctx.timetable = timetable
+    return ctx
+
+
+def test_the_finish_board_is_read_at_the_finish_eta_plus_the_walk() -> None:
+    """2 km at 1.2 m/s is 27.8 minutes: the train a runner can catch, not the one at the ETA."""
+    frame = _stops_frame([_stop() | {"stop_id": "S1", "stop_key": "t:S1"}], [Point(LON, LAT)])
+    route = _route()
+    finish_at = datetime(2026, 9, 14, 17, 40)
+    timetable = _Timetable()
+    result = transit_mod.transit(
+        route,
+        _segments(route),
+        _ctx_with(_Layers(transit_stops=frame), timetable),
+        [finish_at] * len(route.points),
+    )
+
+    (stop_key, arrive, offset), *_ = timetable.asked
+    distance = _summary(result)["finish_stop_m"]
+    assert stop_key == "t:S1"
+    assert (
+        abs((arrive - finish_at).total_seconds() - distance / transit_mod.WALK_TO_STOP_M_PER_S) < 1
+    )
+    assert offset == -7.0, "San Francisco in September, looked up for the stop's own time"
+    assert len(result.departures) == 1
+    (entry,) = [c for c in result.coverage if c.source == "transit_timetable"]
+    assert (entry.kind, entry.checked, entry.vintage) == ("transit_departures", True, "gtfs-t@1")
+
+
+def test_a_board_moves_no_measurement() -> None:
+    """A sibling list, as waypoints are: `measurements_hash` cannot see it."""
+    frame = _stops_frame([_stop() | {"stop_id": "S1", "stop_key": "t:S1"}], [Point(LON, LAT)])
+    route = _route()
+    etas = [MONDAY] * len(route.points)
+    without = transit_mod.transit(route, _segments(route), _ctx(_Layers(transit_stops=frame)), etas)
+    with_board = transit_mod.transit(
+        route, _segments(route), _ctx_with(_Layers(transit_stops=frame), _Timetable()), etas
+    )
+
+    assert with_board.measurements == without.measurements
+    assert with_board.flags == without.flags
+    assert without.departures == [] and not any(
+        c.source == "transit_timetable" for c in without.coverage
+    ), "no timetable configured: no board and no coverage line"
+
+
+def test_a_bailout_waypoint_says_when_the_next_train_leaves() -> None:
+    near = Point(LON + 30 * STEP, LAT + 0.0002)
+    frame = _stops_frame([_stop() | {"stop_id": "S1", "stop_key": "t:S1"}], [near])
+    route = _route()
+    result = bailouts_mod.bailouts(
+        route,
+        _segments(route),
+        _ctx_with(_Layers(transit_stops=frame), _Timetable()),
+        [MONDAY] * len(route.points),
+    )
+
+    (waypoint,) = result.waypoints
+    assert waypoint.detail is not None and waypoint.detail.startswith("1 to Home ")
+    assert len(result.departures) == 1
+    (entry,) = [c for c in result.coverage if c.source == "transit_timetable"]
+    assert (entry.kind, entry.checked) == ("bailout_departures", True)
+
+
+def test_a_bailout_with_no_frozen_timetable_keeps_its_old_line_and_says_why() -> None:
+    near = Point(LON + 30 * STEP, LAT + 0.0002)
+    frame = _stops_frame([_stop() | {"stop_id": "S1", "stop_key": "t:S1"}], [near])
+    route = _route()
+    result = bailouts_mod.bailouts(
+        route,
+        _segments(route),
+        _ctx_with(_Layers(transit_stops=frame), _Timetable(False, "no_timetable")),
+        [MONDAY] * len(route.points),
+    )
+
+    (waypoint,) = result.waypoints
+    assert waypoint.detail == f"in service at {MONDAY:%H:%M}"
+    (entry,) = [c for c in result.coverage if c.source == "transit_timetable"]
+    assert entry.checked is False
+    assert entry.reason == "1 of 1 stop(s): no timetable was frozen for this corridor"
+
+
+# --- the summary counts what a passenger can board (M26.15) -------------------------
+
+
+def test_the_summary_does_not_count_drop_offs_or_a_trips_last_stop(tmp_path: Path) -> None:
+    """MBTA has 154,446 drop-off-only rows, and every trip ends somewhere nobody boards.
+    The board never counted either; the summary now agrees with it."""
+    path = _feed(
+        tmp_path,
+        **{
+            "stop_times.txt": (
+                "trip_id,stop_id,arrival_time,departure_time,stop_sequence,pickup_type\n"
+                "T1,S1,06:00:00,06:00:00,1,0\n"
+                "T1,S2,06:20:00,06:20:00,2,1\n"
+                "T1,S1,06:40:00,06:40:00,3,0\n"
+            )
+        },
+    )
+    summaries = {s.stop_id: s for s in summarise_feed(path, "t")}
+
+    assert summaries["S1"].departures["weekday"] == 1, "06:40 is T1's last stop"
+    assert "S2" not in summaries, "drop-off only, so never a departure"

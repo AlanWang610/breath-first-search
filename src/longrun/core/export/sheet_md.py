@@ -261,7 +261,12 @@ def _manifest_section(plan: Plan) -> list[str]:
         "DEM resolution (m)": snapshot.dem_resolution_m,
         "Canopy version": snapshot.canopy_version,
     }
-    recorded = {k: v for k, v in pins.items() if v is not None}
+    recorded: dict[str, object] = {k: v for k, v in pins.items() if v is not None}
+    # Scope 6.4 names GTFS feed versions among the pins, and until M26.3 nothing filled them.
+    if snapshot.gtfs_feed_versions:
+        recorded["GTFS feeds"] = ", ".join(
+            f"{feed} {version}" for feed, version in sorted(snapshot.gtfs_feed_versions.items())
+        )
     if recorded:
         out.extend(f"- {k}: {v}" for k, v in recorded.items())
     else:
@@ -288,7 +293,10 @@ def _manifest_section(plan: Plan) -> list[str]:
 
 def _attribution_section(plan: Plan) -> list[str]:
     sources = [entry.source for entry in plan.coverage.checked()]
-    return ["## Attribution", "", attribution.render(sources), ""]
+    from longrun.core.export.departures import feed_credits
+
+    credits = "".join(f"\n- {line}" for line in feed_credits(plan))
+    return ["## Attribution", "", attribution.render(sources) + credits, ""]
 
 
 def _cue_section(plan: Plan) -> list[str]:
@@ -543,6 +551,48 @@ def _start_time_section(plan: Plan) -> list[str]:
     return out
 
 
+def _departures_lines(plan: Plan) -> list[str]:
+    """The finish's board and every bailout's next departures (M26.11, ADR 0065).
+
+    Scope 9's "bailout points with times". The sheet listed the segments with no exit and
+    never the exits themselves; a runner deciding at 32 km wants the station and the train.
+    """
+    from longrun.core.export.departures import bailout_rows, finish_board, unread
+
+    out: list[str] = []
+    board = finish_board(plan)
+    if board is not None:
+        out.append(
+            f"**At the finish:** {board.station or board.stop_key}, "
+            f"reached ~{board.arrive_at:%H:%M} on foot."
+        )
+        if board.lines:
+            for line in board.lines:
+                times = ", ".join(f"{t:%H:%M}" for t in line.next)
+                last = f"; last tonight {line.last:%H:%M}" if line.last else ""
+                out.append(f"- {line.route} to {line.headsign}: {times}{last}")
+        else:
+            out.append(f"- {board.summary()}")
+        if board.caveat:
+            out.append(f"- ({board.caveat})")
+        out.append("")
+    rows = bailout_rows(plan)
+    if rows:
+        out += [
+            "| km | at the stop | station | walk | next departures |",
+            "|---:|---|---|---:|---|",
+        ]
+        for row in rows:
+            reached = f"{row.reached:%H:%M}" if row.reached else "-"
+            walk = f"{row.walk_m:.0f} m" if row.walk_m is not None else "-"
+            out.append(f"| {row.km:.1f} | {reached} | {row.station} | {walk} | {row.departures} |")
+        out.append("")
+    lines = unread(plan)
+    if lines:
+        out += [f"Departures {line}." for line in lines] + [""]
+    return out
+
+
 def _logistics_section(plan: Plan) -> list[str]:
     """Scope 9: bailouts and crew points, with times.
 
@@ -575,6 +625,7 @@ def _logistics_section(plan: Plan) -> list[str]:
             if len(stranded) > WORST_N:
                 out.append(f"- ...and {len(stranded) - WORST_N} more, in `plan.json`")
     out.append("")
+    out += _departures_lines(plan)
 
     crew = plan.result("crew_points")
     if crew is None:

@@ -267,22 +267,31 @@
       "vintage": null
     },
     {
-      "checked": false,
+      "checked": true,
       "jurisdiction": null,
-      "kind": "transit",
-      "reason": "no transit stops layer: getting to and from not established",
-      "source": "transit",
+      "kind": "transit_service",
+      "reason": null,
+      "source": "transit_stops",
       "tier": null,
-      "vintage": null
+      "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
     },
     {
       "checked": false,
       "jurisdiction": null,
+      "kind": "transit_departures",
+      "reason": "1 of 1 stop(s): gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
+      "source": "transit_timetable",
+      "tier": null,
+      "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
       "kind": "bailout_transit",
-      "reason": "no transit stops layer: exits measured from roads only",
+      "reason": null,
       "source": "transit_stops",
       "tier": null,
-      "vintage": null
+      "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
     },
     {
       "checked": true,
@@ -292,6 +301,15 @@
       "source": "ways",
       "tier": null,
       "vintage": "2026-09-13"
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "bailout_departures",
+      "reason": "9 of 9 stop(s): gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
+      "source": "transit_timetable",
+      "tier": null,
+      "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
     },
     {
       "checked": false,
@@ -348,15 +366,6 @@
       "vintage": null
     },
     {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "start_time_transit",
-      "reason": "no transit stops layer: the finish is not compared across start times",
-      "source": "transit_stops",
-      "tier": null,
-      "vintage": null
-    },
-    {
       "checked": true,
       "jurisdiction": null,
       "kind": "solar_geometry",
@@ -393,7 +402,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "d48aba22272957b2c2d1f34d4ea43c54eee572cf74bf654c9e3054f853b86385",
+  "measurements_sha256": "413d3ed67007dcb2e743a84b82a8ae6d75d0b1e268fef53ce0d20f7540ab98ee",
   "pacing": {
     "duration_s": 888.6,
     "finish": "2026-01-15T17:14:48"
@@ -464,20 +473,40 @@
       "worst": []
     },
     "bailouts": {
+      "departures": {
+        "boards": 9,
+        "next_in_min": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "read": 0,
+        "reasons": {
+          "date_outside_calendar": 9
+        }
+      },
       "flags": {
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.615,
+      "mean_confidence": 1.0,
       "measured_segments": 27,
       "summary": {
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 0,
-        "transit_checked": false,
+        "transit_checked": true,
         "worst_exit_m": 34.3
       },
-      "waypoints": {},
+      "waypoints": {
+        "bailout": 9
+      },
       "worst": []
     },
     "cell_coverage": {
@@ -771,13 +800,31 @@
       "worst": []
     },
     "transit": {
+      "departures": {
+        "boards": 1,
+        "next_in_min": [
+          null
+        ],
+        "read": 0,
+        "reasons": {
+          "date_outside_calendar": 1
+        }
+      },
       "flags": {
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": null,
-      "measured_segments": 0,
-      "summary": null,
+      "mean_confidence": 1.0,
+      "measured_segments": 1,
+      "summary": {
+        "finish_served": true,
+        "finish_stop": "River St opp Blackstone St (64,70)",
+        "finish_stop_m": 309.1,
+        "start_served": true,
+        "start_stop": "Mt Auburn St opp Sparks St (71,73)",
+        "start_stop_m": 169.6,
+        "stops_in_corridor": 291
+      },
       "waypoints": {},
       "worst": []
     }
@@ -845,9 +892,13 @@
     }
   ],
   "waypoints": {
-    "by_kind": {},
-    "by_scorer": {},
-    "max_offset_m": null,
-    "total": 0
+    "by_kind": {
+      "bailout": 9
+    },
+    "by_scorer": {
+      "bailouts": 9
+    },
+    "max_offset_m": 417.2,
+    "total": 9
   }
 }

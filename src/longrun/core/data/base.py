@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
-    from datetime import date
+    from datetime import date, datetime
 
     from geopandas import GeoDataFrame
 
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from longrun.core.models.geometry import BBox, Corridor, Route
     from longrun.core.models.jurisdiction import AdapterInfo, Jurisdiction
     from longrun.core.models.plan import ToolCall
+    from longrun.core.models.transit import DepartureBoard
 
 
 @runtime_checkable
@@ -200,3 +201,29 @@ class NullFeatureSource:
 
     def adapters_for(self, kind: FeatureKind, jurisdiction: Jurisdiction) -> list[AdapterInfo]:
         return []
+
+
+@runtime_checkable
+class Timetable(Protocol):
+    """Departures by stop and time, read from a frozen schedule (scope 7.7, ADR 0065).
+
+    A seam of its own rather than a fifth kind of `LayerStore` method. Every `LayerStore`
+    method is a corridor query, and a board is a lookup by `(stop, time)` - ADR 0043's first
+    obstacle. A plan always reads files, so a `PostGISLayerStore` implementation would be
+    code nothing calls. Coverage is not lost by the bypass: a `DepartureBoard` carries
+    `checked`, a reason and a vintage, which is what a scorer records coverage from.
+    """
+
+    def has_timetable(self) -> bool:
+        """Whether any timetable was frozen for this corridor at all."""
+        ...
+
+    def board(
+        self, stop_key: str, arrive_at: datetime, *, utc_offset_hours: float | None
+    ) -> DepartureBoard:
+        """What leaves `stop_key`'s station after `arrive_at`. Never raises."""
+        ...
+
+    def vintage(self) -> str | None:
+        """The feeds and versions the timetable was read from, `+`-joined."""
+        ...

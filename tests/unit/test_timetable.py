@@ -1,0 +1,249 @@
+"""A departure board, read from a frozen timetable at the time a runner reaches the stop (M26.6).
+
+Every board is an answer with a reason, so every reason has a case here: the eight a board
+cannot be read for, the two that are confident non-departures, and the one that is a caveat
+on a real answer. The slices are hand-built and small enough to reason about entirely;
+the real BART one is pinned by the goldens that carry it.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from pathlib import Path
+
+import pytest
+
+from longrun.core.data.base import Timetable
+from longrun.core.data.timetable import (
+    SLICE_FILE,
+    FileTimetable,
+    SliceFeed,
+    SliceService,
+    SliceStop,
+    TimetableSlice,
+    read_slice,
+    write_slice,
+)
+
+PACIFIC_DAYLIGHT = -7.0
+
+#: 2026-09-12 is a Saturday, 2026-09-07 Labor Day (a Monday), 2026-09-14 a Monday.
+SATURDAY = date(2026, 9, 12)
+
+
+def _slice(**override: object) -> TimetableSlice:
+    """BART-shaped: two platforms under one station, a bus stop across the street, a stop
+    a kilometre away. Saturday and weekday services, Labor Day removed from the weekday."""
+    feed = SliceFeed(
+        feed="t",
+        version="72",
+        declared_start=date(2026, 1, 12),
+        declared_end=date(2026, 8, 30),
+        calendar_start=date(2026, 8, 10),
+        calendar_end=date(2027, 1, 10),
+        timezone="America/Los_Angeles",
+        untimed_rows=0,
+    )
+    values: dict[str, object] = {
+        "feeds": {"t": feed},
+        "stops": {
+            "t:P1": SliceStop(station="t:EMBR", name="Embarcadero", lat=37.7930, lon=-122.3970),
+            "t:P2": SliceStop(station="t:EMBR", name="Embarcadero", lat=37.7931, lon=-122.3971),
+            "t:BUS": SliceStop(station="t:BUS", name="Market St", lat=37.7935, lon=-122.3965),
+            "t:FAR": SliceStop(station="t:FAR", name="Far Stop", lat=37.8030, lon=-122.3970),
+        },
+        "services": {
+            "t:SAT": SliceService(days="0000010", start=date(2026, 8, 10), end=date(2027, 1, 10)),
+            "t:WK": SliceService(days="1111100", start=date(2026, 8, 10), end=date(2027, 1, 10)),
+        },
+        "exceptions": [("t:WK", date(2026, 9, 7), False)],
+        "patterns": [
+            ("Red-S", "subway", "Millbrae"),
+            ("Blue-S", "subway", "Dublin"),
+            ("14", "bus", "Daly City"),
+        ],
+        "departures": [
+            ("t:P1", "t:SAT", 18 * 3600 + 28 * 60, 0),
+            ("t:P1", "t:SAT", 18 * 3600 + 48 * 60, 0),
+            ("t:P1", "t:SAT", 19 * 3600 + 8 * 60, 0),
+            ("t:P1", "t:SAT", 19 * 3600 + 28 * 60, 0),
+            ("t:P1", "t:SAT", 20 * 3600 + 8 * 60, 0),
+            ("t:P2", "t:SAT", 18 * 3600 + 32 * 60, 1),
+            ("t:P2", "t:SAT", 24 * 3600 + 57 * 60, 1),
+            ("t:BUS", "t:SAT", 18 * 3600 + 15 * 60, 2),
+            ("t:P1", "t:WK", 7 * 3600, 0),
+            ("t:FAR", "t:SAT", 18 * 3600 + 30 * 60, 0),
+        ],
+    }
+    values.update(override)
+    return TimetableSlice.model_validate(values)
+
+
+def _timetable(tmp_path: Path, timetable: TimetableSlice | None = None) -> FileTimetable:
+    write_slice(timetable or _slice(), tmp_path / SLICE_FILE)
+    return FileTimetable(tmp_path)
+
+
+def _board(tmp_path: Path, at: datetime, stop: str = "t:P1", **override: object):  # type: ignore[no-untyped-def]
+    offset = override.pop("offset", PACIFIC_DAYLIGHT)
+    return _timetable(tmp_path, _slice(**override) if override else None).board(
+        stop,
+        at,
+        utc_offset_hours=offset,  # type: ignore[arg-type]
+    )
+
+
+# --- a board that answers -------------------------------------------------------------
+
+
+def test_the_next_departures_at_a_station_cover_its_platforms_and_the_stop_across_the_street(
+    tmp_path: Path,
+) -> None:
+    """bay-urban's finish: the runner reaches Embarcadero about 18:09 on a Saturday."""
+    board = _board(tmp_path, datetime(2026, 9, 12, 18, 9))
+
+    assert board.checked and board.reason_code is None
+    assert board.station == "Embarcadero"
+    assert [(line.route, [f"{t:%H:%M}" for t in line.next]) for line in board.lines] == [
+        ("14", ["18:15"]),
+        ("Red-S", ["18:28", "18:48", "19:08"]),
+        ("Blue-S", ["18:32"]),
+    ]
+    assert board.next_in_min == 6.0
+    assert "t:FAR" not in {line.route for line in board.lines}, "a kilometre is not a cluster"
+
+
+def test_a_line_says_when_its_last_train_tonight_is_including_after_midnight(
+    tmp_path: Path,
+) -> None:
+    lines = {line.route: line for line in _board(tmp_path, datetime(2026, 9, 12, 18, 9)).lines}
+
+    assert lines["Red-S"].last == datetime(2026, 9, 12, 20, 8)
+    assert lines["Blue-S"].last == datetime(2026, 9, 13, 0, 57), "24:57 is tonight's 00:57"
+
+
+def test_yesterdays_service_runs_past_midnight_into_today(tmp_path: Path) -> None:
+    """At 00:30 on Sunday the Saturday service's 24:57 is still to come."""
+    board = _board(tmp_path, datetime(2026, 9, 13, 0, 30))
+
+    assert board.checked
+    assert [(line.route, f"{line.next[0]:%H:%M}") for line in board.lines] == [("Blue-S", "00:57")]
+
+
+def test_a_date_outside_the_declared_window_is_read_from_the_calendar_and_says_so(
+    tmp_path: Path,
+) -> None:
+    """ADR 0065: BART v72 declares an end of 2026-08-30 and its calendar runs to 2027-01-10."""
+    board = _board(tmp_path, datetime(2026, 9, 12, 18, 9))
+
+    assert board.caveat is not None and "declares, 2026-01-12 to 2026-08-30" in board.caveat
+    assert board.vintage == "gtfs-t@72"
+    assert board.summary().endswith(f"({board.caveat})")
+
+
+# --- a board that answers with a non-departure ------------------------------------------
+
+
+def test_a_removed_date_is_a_day_with_no_service(tmp_path: Path) -> None:
+    """Labor Day removes the weekday service; the per-stop summary could not have said so."""
+    board = _board(tmp_path, datetime(2026, 9, 7, 6, 30))
+
+    assert board.checked and board.reason_code == "no_service_on_date"
+    assert board.reason == "nothing runs at Embarcadero on Mon 2026-09-07"
+    assert board.first_after == datetime(2026, 9, 8, 7, 0), "and when the next train is"
+
+
+def test_service_beyond_the_horizon_is_an_empty_board_that_says_when(tmp_path: Path) -> None:
+    board = _board(tmp_path, datetime(2026, 9, 12, 9, 0))
+
+    assert board.checked and board.reason_code == "nothing_within_horizon"
+    assert board.lines == []
+    assert board.first_after == datetime(2026, 9, 12, 18, 15)
+    assert "next Sat 18:15" in board.summary()
+
+
+# --- a board that cannot be read ---------------------------------------------------------
+
+
+def test_no_slice_is_no_timetable(tmp_path: Path) -> None:
+    board = FileTimetable(tmp_path).board(
+        "t:P1", datetime(2026, 9, 12, 18, 9), utc_offset_hours=PACIFIC_DAYLIGHT
+    )
+    assert (board.checked, board.reason_code) == (False, "no_timetable")
+    assert FileTimetable(tmp_path).has_timetable() is False
+
+
+def test_a_stop_of_a_feed_the_slice_lacks_and_a_stop_it_lacks_are_different(
+    tmp_path: Path,
+) -> None:
+    at = datetime(2026, 9, 12, 18, 9)
+    assert _board(tmp_path, at, stop="other:S1").reason_code == "feed_not_in_timetable"
+    assert _board(tmp_path, at, stop="t:NOPE").reason_code == "stop_not_in_timetable"
+
+
+def test_a_date_past_the_calendar_is_unread_and_names_the_window(tmp_path: Path) -> None:
+    """boston-winter's case: a January route read against a fall timetable."""
+    # January is Pacific *Standard* time: a summer offset here would be a clock mismatch.
+    board = _board(tmp_path, datetime(2026, 1, 15, 17, 0), offset=-8.0)
+
+    assert (board.checked, board.reason_code) == (False, "date_outside_calendar")
+    assert "runs 2026-08-10 to 2027-01-10, and 2026-01-15 is outside it" in (board.reason or "")
+
+
+def test_an_agency_on_another_clock_is_refused_rather_than_converted(tmp_path: Path) -> None:
+    eastern = _slice().feeds["t"].model_copy(update={"timezone": "America/New_York"})
+    board = _board(tmp_path, datetime(2026, 9, 12, 18, 9), feeds={"t": eastern})
+
+    assert (board.checked, board.reason_code) == (False, "timezone_mismatch")
+    assert "America/New_York (UTC-4)" in (board.reason or "")
+
+
+def test_an_unknown_route_clock_cannot_be_compared(tmp_path: Path) -> None:
+    board = _board(tmp_path, datetime(2026, 9, 12, 18, 9), offset=None)
+    assert (board.checked, board.reason_code) == (False, "route_clock_unresolved")
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"uses_frequencies": True}, "frequency_based"),
+        ({"untimed_rows": 12}, "untimed_departures"),
+    ],
+)
+def test_a_feed_this_reader_cannot_read_whole_says_why(
+    tmp_path: Path, change: dict[str, object], code: str
+) -> None:
+    feed = _slice().feeds["t"].model_copy(update=change)
+    board = _board(tmp_path, datetime(2026, 9, 12, 18, 9), feeds={"t": feed})
+    assert (board.checked, board.reason_code) == (False, code)
+
+
+# --- the file -------------------------------------------------------------------------------
+
+
+def test_a_slice_round_trips_and_writes_the_same_bytes_twice(tmp_path: Path) -> None:
+    """Deterministic, so a re-freeze against the same feed is no diff at all."""
+    first = tmp_path / "a.json"
+    second = tmp_path / "b.json"
+    write_slice(_slice(), first)
+    write_slice(read_slice(first), second)
+
+    assert first.read_bytes() == second.read_bytes()
+    assert read_slice(first).departures[0][0] == "t:BUS", "sorted, one departure per line"
+    block = first.read_text(encoding="utf-8").split('"departures": [')[1]
+    assert block.count("\n  [") == len(_slice().departures)
+
+
+def test_the_file_timetable_is_a_timetable_and_names_its_feeds(tmp_path: Path) -> None:
+    timetable = _timetable(tmp_path)
+
+    assert isinstance(timetable, Timetable)
+    assert timetable.has_timetable()
+    assert timetable.vintage() == "gtfs-t@72"
+
+
+def test_a_slice_of_another_format_is_refused_by_name(tmp_path: Path) -> None:
+    path = tmp_path / SLICE_FILE
+    path.write_text('{"format": 99}', encoding="utf-8")
+    with pytest.raises(ValueError, match="timetable format 99"):
+        read_slice(path)

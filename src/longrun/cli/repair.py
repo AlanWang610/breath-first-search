@@ -191,7 +191,7 @@ def score_route(
     return plan
 
 
-def _gpx_waypoints(plan: Plan) -> list[tuple[Any, str, Any]]:
+def _gpx_waypoints(plan: Plan) -> list[tuple[Any, str, Any, str | None]]:
     """`Plan.waypoints` in the shape `gpx_write` has taken since M1.
 
     Adapting here rather than changing `gpx_write`'s signature: it is the one piece of this
@@ -202,7 +202,7 @@ def _gpx_waypoints(plan: Plan) -> list[tuple[Any, str, Any]]:
     needs to see the detour. The course formats make the opposite choice, and
     `core/export/course.py` says why.
     """
-    return [(w.position, w.label, w.kind) for w in plan.waypoints]
+    return [(w.position, w.label, w.kind, w.detail) for w in plan.waypoints]
 
 
 def _load_snapshot(path: Path | None) -> SnapshotPins:

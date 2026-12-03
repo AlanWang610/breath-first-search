@@ -426,6 +426,8 @@ def render_html(plan: Plan, pacing_caveats: list[str] | None = None) -> str:
 <h2>Flagged segments</h2>
 {_flags_table(plan)}
 
+{_getting_out(plan)}
+
 <h2>Verification</h2>
 {_verify_table(plan)}
 
@@ -438,9 +440,64 @@ def render_html(plan: Plan, pacing_caveats: list[str] | None = None) -> str:
 
 {"<h2>Caveats</h2><ul>" + caveats + warnings + "</ul>" if (caveats or warnings) else ""}
 
-<footer>{_e(render_attribution([e.source for e in plan.coverage.entries]))}</footer>
+<footer>{_e(render_attribution([e.source for e in plan.coverage.entries]))}{_credits(plan)}</footer>
 </main></body></html>
 """
+
+
+def _credits(plan: Plan) -> str:
+    """Each transit feed's credit and terms, after the scope 14 block (M26.11)."""
+    from longrun.core.export.departures import feed_credits
+
+    return "".join(f"<br>{_e(line)}" for line in feed_credits(plan))
+
+
+def _getting_out(plan: Plan) -> str:
+    """The finish's board and the bailout stops, with times (M26.11, ADR 0065).
+
+    The same content as the markdown sheet's, from the same helpers, so the two cannot
+    disagree about when a train leaves.
+    """
+    from longrun.core.export.departures import bailout_rows, finish_board, unread
+
+    board = finish_board(plan)
+    rows = bailout_rows(plan)
+    lines = unread(plan)
+    if board is None and not rows and not lines:
+        return ""
+    parts = ["<h2>Getting out</h2>"]
+    if board is not None:
+        parts.append(
+            f"<p><strong>At the finish:</strong> {_e(board.station or board.stop_key)}, "
+            f"reached ~{board.arrive_at:%H:%M} on foot.</p>"
+        )
+        if board.lines:
+            items = "".join(
+                f"<li>{_e(line.route)} to {_e(line.headsign)}: "
+                f"{_e(', '.join(f'{t:%H:%M}' for t in line.next))}"
+                f"{_e(f'; last tonight {line.last:%H:%M}') if line.last else ''}</li>"
+                for line in board.lines
+            )
+            parts.append(f"<ul>{items}</ul>")
+        else:
+            parts.append(f"<p>{_e(board.summary())}</p>")
+        if board.caveat:
+            parts.append(f'<p class="sub">{_e(board.caveat)}</p>')
+    if rows:
+        body = "".join(
+            f"<tr><td>{row.km:.1f}</td>"
+            f"<td>{row.reached.strftime('%H:%M') if row.reached else '-'}</td>"
+            f"<td>{_e(row.station)}</td>"
+            f"<td>{f'{row.walk_m:.0f} m' if row.walk_m is not None else '-'}</td>"
+            f"<td>{_e(row.departures)}</td></tr>"
+            for row in rows
+        )
+        parts.append(
+            "<table><thead><tr><th>km</th><th>at the stop</th><th>station</th>"
+            f"<th>walk</th><th>next departures</th></tr></thead><tbody>{body}</tbody></table>"
+        )
+    parts += [f"<p>Departures {_e(line)}.</p>" for line in lines]
+    return "\n".join(parts)
 
 
 def _trade_offs_table(plan: Plan) -> str:

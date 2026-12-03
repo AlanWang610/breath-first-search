@@ -17,13 +17,13 @@ on a Saturday" a corridor query like every other scorer's.
 slices them per region; collapsing 50,000 BART stop times into 50 stop summaries at build
 time is exactly that, and it moves the cost off the ~3-minute plan budget (§6.4).
 
-What this gives up is `transit_at`'s exact departure board (§7.7). That is a tool rather
-than a scorer, it needs GTFS-RT to be worth much, and it should be added as its own path
-when something needs it — not smuggled in as a table nothing can read. M16 looked at
-building that path and did not: RT is delta-encoded against the static `stop_times` this
-module deliberately does not load, so it is two data paths rather than one, and a board is
-valid for thirty seconds against a cache keyed by the *day*
-([ADR 0043](../../../../docs/decisions/0043-gtfs-rt-departure-boards-are-not-built.md)).
+**The departure board has its own path now (M26, ADR 0065)**, and it is the one M16 said it
+should be: not a table smuggled onto a stop for nothing to read, but the timetable by
+service (`load_timetable`, below), a slice of it frozen beside a corridor's fixtures, and a
+`Timetable` seam a scorer is handed. It reads the *schedule*, not GTFS-RT: a plan is made
+for a date ahead, and a live feed describes the next hour. RT stays unbuilt for the reasons
+[ADR 0043](../../../../docs/decisions/0043-gtfs-rt-departure-boards-are-not-built.md)
+gives.
 
 **Feeds are named by the caller, not discovered.** §13 step 2 says "all intersecting GTFS
 feeds", and discovery needs a registry (the Mobility Database, transit.land) with its own
@@ -59,24 +59,45 @@ for, and losing it loudly here is better than encoding it wrongly.
 Neither this nor `calendar.txt`'s own `start_date`/`end_date` is tested for validity, so a
 feed whose service ended last year still summarises as served. That is pre-existing and
 unchanged; the vintage on `meta.layer_vintage` is what a reader has to go on.
+
+**Since M26.15 a departure is one a passenger can board**: drop-off-only stop times and a
+trip's last stop are not counted, as the board (M26.5) never counted them. What the summary
+still over-claims is a pair of *alternating* services - BART's two Saturday services run on
+alternate weeks, both say `saturday=1`, and Embarcadero's Saturday count is their sum. Fixing
+that means summarising a representative resolved date per day type, and that rule disagrees
+with the one above about added dates; ADR 0065 records it as a follow-up rather than this
+module choosing between them silently. A departure board resolves the date and is exact.
+
+**Since M26.2 each feed says what it is.** `gtfs.feeds` holds one row per feed: its version,
+the window its publisher declares, the window its own calendar actually covers, its clock and
+where it came from. The two windows are recorded separately because they disagree in the
+wild - BART's version 72 declares 2026-01-12 to 2026-08-30 in `feed_info.txt` and runs
+calendar rows to 2027-01-10 - and the vintage on `meta.layer_vintage` is per feed, as
+`gtfs-<feed>@<version>`, rather than one `gtfs` row that a second feed overwrote.
 """
 
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel, ConfigDict
 
 from longrun.core.data.national import NationalSource
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pathlib import Path
+    from collections.abc import Iterator
 
     from geopandas import GeoDataFrame
+
+    from longrun.core.data.timetable import TimetableSlice
 
 #: Where the summary lands, and the layer name a scorer asks for.
 GTFS_STOPS = NationalSource(
@@ -287,6 +308,62 @@ def merge_service_days(
     return merged
 
 
+class FeedNotAZip(ValueError):
+    """A file named as a GTFS feed that is not a zip archive at all (M26.1).
+
+    `data/gtfs/caltrain.zip` was 628 KB of HTML: the agency's developer page, saved under the
+    name the feed should have had. `zipfile` refuses it with "File is not a zip file", which
+    names the symptom and not the cause, and a region build that met it would have stopped
+    with every other feed unloaded behind it.
+    """
+
+
+#: How many leading bytes a refusal quotes. Enough to show `<!DOCTYPE html>`, which is what
+#: a download that landed on a web page instead of a file almost always starts with.
+SNIFF_BYTES = 40
+
+
+def check_feed(path: Path) -> None:
+    """Refuse a feed that is not a zip, and say what it is instead.
+
+    Checked before anything is read rather than left to `zipfile` to discover, because the
+    useful sentence is "this is an HTML page" - which is the usual way a hand download of a
+    GTFS feed goes wrong - and only the first bytes can say it.
+    """
+    if zipfile.is_zipfile(path):
+        return
+    with open(path, "rb") as handle:
+        head = handle.read(SNIFF_BYTES)
+    lowered = head.lstrip().lower()
+    what = (
+        "an HTML page" if lowered.startswith((b"<!doctype html", b"<html")) else "not a zip archive"
+    )
+    shown = head.decode("utf-8", errors="replace").strip()
+    raise FeedNotAZip(f"{path.name} is {what}, not a GTFS zip (it starts {shown!r})")
+
+
+def usable_feeds(feeds: dict[str, Path]) -> tuple[dict[str, Path], list[str]]:
+    """The feeds a build can load, and a sentence for each it cannot.
+
+    A missing file is skipped without a sentence, as it always was: a spec may name a feed
+    nobody has downloaded on this machine. A file that is present and is not a zip is a
+    different fact - somebody downloaded *something* - so it is named, and the other feeds
+    load anyway rather than waiting behind it.
+    """
+    usable: dict[str, Path] = {}
+    refused: list[str] = []
+    for name, path in feeds.items():
+        if not path.exists():
+            continue
+        try:
+            check_feed(path)
+        except FeedNotAZip as exc:
+            refused.append(f"gtfs {name}: {exc}")
+            continue
+        usable[name] = path
+    return usable, refused
+
+
 def _read_csv(archive: zipfile.ZipFile, member: str) -> Any:
     """Stream one GTFS table. A missing optional member is an empty table, not an error."""
     try:
@@ -304,6 +381,7 @@ def summarise_feed(path: Path, feed: str) -> list[StopSummary]:
     Streams `stop_times.txt`, which is the only member large enough to matter — 50,000 rows
     for BART, and two orders of magnitude more for a large bus operator.
     """
+    check_feed(path)
     with zipfile.ZipFile(path) as archive:
         stops: dict[str, StopSummary] = {}
         for row in _read_csv(archive, "stops.txt"):
@@ -341,7 +419,7 @@ def summarise_feed(path: Path, feed: str) -> list[StopSummary]:
                 row.get("service_id") or "",
             )
 
-        for row in _read_csv(archive, "stop_times.txt"):
+        for row in _boardable(_stream_csv(archive, "stop_times.txt")):
             stop = stops.get(row.get("stop_id") or "")
             if stop is None:
                 continue
@@ -356,6 +434,35 @@ def summarise_feed(path: Path, feed: str) -> list[StopSummary]:
             stop.observe(seconds, services.get(service_id, set()))
 
     return [s for s in stops.values() if s.served]
+
+
+def _boardable(rows: Any) -> Iterator[dict[str, str]]:
+    """Stop times a passenger can board at: not `pickup_type=1`, not a trip's last stop (M26.15).
+
+    The summary counted both, so it over-claimed "a departure here": MBTA has 154,446
+    drop-off-only rows, and every trip's last stop is where everyone gets off. The board
+    excluded them from the start (M26.5), and a summary that disagreed with the board about
+    what a departure is would be two answers to one question. A trip's rows are buffered
+    while contiguous to find its last stop, as `departures` does.
+    """
+    buffered: list[dict[str, str]] = []
+    current: str | None = None
+    for row in rows:
+        trip = row.get("trip_id") or ""
+        if trip != current and buffered:
+            yield from _boardable_trip(buffered)
+            buffered = []
+        current = trip
+        buffered.append(row)
+    if buffered:
+        yield from _boardable_trip(buffered)
+
+
+def _boardable_trip(rows: list[dict[str, str]]) -> Iterator[dict[str, str]]:
+    ordered = sorted(rows, key=lambda r: _sequence(r.get("stop_sequence")))
+    for row in ordered[:-1]:
+        if (row.get("pickup_type") or "").strip() != "1":
+            yield row
 
 
 def summaries_to_frame(summaries: list[StopSummary], feed: str) -> GeoDataFrame:
@@ -392,12 +499,584 @@ def summaries_to_frame(summaries: list[StopSummary], feed: str) -> GeoDataFrame:
     )
 
 
+# --- what a feed is (M26.2) ---------------------------------------------------------
+
+
+class FeedSource(BaseModel):
+    """Where a feed came from and on what terms, as a region spec declares it.
+
+    A spec may still name a bare path (`bart: ../../data/gtfs/bart.zip`); `RegionSpec.load`
+    reads that as a `FeedSource` with nothing else known. The terms are declared rather than
+    read because GTFS has nowhere to carry them: neither `feed_info.txt` nor any other member
+    has a licence field, so ADR 0038's "a feed declares its own licence" cannot be applied to
+    the payload and has to be recorded beside it (ADR 0066).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: Path
+    #: Where the zip was downloaded from, credential-free.
+    url: str | None = None
+    #: The terms the agency publishes its feed under, by name.
+    licence: str | None = None
+    licence_url: str | None = None
+    #: On what basis a slice of this feed may be committed to the repository, or `None` when
+    #: nobody has granted one. ADR 0066: a grant the repository owner made by name.
+    redistribution: str | None = None
+    #: The credit the licence requires, in the words a plan sheet prints. MassDOT's terms
+    #: oblige a licensee to "clearly acknowledge MassDOT as the provider of the Data".
+    attribution: str | None = None
+
+
+@dataclass(frozen=True)
+class FeedRecord:
+    """One feed as its own files describe it, plus what the spec declared about it."""
+
+    feed: str
+    #: `feed_info.feed_version`, else the first twelve hex digits of the zip's sha256, so a
+    #: feed that publishes no version still has a vintage that changes when it does.
+    version: str
+    publisher: str | None
+    #: The window `feed_info.txt` declares. Optional in GTFS, and observed to lag the feed's
+    #: own calendar by months; the coverage report says so when it does.
+    declared_start: date | None
+    declared_end: date | None
+    #: The window the feed's calendar rows actually cover: `calendar.txt` start and end dates
+    #: widened by any added date in `calendar_dates.txt`. This is the one that decides
+    #: whether a departure can be read for a date (ADR 0065).
+    calendar_start: date | None
+    calendar_end: date | None
+    #: `agency_timezone`, when every agency in the feed agrees on one; `"mixed"` when they
+    #: do not; `None` when the feed states none.
+    timezone: str | None
+    #: Whether `frequencies.txt` defines any trips by headway, which a timetable read from
+    #: `stop_times.txt` alone would miss.
+    uses_frequencies: bool
+    sha256: str
+    source_url: str | None = None
+    licence: str | None = None
+    licence_url: str | None = None
+    redistribution: str | None = None
+    attribution: str | None = None
+    #: Boardable stop times with neither a departure nor an arrival time, which GTFS allows
+    #: for interpolated stops and which a timetable read here does not interpolate. Counted
+    #: when the departures are loaded (M26.5); `None` before that.
+    untimed_rows: int | None = None
+
+    @property
+    def vintage(self) -> str:
+        """What `meta.layer_vintage` and every coverage entry carry for this feed."""
+        return f"gtfs-{self.feed}@{self.version}"
+
+    def warnings(self, today: date) -> list[str]:
+        """What a region build's coverage report should say about this feed's windows.
+
+        Two facts, both of which a plan made from the feed would otherwise discover only as
+        a timetable that stops answering: a declared window that ends before the calendar
+        does (whose word to trust is ADR 0065's question, and the calendar wins), and a
+        calendar that runs out within `EXPIRY_WARNING_DAYS`.
+        """
+        found: list[str] = []
+        if (
+            self.declared_end is not None
+            and self.calendar_end is not None
+            and self.declared_end < self.calendar_end
+        ):
+            found.append(
+                f"its declared window ends {self.declared_end}, before its own calendar "
+                f"does ({self.calendar_end}); departures are read from the calendar"
+            )
+        if self.calendar_end is not None and self.calendar_end < today + timedelta(
+            days=EXPIRY_WARNING_DAYS
+        ):
+            verb = "ended" if self.calendar_end < today else "ends"
+            found.append(f"its calendar {verb} {self.calendar_end}; download a newer feed")
+        return found
+
+
+#: How close to the end of a feed's calendar the coverage report starts warning. A month is
+#: about how often agencies republish, so a feed inside it is one republication behind.
+EXPIRY_WARNING_DAYS = 30
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def describe_feed(path: Path, feed: str, source: FeedSource | None = None) -> FeedRecord:
+    """Read what a feed says about itself, without streaming `stop_times.txt`.
+
+    Everything here comes from the small members - `feed_info`, `agency`, `calendar`,
+    `calendar_dates`, `frequencies` - so describing MBTA costs a hash of 30 MB and not a pass
+    over four million stop times.
+    """
+    check_feed(path)
+    sha = _sha256(path)
+    with zipfile.ZipFile(path) as archive:
+        info: dict[str, str] = next(iter(_read_csv(archive, "feed_info.txt")), {})
+        zones = {
+            (row.get("agency_timezone") or "").strip()
+            for row in _read_csv(archive, "agency.txt")
+            if (row.get("agency_timezone") or "").strip()
+        }
+        bounds: list[date] = []
+        for row in _read_csv(archive, "calendar.txt"):
+            for column in ("start_date", "end_date"):
+                parsed = parse_service_date(row.get(column) or "")
+                if parsed is not None:
+                    bounds.append(parsed)
+        for day_set in added_service_days(_read_csv(archive, "calendar_dates.txt")).values():
+            bounds.extend(day_set)
+        uses_frequencies = any(True for _ in _read_csv(archive, "frequencies.txt"))
+
+    version = (info.get("feed_version") or "").strip() or sha[:12]
+    return FeedRecord(
+        feed=feed,
+        version=version,
+        publisher=(info.get("feed_publisher_name") or "").strip() or None,
+        declared_start=parse_service_date(info.get("feed_start_date") or ""),
+        declared_end=parse_service_date(info.get("feed_end_date") or ""),
+        calendar_start=min(bounds) if bounds else None,
+        calendar_end=max(bounds) if bounds else None,
+        timezone=None if not zones else zones.pop() if len(zones) == 1 else "mixed",
+        uses_frequencies=uses_frequencies,
+        sha256=sha,
+        source_url=None if source is None else source.url,
+        licence=None if source is None else source.licence,
+        licence_url=None if source is None else source.licence_url,
+        redistribution=None if source is None else source.redistribution,
+        attribution=None if source is None else source.attribution,
+    )
+
+
+#: `gtfs.feeds`: one row per feed, written beside its stops. Not a `NationalSource` because it
+#: has no geometry, and `load_frame` is a writer for layers a corridor query can reach.
+FEEDS_COLUMNS: dict[str, str] = {
+    "region": "text",
+    "version": "text NOT NULL",
+    "publisher": "text",
+    "declared_start": "date",
+    "declared_end": "date",
+    "calendar_start": "date",
+    "calendar_end": "date",
+    "timezone": "text",
+    "uses_frequencies": "boolean NOT NULL DEFAULT false",
+    "sha256": "text NOT NULL",
+    "source_url": "text",
+    "licence": "text",
+    "licence_url": "text",
+    "redistribution": "text",
+    "attribution": "text",
+    "untimed_rows": "integer",
+}
+
+
+def record_feed(connection: Any, region: str, record: FeedRecord, *, schema: str = "gtfs") -> None:
+    """Upsert one feed's row into `<schema>.feeds`. The caller commits."""
+    columns = ", ".join(f"{name} {sql}" for name, sql in FEEDS_COLUMNS.items())
+    names = ["feed", *FEEDS_COLUMNS]
+    values = [record.feed, region, *(getattr(record, name) for name in names[2:])]
+    updates = ", ".join(f"{name} = EXCLUDED.{name}" for name in FEEDS_COLUMNS)
+    with connection.cursor() as cursor:
+        cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        cursor.execute(
+            f"CREATE TABLE IF NOT EXISTS {schema}.feeds (feed text PRIMARY KEY, {columns}, "
+            "loaded_at timestamptz NOT NULL DEFAULT now())"
+        )
+        for name, sql in FEEDS_COLUMNS.items():
+            # Bare type for the ALTER: a NOT NULL added to an existing table with rows fails.
+            cursor.execute(
+                f"ALTER TABLE {schema}.feeds ADD COLUMN IF NOT EXISTS {name} {sql.split()[0]}"
+            )
+        cursor.execute(
+            f"INSERT INTO {schema}.feeds ({', '.join(names)}) "
+            f"VALUES ({', '.join(['%s'] * len(names))}) "
+            f"ON CONFLICT (feed) DO UPDATE SET {updates}, loaded_at = now()",
+            values,
+        )
+
+
+def read_feed_records(connection: Any, region: str, *, schema: str = "gtfs") -> list[FeedRecord]:
+    """The feeds a region loaded, as `record_feed` wrote them. Empty when none ever was."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass(%s) IS NOT NULL", (f"{schema}.feeds",))
+        exists = cursor.fetchone()
+        if not (exists and exists[0]):
+            return []
+        names = ["feed", *(name for name in FEEDS_COLUMNS if name != "region")]
+        cursor.execute(
+            f"SELECT {', '.join(names)} FROM {schema}.feeds WHERE region = %s ORDER BY feed",
+            (region,),
+        )
+        rows = cursor.fetchall()
+    return [FeedRecord(**dict(zip(names, row, strict=True))) for row in rows]
+
+
+# --- the timetable, by service (M26.5) ------------------------------------------------
+#
+# What a departure board needs, loaded at region build as GTFS itself stores it: services
+# and their exceptions, and departures keyed by service rather than by date. Resolving every
+# date in advance would multiply the rows by the number of days a feed covers - 150 to 365 -
+# and the service-id indirection is the compression GTFS already chose. Which services run on
+# a date is resolved at plan time, by `core.data.timetable`, from these same rows.
+
+
+@dataclass(frozen=True)
+class Departure:
+    """One boardable stop time: a place a passenger can get on, and when."""
+
+    stop_key: str
+    service_id: str
+    #: Seconds after the service day's midnight, kept past 24:00 as `parse_time` keeps it.
+    seconds: int
+    route: str
+    mode: str
+    headsign: str
+
+
+@dataclass
+class FeedTimetable:
+    """A feed's services, exceptions and stations, read whole; departures streamed."""
+
+    feed: str
+    #: service_id -> (seven 0/1 characters Monday first, start date, end date).
+    services: dict[str, tuple[str, date | None, date | None]] = field(default_factory=dict)
+    #: (service_id, date) -> added (True) or removed (False). Removals are kept here, unlike
+    #: in the per-stop summary: a board is about one date and can say "not this Tuesday".
+    exceptions: dict[tuple[str, date], bool] = field(default_factory=dict)
+    #: stop_key -> (station_key, station name, lat, lon), for every boardable stop.
+    stations: dict[str, tuple[str, str, float, float]] = field(default_factory=dict)
+    #: Filled while `departures()` runs, so read them after it is exhausted.
+    untimed: int = 0
+    trips: int = 0
+    no_pickup: int = 0
+    scattered_trips: int = 0
+
+
+def _stream_csv(archive: zipfile.ZipFile, member: str) -> Any:
+    """One member as a stream, for the one that does not fit comfortably in memory.
+
+    `_read_csv` reads the whole member, which is fine for every table but `stop_times.txt`:
+    MBTA's is 180 MB uncompressed.
+    """
+    try:
+        handle = archive.open(member)
+    except KeyError:
+        return iter(())
+    return csv.DictReader(io.TextIOWrapper(handle, encoding="utf-8-sig", newline=""))
+
+
+def read_timetable(archive: zipfile.ZipFile, feed: str) -> FeedTimetable:
+    """Everything but the departures: services, exceptions, and where each stop boards."""
+    table = FeedTimetable(feed=feed)
+    for row in _read_csv(archive, "calendar.txt"):
+        days = "".join("1" if row.get(day) == "1" else "0" for day in CALENDAR_DAYS)
+        table.services[row.get("service_id") or ""] = (
+            days,
+            parse_service_date(row.get("start_date") or ""),
+            parse_service_date(row.get("end_date") or ""),
+        )
+    for row in _read_csv(archive, "calendar_dates.txt"):
+        when = parse_service_date(row.get("date") or "")
+        kind = (row.get("exception_type") or "").strip()
+        if when is None or kind not in ("1", "2"):
+            continue
+        table.exceptions[(row.get("service_id") or "", when)] = kind == "1"
+
+    rows = {row.get("stop_id") or "": row for row in _read_csv(archive, "stops.txt")}
+    for stop_id, row in rows.items():
+        if (row.get("location_type") or "") not in BOARDABLE_LOCATION_TYPES:
+            continue
+        try:
+            lat, lon = float(row["stop_lat"]), float(row["stop_lon"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        parent = (row.get("parent_station") or "").strip()
+        # A platform's station is its parent; a stop with none is its own station. Named by
+        # the station, because "Embarcadero" is what a runner looks for, not "M16-2".
+        station = rows.get(parent) if parent else None
+        table.stations[f"{feed}:{stop_id}"] = (
+            f"{feed}:{parent}" if station is not None else f"{feed}:{stop_id}",
+            ((station or row).get("stop_name") or stop_id).strip(),
+            lat,
+            lon,
+        )
+    return table
+
+
+def departures(archive: zipfile.ZipFile, table: FeedTimetable) -> Iterator[Departure]:
+    """Every boardable stop time, streamed, in file order.
+
+    Boardable means a passenger can get on: not `pickup_type=1`, and not a trip's last stop,
+    which every trip has and nobody boards. A trip's rows are buffered while they are
+    contiguous - true of every feed this project loads - to find its last stop by
+    `stop_sequence`; a trip whose rows are scattered is counted (`scattered_trips`), because
+    each scattered run would drop its own last row.
+    """
+    routes: dict[str, tuple[str, str, str]] = {}
+    for row in _read_csv(archive, "routes.txt"):
+        label = (row.get("route_short_name") or row.get("route_long_name") or "").strip()
+        mode = ROUTE_MODES.get((row.get("route_type") or "").strip(), "other")
+        long_name = (row.get("route_long_name") or "").strip()
+        routes[row.get("route_id") or ""] = (label, mode, long_name)
+    trips: dict[str, tuple[str, str, str]] = {}
+    for row in _read_csv(archive, "trips.txt"):
+        trips[row.get("trip_id") or ""] = (
+            row.get("route_id") or "",
+            row.get("service_id") or "",
+            (row.get("trip_headsign") or "").strip(),
+        )
+
+    def boardable(trip: str, rows: list[dict[str, str]]) -> Iterator[Departure]:
+        route_id, service_id, trip_headsign = trips.get(trip, ("", "", ""))
+        label, mode, long_name = routes.get(route_id, ("", "other", ""))
+        ordered = sorted(rows, key=lambda r: _sequence(r.get("stop_sequence")))
+        table.trips += 1
+        for row in ordered[:-1]:
+            stop_key = f"{table.feed}:{row.get('stop_id') or ''}"
+            if stop_key not in table.stations:
+                continue
+            if (row.get("pickup_type") or "").strip() == "1":
+                table.no_pickup += 1
+                continue
+            seconds = parse_time(row.get("departure_time") or row.get("arrival_time") or "")
+            if seconds is None:
+                table.untimed += 1
+                continue
+            headsign = (row.get("stop_headsign") or "").strip() or trip_headsign or long_name
+            yield Departure(stop_key, service_id, seconds, label, mode, headsign or label)
+
+    seen: set[str] = set()
+    buffered: list[dict[str, str]] = []
+    current: str | None = None
+    for row in _stream_csv(archive, "stop_times.txt"):
+        trip = row.get("trip_id") or ""
+        if trip != current:
+            if current is not None:
+                yield from boardable(current, buffered)
+            if trip in seen:
+                table.scattered_trips += 1
+            seen.add(trip)
+            current, buffered = trip, []
+        buffered.append(row)
+    if current is not None:
+        yield from boardable(current, buffered)
+
+
+def _sequence(value: str | None) -> int:
+    try:
+        return int((value or "").strip())
+    except ValueError:
+        return 0
+
+
+#: The timetable tables, as DDL. Keyed by feed throughout, so a reload replaces one feed's
+#: rows without touching another's.
+TIMETABLE_DDL: tuple[str, ...] = (
+    "CREATE TABLE IF NOT EXISTS {schema}.services (feed text NOT NULL, service_id text NOT NULL, "
+    "days text NOT NULL, start_date date, end_date date, PRIMARY KEY (feed, service_id))",
+    "CREATE TABLE IF NOT EXISTS {schema}.service_dates (feed text NOT NULL, "
+    "service_id text NOT NULL, day date NOT NULL, added boolean NOT NULL, "
+    "PRIMARY KEY (feed, service_id, day))",
+    "CREATE TABLE IF NOT EXISTS {schema}.stations (stop_key text PRIMARY KEY, "
+    "feed text NOT NULL, station_key text NOT NULL, station_name text, "
+    "lat double precision NOT NULL, lon double precision NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS {schema}.departures (stop_key text NOT NULL, "
+    "feed text NOT NULL, service_id text NOT NULL, departure_s integer NOT NULL, "
+    "route text, mode text, headsign text)",
+)
+
+
+def load_timetable(
+    connection: Any, feed: str, path: Path, *, schema: str = "gtfs"
+) -> dict[str, int]:
+    """Replace one feed's services, exceptions, stations and departures. The caller commits.
+
+    Streamed into `COPY` and never held whole: MBTA is 3.9 million stop times. The indexes
+    are created after the rows land, which is the cheap order for a bulk load.
+    """
+    with zipfile.ZipFile(path) as archive, connection.cursor() as cursor:
+        cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        for statement in TIMETABLE_DDL:
+            cursor.execute(statement.format(schema=schema))
+        for name in ("services", "service_dates", "stations", "departures"):
+            cursor.execute(f"DELETE FROM {schema}.{name} WHERE feed = %s", (feed,))
+
+        table = read_timetable(archive, feed)
+        with cursor.copy(
+            f"COPY {schema}.services (feed, service_id, days, start_date, end_date) FROM STDIN"
+        ) as copy:
+            for service_id, (days, start, end) in table.services.items():
+                copy.write_row((feed, service_id, days, start, end))
+        with cursor.copy(
+            f"COPY {schema}.service_dates (feed, service_id, day, added) FROM STDIN"
+        ) as copy:
+            for (service_id, day), added in table.exceptions.items():
+                copy.write_row((feed, service_id, day, added))
+        with cursor.copy(
+            f"COPY {schema}.stations (stop_key, feed, station_key, station_name, lat, lon) "
+            "FROM STDIN"
+        ) as copy:
+            for stop_key, (station_key, name, lat, lon) in table.stations.items():
+                copy.write_row((stop_key, feed, station_key, name, lat, lon))
+        written = 0
+        with cursor.copy(
+            f"COPY {schema}.departures "
+            "(stop_key, feed, service_id, departure_s, route, mode, headsign) FROM STDIN"
+        ) as copy:
+            for row in departures(archive, table):
+                copy.write_row(
+                    (
+                        row.stop_key,
+                        feed,
+                        row.service_id,
+                        row.seconds,
+                        row.route,
+                        row.mode,
+                        row.headsign,
+                    )
+                )
+                written += 1
+        cursor.execute(
+            f"CREATE INDEX IF NOT EXISTS departures_stop_key_idx ON {schema}.departures (stop_key)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS stations_station_key_idx "
+            f"ON {schema}.stations (station_key)"
+        )
+    return {
+        "services": len(table.services),
+        "service_dates": len(table.exceptions),
+        "stations": len(table.stations),
+        "departures": written,
+        "untimed": table.untimed,
+        "no_pickup": table.no_pickup,
+        "trips": table.trips,
+        "scattered_trips": table.scattered_trips,
+    }
+
+
+def timetable_slice(connection: Any, stop_keys: Any, *, schema: str = "gtfs") -> TimetableSlice:
+    """The part of a region's timetable these stops board from, for a fixture (M26.7).
+
+    Each stop brings its station's other platforms and any stop of its feed within
+    `CLUSTER_M`, because that is what a board at plan time groups together: a fixture
+    holding one platform of Embarcadero would print half a board. Then every departure from
+    those stops, the services and exceptions those departures name, and each feed's record
+    - licence, attribution and redistribution basis included - so the slice carries the
+    terms it was committed under.
+    """
+    from longrun.core.data.timetable import (
+        CLUSTER_M,
+        SliceFeed,
+        SliceService,
+        SliceStop,
+        TimetableSlice,
+    )
+    from longrun.core.geo.gpx import haversine_m
+
+    asked = sorted({str(key) for key in stop_keys if key})
+    if not asked:
+        return TimetableSlice()
+    #: Degrees comfortably wider than `CLUSTER_M` at any US latitude, as a prefilter.
+    margin = 0.005
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT stop_key, feed, station_key, station_name, lat, lon FROM {schema}.stations "
+            "WHERE stop_key = ANY(%s)",
+            (asked,),
+        )
+        seeds = cursor.fetchall()
+        stops: dict[str, SliceStop] = {}
+        for _key, feed, station, _name, lat, lon in seeds:
+            cursor.execute(
+                f"SELECT stop_key, station_key, station_name, lat, lon FROM {schema}.stations "
+                "WHERE feed = %s AND (station_key = %s OR "
+                "(lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s))",
+                (feed, station, lat - margin, lat + margin, lon - margin, lon + margin),
+            )
+            for key, other_station, name, other_lat, other_lon in cursor.fetchall():
+                if (
+                    other_station == station
+                    or haversine_m(lat, lon, other_lat, other_lon) <= CLUSTER_M
+                ):
+                    stops[key] = SliceStop(
+                        station=other_station, name=name or key, lat=other_lat, lon=other_lon
+                    )
+        keys = sorted(stops)
+        cursor.execute(
+            f"SELECT stop_key, feed, service_id, departure_s, route, mode, headsign "
+            f"FROM {schema}.departures WHERE stop_key = ANY(%s)",
+            (keys,),
+        )
+        rows = cursor.fetchall()
+        patterns: dict[tuple[str, str, str], int] = {}
+        departures: list[tuple[str, str, int, int]] = []
+        services_used: set[str] = set()
+        feeds_used: set[str] = set()
+        for key, feed, service_id, seconds, route, mode, headsign in rows:
+            pattern = (route or "", mode or "other", headsign or "")
+            index = patterns.setdefault(pattern, len(patterns))
+            service = f"{feed}:{service_id}"
+            departures.append((key, service, int(seconds), index))
+            services_used.add(service)
+            feeds_used.add(feed)
+        used = sorted(services_used)
+        cursor.execute(
+            f"SELECT feed, service_id, days, start_date, end_date FROM {schema}.services "
+            "WHERE feed || ':' || service_id = ANY(%s)",
+            (used,),
+        )
+        services = {
+            f"{feed}:{service_id}": SliceService(days=days, start=start, end=end)
+            for feed, service_id, days, start, end in cursor.fetchall()
+        }
+        cursor.execute(
+            f"SELECT feed, service_id, day, added FROM {schema}.service_dates "
+            "WHERE feed || ':' || service_id = ANY(%s)",
+            (used,),
+        )
+        exceptions = [
+            (f"{feed}:{service_id}", day, bool(added))
+            for feed, service_id, day, added in cursor.fetchall()
+        ]
+        names = ["feed", *(name for name in FEEDS_COLUMNS if name != "region")]
+        cursor.execute(
+            f"SELECT {', '.join(names)} FROM {schema}.feeds WHERE feed = ANY(%s)",
+            (sorted(feeds_used | {key.partition(":")[0] for key in keys}),),
+        )
+        feeds = {
+            row[0]: SliceFeed(
+                **{
+                    name: value
+                    for name, value in zip(names, row, strict=True)
+                    if name in SliceFeed.model_fields
+                }
+            )
+            for row in cursor.fetchall()
+        }
+    return TimetableSlice(
+        feeds=feeds,
+        stops=stops,
+        services=services,
+        exceptions=exceptions,
+        patterns=list(patterns),
+        departures=departures,
+    )
+
+
 def load_gtfs(
     connection: Any,
     region: str,
     feeds: dict[str, Path],
     *,
-    source_urls: dict[str, str] | None = None,
+    sources: dict[str, FeedSource] | None = None,
+    schema: str = "gtfs",
+    log: Any = None,
 ) -> dict[str, int]:
     """Load one summary row per stop, for each named feed, into `gtfs.stops`.
 
@@ -405,37 +1084,85 @@ def load_gtfs(
     The id has to be stable across builds: it is what keeps two agencies that both number
     a stop `1` from overwriting each other, and what lets a reload replace a feed's rows
     rather than duplicate them.
+
+    **One vintage row per feed** (M26.2), as `source = gtfs_<feed>`. Until then every feed
+    wrote `source = gtfs`, so a region with two feeds kept the vintage of whichever loaded
+    last, and a reader had no way to know there had been a first. The region's old shared
+    row is removed once its feeds have their own.
+
+    `schema` exists for the contract tier, which loads into a throwaway schema the way
+    `test_national_load.py` does, so a test run never touches a real region's rows.
     """
+    from dataclasses import replace
+
     from longrun.core.data.national import load_frame
 
-    urls = source_urls or {}
+    spec = GTFS_STOPS if schema == GTFS_STOPS.schema else replace(GTFS_STOPS, schema=schema)
+    declared = sources or {}
     counts: dict[str, int] = {}
     for feed, path in feeds.items():
+        record = describe_feed(path, feed, declared.get(feed))
         frame = summaries_to_frame(summarise_feed(path, feed), feed)
         counts[feed] = load_frame(
             connection,
             frame,
-            GTFS_STOPS,
+            spec,
             region=region,
-            vintage=f"gtfs-{feed}",
-            source_url=urls.get(feed),
+            vintage=record.vintage,
+            source=f"gtfs_{feed}",
+            source_url=record.source_url,
         )
+        # M26.5: the timetable the summary was collapsed from, for a departure board.
+        timetable = load_timetable(connection, feed, path, schema=schema)
+        record = replace(record, untimed_rows=timetable["untimed"])
+        record_feed(connection, region, record, schema=schema)
+        if log is not None:
+            log(
+                f"  gtfs {feed}: {timetable['departures']:,} departure(s) from "
+                f"{timetable['trips']:,} trip(s), {timetable['services']} service(s), "
+                f"{timetable['untimed']} untimed, {timetable['scattered_trips']} scattered"
+            )
+    if counts:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM meta.layer_vintage "
+                "WHERE layer_schema = %s AND source = 'gtfs' AND region = %s",
+                (schema, region),
+            )
+    connection.commit()
     return counts
 
 
 __all__ = [
     "BOARDABLE_LOCATION_TYPES",
     "CALENDAR_DAYS",
+    "EXPIRY_WARNING_DAYS",
+    "FEEDS_COLUMNS",
     "GTFS_STOPS",
     "ROUTE_MODES",
+    "FeedNotAZip",
+    "FeedRecord",
+    "FeedSource",
     "StopSummary",
     "added_service_days",
+    "check_feed",
     "day_types",
     "day_types_for",
+    "Departure",
+    "FeedTimetable",
+    "TIMETABLE_DDL",
+    "departures",
+    "describe_feed",
+    "load_timetable",
+    "read_timetable",
     "load_gtfs",
+    "read_feed_records",
+    "record_feed",
     "merge_service_days",
     "parse_service_date",
     "parse_time",
     "summaries_to_frame",
     "summarise_feed",
+    "timetable_slice",
+    "usable_feeds",
 ]

@@ -336,7 +336,7 @@
       "reason": null,
       "source": "transit_stops",
       "tier": null,
-      "vintage": "gtfs-mbta"
+      "vintage": null
     },
     {
       "checked": true,
@@ -345,7 +345,7 @@
       "reason": null,
       "source": "transit_stops",
       "tier": null,
-      "vintage": "gtfs-mbta"
+      "vintage": null
     },
     {
       "checked": true,

@@ -16,6 +16,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 from longrun.core.models.coverage import CoverageEntry
+from longrun.core.models.transit import DepartureBoard
 from longrun.core.models.waypoint import PlanWaypoint
 
 #: Per-segment severity, always in [0, 1]. Comparable within a scorer, not across them.
@@ -143,6 +144,11 @@ class ScorerResult(BaseModel):
     #: golden content hash - and a waypoint is free to carry a real `datetime` and a nested
     #: `LatLon`, neither of which a measurement value may be.
     waypoints: list[PlanWaypoint] = Field(default_factory=list)
+    #: Departure boards this scorer read (M26.9, ADR 0065): the finish's for `transit`, one per
+    #: bailout stop for `bailouts`. A sibling list for the reason `waypoints` is one: a board is
+    #: nested, carries datetimes, and is not a measurement, so recording one moves no
+    #: `measurements_hash`. Empty when no stop was asked about, which is most scorers.
+    departures: list[DepartureBoard] = Field(default_factory=list)
     #: Set when this result was not produced by the pass that returned it: the planned
     #: start of the pass that *was*. `None` means this pass measured it.
     #:
