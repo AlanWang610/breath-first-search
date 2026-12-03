@@ -39,9 +39,23 @@ if TYPE_CHECKING:  # pragma: no cover
 #: The cache tool a search's answer is kept under - the user's cache only.
 DISCOVERY_TOOL = "discovery.search"
 
-#: Searches one target may make. Five is enough to try the manager's name, its domain and
-#: the kind of page; past it the model is wandering, and each search is billed.
-MAX_SEARCHES_PER_TARGET = 5
+#: Web searches one *request* may make - the provider's `max_uses`. Two, because the first
+#: live run (M22) showed a manager's own page surfaces in the first queries or not at all:
+#: Roeland Park's Granada page came early, and everything after was the model wandering.
+MAX_SEARCHES_PER_TARGET = 2
+
+#: Model requests one target's search may make: an answer, and one continuation or retry.
+#: The cap the first live run did not have. `max_uses` is per *request*, and pydantic-ai's
+#: default `request_limit` is 50, so a search turn that was continued got fresh searches each
+#: time - 44 search calls for two targets, and a billed total nobody could state. With this,
+#: the worst case per target is fixed: `REQUEST_LIMIT * MAX_SEARCHES_PER_TARGET` searches.
+REQUEST_LIMIT = 2
+
+
+def worst_case(targets: int) -> tuple[int, int]:
+    """The most model requests and web searches `targets` searches can cost."""
+    return targets * REQUEST_LIMIT, targets * REQUEST_LIMIT * MAX_SEARCHES_PER_TARGET
+
 
 #: What a PAD-US manager code means, for the prompt. A code is opaque to a search engine and
 #: `padus:CITY:29`'s `name` is only the first park PAD-US listed under it.
@@ -112,6 +126,9 @@ class Discovery:
     #: URLs the model gave that its own searches never returned - dropped, and said.
     composed: list[str] = field(default_factory=list)
     reason: str | None = None
+    #: The search ran out of its requests before it answered. Never "no page": a search
+    #: that stopped is not evidence of absence, and `pages refuse` will not take it as such.
+    spent: bool = False
     searched: int = 0
     #: Web searches that returned results - what is billed per search.
     searches: int = 0
@@ -207,6 +224,13 @@ def _normal(url: str) -> str:
     return f"{scheme.lower()}{sep}{host.lower()}{slash}{path}".rstrip("/")
 
 
+def _limits() -> Any:
+    """The per-target request cap, as pydantic-ai takes it."""
+    from pydantic_ai.usage import UsageLimits
+
+    return UsageLimits(request_limit=REQUEST_LIMIT)
+
+
 def search_agent(settings: ModelSettings | None = None) -> Any:
     """The agent a target is searched with: the model, web search, and a prompted output.
 
@@ -241,9 +265,17 @@ def discover(target: Target, agent: Any, budget: Budget) -> Discovery:
         found.reason = str(exc)
         return found
     try:
-        run = agent.run_sync(prompt_for(target))
+        run = agent.run_sync(prompt_for(target), usage_limits=_limits())
     except Exception as exc:  # noqa: BLE001 - one target's failure is that target's reason
-        found.reason = f"{type(exc).__name__}: {exc}"
+        if type(exc).__name__ == "UsageLimitExceeded":
+            found.spent = True
+            found.requests = REQUEST_LIMIT
+            found.reason = (
+                f"spent its allowance ({REQUEST_LIMIT} requests, {MAX_SEARCHES_PER_TARGET} "
+                "searches each) before it answered - not evidence of no page"
+            )
+        else:
+            found.reason = f"{type(exc).__name__}: {exc}"
         return found
     output: Found = run.output
     seen = searched_urls(run.all_messages())
@@ -328,6 +360,7 @@ __all__ = [
     "DISCOVERY_TOOL",
     "MANAGER_CLASSES",
     "MAX_SEARCHES_PER_TARGET",
+    "REQUEST_LIMIT",
     "Candidate",
     "Discovery",
     "Found",
@@ -339,4 +372,5 @@ __all__ = [
     "search_agent",
     "searched_urls",
     "searches_made",
+    "worst_case",
 ]

@@ -52,6 +52,7 @@ def discover_command(
     jurisdiction: str | None = typer.Option(None, "--jurisdiction", help="One id to search."),
     bbox: str | None = typer.Option(None, "--bbox", help="W,S,E,N for --jurisdiction."),
     name: str | None = typer.Option(None, "--name", help="What --jurisdiction is called."),
+    state: str | None = typer.Option(None, "--state", help="Its state, for --jurisdiction."),
     kinds: str = typer.Option(ALL_KINDS, "--kinds", help="Comma-separated kinds to look for."),
     max_targets: int = typer.Option(10, "--max-targets", min=1, help="Searches, at most."),
     out: Path = typer.Option(DEFAULT_CANDIDATES, "--out", help="Where candidates are written."),
@@ -72,7 +73,7 @@ def discover_command(
         if not bbox:
             typer.echo("error: --jurisdiction needs --bbox W,S,E,N", err=True)
             raise typer.Exit(code=2)
-        found = [_explicit_target(jurisdiction, bbox, name, wanted)]
+        found = [_explicit_target(jurisdiction, bbox, name, wanted, state)]
     else:
         route, root, pins = _route_inputs(golden, route_path, fixtures, snapshot_path)
         found = route_targets(route, root, pins, wanted, book)
@@ -83,13 +84,27 @@ def discover_command(
     for index, target in enumerate(found):
         place = target.extent.get("nps_unit") or ",".join(f"{v:g}" for v in target.extent["bbox"])
         typer.echo(f"[{index}] {target.jurisdiction} ({target.name}) at {place}: {target.kinds}")
+    from longrun.agent.discovery import worst_case
+
+    requests, searches = worst_case(len(found))
+    typer.echo(
+        f"worst case: {len(found)} target(s) x {requests // len(found)} request(s), "
+        f"at most {searches} web search(es) and {requests} model request(s)"
+    )
     if dry_run:
         typer.echo(f"{len(found)} target(s); --dry-run searched none")
         return
-
-    searched = _search(found[:max_targets])
     if len(found) > max_targets:
-        typer.echo(f"searched the first {max_targets} of {len(found)} targets (--max-targets)")
+        # Refused, not truncated: which targets a capped run would drop is a decision about
+        # spend, and it is the person's (M22 correction).
+        typer.echo(
+            f"error: {len(found)} targets, past --max-targets {max_targets}; name one with "
+            "--jurisdiction, or raise --max-targets knowing the worst case above",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+    searched = _search(found)
     write_candidates(out, searched)
     typer.echo(f"wrote {out}: review with `longrun pages show {out} --target N --candidate M`")
 
@@ -206,7 +221,9 @@ def route_targets(
     return list(targets.values())
 
 
-def _explicit_target(jurisdiction: str, bbox: str, name: str | None, kinds: list[str]) -> Target:
+def _explicit_target(
+    jurisdiction: str, bbox: str, name: str | None, kinds: list[str], state: str | None = None
+) -> Target:
     from longrun.adapters.extraction.pages import Extent, _qualified
     from longrun.agent.discovery import Target
 
@@ -217,7 +234,9 @@ def _explicit_target(jurisdiction: str, bbox: str, name: str | None, kinds: list
     except ValueError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    return Target(jurisdiction=jurisdiction, name=name, kinds=kinds, extent={"bbox": box})
+    return Target(
+        jurisdiction=jurisdiction, name=name, kinds=kinds, extent={"bbox": box}, state=state
+    )
 
 
 def _route_inputs(
@@ -261,6 +280,7 @@ def write_candidates(out: Path, searched: list[Discovery]) -> None:
                 "candidates": [c.model_dump(mode="json") for c in found.candidates],
                 "composed": found.composed,
                 "reason": found.reason,
+                "spent": found.spent,
                 "searched": found.searched,
                 "searches": found.searches,
             }
@@ -486,6 +506,15 @@ def refuse_command(
         extent, wanted, read = _extent(bbox, nps_unit), kinds, list(checked)
     else:
         found_target, _, entry = _picked(candidates, target, None)
+        if entry.get("spent") and reason == "no_page" and not checked:
+            # A search that ran out of requests found nothing because it stopped, which is
+            # not evidence that there is nothing to find.
+            typer.echo(
+                "error: this target's search spent its allowance before it answered; that is "
+                "not evidence of no page - read the manager's site and pass --checked",
+                err=True,
+            )
+            raise typer.Exit(code=2)
         jurisdiction, extent = found_target["jurisdiction"], found_target["extent"]
         wanted = kinds or ",".join(found_target["kinds"])
         read = [c["url"] for c in entry.get("candidates") or []] + list(entry.get("composed") or [])
