@@ -85,10 +85,12 @@ def discover_command(
         place = target.extent.get("nps_unit") or ",".join(f"{v:g}" for v in target.extent["bbox"])
         typer.echo(f"[{index}] {target.jurisdiction} ({target.name}) at {place}: {target.kinds}")
     from longrun.agent.discovery import worst_case
+    from longrun.agent.model import BOUNDED_RETRIES, BOUNDED_TIMEOUT_S
 
     requests, searches = worst_case(len(found))
     typer.echo(
-        f"worst case: {len(found)} target(s) x {requests // len(found)} request(s), "
+        f"worst case: {len(found)} target(s) x {requests // len(found)} request(s) "
+        f"(SDK retries {BOUNDED_RETRIES}, {BOUNDED_TIMEOUT_S:.0f} s each), "
         f"at most {searches} web search(es) and {requests} model request(s)"
     )
     if dry_run:

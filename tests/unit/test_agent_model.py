@@ -192,3 +192,22 @@ def test_a_real_model_reads_a_real_request() -> None:
     assert parsed.target_km == pytest.approx(25.0, abs=2.0)
     assert parsed.start_name and "ferry" in parsed.start_name.lower()
     assert parsed.date == date(2026, 3, 15)
+
+
+def test_a_bounded_client_never_retries_and_gives_up_after_its_timeout() -> None:
+    """M22's second live discovery timed out after ten minutes, and the SDK's two default
+    retries - below where pydantic-ai counts requests - meant its cost could not be
+    stated. Discovery and tier-4 reading run on a client with neither."""
+    from longrun.agent.discovery import search_agent
+    from longrun.agent.model import BOUNDED_RETRIES, BOUNDED_TIMEOUT_S, bounded_model
+
+    settings = ModelSettings(name="anthropic:claude-sonnet-5", key="k")
+    model = bounded_model(settings)
+    assert (model.client.max_retries, model.client.timeout) == (0, 180.0)
+    assert (BOUNDED_RETRIES, BOUNDED_TIMEOUT_S) == (0, 180.0)
+
+    searcher = search_agent(settings).model
+    assert (searcher.client.max_retries, searcher.client.timeout) == (0, 180.0)
+
+    reader = build_agent(intent.Intent, "x", settings, bounded=True).model
+    assert (reader.client.max_retries, reader.client.timeout) == (0, 180.0)

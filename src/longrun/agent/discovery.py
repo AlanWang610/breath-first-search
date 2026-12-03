@@ -53,8 +53,16 @@ REQUEST_LIMIT = 2
 
 
 def worst_case(targets: int) -> tuple[int, int]:
-    """The most model requests and web searches `targets` searches can cost."""
-    return targets * REQUEST_LIMIT, targets * REQUEST_LIMIT * MAX_SEARCHES_PER_TARGET
+    """The most model requests and web searches `targets` searches can cost.
+
+    Counted at the wire: each of `REQUEST_LIMIT` requests may be sent `1 + BOUNDED_RETRIES`
+    times, and every attempt can run its own `MAX_SEARCHES_PER_TARGET` server-side searches.
+    `BOUNDED_RETRIES` is 0, so this is requests x searches - and it says so in the sum.
+    """
+    from longrun.agent.model import BOUNDED_RETRIES
+
+    attempts = targets * REQUEST_LIMIT * (1 + BOUNDED_RETRIES)
+    return attempts, attempts * MAX_SEARCHES_PER_TARGET
 
 
 #: What a PAD-US manager code means, for the prompt. A code is opaque to a search engine and
@@ -241,9 +249,13 @@ def search_agent(settings: ModelSettings | None = None) -> Any:
     from pydantic_ai import Agent, PromptedOutput
     from pydantic_ai.capabilities import WebSearch
 
+    from longrun.agent.model import bounded_model
+
     settings = settings or settings_from_env()
     return Agent(
-        settings.name,
+        # No SDK retries and a 180-second timeout, so the worst case printed before a run is
+        # the worst case at the wire (M22).
+        bounded_model(settings),
         output_type=PromptedOutput(Found),
         instructions=prompts.DISCOVERY,
         capabilities=[WebSearch(max_uses=MAX_SEARCHES_PER_TARGET)],

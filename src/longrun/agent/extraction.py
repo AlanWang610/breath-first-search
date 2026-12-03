@@ -37,7 +37,9 @@ def page_reader(settings: ModelSettings | None = None, *, agent: Any = None) -> 
             # for a reader (M22.11), and one with no key should not pay for the import.
             return None
         try:
-            agent = build_agent(Extraction, prompts.EXTRACTION, settings)
+            # Bounded: a recording states its readings up front, and an SDK retry would
+            # be a second reading nothing counted (M22).
+            agent = build_agent(Extraction, prompts.EXTRACTION, settings, bounded=True)
         except ModelUnavailable:
             return None
 
