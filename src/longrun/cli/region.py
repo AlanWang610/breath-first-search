@@ -825,8 +825,11 @@ def region_init(
     index = json.loads(
         _national(derive.GEOFABRIK_INDEX, "geofabrik-index-v1.json", refresh).read_text()
     )
-    extract = derive.choose_extract(shape, index)
-    typer.echo(f"  osm: {extract.id if extract else 'no single extract contains it'}")
+    extracts = derive.choose_extracts(shape, index)
+    typer.echo(
+        "  osm: "
+        + (" + ".join(e.id for e in extracts) or f"no {derive.MOST_PARTS} extracts cover it")
+    )
 
     try:
         answer = httpx.get(derive.WBD_HUC4_QUERY, params=derive.wbd_params(bounds), timeout=60)
@@ -847,16 +850,21 @@ def region_init(
     )
 
     extract_mb: float | None = None
-    if fetch and extract is not None:
-        from longrun.regions.clip import clip_pbf
+    if fetch and extracts:
+        from longrun.regions.clip import clip_extracts
 
-        source = Path("data/osm") / extract.filename
-        if not source.exists():
-            typer.echo(f"  downloading {extract.url}")
-            _download(extract.url, source, md5_url=extract.md5_url)
-        clipped = Path(f"data/osm/{name}.osm.pbf")
-        extract_mb = clip_pbf(
-            source, clipped, bounds, log=lambda line: typer.echo(f"  {line}")
+        sources: list[Path] = []
+        for extract in extracts:
+            source = Path("data/osm") / extract.filename
+            if not source.exists():
+                typer.echo(f"  downloading {extract.url}")
+                _download(extract.url, source, md5_url=extract.md5_url)
+            sources.append(source)
+        extract_mb = clip_extracts(
+            sources,
+            Path(f"data/osm/{name}.osm.pbf"),
+            bounds,
+            log=lambda line: typer.echo(f"  {line}"),
         ).size_mb
         for feed in feeds:
             target = Path(f"data/gtfs/{name}/{feed.key}.zip")
@@ -871,7 +879,7 @@ def region_init(
     found = derive.Derived(
         name=name,
         bounds=bounds,
-        extract=extract,
+        extracts=extracts,
         basins=basins,
         feeds=feeds,
         port=port,

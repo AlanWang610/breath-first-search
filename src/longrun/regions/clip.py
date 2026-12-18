@@ -17,12 +17,20 @@ that node and the segment silently shortens. This reproduces `osmium extract
 
 Uses pyosmium's native `IdTracker` (a dense id set, so step 4 costs bits per id, not a
 Python set of sixty million ints). Needs the `ingest` extra.
+
+A region across a state line is read from two state extracts rather than the multi-state one
+holding both (`regions.init.choose_extracts`), so each is clipped on its own and the parts
+merged with `merge_pbf`. Clipping first keeps the merge small: osmium's merge reader holds its
+inputs in memory, and a clipped part is tens of megabytes where a state is hundreds. A way
+that crosses the line is in both states' extracts, complete, so it is in both parts; the
+merge keeps one copy, and writes nodes, then ways, then relations, each in id order, which is
+the order GraphHopper's reader expects.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -116,3 +124,90 @@ def clip_pbf(
         size_mb=size_mb,
         seconds=time.monotonic() - started,
     )
+
+
+def merge_pbf(
+    parts: Sequence[Path],
+    outfile: Path,
+    bbox: tuple[float, float, float, float],
+    *,
+    log: Callable[[str], None] = print,
+) -> Clipped:
+    """Merge clipped parts into one sorted, de-duplicated file - one copy of a shared way."""
+    import osmium
+
+    started = time.monotonic()
+    reader = osmium.MergeInputReader()
+    for part in parts:
+        reader.add_file(str(part))
+
+    header = osmium.io.Header()
+    header.add_box(osmium.osm.Box(*bbox))
+    header.set("generator", "longrun regions.clip (pyosmium, merged)")
+    if outfile.exists():
+        outfile.unlink()
+    writer = osmium.SimpleWriter(str(outfile), header=header, overwrite=True)
+    copy = _Copy(writer)
+    try:
+        reader.apply(copy, simplify=True)
+    finally:
+        writer.close()
+
+    size_mb = outfile.stat().st_size / 1e6
+    log(
+        f"merged {len(parts)} parts: {copy.counts['n']:,} nodes, {copy.counts['w']:,} ways, "
+        f"{copy.counts['r']:,} relations -> {outfile} ({size_mb:.1f} MB)"
+    )
+    return Clipped(
+        nodes=copy.counts["n"],
+        ways=copy.counts["w"],
+        relations=copy.counts["r"],
+        size_mb=size_mb,
+        seconds=time.monotonic() - started,
+    )
+
+
+def clip_extracts(
+    sources: Sequence[Path],
+    outfile: Path,
+    bbox: tuple[float, float, float, float],
+    *,
+    relation_depth: int = 0,
+    log: Callable[[str], None] = print,
+) -> Clipped:
+    """Clip one extract to `outfile`, or several to parts that are then merged into it.
+
+    What `region-init --fetch` and `clip_pbf.py` both call, so a region read from two
+    states is built the same way from either.
+    """
+    if len(sources) == 1:
+        return clip_pbf(sources[0], outfile, bbox, relation_depth=relation_depth, log=log)
+    parts = [outfile.with_suffix(f".part{number}.pbf") for number in range(len(sources))]
+    try:
+        for source, part in zip(sources, parts, strict=True):
+            log(f"clipping {source.name}")
+            clip_pbf(source, part, bbox, relation_depth=relation_depth, log=log)
+        return merge_pbf(parts, outfile, bbox, log=log)
+    finally:
+        for part in parts:
+            part.unlink(missing_ok=True)
+
+
+class _Copy:
+    """An osmium handler that writes what it is handed, counting as it goes."""
+
+    def __init__(self, writer: object) -> None:
+        self.writer = writer
+        self.counts = {"n": 0, "w": 0, "r": 0}
+
+    def node(self, node: object) -> None:
+        self.counts["n"] += 1
+        self.writer.add_node(node)  # type: ignore[attr-defined]
+
+    def way(self, way: object) -> None:
+        self.counts["w"] += 1
+        self.writer.add_way(way)  # type: ignore[attr-defined]
+
+    def relation(self, relation: object) -> None:
+        self.counts["r"] += 1
+        self.writer.add_relation(relation)  # type: ignore[attr-defined]

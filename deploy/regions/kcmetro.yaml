@@ -17,13 +17,14 @@
 name: kcmetro
 polygon: kcmetro.geojson
 
-# Clipped from Geofabrik us-midwest-latest (2.3 GB), which covers both Kansas and Missouri -
-# so one existing `clip_pbf.py` run serves a two-state region and the script needed no
-# change. The per-state extracts would have needed merging first.
+# Clipped from Geofabrik's Kansas and Missouri extracts (119 + 202 MB), each clipped and the
+# parts merged (M30.2) - first built from us-midwest (2.56 GB), which holds both states but
+# is eight times the download for a box forty kilometres wide. A way over State Line Road is
+# in both states' extracts, whole, so the merge keeps one copy of it.
 #
 #   uv run python deploy/graphhopper/scripts/clip_pbf.py \
-#       data/osm/us-midwest-latest.osm.pbf data/osm/kcmetro.osm.pbf \
-#       --bbox -94.80,38.94,-94.40,39.22
+#       data/osm/kansas-latest.osm.pbf data/osm/missouri-latest.osm.pbf \
+#       data/osm/kcmetro.osm.pbf --bbox -94.80,38.94,-94.40,39.22
 osm_extract: ../../data/osm/kcmetro.osm.pbf
 
 # 1030 Lower Missouri (the Blue River through Kansas City is HUC8 10300101), 1027 Kansas -

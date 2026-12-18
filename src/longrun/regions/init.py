@@ -7,8 +7,10 @@ downloaded one by one, and a port picked in `routers.yaml`. Each of those has a 
 source that can answer it:
 
 * **the OSM extract** - Geofabrik's `index-v1.json`, which carries every extract's boundary.
-  The smallest one that contains the polygon is chosen, so a region inside one state reads a
-  state extract and one straddling two reads the sub-region that holds both.
+  The cover of least total area, in at most `MOST_PARTS` extracts, is chosen: a region inside
+  one state reads that state, and one straddling a state line reads the two states, clipped
+  each and merged - not the sub-region that holds both, which for Portland-Vancouver is
+  `us-west` at 3.45 GB against Oregon and Washington's 624 MB together.
 * **HUC4** - the USGS Watershed Boundary Dataset's map service, asked which four-digit
   basins the polygon's box touches. The Kansas City spec was hand-written with two; the
   service names three (1024 Missouri-Nishnabotna clips the north edge).
@@ -16,7 +18,8 @@ source that can answer it:
   the region's. A feed whose box spans many times the region's (Amtrak, Megabus) is an
   intercity operator, reported and left out - its stops inside the region are a sliver of a
   national timetable, and loading the whole of it is a different decision.
-* **the port and heap** - the next free pair in `routers.yaml`, and a heap sized by area.
+* **the port and heap** - the next free pair in `routers.yaml`, and a heap sized by the
+  clipped extract.
 
 What none of them can answer is said rather than guessed: FCC mobile coverage still arrives
 by hand (its CDN refuses non-browser requests), and a GTFS feed's licence is recorded as the
@@ -40,6 +43,10 @@ MDB_CATALOG = "https://files.mobilitydatabase.org/feeds_v2.csv"
 
 #: A feed whose stated box is this many times the region's box is treated as intercity.
 NATIONAL_RATIO = 25.0
+
+#: The most extracts a region is read from. Three meets a corner where three states touch;
+#: past that the one enclosing sub-region is the saner download.
+MOST_PARTS = 3
 
 #: Heap by the clipped extract's size in MB. Not by area, which was tried and does not
 #: predict it: the Ozarks' box is 0.14 square degrees and serves on 1g, Boston's is 0.012 and
@@ -91,7 +98,7 @@ class Derived:
 
     name: str
     bounds: tuple[float, float, float, float]
-    extract: Extract | None
+    extracts: list[Extract]
     basins: list[Basin]
     feeds: list[Feed]
     port: int
@@ -99,11 +106,26 @@ class Derived:
     notes: list[str] = field(default_factory=list)
 
 
-def choose_extract(shape: Any, index: Mapping[str, Any]) -> Extract | None:
-    """The smallest Geofabrik extract whose boundary contains the region, or `None`."""
+def choose_extracts(
+    shape: Any, index: Mapping[str, Any], *, most: int = MOST_PARTS
+) -> list[Extract]:
+    """The Geofabrik extracts to read the region from: the cover of least total area.
+
+    A single extract that contains the polygon is a cover of one, so a region inside a state
+    gets that state. A region across a state line gets the states, because the smallest
+    *single* extract holding both is a multi-state sub-region several times their size -
+    Kansas City's is `us-midwest`, 2.3 GB, to read a box forty kilometres wide. Area stands
+    in for download size, which the index does not carry. Geofabrik's boundaries overlap a
+    little at their edges, so adjacent states' union covers the line between them.
+
+    Empty when nothing in `most` extracts covers it.
+    """
+    from itertools import combinations
+
+    from shapely import unary_union
     from shapely.geometry import shape as to_shape
 
-    best: Extract | None = None
+    touching: list[tuple[Extract, Any]] = []
     for feature in index.get("features", []):
         props = feature.get("properties") or {}
         url = (props.get("urls") or {}).get("pbf")
@@ -111,11 +133,21 @@ def choose_extract(shape: Any, index: Mapping[str, Any]) -> Extract | None:
         if not url or not geometry:
             continue
         boundary = to_shape(geometry)
-        if not boundary.contains(shape):
+        if not boundary.intersects(shape):
             continue
-        if best is None or boundary.area < best.area:
-            best = Extract(id=str(props.get("id")), url=str(url), area=float(boundary.area))
-    return best
+        touching.append(
+            (Extract(id=str(props.get("id")), url=str(url), area=float(boundary.area)), boundary)
+        )
+
+    best: tuple[float, list[Extract]] | None = None
+    for size in range(1, most + 1):
+        for combo in combinations(touching, size):
+            total = sum(extract.area for extract, _ in combo)
+            if best is not None and total >= best[0]:
+                continue
+            if unary_union([boundary for _, boundary in combo]).contains(shape):
+                best = (total, sorted((extract for extract, _ in combo), key=lambda e: e.id))
+    return best[1] if best else []
 
 
 def wbd_params(bounds: tuple[float, float, float, float]) -> dict[str, str]:
@@ -249,17 +281,20 @@ def render_spec(derived: Derived, *, polygon_file: str, on: date) -> str:
         f"polygon: {polygon_file}",
         "",
     ]
-    if derived.extract is not None:
+    if derived.extracts:
         minx, miny, maxx, maxy = derived.bounds
+        ids = " + ".join(f"`{extract.id}`" for extract in derived.extracts)
         lines += [
-            f"# Clipped from Geofabrik's `{derived.extract.id}`, the smallest extract whose",
-            "# boundary contains the polygon:",
-            f"#   {derived.extract.url}",
+            f"# Clipped from Geofabrik's {ids}, the least-area cover of the polygon"
+            + (", each clipped and then merged:" if len(derived.extracts) > 1 else ":"),
+            *(f"#   {extract.url}" for extract in derived.extracts),
             f"#   bbox {minx},{miny},{maxx},{maxy}",
             f"osm_extract: ../../data/osm/{derived.name}.osm.pbf",
         ]
     else:
-        lines += ["# No single Geofabrik extract contains this polygon; clip one by hand."]
+        lines += [
+            f"# No {MOST_PARTS} or fewer Geofabrik extracts cover this polygon; clip one by hand."
+        ]
     lines += ["", "# From the USGS Watershed Boundary Dataset, four-digit basins the box meets:"]
     if derived.basins:
         lines += ["huc4:"]
@@ -299,13 +334,14 @@ def render_spec(derived: Derived, *, polygon_file: str, on: date) -> str:
 __all__ = [
     "GEOFABRIK_INDEX",
     "MDB_CATALOG",
+    "MOST_PARTS",
     "WBD_HUC4_QUERY",
     "Basin",
     "Derived",
     "Extract",
     "Feed",
     "basins_from_wbd",
-    "choose_extract",
+    "choose_extracts",
     "feeds_from_catalog",
     "heap_for",
     "next_port",
