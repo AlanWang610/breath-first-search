@@ -171,6 +171,21 @@ class ChooseEdit(RangeEdit):
     )
 
 
+class RerouteEdit(BaseModel):
+    """`longrun edit reroute`: draw the line again through the request as it now stands.
+
+    No geometry and no router URL. The waypoints and avoid areas are the stored request's -
+    what a via or an avoid edit left there - and the router is the API's own, the one a
+    submitted plan was drawn on. A body that named a router would let a browser point the
+    server at an arbitrary URL, which is not a gesture.
+    """
+
+    only: list[str] = Field(
+        default_factory=list,
+        description="Scorers to re-run; the rest are carried. Empty means all of them.",
+    )
+
+
 class VerdictSubmission(BaseModel):
     """What the Judge panel sends: the fields `longrun label verdict` takes, and no others.
 
@@ -520,7 +535,7 @@ def create_app(
         jobs.resume(job_id, answer.choice, work)
         return _job_view(jobs, job_id, jobs.status(job_id))
 
-    # --- the five gestures (scope 10.3, M12.2) --------------------------------------
+    # --- the gestures (scope 10.3: five in M12.2, `reroute` in M32) ------------------
     #
     # Every one of them takes an **id** and never a path (ADR 0036), and every one of them
     # is a `jobs.submit(work)` rather than work done on the handler's thread. `submit` is
@@ -603,7 +618,7 @@ def create_app(
 
         The line is left where it is, and the job says so. Drawing one through the new
         point is a routing call against a policy that was frozen when the plan began, and
-        that is `longrun edit reroute` - see the note on `_line_was_drawn_without`.
+        that is `/reroute` - see the note on `_line_was_drawn_without`.
         """
         path = _writable(plan_id)
         try:
@@ -680,6 +695,39 @@ def create_app(
             lambda report: _choose_alternative(
                 path, plan_id, edit.start_m, edit.end_m, points, set(edit.only) or None, report
             ),
+        )
+
+    @app.post("/api/plans/{plan_id}/reroute", status_code=202)
+    async def reroute_plan(plan_id: str, edit: RerouteEdit) -> JobView:
+        """Draw the line again through the stored request, and re-score it (scope 10.3).
+
+        This is what makes a via and an avoid area take effect from the map. Until M32 the
+        two edits stored the gesture and said "re-route to honour it", and re-routing meant
+        a shell. The endpoint was held back as a write path the hermetic suite could not
+        reach; it reaches it the way `_run_plan` is reached, with the router stubbed, and
+        the contract tier draws through a real one.
+
+        Refused synchronously: a plan with no start and end (repair mode - there is nothing
+        to route between) and a scorer nobody answers to. A router that is down is the
+        job's failure, in its event log, because finding that out is the work.
+        """
+        import anyio
+
+        from longrun.core.scorers.registry import SCORERS
+
+        path = _writable(plan_id)
+        if unknown := sorted(set(edit.only) - set(SCORERS)):
+            raise HTTPException(status_code=422, detail=f"no scorer answers to {unknown}")
+        if not await anyio.to_thread.run_sync(_has_endpoints, path):
+            raise HTTPException(
+                status_code=422,
+                detail="this plan's request has no start and end to route between "
+                "(a repaired route is the runner's own line, not one drawn here)",
+            )
+
+        return _started(
+            plan_id,
+            lambda report: _reroute(path, plan_id, set(edit.only) or None, report),
         )
 
     @app.get("/api/regions")
@@ -859,8 +907,8 @@ def _continue_plan(pad: Any, plans: Path, report: Any) -> Any:
 #: process cannot compute a different one. Patching an avoid area into the policy the first
 #: half of a line was already drawn under would cost that invariant and buy a line that is
 #: half one thing and half another. The honest option is a whole re-route, which is a
-#: routing call, which is `longrun edit reroute` - see the PR and `ui/README.md` for why it
-#: is not an endpoint.
+#: routing call: `POST /api/plans/{id}/reroute` from the map (M32), `longrun edit reroute`
+#: from a shell.
 _line_was_drawn_without = "the stored line was drawn without it; re-route to honour it"
 
 
@@ -946,12 +994,7 @@ def _choose_alternative(
     from longrun.core.geo.gpx import normalize
     from longrun.core.models.geometry import Route
     from longrun.core.models.plan import Plan
-    from longrun.core.plan.edits import lock_range, scored_at, splice
-    from longrun.core.plan.refresh import rescore_plan
-    from longrun.core.plan.scratchpad import Scratchpad
-    from longrun.core.scorers.registry import closure
-    from longrun.runtime import open_context
-    from longrun.tools.base import ToolSettings
+    from longrun.core.plan.edits import lock_range, splice
 
     plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
     replacement = Route(
@@ -968,6 +1011,87 @@ def _choose_alternative(
         f"spliced {start_m:.0f}-{end_m:.0f} m: {plan.route.length_m / 1000:.2f} -> "
         f"{line.length_m / 1000:.2f} km, and locked it"
     )
+
+    return _rescore_into(path, plan_id, stored, line, only, report)
+
+
+def _has_endpoints(path: Path) -> bool:
+    """Whether a stored plan's request names a start and an end - read off the event loop."""
+    from longrun.core.models.plan import Plan
+
+    request = Plan.model_validate_json(path.read_text(encoding="utf-8")).request
+    return request.start is not None and request.end is not None
+
+
+def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> Any:
+    """Redraw a stored plan through its request as it now stands, and re-score it.
+
+    The same sequence `longrun edit reroute` runs - `carrier`, `resolve`, `CachedRouter`,
+    `redraw` - and then the same re-score `choose` ends in, for scope 3.9's reason: the UI
+    calls the same tool, not a second copy of it. **The plan's own vector, not today's**:
+    `carrier` rebuilds the costing model from `manifest.drawn_with`, so a plan drawn with the
+    runner's fit is redrawn with that fit even if a different one has been saved since
+    (ADR 0051). The avoid areas are the request's, which is the half a drawn polygon changed.
+
+    The cache key carries the plan's own `graph_identity`, as the CLI's does, so a redraw
+    against a router rebuilt since is a miss rather than a stale hit.
+    """
+    from longrun.core.data.cache import SqliteCache, cache_path_from_env
+    from longrun.core.models.context import Budget
+    from longrun.core.models.plan import Plan
+    from longrun.core.plan.edits import carrier, redraw
+    from longrun.core.routing.cached import CachedRouter
+    from longrun.core.routing.custom_model import drawn_with
+    from longrun.core.routing.graphhopper import GraphHopperRouter
+    from longrun.regions.routers import resolve
+    from longrun.runtime import PLAN_LATENCY_BUDGET_S
+    from longrun.tools.base import ToolSettings
+
+    stored = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    request = stored.request
+    if request.start is None or request.end is None:  # pragma: no cover - the handler refuses
+        raise ValueError("this plan's request has no start and end to route between")
+    waypoints = [request.start, *request.via, request.end]
+    pad = carrier(stored)
+    if stored.manifest.drawn_with is None:
+        report("this plan records no vector (repair mode, or stored before M24): neutral")
+        stored = stored.model_copy(
+            update={"manifest": stored.manifest.model_copy(update={"drawn_with": drawn_with(None)})}
+        )
+    else:
+        report(f"drawing with the plan's own vector: {stored.manifest.drawn_with.text}")
+
+    settings = ToolSettings.from_env()
+    with SqliteCache(
+        settings.cache_path or cache_path_from_env(), offline=settings.offline
+    ) as cache:
+        chosen = resolve(waypoints, explicit=settings.router_url)
+        router = CachedRouter(
+            GraphHopperRouter(chosen.url),
+            cache,
+            Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S),
+            graph=stored.manifest.snapshot.graph_identity,
+        )
+        report(f"routing {len(waypoints)} point(s) through {chosen.note}")
+        line = redraw(pad, router)
+    report(f"redrew {stored.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
+    return _rescore_into(path, plan_id, stored, line, only, report)
+
+
+def _rescore_into(
+    path: Path, plan_id: str, stored: Any, line: Any, only: set[str] | None, report: Any
+) -> Any:
+    """Score an edited line against the stored plan, write it, and say what the carry cost.
+
+    Shared by `choose` and `reroute` because they differ only in where the new line came
+    from - the split `cli/edit.py`'s `_rescore` makes for the same two commands.
+    """
+    from longrun.core.plan.edits import scored_at
+    from longrun.core.plan.refresh import rescore_plan
+    from longrun.core.plan.scratchpad import Scratchpad
+    from longrun.core.scorers.registry import closure
+    from longrun.runtime import open_context
+    from longrun.tools.base import ToolSettings
 
     wanted = closure(only) if only is not None else None
     if only is not None and wanted is not None and (added := sorted(set(wanted) - only)):

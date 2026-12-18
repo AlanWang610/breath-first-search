@@ -100,3 +100,16 @@ it, and a verdict changes no plan and has nothing to return but a receipt. Its r
 person acts on while the route is still on the screen, which is the argument this ADR
 already makes for the refusals that *are* synchronous. It answers `201` or `422` with
 `check_verdict`'s sentences, and writes into the ledger (ADR 0048), never into `plans/`.
+
+## Addendum, 2026-12-18 (M32): how `reroute` reached a browser
+
+"What this does not decide" left `longrun edit reroute` without an endpoint because it needs
+a router. `POST /api/plans/{id}/reroute` now takes an id like every write here, and its
+answer to "a router the API is allowed to reach" is the narrowest one available: **the
+API's own** - `LONGRUN_GRAPHHOPPER_URL`, else the region its waypoints fall in, through the
+same `regions.routers.resolve` the CLI uses. The body carries an optional `only` and
+nothing else. A body that could name a router URL would let a page point the server at an
+arbitrary host, which is the same class of hole as a body that names a path.
+
+It is a job, like `choose`, and it re-scores in the same job for the same reason: a plan
+carrying a redrawn line and measurements of the old one is the state M11 exists to prevent.

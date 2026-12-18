@@ -56,6 +56,8 @@ different ground after one (ADR 0032). Then:
   an avoid area travels inside `custom_model` and the router's cache key is hashed from it.
   An area over the cap comes back refused with its size, which is something you can act on
   by drawing a smaller one.
+- **Re-route**: draw the whole line again through the request as it now stands — the
+  gesture that makes a via and an avoid area count (M32, below).
 
 Every one of those is a `POST /api/plans/{id}/...` that wraps the same `core.plan.edits`
 function `longrun edit` calls, and every one takes an **id and never a path** (ADR 0036).
@@ -65,7 +67,14 @@ Each returns a job, so an edit polls exactly the way a plan does.
 frozen and resolved once, persisted so a resume in another process cannot compute a
 different one; patching an area into the policy the first half of a line was drawn under
 would buy a line that is half one thing and half another. The honest option is a whole
-re-route, which is a routing call — `longrun edit reroute`, from a shell with a router.
+re-route, which is a routing call: **Re-route** (M32), which draws the whole line again
+through the request as it now stands — with the vector the plan was drawn with, not
+whatever fit has been saved since (ADR 0051) — and re-scores it in the same job, as
+`longrun edit reroute` does from a shell. It routes on the API's own router
+(`LONGRUN_GRAPHHOPPER_URL`, else the region the points fall in); the body names no URL,
+because a browser that could point the server at one would not be making a gesture. A
+repaired plan has no start and end to draw between, so the button is off and the page says
+why.
 
 ## What it records about you (M23)
 
@@ -161,6 +170,7 @@ scores for itself from `tests/golden/routes/` (ADR 0041 — nothing is committed
 | **choose** | a drawn line spliced in, auto-locked as the runner's, re-scored offline against the golden's fixtures, and the unmeasured middle drawn as a break rather than as flat ground |
 | **timeline scrub** | the distance named, the cursor drawn, the map marker walking the route, and all of it cleared on leaving the strip |
 | **draw with** | the vector choice the form offers with and without a saved fit (written to the suite's own profile), and the two flags each choice sends — read off an intercepted `POST /api/plans`; a plan with no recorded vector says so |
+| **re-route** | on a repaired plan the button is off and the reason is on the page; the redraw itself is the API tests' (stubbed router) and the contract tier's (a live one) |
 | **the camera across a write** | a pan survives a lock, its poll and its re-render; `Fit to route` brings it back; a different plan still refits |
 
 The last row is the one M12 flagged as the reason M12.4 exists and nothing checked.
@@ -188,15 +198,16 @@ blue. Both are fixed; neither was reachable without a browser.
 `api/` reaches `tools/` only by importing the same `core/` functions those tools wrap,
 never through `MCPServer` itself — that is a second integration, not a panel. Deferred
 three times now, so M16 wrote the argument down:
-[ADR 0044](../docs/decisions/0044-the-chat-pane-is-a-second-integration.md), which also
-names the cheap experiment that would settle it — a *question* panel over the
-`needs_input` job state that already exists, which needs no new integration and no model
-call.
+[ADR 0044](../docs/decisions/0044-the-chat-pane-is-a-second-integration.md). The cheap
+experiment it names — a *question* panel over the `needs_input` job state — is not still
+to build: the Job panel has rendered the parked question and posted the answer to
+`/api/jobs/{id}/resume` since M7.2, two milestones before the ADR proposed it (amended in
+M32). What it lacks is evidence of use, and that is the runner's to give.
 
-**A re-route endpoint.** `longrun edit reroute` needs a GraphHopper server, which the
-hermetic suite does not have and must not reach, so an endpoint for it would be an
-untested write path. The UI says what to run instead rather than offering a button that
-only works on a developer's machine.
+**A re-route endpoint** was listed here until M32, as a write path the hermetic suite could
+not reach. It reaches it the way `_run_plan` is reached — `GraphHopperRouter` stubbed where
+it is imported from, in `tests/unit/test_api.py` — and `tests/contract/test_reroute_live.py`
+draws through a real router once one is served (M27 made that possible on this host).
 
 The earlier version of this section said `api/` exposed no write path and that "what is
 missing is the endpoints and the map interactions, not the capability". **That sentence
