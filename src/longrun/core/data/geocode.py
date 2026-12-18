@@ -25,8 +25,26 @@ from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
 if TYPE_CHECKING:  # pragma: no cover
-    from longrun.core.models.context import ScorerContext
+    from typing import Protocol
+
+    from longrun.core.data.base import Cache
+    from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon
+
+    class Lookups(Protocol):
+        """What a lookup needs: a cache to go through and a budget to charge (M28).
+
+        A `ScorerContext` is one. So is the pair a sentence is read with before any route
+        exists, which is why this is not typed as the context - the MCP `geocode` tool had to
+        build a one-point stand-in route to get one.
+        """
+
+        @property
+        def cache(self) -> Cache: ...
+
+        @property
+        def budget(self) -> Budget: ...
+
 
 NOMINATIM_ROOT = "https://nominatim.openstreetmap.org/search"
 USER_AGENT_ENV_VAR = "LONGRUN_NOMINATIM_USER_AGENT"
@@ -153,7 +171,7 @@ def parse_places(payload: Any) -> list[Place]:
     return out
 
 
-def geocode(query: str, ctx: ScorerContext, *, limit: int = 5) -> Geocoded:
+def geocode(query: str, ctx: Lookups, *, limit: int = 5) -> Geocoded:
     """Look a place name up, through the cache like every other external source."""
     contact = user_agent()
     if contact is None:

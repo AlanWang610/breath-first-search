@@ -106,6 +106,17 @@ def plan(
         False, "--remote-rasters", help="Read 3DEP and canopy over the network."
     ),
     utc_offset: float | None = typer.Option(None, "--utc-offset", help="Hours from UTC."),
+    say: str | None = typer.Option(
+        None,
+        "--say",
+        help="The request in words (scope 1). Needs a model or a recorded reading.",
+    ),
+    today: datetime | None = typer.Option(
+        None,
+        "--today",
+        formats=["%Y-%m-%d"],
+        help="The day --say's relative words ('Saturday') are read against. Default: today.",
+    ),
 ) -> None:
     """Route between points and score the result through the scope 8.1 loop."""
     from longrun.core.routing.graphhopper import GraphHopperRouter
@@ -127,6 +138,32 @@ def plan(
         start_window = start_window or asked.get("start_window")
         avoid_name = avoid_name or [str(name) for name in asked.get("avoid_names", [])]
         avoid_polygon = avoid_polygon or [Path(p) for p in asked.get("avoid_polygons", [])]
+        say = say or asked.get("say")
+        today = today or _as_datetime(asked.get("today"))
+
+    # Either door turns no-miss mode on, as `repair` has always done and this had not:
+    # golden and contract runs export the variable rather than passing the flag.
+    offline = offline or offline_from_env()
+    store = cache_path or cache_path_from_env()
+    # Made here rather than beside the cache, because reading a sentence is part of the
+    # plan: its model call and its lookups are charged to the plan's budget, and its time
+    # to the plan's ~180 s (scope 6.4).
+    budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
+
+    if say is not None:
+        if start_point or end_point or via:
+            typer.echo("error: give --say or --from/--to/--via, not both", err=True)
+            raise typer.Exit(code=2)
+        said = _read_say(
+            say, today=(today or datetime.now()).date(), store=store, offline=offline, budget=budget
+        )
+        start_point = start_point or said.get("from")
+        end_point = end_point or said.get("to")
+        via = said.get("via", [])
+        date = date or said.get("date")
+        start = said.get("start", start) if start == "07:00" else start
+        target_km = target_km if target_km is not None else said.get("target_km")
+        avoid_name = avoid_name or said.get("avoid_names", [])
 
     if not start_point:
         typer.echo("error: give --from, or a request file with a `from` key", err=True)
@@ -172,18 +209,13 @@ def plan(
             f"scoring at {window.earliest:%H:%M} and sweeping the rest"
         )
 
-    # Either door turns no-miss mode on, as `repair` has always done and this had not:
-    # golden and contract runs export the variable rather than passing the flag.
-    offline = offline or offline_from_env()
     snapshot = _snapshot(snapshot_path)
 
     # The cache is opened *before* the router, because the router is wrapped in it. Until
     # M5.4 nothing cached a route and nothing charged one to the budget, so scope 6.4's
     # 200-call cap counted forecasts and adapters and not the calls scope 8.1 step 6 makes
     # most of - and no golden could replay a reroute, which is the loop's whole subject.
-    store = cache_path or cache_path_from_env()
     with SqliteCache(store, offline=offline) as cache:
-        budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
         # M9: five regions, five graphs, five ports. Resolved from the waypoints unless
         # `--region` or `--router` says otherwise, and never guessed - a route whose ends fall
         # in two regions, or in none, falls back to the single-region default and says so,
@@ -320,6 +352,75 @@ def _as_datetime(value: Any) -> datetime | None:
     if isinstance(value, date_type):
         return datetime(value.year, value.month, value.day)
     return datetime.strptime(str(value), "%Y-%m-%d")
+
+
+def _read_say(
+    text: str, *, today: Any, store: Path | str, offline: bool, budget: Budget
+) -> dict[str, Any]:
+    """Scope 8.1 step 1 from the command line: a sentence becomes this command's options.
+
+    Everything understood is printed before anything is routed, because a misread sentence
+    produces a confident plan for the wrong run, and the runner is the only one who can see
+    that it was misread. Anything the sentence said that no option holds is printed as not
+    acted on, never dropped silently.
+    """
+    from longrun.agent.sentence import read_sentence
+
+    with SqliteCache(store, offline=offline) as cache:
+        reading = read_sentence(text, today=today, cache=cache, budget=budget)
+
+    if reading.intent is None:
+        typer.echo(f"error: could not read the sentence: {reading.reason}", err=True)
+        raise typer.Exit(code=2)
+    intent = reading.intent
+    source = "recorded reading" if reading.recorded else "model"
+    typer.echo(f"read ({source}): {text!r}")
+
+    out: dict[str, Any] = {}
+    for label, resolved in (("from", reading.start), ("to", reading.end)):
+        if resolved is None:
+            continue
+        typer.echo(f"  {label}: {resolved.name!r} -> " + _describe(resolved))
+        if resolved.point is not None:
+            out[label] = f"{resolved.point.lat:.6f},{resolved.point.lon:.6f}"
+    for resolved in reading.via:
+        typer.echo(f"  via: {resolved.name!r} -> " + _describe(resolved))
+        if resolved.point is not None:
+            out.setdefault("via", []).append(f"{resolved.point.lat:.6f},{resolved.point.lon:.6f}")
+    if reading.unresolved:
+        names = ", ".join(repr(r.name) for r in reading.unresolved)
+        typer.echo(
+            f"error: could not place {names}; say it differently or give --from/--to", err=True
+        )
+        raise typer.Exit(code=2)
+    if intent.loop and "to" not in out and "from" in out:
+        out["to"] = out["from"]
+        typer.echo("  a loop: it ends where it starts")
+
+    if intent.date is not None:
+        out["date"] = datetime(intent.date.year, intent.date.month, intent.date.day)
+        typer.echo(f"  date: {intent.date.isoformat()}")
+    if intent.start_time:
+        out["start"] = intent.start_time
+        typer.echo(f"  start: {intent.start_time}")
+    if intent.target_km is not None:
+        out["target_km"] = intent.target_km
+        typer.echo(f"  target: {intent.target_km:g} km")
+    if intent.avoid:
+        out["avoid_names"] = list(intent.avoid)
+        typer.echo(f"  avoid: {', '.join(intent.avoid)}")
+    if intent.notes:
+        typer.echo(f"  not acted on: {intent.notes}")
+    return out
+
+
+def _describe(resolved: Any) -> str:
+    if resolved.point is None:
+        return f"not placed ({resolved.note})"
+    where = f"{resolved.point.lat:.5f},{resolved.point.lon:.5f}"
+    named = f" ({resolved.place})" if resolved.place else ""
+    caveat = f" - {resolved.note}" if resolved.note else ""
+    return where + named + caveat
 
 
 def _read_request(path: Path) -> dict[str, Any]:

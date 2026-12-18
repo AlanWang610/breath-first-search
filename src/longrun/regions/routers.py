@@ -236,6 +236,11 @@ def resolve(
     return Resolved(url, None, f"{match.reason}; falling back to {url}")
 
 
+def region_specs(specs_dir: Path | None = None) -> dict[str, Any]:
+    """Every region with a router entry and a spec that parses - what `region_for` is asked."""
+    return _load_specs(specs_dir, load_registry())
+
+
 def _load_specs(specs_dir: Path | None, registry: dict[str, RouterEntry]) -> dict[str, Any]:
     """Region specs for every registry entry whose spec and graph config both exist."""
     from longrun.regions.build import RegionSpec
