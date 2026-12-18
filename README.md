@@ -39,8 +39,9 @@ failure in a new costume:
   `adapters/extraction/pages.yaml` (ADR 0062), but the list is new: one page adopted (the
   Nelson-Atkins' grounds hours) and fifteen refused - every National Park Service page is
   drawn by script. A reading needs `ANTHROPIC_API_KEY`; without one a recorded reading
-  replays and nothing new is read. No golden yet records a reading, and discovery
-  (`longrun pages discover`, ADR 0064) has not been run live.
+  replays and nothing new is read. One golden, `kc-reading`, replays a recorded reading
+  of that one adopted page (ADR 0063); discovery (`longrun pages discover`, ADR 0064) has
+  not been run live.
 
 ## Layout
 
