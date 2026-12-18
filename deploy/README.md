@@ -35,6 +35,7 @@ they replaced three PowerShell scripts that had a Windows JDK path baked in.
 | JDK 17+ (21 used) | any distribution; Adoptium Temurin unpacks without root. Set `JAVA_HOME` |
 | Maven 3.9 | builds the four-class wrapper once; unpacks without root |
 | `uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+| Node 24 | the UI's type check, `npm test` and the Playwright tier (`npx playwright install chromium`); the nodejs.org tarball unpacks without root |
 
 ```bash
 uv sync --extra dev --extra tools --extra agent --extra history --extra api --extra ingest

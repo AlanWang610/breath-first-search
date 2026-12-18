@@ -75,6 +75,29 @@ def url_from_env(env: dict[str, str] | None = None) -> str:
     return source.get(URL_ENV_VAR, "").strip() or DEFAULT_URL
 
 
+def _area_ids(polygons: list[dict[str, Any]]) -> list[str]:
+    """Each area's id as GraphHopper will take it: letters, digits and underscores, unique.
+
+    The project numbers an area `avoid-0` - `longrun edit avoid`, the API's drawn polygon,
+    `--avoid-polygon` and `--avoid-name` all do - and GraphHopper 11 refuses a hyphen in an
+    area id with a 400: *"Only letters, numbers and underscore are allowed."* Every avoid area
+    sent to a live router failed, and nothing saw it: the goldens replay cassettes, and none
+    of them avoids anything. The first live router on this host (M27) found it. Mapped here,
+    at the wire, so a stored request keeps the id the runner was shown.
+    """
+    import re
+
+    out: list[str] = []
+    for index, polygon in enumerate(polygons):
+        area_id = re.sub(r"[^A-Za-z0-9_]", "_", str(polygon.get("id") or f"avoid_{index}"))
+        if not area_id[0].isalpha():
+            area_id = f"area_{area_id}"
+        while area_id in out:
+            area_id = f"{area_id}_{index}"
+        out.append(area_id)
+    return out
+
+
 def route_body(
     waypoints: Sequence[LatLon],
     profile: str = FOOT_PROFILE,
@@ -111,16 +134,17 @@ def route_body(
     if avoid_polygons:
         # `areas` is a GeoJSON FeatureCollection in the body; the custom model refers to
         # its features by id in a `priority` rule.
+        ids = _area_ids(avoid_polygons)
         model["areas"] = {
             "type": "FeatureCollection",
             "features": [
                 {
                     "type": "Feature",
-                    "id": polygon.get("id", f"avoid_{index}"),
+                    "id": area_id,
                     "properties": {},
                     "geometry": polygon.get("geometry", polygon),
                 }
-                for index, polygon in enumerate(avoid_polygons)
+                for area_id, polygon in zip(ids, avoid_polygons, strict=True)
             ],
         }
         model.setdefault("priority", [])
