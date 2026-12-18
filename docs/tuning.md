@@ -170,7 +170,7 @@ a tie scored as a disagreement, which made neutral score 0.0 on signal-free evid
 
 ```bash
 # Pairs you judge (M23, ADR 0049): start the region's router, queue questions, answer them.
-./deploy/graphhopper/run.ps1 -Region bayarea
+uv run longrun router-serve bayarea
 uv run longrun label seed --bbox -122.56,37.82,-122.47,37.88 --sample 25 --km 3-9 --seed 1
 uv run longrun api --ui ui/dist        # then the Review tab; or `longrun label pair TASK ...`
 uv run longrun tune --pairs ~/.longrun/labels/pairs --labeler NAME --holdout 5

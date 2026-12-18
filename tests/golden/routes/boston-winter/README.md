@@ -99,21 +99,21 @@ read by on every run. The Windows job was at 26m2s after M9.
 in `request.yaml`, and ignores it. It is kept because the corridor and the cassette were frozen
 against it and re-recording needs the same geometry:
 
-```powershell
+```bash
 uv run longrun build-region deploy/regions/boston.yaml
-uv run python deploy/graphhopper/scripts/add_lts_tags.py `
+uv run python deploy/graphhopper/scripts/add_lts_tags.py \
     data/osm/boston.osm.pbf data/osm/boston-lts.osm.pbf
-./deploy/graphhopper/import-lts.ps1 -Region boston -Force
-./deploy/graphhopper/run.ps1        -Region boston
+uv run longrun router-import boston --force
+uv run longrun router-serve  boston
 
-uv run longrun freeze-fixture tests/golden/routes/boston-winter/route.gpx `
-    --out tests/golden/routes/boston-winter/fixtures --layers ways --buffer-m 300 `
+uv run longrun freeze-fixture tests/golden/routes/boston-winter/route.gpx \
+    --out tests/golden/routes/boston-winter/fixtures --layers ways --buffer-m 300 \
     --dem "/vsicurl/https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n43w072/USGS_13_n43w072.tif"
 # ^ writes everything then does not exit; kill it after the last line (freeze.py documents why)
 
-uv run longrun freeze-cassette tests/golden/routes/boston-winter/route.gpx `
-    --date 2026-01-15 --out tests/golden/routes/boston-winter/cache.sqlite `
-    --fixtures tests/golden/routes/boston-winter/fixtures `
+uv run longrun freeze-cassette tests/golden/routes/boston-winter/route.gpx \
+    --date 2026-01-15 --out tests/golden/routes/boston-winter/cache.sqlite \
+    --fixtures tests/golden/routes/boston-winter/fixtures \
     --with-routes --router http://localhost:8995 --graph "2026-09-13+lts1"
 ```
 

@@ -37,18 +37,19 @@ its own four classes.
 
 ## Use
 
-```powershell
+```bash
 # 1. build the graph WITH lts (needs this wrapper)
-./deploy/graphhopper/import-lts.ps1 -Config deploy/graphhopper/config-bayarea-lts.yml
+uv run longrun router-import bayarea
 
 # 2. serve it (stock jar; the wrapper is not on the classpath)
-./deploy/graphhopper/run.ps1 -Config deploy/graphhopper/config-bayarea-lts.yml
+uv run longrun router-serve bayarea
 ```
 
 The wrapper can also serve, if one binary is preferred:
 
-```powershell
-java -cp "deploy/graphhopper/lts-wrapper/target/graphhopper-lts-wrapper-0.1.0.jar;data/graphhopper/graphhopper-web-11.0.jar" `
+```bash
+# ':' joins a classpath on Linux and macOS, ';' on Windows
+java -cp "deploy/graphhopper/lts-wrapper/target/graphhopper-lts-wrapper-0.1.0.jar:data/graphhopper/graphhopper-web-11.0.jar" \
      com.longrun.graphhopper.lts.LtsGraphHopperApplication server deploy/graphhopper/config-bayarea-lts.yml
 ```
 
@@ -66,8 +67,8 @@ changes nothing in this module.
 ## Upgrading GraphHopper
 
 1. Bump `<graphhopper.version>` in `pom.xml` — it is the only version reference.
-2. Drop the new `graphhopper-web-<version>.jar` into `data/graphhopper/` and update the
-   `-Jar` defaults in `run.ps1` / `import-lts.ps1`.
+2. Bump `GRAPHHOPPER_VERSION` in `src/longrun/regions/graphhopper.py`, then
+   `longrun router-jar` fetches the new jar.
 3. `mvn -f deploy/graphhopper/lts-wrapper/pom.xml package`.
 4. Rebuild the graph (the stored encoding version is checked on load and will refuse an old graph).
 

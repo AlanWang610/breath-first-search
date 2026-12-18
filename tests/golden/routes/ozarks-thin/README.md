@@ -128,29 +128,29 @@ layer.
 `request.yaml`. It is kept because the corridor and the cassette were frozen against it, and
 it was drawn by `GraphHopperRouter.route`, the same call `longrun plan` makes.
 
-```powershell
+```bash
 docker compose -f deploy/docker-compose.yml up -d
 uv run longrun build-region deploy/regions/ozarks.yaml
-./deploy/graphhopper/run.ps1 -Region ozarks          # port 8997
+uv run longrun router-serve ozarks                  # port 8997
 
-uv run longrun freeze-fixture tests/golden/routes/ozarks-thin/route.gpx `
-    --out tests/golden/routes/ozarks-thin/fixtures `
+uv run longrun freeze-fixture tests/golden/routes/ozarks-thin/route.gpx \
+    --out tests/golden/routes/ozarks-thin/fixtures \
     --dem "/vsicurl/https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n38w092/USGS_13_n38w092.tif"
 # ^ writes everything then does not exit; kill it after the last line (freeze.py documents why)
 
-uv run longrun freeze-cassette tests/golden/routes/ozarks-thin/route.gpx `
-    --date 2026-09-26 --out tests/golden/routes/ozarks-thin/cache.sqlite `
-    --fixtures tests/golden/routes/ozarks-thin/fixtures `
+uv run longrun freeze-cassette tests/golden/routes/ozarks-thin/route.gpx \
+    --date 2026-09-26 --out tests/golden/routes/ozarks-thin/cache.sqlite \
+    --fixtures tests/golden/routes/ozarks-thin/fixtures \
     --with-adapters --with-routes --router http://localhost:8997 --graph "2026-09-13+lts1"
 
 # `--with-routes` records the map-match and one detour and NOT the opening route, so
 # generate mode still misses. One online plan against the same cache and snapshot fills it:
-uv run longrun plan --from "37.1508,-91.3576" --to "37.1497,-91.4436" `
-    --date 2026-09-26 --start 07:30 --rounds 0 --utc-offset -5 `
-    --fixtures tests/golden/routes/ozarks-thin/fixtures `
-    --profile  tests/golden/routes/ozarks-thin/profile.yaml `
-    --snapshot tests/golden/routes/ozarks-thin/snapshot.json `
-    --cache    tests/golden/routes/ozarks-thin/cache.sqlite `
+uv run longrun plan --from "37.1508,-91.3576" --to "37.1497,-91.4436" \
+    --date 2026-09-26 --start 07:30 --rounds 0 --utc-offset -5 \
+    --fixtures tests/golden/routes/ozarks-thin/fixtures \
+    --profile  tests/golden/routes/ozarks-thin/profile.yaml \
+    --snapshot tests/golden/routes/ozarks-thin/snapshot.json \
+    --cache    tests/golden/routes/ozarks-thin/cache.sqlite \
     --router http://localhost:8997 --out $env:TEMP/ozarks-online
 ```
 

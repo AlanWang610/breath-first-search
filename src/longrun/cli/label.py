@@ -456,8 +456,8 @@ def seed(
 ) -> None:
     """Draw lines between ends you might run between, and queue the pairs worth asking.
 
-    Asks the router, which must be running for the region (`./deploy/graphhopper/run.ps1
-    -Region bayarea`). Records questions, never answers: what you prefer is `label pair`, or
+    Asks the router, which must be running for the region (`longrun router-serve
+    bayarea`). Records questions, never answers: what you prefer is `label pair`, or
     the Review tab.
     """
     import random
@@ -493,7 +493,7 @@ def seed(
             except httpx.HTTPError as exc:
                 raise _fail(
                     f"no router answering at {resolved.url} ({exc}); start it with "
-                    f"`./deploy/graphhopper/run.ps1 -Region {resolved.region or 'bayarea'}`"
+                    f"`longrun router-serve {resolved.region or 'bayarea'}`"
                 ) from None
             checked.add(resolved.url)
         outcome = seed_request(
