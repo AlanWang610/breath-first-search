@@ -253,6 +253,11 @@ class BuildContext:
 # --- the five steps ---------------------------------------------------------
 
 
+#: Steps whose answer depends on the extract existing: `layers` loads `osm.ways` from it, and
+#: the rest read `osm.ways`. Re-run when the extract arrives after a build that lacked it.
+_READS_THE_EXTRACT = ("layers", "speed_surveys", "hpms", "way_lts", "coverage_report")
+
+
 def step_osm_graph(ctx: BuildContext) -> StepRecord:
     """§13 step 1: the extract, the offline LTS score, and the routing graph.
 
@@ -270,6 +275,16 @@ def step_osm_graph(ctx: BuildContext) -> StepRecord:
             ),
         )
     size_mb = extract.stat().st_size / 1e6
+    before = ctx.manifest.steps.get("osm_graph")
+    if before is not None and before.status == "blocked":
+        # The extract has arrived since a build that ran without it. Every step that reads
+        # it, or the `osm.ways` loaded from it, finished on its absence - `layers` as done,
+        # the rest as blocked - and a resumed build counts both as complete, so without this
+        # it skips them and the region stays a region with no streets. Found building Kansas
+        # City in M27, where the first build ran while the extract was downloading.
+        stale = [step for step in _READS_THE_EXTRACT if ctx.manifest.steps.pop(step, None)]
+        if stale:
+            ctx.log(f"  the extract is new since the last build; re-running {', '.join(stale)}")
     return StepRecord(
         status="done",
         detail=(
@@ -866,6 +881,21 @@ def feed_lines(records: list[Any], today: Any) -> list[str]:
 # --- the build --------------------------------------------------------------
 
 
+def _extract_arrived(step: str, previous: StepRecord, spec: RegionSpec) -> bool:
+    """Whether `osm_graph` blocked on a missing extract that is now on disk.
+
+    The one blocker a resumed build checks again, because it is the one a person clears by
+    waiting: an extract is a download, and a build started while it ran is the ordinary
+    case. `step_osm_graph` then re-opens the steps that read it.
+    """
+    return (
+        step == "osm_graph"
+        and previous.status == "blocked"
+        and spec.osm_extract is not None
+        and spec.osm_extract.exists()
+    )
+
+
 def build_region(
     spec: RegionSpec,
     connection: Any,
@@ -896,8 +926,11 @@ def build_region(
             continue
         previous = manifest.steps.get(step)
         if previous is not None and previous.complete and not force:
-            log(f"{step}: already {previous.status} at {previous.at}, skipping")
-            continue
+            if _extract_arrived(step, previous, spec):
+                log(f"{step}: was blocked on a missing extract, which now exists")
+            else:
+                log(f"{step}: already {previous.status} at {previous.at}, skipping")
+                continue
 
         log(f"{step}: running")
         started = time.perf_counter()
