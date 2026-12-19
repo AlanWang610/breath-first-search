@@ -1,0 +1,2 @@
+{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"name": "Portland-Vancouver core, across the Columbia"},
+ "geometry": {"type": "Polygon", "coordinates": [[[-122.76, 45.48], [-122.60, 45.48], [-122.60, 45.66], [-122.76, 45.66], [-122.76, 45.48]]]}}]}
