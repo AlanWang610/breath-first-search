@@ -1,7 +1,9 @@
 # 0012 — HPMS AADT stays optional, and spike S2's measurement could not be made
 
 Status: accepted, 2026-09-10. Closes risk R2 by its own pre-authorised fallback rather than
-by the measurement the build plan asked for.
+by the measurement the build plan asked for. **Amended 2026-12-18 (M31): the endpoints
+were re-checked, a per-state service answers without a token, and the measurement has been
+made - see the amendment at the end.**
 
 ## Context
 
@@ -65,3 +67,39 @@ A reachable volume source of any provenance — HPMS through an account, a state
 traffic census, or OSM's own sparse `aadt`/`traffic_signals:volume` tagging. The first two
 would need the spike run before anything is wired; the third needs no conflation at all,
 because it is already on the way, and would be the cheapest thing to try first.
+
+## Amendment, 2026-12-18 (M31): re-checked, reachable, and measured
+
+**The endpoints, re-checked on 2026-12-18.** The national `HPMS_Public_Release` service on
+`geo.dot.gov` still answers "Token Required". The same server now also lists
+`Hosted/HPMS_FULL_<ST>_<year>` - one FeatureServer per state per year, 2020 to 2025 - and
+**those answer without a token**: polylines with `aadt`, `f_system`, `through_lanes`,
+`speed_limit` and `route_name`, 2,000 records a page. That is the "reachable volume source"
+the last section was waiting for, and `regions/hpms.py` loads it at region build into
+`osm.way_aadt`, the table `regions/lts.py` has left-joined since ADR 0025.
+
+**The measurement R2 asked for, made on Kansas City** (kcmetro, the region M30 derived from
+one polygon) rather than a Bay Area county, because that was the region being built:
+
+| | |
+|---|---|
+| sections read | Kansas 2025: 4,128; Missouri 2025: 5,531 |
+| ways given a volume | 10,970 |
+| **match rate on OSM `trunk|primary|secondary`** | **91% of 6,578 ways** |
+| graph identity after | `2026-12-18+lts1+aadtKS2025.MO2025` |
+
+91% clears the spike's 60% bar, so the feature stays. The rate is recomputed and reported in
+every build's manifest (`HpmsReport.match_rate`), so a region where it falls under 60% says
+so rather than shipping a conflation nobody checked. The same rules match it as match a
+speed survey (ADR 0053), with names as a tie-breaker and not a gate.
+
+**One lesson, kept as a test.** The services call the route name `route_name`, not
+`routename`. An ArcGIS layer asked for a field it does not have answers HTTP 500 on every
+page rather than ignoring it, which the first live build met; `tests/contract/test_hpms_live.py`
+now asks the Kansas and Missouri layers whether every field the query names exists.
+
+**What this leaves of the original decision.** AADT is still a confidence-raiser and never a
+requirement: `lts_from_tags(tags, aadt=None)` is unchanged, a region whose state has no
+`HPMS_FULL` service builds exactly as before, and `hostility` reports `aadt: null` wherever
+no section matched. What changed is that a built region can now carry a volume where the
+service has one, and the graph identity says which states and years it read.
