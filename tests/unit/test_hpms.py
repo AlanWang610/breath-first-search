@@ -1,0 +1,159 @@
+"""HPMS volumes onto ways (M31): the service's answer read, paged, and matched by geometry.
+
+Coordinates are Kansas City's, so the metric frame `match_section` projects into is the one a
+real build uses. A degree of latitude is ~111 km; 0.0001 is ~11 m.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from shapely.geometry import LineString
+
+from longrun.regions import hpms
+from longrun.regions.lts import composite_vintage
+from longrun.regions.speed_surveys import Candidate
+
+LAT, LON = 39.09, -94.58
+
+
+def _ns(lon: float, length_deg: float = 0.004) -> LineString:
+    """A north-south line at `lon`."""
+    return LineString([(lon, LAT), (lon, LAT + length_deg)])
+
+
+def _ew(lat_offset: float = 0.002) -> LineString:
+    """An east-west line crossing the north-south ones."""
+    return LineString([(LON - 0.002, LAT + lat_offset), (LON + 0.002, LAT + lat_offset)])
+
+
+def _section(line: LineString, aadt: float = 12_000, name: str | None = "MAIN ST") -> hpms.Section:
+    return hpms.Section(aadt=aadt, line=line, f_system=4, route_id="r1", name=name, year=2025)
+
+
+def test_a_page_is_read_and_a_section_with_no_volume_is_dropped() -> None:
+    page = {
+        "features": [
+            {
+                "properties": {
+                    "aadt": 8400,
+                    "f_system": 5,
+                    "route_id": "7",
+                    "route_name": "W 20TH ST",
+                    "data_year": 2025,
+                },
+                "geometry": {"type": "LineString", "coordinates": [[LON, LAT], [LON, LAT + 0.001]]},
+            },
+            {
+                "properties": {"aadt": None},
+                "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 1]]},
+            },
+            {
+                "properties": {"aadt": 0},
+                "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 1]]},
+            },
+        ]
+    }
+    [only] = hpms.sections_from_geojson(page)
+    assert only.aadt == 8400 and only.f_system == 5 and only.name == "W 20TH ST"
+    assert only.year == 2025
+
+
+def test_the_newest_year_answering_without_a_token_is_used() -> None:
+    def probe(url: str) -> dict[str, Any]:
+        if "_2025/" in url:
+            return {"error": {"code": 499, "message": "Token Required"}}
+        return {"type": "Feature Layer"}
+
+    assert hpms.newest_year("MO", probe) == 2024
+
+
+def test_no_year_answering_is_none() -> None:
+    assert hpms.newest_year("MO", lambda url: {"error": {"code": 404}}) is None
+
+
+def test_sections_are_fetched_page_by_page_until_a_short_page() -> None:
+    offsets: list[str] = []
+
+    def feature(i: int) -> dict[str, Any]:
+        return {
+            "properties": {"aadt": 1000 + i},
+            "geometry": {"type": "LineString", "coordinates": [[LON, LAT], [LON, LAT + 0.001]]},
+        }
+
+    def get(url: str, params: dict[str, str]) -> dict[str, Any]:
+        offsets.append(params["resultOffset"])
+        start = int(params["resultOffset"])
+        count = min(hpms.PAGE, 2500 - start)
+        return {"features": [feature(i) for i in range(count)]}
+
+    found = hpms.fetch_sections("MO", 2025, (-94.8, 38.9, -94.4, 39.2), get)
+    assert len(found) == 2500
+    assert offsets == ["0", "2000"]
+
+
+def test_a_service_error_is_raised_not_read_as_no_sections() -> None:
+    with pytest.raises(ValueError, match="Token Required"):
+        hpms.fetch_sections(
+            "MO", 2025, (0, 0, 1, 1), lambda url, params: {"error": "Token Required"}
+        )
+
+
+def test_the_way_under_a_section_matches_and_the_cross_street_does_not() -> None:
+    section = _section(_ns(LON))
+    candidates = [
+        Candidate(
+            way_id=1, tags={"highway": "primary", "name": "Main Street"}, line=_ns(LON + 0.00005)
+        ),
+        Candidate(way_id=2, tags={"highway": "residential", "name": "Elm St"}, line=_ew()),
+        Candidate(way_id=3, tags={"highway": "primary", "name": "Oak St"}, line=_ns(LON + 0.001)),
+    ]
+    matches = hpms.match_section(section, candidates)
+    assert [m.way_id for m in matches] == [1]
+    assert matches[0].name_matched and matches[0].aadt == 12_000
+
+
+def test_a_name_that_differs_does_not_refuse_a_match_unlike_a_survey() -> None:
+    """HPMS writes `US-71` where OSM writes `ref=US 71`: a name gate would refuse arterials."""
+    section = _section(_ns(LON), name="US-71")
+    candidates = [Candidate(way_id=1, tags={"highway": "trunk", "ref": "US 71 Hwy"}, line=_ns(LON))]
+    [match] = hpms.match_section(section, candidates)
+    assert not match.name_matched
+
+
+def test_conflicts_go_to_the_longest_overlap_then_a_name_then_the_higher_volume() -> None:
+    def m(way: int, aadt: float, overlap: float, named: bool) -> hpms.VolumeMatch:
+        return hpms.VolumeMatch(way, aadt, 4, "r", 2025, overlap, 1.0, 1.0, named)
+
+    rows = hpms.resolve_conflicts(
+        [
+            m(1, 9_000, 200, False),
+            m(1, 4_000, 300, False),
+            m(2, 5_000, 100, False),
+            m(2, 6_000, 100, False),
+            m(3, 9_000, 50, False),
+            m(3, 2_000, 50, True),
+        ]
+    )
+    assert {r.way_id: r.aadt for r in rows} == {1: 4_000, 2: 6_000, 3: 2_000}
+
+
+def test_r2s_match_rate_is_the_share_of_measured_ways() -> None:
+    report = hpms.HpmsReport(sections=10, matched=7, measured=8, measured_matched=6)
+    assert report.match_rate == 0.75
+    assert "R2 match rate 75% of 8" in report.summary()
+    assert hpms.HpmsReport().match_rate is None
+
+
+def test_a_conflated_volume_is_part_of_the_graph_identity() -> None:
+    assert composite_vintage("2026-12-17", 1) == "2026-12-17+lts1"
+    assert (
+        composite_vintage("2026-12-17", 1, None, "KS2025.MO2025")
+        == "2026-12-17+lts1+aadtKS2025.MO2025"
+    )
+
+
+def test_every_state_and_dc_has_a_service_code() -> None:
+    assert len(hpms.USPS) == 52
+    assert hpms.USPS["29"] == "MO" and hpms.USPS["20"] == "KS" and hpms.USPS["11"] == "DC"

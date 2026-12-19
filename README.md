@@ -29,9 +29,11 @@ failure in a new costume:
   doors a person labels through - `longrun label`, the Judge panel, the Review tab and the
   hosted page - record to `~/.longrun/labels/` first (ADR 0048), and an agent never walks
   through them.
-- **Three sources are absent for three different reasons**: HPMS has no reachable endpoint
-  (ADR 0012), FCC mobile coverage is a manual download nobody has made (`deploy/README.md`),
-  and Overture buildings load per corridor rather than per region (ADR 0009).
+- **Two sources are absent, for two different reasons**: FCC mobile coverage is a manual
+  download nobody has made (`deploy/README.md`), and Overture buildings load per corridor
+  rather than per region (ADR 0009). HPMS was the third until M31 found a per-state
+  service that answers without a token; it loads at region build where the state has one,
+  91% matched on Kansas City's arterials (ADR 0012's amendment).
 - **The submit form is driven by hand.** `ui/` has a Vitest tier and a Playwright tier, both
   in CI (`ui/README.md`), but a real `POST /api/plans` needs GraphHopper, so the browser
   suite checks the body the form sends and stops there.

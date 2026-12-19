@@ -29,6 +29,11 @@ KCMO = Jurisdiction(
 )
 
 
+#: The Nelson-Atkins' grounds, west, south, east, north: the ground M31's promotion run was for.
+NELSON_ATKINS = (-94.584, 39.042, -94.578, 39.047)
+NGO_MO = Jurisdiction(id="padus:NGO:29", level="park", name="The Nelson-Atkins Museum of Art")
+
+
 def _tree(source: str) -> ast.Module:
     return ast.parse(source)
 
@@ -72,7 +77,8 @@ def test_a_hostile_jurisdiction_name_still_drafts(name: str) -> None:
     ends the generated docstring early and produces a module nobody can open, which is the
     one failure that makes a draft worthless rather than merely wrong."""
     jurisdiction = Jurisdiction(id="padus:CITY:29", level="park", name=name)
-    assert drafts_parse(draft_adapter(jurisdiction, "trail_status", "https://example.gov"))
+    draft = draft_adapter(jurisdiction, "trail_status", "https://example.gov", extent=NELSON_ATKINS)
+    assert drafts_parse(draft)
 
 
 @pytest.mark.parametrize(
@@ -164,7 +170,7 @@ def test_the_module_name_is_importable_as_written() -> None:
         Jurisdiction(id="padus:CITY:29", level="park", name="Kansas City"),
         Jurisdiction(id="padus:NPS", level="park", name="NPS"),
     ):
-        draft = draft_adapter(jurisdiction, "closures", "https://x.gov")
+        draft = draft_adapter(jurisdiction, "closures", "https://x.gov", extent=NELSON_ATKINS)
         tail = draft.module_name.rsplit(".", 1)[-1]
         assert tail.isidentifier(), tail
 
@@ -222,3 +228,42 @@ def test_region_step_four_says_which_coverage_waits_on_a_key() -> None:
     missouri = Jurisdiction(id="tiger:state:29", level="state", name="Missouri")
     sf = Jurisdiction(id="tiger:county:06075", level="county", name="San Francisco County")
     assert [j.name for j in keyless_coverage([missouri, sf])] == ["San Francisco County"]
+
+
+# --- M31: a shared id is drafted with its ground ------------------------------
+
+
+def test_a_class_of_managers_is_not_drafted_without_the_ground_it_answers_for() -> None:
+    """`padus:NGO:29` is every nonprofit-managed parcel in Missouri - the Nelson-Atkins and
+    an Ozark land trust's "Current River Fee" alike. A draft keyed on the id alone answers
+    for all of them with one page."""
+    with pytest.raises(ValueError, match="every such manager"):
+        draft_adapter(NGO_MO, "access_hours", "https://nelson-atkins.org/visit/")
+
+
+def test_a_bounded_draft_declines_a_corridor_outside_its_ground() -> None:
+    """Run, not only parsed: the generated `fetch` answers "not mine" for a corridor in the
+    Ozarks, and still refuses to guess a parser for one on the museum's grounds."""
+    from shapely.geometry import box
+
+    from longrun.adapters.base import AdapterResult
+
+    draft = draft_adapter(
+        NGO_MO, "access_hours", "https://nelson-atkins.org/visit/", extent=NELSON_ATKINS
+    )
+    namespace: dict[str, object] = {}
+    exec(compile(draft.source, "<draft>", "exec"), namespace)  # noqa: S102 - our own template
+    adapter = namespace["ACCESS_HOURS"]
+
+    ozarks = box(-91.48, 37.11, -91.32, 37.20)
+    answer = adapter.fetch(ozarks, None, None)  # type: ignore[attr-defined]
+    assert isinstance(answer, AdapterResult)
+    assert answer.reason == "outside the ground https://nelson-atkins.org/visit/ answers for"
+
+    with pytest.raises(NotImplementedError):
+        adapter.fetch(box(-94.582, 39.044, -94.580, 39.046), None, None)  # type: ignore[attr-defined]
+
+
+def test_an_extent_that_is_not_a_box_is_refused() -> None:
+    with pytest.raises(ValueError, match="west, south, east, north"):
+        draft_adapter(NGO_MO, "closures", "https://x.gov", extent=(-94.0, 39.0, -95.0, 40.0))

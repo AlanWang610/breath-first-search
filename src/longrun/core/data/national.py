@@ -281,6 +281,41 @@ def download(url: str, into: Path, *, timeout_s: float = STALL_TIMEOUT_S) -> Pat
     raise RuntimeError(f"could not fetch {url} in {DOWNLOAD_ATTEMPTS} attempts: {last}")
 
 
+def get_json(
+    url: str,
+    params: dict[str, Any] | None = None,
+    *,
+    timeout_s: float = 180.0,
+    attempts: int = DOWNLOAD_ATTEMPTS,
+) -> Any:
+    """One JSON answer from a paged feature service, retried where the network failed.
+
+    `download`'s rule for a query rather than a file: federal ArcGIS services drop
+    connections mid-body, and a region build pages through tens of megabytes of them. The
+    Portland-Vancouver build lost its `layers` step - twenty-one minutes of OSM and GTFS
+    loading - to one PAD-US page cut off at 8 of 24.7 MB (M30). A transport failure or a
+    5xx is asked again; a 4xx is the service's answer and is raised at once.
+    """
+    import httpx
+
+    last: Exception | None = None
+    for _ in range(max(1, attempts)):
+        try:
+            response = httpx.get(url, params=params, timeout=timeout_s)
+            if response.status_code >= 500:
+                last = httpx.HTTPStatusError(
+                    f"{response.status_code} from {url}",
+                    request=response.request,
+                    response=response,
+                )
+                continue
+            response.raise_for_status()
+            return response.json()
+        except httpx.TransportError as exc:
+            last = exc
+    raise RuntimeError(f"could not query {url} in {attempts} attempts: {last}")
+
+
 #: Zip members GDAL can open as a dataset. A shapefile is named by its `.shp`.
 VECTOR_MEMBER_SUFFIXES: tuple[str, ...] = (".gpkg", ".shp", ".gdb", ".geojson")
 
@@ -721,6 +756,7 @@ __all__ = [
     "UnknownSourceColumns",
     "create_statements",
     "download",
+    "get_json",
     "load_fcc_bdc",
     "load_frame",
     "load_nhd",

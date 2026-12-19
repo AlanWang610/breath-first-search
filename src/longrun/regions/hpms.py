@@ -1,0 +1,467 @@
+"""HPMS traffic volumes, conflated onto OSM ways at region build (M31; amends ADR 0012).
+
+ADR 0012 closed risk R2 by its fallback because, on 2026-09-10, **no unauthenticated
+endpoint served HPMS**: the FHWA shapefiles were 404 and every `geo.dot.gov` service it found
+answered "Token Required". Re-checked 2026-12-18 for M31, the national `HPMS_Public_Release`
+service still asks for a token - but the same server now lists **`Hosted/HPMS_FULL_<ST>_<year>`
+for every state and every year 2020-2025, and those answer without one**: polylines with
+`aadt`, `f_system`, `through_lanes`, `speed_limit` and `route_name`, 2,000 records a page.
+Kansas City's box alone holds 13,673 Missouri sections with a volume.
+
+Everything downstream was already waiting. `regions/lts.py` left-joins `osm.way_aadt` when it
+exists, `PostGISLayerStore` carries it onto the plan-time `ways` layer as `aadt_conflated`,
+and `aadt_of` reads that first (ADR 0025's forward hazard, closed in M18). Nothing had ever
+written the table. This writes it.
+
+**Matching is `speed_surveys`' rules** (ADR 0053), because the problem is the same one - a
+line with a number onto the ways it describes: within `MATCH_DISTANCE_M` for at least
+`MIN_OVERLAP` of the shorter line, and within `MATCH_BEARING_DEG` of each other. Names are a
+tie-breaker and not a gate here, unlike surveys: HPMS writes `US-71` and `W 20TH ST`, OSM
+writes `ref=US 71` and `West 20th Street`, and a gate that refused every spelling difference
+would refuse the arterials HPMS exists to describe. Where several sections claim a way, the
+longest overlap wins, then a matching name, then the **higher** volume - for a pedestrian
+the conservative reading.
+
+**R2's measurement is reported, not just run.** The spike asked for the match rate on OSM
+`trunk|primary|secondary` and said "under 60%, cut the feature". `HpmsReport.match_rate` is
+that number for every build, in the manifest.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from longrun.regions.speed_surveys import (
+    MATCH_BEARING_DEG,
+    MATCH_DISTANCE_M,
+    MIN_OVERLAP,
+    Candidate,
+    _bearing,
+    _bearing_difference,
+    _lines,
+    _names,
+    normalise_name,
+)
+
+SERVICE = "https://geo.dot.gov/server/rest/services/Hosted/HPMS_FULL_{state}_{year}/FeatureServer/0"
+PAGE = 2000
+#: Years probed, newest first. A state's newest service is the one used.
+YEARS = (2025, 2024, 2023, 2022, 2021, 2020)
+
+TABLE = "osm.way_aadt"
+VINTAGE_SCHEMA = "hpms"
+
+#: The road classes R2's match rate is measured on - the spike's own denominator.
+MEASURED_CLASSES = ("trunk", "primary", "secondary")
+#: Classes a section may be matched to at all. HPMS covers arterials and collectors (scope
+#: 12); a footway is never what an HPMS section measured.
+ROAD_CLASSES = (
+    "motorway",
+    "motorway_link",
+    "trunk",
+    "trunk_link",
+    "primary",
+    "primary_link",
+    "secondary",
+    "secondary_link",
+    "tertiary",
+    "tertiary_link",
+    "unclassified",
+    "residential",
+)
+#: Index search margin in degrees around a section, refined in metres by the matcher.
+SEARCH_DEG = 0.0005
+
+#: Census FIPS -> USPS, the code the service names its states by. Public, and fixed.
+USPS = {
+    "01": "AL", "02": "AK", "04": "AZ", "05": "AR", "06": "CA", "08": "CO", "09": "CT",
+    "10": "DE", "11": "DC", "12": "FL", "13": "GA", "15": "HI", "16": "ID", "17": "IL",
+    "18": "IN", "19": "IA", "20": "KS", "21": "KY", "22": "LA", "23": "ME", "24": "MD",
+    "25": "MA", "26": "MI", "27": "MN", "28": "MS", "29": "MO", "30": "MT", "31": "NE",
+    "32": "NV", "33": "NH", "34": "NJ", "35": "NM", "36": "NY", "37": "NC", "38": "ND",
+    "39": "OH", "40": "OK", "41": "OR", "42": "PA", "44": "RI", "45": "SC", "46": "SD",
+    "47": "TN", "48": "TX", "49": "UT", "50": "VT", "51": "VA", "53": "WA", "54": "WV",
+    "55": "WI", "56": "WY", "72": "PR",
+}  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Section:
+    """One HPMS section with a volume."""
+
+    aadt: float
+    line: Any
+    f_system: int | None = None
+    route_id: str | None = None
+    name: str | None = None
+    year: int | None = None
+
+
+@dataclass(frozen=True)
+class VolumeMatch:
+    way_id: int
+    aadt: float
+    f_system: int | None
+    route_id: str | None
+    year: int | None
+    overlap_m: float
+    offset_m: float
+    bearing_diff_deg: float
+    name_matched: bool
+
+
+def sections_from_geojson(payload: dict[str, Any], *, year: int | None = None) -> list[Section]:
+    """Sections from one query page answered as GeoJSON; rows with no volume are dropped."""
+    found: list[Section] = []
+    for feature in payload.get("features", []):
+        props = feature.get("properties") or {}
+        aadt = props.get("aadt")
+        geometry = feature.get("geometry")
+        if aadt in (None, 0) or not geometry:
+            continue
+        found.append(
+            Section(
+                aadt=float(aadt),
+                line=_lines(geometry),
+                f_system=int(props["f_system"]) if props.get("f_system") is not None else None,
+                route_id=str(props["route_id"]) if props.get("route_id") is not None else None,
+                name=props.get("route_name"),
+                year=int(props.get("data_year") or year or 0) or None,
+            )
+        )
+    return found
+
+
+def query_params(bounds: tuple[float, float, float, float], offset: int) -> dict[str, str]:
+    minx, miny, maxx, maxy = bounds
+    return {
+        "where": "aadt IS NOT NULL AND aadt > 0",
+        "geometry": f"{minx},{miny},{maxx},{maxy}",
+        "geometryType": "esriGeometryEnvelope",
+        "inSR": "4326",
+        "outSR": "4326",
+        "spatialRel": "esriSpatialRelIntersects",
+        "outFields": "aadt,f_system,route_id,route_name,data_year",
+        "orderByFields": "objectid",
+        "resultOffset": str(offset),
+        "resultRecordCount": str(PAGE),
+        "f": "geojson",
+    }
+
+
+def newest_year(state: str, probe: Callable[[str], dict[str, Any]]) -> int | None:
+    """The newest year whose service answers for this state without a token, or `None`."""
+    for year in YEARS:
+        answer = probe(SERVICE.format(state=state, year=year) + "?f=json")
+        if "error" not in answer and answer.get("type") == "Feature Layer":
+            return year
+    return None
+
+
+def fetch_sections(
+    state: str,
+    year: int,
+    bounds: tuple[float, float, float, float],
+    get: Callable[[str, dict[str, str]], dict[str, Any]],
+) -> list[Section]:
+    """Every section with a volume in the box, page by page."""
+    url = SERVICE.format(state=state, year=year) + "/query"
+    found: list[Section] = []
+    offset = 0
+    while True:
+        page = get(url, query_params(bounds, offset))
+        if "error" in page:
+            raise ValueError(f"{url}: {page['error']}")
+        features = page.get("features", [])
+        found.extend(sections_from_geojson(page, year=year))
+        exceeded = bool(
+            page.get("exceededTransferLimit")
+            or page.get("properties", {}).get("exceededTransferLimit")
+        )
+        if len(features) < PAGE and not exceeded:
+            return found
+        offset += len(features)
+        if not features:
+            return found
+
+
+def match_section(section: Section, candidates: Sequence[Candidate]) -> list[VolumeMatch]:
+    """Every way this section describes, by `speed_surveys`' geometric rules."""
+    from pyproj import Transformer
+    from shapely.ops import transform
+
+    from longrun.core.geo.projections import utm_epsg
+
+    if section.line.is_empty:
+        return []
+    centre = section.line.centroid
+    to_metres = Transformer.from_crs(4326, utm_epsg(centre.y, centre.x), always_xy=True).transform
+    measured = transform(to_metres, section.line)
+    if measured.length == 0:
+        return []
+    reach = measured.buffer(MATCH_DISTANCE_M)
+    wanted = normalise_name(section.name)
+
+    found: list[VolumeMatch] = []
+    for candidate in candidates:
+        way = transform(to_metres, candidate.line)
+        if way.is_empty or way.length == 0:
+            continue
+        inside = way.intersection(reach)
+        if inside.is_empty or inside.length / min(way.length, measured.length) < MIN_OVERLAP:
+            continue
+        along = measured.intersection(way.buffer(MATCH_DISTANCE_M))
+        way_bearing, section_bearing = _bearing(inside), _bearing(along)
+        if way_bearing is None or section_bearing is None:
+            continue
+        difference = _bearing_difference(way_bearing, section_bearing)
+        if difference > MATCH_BEARING_DEG:
+            continue
+        middle = inside.interpolate(0.5, normalized=True)
+        found.append(
+            VolumeMatch(
+                way_id=candidate.way_id,
+                aadt=section.aadt,
+                f_system=section.f_system,
+                route_id=section.route_id,
+                year=section.year,
+                overlap_m=round(float(inside.length), 1),
+                offset_m=round(float(middle.distance(measured)), 2),
+                bearing_diff_deg=round(difference, 2),
+                name_matched=bool(wanted and wanted in _names(candidate.tags)),
+            )
+        )
+    return found
+
+
+def resolve_conflicts(matches: Iterable[VolumeMatch]) -> list[VolumeMatch]:
+    """One volume per way: the longest overlap, then a matching name, then the higher volume."""
+    best: dict[int, VolumeMatch] = {}
+    for match in matches:
+        held = best.get(match.way_id)
+        if held is None or _rank(match) > _rank(held):
+            best[match.way_id] = match
+    return [best[way_id] for way_id in sorted(best)]
+
+
+def _rank(match: VolumeMatch) -> tuple[float, bool, float]:
+    return (match.overlap_m, match.name_matched, match.aadt)
+
+
+@dataclass
+class HpmsReport:
+    sections: int = 0
+    matched: int = 0
+    measured: int = 0
+    measured_matched: int = 0
+    vintage: str | None = None
+    by_state: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def match_rate(self) -> float | None:
+        """R2's number: the share of `trunk|primary|secondary` ways that carry a volume."""
+        return self.measured_matched / self.measured if self.measured else None
+
+    def summary(self) -> str:
+        if not self.sections:
+            return "no HPMS section with a volume answered for this region"
+        rate = self.match_rate
+        r2 = (
+            f"{rate:.0%} of {self.measured} trunk/primary/secondary way(s)"
+            if rate is not None
+            else "no trunk/primary/secondary way"
+        )
+        states = ", ".join(f"{s} {n}" for s, n in sorted(self.by_state.items()))
+        return (
+            f"{self.matched} way(s) carry an HPMS volume from {self.sections} section(s) "
+            f"({states}); R2 match rate {r2}; vintage {self.vintage}"
+        )
+
+
+def create_statements() -> list[str]:
+    return [
+        f"CREATE TABLE IF NOT EXISTS {TABLE} ("
+        "way_id bigint PRIMARY KEY, "
+        "aadt real NOT NULL, "
+        "f_system smallint, "
+        "route_id text, "
+        "data_year smallint, "
+        "overlap_m real NOT NULL, "
+        "offset_m real NOT NULL, "
+        "bearing_diff_deg real NOT NULL, "
+        "name_matched boolean NOT NULL, "
+        "region text NOT NULL, "
+        "vintage text NOT NULL)",
+        f"CREATE INDEX IF NOT EXISTS way_aadt_region_idx ON {TABLE} (region)",
+    ]
+
+
+def _candidates(connection: Any, section: Section) -> list[Candidate]:
+    from shapely import from_wkb
+
+    west, south, east, north = section.line.bounds
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT way_id, tags, ST_AsBinary(geom) FROM osm.ways "
+            "WHERE tags->>'highway' = ANY(%s) AND geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326)",
+            (
+                list(ROAD_CLASSES),
+                west - SEARCH_DEG,
+                south - SEARCH_DEG,
+                east + SEARCH_DEG,
+                north + SEARCH_DEG,
+            ),
+        )
+        return [
+            Candidate(way_id=int(way_id), tags=dict(tags or {}), line=from_wkb(bytes(wkb)))
+            for way_id, tags, wkb in cursor.fetchall()
+        ]
+
+
+def _measured(connection: Any, region_wkt: str) -> set[int]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT way_id FROM osm.ways WHERE tags->>'highway' = ANY(%s) "
+            "AND ST_Intersects(geom, ST_GeomFromText(%s, 4326))",
+            (list(MEASURED_CLASSES), region_wkt),
+        )
+        return {int(row[0]) for row in cursor.fetchall()}
+
+
+def compute(
+    connection: Any,
+    *,
+    region: str,
+    region_wkt: str,
+    sections: Mapping[str, tuple[int, Sequence[Section]]],
+    log: Callable[[str], None] = lambda _: None,
+) -> tuple[HpmsReport, bool]:
+    """Match a region's sections to its ways and write `osm.way_aadt`; `changed` second."""
+    report = HpmsReport()
+    with connection.cursor() as cursor:
+        for statement in create_statements():
+            cursor.execute(statement)
+        cursor.execute(f"SELECT way_id, aadt FROM {TABLE} WHERE region = %s", (region,))
+        before = {(int(w), round(float(a), 1)) for w, a in cursor.fetchall()}
+
+    matches: list[VolumeMatch] = []
+    years: list[str] = []
+    for state, (year, found) in sorted(sections.items()):
+        report.sections += len(found)
+        years.append(f"{state}{year}")
+        for section in found:
+            matches.extend(match_section(section, _candidates(connection, section)))
+    rows = resolve_conflicts(matches)
+    report.matched = len(rows)
+    # Compact, because it becomes part of the graph identity: `+aadtKS2025.MO2025`.
+    report.vintage = ".".join(years) if years else None
+    for state, (_, found) in sections.items():
+        report.by_state[state] = len(found)
+    measured = _measured(connection, region_wkt)
+    report.measured = len(measured)
+    report.measured_matched = len(measured & {r.way_id for r in rows})
+    after = {(r.way_id, round(r.aadt, 1)) for r in rows}
+
+    with connection.cursor() as cursor:
+        cursor.execute(f"DELETE FROM {TABLE} WHERE region = %s", (region,))
+        for r in rows:
+            cursor.execute(
+                f"INSERT INTO {TABLE} (way_id, aadt, f_system, route_id, data_year, overlap_m, "
+                "offset_m, bearing_diff_deg, name_matched, region, vintage) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (way_id) DO UPDATE SET aadt = EXCLUDED.aadt, "
+                "f_system = EXCLUDED.f_system, route_id = EXCLUDED.route_id, "
+                "data_year = EXCLUDED.data_year, overlap_m = EXCLUDED.overlap_m, "
+                "offset_m = EXCLUDED.offset_m, bearing_diff_deg = EXCLUDED.bearing_diff_deg, "
+                "name_matched = EXCLUDED.name_matched, region = EXCLUDED.region, "
+                "vintage = EXCLUDED.vintage",
+                (
+                    r.way_id,
+                    r.aadt,
+                    r.f_system,
+                    r.route_id,
+                    r.year,
+                    r.overlap_m,
+                    r.offset_m,
+                    r.bearing_diff_deg,
+                    r.name_matched,
+                    region,
+                    report.vintage or "",
+                ),
+            )
+        if report.vintage is not None:
+            cursor.execute(
+                "INSERT INTO meta.layer_vintage "
+                "(layer_schema, source, region, vintage, source_url) VALUES (%s, %s, %s, %s, %s) "
+                "ON CONFLICT (layer_schema, source, region) DO UPDATE SET "
+                "vintage = EXCLUDED.vintage, source_url = EXCLUDED.source_url, loaded_at = now()",
+                (VINTAGE_SCHEMA, "hpms", region, report.vintage, SERVICE.split("/HPMS_FULL")[0]),
+            )
+    connection.commit()
+    log(f"  {report.summary()}")
+    return report, after != before
+
+
+def cached_sections(
+    state: str,
+    year: int,
+    bounds: tuple[float, float, float, float],
+    *,
+    root: Path,
+    get: Callable[[str, dict[str, str]], dict[str, Any]],
+) -> list[Section]:
+    """`fetch_sections` through a file under `data/national/hpms`, so a rebuild reads disk."""
+    from shapely.geometry import mapping
+
+    key = hashlib.sha256(json.dumps([state, year, bounds]).encode()).hexdigest()[:16]
+    target = root / f"{state}_{year}_{key}.geojson"
+    if target.exists():
+        return sections_from_geojson(json.loads(target.read_text(encoding="utf-8")), year=year)
+    found = fetch_sections(state, year, bounds, get)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "aadt": s.aadt,
+                            "f_system": s.f_system,
+                            "route_id": s.route_id,
+                            "route_name": s.name,
+                            "data_year": s.year,
+                        },
+                        "geometry": mapping(s.line),
+                    }
+                    for s in found
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return found
+
+
+__all__ = [
+    "SERVICE",
+    "TABLE",
+    "USPS",
+    "HpmsReport",
+    "Section",
+    "VolumeMatch",
+    "cached_sections",
+    "compute",
+    "fetch_sections",
+    "match_section",
+    "newest_year",
+    "query_params",
+    "resolve_conflicts",
+    "sections_from_geojson",
+]
