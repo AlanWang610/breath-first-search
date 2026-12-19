@@ -327,7 +327,8 @@ def _policy(
     if request.avoid_names and ctx is not None:
         from longrun.core.routing.avoid import polygons_for_names
 
-        geocoded, notes = polygons_for_names(request.avoid_names, ctx)
+        near = [p for p in (request.start, *request.via, request.end) if p is not None]
+        geocoded, notes = polygons_for_names(request.avoid_names, ctx, near=near)
         areas.extend(geocoded)
     for note in notes:
         manifest.degradation.append(note)

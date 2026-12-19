@@ -1,0 +1,10 @@
+# Scope 1's first sentence, run once for real (M28): a plan from what a runner would type,
+# with a model reading it. Every other golden runs without a model (ADR 0015); this one
+# replays a recorded reading, so it still runs without one.
+say: "Tomorrow at 8am I want to run from Westwood, Kansas to the Nelson-Atkins Museum, staying off Ward Parkway."
+# The day "tomorrow" is read against. Pinned, because a sentence's relative words are only
+# a date once something says what today is.
+today: 2026-12-18
+utc_offset_hours: -6
+rounds: 5
+fixtures_from: kc-stateline

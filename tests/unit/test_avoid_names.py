@@ -181,3 +181,122 @@ def test_more_names_than_the_lookup_cap_says_how_many_went_unasked(
 
 #: The whole way through the loop is `test_loop.py::
 #: test_an_avoided_name_reaches_the_router_as_an_area`, where the loop's own fixtures live.
+
+
+# --- M28: a street is looked for where the run is, before the geocoder --------
+
+#: The run: two endpoints a few hundred metres apart, as in the first real plan.
+NEAR = [(39.0405, -94.6169), (39.0449, -94.5809)]
+
+
+def _ways(tmp_path: Path, rows: list[tuple[str, str | None, list[tuple[float, float]]]]) -> None:
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    gpd.GeoDataFrame(
+        {
+            "name": [name for name, _, _ in rows],
+            "ref": [ref for _, ref, _ in rows],
+            "highway": ["primary"] * len(rows),
+        },
+        geometry=[LineString(coords) for _, _, coords in rows],
+        crs="EPSG:4326",
+    ).to_file(tmp_path / "ways.gpkg", driver="GPKG")
+
+
+def _near() -> list[Any]:
+    from longrun.core.models.geometry import LatLon
+
+    return [LatLon(lat=lat, lon=lon) for lat, lon in NEAR]
+
+
+def test_a_street_near_the_run_is_closed_along_its_length_not_where_a_geocoder_put_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M28's first real plan: "staying off Ward Parkway" geocoded to a *neighbourhood* of
+    that name five kilometres south, and the boulevard was never closed. Its ways are in
+    the layer the scorers read, so that is where the name is looked for first - and the
+    geocoder is not asked at all (no contact string here, so asking would be a note)."""
+    from shapely.geometry import Point, shape
+
+    monkeypatch.delenv(USER_AGENT_ENV_VAR, raising=False)
+    _ways(
+        tmp_path,
+        [
+            ("Ward Parkway", None, [(-94.6000, 39.0300), (-94.5950, 39.0380)]),
+            ("ward  parkway", None, [(-94.5950, 39.0380), (-94.5880, 39.0408)]),
+            ("Ward Parkway Frontage Road", None, [(-94.6100, 39.0300), (-94.6100, 39.0400)]),
+            # Topeka's, a hundred kilometres west: the same name, not the runner's street.
+            ("Ward Parkway", None, [(-95.7340, 39.0402), (-95.7305, 39.0438)]),
+        ],
+    )
+
+    with SqliteCache(offline=True) as cache:
+        ctx = _ctx(tmp_path, cache)
+        areas, notes = polygons_for_names(["Ward Parkway"], ctx, near=_near())
+
+    assert notes == []
+    [area] = areas
+    closed = shape(area["geometry"])
+    assert closed.contains(Point(-94.5975, 39.0340))  # along the first way
+    assert closed.contains(Point(-94.5915, 39.0394))  # along the second, spelled loosely
+    assert not closed.contains(Point(-94.6100, 39.0350))  # the frontage road stays open
+    assert closed.bounds[0] > -95.0  # Topeka's is nowhere in it
+    assert not ctx.coverage.entries  # no geocoder call was made or refused
+
+
+def test_a_street_is_matched_by_its_ref_as_well_as_its_name(tmp_path: Path) -> None:
+    _ways(tmp_path, [("Mission Road", "K 10", [(-94.6100, 39.0300), (-94.6100, 39.0400)])])
+
+    with SqliteCache(offline=True) as cache:
+        areas, notes = polygons_for_names(["k 10"], _ctx(tmp_path, cache), near=_near())
+
+    assert len(areas) == 1 and notes == []
+
+
+def test_a_name_no_street_near_the_run_has_goes_to_the_geocoder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A park, a neighbourhood, a landmark: what the geocoder is for."""
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
+    _ways(tmp_path, [("Main Street", None, [(-94.6100, 39.0300), (-94.6100, 39.0400)])])
+
+    with SqliteCache() as cache:
+        _record(cache, "Loose Park", [_row(display_name="Loose Park")])
+        ctx = _ctx(tmp_path, cache)
+        areas, notes = polygons_for_names(["Loose Park"], ctx, near=_near())
+
+    assert len(areas) == 1 and notes == []
+    assert any(entry.source == SOURCE for entry in ctx.coverage.entries)
+
+
+def test_a_street_too_long_to_close_is_refused_by_name_with_its_size(tmp_path: Path) -> None:
+    """Twenty metres either side of a hundred and twenty kilometres is past the cap, and
+    the refusal says so rather than falling through to a geocoder's smaller guess."""
+    _ways(
+        tmp_path,
+        [("Interstate", None, [(-94.6100, 39.0300), (-94.6100, 39.0400), (-93.2000, 39.0400)])],
+    )
+
+    with SqliteCache(offline=True) as cache:
+        areas, notes = polygons_for_names(["Interstate"], _ctx(tmp_path, cache), near=_near())
+
+    assert areas == []
+    assert notes and "not honoured" in notes[0] and f"{MAX_AREA_KM2:g} km2 cap" in notes[0]
+
+
+def test_a_recorded_place_replays_without_a_contact_string(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The contact string is for the request, and a recording makes none. Refusing before
+    looking made kc-say's cassette unreplayable in CI, which has no contact string by
+    design - the rule `cache.peek` already states for a keyless adapter (M28)."""
+    from longrun.core.data.geocode import geocode
+
+    monkeypatch.delenv(USER_AGENT_ENV_VAR, raising=False)
+    with SqliteCache() as cache:
+        _record(cache, "El Camino Real", [_row()])
+        found = geocode("El Camino Real", _ctx(tmp_path, cache))
+
+    assert found.reason is None
+    assert found.best is not None and found.best.lat == 37.42

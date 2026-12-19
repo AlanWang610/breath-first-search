@@ -162,17 +162,28 @@ def ask(
     return result.output
 
 
+def usage_of(result: Any) -> Any | None:
+    """A run's usage record, or `None`.
+
+    pydantic-ai has spelled this both ways: `result.usage()` before 2.x and a `usage`
+    property since. Calling the property raised a `TypeError` that the old `_tokens`
+    swallowed, so every live plan until M28 recorded `model_tokens_used: 0` - and the
+    stubs in the tests were methods, so nothing noticed.
+    """
+    try:
+        usage = result.usage
+        return usage() if callable(usage) else usage
+    except Exception:  # noqa: BLE001 - usage reporting is not worth a failed plan
+        return None
+
+
 def _tokens(result: Any) -> int:
     """Whatever the provider reported, or nothing. Recorded, never capped.
 
     Refusing a long answer halfway through is a worse failure than an expensive one, so
     this is a number for the manifest rather than a limit for the loop.
     """
-    try:
-        usage = result.usage()
-        return int(getattr(usage, "total_tokens", 0) or 0)
-    except Exception:  # noqa: BLE001 - usage reporting is not worth a failed plan
-        return 0
+    return int(getattr(usage_of(result), "total_tokens", 0) or 0)
 
 
 __all__ = [
@@ -187,4 +198,5 @@ __all__ = [
     "bounded_model",
     "build_agent",
     "settings_from_env",
+    "usage_of",
 ]

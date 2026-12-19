@@ -66,9 +66,18 @@ def _results(*urls: str) -> list[Any]:
 
 
 @dataclass
+class _Usage:
+    requests: int = 2
+    total_tokens: int = 900
+
+
+@dataclass
 class _Run:
     output: Found
     messages: list[Any]
+    # A property, as pydantic-ai 2.x has it: the method this stub used to have hid M28's
+    # finding that every live run recorded zero requests and zero tokens.
+    usage: _Usage = field(default_factory=_Usage)
 
     def all_messages(self) -> list[Any]:
         return self.messages
@@ -101,12 +110,14 @@ def test_only_a_url_the_searches_returned_is_a_candidate() -> None:
         results=[OFFICIAL + "/", "https://www.nps.gov/ozar/index.htm"],
     )
 
-    found = discover(TARGET, agent, Budget())
+    budget = Budget()
+    found = discover(TARGET, agent, budget)
 
     assert [c.url for c in found.candidates] == [OFFICIAL + "#top"]
     assert found.composed == [composed, "https://made-up.example/x"]
     assert found.searched == 2
     assert (found.searches, found.search_errors) == (1, 0)
+    assert (found.requests, budget.model_tokens_used) == (2, 900)
 
 
 def test_a_url_counts_as_searched_only_from_a_search_result() -> None:

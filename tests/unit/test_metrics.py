@@ -234,15 +234,24 @@ def test_a_plan_carries_the_free_metrics_and_says_the_ratio_needs_a_router() -> 
     has existed since M1. The detour ratio is not free and says so rather than being
     silently absent."""
     plan = _stored_plan()
-    from longrun.core.plan.metrics import acceptance_metrics
+    from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
 
-    filled = acceptance_metrics(
-        plan.route, plan.results, reasons=["detour ratio needs a router"]
-    ).as_dict()
+    filled = acceptance_metrics(plan.route, plan.results, reasons=[PLAN_DETOUR_REASON]).as_dict()
 
     assert filled["fraction_lts3_plus"] == 0.25
     assert filled["detour_ratio"] is None
-    assert any("router" in reason for reason in filled["reasons"])
+    # One reason, the caller's: M28's live plan printed this and "no router answered" under
+    # it, on a plan a router had just drawn.
+    assert [r for r in filled["reasons"] if "detour ratio" in r] == [PLAN_DETOUR_REASON]
+
+
+def test_with_no_reason_given_an_unmeasured_ratio_says_no_router_answered() -> None:
+    plan = _stored_plan()
+    from longrun.core.plan.metrics import acceptance_metrics
+
+    filled = acceptance_metrics(plan.route, plan.results).as_dict()
+
+    assert filled["reasons"] == ["no router answered, so the detour ratio is unmeasured"]
 
 
 def _stored_plan() -> Plan:

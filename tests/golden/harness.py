@@ -66,7 +66,7 @@ PRODUCED_FILES = ("plan.json", "sheet.md", "course.gpx")
 def required_files(directory: Path) -> tuple[str, ...]:
     """What this route must carry, which depends on how it is entered."""
     request = load_request(directory)
-    return GENERATED_FILES if request.get("from") else REQUIRED_FILES
+    return GENERATED_FILES if request.get("from") or request.get("say") else REQUIRED_FILES
 
 
 class GoldenError(RuntimeError):
@@ -112,10 +112,12 @@ def run(directory: Path, out_dir: Path) -> GoldenRun:
     """Invoke the CLI over a route directory and read back what it wrote.
 
     `repair` for a route directory that supplies its own geometry, and `plan` - the scope
-    8.1 loop - for one whose `request.yaml` carries `from` and `to`. Both go through the
-    CLI with `LONGRUN_OFFLINE=1` and **no model in the loop**, which is what makes the loop
-    golden-testable at all (ADR 0015): every call site has a deterministic path, so the
-    only thing a missing model changes is how terse a trade-off line reads.
+    8.1 loop - for one whose `request.yaml` carries `from` and `to`, or a sentence in `say`.
+    All go through the CLI with `LONGRUN_OFFLINE=1` and **no model in the loop**, which is
+    what makes the loop golden-testable at all (ADR 0015): every call site has a
+    deterministic path, so the only thing a missing model changes is how terse a trade-off
+    line reads. A `say` golden's reading of its sentence is a recording in its cassette,
+    replayed the way a tier-4 reading is (M28), so it needs no model either.
 
     The argv is `longrun.goldens.golden_args`, shared with `longrun label show` so the plan
     a person judges is the plan `expected.json` was written from (ADR 0048). A loop golden's

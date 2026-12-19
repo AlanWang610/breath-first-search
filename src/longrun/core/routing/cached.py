@@ -30,6 +30,14 @@ Three rules, each of which fails silently if broken:
   `NoRouteError` into `[]`, and `[]` is perfectly cacheable - so one outage during a
   recording session would pin "no alternatives here" into a cassette for good. Only the
   inner router's *answers* are recorded; its failures are not.
+
+  **"No route" is an answer, and is recorded (M28).** GraphHopper's "Connection between
+  locations not found" is the graph's reply to that body - as fixed as a path, for the
+  graph identity in the key - and is not an outage. Left unrecorded, kc-say's loop asked
+  for a detour the Ward Parkway closure left no way around, got that answer live, and in
+  replay met a `CacheMiss` where the answer should have been. It is stored as no paths
+  with the router's own words, and replays as the same `NoRouteError`. An outage - a
+  transport failure or a 5xx, `RouterUnavailable` - is still never stored.
 """
 
 from __future__ import annotations
@@ -247,11 +255,20 @@ class CachedRouter:
         producer: Any,
     ) -> list[dict[str, Any]]:
         args = route_args(body, waypoints, self.graph)
-        payload = fetch(self.cache, ROUTE_TOOL, args, STATIC_DAY, lambda: {"paths": producer()})
+
+        def answer() -> dict[str, Any]:
+            try:
+                return {"paths": producer()}
+            except NoRouteError as exc:
+                return {"paths": [], "no_route": exc.detail or str(exc)}
+
+        payload = fetch(self.cache, ROUTE_TOOL, args, STATIC_DAY, answer)
         paths = payload.get("paths") or []
         if not paths:
             raise NoRouteError(
-                waypoints[0], waypoints[-1], detail="the recorded answer holds no paths"
+                waypoints[0],
+                waypoints[-1],
+                detail=payload.get("no_route") or "the recorded answer holds no paths",
             )
         return list(paths)
 
