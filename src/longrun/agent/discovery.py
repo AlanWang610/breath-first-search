@@ -167,6 +167,14 @@ def prompt_for(target: Target) -> str:
         lines.append("Park units on this ground: " + ", ".join(target.parks[:6]))
     lines.append(f"Area (west, south, east, north): {_extent_words(target.extent)}")
     lines.append("Kinds wanted: " + "; ".join(wanted.get(k, k) for k in target.kinds))
+    # The cap, said. M31's first live run gave the model no number, and it sent fifteen
+    # searches in one turn against a `max_uses` of two: thirteen came back as errors, and the
+    # answer was that every search had failed.
+    lines.append(
+        f"Searches: you have {MAX_SEARCHES_PER_TARGET} web searches in all. Make them one at "
+        "a time, and read each result before choosing the next query; any search past the "
+        "limit returns an error, not results."
+    )
     return "\n".join(lines)
 
 

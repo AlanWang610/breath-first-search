@@ -19,6 +19,14 @@ claim whatever tier it was drafted at.
 
 So the drafted tier is the tier the *extraction* had, never better. A human raising it is a
 human taking responsibility for the endpoint.
+
+**A shared id is drafted with its ground, or not at all (M31).** The first promotion run was
+the Nelson-Atkins' visit page, read for `padus:NGO:29` - and `padus:NGO:29` is every
+nonprofit-managed parcel in Missouri, the Ozark land trust's "Current River Fee" among them.
+A draft keyed on the id alone would have answered for that parcel with a museum's hours. A
+`pages.yaml` row is matched by id *and* extent for exactly this reason, so a draft for a
+PAD-US class within a state carries the extent too, and its `fetch` declines any corridor
+outside it.
 """
 
 from __future__ import annotations
@@ -84,12 +92,20 @@ def _identifier(value: str) -> str:
     return cleaned
 
 
+def shared_class(jurisdiction_id: str) -> bool:
+    """Whether an id names a class of manager rather than one: `padus:NGO:29` is every
+    nonprofit in Missouri, where `padus:NPS` is the National Park Service."""
+    parts = jurisdiction_id.split(":")
+    return parts[0] == "padus" and len(parts) == 3
+
+
 def draft_adapter(
     jurisdiction: Jurisdiction,
     kind: FeatureKind,
     source_url: str,
     *,
     notes: str | None = None,
+    extent: tuple[float, float, float, float] | None = None,
 ) -> DraftedAdapter:
     """Source text for an adapter covering one jurisdiction, for a human to finish.
 
@@ -98,7 +114,20 @@ def draft_adapter(
     does not know the shape of what is there; drafting a parser would be drafting the part
     the model has no evidence for, and a plausible-looking wrong parser is worse than an
     obvious blank.
+
+    `extent` is west, south, east, north: the ground the page answers for. Required for a
+    `shared_class` id, which names many managers - raises `ValueError` without one.
     """
+    if extent is None and shared_class(jurisdiction.id):
+        raise ValueError(
+            f"{jurisdiction.id} names every such manager in its state, not one; give the "
+            "extent the page answers for (west, south, east, north), as its pages.yaml row has"
+        )
+    if extent is not None:
+        west, south, east, north = (float(v) for v in extent)
+        if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+            raise ValueError(f"extent {extent} is not west, south, east, north")
+        extent = (west, south, east, north)
     slug = _identifier(jurisdiction.id)
     safe_name = _safe_text(jurisdiction.name)
     safe_notes = _safe_text(notes) if notes else None
@@ -139,7 +168,22 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.adapters.base import AdapterContext
 
 URL = {source_url!r}
-
+{
+        ""
+        if extent is None
+        else (
+            chr(10)
+            + "#: The ground this page answers for. "
+            + " ".join(_safe_text(jurisdiction.id).split())
+            + " names every such manager in"
+            + chr(10)
+            + "#: its state, so a corridor outside this box is not this page's to answer."
+            + chr(10)
+            + "EXTENT = "
+            + repr(extent)
+            + chr(10)
+        )
+    }
 
 class {class_name}:
     name = {f"draft.{slug}.{kind}"!r}
@@ -149,7 +193,20 @@ class {class_name}:
     source = {f"draft_{slug}"!r}
     vintage: str | None = None
 
-    def fetch(self, polygon: Any, day: date, ctx: AdapterContext) -> AdapterResult:
+    def fetch(self, polygon: Any, day: date, ctx: AdapterContext) -> AdapterResult:{
+        ""
+        if extent is None
+        else (
+            chr(10)
+            + "        west, south, east, north = EXTENT"
+            + chr(10)
+            + "        x0, y0, x1, y1 = (float(v) for v in polygon.bounds)"
+            + chr(10)
+            + "        if x1 < west or x0 > east or y1 < south or y0 > north:"
+            + chr(10)
+            + '            return AdapterResult(reason=f"outside the ground {URL} answers for")'
+        )
+    }
         raise NotImplementedError(
             "drafted from a tier-4 extraction and never reviewed; fill this in before "
             "registering the entry point"
@@ -183,4 +240,4 @@ def drafts_parse(draft: DraftedAdapter) -> bool:
     return True
 
 
-__all__ = ["DRAFT_TIER", "DraftedAdapter", "draft_adapter", "drafts_parse"]
+__all__ = ["DRAFT_TIER", "DraftedAdapter", "draft_adapter", "drafts_parse", "shared_class"]

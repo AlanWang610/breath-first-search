@@ -350,6 +350,11 @@ def promote_adapter(
     kind: str = typer.Option("closures", "--kind", help="closures|trail_status|access_hours."),
     out: Path | None = typer.Option(None, "--out", help="Where to write the module."),
     notes: str | None = typer.Option(None, "--notes", help="What the extraction found."),
+    bbox: str | None = typer.Option(
+        None,
+        "--bbox",
+        help="W,S,E,N the page answers for; required for a PAD-US class like padus:NGO:29.",
+    ),
 ) -> None:
     """Draft an adapter for a jurisdiction, for a human to finish (scope 7.10).
 
@@ -372,18 +377,32 @@ def promote_adapter(
         typer.echo(f"error: unknown kind {kind!r}", err=True)
         raise typer.Exit(code=2)
 
+    extent: tuple[float, float, float, float] | None = None
+    if bbox is not None:
+        try:
+            west, south, east, north = (float(v) for v in bbox.split(","))
+        except ValueError:
+            typer.echo(f"error: --bbox {bbox!r} is not W,S,E,N", err=True)
+            raise typer.Exit(code=2) from None
+        extent = (west, south, east, north)
+
     level = "park" if jurisdiction_id.startswith("padus:") else jurisdiction_id.split(":")[1]
-    draft = draft_adapter(
-        Jurisdiction(
-            id=jurisdiction_id,
-            level=level,  # type: ignore[arg-type]
-            name=name,
-            source="padus" if jurisdiction_id.startswith("padus:") else "tiger",
-        ),
-        kind,  # type: ignore[arg-type]
-        url,
-        notes=notes,
-    )
+    try:
+        draft = draft_adapter(
+            Jurisdiction(
+                id=jurisdiction_id,
+                level=level,  # type: ignore[arg-type]
+                name=name,
+                source="padus" if jurisdiction_id.startswith("padus:") else "tiger",
+            ),
+            kind,  # type: ignore[arg-type]
+            url,
+            notes=notes,
+            extent=extent,
+        )
+    except ValueError as exc:
+        typer.echo(f"error: {exc}; pass --bbox W,S,E,N", err=True)
+        raise typer.Exit(code=2) from exc
     if not drafts_parse(draft):
         typer.echo("error: the draft did not parse; this is a bug in promote.py", err=True)
         raise typer.Exit(code=1)

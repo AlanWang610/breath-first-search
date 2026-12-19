@@ -483,9 +483,9 @@ def step_hpms(ctx: BuildContext) -> StepRecord:
         return dict(httpx.get(url, timeout=60).json())
 
     def get(url: str, params: dict[str, str]) -> dict[str, Any]:
-        response = httpx.get(url, params=params, timeout=180)
-        response.raise_for_status()
-        return dict(response.json())
+        from longrun.core.data.national import get_json
+
+        return dict(get_json(url, params, timeout_s=180))
 
     west, south, east, north = (float(v) for v in ctx.spec.shape().bounds)
     bounds = (west, south, east, north)
