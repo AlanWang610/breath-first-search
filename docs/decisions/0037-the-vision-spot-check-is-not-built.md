@@ -96,3 +96,16 @@ have to change the day the loop called it.
 
 Until then the honest state is a step that is skipped and says so, which is scope §3.6
 applied to the loop's own behaviour rather than to its data.
+
+## Checked again, M32, 2026-12-19: still not built
+
+The M27-M32 roadmap put this back on the table with one rule: build it only if M28 - the
+first plan from a sentence with a real model, against a rebuilt region - showed it was
+wanted. It could not show that: the plan and the 48 Kansas City plans ADR 0067 ran beside it
+each record `step 8 skipped: no vision call site looks at imagery`, and a step that is skipped
+by construction leaves no trace of being missed. What would show it is a surface a runner
+found other than the sheet said, which is M29's evidence and a person's. None of the three
+conditions above has happened: no basemap finer than ~0.5 m is configured, `surface_profile`
+emits no ranked "uncertain" list for step 8 to select from, and no second scorer wants
+imagery. The decision stands unchanged, and so does the reason: a better tile would have to
+come first, and something to select from beside it.

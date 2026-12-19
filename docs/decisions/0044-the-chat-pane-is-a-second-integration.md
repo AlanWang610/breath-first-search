@@ -84,3 +84,26 @@ chat pane's calls belong to a *session*. Until there is a defensible meter for t
 
 **A first-party MCP client in the browser.** If the project ever ships one, the session the
 pane needs exists as a side effect and this decision is mostly cost rather than structure.
+
+## Amended, M32 (2026-12-18): the cheap experiment was already running
+
+**The question panel this ADR names as the experiment to run was built two milestones
+before it was proposed.** `ui/src/App.tsx`'s Job panel has rendered a parked job's
+`question.prompt` and one button per `question.options`, posting the choice to
+`POST /api/jobs/{id}/resume`, since M7.2 (`6d0dcad`) - and `tests/unit/test_api.py` has
+held since then that a parked job comes back 200 with its question, from a process that
+never ran it. M16 wrote "a pane that rendered those and posted structured answers" in the
+conditional, and nobody checked the page.
+
+So "What would make us revisit" does not wait on building anything. It waits on **use**:
+whether a runner who has answered a trade-off in that panel goes on to want to type at it.
+That evidence is the runner's to give, and this project cannot generate it for itself any
+more than it can generate a label. Nothing else in the decision moves - the session meter
+and the second integration are still the objections, and still unanswered.
+
+**The re-route endpoint is no longer absent.** The Consequences bullet above pairs the two
+as "integrations the hermetic suite cannot reach". M32 found the second one was not: it is
+reached with the router stubbed where `api/app.py` imports it, as `_run_plan` already was,
+and a contract test draws through a live router. `POST /api/plans/{id}/reroute` now exists
+(ADR 0036's addendum), which leaves the chat pane the one §10.3 surface not built - for the
+architectural reason above, not a testing one.

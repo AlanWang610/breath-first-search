@@ -90,7 +90,7 @@ test("a via is one click, and it lands in route order", async ({ app }) => {
   expect(after.request.via).toHaveLength(1);
   await expect(app.page.locator("ol.events")).toContainText("via 1 of 1");
   // And the panel says the line did not move, which is the honest half of this gesture:
-  // `RoutingPolicy` is frozen and re-routing under a new one is `longrun edit reroute`.
+  // `RoutingPolicy` is frozen and re-routing under a new one is a separate gesture.
   await expect(app.page.locator("ol.events")).toContainText("was drawn");
 });
 
@@ -161,4 +161,17 @@ test("an over-cap area comes back refused, in the server's own words", async ({ 
 
   // Refused means refused: nothing reached the stored plan.
   expect((await app.stored()).request.avoid_polygons).toHaveLength(0);
+});
+
+test("a repaired plan offers no re-route, and says why at the button", async ({ app }) => {
+  await app.open();
+
+  // The seeded plans are `longrun repair` output: the line is the runner's own and the
+  // request has no start and end. A Re-route button that was live here would send a job
+  // the server refuses with a 422, so it is off - and the reason is on the page rather
+  // than in a tooltip nobody hovers.
+  const reroute = app.page.getByRole("button", { name: "Re-route", exact: true });
+  await expect(reroute).toBeVisible();
+  await expect(reroute).toBeDisabled();
+  await expect(app.page.getByText("no start and end to route between")).toBeVisible();
 });
