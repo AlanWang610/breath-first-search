@@ -13,9 +13,11 @@ after it stopped being true, which made it the most-read wrong sentence in the r
 
 What is actually here: all **21 scorers** of scope §7, all **10 `gpx_verify` checks**, the
 §8.1 planning loop, the MCP tool surface, a Typer CLI, a FastAPI job runner and a React
-map client. Eight golden routes run the whole pipeline end to end through the CLI with no
-model in the loop, and five regions are buildable — Bay Area, Boston, Phoenix, Kansas City
-and the Ozarks — each with a GraphHopper graph carrying LTS as an encoded value.
+map client. Nine golden routes run the whole pipeline end to end through the CLI with no
+model call; one of them, `kc-say`, starts from a sentence and replays its recorded reading.
+Six regions are buildable — Bay Area, Boston, Phoenix, Kansas City, the Ozarks and
+Portland–Vancouver — each with a GraphHopper graph carrying LTS as an encoded value; the last
+was stood up from its polygon by `longrun region-init`.
 
 What is **not** here, stated because a status line that only lists successes is the same
 failure in a new costume:
