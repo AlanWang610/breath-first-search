@@ -32,6 +32,9 @@ ALLOWED = (
     "adapter.state511.caltrans",  # the user's named exception (ADR 0059)
     "adapter.portal.",  # public-domain datasets only, `test_portal_licences` (ADR 0061)
     READ_TOOL,  # a reading's facts, never its page (ADR 0063)
+    # M28's kc-say, the first golden that starts from a sentence:
+    "intent.",  # what a model read off the runner's own sentence - names, a date, a time
+    "nominatim.",  # OSM's geocoder: ODbL, like the ways the router draws on, attributed
 )
 
 #: Never committed, whatever else changes.
@@ -84,3 +87,27 @@ def test_a_recorded_reading_holds_facts_and_never_the_page() -> None:
         assert set(value) <= READING_FIELDS, f"{route}: {sorted(set(value) - READING_FIELDS)}"
         long = [s for s in _strings(value) if len(s) > READING_TEXT_LIMIT]
         assert not long, f"{route} records a reading string of {len(long[0])} characters"
+
+
+def test_a_recorded_intent_holds_the_reading_and_its_provenance_only() -> None:
+    """The reading of a sentence - names, a day, a time - with the model and prompt that
+    read it. The sentence is in `request.yaml`, which a person wrote for the golden; the
+    cassette keys on its hash and has no reason to hold anything else."""
+    from longrun.agent.sentence import INTENT_TOOL
+
+    for route, tool, raw in _rows():
+        if tool != INTENT_TOOL:
+            continue
+        value = json.loads(raw)
+        assert set(value) <= {"intent", "model", "prompt_version", "read_on"}, route
+
+
+def test_a_recorded_geocode_is_openstreetmaps_and_says_so() -> None:
+    """Nominatim answers out of OSM, ODbL - the licence of the ways the router draws on -
+    and every row carries that licence line. A geocoder whose answers came under other
+    terms would be a new family, and would fail the allow-list above first."""
+    for route, tool, raw in _rows():
+        if not tool.startswith("nominatim."):
+            continue
+        for place in json.loads(raw):
+            assert "ODbL" in str(place.get("licence", "")), f"{route}: {place.get('licence')}"

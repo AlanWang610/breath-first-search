@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field
 
 from longrun.agent import prompts
-from longrun.agent.model import ModelSettings, settings_from_env
+from longrun.agent.model import ModelSettings, settings_from_env, usage_of
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.adapters.extraction.pages import Extent
@@ -293,12 +293,9 @@ def discover(target: Target, agent: Any, budget: Budget) -> Discovery:
     seen = searched_urls(run.all_messages())
     found.searched = len(seen)
     found.searches, found.search_errors = searches_made(run.all_messages())
-    try:
-        usage = run.usage()
-        found.requests = int(getattr(usage, "requests", 0) or 0)
-        budget.model_tokens_used += int(getattr(usage, "total_tokens", 0) or 0)
-    except Exception:  # noqa: BLE001 - usage reporting is not worth a failed search
-        pass
+    usage = usage_of(run)
+    found.requests = int(getattr(usage, "requests", 0) or 0)
+    budget.model_tokens_used += int(getattr(usage, "total_tokens", 0) or 0)
     for candidate in output.candidates[:3]:
         if _normal(candidate.url) in seen:
             found.candidates.append(candidate)

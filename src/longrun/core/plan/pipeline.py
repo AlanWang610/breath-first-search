@@ -37,7 +37,7 @@ from longrun.core.models.verification import VerifyReport
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.pacing.model import pacing_model
 from longrun.core.plan.arbitrate import residual_flags
-from longrun.core.plan.metrics import acceptance_metrics
+from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
 from longrun.core.scorers.registry import run_scorers
 from longrun.core.verify.runner import gpx_verify
 
@@ -351,7 +351,7 @@ def build_plan(
         metrics=acceptance_metrics(
             scored.route,
             scored.results,
-            reasons=["detour ratio needs a router; run `longrun metrics --router`"],
+            reasons=[PLAN_DETOUR_REASON],
         ).as_dict(),
     )
 

@@ -57,6 +57,7 @@ class NoRouteError(RoutingError):
         self.start = start
         self.end = end
         self.nearest_connected_m = nearest_connected_m
+        self.detail = detail
 
 
 @runtime_checkable

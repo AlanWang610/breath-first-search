@@ -114,6 +114,15 @@ def test_the_request_pins_an_absolute_date(name: str) -> None:
     and must be written down rather than computed at run time.
     """
     request = harness.load_request(harness.ROUTES_DIR / name)
+    if request.get("say"):
+        # A sentence's day is read from it ("tomorrow"), so what is pinned is the day it is
+        # read against; the date and start it yields are in `expected.json` like any other
+        # output, and a reading that drifted would fail there.
+        assert isinstance(request.get("today"), date), (
+            f"{name}: pin `today` as a YYYY-MM-DD literal - a sentence's relative words "
+            "are only a date once something says what today is"
+        )
+        return
     assert isinstance(request.get("date"), date), (
         f"{name}: pin the date as a YYYY-MM-DD literal - a string or an expression is "
         "how a golden ends up depending on when it was run"

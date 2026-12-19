@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.cache import STATIC_DAY, CacheMiss, fetch
+from longrun.core.data.cache import STATIC_DAY, CacheMiss, args_hash, fetch, peek
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
@@ -172,9 +172,15 @@ def parse_places(payload: Any) -> list[Place]:
 
 
 def geocode(query: str, ctx: Lookups, *, limit: int = 5) -> Geocoded:
-    """Look a place name up, through the cache like every other external source."""
+    """Look a place name up, through the cache like every other external source.
+
+    The contact string is asked for only when a request would be made. A recorded answer
+    replays without one, as a keyless adapter's does (`cache.peek`): kc-say's cassette
+    holds its two places, and CI has no contact string by design (M28).
+    """
+    args = geocode_args(query, limit=limit)
     contact = user_agent()
-    if contact is None:
+    if contact is None and peek(ctx.cache, "nominatim.search", args, STATIC_DAY) is None:
         return Geocoded(
             query=query,
             reason=(
@@ -183,9 +189,9 @@ def geocode(query: str, ctx: Lookups, *, limit: int = 5) -> Geocoded:
             ),
         )
 
-    args = geocode_args(query, limit=limit)
-
     def producer(args: Any = args) -> Any:
+        if contact is None:  # peeked a recording a moment ago; never send an empty contact
+            raise CacheMiss("nominatim.search", args_hash(args), STATIC_DAY)
         ctx.budget.spend_api_call()
         return _get(args, contact)
 
