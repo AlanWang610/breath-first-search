@@ -100,3 +100,15 @@ that a reviewable diff instead of an outage.
   from the env var with no cache, no budget and no region, and `api/app.py` constructs empty
   `SnapshotPins`, so the MCP and HTTP surfaces still resolve one router for the world. Both are
   clients of this decision rather than changes to it.
+
+## Amended
+
+**M27, 2026-12-18.** The three PowerShell launchers are retired for `longrun router-import`,
+`router-serve` and `router-jar` (`regions/graphhopper.py`), because the development host moved to
+Ubuntu and the scripts had a Windows JDK path as a default and `;` as a hard-coded classpath
+separator. Every rule above holds and is now tested (`tests/unit/test_router_launch.py`): an
+existing graph is refused without `--force`, import and serve resolve the region through the one
+reader (`routers.load_registry` - there is no longer a second parser to keep in step), and the
+stale graph is removed only after every other input is checked. One rule is new: `router-serve`
+refuses an LTS config with no graph, which the stock jar would otherwise try to import and fail
+on "Unknown encoded value: lts".

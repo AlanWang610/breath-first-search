@@ -8,19 +8,41 @@ deploy/
   docker-compose.yml    postgis only - see below
   graphhopper/          config per region: profiles, encoded values (incl. LTS),
                         custom-model defaults, LM preparation for flexible mode;
-                        run.ps1 and the LTS import module
+                        the LTS import module (`longrun router-import` runs it)
   postgis/init/         init SQL: extensions, schema per layer, the vintage ledger,
                         and the index convention the loaders follow
 ```
 
 **GraphHopper is not in the compose file.** GraphHopper 11 ships a standalone
 `graphhopper-web-11.0.jar` that needs a JRE rather than a container, so it runs from
-`graphhopper/run.ps1` with native access to `data/` — one process fewer to containerise,
+`longrun router-serve` with native access to `data/` — one process fewer to containerise,
 and the LTS import module (ADR 0001) needs a JDK on the host regardless.
 
-```powershell
+```bash
 docker compose -f deploy/docker-compose.yml up -d   # PostGIS on 127.0.0.1:5432
-deploy/graphhopper/run.ps1                          # router on :8989
+uv run longrun router-serve bayarea                 # router on :8989 (registry port)
+```
+
+### A host from nothing
+
+What M27 needed on Ubuntu 24.04, and the same list on any other host. The router commands
+read `JAVA_HOME`, else `java` on `PATH`, and join the classpath for the platform they run on;
+they replaced three PowerShell scripts that had a Windows JDK path baked in.
+
+| Needs | Where it comes from |
+|---|---|
+| Docker + Compose | `docker.io` and `docker-compose-v2` from apt (needs root once), or Docker Desktop |
+| JDK 17+ (21 used) | any distribution; Adoptium Temurin unpacks without root. Set `JAVA_HOME` |
+| Maven 3.9 | builds the four-class wrapper once; unpacks without root |
+| `uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+| Node 24 | the UI's type check, `npm test` and the Playwright tier (`npx playwright install chromium`); the nodejs.org tarball unpacks without root |
+
+```bash
+uv sync --extra dev --extra tools --extra agent --extra history --extra api --extra ingest
+docker compose -f deploy/docker-compose.yml up -d
+uv run longrun router-jar                                   # graphhopper-web-11.0.jar, sha1-checked
+mvn -f deploy/graphhopper/lts-wrapper/pom.xml package       # the LTS import wrapper
+# then a region: deploy/graphhopper/README.md, "Region build, start to finish"
 ```
 
 The init SQL runs once, against an empty data directory. Changing it and restarting does

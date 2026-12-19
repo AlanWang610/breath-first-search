@@ -11,7 +11,7 @@
 #
 # Build and serve, both with the stock jar:
 #   java -Xmx8g -jar data/graphhopper/graphhopper-web-11.0.jar import deploy/graphhopper/config-bayarea-fallback.yml
-#   ./deploy/graphhopper/run.ps1 -Config deploy/graphhopper/config-bayarea-fallback.yml
+#   uv run longrun router-serve bayarea --config deploy/graphhopper/config-bayarea-fallback.yml
 
 graphhopper:
   datareader.file: data/osm/bayarea-fallback.osm.pbf

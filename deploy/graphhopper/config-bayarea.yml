@@ -3,8 +3,8 @@
 # Built for scope 4.3 / 7.1: flexible + LM mode with CH switched off, so the custom model
 # is a query-time parameter and not baked into a contraction hierarchy.
 #
-# Paths are relative to the repository root -- start the server from there, or use
-# deploy/graphhopper/run.ps1 which does the cd for you.
+# Paths are relative to the repository root -- start the server from there:
+#   uv run longrun router-serve bayarea --config deploy/graphhopper/config-bayarea.yml
 #
 # Extract: data/osm/bayarea.osm.pbf, produced by
 #   uv run python deploy/graphhopper/scripts/clip_pbf.py \

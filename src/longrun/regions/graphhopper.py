@@ -1,0 +1,247 @@
+"""Import and serve a region's GraphHopper graph, on any host with a JDK (M27).
+
+Until M27 this was three PowerShell scripts - `run.ps1`, `import-lts.ps1` and the
+`registry.ps1` both dot-sourced - with a Windows JDK path as a parameter default and `;`
+as a hard-coded classpath separator. The repository moved to an Ubuntu host and none of it
+could run there. This is the same two commands with nothing platform-specific left in them:
+
+* **the JDK** is `JAVA_HOME`, else `java` on `PATH`. Never a path baked into a default.
+* **the region** is resolved by `routers.load_registry`, the authoritative reader, not by a
+  second parser in another language that has to be kept in step with it.
+* **the classpath** is joined with `os.pathsep`.
+
+The rules the scripts enforced are kept, because each one was paid for:
+
+* **Import refuses an existing graph** unless forced. GraphHopper's import *loads* a graph
+  it finds rather than rebuilding it and exits 0, so a re-import after the `lts` tags
+  changed reports success and serves the old scores (found in M9 on the Bay Area).
+* **Import and serve read the same config** - the one `entry.config_path` names - because
+  `GraphHopper.load()` refuses a graph whose stored `profiles` differ from the config's.
+* **Serve refuses a missing graph.** New here. The stock jar, handed an LTS config and no
+  graph, starts an import of its own and dies on "Unknown encoded value: lts"; the
+  PowerShell script's help text warned about that and nothing stopped it.
+
+Only the build needs the wrapper (ADR 0001): `load()` rebuilds the encoding manager from
+the stored graph, so the stock jar serves an LTS graph unmodified.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Mapping
+
+    from longrun.regions.routers import RouterEntry
+
+GRAPHHOPPER_VERSION = "11.0"
+JAR = Path(f"data/graphhopper/graphhopper-web-{GRAPHHOPPER_VERSION}.jar")
+#: Maven Central, which publishes a `.sha1` beside every artifact - what `fetch_jar` checks.
+JAR_URL = (
+    "https://repo1.maven.org/maven2/com/graphhopper/graphhopper-web/"
+    f"{GRAPHHOPPER_VERSION}/graphhopper-web-{GRAPHHOPPER_VERSION}.jar"
+)
+WRAPPER_POM = Path("deploy/graphhopper/lts-wrapper/pom.xml")
+WRAPPER = Path("deploy/graphhopper/lts-wrapper/target/graphhopper-lts-wrapper-0.1.0.jar")
+WRAPPER_MAIN = "com.longrun.graphhopper.lts.LtsGraphHopperApplication"
+
+
+class LaunchError(RuntimeError):
+    """Something the JVM would need is missing. The message says how to supply it."""
+
+
+@dataclass(frozen=True)
+class Launch:
+    """One JVM invocation, decided but not started."""
+
+    argv: list[str]
+    config: Path
+    graph: Path
+
+
+def java_executable(env: Mapping[str, str] | None = None) -> Path:
+    """`JAVA_HOME/bin/java`, else `java` on `PATH`.
+
+    A `JAVA_HOME` that is set and wrong is an error rather than a reason to fall through to
+    `PATH`: whoever set it meant that JDK, and quietly running a different one is how an
+    import ends up on a JVM nobody chose.
+    """
+    source = os.environ if env is None else env
+    home = source.get("JAVA_HOME", "").strip()
+    name = "java.exe" if os.name == "nt" else "java"
+    if home:
+        candidate = Path(home) / "bin" / name
+        if not candidate.exists():
+            raise LaunchError(f"JAVA_HOME is {home}, and there is no {candidate}")
+        return candidate
+    found = shutil.which("java", path=source.get("PATH"))
+    if found is None:
+        raise LaunchError("no JDK: set JAVA_HOME or put `java` on PATH (GraphHopper 11 needs 17+)")
+    return Path(found)
+
+
+def resolve_entry(region: str, registry: Mapping[str, RouterEntry]) -> RouterEntry:
+    entry = registry.get(region)
+    if entry is None:
+        known = ", ".join(sorted(registry)) or "none"
+        raise LaunchError(
+            f"region {region!r} is not in deploy/regions/routers.yaml (known: {known})"
+        )
+    return entry
+
+
+def _setting(config: Path, key: str) -> str | None:
+    import yaml
+
+    raw = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+    value = (raw.get("graphhopper") or {}).get(key)
+    return None if value is None else str(value)
+
+
+def graph_location(config: Path) -> Path:
+    """The `graph.location` a GraphHopper config names, read the way GraphHopper reads it."""
+    location = _setting(config, "graph.location")
+    if not location:
+        raise LaunchError(f"{config} names no graphhopper.graph.location")
+    return Path(location)
+
+
+def declares_lts(config: Path) -> bool:
+    """Whether the config's encoded values include `lts`, which only the wrapper can build."""
+    values = _setting(config, "graph.encoded_values") or ""
+    return "lts" in {v.strip() for v in values.replace("\n", ",").split(",")}
+
+
+def _require(path: Path, how: str) -> None:
+    if not path.exists():
+        raise LaunchError(f"missing {path}: {how}")
+
+
+def _jar_hint() -> str:
+    return "run `longrun router-jar` to fetch it from Maven Central"
+
+
+def import_launch(
+    entry: RouterEntry,
+    *,
+    java: Path,
+    force: bool = False,
+    xmx: str | None = None,
+    jar: Path = JAR,
+    wrapper: Path = WRAPPER,
+    config: Path | None = None,
+) -> tuple[Launch, Path | None]:
+    """The import invocation, and the stale graph `force` will remove first (if any).
+
+    Removal is returned rather than done, so a caller decides when the destructive half
+    happens - after every other input has been checked, never before. `config` overrides
+    the region's generated one - ADR 0001's fallback config is the case it exists for.
+    """
+    config = config or entry.config_path
+    _require(config, f"run `longrun region-config deploy/regions/{entry.region}.yaml`")
+    _require(jar, _jar_hint())
+    _require(wrapper, f"build the wrapper: `mvn -f {WRAPPER_POM} package`")
+    graph = graph_location(config)
+    pbf = _datareader_file(config)
+    _require(pbf, "run `build-region`, then `deploy/graphhopper/scripts/add_lts_tags.py`")
+
+    stale: Path | None = None
+    if graph.exists():
+        if not force:
+            built = _built_at(graph)
+            raise LaunchError(
+                f"a graph already exists at {graph}{built}. GraphHopper's import would load "
+                "it rather than rebuild it, exit 0, and leave the old scores in place - so "
+                "re-importing after the `lts` tags changed would report success and change "
+                "nothing. Re-run with --force to replace it."
+            )
+        stale = graph
+
+    argv = [
+        str(java),
+        f"-Xmx{xmx or entry.xmx}",
+        "-cp",
+        os.pathsep.join([str(wrapper), str(jar)]),
+        WRAPPER_MAIN,
+        "import",
+        str(config),
+    ]
+    return Launch(argv=argv, config=config, graph=graph), stale
+
+
+def serve_launch(
+    entry: RouterEntry,
+    *,
+    java: Path,
+    xmx: str | None = None,
+    jar: Path = JAR,
+    config: Path | None = None,
+) -> Launch:
+    """The serve invocation: the stock jar, the region's config, a graph that already exists.
+
+    A config without `lts` (the Bay Area baseline, ADR 0001's fallback) is served even with
+    no graph yet: the stock jar imports those itself, and that is how they were built.
+    """
+    config = config or entry.config_path
+    _require(config, f"run `longrun region-config deploy/regions/{entry.region}.yaml`")
+    _require(jar, _jar_hint())
+    graph = graph_location(config)
+    if not graph.exists() and declares_lts(config):
+        raise LaunchError(
+            f"no graph at {graph}. The stock jar would start an import of its own and fail on "
+            f"'Unknown encoded value: lts' - run `longrun router-import {entry.region}` first."
+        )
+    heap = xmx or entry.xmx
+    argv = [str(java), f"-Xmx{heap}", f"-Xms{heap}", "-jar", str(jar), "server", str(config)]
+    return Launch(argv=argv, config=config, graph=graph)
+
+
+def fetch_jar(target: Path = JAR, url: str = JAR_URL) -> str:
+    """Download the GraphHopper web jar and check it against Maven Central's `.sha1`.
+
+    Returns the digest. Written to a temporary name and renamed only once the digest
+    matches, so an interrupted download never leaves a jar that looks whole.
+    """
+    import hashlib
+
+    import httpx
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    expected = httpx.get(f"{url}.sha1", timeout=60, follow_redirects=True)
+    expected.raise_for_status()
+    want = expected.text.split()[0].strip().lower()
+
+    partial = target.with_suffix(target.suffix + ".part")
+    digest = hashlib.sha1()  # noqa: S324 - Maven Central's published checksum, not security
+    with httpx.stream("GET", url, timeout=300, follow_redirects=True) as response:
+        response.raise_for_status()
+        with partial.open("wb") as out:
+            for chunk in response.iter_bytes():
+                digest.update(chunk)
+                out.write(chunk)
+    got = digest.hexdigest()
+    if got != want:
+        partial.unlink(missing_ok=True)
+        raise LaunchError(f"{url}: sha1 {got} does not match the published {want}")
+    partial.replace(target)
+    return got
+
+
+def _datareader_file(config: Path) -> Path:
+    location = _setting(config, "datareader.file")
+    if not location:
+        raise LaunchError(f"{config} names no graphhopper.datareader.file")
+    return Path(location)
+
+
+def _built_at(graph: Path) -> str:
+    properties = graph / "properties"
+    if not properties.exists():
+        return ""
+    when = datetime.fromtimestamp(properties.stat().st_mtime, tz=UTC)
+    return f" (built {when:%Y-%m-%d %H:%M} UTC)"

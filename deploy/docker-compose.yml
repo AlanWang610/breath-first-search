@@ -2,7 +2,7 @@
 #
 # GraphHopper is deliberately absent: GraphHopper 11 ships a standalone
 # `graphhopper-web-11.0.jar` that needs a JRE rather than a container (ADR 0001), so it
-# runs from `deploy/graphhopper/run.ps1` with native access to `data/`. One process fewer
+# runs from `longrun router-serve <region>` with native access to `data/`. One process fewer
 # to containerise, and the LTS import module needs a JDK on the host anyway.
 #
 #   docker compose -f deploy/docker-compose.yml up -d

@@ -637,7 +637,111 @@ def nps_units(
     typer.echo(f"wrote {len(units['units'])} units ({boxes} boxes) to {target}")
 
 
+def _router_entry(region: str) -> Any:
+    from longrun.regions.graphhopper import LaunchError, resolve_entry
+    from longrun.regions.routers import load_registry
+
+    try:
+        return resolve_entry(region, load_registry())
+    except LaunchError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+
+def _run_jvm(argv: list[str]) -> None:
+    import subprocess
+
+    typer.echo("running: " + " ".join(argv))
+    code = subprocess.run(argv, check=False).returncode  # noqa: S603 - argv we built
+    if code:
+        raise typer.Exit(code=code)
+
+
+def router_jar() -> None:
+    """Fetch the GraphHopper web jar into `data/graphhopper/`, checked against its sha1 (M27)."""
+    from longrun.regions.graphhopper import JAR, JAR_URL, LaunchError, fetch_jar
+
+    if JAR.exists():
+        typer.echo(f"already present: {JAR}")
+        return
+    try:
+        digest = fetch_jar()
+    except LaunchError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"wrote {JAR} from {JAR_URL} (sha1 {digest})")
+
+
+def router_import(
+    region: str = typer.Argument(..., help="Region name from deploy/regions/routers.yaml."),
+    force: bool = typer.Option(
+        False, "--force", help="Remove an existing graph first. Without it one is refused."
+    ),
+    xmx: str | None = typer.Option(
+        None, "--xmx", help="Heap, e.g. 8g. Defaults to the registry's."
+    ),
+    config: Path | None = typer.Option(
+        None, "--config", help="Another config for this region, e.g. ADR 0001's fallback."
+    ),
+) -> None:
+    """Build a region's graph with the `lts` encoded value (ADR 0001). Replaces import-lts.ps1.
+
+    Reads `JAVA_HOME` (else `java` on PATH) and the region's generated config. Refuses an
+    existing graph without `--force`, because GraphHopper would load it and exit 0.
+    """
+    from longrun.regions.graphhopper import LaunchError, import_launch, java_executable
+
+    entry = _router_entry(region)
+    try:
+        launch, stale = import_launch(
+            entry, java=java_executable(), force=force, xmx=xmx, config=config
+        )
+    except LaunchError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    if stale is not None:
+        import shutil
+
+        typer.echo(f"removing: {stale} (--force)")
+        shutil.rmtree(stale)
+    typer.echo(f"region:  {entry.region}\nconfig:  {launch.config}\ngraph:   {launch.graph}")
+    _run_jvm(launch.argv)
+
+
+def router_serve(
+    region: str = typer.Argument(..., help="Region name from deploy/regions/routers.yaml."),
+    xmx: str | None = typer.Option(
+        None, "--xmx", help="Heap, e.g. 2g. Defaults to the registry's."
+    ),
+    config: Path | None = typer.Option(
+        None, "--config", help="Another config for this region, e.g. ADR 0001's fallback."
+    ),
+) -> None:
+    """Serve a region's graph with the stock jar on its registry port (ADR 0026).
+
+    Replaces run.ps1. Refuses a missing graph rather than letting the stock jar import one.
+    """
+    from longrun.regions.graphhopper import LaunchError, java_executable, serve_launch
+
+    entry = _router_entry(region)
+    try:
+        launch = serve_launch(entry, java=java_executable(), xmx=xmx, config=config)
+    except LaunchError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    where = (
+        f"{entry.url}/  (admin http://{entry.host}:{entry.admin_port}/)"
+        if config is None
+        else f"the port {launch.config} names"
+    )
+    typer.echo(f"region:    {entry.region}\nconfig:    {launch.config}\nlistening: {where}")
+    _run_jvm(launch.argv)
+
+
 def register(app: typer.Typer) -> None:
+    app.command("router-jar")(router_jar)
+    app.command("router-import")(router_import)
+    app.command("router-serve")(router_serve)
     app.command("load-osm")(load_osm)
     app.command("load-tiger")(load_tiger)
     app.command("load-nhd")(load_nhd)
