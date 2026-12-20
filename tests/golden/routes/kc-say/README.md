@@ -1,0 +1,38 @@
+# kc-say
+
+**What this golden is for: scope 1's first sentence, run once for real (M28).** Every other
+golden starts from coordinates or a GPX and runs with no model (ADR 0015), which is right for
+a regression suite and meant the headline path - a sentence in, a plan out - had never been
+exercised. This one starts from what a runner would type:
+
+> Tomorrow at 8am I want to run from Westwood, Kansas to the Nelson-Atkins Museum, staying
+> off Ward Parkway.
+
+- **The reading:** `anthropic:claude-sonnet-5`, prompt version 2, on 2026-12-18: from
+  "Westwood, Kansas", to "Nelson-Atkins Museum", 2026-12-19 at 08:00, avoid "Ward Parkway".
+  Recorded as an `intent.read` row - the reading and its provenance, never more
+  (`test_golden_cassette_families`) - so the golden replays it with no key, as kc-reading
+  replays a page reading.
+- **The places:** Nominatim put Westwood at its village centroid (39.04056,-94.61690) and the
+  museum at 39.04497,-94.58096. Both answers are in the cassette (ODbL, with their licence
+  line).
+- **The avoid:** Ward Parkway resolves to its ways in kc-stateline's own layer, near the
+  run's endpoints, buffered 20 m - not to Nominatim's best answer, which was a
+  *neighbourhood* of that name five kilometres south. That was the M28 finding: the first
+  recording closed the neighbourhood, and the route missed the boulevard by luck. This
+  run's route passes 170 m from the nearest Ward Parkway way, so the closure does not
+  change it; `test_avoid_names` is where closing it is shown.
+- **Route and layers:** routed live against the kcmetro graph (`2026-12-18+lts1+aadtKS2025.MO2025`,
+  in `snapshot.json`), and `fixtures_from: kc-stateline` - the same ground.
+- **Tier 4:** the route crosses the Nelson-Atkins' grounds, and the visit page was read for
+  `access_hours` in the first recording (one billed call); the `extraction.read` row is the
+  facts, and the page's text was deleted from the cassette before commit.
+- **What it cost:** two model calls when first recorded (the sentence and the page),
+  neither of which recorded its tokens - the bug M28 fixed in `agent/model.py`. Re-recorded
+  after the avoid fix with no key: both readings replayed, no model call.
+- **Timing:** about 21 s wall-clock for the plan, one round, against scope 6.4's ~180 s; no
+  scorer took longer than 1.7 s.
+
+**What it does not show:** a trade-off. The route met no same-tier conflict, so the loop
+finished in one round with `status: complete`, and the `needs_input` path is not exercised
+here.

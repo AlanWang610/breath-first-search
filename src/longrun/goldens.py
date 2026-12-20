@@ -80,16 +80,29 @@ def golden_args(directory: Path, out_dir: Path) -> list[str]:
     """The `longrun` argv that runs one golden into `out_dir`.
 
     `repair` for a directory that supplies its own geometry, and `plan` - the scope 8.1
-    loop - for one whose `request.yaml` carries `from` and `to`.
+    loop - for one whose `request.yaml` carries `from` and `to`, or `say`: a sentence, read
+    by the recording in its cassette (M28), with `today` pinned because "tomorrow" is only a
+    date once something says what today is.
     """
     request = load_request(directory)
     pinned = [
-        "--date",
-        str(request["date"]),
-        "--start",
-        str(request["start"]),
+        arg
+        for key in ("date", "start")
+        if request.get(key) is not None
+        for arg in (f"--{key}", str(request[key]))
     ]
-    if request.get("from"):
+    if request.get("say"):
+        args = [
+            "plan",
+            "--say",
+            str(request["say"]),
+            "--today",
+            str(request["today"]),
+            *pinned,
+            "--rounds",
+            str(request.get("rounds", 5)),
+        ]
+    elif request.get("from"):
         args = [
             "plan",
             "--from",
@@ -112,10 +125,11 @@ def golden_args(directory: Path, out_dir: Path) -> list[str]:
         "--cache",
         str(directory / "cache.sqlite"),
     ]
-    if request.get("from"):
+    routed = bool(request.get("from") or request.get("say"))
+    if routed:
         args += ["--router", UNREACHABLE_ROUTER]
     args += ["--out", str(out_dir)]
-    if not request.get("from") and request.get("target_km") is not None:
+    if not routed and request.get("target_km") is not None:
         args += ["--target-km", str(request["target_km"])]
     if request.get("utc_offset_hours") is not None:
         args += ["--utc-offset", str(request["utc_offset_hours"])]

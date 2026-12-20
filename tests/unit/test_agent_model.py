@@ -100,6 +100,44 @@ def test_a_model_call_past_the_budget_is_simply_not_made() -> None:
     assert budget.model_calls_used == 0
 
 
+def test_a_call_records_the_tokens_the_provider_reported() -> None:
+    """A real `pydantic_ai` run, not a stub: the stubs spelled `usage` as a method, the
+    library made it a property, and every live plan until M28 recorded zero tokens while
+    the tests stayed green. `TestModel` reports usage the way a provider does."""
+    from pydantic_ai import Agent
+
+    budget = Budget()
+    with models.override_allow_model_requests(True):
+        answer = ask(Agent(TestModel(), output_type=intent.Intent), "x", budget=budget)
+
+    assert answer is not None
+    assert budget.model_calls_used == 1
+    assert budget.model_tokens_used > 0
+
+
+def test_usage_is_read_whichever_way_the_library_spells_it() -> None:
+    from longrun.agent.model import usage_of
+
+    class Usage:
+        total_tokens = 7
+
+    class AsMethod:
+        def usage(self) -> Usage:
+            return Usage()
+
+    class AsProperty:
+        usage = Usage()
+
+    class Broken:
+        @property
+        def usage(self) -> Usage:
+            raise RuntimeError("no usage here")
+
+    assert usage_of(AsMethod()).total_tokens == 7
+    assert usage_of(AsProperty()).total_tokens == 7
+    assert usage_of(Broken()) is None
+
+
 def test_tier_four_reads_with_no_model_when_none_is_configured() -> None:
     """`None` is the reader, and the extractor reports it as a skip (ADR 0047 §4)."""
     from longrun.agent.extraction import page_reader, unavailable_reason

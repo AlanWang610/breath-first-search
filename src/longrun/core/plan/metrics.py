@@ -141,6 +141,15 @@ def shortest_legal_length(
     return router.route(list(waypoints), custom_model=model).length_m
 
 
+#: Why a plan's sheet has no detour ratio. Not "no router": the plan was drawn by one. The
+#: ratio is a *second* routing call per route, and scope 7.1 measures it on reference routes,
+#: which is what `longrun metrics --router` is for.
+PLAN_DETOUR_REASON = (
+    "detour ratio not measured on a plan - it takes a second routing call, and scope 7.1 "
+    "measures it on reference routes: run `longrun metrics --router`"
+)
+
+
 def acceptance_metrics(
     route: Route,
     results: Sequence[ScorerResult] = (),
@@ -153,6 +162,11 @@ def acceptance_metrics(
     Pure: takes a length that somebody else measured rather than routing. The routing call
     belongs to `metrics_with_router`, which keeps this testable with no server and keeps
     the one function that can spend an API call visible.
+
+    `reasons` is the caller saying why the ratio was not measured, and when it says so its
+    reason stands alone: M28's first real plan printed the caller's note and this one's
+    generic "no router answered" under it, which on a plan that had a router answering was
+    the more wrong of the two.
     """
     notes = list(reasons)
     summary = _hostility_summary(results)
@@ -164,7 +178,8 @@ def acceptance_metrics(
 
     detour: float | None = None
     if shortest_m is None:
-        notes.append("no router answered, so the detour ratio is unmeasured")
+        if not reasons:
+            notes.append("no router answered, so the detour ratio is unmeasured")
     elif shortest_m <= 0:
         notes.append("the shortest legal route measured zero, so the detour ratio is undefined")
     else:
@@ -212,6 +227,7 @@ def metrics_with_router(
 
 __all__ = [
     "MIN_DISTANCE_INFLUENCE",
+    "PLAN_DETOUR_REASON",
     "SHORTEST_DISTANCE_INFLUENCE",
     "AcceptanceMetrics",
     "acceptance_metrics",

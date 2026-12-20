@@ -488,7 +488,9 @@ def _routing_error(response: Any, waypoints: Sequence[LatLon]) -> Exception:
         payload = {}
     messages = [str(hint.get("message") or "") for hint in (payload.get("hints") or [])]
     detail = payload.get("message") or "; ".join(m for m in messages if m) or response.text[:200]
-    if response.status_code >= 500:
+    # A timeout or a throttle is the server, not the graph: an outage, which a cassette must
+    # never record as "no route" (`CachedRouter` records the graph's answers, M28).
+    if response.status_code >= 500 or response.status_code in (408, 429):
         return RouterUnavailable(f"GraphHopper returned {response.status_code}: {detail}")
     return NoRouteError(waypoints[0], waypoints[-1], detail=detail)
 

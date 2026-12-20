@@ -184,14 +184,34 @@ def test_the_cache_logs_the_hash_and_whether_it_was_a_hit(cache: Any) -> None:
     assert len({call.args_hash for call in cache.calls}) == 1
 
 
-def test_a_call_that_raised_is_not_logged_as_a_call(cache: Any) -> None:
+def test_an_outage_is_not_logged_as_a_call(cache: Any) -> None:
     """It did not happen, and why it did not is already reported through coverage."""
-    router = CachedRouter(FakeEngine(fail=NoRouteError(FERRY, DEYOUNG)), cache, Budget(), graph="g")
+    router = CachedRouter(FakeEngine(fail=RouterUnavailable("down")), cache, Budget(), graph="g")
 
-    with pytest.raises(NoRouteError):
+    with pytest.raises(RouterUnavailable):
         router.route([FERRY, DEYOUNG])
 
     assert cache.calls == []
+
+
+def test_no_route_is_the_graphs_answer_and_replays_as_one(cache: Any, tmp_path: Path) -> None:
+    """M28: kc-say's loop asked for a detour that the avoid left no way around. Live, the
+    router said so; in replay the answer was missing, because only paths were recorded,
+    and the golden met a `CacheMiss` where the loop should have met "no route"."""
+    detail = "Connection between locations not found"
+    engine = FakeEngine(fail=NoRouteError(FERRY, DEYOUNG, detail=detail))
+    router = CachedRouter(engine, cache, Budget(), graph="g")
+
+    with pytest.raises(NoRouteError, match=detail):
+        router.route([FERRY, DEYOUNG])
+    assert router.alternatives(_track(), None, k=2) == []
+
+    with SqliteCache(tmp_path / "routes.sqlite", offline=True) as replay:
+        offline = CachedRouter(FakeEngine(), replay, Budget(), graph="g")
+        with pytest.raises(NoRouteError, match=detail):
+            offline.route([FERRY, DEYOUNG])
+        assert offline.alternatives(_track(), None, k=2) == []
+    assert engine.calls == 2  # once each, never asked again
 
 
 # --- the key learning a field, and not re-keying anything --------------------------------
