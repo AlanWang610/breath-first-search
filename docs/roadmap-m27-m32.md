@@ -3,6 +3,7 @@
 Status: **live**, written 2026-12-18 after M22 and M26 merged (#24, #25). Following
 `roadmap-m11-m13.md`'s convention: committed because a plan that lives in a conversation
 evaporates with it, and amended in place as milestones correct it.
+Amended 2026-12-19 with where each milestone ended (below the order).
 
 ## Where the scope stands
 
@@ -41,6 +42,60 @@ M27 it runs here ──► M28 one real plan ──► M31 depth where routes go
 M29 the person's evidence runs alongside, at the person's pace
 M32 the deferred surfaces, only if M28 says they are wanted
 ```
+
+## Where each milestone ended (2026-12-19)
+
+| | State | What is left, and whose |
+|---|---|---|
+| M27 | Done | - |
+| M28 | Done but one item | `needs_input` was never reached by a real plan (ADR 0067). Whether to change the margin is the person's |
+| M29 | Not started | All of it, and it is the person's |
+| M30 | Done | FCC coverage is still an errand, as planned |
+| M31 | Done but one item | The FCC download is the person's, and so is adopting the three candidates discovery wrote |
+| M32 | Done | Re-route was built. The other three were checked and stay unbuilt, each with its reason |
+
+- **M27.** `longrun router-import`/`router-serve`/`router-jar` replaced the PowerShell launchers
+  (ADR 0026, amended). Kansas City was rebuilt from nothing on this host, served, and
+  verified. The first live router found that GraphHopper 11 refuses a hyphen in an avoid
+  area's id, which had broken every avoid sent to a live router (M27.2). The hermetic suite,
+  the golden tier and the PostGIS contract tier pass on Linux.
+- **M28.** `longrun plan --say` reads a sentence and resolves its places through Nominatim. It
+  was run once with a model and recorded as golden `kc-say`. The run turned up five faults,
+  all fixed in M28.2:
+  - token counts read as zero;
+  - an avoid-by-name closed a neighbourhood 5 km off instead of the street;
+  - a detour note contradicted itself;
+  - a recorded geocode refused to replay without a contact string;
+  - a "no route" answer was never recorded.
+
+  The plan took 23.2 s, or 28.9 s with both model calls live, against §6.4's ~180 s.
+  `needs_input` was asked **zero** times in 73 arbitrations over 48 plans. ADR 0067 explains
+  why: the margin is absolute against comfort sums in the tens, and every field holds two
+  routes. It lays out the options and changes nothing, because when to interrupt a runner is
+  the person's decision.
+- **M29.** Untouched, as the roadmap says it must be.
+- **M30.** `longrun region-init` derives the spec, extract, HUC4, GTFS candidates, port and
+  graph config from a polygon. A region across a state line merges the clipped states.
+  Portland–Vancouver was stood up from its polygon: 98% of 3,869 arterials matched an HPMS
+  volume, and `verify_lts_routing` found that LTS steers every pair. Its `verify_pairs`
+  block is hand-written for the verifier; the build does not read it.
+- **M31.** HPMS volumes are conflated at build time (ADR 0012, amended with the measured
+  rates). A resumed build now re-runs what a late-arriving extract unblocks. `pages
+  discover` ran live over the two targets the goldens leave, after a fix to its search
+  prompt. It found three Kansas Historical Society pages and a reasoned "none" for the Ozarks
+  parcel. They are in `data/pages/candidates.yaml`, unreviewed. One reading was drafted into
+  an adapter with `promote-adapter`, and a PAD-US-class draft now has to carry an extent.
+- **M32.**
+  - The re-route endpoint and its UI button were built, with a contract test against a live
+    router (M32.1).
+  - ADR 0044's "cheap experiment", the question panel, had existed since M7.2. What it waits
+    on is use.
+  - The vision spot-check (ADR 0037) and GTFS-RT departures (ADR 0043) were checked against
+    their revisit conditions. Neither condition was met, so both stay unbuilt, with dated
+    addenda.
+
+Model spend across M28–M31 was at most $3.84 of the $40 the person allowed. That figure
+prices every token at the output rate, so the true spend is lower.
 
 ---
 

@@ -792,6 +792,161 @@ def test_a_choose_that_names_a_scorer_nobody_answers_to_is_refused(
     assert "no_such_scorer" in response.json()["detail"]
 
 
+# --- re-routing from the map (M32) -------------------------------------------
+
+
+class _DrawingRouter:
+    """Answers with a straight line through whatever it is asked, and remembers the asking.
+
+    The same seam `_run_plan`'s test uses: `GraphHopperRouter` is replaced where it is
+    imported from, and `CachedRouter` is a pass-through so an offline cache cannot refuse
+    the call before the stub sees it. What is under test is the question that reaches the
+    router and what is stored afterwards; that a real GraphHopper draws through a via is
+    the contract tier's.
+    """
+
+    asked: list[dict[str, Any]] = []
+    down = False
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+    name = "stub"
+
+    def route(self, waypoints: list[LatLon], **kwargs: Any) -> Route:
+        from longrun.core.geo.gpx import normalize
+        from longrun.core.routing.base import RouterUnavailable
+
+        if _DrawingRouter.down:
+            raise RouterUnavailable(f"no router at {self.url}")
+        _DrawingRouter.asked.append({"url": self.url, "waypoints": list(waypoints), **kwargs})
+        points: list[tuple[float, float, float | None]] = []
+        for here, there in zip(waypoints, waypoints[1:], strict=False):
+            points += [
+                (
+                    here.lat + (there.lat - here.lat) * step / 10,
+                    here.lon + (there.lon - here.lon) * step / 10,
+                    None,
+                )
+                for step in range(10)
+            ]
+        points.append((waypoints[-1].lat, waypoints[-1].lon, None))
+        return Route(id="stub", points=normalize(points), source="generated")
+
+
+@pytest.fixture
+def routable(scored: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The scored plan, with a start and an end a router can be asked to draw between."""
+    monkeypatch.setattr("longrun.core.routing.graphhopper.GraphHopperRouter", _DrawingRouter)
+    monkeypatch.setattr(
+        "longrun.core.routing.cached.CachedRouter", lambda router, *args, **kwargs: router
+    )
+    monkeypatch.setenv("LONGRUN_GRAPHHOPPER_URL", "http://router.test:8989")
+    monkeypatch.setenv("LONGRUN_FIXTURES", str(tmp_path))
+    _DrawingRouter.asked = []
+    _DrawingRouter.down = False
+
+    plan = _stored(scored)
+    first, last = plan.route.points[0], plan.route.points[-1]
+    request = plan.request.model_copy(
+        update={
+            "mode": "generate",
+            "start": LatLon(lat=first.lat, lon=first.lon),
+            "end": LatLon(lat=last.lat, lon=last.lon),
+        }
+    )
+    scored.write_text(
+        plan.model_copy(update={"request": request}).model_dump_json(indent=2), encoding="utf-8"
+    )
+    return scored
+
+
+def test_a_reroute_draws_through_the_via_and_around_the_area_the_map_added(
+    client: Any, runner: Any, routable: Path
+) -> None:
+    """What makes the two gestures take effect. Until M32 they stored the edit and said
+    "re-route to honour it", and the re-route was a shell command."""
+    middle = f"{EDIT_LAT + 0.001},{EDIT_LON + 10 * EDIT_STEP}"
+    _applied(runner, client.post("/api/plans/editable/via", json={"at": middle}))
+    _applied(runner, client.post("/api/plans/editable/avoid", json={"polygon": _ring(0.002)}))
+    before = _stored(routable)
+
+    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+
+    (asked,) = _DrawingRouter.asked
+    assert asked["url"] == "http://router.test:8989", "the API's own router, not a body's"
+    assert len(asked["waypoints"]) == 3, "start, the via the map added, end"
+    assert [area["id"] for area in asked["avoid_polygons"]] == ["avoid-0"]
+    after = _stored(routable)
+    assert after.route.source == "edited"
+    assert after.route.length_m != before.route.length_m
+    assert after.id == before.id, "the same plan with a different line"
+    assert after.results, "re-scored in the same job, never a new line with old measurements"
+
+
+def test_a_reroute_draws_with_the_vector_the_plan_was_drawn_with(
+    client: Any, runner: Any, routable: Path
+) -> None:
+    """M25.2's bug, at the new door: a plan drawn with the runner's fit, redrawn neutral."""
+    from longrun.core.routing.custom_model import CustomModelParams, DrawnWith
+
+    plan = _stored(routable)
+    fitted = DrawnWith(
+        params=CustomModelParams(lts3=0.25, path_bonus=0.5), source="fitted", text="fitted"
+    )
+    routable.write_text(
+        plan.model_copy(
+            update={"manifest": plan.manifest.model_copy(update={"drawn_with": fitted})}
+        ).model_dump_json(indent=2),
+        encoding="utf-8",
+    )
+
+    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+
+    (asked,) = _DrawingRouter.asked
+    assert asked["custom_model"], "a fitted plan was redrawn with no costing model"
+    assert _stored(routable).manifest.drawn_with == fitted
+
+
+def test_a_plan_with_nothing_to_route_between_is_refused_before_a_job_starts(
+    client: Any, scored: Path
+) -> None:
+    """A repaired route is the runner's own line. There is no start and end to draw a new
+    one between, and that is something the response can say rather than a failed job."""
+    response = client.post("/api/plans/editable/reroute", json={})
+
+    assert response.status_code == 422
+    assert "start and end" in response.json()["detail"]
+
+
+def test_a_reroute_that_names_a_scorer_nobody_answers_to_is_refused(
+    client: Any, routable: Path
+) -> None:
+    response = client.post("/api/plans/editable/reroute", json={"only": ["no_such_scorer"]})
+
+    assert response.status_code == 422
+    assert "no_such_scorer" in response.json()["detail"]
+
+
+def test_a_router_that_is_down_fails_the_job_and_leaves_the_plan_alone(
+    client: Any, runner: Any, routable: Path
+) -> None:
+    """Finding the router down is the job's work, so it is the job's failure - and a failed
+    reroute must not have written half a plan on its way out."""
+    _DrawingRouter.down = True
+    before = routable.read_text(encoding="utf-8")
+
+    response = client.post("/api/plans/editable/reroute", json={})
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    with pytest.raises(Exception):  # noqa: B017 - the runner re-raises the job's own error
+        runner.wait(job_id, timeout=120)
+
+    messages = [event.message for event in runner.events(job_id)]
+    assert any("router.test" in message for message in messages), messages
+    assert routable.read_text(encoding="utf-8") == before
+
+
 @pytest.mark.parametrize(
     "path,body",
     [
@@ -800,6 +955,7 @@ def test_a_choose_that_names_a_scorer_nobody_answers_to_is_refused(
         ("via", {"at": "37.0,-122.0"}),
         ("avoid", {"polygon": {"type": "Polygon", "coordinates": [[]]}}),
         ("choose", {"start_m": 0, "end_m": 100, "alternative": ["37.0,-122.0", "37.1,-122.0"]}),
+        ("reroute", {}),
     ],
 )
 def test_every_write_refuses_a_plan_id_that_is_not_a_plain_name(

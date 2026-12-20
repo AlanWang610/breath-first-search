@@ -102,3 +102,13 @@ time the runner reaches the stop.
   a recording whose terms rarely grant redistribution. So GTFS-RT stays unbuilt,
   `gtfs-realtime-bindings` stays out, and `transit_at` reads the schedule.
 
+## Checked again, M32, 2026-12-19: GTFS-RT still not built
+
+The M27-M32 roadmap asked whether M28's first real plan showed real-time departures were
+wanted. It did not, and the two obstacles ADR 0065 left standing are RT's own and unmoved:
+a delta feed has to be applied against `stop_times`, and a recording's terms rarely grant
+redistribution. M30's Portland-Vancouver build is the first region with a frequent-service
+operator large enough to make RT tempting - TriMet's full schedule, 2.0 million scheduled
+departures from 40,681 trips - and it loads the static half, which is what `bailouts` reads
+at the ETA. Of the three revisit conditions above, M26 met the first; the other two - a
+cache tier with a TTL, and an RT feed that carries a redistribution grant - are unmet.

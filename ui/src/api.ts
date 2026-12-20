@@ -129,6 +129,14 @@ export interface Plan {
   profile: Record<string, { value: unknown; provenance: string; weight: number }>;
   /** Only the part of `Manifest` the page reads. Optional: a plan's JSON is hand-typed here. */
   manifest?: { drawn_with?: DrawnWith | null };
+  /**
+   * Only the part of `PlanRequest` the page reads: whether there is anything to re-route
+   * between. A repaired plan has neither end - its line is the runner's own.
+   */
+  request?: {
+    start?: { lat: number; lon: number } | null;
+    end?: { lat: number; lon: number } | null;
+  };
 }
 
 /**
@@ -320,7 +328,7 @@ export const api = {
       }),
   },
   /**
-   * The five gestures (scope 10.3), each one a POST to a plan **id**.
+   * The six gestures (scope 10.3), each one a POST to a plan **id**.
    *
    * No path, ever: `tools/` is file-path-parameterised throughout and the same convention
    * with write semantics over HTTP is a different thing entirely (ADR 0036). So `choose`
@@ -342,6 +350,8 @@ export const api = {
       id: string,
       body: { start_m: number; end_m: number; alternative: string[]; only?: string[] },
     ) => write(id, "choose", body),
+    /** Draw the line again through the stored request - what makes a via and an avoid count. */
+    reroute: (id: string, body: { only?: string[] } = {}) => write(id, "reroute", body),
   },
 };
 

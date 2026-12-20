@@ -60,12 +60,21 @@ const POLL_MS = 1500;
  * process cannot compute a different one. Patching an avoid area into the policy the first
  * half of a line was already drawn under would cost that invariant and buy a line that is
  * half one thing and half another. The honest option is a whole re-route, which is a
- * routing call — and there is no router behind this page.
+ * routing call: the Re-route button (M32), which draws the whole line again through the
+ * request as it now stands and re-scores it in the same job.
  */
 const FROZEN_POLICY_NOTE =
   "A via point and an avoid area change the request, not the line: the stored route was " +
-  "drawn under a routing policy frozen when the plan began. Re-routing under the new one " +
-  "is a routing call — run `longrun edit reroute` against the stored plan.";
+  "drawn under a routing policy frozen when the plan began. Re-route draws the whole line " +
+  "again through them, with the vector it was drawn with, and re-scores it.";
+
+/** Why the button is off for a repaired plan, rather than a button that fails when pressed. */
+const NOTHING_TO_ROUTE =
+  "This plan has no start and end to route between: a repaired route is your own line.";
+
+function routable(plan: Plan | null): boolean {
+  return Boolean(plan?.request?.start && plan.request.end);
+}
 
 export default function App() {
   // Two pages, one header. Review answers preference pairs (ADR 0049); it has its own map,
@@ -426,8 +435,18 @@ export default function App() {
                     </button>
                   </div>
                 )}
+                <div className="row">
+                  <button
+                    disabled={busy || !routable(plan)}
+                    title={routable(plan) ? undefined : NOTHING_TO_ROUTE}
+                    onClick={() => void edit((id) => api.edit.reroute(id))}
+                  >
+                    Re-route
+                  </button>
+                </div>
                 {/* Said at the button, not only in the event log the server writes. */}
                 <p className="muted small">{FROZEN_POLICY_NOTE}</p>
+                {!routable(plan) && <p className="muted small">{NOTHING_TO_ROUTE}</p>}
               </section>
             )}
 
