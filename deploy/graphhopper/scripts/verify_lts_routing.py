@@ -13,7 +13,7 @@ much of `avoid`'s geometry is shared with `seek`'s. If `lts` were being ignored 
 routes would be identical.
 
 Requires a GraphHopper server on --url serving a graph built with `lts`
-(deploy/graphhopper/import-lts.ps1).
+(`longrun router-import`).
 
 Usage:
     uv run python deploy/graphhopper/scripts/verify_lts_routing.py

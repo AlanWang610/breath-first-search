@@ -364,9 +364,9 @@ def render_config(entry: RouterEntry, spec_path: Path | None = None) -> str:
 #
 # GraphHopper config for '{entry.region}', WITH the custom `lts` encoded value. The graph MUST
 # be built with the wrapper, which is the only thing that knows what `lts` is:
-#   ./deploy/graphhopper/import-lts.ps1 -Region {entry.region}
+#   uv run longrun router-import {entry.region}
 # Once built, the stock graphhopper-web jar serves it:
-#   ./deploy/graphhopper/run.ps1 -Region {entry.region}
+#   uv run longrun router-serve {entry.region}
 #
 # The `lts` tag on the input pbf comes from `osm_lts.way_lts` via
 # deploy/graphhopper/scripts/add_lts_tags.py, which reads the same `lts_from_tags` every
@@ -375,8 +375,7 @@ def render_config(entry: RouterEntry, spec_path: Path | None = None) -> str:
 # Built for scope 4.3 / 7.1: flexible + LM mode with CH switched off, so the custom model is a
 # query-time parameter and not baked into a contraction hierarchy.
 #
-# Paths are relative to the repository root -- start the server from there, or use
-# deploy/graphhopper/run.ps1 which does the cd for you.
+# Paths are relative to the repository root -- run `longrun router-serve` from there.
 
 graphhopper:
   datareader.file: {entry.pbf}

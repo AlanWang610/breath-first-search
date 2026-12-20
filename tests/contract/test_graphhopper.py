@@ -14,7 +14,7 @@ re-check them through:
 * **The custom model needs `ch.disable`**, and the failure mode without it is a route that
   comes back looking fine.
 
-    ./deploy/graphhopper/run.ps1 -Config deploy/graphhopper/config-bayarea-lts.yml
+    uv run longrun router-serve bayarea
     uv run pytest tests/contract/test_graphhopper.py -m network
 """
 

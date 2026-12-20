@@ -54,8 +54,9 @@ passing on Windows says nothing about a Linux host.
   `127.0.0.1:5432` otherwise.
 - `run.ps1`, `import-lts.ps1` and `registry.ps1` get a cross-platform equivalent that reads
   `JAVA_HOME` rather than a hard-coded `C:\Program Files\...` path, and resolves the region
-  through `regions/routers.py` rather than a second resolver in another language. The
-  PowerShell scripts stay for Windows until the replacement has a test.
+  through `regions/routers.py` rather than a second resolver in another language. *(Done:
+  `longrun router-import`/`router-serve`/`router-jar`. The scripts were retired once the
+  replacement had tests, rather than kept as a second resolver - ADR 0026, amended.)*
 - One region rebuilt from nothing on this host — Kansas City, because it is the state-line
   region (§11's region 4) and both DOTs publish keyless WZDx — through `build-region`,
   `add_lts_tags.py`, the LTS import and `verify_lts_routing.py`.

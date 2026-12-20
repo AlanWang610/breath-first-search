@@ -13,6 +13,7 @@ produce a route. Neither produces the right one.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -65,6 +66,21 @@ def test_avoid_polygons_become_inline_areas_with_a_priority_rule() -> None:
     feature = model["areas"]["features"][0]
     assert feature["geometry"] == polygon
     assert {"if": f"in_{feature['id']}", "multiply_by": "0"} in model["priority"]
+
+
+def test_an_area_id_reaches_the_router_in_the_spelling_it_accepts() -> None:
+    """GraphHopper 11 refuses `avoid-0` with a 400 ("Only letters, numbers and underscore are
+    allowed"), and `avoid-0` is what every avoid gesture in this project mints. Found by the
+    first live router on this host; the goldens replay cassettes and avoid nothing."""
+    polygon = {"type": "Polygon", "coordinates": []}
+    areas = [{"id": "avoid-0", "geometry": polygon}, {"id": "avoid_0", "geometry": polygon}]
+    model = route_body([FERRY, DEYOUNG], avoid_polygons=areas)["custom_model"]
+    ids = [feature["id"] for feature in model["areas"]["features"]]
+
+    assert ids[0] == "avoid_0"
+    assert len(set(ids)) == 2, "two areas whose ids collide once mapped stay two areas"
+    assert all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", area_id) for area_id in ids)
+    assert {f"in_{area_id}" for area_id in ids} <= {rule["if"] for rule in model["priority"]}
 
 
 def test_avoid_polygons_do_not_discard_an_existing_priority_rule() -> None:
