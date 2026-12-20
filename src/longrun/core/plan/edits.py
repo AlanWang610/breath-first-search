@@ -262,8 +262,8 @@ def redraw(
     **The stored costing model, and the union of the stored and current avoid areas.** Those
     two halves of `RoutingPolicy` are treated differently on purpose. The costing model is
     what "frozen and resolved once" protects (`core/models/routing.py`): it is persisted
-    precisely so a resume in another process cannot compute a different one, and a redraw is
-    exactly that other process, so it uses the stored one rather than rebuilding it from a
+    precisely so another process cannot compute a different one, and a redraw is exactly
+    that other process, so it uses the stored one rather than rebuilding it from a
     profile that may have moved. The avoid areas are the thing the runner has just changed -
     `request.avoid_polygons` is where a drawn polygon lands - and a redraw that ignored them
     would honour the gesture by doing nothing.

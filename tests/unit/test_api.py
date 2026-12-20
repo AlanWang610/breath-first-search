@@ -3,10 +3,11 @@
 `fastapi.testclient` drives the app in-process, so nothing here opens a socket and
 `conftest._block_network` stays satisfied.
 
-Two things are worth testing and the rest is plumbing. **A pause is a status, not an
-error** - a parked job must come back 200 with its question, because scope 4.2's whole
-design is that a plan waiting on a person is a normal state that survives the process.
-And **the plan schema is the contract** - `GET /api/plans/{id}` must return the fields a
+Two things are worth testing and the rest is plumbing. **A job's state survives the
+process** - a job an earlier process ran must come back 200 with its status, because scope
+4.2 persists the scratchpad for exactly that; and since ADR 0067 nothing ever waits on a
+person, so there is no question to report and no resume to answer it. And **the plan
+schema is the contract** - `GET /api/plans/{id}` must return the fields a
 convenience view would drop, which are exactly the honest ones: the coverage manifest, the
 pacing caveats, and a `detour_ratio` of `null` meaning nobody measured.
 """
@@ -24,7 +25,7 @@ import pytest
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.plan import Plan
 from longrun.core.models.request import PlanRequest
-from longrun.core.plan.scratchpad import PendingQuestion, Scratchpad
+from longrun.core.plan.scratchpad import Scratchpad
 
 fastapi = pytest.importorskip("fastapi", reason="the api extra is not installed")
 from fastapi.testclient import TestClient  # noqa: E402
@@ -180,10 +181,10 @@ def test_the_resolver_accepts_a_plain_name(plans: Path) -> None:
     assert _plan_id_dir(plans, "p1") == plans / "p1"
 
 
-# --- a pause is a status, not an error ---------------------------------------
+# --- a job ends complete or failed (ADR 0067) ---------------------------------
 
 
-def _parked(store: JobStore, job_id: str) -> Scratchpad:
+def _stored_job(store: JobStore, job_id: str) -> Scratchpad:
     pad = Scratchpad(
         plan_id=f"plan-{job_id}",
         job_id=job_id,
@@ -194,52 +195,35 @@ def _parked(store: JobStore, job_id: str) -> Scratchpad:
             end=LatLon(lat=37.77, lon=-122.405),
         ),
         route=ROUTE,
-        status="needs_input",
-        question=PendingQuestion(
-            id="q1",
-            kind="trade_off",
-            prompt="A adds 0.8 km and a signalized crossing; B is fully shaded",
-            options=["A", "B"],
-        ),
+        status="complete",
     )
     store.save(pad)
     return pad
 
 
-def test_a_parked_job_is_reported_with_its_question(runner: Any, client: Any) -> None:
-    """200, not 409 and not 500. Scope 4.2: a plan waiting on a person has not failed."""
-    _parked(runner.store, "job-1")
+def test_a_stored_job_is_reported_with_its_plan(runner: Any, client: Any) -> None:
+    """200 with the plan id, and no `question` key: nothing waits on a person (ADR 0067)."""
+    _stored_job(runner.store, "job-1")
 
     body = client.get("/api/jobs/job-1").json()
 
-    assert body["status"] == "needs_input"
-    assert body["question"]["options"] == ["A", "B"]
+    assert body["status"] == "complete"
+    assert body["plan_id"] == "plan-job-1"
+    assert "question" not in body
 
 
-def test_resuming_a_job_that_is_not_waiting_is_a_conflict(runner: Any, client: Any) -> None:
-    pad = _parked(runner.store, "job-2")
-    runner.store.save(pad.model_copy(update={"status": "complete", "question": None}))
+def test_there_is_no_resume_to_answer(runner: Any, client: Any) -> None:
+    """The route went with the pause. A client still posting to it learns so plainly - 404
+    or 405, never a 2xx that would read as "your answer was taken"."""
+    _stored_job(runner.store, "job-2")
 
     response = client.post("/api/jobs/job-2/resume", json={"choice": "A"})
 
-    assert response.status_code == 409
-
-
-def test_an_answer_that_is_not_on_offer_is_refused(runner: Any, client: Any) -> None:
-    """The user chooses among the candidates arbitration surfaced (ADR 0019), and "C" is
-    not one of them. Refused rather than coerced, because a silently substituted choice is
-    a decision made on the runner's behalf."""
-    _parked(runner.store, "job-3")
-
-    response = client.post("/api/jobs/job-3/resume", json={"choice": "C"})
-
-    assert response.status_code == 422
-    assert "A" in response.json()["detail"]
+    assert response.status_code in (404, 405)
 
 
 def test_a_job_nobody_started_is_a_404(client: Any) -> None:
     assert client.get("/api/jobs/nope").status_code == 404
-    assert client.post("/api/jobs/nope/resume", json={"choice": "A"}).status_code == 404
 
 
 def test_a_submission_returns_202_because_nothing_has_been_planned_yet(client: Any) -> None:
@@ -484,7 +468,7 @@ def test_a_finished_plan_lands_where_the_job_says_it_did(plans: Path) -> None:
         id="plan-abc", request=PlanRequest(mode="repair", date=date(2026, 9, 15)), route=ROUTE
     )
     pad = Scratchpad(plan_id="plan-abc", job_id="a-different-id", request=plan.request, route=ROUTE)
-    outcome = SimpleNamespace(scratchpad=pad, plan=plan, needs_input=False)
+    outcome = SimpleNamespace(scratchpad=pad, plan=plan)
 
     _finish(outcome, plans, lambda *args, **kwargs: None)
 
@@ -1007,27 +991,28 @@ def test_the_openapi_schema_is_generated(client: Any) -> None:
     schema = json.loads(client.get("/openapi.json").text)
 
     assert "/api/plans" in schema["paths"]
-    assert "/api/jobs/{job_id}/resume" in schema["paths"]
+    assert "/api/jobs/{job_id}" in schema["paths"]
+    assert "/api/jobs/{job_id}/resume" not in schema["paths"], "ADR 0067: nothing to resume"
 
 
 def test_a_job_this_process_never_ran_is_still_answerable(plans: Path) -> None:
     """The boundary scope 4.2 exists for, and the commonest way to reach these endpoints.
 
-    A browser asks about a job an *earlier* process parked - the server restarted, or the
+    A browser asks about a job an *earlier* process ran - the server restarted, or the
     CLI started it. The runner's in-memory table knows nothing about it and the scratchpad
-    on disk knows everything. A 404 here would make every resumable job look lost the
+    on disk knows everything. A 404 here would make every finished job look lost the
     moment the server was restarted, which is precisely the failure the persisted
     scratchpad was designed to prevent.
     """
-    _parked(JobStore(plans / "jobs"), "from-another-life")
+    _stored_job(JobStore(plans / "jobs"), "from-another-life")
 
     fresh = JobRunner(JobStore(plans / "jobs"))
     try:
         with TestClient(create_app(fresh, plans_dir=plans)) as made:
             body = made.get("/api/jobs/from-another-life").json()
 
-            assert body["status"] == "needs_input"
-            assert body["question"]["options"] == ["A", "B"]
+            assert body["status"] == "complete"
+            assert body["plan_id"] == "plan-from-another-life"
             assert body["events"] == [], "this process ran nothing, so it logged nothing"
     finally:
         fresh.shutdown()

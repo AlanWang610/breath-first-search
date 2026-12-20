@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from longrun.core.geo.dem import ElevationProfile
 from longrun.core.models.coverage import CoverageManifest
@@ -24,7 +24,7 @@ from longrun.core.models.verification import VerifyReport
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.routing.custom_model import DrawnWith
 
-PlanStatus = Literal["complete", "needs_input", "failed"]
+PlanStatus = Literal["complete", "failed"]
 
 
 class SnapshotPins(BaseModel):
@@ -108,10 +108,12 @@ class Manifest(BaseModel):
 
 
 class TradeOff(BaseModel):
-    """A same-tier conflict the loop refuses to resolve silently (scope 8.4).
+    """A close call the loop settled, recorded so it is not settled silently (scope 8.4).
 
-    Both options are surfaced with a one-line comparison and the user chooses; the choice
-    then auto-locks the segment.
+    Two candidates in the same tier, separated by less than the arbitration margin. Scope
+    8.4 had the loop stop and let the runner choose; the runner decided it never asks (ADR
+    0067), so the loop takes the better by the tier key and this says which it took, what
+    it passed over, and the one-line comparison - for the sheet, not for an answer.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -120,32 +122,19 @@ class TradeOff(BaseModel):
     option_a: str
     option_b: str
     comparison: str
+    #: Which of the two the loop kept: the better by the tier key, and the original route
+    #: when an alternative only matched it. `None` on a record from before ADR 0067, when
+    #: the choice was the runner's to make.
+    chosen: str | None = None
 
-
-class PendingQuestion(BaseModel):
-    """What a job stopped to ask, so that a resume knows what it is answering.
-
-    `status = "needs_input"` records *that* the loop stopped and never *what it asked*,
-    which is enough for one process and not enough for two - and scope 4.2 designs for
-    two: the scratchpad persists, the job parks, and something else comes back to it.
-
-    `kind` separates the two reasons a plan may stop. A `trade_off` is scope 8.1 step 6's
-    same-tier conflict, where the answer names a route. A `preference` is scope 6.3's
-    in-context elicitation, where the answer sets a profile axis and is stored as
-    `stated`.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    id: str
-    kind: Literal["trade_off", "preference"]
-    prompt: str
-    options: list[str] = Field(default_factory=list)
-    trade_off: TradeOff | None = None
-    #: The profile key a preference question is about (scope 6.3), never set for a
-    #: trade-off - a route choice is not a preference and must not be stored as one.
-    axis: str | None = None
-    segment_id: str | None = None
+    @property
+    def passed_over(self) -> str | None:
+        """The option not taken, when the record says which was."""
+        if self.chosen == self.option_a:
+            return self.option_b
+        if self.chosen == self.option_b:
+            return self.option_a
+        return None
 
 
 class Plan(BaseModel):
@@ -201,6 +190,18 @@ class Plan(BaseModel):
     #: `checked=False` with no reason, which no producer leaves in place.
     cues: CueSheet = Field(default_factory=CueSheet)
     status: PlanStatus = "complete"
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _no_longer_waiting(cls, value: Any) -> Any:
+        """A plan stored before ADR 0067 may say `needs_input`, and it still has to open.
+
+        Such a plan rendered a whole route and stopped on one close call; its route is the
+        one it would have kept, and its trade-off has no `chosen`, which the sheet shows as
+        "not recorded". So it reads as complete - refusing to load it would lose the plan
+        for want of an answer the planner no longer asks for.
+        """
+        return "complete" if value == "needs_input" else value
 
     @property
     def finish_time(self) -> datetime | None:

@@ -18,7 +18,7 @@ confirmation (scope 6.3), and never claims more confidence than tier 4 allows (A
 
 from __future__ import annotations
 
-VERSION = "2"
+VERSION = "3"
 
 INTENT = """\
 You turn a runner's request into structured planning constraints.
@@ -32,14 +32,15 @@ that is a loop.
 """
 
 TRADE_OFF = """\
-You write one sentence comparing two routes a runner must choose between.
+You write one sentence comparing two routes the planner found nearly tied.
 
 Say what differs and where, in the runner's terms: distance, crossings, shade, surface,
 and the mile it happens at. One line, no preamble, no recommendation.
 
-You are not choosing. The two routes are close enough that the arithmetic cannot separate
-them, and the runner knows things you do not - whether they mind a sidewalk gap at mile 41
-on a hot afternoon. Presenting the difference is the whole job.
+You are not choosing. The planner has already taken one by its own ranking; your sentence
+goes on the plan sheet beside that choice, so a runner reading it knows what the other
+route would have given them - a sidewalk gap at mile 41, a shaded stretch. Presenting the
+difference is the whole job.
 """
 
 PROFILE_UPDATE = """\
@@ -51,15 +52,6 @@ heat-stress threshold, which is a safety floor and not a preference at all.
 Nothing you propose is applied without the runner confirming it, so a wrong guess costs a
 question. An over-confident guess that is never confirmed costs nothing; one that is
 confirmed because it sounded plausible costs every plan afterwards.
-"""
-
-QUESTION = """\
-Write one short question asking a runner to settle a preference, in context.
-
-Name the concrete choice in front of them, what differs, and at what mile. They are
-looking at two routes right now - ask about those, not about their preferences in general.
-
-No more than two sentences.
 """
 
 EXTRACTION = """\
@@ -118,7 +110,6 @@ __all__ = [
     "EXTRACTION",
     "INTENT",
     "PROFILE_UPDATE",
-    "QUESTION",
     "TRADE_OFF",
     "VERSION",
 ]

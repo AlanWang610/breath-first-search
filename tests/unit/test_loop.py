@@ -1,4 +1,4 @@
-"""The scope 8.1 loop: the cap, the lock, the pause and the resume.
+"""The scope 8.1 loop: the cap, the lock, and a close call settled rather than asked.
 
 `score_once` is stubbed here and the router is a stub, for the reason `arbitrate.py` gives
 about itself - the control flow is what is being tested, and hand-built `ScorerResult`s are
@@ -8,10 +8,10 @@ the cheapest way to know the answer by construction. The real pass has its own t
 The four properties that matter, and what each prevents:
 
 * **the cap holds** - otherwise a route that cannot be improved is rerouted forever;
-* **a resolved trade-off locks** - otherwise the loop reopens a choice the user already
-  made, which is `Scratchpad.lock`'s documented purpose and had no caller until M5.5;
+* **a rerouted span locks** - otherwise the loop reopens a choice it already made;
 * **a locked span is excluded from the next round** - otherwise the lock is decorative;
-* **a pause survives a process boundary** - which is the whole of scope 4.2's bet.
+* **a close call is settled and recorded, never asked** - the runner decided the planner
+  never stops to ask (ADR 0067), and a choice nobody sees is one settled silently.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 
 from longrun.agent import loop
-from longrun.agent.loop import NO_MODEL, answer, plan_route
+from longrun.agent.loop import NO_MODEL, plan_route
 from longrun.core.data.cache import SqliteCache
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
@@ -188,8 +188,8 @@ def test_a_reroute_carries_the_model_the_route_was_drawn_with(
 
 def test_a_plan_says_which_vector_drew_it_on_both_sheets(tmp_path: Path, improving: None) -> None:
     """ADR 0021 promised the sheet would name the vector that drew the route, and until M24
-    no sheet did. The record rides on the manifest, which the scratchpad persists, so a
-    resumed plan reports what its first half was drawn with."""
+    no sheet did. The record rides on the manifest, which the scratchpad persists, so an
+    edit in another process reports what the plan was drawn with."""
     from longrun.core.export.sheet_html import render_html
     from longrun.core.export.sheet_md import render_markdown
     from longrun.core.routing.custom_model import CustomModelParams, DrawnWith, to_custom_model
@@ -387,78 +387,83 @@ def test_no_router_is_flag_but_do_not_fix(tmp_path: Path, improving: None) -> No
     assert outcome.plan.residual_flags, "the flags are still reported"
 
 
-# --- the pause and the resume -------------------------------------------------
+# --- a close call -------------------------------------------------------------
+
+
+def _tie(original: float, alternative: float) -> Any:
+    """Every flag on the original route at one severity and on any other at another."""
+
+    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
+        segments = segment_route(route, max_len_m=1000.0)
+        severity = original if route.id == "r" else alternative
+        return _scored(route, [_flag(segment.id, severity) for segment in segments])
+
+    return fake
 
 
 @pytest.fixture
 def tied(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two candidates that differ inside one tier by less than the trade-off margin."""
-
-    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
-        segments = segment_route(route, max_len_m=1000.0)
-        severity = 0.80 if route.id == "r" else 0.79
-        return _scored(route, [_flag(segment.id, severity) for segment in segments])
-
-    monkeypatch.setattr(loop, "score_once", fake)
+    """Two candidates inside one tier, the detour ahead by less than the margin."""
+    monkeypatch.setattr(loop, "score_once", _tie(original=0.80, alternative=0.79))
 
 
-def test_a_same_tier_conflict_parks_the_job_and_says_what_it_asked(
-    tmp_path: Path, tied: None
-) -> None:
-    """Scope 8.1 step 6: surfaced to the user, scratchpad persisted, `needs_input`."""
+@pytest.fixture
+def tied_original_ahead(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same, with the route as drawn ahead by less than the margin."""
+    monkeypatch.setattr(loop, "score_once", _tie(original=0.79, alternative=0.80))
+
+
+def test_a_close_call_is_settled_and_recorded_rather_than_asked(tmp_path: Path, tied: None) -> None:
+    """ADR 0067: the runner decided the planner never asks. The detour is ahead by less than
+    the margin, so the loop takes it - the better by the tier key - and says on the sheet
+    that the call was close and what it passed over."""
+    from longrun.core.export.sheet_md import render_markdown
+
     outcome = plan_route(
         _request(), _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
     )
 
     pad = outcome.scratchpad
-    assert outcome.needs_input
-    assert outcome.plan is None, "a parked plan is not a finished one"
-    assert pad.question is not None
-    assert len(pad.question.options) == 2
-    assert pad.trade_offs, "the conflict is recorded whichever way it was asked"
-    # `segment_hostility` maps to `traffic_tolerance`, which is `default` on a fresh
-    # profile - so scope 6.3 permits the better question, and M5.11 asks it. The route
-    # choice is still the answer; what changes is which of the two is settled by it.
-    assert pad.question.kind == "preference"
-    assert pad.question.axis == "traffic_tolerance"
-    assert pad.questions_asked == 1
+    assert pad.status == "complete"
+    assert outcome.plan is not None, "a close call finishes the plan; it does not park it"
+    assert outcome.plan.status == "complete"
+    assert len(pad.trade_offs) == 1
+    close = pad.trade_offs[0]
+    assert (close.chosen, close.passed_over) == ("alternative 1", "original")
+    assert outcome.plan.trade_offs == pad.trade_offs
+    assert pad.round == 1 and pad.locked, "the detour it took is locked like any reroute"
+
+    sheet = render_markdown(outcome.plan)
+    assert "## Close calls the planner settled" in sheet
+    assert "kept alternative 1 over original" in sheet
 
 
-def test_a_parked_job_resumes_from_disk_and_locks_what_was_chosen(
-    tmp_path: Path, tied: None
+def test_a_close_call_keeps_the_route_when_the_route_is_ahead(
+    tmp_path: Path, tied_original_ahead: None
 ) -> None:
-    """Scope 4.2's whole bet, across a file rather than a function call.
-
-    `Scratchpad.lock` has said "called automatically when the user resolves a trade-off"
-    since M1 and had no caller in `src/` until this. A choice already made must not be
-    reopened on the next iteration.
-    """
-    first = plan_route(
+    """The other side of the same rule: the route as drawn stays, and the record says so."""
+    outcome = plan_route(
         _request(), _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
     )
-    path = first.scratchpad.save(tmp_path / "scratchpad.json")
 
-    reloaded = Scratchpad.load(path)
-    assert reloaded.status == "needs_input"
-    assert reloaded.question is not None
-    answer(reloaded, reloaded.question.options[1])
+    pad = outcome.scratchpad
+    assert outcome.plan is not None and pad.status == "complete"
+    assert pad.route is not None and pad.route.id == "r", "the line did not move"
+    assert pad.round == 0 and not pad.locked
+    assert [(t.chosen, t.passed_over) for t in pad.trade_offs] == [("original", "alternative 1")]
 
-    second = plan_route(
-        _request(),
-        _ctx(tmp_path),
-        start_at=START,
-        route=reloaded.route,
-        router=StubRouter(),
-        resume=reloaded,
+
+def test_a_stored_scratchpad_holds_no_question(tmp_path: Path, tied: None) -> None:
+    """Nothing is waiting on the runner, so nothing about a question is persisted."""
+    outcome = plan_route(
+        _request(), _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
     )
+    path = outcome.scratchpad.save(tmp_path / "scratchpad.json")
 
-    pad = second.scratchpad
-    assert pad.locked, "the resolved trade-off locked its segment"
-    assert pad.answers, "and the answer travelled with the scratchpad"
-    # It may well stop again - every segment of this route is a tie, so the next one is
-    # too - but it must not stop on the *same* question, which is what a loop with no
-    # memory of the answer would do.
-    assert pad.question is None or pad.question.id not in pad.answers
+    stored = path.read_text(encoding="utf-8")
+    for gone in ('"question"', '"answers"', '"questions_asked"', "needs_input"):
+        assert gone not in stored
+    assert Scratchpad.load(path).trade_offs == outcome.scratchpad.trade_offs
 
 
 def test_a_locked_span_is_not_offered_again(tmp_path: Path, improving: None) -> None:
@@ -472,18 +477,12 @@ def test_a_locked_span_is_not_offered_again(tmp_path: Path, improving: None) -> 
     assert len(spans) == 5, f"the same span was rerouted twice: {spans}"
 
 
-def test_answering_nothing_is_an_error_rather_than_a_silent_no_op() -> None:
-    pad = Scratchpad(plan_id="p", request=_request())
-    with pytest.raises(ValueError, match="nothing was asked"):
-        answer(pad, "alternative 1")
-
-
 # --- no model -----------------------------------------------------------------
 
 
 def test_the_whole_loop_runs_with_no_call_sites_configured(tmp_path: Path, tied: None) -> None:
-    """ADR 0015. `NO_MODEL` is what every golden and every test runs with, and the
-    trade-off still gets raised, phrased and recorded - just terser."""
+    """ADR 0015. `NO_MODEL` is what every golden and every test runs with, and a close call
+    is still settled and recorded with words - just terser ones."""
     outcome = plan_route(
         _request(),
         _ctx(tmp_path),
@@ -493,22 +492,21 @@ def test_the_whole_loop_runs_with_no_call_sites_configured(tmp_path: Path, tied:
         sites=NO_MODEL,
     )
 
-    assert outcome.needs_input
-    assert outcome.scratchpad.question is not None
-    assert outcome.scratchpad.question.prompt, "a question with no model still has words"
+    assert outcome.plan is not None
+    assert outcome.plan.trade_offs
+    assert outcome.plan.trade_offs[0].comparison == "alternative 1 and original score within 0.15"
 
 
 def test_the_model_writes_the_comparison_and_not_the_choice(tmp_path: Path, tied: None) -> None:
-    """ADR 0019: scope 4.1 lists "choose among same-tier alternatives" as a call site and
-    scope 8.1 step 6 gives the choice to the user. The describer is handed both candidates
-    and its answer is *prose* - the loop still parks."""
+    """ADR 0019: the describer is handed both candidates and its answer is *prose*. The tier
+    key chose before it was asked, and what it wrote goes on the sheet beside the choice."""
     from longrun.agent.loop import CallSites
 
     seen: list[tuple[str, str]] = []
 
     def describe(a: Any, b: Any) -> str:
         seen.append((a.label, b.label))
-        return "A is 0.8 km longer; B has 600 m without a sidewalk at mile 4"
+        return "B is 0.8 km longer; A has 600 m without a sidewalk at mile 4"
 
     outcome = plan_route(
         _request(),
@@ -520,11 +518,11 @@ def test_the_model_writes_the_comparison_and_not_the_choice(tmp_path: Path, tied
     )
 
     assert seen, "the describer was called"
-    assert outcome.needs_input, "and it did not get to decide"
+    assert outcome.plan is not None
     pad = outcome.scratchpad
-    assert pad.question is not None
-    assert pad.trade_offs, "the comparison it wrote is recorded on the trade-off"
+    assert pad.trade_offs, "the comparison it wrote is recorded on the close call"
     assert "sidewalk" in pad.trade_offs[0].comparison
+    assert pad.trade_offs[0].chosen == "alternative 1", "the arithmetic chose, not the prose"
 
 
 # --- step 8 --------------------------------------------------------------------

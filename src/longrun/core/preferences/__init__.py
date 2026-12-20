@@ -8,7 +8,5 @@ Planned modules:
     store.py         versioned YAML at ~/.longrun/profile.yaml; per-run overrides that do
                      not persist unless confirmed
     floors.py        WBGT hard threshold, legality, hard crossings, LTS 4 - outside the profile
-    elicitation.py   in-context questions only: permitted when two same-tier alternatives
-                     differ mainly on one axis that is still default; cap 3 per plan
     defaults.yaml    shipped defaults from the scope 6.3 table
 """

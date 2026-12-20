@@ -7,7 +7,7 @@ M11 is tested at all — a headless agent cannot drag on a MapLibre canvas, and 
 whose only door was a browser would ship unverified.
 
 **Every command operates on a stored `plan.json`**, and that is the choice worth stating.
-The alternative is the scratchpad, which is where the loop resumes from — but the
+The alternative is the scratchpad, which is the loop's working state — but the
 scratchpad is written only by the agent loop, `longrun repair` produces none, and
 `rescore` needs the plan's stored *measurements* to carry anyway. A plan carries the
 request (locks, vias, avoid polygons), the line, the segmentation and the results, which is
@@ -176,7 +176,7 @@ def avoid_command(
         update={"request": plan.request.model_copy(update={"avoid_polygons": polygons})}
     )
     typer.echo(f"{len(polygons)} avoid area(s) on this plan")
-    # `RoutingPolicy` is frozen and resolved once, persisted so a resume in another process
+    # `RoutingPolicy` is frozen and resolved once, persisted so an edit in another process
     # cannot compute a different one. The honest answer to "avoid this now" is a re-route,
     # not a patch to a policy the first half of the line was already drawn without.
     typer.echo("the stored line was drawn without it; re-route to honour it")
@@ -249,7 +249,7 @@ def reroute_command(
     """Draw the line again through the request as it now stands, and re-score it.
 
     This is how `via` and `avoid` take effect, and it is a whole re-route rather than a patch
-    because `RoutingPolicy` is frozen and resolved once - persisted so that a resume in
+    because `RoutingPolicy` is frozen and resolved once - persisted so that an edit in
     another process cannot compute a different one. Adding an avoid area to the policy the
     first half of a line was already drawn without would cost the invariant and buy a line
     that is half one thing and half another.
@@ -270,8 +270,8 @@ def reroute_command(
         raise typer.Exit(code=2)
 
     waypoints = [plan.request.start, *plan.request.via, plan.request.end]
-    # A scratchpad is what `redraw` reads, and the one this builds is a carrier rather than a
-    # resume point: the policy is the plan's own, so the new line is drawn with the costing
+    # A scratchpad is what `redraw` reads, and the one this builds is a carrier rather than
+    # the loop's own state: the policy is the plan's own, so the new line is drawn with the costing
     # model the old one was, plus whatever areas the request has grown since.
     pad = carrier(plan)
     if plan.manifest.drawn_with is None:

@@ -184,12 +184,15 @@ def _flags_section(plan: Plan) -> list[str]:
 
 
 def _trade_offs_section(plan: Plan) -> list[str]:
-    """Same-tier choices left to the user (scope 8.4)."""
+    """Close calls the loop settled itself, so none is settled silently (scope 8.4, ADR 0067)."""
     if not plan.trade_offs:
         return []
-    out = ["## Choices left to you", ""]
+    out = ["## Close calls the planner settled", ""]
     for trade in plan.trade_offs:
-        out.append(f"- `{trade.segment_id}`: {trade.option_a} vs {trade.option_b}")
+        if trade.chosen is not None and trade.passed_over is not None:
+            out.append(f"- `{trade.segment_id}`: kept {trade.chosen} over {trade.passed_over}")
+        else:
+            out.append(f"- `{trade.segment_id}`: {trade.option_a} vs {trade.option_b}")
         out.append(f"  {trade.comparison}")
     out.append("")
     return out

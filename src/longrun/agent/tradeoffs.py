@@ -1,7 +1,8 @@
-"""Scope 8.4's one-liner: what differs between two routes the arithmetic cannot separate.
+"""Scope 8.4's one-liner: what differs between two routes the arithmetic barely separates.
 
 The model's whole job at this call site is the *sentence*. It does not choose - ADR 0019 -
-and `compare` still returns a `TradeOff` and parks the job whatever this says.
+and `compare` picks by the tier key whatever this says; the sentence goes on the sheet
+beside the choice (ADR 0067).
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ def describer(budget: Budget | None = None) -> Any:
 def _prompt(a: Candidate, b: Candidate) -> str:
     return "\n".join(
         [
-            "Two routes, close enough that the scoring cannot separate them.",
+            "Two routes, close enough that the scoring barely separates them.",
             "",
             _describe_candidate(a),
             "",

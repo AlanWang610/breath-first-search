@@ -86,8 +86,9 @@ class Budget:
     raster_windows_max: int = 500
     #: Scope 4.1 fixes the LLM to five call sites and scope 6.4 budgets everything else,
     #: so this is the ceiling the scope implies and does not state. Twelve: one intent
-    #: parse, up to five trade-off comparisons across five rounds, three elicitation
-    #: questions, a preference proposal, and slack. Tier-4 extraction is *not* in it: it has
+    #: parse, up to five close-call comparisons across five rounds, a preference proposal,
+    #: and slack - which once held three elicitation questions, a call site removed when the
+    #: runner decided the planner never asks (ADR 0067). Tier-4 extraction is *not* in it: it has
     #: its own pool below (M22.2). This comment said it was "capped separately, by the
     #: adapter fetch limits it already lives behind" from M13 to M22, and it was not -
     #: `ModelExtractor` charged this pool, so a route through four uncovered parks could

@@ -63,8 +63,8 @@ another 9 MB of fixture buying coverage `bay-urban` already pins.
 
 ## Known weakness
 
-**It has no same-tier conflict, so it never parks.** `trade_offs` is empty and the
-`needs_input` path is exercised by `tests/unit/test_loop.py` and `tests/unit/test_jobs.py`
+**It has no same-tier conflict, so it records no close call.** `trade_offs` is empty, and a
+close call being settled and recorded (ADR 0067) is exercised by `tests/unit/test_loop.py`
 rather than here. Moving the route until it produced one would make the golden a test of
 one week's traffic — the same judgement `kc-stateline` made about closures, and for the
 same reason.

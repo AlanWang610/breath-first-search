@@ -35,10 +35,12 @@ version, and it stays small: **every control calls a tool that already works fro
   colour, which is the comparison arbitration exists to refuse.
 - **Timeline**: elevation and flagged segments against distance, and a line naming the
   series it *could not* draw.
-- **Panels**: acceptance metrics, choices left to you, warnings, coverage, preferences with
+- **Panels**: acceptance metrics, the close calls the planner settled (which route it kept,
+  which it passed over, and how they differ), warnings, coverage, preferences with
   provenance, region status.
-- **Jobs**: submit a plan, watch its events, and answer a same-tier trade-off when the loop
-  parks on one. The user chooses; the model only ever wrote the comparison (ADR 0019).
+- **Jobs**: submit a plan and watch its events until it is complete or failed. A job never
+  waits on you (ADR 0067): a close call is settled by the tier order and shown in the panel
+  above, and disagreeing with one is an edit - **Replace this stretch** on that segment.
 
 ## What it edits (M12)
 
@@ -64,7 +66,7 @@ function `longrun edit` calls, and every one takes an **id and never a path** (A
 Each returns a job, so an edit polls exactly the way a plan does.
 
 **A via and an avoid area do not move the line, and the panel says so.** `RoutingPolicy` is
-frozen and resolved once, persisted so a resume in another process cannot compute a
+frozen and resolved once, persisted so an edit in another process cannot compute a
 different one; patching an area into the policy the first half of a line was drawn under
 would buy a line that is half one thing and half another. The honest option is a whole
 re-route, which is a routing call: **Re-route** (M32), which draws the whole line again
@@ -139,7 +141,7 @@ it to your own domain.
 **Absence is rendered as absence.** `detour_ratio: null` reads "not measured", never `0`
 and never `1.0`. A coverage entry that was not checked is listed with its reason. The
 preference table shows which axes a runner stated, which history inferred, and which are
-still defaults — scope 6.3 permits an in-context question only about the third kind. The
+still defaults — `stated` outranks the other two, and no write may lower it. The
 backend spends real effort keeping unknown and absent apart, and a UI is the last place
 that work can be quietly thrown away.
 
@@ -199,10 +201,10 @@ blue. Both are fixed; neither was reachable without a browser.
 never through `MCPServer` itself — that is a second integration, not a panel. Deferred
 three times now, so M16 wrote the argument down:
 [ADR 0044](../docs/decisions/0044-the-chat-pane-is-a-second-integration.md). The cheap
-experiment it names — a *question* panel over the `needs_input` job state — is not still
-to build: the Job panel has rendered the parked question and posted the answer to
-`/api/jobs/{id}/resume` since M7.2, two milestones before the ADR proposed it (amended in
-M32). What it lacks is evidence of use, and that is the runner's to give.
+experiment it named — a *question* panel over the `needs_input` job state — existed from
+M7.2 and was removed in M33 with the state it rendered: the runner decided the planner
+never asks (ADR 0067). What a chat pane would carry now is preference updates and
+explanations, not answers the loop is waiting for.
 
 **A re-route endpoint** was listed here until M32, as a write path the hermetic suite could
 not reach. It reaches it the way `_run_plan` is reached — `GraphHopperRouter` stubbed where

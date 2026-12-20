@@ -100,11 +100,12 @@ def test_a_refreshed_plan_reports_this_passs_cost_and_not_the_last_ones(
     assert out.plan.manifest.snapshot.osm_extract_date == "2026-03-01"
 
 
-def test_a_refresh_keeps_the_trade_offs_the_user_already_resolved(tmp_path: Path) -> None:
+def test_a_refresh_keeps_the_close_calls_the_loop_settled(tmp_path: Path) -> None:
     """`build_plan` writes 14 of `Plan`'s 17 fields; the loop patches the other three back.
 
-    Nothing patched them on a refresh, so refreshing a plan that was waiting on the user
-    discarded their trade-offs and flipped `needs_input` to `complete`.
+    Nothing patched them on a refresh, so a refresh discarded the trade-offs and rewrote the
+    stored status. Since ADR 0067 a trade-off is a call the loop settled, and the sheet's
+    "kept A over B" line has to survive a refresh as much as the route it describes does.
     """
     stored = _stored_plan(tmp_path).model_copy(
         update={
@@ -114,17 +115,18 @@ def test_a_refresh_keeps_the_trade_offs_the_user_already_resolved(tmp_path: Path
                     option_a="A",
                     option_b="B",
                     comparison="A is shadier; B is shorter",
+                    chosen="A",
                 )
             ],
             "warnings": ["a warning worth keeping"],
-            "status": "needs_input",
         }
     )
     out = rescore_plan(stored, _ctx(tmp_path, REFRESHED_AT), start_at=REFRESHED_AT)
 
-    assert len(out.plan.trade_offs) == 1
+    assert [t.chosen for t in out.plan.trade_offs] == ["A"]
+    assert out.plan.trade_offs[0].passed_over == "B"
     assert out.plan.warnings == ["a warning worth keeping"]
-    assert out.plan.status == "needs_input"
+    assert out.plan.status == stored.status
 
 
 def test_a_refresh_does_not_destroy_the_elevation_profile(tmp_path: Path) -> None:

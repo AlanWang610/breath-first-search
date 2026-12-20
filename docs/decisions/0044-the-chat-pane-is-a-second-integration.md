@@ -107,3 +107,16 @@ reached with the router stubbed where `api/app.py` imports it, as `_run_plan` al
 and a contract test draws through a live router. `POST /api/plans/{id}/reroute` now exists
 (ADR 0036's addendum), which leaves the chat pane the one §10.3 surface not built - for the
 architectural reason above, not a testing one.
+
+## Amended, M33 (2026-12-20): the question panel is gone with the question
+
+The runner decided the planner never asks (ADR 0067), so the `needs_input` state, `POST
+/api/jobs/{id}/resume` and the Job panel's question were removed. The M32 addendum's
+"cheap experiment" therefore cannot run, and "What would make us revisit"'s first condition
+no longer has a panel to wait on.
+
+What a chat pane would carry has narrowed: preference updates and explanations of a plan -
+including why a close call went the way the "Close calls the planner settled" panel says -
+but no answers the loop is waiting for. Elicitation, the first thing §10.2 named for chat,
+was removed in the same change. The two objections stand as written: a conversational call
+site has no meter, and a session in the browser is a second integration.

@@ -33,6 +33,6 @@ exercised. This one starts from what a runner would type:
 - **Timing:** about 21 s wall-clock for the plan, one round, against scope 6.4's ~180 s; no
   scorer took longer than 1.7 s.
 
-**What it does not show:** a trade-off. The route met no same-tier conflict, so the loop
-finished in one round with `status: complete`, and the `needs_input` path is not exercised
-here.
+**What it does not show:** a close call. The route met no same-tier conflict, so the loop
+finished in one round with `status: complete` and `trade_offs` is empty; a close call being
+settled and recorded (ADR 0067) is exercised in `tests/unit/test_loop.py`, not here.

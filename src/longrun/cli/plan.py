@@ -481,7 +481,7 @@ def _iterate(
             custom_model=custom_model,
             drawn_with=shared["drawn_with"],
             # Whatever the environment supports. With no key this is `NO_MODEL` and the
-            # plan is identical apart from a terser trade-off line (ADR 0015).
+            # plan is identical apart from a terser close-call line (ADR 0015).
             sites=call_sites_from_env(shared["budget"]),
         )
 
@@ -491,14 +491,6 @@ def _iterate(
     if out:
         out.mkdir(parents=True, exist_ok=True)
         pad.save(out / "scratchpad.json")
-
-    if outcome.needs_input and pad.question is not None:
-        # Scope 4.2: the pause is a state, not an error. The scratchpad is on disk and the
-        # exit code says a person is needed - which is different from a failure.
-        typer.echo(f"needs input: {pad.question.prompt}")
-        for option in pad.question.options:
-            typer.echo(f"  - {option}")
-        raise typer.Exit(code=6)
 
     if outcome.plan is None:  # pragma: no cover - a failed route already exited
         typer.echo("error: no plan was produced", err=True)

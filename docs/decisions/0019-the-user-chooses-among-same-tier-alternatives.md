@@ -1,6 +1,7 @@
 # 0019 — The user chooses among same-tier alternatives; the model writes the comparison
 
-Status: accepted (2026-09-12)
+Status: accepted (2026-09-12); **superseded in part by ADR 0067** (2026-12-20) - the runner
+no longer chooses, the planner does and says so. The model still writes the comparison.
 
 ## Context
 
@@ -77,3 +78,27 @@ fired often would have got §8.4 wrong.
 Whether the model should ever choose *anything*. It still parses intent, drafts tier-4
 extractions and proposes preference updates — and every one of those is confirmed,
 capped or floored before it takes effect.
+
+## Amended, M33 (2026-12-20): the planner chooses, and says so
+
+The runner this tool plans for decided they would rather never be asked (ADR 0067). So the
+Decision's second half is reversed: **the loop now settles a same-tier close call itself,
+by the tier key, and records it** - `TradeOff.chosen` is what it kept, and the sheet's
+"Close calls the planner settled" names both sides and the comparison.
+
+What survives is what the argument above was really for:
+
+* **The model still does not choose.** The Decision's reason - a model picking across the
+  margin overrules the arbitration with less information than the runner has - is untouched.
+  The planner's choice is the ordering's own (`tier_key`, then the strictly-better rule),
+  deterministic and the same with or without a key. `agent/tradeoffs.py` still writes only
+  the sentence.
+* **Nothing close is settled silently**, which is the part of §8.4 this ADR was defending.
+  "Silently" now means "off the sheet", not "without a person in the loop".
+* **A candidate must be strictly better to be adopted.** Unchanged, and now `agent.loop._adopted`.
+
+What no longer holds: the Consequences' "`needs_input` is load-bearing" (removed with
+`PendingQuestion`, `Scratchpad.answers` and `agent.loop.answer()`), and "a resolved
+trade-off auto-locks" as a *runner* lock - a close call a detour wins is locked as the
+loop's own, like any adopted round, and a close call the route wins ends the loop as any
+held round does. "Most plans will never ask" became "no plan asks".

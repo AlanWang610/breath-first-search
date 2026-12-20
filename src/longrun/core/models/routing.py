@@ -13,10 +13,10 @@ it, and arbitrating between the two would be comparing two different questions."
 then arbitrates between them, which is the bug wearing its consequences.
 
 **Resolved once, and persisted.** The policy is built where a plan begins and stored on the
-scratchpad, rather than recomputed per call. A pause survives the process (scope 4.2) and
-`api/app.py` rebuilds a router on resume - a policy recomputed there could differ from the
-one the first half of the plan used, and the two halves of a route would be costed
-differently with nothing to show for it.
+scratchpad, rather than recomputed per call. An edit redraws a stored plan in another process
+(`core/plan/edits.redraw`) - a policy recomputed there could differ from the one the rest of
+the plan used, and two parts of a route would be costed differently with nothing to show
+for it.
 """
 
 from __future__ import annotations
