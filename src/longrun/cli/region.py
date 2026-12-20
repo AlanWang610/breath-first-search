@@ -738,7 +738,185 @@ def router_serve(
     _run_jvm(launch.argv)
 
 
+def _download(url: str, target: Path, *, md5_url: str | None = None) -> Path:
+    """Stream `url` to `target` through a `.part` file, checking an md5 when one is published."""
+    import hashlib
+
+    import httpx
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    want = None
+    if md5_url:
+        published = httpx.get(md5_url, timeout=60, follow_redirects=True)
+        published.raise_for_status()
+        want = published.text.split()[0].strip().lower()
+    partial = target.with_name(target.name + ".part")
+    digest = hashlib.md5()  # noqa: S324 - the publisher's checksum, not security
+    with httpx.stream("GET", url, timeout=600, follow_redirects=True) as response:
+        response.raise_for_status()
+        with partial.open("wb") as out:
+            for chunk in response.iter_bytes():
+                digest.update(chunk)
+                out.write(chunk)
+    if want is not None and digest.hexdigest() != want:
+        partial.unlink(missing_ok=True)
+        raise ValueError(f"{url}: md5 {digest.hexdigest()} does not match the published {want}")
+    partial.replace(target)
+    return target
+
+
+def _national(url: str, name: str, refresh: bool) -> Path:
+    """A national index cached under data/national, fetched once unless --refresh."""
+    target = Path("data/national") / name
+    if refresh or not target.exists():
+        _download(url, target)
+    return target
+
+
+def region_init(
+    polygon: Path = typer.Argument(..., help="GeoJSON with the region's polygon."),
+    name: str = typer.Option(..., "--name", help="Region name: lower case, digits, dashes."),
+    fetch: bool = typer.Option(
+        False,
+        "--fetch",
+        help="Also download and clip the OSM extract and download the GTFS feeds.",
+    ),
+    refresh: bool = typer.Option(
+        False, "--refresh", help="Re-download the national indexes rather than reuse them."
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing spec of this name."),
+) -> None:
+    """Write a region spec, router entry and graph config from a polygon alone (M30, scope 13).
+
+    Derives the OSM extract (Geofabrik's index), HUC4 basins (the USGS Watershed Boundary
+    Dataset), GTFS feeds (the Mobility Database catalog), a port and a heap. What none of
+    them can answer - FCC coverage, a feed's redistribution grant - is left out and said.
+    """
+    import json
+    import re
+    import shutil
+    from datetime import date
+
+    import geopandas as gpd
+    import httpx
+
+    from longrun.regions import init as derive
+    from longrun.regions.routers import REGISTRY_PATH, load_registry, render_config
+
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,30}", name):
+        typer.echo(f"error: {name!r} is not a region name (lower case, digits, dashes)", err=True)
+        raise typer.Exit(code=2)
+    spec_path = Path(f"deploy/regions/{name}.yaml")
+    registry = load_registry()
+    if (spec_path.exists() or name in registry) and not force:
+        typer.echo(f"error: region {name!r} exists; --force to overwrite its spec", err=True)
+        raise typer.Exit(code=2)
+    if not polygon.exists():
+        typer.echo(f"error: no such polygon: {polygon}", err=True)
+        raise typer.Exit(code=2)
+
+    frame = gpd.read_file(polygon).to_crs(4326)
+    shape = frame.geometry.union_all()
+    minx, miny, maxx, maxy = (round(float(v), 6) for v in shape.bounds)
+    bounds = (minx, miny, maxx, maxy)
+    typer.echo(f"region {name!r}: box {minx},{miny},{maxx},{maxy}")
+
+    notes: list[str] = []
+    index = json.loads(
+        _national(derive.GEOFABRIK_INDEX, "geofabrik-index-v1.json", refresh).read_text()
+    )
+    extracts = derive.choose_extracts(shape, index)
+    typer.echo(
+        "  osm: "
+        + (" + ".join(e.id for e in extracts) or f"no {derive.MOST_PARTS} extracts cover it")
+    )
+
+    try:
+        answer = httpx.get(derive.WBD_HUC4_QUERY, params=derive.wbd_params(bounds), timeout=60)
+        answer.raise_for_status()
+        basins = derive.basins_from_wbd(answer.json())
+    except (httpx.HTTPError, ValueError) as exc:
+        basins = []
+        notes.append(f"huc4: the WBD service did not answer ({exc}); declare by hand")
+    typer.echo("  huc4: " + (", ".join(f"{b.huc4} {b.name}" for b in basins) or "none"))
+
+    catalog = derive.read_catalog(
+        _national(derive.MDB_CATALOG, "mdb-feeds_v2.csv", refresh).read_text(encoding="utf-8")
+    )
+    feeds, dropped = derive.feeds_from_catalog(catalog, bounds)
+    notes.extend(f"gtfs: {line}" for line in dropped)
+    typer.echo(
+        "  gtfs: " + (", ".join(f.key for f in feeds) or "none") + f" ({len(dropped)} left out)"
+    )
+
+    extract_mb: float | None = None
+    if fetch and extracts:
+        from longrun.regions.clip import clip_extracts
+
+        sources: list[Path] = []
+        for extract in extracts:
+            source = Path("data/osm") / extract.filename
+            if not source.exists():
+                typer.echo(f"  downloading {extract.url}")
+                _download(extract.url, source, md5_url=extract.md5_url)
+            sources.append(source)
+        extract_mb = clip_extracts(
+            sources,
+            Path(f"data/osm/{name}.osm.pbf"),
+            bounds,
+            log=lambda line: typer.echo(f"  {line}"),
+        ).size_mb
+        for feed in feeds:
+            target = Path(f"data/gtfs/{name}/{feed.key}.zip")
+            try:
+                _download(feed.url, target)
+                typer.echo(f"  gtfs {feed.key}: {target.stat().st_size / 1e6:.1f} MB")
+            except (httpx.HTTPError, OSError, ValueError) as exc:
+                notes.append(f"gtfs: {feed.key} did not download ({exc}); its entry stays")
+
+    port = derive.next_port(entry.port for key, entry in registry.items() if key != name)
+    xmx = derive.heap_for(extract_mb)
+    found = derive.Derived(
+        name=name,
+        bounds=bounds,
+        extracts=extracts,
+        basins=basins,
+        feeds=feeds,
+        port=port,
+        xmx=xmx,
+        notes=notes,
+    )
+
+    spec_path.parent.mkdir(parents=True, exist_ok=True)
+    polygon_target = spec_path.with_suffix(".geojson")
+    if polygon.resolve() != polygon_target.resolve():
+        shutil.copyfile(polygon, polygon_target)
+    spec_path.write_text(
+        derive.render_spec(found, polygon_file=polygon_target.name, on=date.today()),
+        encoding="utf-8",
+    )
+    if name not in registry:
+        with REGISTRY_PATH.open("a", encoding="utf-8") as out:
+            out.write(f"\n{name}:\n  port: {port}\n  xmx: {xmx}\n")
+    entry = load_registry()[name]
+    entry.config_path.write_text(render_config(entry, spec_path), encoding="utf-8")
+
+    typer.echo(f"wrote {spec_path}, {polygon_target}, {entry.config_path}")
+    typer.echo(f"  port {entry.port}, heap {entry.xmx}")
+    for note in notes:
+        typer.echo(f"  left out: {note}")
+    typer.echo(
+        "next:\n"
+        f"  uv run longrun build-region {spec_path}\n"
+        f"  uv run python deploy/graphhopper/scripts/add_lts_tags.py "
+        f"data/osm/{name}.osm.pbf data/osm/{name}-lts.osm.pbf\n"
+        f"  uv run longrun router-import {name}\n"
+        f"  uv run longrun router-serve {name}"
+    )
+
+
 def register(app: typer.Typer) -> None:
+    app.command("region-init")(region_init)
     app.command("router-jar")(router_jar)
     app.command("router-import")(router_import)
     app.command("router-serve")(router_serve)

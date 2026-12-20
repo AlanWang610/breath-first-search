@@ -45,3 +45,7 @@ boston:
 ozarks:
   port: 8997
   xmx: 1g
+
+pdxvan:
+  port: 8999
+  xmx: 2g

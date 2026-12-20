@@ -1,0 +1,87 @@
+# pdxvan: written by `longrun region-init` on 2026-12-18 (M30).
+#
+# Every value below was derived from the polygon. Edit freely - a hand edit is how a
+# person overrules a derivation, and the build reads only this file.
+
+name: pdxvan
+polygon: pdxvan.geojson
+
+# Clipped from Geofabrik's `us/oregon` + `us/washington`, the least-area cover of the polygon, each clipped and then merged:
+#   https://download.geofabrik.de/north-america/us/oregon/oregon-latest.osm.pbf
+#   https://download.geofabrik.de/north-america/us/washington/washington-latest.osm.pbf
+#   bbox -122.76,45.48,-122.6,45.66
+osm_extract: ../../data/osm/pdxvan.osm.pbf
+
+# From the USGS Watershed Boundary Dataset, four-digit basins the box meets:
+huc4:
+  - "1708"  # Lower Columbia
+  - "1709"  # Willamette
+
+# From the Mobility Database catalog: active feeds whose box meets the region's.
+# `redistribution` is absent on purpose - committing a slice is a grant a person
+# makes by name (ADR 0066). Loading a feed locally needs no grant.
+gtfs:
+  oregon-express-shuttle:  # Oregon Express Shuttle, mdb-mdb-132
+    path: ../../data/gtfs/pdxvan/oregon-express-shuttle.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/oregonexpressshuttle-or-us/oregonexpressshuttle-or-us.zip
+  trimet-portland-streetcar:  # TriMet, Portland Streetcar, mdb-mdb-247
+    path: ../../data/gtfs/pdxvan/trimet-portland-streetcar.zip
+    url: https://developer.trimet.org/schedule/gtfs.zip
+  ride-connection:  # Ride Connection, mdb-mdb-253
+    path: ../../data/gtfs/pdxvan/ride-connection.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/rideconnection-or-us/rideconnection-or-us.zip
+  washington-park-shuttle:  # Washington Park Shuttle, mdb-mdb-254
+    path: ../../data/gtfs/pdxvan/washington-park-shuttle.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/washingtonparkshuttle-or-us/washingtonparkshuttle-or-us.zip
+  swan-island-evening:  # Swan Island Evening Shuttle, mdb-mdb-255
+    path: ../../data/gtfs/pdxvan/swan-island-evening.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/swanisland-or-us/swanisland-or-us.zip
+  c-tran:  # C-TRAN, mdb-mdb-258
+    path: ../../data/gtfs/pdxvan/c-tran.zip
+    url: https://www.c-tran.com/images/Google/GoogleTransitUpload.zip
+    licence_url: https://c-tran.com/about-c-tran/business/c-tran-gtfs-data
+  skamania-county-transit:  # Skamania County Transit, mdb-mdb-262
+    path: ../../data/gtfs/pdxvan/skamania-county-transit.zip
+    url: https://data.trilliumtransit.com/gtfs/skamaniacounty-wa-us/skamaniacounty-wa-us.zip
+  columbia-county-rider:  # Columbia County Rider, mdb-mdb-3037
+    path: ../../data/gtfs/pdxvan/columbia-county-rider.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/columbiacounty-or-us/columbiacounty-or-us--flex-v2.zip
+  columbia-county-rider-tld-4210:  # Columbia County Rider, mdb-tld-4210
+    path: ../../data/gtfs/pdxvan/columbia-county-rider-tld-4210.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/columbiacounty-or-us/columbiacounty-or-us.zip
+
+# Left out, and why:
+#   - gtfs: Amtrak (mdb-mdb-11): its box is 54,438x the region's - an intercity operator, not loaded
+#   - gtfs: Caravan Airport Transportation (mdb-mdb-127): status inactive
+#   - gtfs: City 2 City Shuttle (mdb-mdb-129): status inactive
+#   - gtfs: Pacific Crest Bus Lines (mdb-mdb-133): its box is 335x the region's - an intercity operator, not loaded
+#   - gtfs: Central Oregon Breeze (mdb-mdb-139): its box is 82x the region's - an intercity operator, not loaded
+#   - gtfs: Sunset Empire Transportation District (SETD), Tillamook County Transportation District, Columbia County Rider (mdb-mdb-246): its box is 45x the region's - an intercity operator, not loaded
+#   - gtfs: Blue Star Bus (mdb-mdb-256): status deprecated
+#   - gtfs: Groome Transportation (mdb-mdb-319): status inactive
+#   - gtfs: Chatham Area Transit (CAT) (mdb-mdb-351): status deprecated
+#   - gtfs: Mount Adams Transportation Service (mdb-mdb-580): its box is 131x the region's - an intercity operator, not loaded
+#   - gtfs: Valley Retriever Busline (mdb-mdb-633): status inactive
+#   - gtfs: NorthWest POINT (mdb-mdb-638): status inactive
+#   - gtfs: Cascade POINT (mdb-mdb-639): status inactive
+#   - gtfs: VIA Rail Canada (mdb-mdb-735): its box is 41,963x the region's - an intercity operator, not loaded
+#   - gtfs: Oregon Department of Transportation (mdb-mdb-800): its box is 1,163x the region's - an intercity operator, not loaded
+#   - gtfs: Water Avenue Shuttle (mdb-mdb-831): status inactive
+#   - gtfs: Shuttle Oregon (mdb-mdb-1284): status inactive
+#   - gtfs: Rider Express (mdb-mdb-1871): status inactive
+#   - gtfs: Sunset Empire Transportation District (mdb-tld-4211): its box is 30x the region's - an intercity operator, not loaded
+
+# FCC mobile coverage cannot be fetched (deploy/README.md); `cell_coverage` stays empty
+# until a person downloads it.
+# Pairs `verify_lts_routing.py` checks the lts encoded value steers: each one's direct line
+# runs along or across an arterial a runner would rather not (US-26 Powell, MLK Jr Blvd).
+verify_pairs:
+  - name: "Pioneer Courthouse Square -> SE Hawthorne & 39th"
+    from: [45.5189, -122.6793]
+    to: [45.5121, -122.6223]
+  - name: "along Powell Blvd (US-26): SE 21st -> SE 52nd"
+    from: [45.4975, -122.6440]
+    to: [45.4975, -122.6095]
+  - name: "along NE MLK Jr Blvd: Broadway -> Killingsworth"
+    from: [45.5348, -122.6614]
+    to: [45.5627, -122.6618]
