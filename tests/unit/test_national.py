@@ -431,3 +431,90 @@ def test_the_fcc_source_is_the_one_with_no_fetchable_url() -> None:
 
     assert FCC_BDC.url() == FCC_DOWNLOAD_PAGE
     assert ".zip" not in FCC_BDC.url_template and "{" not in FCC_BDC.url_template
+
+
+# --- M30: a paged query is asked again when the network drops it -------------
+
+
+class _Answer:
+    def __init__(self, status: int, body: object) -> None:
+        import httpx
+
+        self.status_code = status
+        self._body = body
+        self.request = httpx.Request("GET", "https://example.invalid/query")
+
+    def raise_for_status(self) -> None:
+        import httpx
+
+        if self.status_code >= 400:
+            raise httpx.HTTPStatusError("bad", request=self.request, response=self)  # type: ignore[arg-type]
+
+    def json(self) -> object:
+        return self._body
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, *answers: object) -> list[int]:
+    """`httpx.get` answering in turn: an exception is raised, anything else returned."""
+    import httpx
+
+    calls: list[int] = []
+    queue = list(answers)
+
+    def fake_get(url: str, **_: object) -> object:
+        calls.append(1)
+        answer = queue.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    return calls
+
+
+def test_a_page_cut_off_mid_body_is_asked_for_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Portland-Vancouver build lost twenty-one minutes of loading to one PAD-US page
+    cut off at 8 of 24.7 MB: `peer closed connection without sending complete message
+    body`. That is the network, not the service's answer, and the page is asked again."""
+    import httpx
+
+    from longrun.core.data.national import get_json
+
+    calls = _serve(
+        monkeypatch,
+        httpx.RemoteProtocolError("peer closed connection without sending complete message body"),
+        _Answer(502, {}),
+        _Answer(200, {"features": [1]}),
+    )
+
+    assert get_json("https://example.invalid/query", {"f": "geojson"}) == {"features": [1]}
+    assert len(calls) == 3
+
+
+def test_a_service_that_refuses_the_query_is_not_asked_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 4xx is the service's answer - a field it does not have, a bad box - and asking
+    again would only repeat it three times."""
+    import httpx
+
+    from longrun.core.data.national import get_json
+
+    calls = _serve(monkeypatch, _Answer(400, {}), _Answer(200, {}))
+
+    with pytest.raises(httpx.HTTPStatusError):
+        get_json("https://example.invalid/query")
+    assert len(calls) == 1
+
+
+def test_a_query_that_never_answers_says_how_many_times_it_was_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    from longrun.core.data.national import DOWNLOAD_ATTEMPTS, get_json
+
+    _serve(monkeypatch, *[httpx.ConnectError("refused")] * DOWNLOAD_ATTEMPTS)
+
+    with pytest.raises(RuntimeError, match=f"in {DOWNLOAD_ATTEMPTS} attempts"):
+        get_json("https://example.invalid/query")

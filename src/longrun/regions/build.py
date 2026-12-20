@@ -6,8 +6,9 @@ id, the downloads are content-addressed on disk, and a run that dies in step 2 p
 step 2 rather than re-fetching a hundred megabytes of TIGER to get there.
 
 **A step that cannot run is recorded, never skipped silently.** Of the seven sources scope 13
-step 2 names, five load per region here — OSM, TIGER, NHD, PAD-US and GTFS. **HPMS** has no
-loader and will not get one: ADR 0012 records that no unauthenticated endpoint serves it.
+step 2 names, six load per region here — OSM, TIGER, NHD, PAD-US, GTFS and, since M31,
+**HPMS**, in its own step: ADR 0012 found no unauthenticated endpoint in September, and
+`geo.dot.gov` has since published one per state (`regions/hpms.py`).
 **Overture** has a loader and a corridor-shaped one, by ADR 0009, so a region build is the
 wrong unit for it. And `cell_coverage`, which §13 does not list but §7.7 needs, has had a
 loader since M13.4 and no file to feed it: the FCC download needs no credential and its CDN
@@ -84,6 +85,7 @@ STEPS: tuple[str, ...] = (
     "osm_graph",
     "layers",
     "speed_surveys",
+    "hpms",
     "way_lts",
     "terrain",
     "jurisdictions",
@@ -251,6 +253,11 @@ class BuildContext:
 # --- the five steps ---------------------------------------------------------
 
 
+#: Steps whose answer depends on the extract existing: `layers` loads `osm.ways` from it, and
+#: the rest read `osm.ways`. Re-run when the extract arrives after a build that lacked it.
+_READS_THE_EXTRACT = ("layers", "speed_surveys", "hpms", "way_lts", "coverage_report")
+
+
 def step_osm_graph(ctx: BuildContext) -> StepRecord:
     """§13 step 1: the extract, the offline LTS score, and the routing graph.
 
@@ -268,6 +275,16 @@ def step_osm_graph(ctx: BuildContext) -> StepRecord:
             ),
         )
     size_mb = extract.stat().st_size / 1e6
+    before = ctx.manifest.steps.get("osm_graph")
+    if before is not None and before.status == "blocked":
+        # The extract has arrived since a build that ran without it. Every step that reads
+        # it, or the `osm.ways` loaded from it, finished on its absence - `layers` as done,
+        # the rest as blocked - and a resumed build counts both as complete, so without this
+        # it skips them and the region stays a region with no streets. Found building Kansas
+        # City in M27, where the first build ran while the extract was downloading.
+        stale = [step for step in _READS_THE_EXTRACT if ctx.manifest.steps.pop(step, None)]
+        if stale:
+            ctx.log(f"  the extract is new since the last build; re-running {', '.join(stale)}")
     return StepRecord(
         status="done",
         detail=(
@@ -374,14 +391,8 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     # Named individually rather than as "some layers missing": a region missing HPMS and a
     # region missing cell coverage support different plans, and the coverage report has to
     # say which. `overture` is the odd one - it has a loader, but a corridor one (ADR 0009).
-    blocked.extend(
-        [
-            # ADR 0012: no unauthenticated endpoint serves it, so the level every plan
-            # reports is tag-only and says so.
-            "hpms (no reachable source - ADR 0012)",
-            "overture (loads per corridor, not per region - ADR 0009)",
-        ]
-    )
+    # HPMS left this list in M31: it is conflated in the `hpms` step, which reports itself.
+    blocked.append("overture (loads per corridor, not per region - ADR 0009)")
     assert TIGER  # the spec is what the loaders write against; keep the import honest
     return StepRecord(
         status="done" if counts else "blocked",
@@ -445,6 +456,85 @@ def step_speed_surveys(ctx: BuildContext) -> StepRecord:
             "surveys": report.surveys,
             "usable": report.usable,
             "merged": report.merged,
+        },
+    )
+
+
+def step_hpms(ctx: BuildContext) -> StepRecord:
+    """M31: HPMS volumes conflated onto ways, before `way_lts` scores them (ADR 0012, amended).
+
+    At build for the reason speed surveys are (ADR 0025, 0053): a volume moves a way's level,
+    and the graph is built from the level. Each state the region touches is asked for its
+    newest `HPMS_FULL_<ST>_<year>` service that answers without a token; sections are cached
+    under `data/national/hpms`, so a rebuild reads disk. A conflation that changed anything
+    clears `way_lts`'s record, so the same build rescores with it.
+    """
+    import httpx
+
+    from longrun.regions import hpms
+
+    if not _table_exists(ctx, "osm", "ways"):
+        return StepRecord(status="blocked", detail="no osm.ways to conflate volumes onto")
+    states = states_touching(ctx)
+    if not states:
+        return StepRecord(status="blocked", detail="no TIGER state loaded to ask HPMS by")
+
+    def probe(url: str) -> dict[str, Any]:
+        return dict(httpx.get(url, timeout=60).json())
+
+    def get(url: str, params: dict[str, str]) -> dict[str, Any]:
+        from longrun.core.data.national import get_json
+
+        return dict(get_json(url, params, timeout_s=180))
+
+    west, south, east, north = (float(v) for v in ctx.spec.shape().bounds)
+    bounds = (west, south, east, north)
+    sections: dict[str, tuple[int, list[hpms.Section]]] = {}
+    unanswered: list[str] = []
+    try:
+        for fips in states:
+            usps = hpms.USPS.get(fips)
+            year = hpms.newest_year(usps, probe) if usps else None
+            if usps is None or year is None:
+                unanswered.append(usps or fips)
+                continue
+            found = hpms.cached_sections(
+                usps,
+                year,
+                bounds,
+                root=ctx.spec.downloads / "hpms",
+                get=get,
+            )
+            ctx.log(f"  hpms {usps} {year}: {len(found):,} section(s) with a volume")
+            sections[usps] = (year, found)
+    except (httpx.HTTPError, ValueError) as exc:
+        return StepRecord(status="failed", detail=f"HPMS did not answer: {exc}")
+    if not sections:
+        return StepRecord(
+            status="blocked",
+            detail=f"no HPMS service answered without a token for {', '.join(unanswered)}",
+        )
+
+    report, changed = hpms.compute(
+        ctx.connection,
+        region=ctx.spec.name,
+        region_wkt=ctx.spec.shape().wkt,
+        sections=sections,
+        log=ctx.log,
+    )
+    if changed and ctx.manifest.steps.pop("way_lts", None) is not None:
+        ctx.log("  way_lts will rescore: the volumes it was scored with have changed")
+    silent = f"; no service for {', '.join(unanswered)}" if unanswered else ""
+    rate = report.match_rate
+    return StepRecord(
+        status="done",
+        detail=report.summary() + silent,
+        counts={
+            "sections": report.sections,
+            "matched": report.matched,
+            "measured": report.measured,
+            "measured_matched": report.measured_matched,
+            "match_rate_pct": round(rate * 100) if rate is not None else -1,
         },
     )
 
@@ -642,6 +732,7 @@ STEP_FUNCTIONS: dict[str, Callable[[BuildContext], StepRecord]] = {
     "osm_graph": step_osm_graph,
     "layers": step_layers,
     "speed_surveys": step_speed_surveys,
+    "hpms": step_hpms,
     "way_lts": step_way_lts,
     "terrain": step_terrain,
     "jurisdictions": step_jurisdictions,
@@ -790,6 +881,21 @@ def feed_lines(records: list[Any], today: Any) -> list[str]:
 # --- the build --------------------------------------------------------------
 
 
+def _extract_arrived(step: str, previous: StepRecord, spec: RegionSpec) -> bool:
+    """Whether `osm_graph` blocked on a missing extract that is now on disk.
+
+    The one blocker a resumed build checks again, because it is the one a person clears by
+    waiting: an extract is a download, and a build started while it ran is the ordinary
+    case. `step_osm_graph` then re-opens the steps that read it.
+    """
+    return (
+        step == "osm_graph"
+        and previous.status == "blocked"
+        and spec.osm_extract is not None
+        and spec.osm_extract.exists()
+    )
+
+
 def build_region(
     spec: RegionSpec,
     connection: Any,
@@ -820,8 +926,11 @@ def build_region(
             continue
         previous = manifest.steps.get(step)
         if previous is not None and previous.complete and not force:
-            log(f"{step}: already {previous.status} at {previous.at}, skipping")
-            continue
+            if _extract_arrived(step, previous, spec):
+                log(f"{step}: was blocked on a missing extract, which now exists")
+            else:
+                log(f"{step}: already {previous.status} at {previous.at}, skipping")
+                continue
 
         log(f"{step}: running")
         started = time.perf_counter()

@@ -46,9 +46,9 @@ WGS84 = 4326
 SCHEMA = "osm_lts"
 TABLE = "way_lts"
 
-#: The optional AADT conflation, left-joined when it exists. Nothing writes it today - ADR
-#: 0012 found no unauthenticated HPMS endpoint - and the table below must be correct and
-#: useful with `aadt IS NULL` on every row, which `lts_from_tags(tags, aadt=None)` already is.
+#: The optional AADT conflation, left-joined when it exists. Written by `regions/hpms.py`
+#: since M31 (ADR 0012 amended); a region without it must still be correct and useful with
+#: `aadt IS NULL` on every row, which `lts_from_tags(tags, aadt=None)` already is.
 AADT_TABLE = "osm.way_aadt"
 
 #: The region build's speed-survey merge (M18, `regions/speed_surveys.py`), left-joined when
@@ -95,9 +95,12 @@ def create_statements(schema: str = SCHEMA) -> list[str]:
 
 
 def composite_vintage(
-    extract_vintage: str, version: int = LTS_VERSION, survey: str | None = None
+    extract_vintage: str,
+    version: int = LTS_VERSION,
+    survey: str | None = None,
+    aadt: str | None = None,
 ) -> str:
-    """`<extract>+lts<version>[+ss<survey>]` — the graph identity a route cache keys on.
+    """`<extract>+lts<version>[+ss<survey>][+aadt<hpms>]` — the graph identity routes key on.
 
     The extract date pins the *input* and says nothing about the rules applied to it. A graph
     is built once and served for a week (scope §7), so "the router steered on rules this
@@ -107,8 +110,15 @@ def composite_vintage(
     `+ss<survey>` only for a region with merged speed surveys (M18): a survey is another
     input, and two graphs from one extract under the same rules differ if one merged it. A
     region with none keeps the identity it always had, so nothing it cached is re-keyed.
+
+    `+aadt<hpms>` for the same reason, from M31: a conflated volume moves a way's level, so a
+    graph scored with HPMS is a different graph from one scored without it.
     """
-    return f"{extract_vintage}+lts{version}" + (f"+ss{survey}" if survey else "")
+    return (
+        f"{extract_vintage}+lts{version}"
+        + (f"+ss{survey}" if survey else "")
+        + (f"+aadt{aadt}" if aadt else "")
+    )
 
 
 @dataclass
@@ -163,6 +173,18 @@ def _survey_available(connection: Any) -> bool:
         cursor.execute("SELECT to_regclass(%s)", (SURVEY_TABLE,))
         row = cursor.fetchone()
     return bool(row and row[0])
+
+
+def aadt_vintage(connection: Any, region: str) -> str | None:
+    """The vintage the HPMS conflation recorded for this region, if it ran (M31)."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT vintage FROM meta.layer_vintage WHERE layer_schema = 'hpms' AND region = %s "
+            "ORDER BY loaded_at DESC LIMIT 1",
+            (region,),
+        )
+        found = cursor.fetchone()
+    return None if found is None else str(found[0])
 
 
 def survey_vintage(connection: Any, region: str) -> str | None:
@@ -289,12 +311,17 @@ def _rows(
         joins.append(f"LEFT JOIN {SCHEMA}.{TABLE} l ON l.way_id = w.way_id AND l.lts_version = %s")
         params.append(f"{version}")
         # A way scored before its survey arrived - or under a survey since replaced - is not
-        # done: its level was computed from a speed that is no longer the input (M18).
-        where.append(
-            "(l.way_id IS NULL OR l.operating_speed_kph IS DISTINCT FROM s.speed_85_kph)"
-            if with_speed
-            else "l.way_id IS NULL"
-        )
+        # done: its level was computed from a speed that is no longer the input (M18). The
+        # same holds for a conflated volume (M31): scored before HPMS arrived, or under a
+        # volume since withdrawn, it is rescored. A way whose volume came from its own OSM
+        # tag and has no conflated one is left alone - nothing about its input changed.
+        stale = ["l.way_id IS NULL"]
+        if with_speed:
+            stale.append("l.operating_speed_kph IS DISTINCT FROM s.speed_85_kph")
+        if with_aadt:
+            stale.append("(a.aadt IS NOT NULL AND l.aadt IS DISTINCT FROM a.aadt)")
+            stale.append("(a.aadt IS NULL AND l.aadt_source = 'conflated')")
+        where.append("(" + " OR ".join(stale) + ")")
 
     if polygon_wkt is not None:
         where.append(f"ST_Intersects(w.geom, ST_GeomFromText(%s, {WGS84}))")
@@ -355,7 +382,8 @@ def compute(
     with_speed = _survey_available(connection)
     survey = survey_vintage(connection, region) if with_speed else None
     log(f"  speed surveys: {SURVEY_TABLE} at {survey}" if survey else "  speed surveys: none")
-    vintage = composite_vintage(extract_vintage, version, survey)
+    volumes = aadt_vintage(connection, region) if with_aadt else None
+    vintage = composite_vintage(extract_vintage, version, survey, volumes)
     report = LtsReport(vintage=vintage)
 
     staging = "stage_way_lts"

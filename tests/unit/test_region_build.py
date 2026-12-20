@@ -287,6 +287,43 @@ def test_a_failed_step_is_retried_on_the_next_run(tmp_path: Path, steps: dict) -
     assert "layers" in steps["order"]
 
 
+def test_an_extract_that_arrives_after_a_build_re_runs_what_reads_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Found building Kansas City in M27: the first build ran while the extract downloaded,
+    so `layers` finished without OSM and `way_lts` blocked. A resumed build counts both as
+    complete, and skipped them - a region with no streets, from a build that said done."""
+    from longrun.regions import build as mod
+
+    ran: list[str] = []
+
+    def recorder(name: str) -> Any:
+        def run(ctx: BuildContext) -> StepRecord:
+            ran.append(name)
+            return StepRecord(status="done")
+
+        return run
+
+    functions = {name: recorder(name) for name in STEPS}
+    functions["osm_graph"] = mod.step_osm_graph  # the real one, which reads the extract
+    monkeypatch.setattr(mod, "STEP_FUNCTIONS", functions)
+
+    path = tmp_path / "build.json"
+    manifest = BuildManifest(region="testregion")
+    manifest.record("osm_graph", StepRecord(status="blocked", detail="no OSM extract"))
+    for step in STEPS[1:]:
+        manifest.record(step, StepRecord(status="blocked" if step == "way_lts" else "done"))
+    manifest.save(path)
+    (tmp_path / "extract.osm.pbf").write_bytes(b"arrived")
+
+    spec = RegionSpec.load(_spec_dir(tmp_path, osm_extract="extract.osm.pbf"))
+    after = build_region(spec, None, path, log=lambda _: None)
+
+    assert after.steps["osm_graph"].status == "done"
+    assert ran == [step for step in STEPS if step in mod._READS_THE_EXTRACT]
+    assert "terrain" not in ran, "a step that never read the extract is not re-run"
+
+
 def test_the_manifest_is_written_after_every_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

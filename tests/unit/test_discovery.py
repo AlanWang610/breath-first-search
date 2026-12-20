@@ -188,6 +188,17 @@ def test_the_prompt_says_who_and_where_in_words_a_search_engine_knows() -> None:
     assert "opening hours" in prompt
 
 
+def test_the_prompt_says_how_many_searches_there_are() -> None:
+    """M31's first live run: no number in the prompt, fifteen searches in one turn against
+    a `max_uses` of two, and an answer that every search had failed."""
+    from longrun.agent.discovery import MAX_SEARCHES_PER_TARGET
+
+    prompt = prompt_for(Target(jurisdiction="padus:NGO:29", kinds=["trail_status"], extent={}))
+
+    assert f"you have {MAX_SEARCHES_PER_TARGET} web searches in all" in prompt
+    assert "one at a time" in prompt
+
+
 # --- the command --------------------------------------------------------------
 
 runner = CliRunner()
@@ -398,3 +409,30 @@ def test_a_spent_search_is_not_refused_as_no_page_without_evidence(tmp_path: Pat
 
     assert result.exit_code == 2
     assert "not evidence of no page" in result.output
+
+
+def test_a_second_search_keeps_the_first_searchs_candidates(tmp_path: Path) -> None:
+    """M31: `--golden kc-stateline` then `--golden ozarks-thin`, and the second file replaced
+    the first - three unreviewed candidates gone. Entries merge by jurisdiction: a target
+    searched again is replaced, and every other target's entry stays."""
+    import yaml
+
+    from longrun.agent.discovery import Discovery
+    from longrun.cli.pages import write_candidates
+
+    path = tmp_path / "candidates.yaml"
+    other = Target(
+        jurisdiction="padus:OTHS:20",
+        name="Shawnee Indian Mission",
+        kinds=["access_hours"],
+        extent={},
+    )
+    first = Candidate(url="https://www.kshs.org/shawnee", publisher="Kansas Historical Society")
+    write_candidates(path, [Discovery(target=other, candidates=[first])])
+    write_candidates(path, [Discovery(target=TARGET, reason="none found")])
+    write_candidates(path, [Discovery(target=TARGET, reason="searched again")])
+
+    targets = yaml.safe_load(path.read_text(encoding="utf-8"))["targets"]
+    assert [t["target"]["jurisdiction"] for t in targets] == ["padus:OTHS:20", "padus:NPS"]
+    assert targets[0]["candidates"][0]["url"] == "https://www.kshs.org/shawnee"
+    assert targets[1]["reason"] == "searched again"

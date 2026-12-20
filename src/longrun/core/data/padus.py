@@ -111,17 +111,16 @@ def fetch_units(bbox: BBox, *, timeout_s: float = 120.0) -> GeoDataFrame:
     the first thousand parks of a region and call it the region.
     """
     import geopandas as gpd
-    import httpx
     from shapely.geometry import shape
+
+    from longrun.core.data.national import get_json
 
     records: list[dict[str, Any]] = []
     geometries: list[Any] = []
     offset = 0
 
     for _ in range(MAX_PAGES):
-        response = httpx.get(PADUS_ROOT, params=query_params(bbox, offset), timeout=timeout_s)
-        response.raise_for_status()
-        payload = response.json()
+        payload = get_json(PADUS_ROOT, query_params(bbox, offset), timeout_s=timeout_s)
         features = payload.get("features") or []
         for index, feature in enumerate(features):
             raw = feature.get("geometry")

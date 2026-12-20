@@ -270,27 +270,54 @@ def _route_inputs(
 
 
 def write_candidates(out: Path, searched: list[Discovery]) -> None:
-    """The review file: every target, what its search proposed, and what it dropped."""
+    """The review file: every target, what its search proposed, and what it dropped.
+
+    **Merged by target, never overwritten.** M31 ran `--golden kc-stateline` and then
+    `--golden ozarks-thin`, and the second run's file replaced the first's: three
+    candidates for the Shawnee Indian Mission, unreviewed, gone without a word. A run now
+    replaces the entries for the jurisdictions it searched and keeps everyone else's.
+    """
     import yaml
 
+    fresh: list[dict[str, Any]] = [
+        {
+            "target": found.target.model_dump(mode="json"),
+            "candidates": [c.model_dump(mode="json") for c in found.candidates],
+            "composed": found.composed,
+            "reason": found.reason,
+            "spent": found.spent,
+            "searched": found.searched,
+            "searches": found.searches,
+        }
+        for found in searched
+    ]
+    asked = {found.target.jurisdiction for found in searched}
+    kept = [
+        entry
+        for entry in _existing_targets(out)
+        if (entry.get("target") or {}).get("jurisdiction") not in asked
+    ]
     document: dict[str, Any] = {
         "written_on": date.today().isoformat(),
         "note": "candidates from `longrun pages discover`; none is a row until adopted",
-        "targets": [
-            {
-                "target": found.target.model_dump(mode="json"),
-                "candidates": [c.model_dump(mode="json") for c in found.candidates],
-                "composed": found.composed,
-                "reason": found.reason,
-                "spent": found.spent,
-                "searched": found.searched,
-                "searches": found.searches,
-            }
-            for found in searched
-        ],
+        "targets": [*kept, *fresh],
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(yaml.safe_dump(document, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+def _existing_targets(out: Path) -> list[dict[str, Any]]:
+    """The entries a review file already holds, or none if there is no readable file."""
+    import yaml
+
+    if not out.is_file():
+        return []
+    try:
+        document = yaml.safe_load(out.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError:
+        return []
+    targets = document.get("targets") if isinstance(document, dict) else None
+    return [t for t in targets or [] if isinstance(t, dict)]
 
 
 # --- review: show, adopt, refuse (M22.14) -------------------------------------------
