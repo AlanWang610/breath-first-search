@@ -1,9 +1,10 @@
 """The scratchpad: the loop's working state, persisted (scope 4.4, 8.1).
 
 Scope 4.2 rejects a graph-workflow framework on the grounds that the control flow is
-known in advance and human-in-the-loop pauses can be handled by persisting state and
-returning `needs_input`. This module is the whole of that mechanism: the loop writes here
-between tool calls, and a job that stops to ask a question resumes by reloading it.
+known in advance and human-in-the-loop pauses can be handled by persisting state. The loop
+writes here between tool calls. It no longer pauses - the runner decided the planner never
+asks (ADR 0067) - so nothing resumes from a scratchpad mid-plan; what persists it is the
+stored plan.
 
 The scratchpad plus the manifest is the stored plan, which is what `refresh_plan` and
 `route_diff` operate on later.
@@ -14,39 +15,37 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import ScorerResult
-from longrun.core.models.plan import Manifest, PendingQuestion, TradeOff
+from longrun.core.models.plan import Manifest, TradeOff
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import LockedRange, LockSource, PlanRequest
 from longrun.core.models.routing import RoutingPolicy
 
-JobStatus = Literal["running", "needs_input", "complete", "failed"]
+JobStatus = Literal["running", "complete", "failed"]
 
 
 class Scratchpad(BaseModel):
-    """Everything the loop needs to pick up where it left off."""
+    """The loop's working state, and with the manifest, the stored plan."""
 
     plan_id: str
     request: PlanRequest
-    #: Optional, because a job can stop before it has a route. Scope 6.3's two first-use
-    #: questions and any intent clarification come *before* scope 8.1 step 3, and a
-    #: scratchpad that could not hold them would have nothing to persist at the one moment
-    #: scope 4.2 designed it for.
+    #: Optional, because a job can fail before it has a route: no router, or none between
+    #: the endpoints. A scratchpad with no route is the record of that failure.
     route: Route | None = None
-    #: Distinct from `plan_id`: a job is a run, and a run can be resumed, retried or
-    #: abandoned while the plan it is building keeps its identity.
+    #: Distinct from `plan_id`: a job is a run, and a run can be retried or abandoned
+    #: while the plan it is building keeps its identity.
     job_id: str | None = None
     profile: PreferenceProfile = PreferenceProfile()
     #: The costing model and avoid-areas every routing call in this plan carries, resolved
-    #: once when the plan began. Persisted rather than recomputed, because a resume rebuilds
-    #: the router in a different process and a policy recomputed there could silently differ
-    #: from the one the first half of the route was drawn with.
+    #: once when the plan began. Persisted rather than recomputed, because an edit redraws
+    #: the line in a different process and a policy recomputed there could silently differ
+    #: from the one the rest of the route was drawn with.
     policy: RoutingPolicy = RoutingPolicy()
     segments: list[Segment] = Field(default_factory=list)
     results: list[ScorerResult] = Field(default_factory=list)
@@ -57,14 +56,17 @@ class Scratchpad(BaseModel):
     manifest: Manifest = Field(default_factory=Manifest)
     round: int = 0
     status: JobStatus = "running"
-    #: What the loop stopped to ask, and what came back. `status` alone records that it
-    #: stopped; across a process boundary that is not enough to resume.
-    question: PendingQuestion | None = None
-    answers: dict[str, str] = Field(default_factory=dict)
-    #: Scope 6.3 caps preference questions at three *per plan*, and a plan outlives the
-    #: process that started it - so the count is persisted or the cap is unenforceable
-    #: across exactly the boundary it is meant to survive.
-    questions_asked: int = 0
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _no_longer_waiting(cls, value: Any) -> Any:
+        """A job parked before ADR 0067 is one nothing will ever resume, so it failed.
+
+        Not `complete`: a parked job never wrote its plan, and a complete job whose plan id
+        resolves to nothing is the 404 `api._finish` exists to prevent. Its old `question`
+        field is dropped on load like any other unknown key.
+        """
+        return "failed" if value == "needs_input" else value
 
     def lock(
         self,
@@ -76,8 +78,8 @@ class Scratchpad(BaseModel):
     ) -> None:
         """Exclude a range from rerouting (scope 6.4).
 
-        Called explicitly, and automatically when the user resolves a trade-off: a choice
-        already made should not be silently reopened on the next iteration.
+        Called explicitly by the runner's edits, and by the loop on a stretch it rerouted:
+        a choice already made should not be silently reopened on the next iteration.
 
         `source` defaults to the runner for the reason `LockedRange.source` gives, so the
         one site that is the loop's own has to say so.

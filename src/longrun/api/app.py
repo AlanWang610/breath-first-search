@@ -16,11 +16,10 @@ it, not a hand-written view model. A second schema would drift, and the first th
 would be the honest parts: `coverage`, `pacing_caveats`, `metrics.detour_ratio = null`.
 Those are exactly the fields a convenience view drops.
 
-**A pause is a state, not an error.** A job that hits a same-tier conflict returns 200 with
-`status: "needs_input"` and the question, because it has not failed - it is waiting. Scope
-4.2's whole design is that this survives the process, so the client that resumes a job need
-not be the one that started it, and `POST /api/jobs/{id}/resume` is reachable from a browser
-that was closed and reopened.
+**A job ends complete or failed.** Scope 4.2 designed a `needs_input` pause a browser could
+answer through `POST /api/jobs/{id}/resume`; the runner this tool plans for decided the
+planner never asks (ADR 0067), so a close call is settled by the loop and arrives in the
+plan's `trade_offs` with what was kept, and there is nothing to resume.
 
 `async def` appears here and at the MCP boundary and nowhere else (ADR 0016). Every handler
 that reaches a scorer goes through the thread pool, without exception: `Extractor.extract`
@@ -87,12 +86,6 @@ class PlanSubmission(BaseModel):
         if self.neutral and self.avoid_high_stress:
             raise ValueError("neutral and avoid_high_stress ask for two vectors; give one")
         return self
-
-
-class ResumeAnswer(BaseModel):
-    """The user's choice on a parked job (scope 8.1 step 6, ADR 0019)."""
-
-    choice: str = Field(description="The label of the candidate the user picked.")
 
 
 class RangeEdit(BaseModel):
@@ -215,12 +208,11 @@ class PairAnswerSubmission(BaseModel):
 
 
 class JobView(BaseModel):
-    """A job as the UI sees it. A pause is `needs_input`, which is a status, not an error."""
+    """A job as the UI sees it: running, complete or failed, and the plan it wrote."""
 
     job_id: str
     status: str
     events: list[dict[str, Any]] = Field(default_factory=list)
-    question: dict[str, Any] | None = None
     plan_id: str | None = None
 
 
@@ -492,10 +484,10 @@ def create_app(
         and a curl both drive. Revisit if a plan ever streams partial geometry.
         """
         # Falls back to the stored scratchpad when this runner has never heard of the job.
-        # That is not a corner case, it is the design: scope 4.2 makes the pause survive
-        # the process, so the commonest way to reach this endpoint is a browser asking
-        # about a job some *earlier* process parked. A 404 here would make a resumable job
-        # look lost the moment the server restarted.
+        # That is not a corner case: scope 4.2 makes a job's state survive the process, so a
+        # browser asking about a job some *earlier* process ran - before a restart, or from
+        # the CLI - is ordinary. A 404 here would make a finished job look lost the moment
+        # the server restarted.
         try:
             status = jobs.status(job_id)
         except (KeyError, LookupError):
@@ -505,43 +497,12 @@ def create_app(
                 raise HTTPException(status_code=404, detail=f"no job {job_id!r}") from exc
         return _job_view(jobs, job_id, status)
 
-    @app.post("/api/jobs/{job_id}/resume")
-    async def resume_job(job_id: str, answer: ResumeAnswer) -> JobView:
-        """Answer a same-tier trade-off and let the job finish (ADR 0019).
-
-        The user chooses; the model, when there is one, only wrote the comparison. This is
-        the browser half of `longrun resume --choose B`, and it works on a job this process
-        did not start, because the scratchpad is on disk - which is the boundary scope 4.2
-        designs for and the one a closed-and-reopened browser crosses.
-        """
-        try:
-            pad = jobs.store.load(job_id)
-        except (KeyError, OSError, ValueError) as exc:
-            raise HTTPException(status_code=404, detail=f"no job {job_id!r}") from exc
-        if pad.question is None:
-            raise HTTPException(
-                status_code=409,
-                detail=f"job {job_id!r} is {pad.status!r} and is not waiting on anything",
-            )
-        if answer.choice not in pad.question.options:
-            raise HTTPException(
-                status_code=422,
-                detail=f"{answer.choice!r} is not one of {pad.question.options}",
-            )
-
-        def work(report: Any, resumed: Any) -> Any:
-            return _continue_plan(resumed, plans, report)
-
-        jobs.resume(job_id, answer.choice, work)
-        return _job_view(jobs, job_id, jobs.status(job_id))
-
     # --- the gestures (scope 10.3: five in M12.2, `reroute` in M32) ------------------
     #
     # Every one of them takes an **id** and never a path (ADR 0036), and every one of them
     # is a `jobs.submit(work)` rather than work done on the handler's thread. `submit` is
     # generic over `Callable[[Reporter], Scratchpad]`, so none of this needed a runner
-    # change; `resume` could not have been reused for any of it, because it is hard-wired
-    # to `agent.loop.answer` and raises unless a question is pending.
+    # change.
     #
     # A lock is instantaneous and a `choose` is a full re-score, and they are both jobs
     # anyway. The uniformity is the point: one 202-then-poll path in the client, one event
@@ -841,69 +802,10 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
     return _finish(outcome, plans, report)
 
 
-def _continue_plan(pad: Any, plans: Path, report: Any) -> Any:
-    """A parked job, picked up from its scratchpad - possibly in another process.
-
-    `jobs.resume` has already written the answer to disk before this runs, so what arrives
-    here is the record rather than anything held in memory. That is the boundary scope 4.2
-    exists for and the one a reopened browser crosses.
-    """
-    from longrun.agent.loop import call_sites_from_env, plan_route
-    from longrun.core.data.cache import SqliteCache, cache_path_from_env
-    from longrun.core.models.context import Budget
-    from longrun.core.models.plan import SnapshotPins
-    from longrun.core.preferences.store import load_profile
-    from longrun.core.routing.cached import CachedRouter
-    from longrun.core.routing.graphhopper import GraphHopperRouter
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S, open_context
-    from longrun.tools.base import ToolSettings
-
-    if pad.route is None:  # pragma: no cover - a parked job has always routed
-        raise ValueError("the stored job has no route to continue from")
-
-    settings = ToolSettings.from_env()
-    snapshot = SnapshotPins()
-    start_at = _start_at(pad)
-    report("resuming")
-    with SqliteCache(
-        settings.cache_path or cache_path_from_env(), offline=settings.offline
-    ) as cache:
-        budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
-        router = CachedRouter(
-            GraphHopperRouter(settings.router_url or ""),
-            cache,
-            budget,
-            graph=snapshot.graph_identity,
-        )
-        with open_context(
-            route=pad.route,
-            root=settings.root,
-            snapshot=snapshot,
-            start_at=start_at,
-            profile=load_profile(None),
-            offline=settings.offline,
-            cache=cache,
-            budget=budget,
-        ) as ctx:
-            # No `custom_model` here on purpose: the policy was resolved when the plan began
-            # and rides on the scratchpad, so a resume in a different process costs the
-            # route the same way the first half of it was costed.
-            outcome = plan_route(
-                pad.request,
-                ctx,
-                start_at=start_at,
-                route=pad.route,
-                router=router,
-                resume=pad,
-                sites=call_sites_from_env(budget),
-            )
-    return _finish(outcome, plans, report)
-
-
 #: What `via` and `avoid` say, and what the UI repeats, rather than implying a route that
 #: honours a gesture nothing has re-drawn for.
 #:
-#: `RoutingPolicy` is frozen and resolved once, persisted so that a resume in another
+#: `RoutingPolicy` is frozen and resolved once, persisted so that an edit in another
 #: process cannot compute a different one. Patching an avoid area into the policy the first
 #: half of a line was already drawn under would cost that invariant and buy a line that is
 #: half one thing and half another. The honest option is a whole re-route, which is a
@@ -1131,9 +1033,8 @@ def _rescore_into(
 def _finish(outcome: Any, plans: Path, report: Any) -> Any:
     """Write the plan where `/api/plans` can find it, and hand back the scratchpad.
 
-    The scratchpad is the return value because `jobs/` stores scratchpads and a pause is a
-    state - a job that parked has no plan to write, and returning `None` there would make
-    the runner's type a lie.
+    The scratchpad is the return value because `jobs/` stores scratchpads, and a loop that
+    failed has no plan to write - returning `None` there would make the runner's type a lie.
     """
     pad = outcome.scratchpad
     if outcome.plan is not None:
@@ -1147,32 +1048,15 @@ def _finish(outcome: Any, plans: Path, report: Any) -> Any:
         # ever reported, and the poll that completes a plan 404'd on the plan it had just
         # written. It was reachable only by clicking it in the list.
         #
-        # `Plan.id` is `pad.plan_id` (`loop._finish` passes it), so this is stable across a
-        # resume for the same reason the old name was meant to be.
+        # `Plan.id` is `pad.plan_id` (`loop._finish` passes it), so this is stable across
+        # every edit of the plan, which is what the old name was meant to be.
         directory = plans / outcome.plan.id
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "plan.json").write_text(
             outcome.plan.model_dump_json(indent=2), encoding="utf-8"
         )
         report(f"wrote {directory / 'plan.json'}", "complete")
-    elif outcome.needs_input:
-        report("waiting for a choice", "needs_input")
     return pad
-
-
-def _start_at(pad: Any) -> Any:
-    """The plan's own simulated start, from the stored request - never the wall clock.
-
-    `core/` may not read the clock and this module may, which makes it exactly the place
-    to get this wrong. A resumed job must be scored at the time the runner asked about, or
-    every time-dependent scorer answers a different question on the second half of a route
-    than it did on the first.
-    """
-    from datetime import datetime
-    from datetime import time as time_type
-
-    request = pad.request
-    return datetime.combine(request.date, request.start_time or time_type(7, 0))
 
 
 def _job_view(jobs: JobRunner, job_id: str, status: str) -> JobView:
@@ -1186,17 +1070,14 @@ def _job_view(jobs: JobRunner, job_id: str, status: str) -> JobView:
         {"kind": event.kind, "message": event.message, "at": event.at.isoformat()}
         for event in recorded
     ]
-    question: dict[str, Any] | None = None
     plan_id: str | None = None
     try:
         pad = jobs.store.load(job_id)
     except (KeyError, FileNotFoundError):
         pad = None
     if pad is not None:
-        if pad.question is not None:
-            question = pad.question.model_dump(mode="json")
         plan_id = getattr(pad, "plan_id", None)
-    return JobView(job_id=job_id, status=status, events=events, question=question, plan_id=plan_id)
+    return JobView(job_id=job_id, status=status, events=events, plan_id=plan_id)
 
 
 def _sheet_html(path: Path) -> str:
@@ -1458,4 +1339,4 @@ def _regions() -> list[dict[str, Any]]:
     return out
 
 
-__all__ = ["DEFAULT_PLANS_DIR", "JobView", "PlanSubmission", "ResumeAnswer", "create_app"]
+__all__ = ["DEFAULT_PLANS_DIR", "JobView", "PlanSubmission", "create_app"]

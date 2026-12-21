@@ -48,7 +48,7 @@ M32 the deferred surfaces, only if M28 says they are wanted
 | | State | What is left, and whose |
 |---|---|---|
 | M27 | Done | - |
-| M28 | Done but one item | `needs_input` was never reached by a real plan (ADR 0067). Whether to change the margin is the person's |
+| M28 | Done | `needs_input` was never reached by a real plan (ADR 0067). The person decided the planner never asks, and M33 removed the pause |
 | M29 | Not started | All of it, and it is the person's |
 | M30 | Done | FCC coverage is still an errand, as planned |
 | M31 | Done but one item | The FCC download is the person's, and so is adopting the three candidates discovery wrote |
@@ -96,6 +96,13 @@ M32 the deferred surfaces, only if M28 says they are wanted
 
 Model spend across M28–M31 was at most $3.84 of the $40 the person allowed. That figure
 prices every token at the output rate, so the true spend is lower.
+
+**After the roadmap: M33 (2026-12-20).** The one item M28 left was answered: the planner
+never stops to ask. A close call is settled by the tier key and recorded on the sheet under
+"Close calls the planner settled" with what was kept and what was passed over. The pause is
+removed rather than left idle: the `needs_input` status, `longrun resume` and `longrun jobs`,
+`POST /api/jobs/{id}/resume`, the Job panel's question, and in-context elicitation. ADR 0067
+records the decision; 0015, 0019 and 0044 carry addenda. No model was called for it.
 
 ---
 

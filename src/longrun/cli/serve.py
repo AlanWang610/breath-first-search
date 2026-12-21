@@ -1,8 +1,9 @@
 """`longrun serve` - the MCP server over stdio.
 
-Scope 10.2 puts chat at the surface where elicitation, same-tier trade-offs and preference
-updates belong. This is the door: a local chat client speaks stdio, and every tool it finds
-is one the CLI could already run, which is scope 3.9's rule in the direction it asks for.
+Scope 10.2 puts chat at the surface where same-tier trade-offs and preference updates
+belong (the planner settles the first itself since ADR 0067; chat is where they are read).
+This is the door: a local chat client speaks stdio, and every tool it finds is one the CLI
+could already run, which is scope 3.9's rule in the direction it asks for.
 """
 
 from __future__ import annotations

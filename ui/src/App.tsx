@@ -7,9 +7,9 @@
  *
  * Three behaviours are worth knowing about before reading the code.
  *
- * **A parked job is a normal state.** When the loop hits a same-tier conflict it stops and
- * asks, and this renders the question with its options rather than an error. The user
- * chooses; the model, where there is one, only wrote the comparison (ADR 0019).
+ * **A job never waits on the runner** (ADR 0067). The planner settles a close call itself
+ * and the plan lists it under "Close calls the planner settled", so a job only runs,
+ * completes or fails, and the panel for it shows events and nothing to answer.
  *
  * **Polling, not a socket.** A plan is seconds to a couple of minutes and the event list is
  * tens of entries, so a 1.5 s poll keeps the server a plain request/response surface that a
@@ -56,7 +56,7 @@ const POLL_MS = 1500;
  * Why a via or an avoid area leaves the line alone, said where the button is rather than
  * only in an event log.
  *
- * `RoutingPolicy` is frozen and resolved once, persisted so that a resume in another
+ * `RoutingPolicy` is frozen and resolved once, persisted so that an edit in another
  * process cannot compute a different one. Patching an avoid area into the policy the first
  * half of a line was already drawn under would cost that invariant and buy a line that is
  * half one thing and half another. The honest option is a whole re-route, which is a
@@ -193,20 +193,6 @@ export default function App() {
     setBusy(true);
     try {
       const view = await api.submit(planBody({ start, end, date, startTime, vector }));
-      setJob(view);
-      poll(view.job_id);
-    } catch (e) {
-      setBusy(false);
-      setError((e as Error).message);
-    }
-  }
-
-  async function choose(option: string) {
-    if (!job) return;
-    setError(null);
-    setBusy(true);
-    try {
-      const view = await api.resume(job.job_id, option);
       setJob(view);
       poll(view.job_id);
     } catch (e) {
@@ -468,20 +454,6 @@ export default function App() {
                 <h2>
                   Job <span className="muted">{job.status}</span>
                 </h2>
-                {job.question && (
-                  <div className="tradeoff">
-                    {/* Not an error state. The loop stopped because two candidates are in
-                        the same tier and only the runner can break that. */}
-                    <p>{job.question.prompt}</p>
-                    <div className="row">
-                      {job.question.options.map((option) => (
-                        <button key={option} onClick={() => choose(option)} disabled={busy}>
-                          {option}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
                 <ol className="events">
                   {job.events.slice(-8).map((event, index) => (
                     <li key={index} className={event.kind === "failed" ? "bad" : undefined}>

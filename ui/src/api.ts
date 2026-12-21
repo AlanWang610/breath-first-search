@@ -105,11 +105,16 @@ export interface Metrics {
  * undefined` the moment a plan with a trade-off was opened, taking the panel and every
  * sibling down with it. Vitest is what would have caught it, and M12.8 is why there is any.
  */
+/**
+ * A close call the loop settled itself (ADR 0067): what it kept, and the line comparing the
+ * two. `chosen` is null on a plan stored before the planner stopped asking.
+ */
 export interface TradeOff {
   segment_id: string;
   option_a: string;
   option_b: string;
   comparison: string;
+  chosen?: string | null;
 }
 
 export interface Plan {
@@ -158,19 +163,10 @@ export interface PlanSummary {
   trade_offs: number;
 }
 
-export interface PendingQuestion {
-  id: string;
-  kind: string;
-  prompt: string;
-  options: string[];
-  segment_id?: string | null;
-}
-
 export interface JobView {
   job_id: string;
   status: string;
   events: { kind: string; message: string; at: string }[];
-  question: PendingQuestion | null;
   plan_id: string | null;
 }
 
@@ -300,11 +296,6 @@ export const api = {
   job: (id: string) => call<JobView>(`/api/jobs/${encodeURIComponent(id)}`),
   submit: (body: unknown) =>
     call<JobView>("/api/plans", { method: "POST", body: JSON.stringify(body) }),
-  resume: (id: string, choice: string) =>
-    call<JobView>(`/api/jobs/${encodeURIComponent(id)}/resume`, {
-      method: "POST",
-      body: JSON.stringify({ choice }),
-    }),
   /** The HTML sheet of the plan as it stands, for reading before judging it. */
   sheetUrl: (id: string) => `/api/plans/${encodeURIComponent(id)}/sheet`,
   measured: (id: string) => call<Measured>(`/api/plans/${encodeURIComponent(id)}/measured`),

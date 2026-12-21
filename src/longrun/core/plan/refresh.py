@@ -227,8 +227,8 @@ def rescore_plan(
         plan_id=stored.id,
     ).model_copy(
         # `build_plan` writes 14 of `Plan`'s 17 fields and the loop patches the other three
-        # back. Nothing patched them here, so a refresh discarded the trade-offs the user had
-        # already resolved and flipped `needs_input` to `complete`.
+        # back. Nothing patched them here, so a refresh discarded the close calls the loop had
+        # recorded and rewrote the stored status.
         update={
             "trade_offs": list(stored.trade_offs),
             "warnings": list(stored.warnings),

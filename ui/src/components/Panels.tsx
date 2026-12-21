@@ -49,43 +49,45 @@ export function MetricsPanel({ plan }: { plan: Plan }) {
   );
 }
 
-export function TradeOffsPanel({
-  tradeOffs,
-  onChoose,
-}: {
-  tradeOffs: TradeOff[];
-  onChoose?: (option: string) => void;
-}) {
+export function TradeOffsPanel({ tradeOffs }: { tradeOffs: TradeOff[] }) {
   if (tradeOffs.length === 0) return null;
   return (
     <section className="panel">
-      <h2>Choices left to you</h2>
-      {/* Scope 8.4 and ADR 0019: the loop never resolves a same-tier conflict on the
-          runner's behalf, because a tier boundary is a claim of incommensurability. */}
-      {tradeOffs.map((trade) => (
-        <div key={trade.segment_id} className="tradeoff">
-          <p>{trade.comparison}</p>
-          <div className="row">
-            {/* `option_a` / `option_b`, which is what the plan schema has always dumped.
-                This read `trade.options` from M7 until M12 and threw on every stored plan
-                that had a trade-off, taking the panel's siblings down with it — the types
-                in `api.ts` are hand-written, so `tsc` checked that mistake against itself
-                and agreed. M12.8 exists because nothing else was going to find it. */}
-            {[trade.option_a, trade.option_b].map((option) => (
-              <button key={option} onClick={() => onChoose?.(option)} disabled={!onChoose}>
-                {option}
-              </button>
-            ))}
+      <h2>Close calls the planner settled</h2>
+      {/* ADR 0067: the planner never stops to ask. When two routes come out nearly tied
+          it keeps the better by its ranking, and this is where it says so, so nothing
+          close is settled silently. The model, where there is one, wrote the sentence. */}
+      {tradeOffs.map((trade) => {
+        // `option_a` / `option_b`, which is what the plan schema has always dumped. This
+        // read `trade.options` from M7 until M12 and threw on every stored plan that had a
+        // trade-off, taking the panel's siblings down with it (M12.8).
+        const passedOver =
+          trade.chosen === trade.option_a
+            ? trade.option_b
+            : trade.chosen === trade.option_b
+              ? trade.option_a
+              : null;
+        return (
+          <div key={trade.segment_id} className="tradeoff">
+            <p>
+              {trade.chosen && passedOver ? (
+                <>
+                  Kept <strong>{trade.chosen}</strong> over {passedOver}
+                </>
+              ) : (
+                <>
+                  {trade.option_a} or {trade.option_b}
+                </>
+              )}
+            </p>
+            <p className="small">{trade.comparison}</p>
           </div>
-        </div>
-      ))}
-      {!onChoose && (
-        <p className="muted small">
-          These were recorded when the plan was built. A stored plan does not carry the
-          candidates' geometry, so choosing one here means drawing the line you want on the
-          map — select the stretch and use <em>Replace this stretch</em>.
-        </p>
-      )}
+        );
+      })}
+      <p className="muted small">
+        To run the other one, draw it on the map: select the stretch and use{" "}
+        <em>Replace this stretch</em>.
+      </p>
     </section>
   );
 }
@@ -138,9 +140,9 @@ export function PreferencePanel({ profile }: { profile: Plan["profile"] | null }
   return (
     <section className="panel">
       <h2>Preferences</h2>
-      {/* Provenance is the point, not a detail. Scope 6.3 permits an in-context question
-          only about an axis that is still `default`, so a panel that hid it could not
-          show the one distinction the rule turns on. */}
+      {/* Provenance is the point, not a detail. `stated` outranks `inferred` outranks
+          `default` (scope 6.3), and the store refuses a write that would lower one, so a
+          panel that hid it could not show the one distinction every write turns on. */}
       <table className="profile">
         <tbody>
           {rows.map(([key, entry]) => (

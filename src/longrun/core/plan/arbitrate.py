@@ -5,11 +5,13 @@ does a weighted sum of severity apply. The ordering is the point: no weight a us
 set on shade may outrank a hard hostility flag, so the comparison is structured so that
 such a trade is unrepresentable rather than merely discouraged.
 
-The other rule with teeth: **same-tier conflicts are not resolved silently.** When two
-alternatives are genuinely close, the loop returns a `TradeOff` and stops, rather than
-picking one and hiding the choice. Scope 8.4 spells out why — "A adds 0.8 km and a
-signalized crossing; B is fully shaded but has 600 m without sidewalk at mile 41" is a
-decision the runner should make.
+The other rule with teeth: **a close call is settled, and said.** When two alternatives
+are genuinely close, `compare` still picks one - the better by the tier key - and records a
+`TradeOff` beside the choice, so the sheet shows the call was close and what was passed
+over. Scope 8.4 had the loop stop there and hand the choice to the runner ("A adds 0.8 km
+and a signalized crossing; B is fully shaded but has 600 m without sidewalk at mile 41").
+The runner this tool plans for decided it never asks (ADR 0067, 2026-12-20), so the record
+is what is left of that rule: nothing close is settled silently.
 
 This module compares *already-scored* candidates and never imports a router, so the whole
 of scope 8.4 is testable with hand-built `ScorerResult`s and no routing engine at all.
@@ -30,9 +32,10 @@ from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import TradeOff
 from longrun.core.plan.weighting import weighted_severity
 
-#: Within a tier, two candidates closer than this in weighted severity are a genuine
-#: trade-off rather than a win. Deliberately generous: the cost of asking is one
-#: question, and the cost of a silent wrong pick is a route the runner will not run.
+#: Within a tier, two candidates closer than this in weighted severity are a close call
+#: rather than a win: still settled by the tier key, and recorded so the sheet can say so
+#: (ADR 0067). It once decided when the loop stopped to ask, and no real plan ever came
+#: within it; what it decides now is only which choices the sheet calls close.
 TRADEOFF_MARGIN = 0.15
 
 
@@ -90,7 +93,11 @@ class Candidate(BaseModel):
 
 
 class Arbitration(BaseModel):
-    """The outcome of comparing candidates, or of ranking one route's flags."""
+    """The outcome of comparing candidates, or of ranking one route's flags.
+
+    `winner` is set whenever there was a field to choose from: a close call is settled like
+    any other comparison (ADR 0067). `trade_off` is the record that it was close.
+    """
 
     winner: str | None = None
     trade_off: TradeOff | None = None
@@ -98,8 +105,8 @@ class Arbitration(BaseModel):
     residual: list[Flag] = Field(default_factory=list)
 
     @property
-    def needs_input(self) -> bool:
-        """True when the loop must stop and ask (scope 8.1 step 6)."""
+    def close(self) -> bool:
+        """True when the winner won by less than the margin, within one tier."""
         return self.trade_off is not None
 
 
@@ -161,15 +168,16 @@ def compare(
     describe: Callable[[Candidate, Candidate], str] | None = None,
     margin: float = TRADEOFF_MARGIN,
 ) -> Arbitration:
-    """Choose between two scored alternatives, or surface the trade-off.
+    """Choose between two scored alternatives, and say when it was close.
 
-    A clear win in a higher tier settles it outright. Only when the candidates are
-    separated solely within one tier, and by less than `margin`, is the choice handed
-    back to the user.
+    The better tier key wins either way. Only when the candidates are separated solely
+    within one tier, and by less than `margin`, does the outcome also carry a `TradeOff`:
+    the comparison the sheet prints beside the choice (ADR 0067). Nothing is handed back to
+    the runner.
     """
     key_a, key_b = a.tier_key(), b.tier_key()
 
-    # Identical scores: pick deterministically rather than asking about nothing.
+    # Identical scores: pick deterministically; there is no gap to report.
     if key_a == key_b:
         return _outcome(winner=a.label, ranked=a.ranked)
 
@@ -179,8 +187,10 @@ def compare(
         return _outcome(winner=winner.label, ranked=winner.ranked)
 
     comparison = describe(a, b) if describe else f"{a.label} and {b.label} score within {margin}"
+    winner = a if key_a < key_b else b
     return _outcome(
-        ranked=(a if key_a <= key_b else b).ranked,
+        winner=winner.label,
+        ranked=winner.ranked,
         trade_off=TradeOff(
             segment_id=segment_id,
             option_a=a.label,
@@ -201,12 +211,13 @@ def arbitrate(
 
     `compare` is pairwise, and `_is_close` is a **local** property: A and B may be close
     enough to be a trade-off while A beats C outright. So comparing a field of four in
-    arbitrary pairs gives an answer - and, worse, a decision about whether to stop and ask
-    the user at all - that depends on the pairing order.
+    arbitrary pairs gives an answer - and a record of whether it was close - that depends on
+    the pairing order.
 
     `Candidate.tier_key()` is a total order over the whole field and settles it. `compare`
-    then does the one job it was written for: deciding whether the best two are too close
-    to separate. Ties break on the label, so a golden cannot reorder between runs.
+    then does the one job it was written for: deciding whether the best two were close
+    enough that the sheet should say so. Ties break on the label, so a golden cannot reorder
+    between runs.
     """
     if not candidates:
         return Arbitration()

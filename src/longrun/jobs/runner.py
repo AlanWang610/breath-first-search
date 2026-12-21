@@ -12,9 +12,10 @@ and both miss the same key - the cap stops being a cap and the cache stops being
 Concurrency belongs *between* jobs, where each has its own budget and its own connection.
 Parallelising the candidate sweep is the obvious optimisation and it is wrong.
 
-**A `needs_input` pause is a state, not an exception** (scope 4.2). The scratchpad is
-written to disk, the worker returns, and `resume` picks it up - possibly in a different
-process, which is the boundary the whole design exists for.
+**A job ends complete or failed, and never waits.** Scope 4.2 designed a `needs_input`
+pause a job could be resumed from; the runner this tool plans for decided the planner never
+asks (ADR 0067), so there is nothing to resume and no third state. The scratchpad is still
+written to disk when a job ends, because it is the stored plan an edit starts from.
 
 This module may read the wall clock, and `core/` may not: a job's own start time is not
 the plan's simulated time, and `test_layering.py` guards the latter.
@@ -36,7 +37,7 @@ from longrun.core.plan.scratchpad import Scratchpad
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Iterator
 
-EventKind = Literal["started", "progress", "needs_input", "complete", "failed"]
+EventKind = Literal["started", "progress", "complete", "failed"]
 
 
 @dataclass(frozen=True)
@@ -134,28 +135,12 @@ class JobRunner:
                 raise
             pad.job_id = job_id
             self.store.save(pad)
-            reporter(pad.status, kind="needs_input" if pad.status == "needs_input" else "complete")
+            reporter(pad.status, kind="complete")
             return pad
 
         with self._lock:
             self._jobs[job_id] = _Job(job_id=job_id, future=self._pool.submit(run))
         return job_id
-
-    def resume(
-        self, job_id: str, choice: str, work: Callable[[Reporter, Scratchpad], Scratchpad]
-    ) -> str:
-        """Answer whatever a parked job asked, and set it going again.
-
-        The answer is written to the stored scratchpad *before* the worker starts, so the
-        record on disk is what a resume reads - not something held in this process, which
-        is the one thing a resume cannot count on.
-        """
-        from longrun.agent.loop import answer
-
-        pad = self.store.load(job_id)
-        answer(pad, choice)
-        self.store.save(pad)
-        return self.submit(lambda reporter: work(reporter, self.store.load(job_id)), job_id=job_id)
 
     # -- asking ----------------------------------------------------------------
 

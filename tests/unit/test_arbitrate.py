@@ -314,13 +314,17 @@ def test_a_clear_within_tier_win_is_decided() -> None:
     assert compare(mild, severe, segment_id="s00000").winner == "A"
 
 
-def test_a_close_within_tier_call_is_handed_back_to_the_user() -> None:
-    """Scope 8.4: same-tier conflicts are not resolved silently."""
+def test_a_close_within_tier_call_is_settled_and_recorded() -> None:
+    """Scope 8.4: same-tier conflicts are not resolved silently - and not asked (ADR 0067).
+
+    The tier key still takes the better of the two; the call is kept as a trade-off so the
+    sheet says what was passed over.
+    """
     a = _candidate("A", [_flag("surface_profile", "s00000", Tier.COMFORT, severity=0.50)])
     b = _candidate("B", [_flag("surface_profile", "s00000", Tier.COMFORT, severity=0.55)])
     result = compare(a, b, segment_id="s00000")
-    assert result.winner is None
-    assert result.needs_input
+    assert result.winner == "A"
+    assert result.close
     assert result.trade_off is not None
     assert result.trade_off.segment_id == "s00000"
 
@@ -338,7 +342,7 @@ def test_the_trade_off_carries_a_human_comparison() -> None:
     assert "sidewalk" in result.trade_off.comparison
 
 
-def test_identical_candidates_do_not_ask_a_pointless_question() -> None:
+def test_identical_candidates_do_not_record_a_pointless_close_call() -> None:
     flags = [_flag("surface_profile", "s00000", Tier.COMFORT, severity=0.5)]
     result = compare(_candidate("A", flags), _candidate("B", list(flags)), "s00000")
     assert result.winner == "A"
@@ -348,8 +352,8 @@ def test_identical_candidates_do_not_ask_a_pointless_question() -> None:
 def test_margin_is_configurable() -> None:
     a = _candidate("A", [_flag("surface_profile", "s00000", Tier.COMFORT, severity=0.50)])
     b = _candidate("B", [_flag("surface_profile", "s00000", Tier.COMFORT, severity=0.55)])
-    assert compare(a, b, "s00000", margin=0.0).winner == "A"
-    assert compare(a, b, "s00000", margin=TRADEOFF_MARGIN).needs_input
+    assert not compare(a, b, "s00000", margin=0.0).close
+    assert compare(a, b, "s00000", margin=TRADEOFF_MARGIN).close
 
 
 def test_a_higher_tier_difference_beats_a_close_lower_tier_one() -> None:
@@ -383,34 +387,35 @@ def test_a_clean_route_beats_a_flagged_one() -> None:
 # --- arbitrating a field, not a pair ----------------------------------------
 
 
-def test_a_third_candidate_that_beats_both_is_not_asked_about() -> None:
+def test_a_third_candidate_that_beats_both_is_not_recorded_as_close() -> None:
     """`compare` is pairwise and "close" is a local property, so pairing order decides.
 
     A and B are within the margin of each other; C beats both outright. Comparing the
-    first pair that comes to hand raises a trade-off and never looks at C - the user is
-    asked to choose between two routes when a better one was on the table. `tier_key` is a
+    first pair that comes to hand records a close call and never looks at C - the sheet
+    would say A was kept over B when a better route was on the table. `tier_key` is a
     total order over the field, so the driver ranks first and compares second.
     """
     a = _candidate("A", [_flag("surface_profile", "s00000", Tier.COMFORT, severity=0.50)])
     b = _candidate("B", [_flag("surface_profile", "s00000", Tier.COMFORT, severity=0.55)])
     c = _candidate("C", [])
 
-    assert compare(a, b, segment_id="s00000").needs_input, "the pair really is a trade-off"
+    assert compare(a, b, segment_id="s00000").close, "the pair really is a close call"
 
     outcome = arbitrate([a, b, c], segment_id="s00000")
     assert outcome.winner == "C"
-    assert not outcome.needs_input
+    assert not outcome.close
 
 
-def test_a_field_whose_best_two_are_close_still_asks() -> None:
-    """The driver must not resolve a genuine same-tier conflict by ranking it away."""
+def test_a_field_whose_best_two_are_close_still_records_the_call() -> None:
+    """The driver must not hide a genuine same-tier conflict by ranking it away."""
     a = _candidate("A", [_flag("surface_profile", "s00000", Tier.COMFORT, severity=0.50)])
     b = _candidate("B", [_flag("surface_profile", "s00000", Tier.COMFORT, severity=0.55)])
     worse = _candidate("C", [_flag("surface_profile", "s00000", Tier.COMFORT, FlagKind.HARD, 1.0)])
 
     outcome = arbitrate([a, b, worse], segment_id="s00000")
 
-    assert outcome.needs_input
+    assert outcome.winner == "A"
+    assert outcome.close
     assert outcome.trade_off is not None
     assert {outcome.trade_off.option_a, outcome.trade_off.option_b} == {"A", "B"}
 
@@ -435,4 +440,4 @@ def test_arbitrating_nothing_chooses_nothing() -> None:
     """A round that produced no candidates is not a round that chose the original."""
     outcome = arbitrate([], segment_id="s00000")
     assert outcome.winner is None
-    assert not outcome.needs_input
+    assert not outcome.close

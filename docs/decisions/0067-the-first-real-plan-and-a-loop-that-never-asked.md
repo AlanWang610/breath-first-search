@@ -2,6 +2,7 @@
 
 Status: **accepted**, M28, 2026-12-19. A measurement, written down whatever it said, as the
 M27-M32 roadmap asked; and one question it raises that is the person's to answer.
+**Answered 2026-12-20 (M33): the planner never asks** - see the last section.
 
 ## Context
 
@@ -106,4 +107,62 @@ and its diff read, not slipped in.
 ## Revisit when
 
 The person decides how often they want to be asked - or a real plan parks on its own, which
-would show the margin is reachable and this ADR's numbers were one city's.
+would show the margin is reachable and this ADR's numbers were one city's. (The person
+decided: never. See below.)
+
+## Decided, M33 (2026-12-20): the planner never asks
+
+The person answered the question above, and with none of its three options: **the planner
+never stops to ask.** A plan is something a runner starts and comes back to, not a
+conversation they sit through, and a pause that never fired in 73 real arbitrations was
+machinery kept for a moment they did not want.
+
+**So a close call is settled, and said.** Scope §8.4's rule was that a same-tier conflict is
+never resolved *silently*. ADR 0019 read that as "resolved by the runner"; this reads it as
+"resolved where the runner can see it":
+
+* `compare` finds a close call exactly as before - the first difference falls in a tier's
+  weighted sum and below `TRADEOFF_MARGIN` - and now returns the better side as `winner`
+  **and** the `TradeOff`. `Arbitration.needs_input` is gone; `Arbitration.close` says a
+  trade-off was recorded.
+* The loop adopts the winner under the same strictly-better rule as any other round (ADR
+  0019's tie consequence stands), so a close call the route wins keeps the route and a close
+  call a detour wins adopts it and locks the span as the loop's own, like every round.
+* `TradeOff.chosen` records the label kept, and `TradeOff.passed_over` the other. Both
+  sheets and the UI panel read **"Close calls the planner settled"** - "kept alternative 1
+  over original", then the comparison - where they used to read "Choices left to you".
+  Disagreeing is an edit: select the stretch and **Replace this stretch**.
+
+**Removed, rather than left unreachable:** the `needs_input` plan and job status;
+`PendingQuestion`, `Scratchpad.question`, `.answers` and `.questions_asked`; `agent.loop.answer()`
+and the `resume` path through `plan_route`; `JobRunner.resume`; `longrun resume`, and
+`longrun jobs`, which listed stored jobs so a runner could find the one waiting on them;
+`longrun plan`'s exit code 6; `POST /api/jobs/{id}/resume`
+and `JobView.question`; the Job panel's question and its buttons; and in-context elicitation
+(`core/preferences/elicitation.py` and the `questions` call site), which was the other half of
+the same pause. That leaves four model call sites - intent, the trade-off sentence,
+preference proposals and tier-4 extraction (ADR 0015's addendum). `prompts.VERSION` is 3; the
+trade-off prompt now tells the model the choice is made and its sentence sits beside it.
+Recorded readings carry the version in the value, not the key, so the goldens replay
+unchanged, and none of them ever parked.
+
+**Stored state from before still opens.** A plan saved as `needs_input` loads as complete,
+with its trade-off's `chosen` empty and the sheet saying "not recorded"; a job scratchpad
+saved as `needs_input` loads as failed, because nothing will resume it and it never wrote a
+plan. An old `question` key is dropped like any unknown one.
+
+**`TRADEOFF_MARGIN` keeps its value.** It no longer decides whether a runner is interrupted,
+only whether a decision is labelled close on the sheet - so the "Decision" options above are
+no longer the person's call about interruptions. They are a question of what counts as
+close enough to mention, and any of them would change sheets, not routes.
+
+The two tests "The path itself is tested" cites were removed with the path.
+`test_loop.py::test_a_close_call_is_settled_and_recorded_rather_than_asked` and
+`test_a_close_call_keeps_the_route_when_the_route_is_ahead` replace them, one for each side
+winning.
+
+### Revisit when
+
+The runner asks to be asked. Rebuilding the pause would be the whole list above, and
+nothing in this change made it harder than it was in M7 - but it should come back from a
+request, not from a scope line.

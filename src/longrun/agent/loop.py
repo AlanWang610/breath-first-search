@@ -1,31 +1,30 @@
 """The scope 8.1 planning loop, as explicit code (scope 4.2).
 
 Ten steps, a five-round cap, and no graph-workflow framework - scope 4.2 rejects one on
-the grounds that the control flow is known in advance and a human-in-the-loop pause can be
-handled by persisting state and returning `needs_input`. This module is that claim being
-tested: `Scratchpad` has existed since M1, complete and round-trip tested, with **no caller
-anywhere in the tree** until now.
+the grounds that the control flow is known in advance. `Scratchpad` has existed since M1,
+complete and round-trip tested, with **no caller anywhere in the tree** until this module.
 
 **The loop runs without a model** (ADR 0015). Every one of the fixed call sites scope 4.1
 names is optional, and every one has a deterministic path when it is absent:
 
 * intent parsing - the request arrives structured, which is what both CLI entry points
   already build. A sentence needs a model; a `PlanRequest` does not.
-* the trade-off one-liner - `compare` already falls back to a terse deterministic string.
+* the close-call one-liner - `compare` already falls back to a terse deterministic string.
 * a preference proposal - proposes nothing, and the profile is unchanged.
-* elicitation phrasing - a template naming the axis, the options and the mile.
 
 So a golden route runs the whole of scope 8.1 with no model in it, which is what
 `tests/golden/harness.py` promises in its first sentence, and the model is an enrichment
-at four points rather than a dependency of the control flow. `None` marks an absent call
+at three points rather than a dependency of the control flow. `None` marks an absent call
 site rather than a Null object, for the reason `ScorerContext.features` gives: "no model
 configured" and "a model that had nothing to say" are different claims and both have to
 reach the sheet.
 
-**The user chooses among same-tier alternatives, not the model** (ADR 0019). Scope 4.1
-lists "choose among same-tier alternatives" as a call site; scope 8.1 step 6 says such
-conflicts are surfaced to the user, and scope 8.4 gives the model the one-line comparison
-and the runner the decision. `compare` has implemented the latter since M1.
+**The planner never stops to ask** (ADR 0067). Scope 8.1 step 6 surfaced a close same-tier
+choice to the runner, and scope 6.3 let the loop ask a preference question in context; the
+runner this tool plans for decided they would rather it never asked. A close call is
+settled by the tier key, like any other, and recorded on the sheet with the route it passed
+over and the model's one-line comparison - so it is never settled silently. The model still
+never chooses (ADR 0019): it writes the sentence, and the arithmetic picks.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from longrun.core.geo.segments import locked_segment_ids
-from longrun.core.models.plan import PendingQuestion, Plan, TradeOff
+from longrun.core.models.plan import Plan
 from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.arbitrate import arbitrate, rank_flags, score_candidate
 from longrun.core.plan.pipeline import build_plan, score_once
@@ -92,13 +91,6 @@ class UpdateProposer(Protocol):
     def propose(self, statement: str, profile: PreferenceProfile) -> dict[str, Any] | None: ...
 
 
-@runtime_checkable
-class QuestionWriter(Protocol):
-    """Scope 6.3's in-context question, in words a runner would use."""
-
-    def write(self, axis: str, options: list[str], *, at_km: float) -> str: ...
-
-
 @dataclass(frozen=True)
 class CallSites:
     """The fixed points at which a model may be called (scope 4.1).
@@ -110,7 +102,6 @@ class CallSites:
     intent: IntentParser | None = None
     describe: Describer | None = None
     propose_update: UpdateProposer | None = None
-    write_question: QuestionWriter | None = None
 
 
 #: What every golden route and every test runs with.
@@ -138,18 +129,14 @@ def call_sites_from_env(budget: Budget | None = None) -> CallSites:
 class LoopOutcome:
     """What one run of the loop produced.
 
-    The scratchpad is the resume unit (scope 4.2) and is always present. `plan` is what a
-    *finished* scratchpad renders into, so it is `None` exactly when the loop stopped to
-    ask - which is the difference between a plan with no answer yet and a plan that failed.
+    The scratchpad is always present. `plan` is what a *finished* scratchpad renders into,
+    so it is `None` exactly when the loop failed - there is no third state, because the loop
+    never stops to ask (ADR 0067).
     """
 
     scratchpad: Scratchpad
     plan: Plan | None = None
     scored: ScoredRoute | None = None
-
-    @property
-    def needs_input(self) -> bool:
-        return self.scratchpad.status == "needs_input"
 
 
 def plan_route(
@@ -162,24 +149,17 @@ def plan_route(
     sites: CallSites = NO_MODEL,
     profile: PreferenceProfile | None = None,
     snapshot: SnapshotPins | None = None,
-    resume: Scratchpad | None = None,
     max_rounds: int = MAX_ROUNDS,
     custom_model: CostingModel | None = None,
     drawn_with: DrawnWith | None = None,
 ) -> LoopOutcome:
-    """Run scope 8.1 from a structured request to a plan, or to a question.
+    """Run scope 8.1 from a structured request to a plan.
 
     Steps 1 and 2 are the caller's: a `PlanRequest` is the output of step 1, and step 2's
     history ingest lands in M5.10 - until then the pacing model reports the population
     curve and says so, which is the honest degradation and already implemented.
     """
-    pad = (
-        resume
-        if resume is not None
-        else _fresh(request, profile, snapshot, custom_model, ctx=ctx, drawn_with=drawn_with)
-    )
-    if resume is not None:
-        _apply_answer(pad)
+    pad = _fresh(request, profile, snapshot, custom_model, ctx=ctx, drawn_with=drawn_with)
 
     if pad.route is None:
         pad.route = route if route is not None else _route(request, router, pad)
@@ -206,7 +186,7 @@ def plan_route(
             # property of the city rather than of this code.
             break
 
-        outcome = _arbitrate(
+        winner, scored = _arbitrate(
             pad,
             request,
             ctx,
@@ -218,9 +198,6 @@ def plan_route(
             segment_id=flagged.id,
             sites=sites,
         )
-        if outcome is None:
-            return LoopOutcome(scratchpad=pad)
-        winner, scored = outcome
         if winner is None:
             break
 
@@ -232,20 +209,6 @@ def plan_route(
     pad.status = "complete"
     plan = _finish(pad, request, scored, manifest)
     return LoopOutcome(scratchpad=pad, plan=plan, scored=scored)
-
-
-def answer(pad: Scratchpad, choice: str) -> Scratchpad:
-    """Record the user's answer to whatever the loop stopped to ask.
-
-    Separate from `plan_route` because a resume crosses a process boundary: something
-    loads the scratchpad, writes the answer, saves it, and only then does a loop pick it
-    up. A method that did both would make the two halves inseparable, which is exactly
-    what scope 4.2's design is trying to avoid.
-    """
-    if pad.question is None:
-        raise ValueError("nothing was asked")
-    pad.answers[pad.question.id] = choice
-    return pad
 
 
 # --- the steps ---------------------------------------------------------------
@@ -264,8 +227,8 @@ def _fresh(
 
     plan_id = uuid.uuid4().hex[:12]
     manifest = Manifest(snapshot=snapshot) if snapshot is not None else Manifest()
-    # On the manifest, which the scratchpad persists, so a resume in another process reports
-    # the vector the first half was drawn with rather than whatever the profile holds now.
+    # On the manifest, which the scratchpad persists, so an edit in another process reports
+    # the vector the plan was drawn with rather than whatever the profile holds now.
     manifest.drawn_with = drawn_with
     return Scratchpad(
         plan_id=plan_id,
@@ -366,7 +329,7 @@ def _note_imagery(manifest: Manifest) -> None:
     The note names the blocker that is actually binding. It used to say "no imagery provider
     is configured", which stopped being true when ADR 0023 configured one - and `imagery_tile`
     now fetches a tile. What step 8 still lacks is something to *look* at the tile: scope
-    8.1 calls it a vision spot-check, and none of the five model call sites is a vision one.
+    8.1 calls it a vision spot-check, and none of the four model call sites is a vision one.
     That blocker holds whichever provider is set, including none, so the note cannot go
     stale the next time the provider changes.
     """
@@ -427,10 +390,10 @@ def _worst_segment(pad: Scratchpad) -> Segment | None:
 def _with_locks(request: PlanRequest, pad: Scratchpad) -> PlanRequest:
     """The request as the *plan* now stands, not as it arrived.
 
-    A lock set during the loop - which is what resolving a trade-off does, automatically
-    (scope 8.4) - lives on the scratchpad, and `check_10_locks_intact` reads
-    `request.locked`. So verification checked the locks the runner started with and never
-    the ones their own choices added, which is the half of the locks that matter most.
+    A lock set during the loop - which is what a rerouted round does, on the stretch it
+    moved - lives on the scratchpad, and `check_10_locks_intact` reads `request.locked`. So
+    verification checked the locks the runner started with and never the ones the plan
+    added since, which is the half of the locks that matter most.
     """
     if list(pad.locked) == list(request.locked):
         return request
@@ -466,11 +429,12 @@ def _arbitrate(
     candidates: list[Route],
     segment_id: str,
     sites: CallSites,
-) -> tuple[str | None, ScoredRoute] | None:
-    """Score the field, choose, or stop and ask.
+) -> tuple[str | None, ScoredRoute]:
+    """Score the field and choose - and when the choice was close, say so on the sheet.
 
-    Returns `None` when the loop must park - which is the one control-flow branch scope
-    4.2's whole design exists for.
+    Returns the adopted candidate's label and its scoring, or `None` and the route as it
+    stands when the original holds. A close call is settled the same way and recorded in
+    `pad.trade_offs` with what was kept (ADR 0067).
     """
     total = _total(pad)
     field: list[Candidate] = [
@@ -501,129 +465,40 @@ def _arbitrate(
     # string - so an absent call site needs no Null object reproducing it (ADR 0015).
     decision = arbitrate(field, segment_id=segment_id, describe=sites.describe)
 
-    if decision.needs_input and decision.trade_off is not None:
-        pad.trade_offs.append(decision.trade_off)
-        pad.question = _ask(pad, decision.trade_off, field, sites, segment_id)
-        pad.status = "needs_input"
-        return None
-
-    if decision.winner is None or decision.winner == "original":
+    adopted = _adopted(decision.winner, field)
+    if decision.trade_off is not None:
+        pad.trade_offs.append(
+            decision.trade_off.model_copy(update={"chosen": adopted or "original"})
+        )
+    if adopted is None:
         return None, scored
 
-    # Strictly better, or not at all. `arbitrate` ranks by `tier_key` and breaks ties on
-    # the label, and "alternative 1" sorts before "original" - so a candidate that scores
-    # *identically* would win, be adopted, and let the loop report a round of improvement
-    # it did not make. That is the failure M3 and M4 both paid for, and a router that hands
-    # back the original route is not a hypothetical: `alternatives` between the same two
-    # endpoints returns the primary path first, which is exactly that.
-    original, chosen_candidate = field[0], next(c for c in field if c.label == decision.winner)
-    if chosen_candidate.tier_key() >= original.tier_key():
-        return None, scored
-
-    chosen = scoredby[decision.winner]
+    chosen = scoredby[adopted]
     pad.route = chosen.route
     pad.segments = chosen.segments
     pad.etas = chosen.etas
     pad.coverage = chosen.coverage
     for result in chosen.results:
         pad.put_result(result)
-    return decision.winner, chosen
+    return adopted, chosen
 
 
-def _ask(
-    pad: Scratchpad,
-    trade_off: TradeOff,
-    field: list[Candidate],
-    sites: CallSites,
-    segment_id: str,
-) -> PendingQuestion:
-    """What to stop and ask: a preference, when scope 6.3 permits one; else the choice.
+def _adopted(winner: str | None, field: list[Candidate]) -> str | None:
+    """The candidate the loop takes, or `None` when the original route holds.
 
-    A preference question is the better one when it is allowed, because its answer settles
-    this plan *and* every plan afterwards - where a route choice settles one segment of
-    one run. Scope 6.3's conditions are narrow by construction and most rounds will fall
-    through to the trade-off.
+    Strictly better, or not at all. `arbitrate` ranks by `tier_key` and breaks ties on the
+    label, and "alternative 1" sorts before "original" - so a candidate that scores
+    *identically* would win, be adopted, and let the loop report a round of improvement it
+    did not make. That is the failure M3 and M4 both paid for, and a router that hands back
+    the original route is not a hypothetical: `alternatives` between the same two endpoints
+    returns the primary path first, which is exactly that.
     """
-    from longrun.core.preferences.elicitation import question_for
-
-    at_km = _distance_of(pad, segment_id) / 1000.0
-    elicited = (
-        question_for(field[0], field[1], pad.profile, asked=pad.questions_asked, at_km=at_km)
-        if len(field) > 1
-        else None
-    )
-    if elicited is not None:
-        pad.questions_asked += 1
-        return PendingQuestion(
-            id=uuid.uuid4().hex[:8],
-            kind="preference",
-            prompt=_phrase(elicited, sites),
-            options=elicited.options,
-            axis=elicited.axis,
-            segment_id=segment_id,
-            trade_off=trade_off,
-        )
-    return PendingQuestion(
-        id=uuid.uuid4().hex[:8],
-        kind="trade_off",
-        prompt=trade_off.comparison,
-        options=[trade_off.option_a, trade_off.option_b],
-        trade_off=trade_off,
-        segment_id=trade_off.segment_id,
-    )
-
-
-def _phrase(question: Any, sites: CallSites) -> str:
-    """The words, from a model when there is one and a template when there is not."""
-    from longrun.agent.questions import template, write
-
-    if sites.write_question is None:
-        return template(question.axis, question.options, at_km=question.at_km)
-    return write(question.axis, question.options, at_km=question.at_km, detail=question.detail)
-
-
-def _distance_of(pad: Scratchpad, segment_id: str) -> float:
-    segment = next((s for s in pad.segments if s.id == segment_id), None)
-    return segment.cum_start_m if segment is not None else 0.0
-
-
-def _apply_answer(pad: Scratchpad) -> None:
-    """A resolved trade-off auto-locks (scope 8.4).
-
-    `Scratchpad.lock`'s docstring has said "called automatically when the user resolves a
-    trade-off" since M1, and nothing in `src/` called it. A choice already made must not
-    be silently reopened on the next iteration, which is what a loop with no memory of it
-    would do.
-    """
-    question = pad.question
-    if question is None:
-        return
-    choice = pad.answers.get(question.id)
-    if choice is None:
-        return
-
-    # Both kinds of answer choose a route, so both auto-lock: scope 8.4 says the chosen
-    # alternative locks, and it says nothing about *why* the runner was asked.
-    #
-    # What is deliberately not done here is writing the profile. Scope 6.3 stores an
-    # elicited answer as `stated`, and the answer to "which of these two routes" is a
-    # route - turning that into a *value* needs a direction table saying what choosing the
-    # calmer route implies about `traffic_tolerance`, and inventing one here would file a
-    # guess under the provenance that is meant to record that somebody said it.
-    # `elicitation.record_answer` is the write path and it is tested; what it wants is a
-    # value. M6 fits preference parameters against real pairs, and that is where the
-    # direction table belongs.
-    if question.segment_id:
-        segment = next((s for s in pad.segments if s.id == question.segment_id), None)
-        if segment is not None:
-            pad.lock(
-                segment.cum_start_m,
-                segment.cum_start_m + segment.length_m,
-                reason=f"chose {choice}",
-            )
-    pad.question = None
-    pad.status = "running"
-    pad.round += 1
+    if winner is None or winner == "original":
+        return None
+    original, candidate = field[0], next(c for c in field if c.label == winner)
+    if candidate.tier_key() >= original.tier_key():
+        return None
+    return winner
 
 
 def _finish(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute, manifest: Manifest) -> Plan:
@@ -638,7 +513,7 @@ def _finish(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute, manifest
     return plan.model_copy(
         update={
             "trade_offs": list(pad.trade_offs),
-            "status": "needs_input" if pad.status == "needs_input" else "complete",
+            "status": "complete",
         }
     )
 
@@ -659,8 +534,6 @@ __all__ = [
     "IntentParser",
     "IntentUnavailable",
     "LoopOutcome",
-    "QuestionWriter",
     "UpdateProposer",
-    "answer",
     "plan_route",
 ]

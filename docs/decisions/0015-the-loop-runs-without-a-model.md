@@ -38,7 +38,7 @@ instance every test and every golden route runs with:
 | intent parsing | a structured `PlanRequest` is required; a sentence raises `IntentUnavailable`, naming the extra and the key |
 | the trade-off one-liner | `compare`'s existing fallback, `f"{a.label} and {b.label} score within {margin}"` |
 | a preference proposal | nothing is proposed and the profile is unchanged |
-| elicitation phrasing | a template naming the axis, the options and the mile |
+| ~~elicitation phrasing~~ | ~~a template naming the axis, the options and the mile~~ - removed in M33 (ADR 0067) |
 
 Tier-4 extraction is the fifth site and is not on `CallSites`: it already reaches the
 registry as an `Extractor`, and M4 built `NullExtractor` for exactly this reason.
@@ -79,3 +79,16 @@ it is a dependency, and adding one is a decision to revisit this.
 
 Whether a model is *good* at any of these four jobs. That is M6's evaluation work, and
 nothing here assumes an answer — `tests/eval/` exists and is empty for that reason.
+
+## Amended, M33 (2026-12-20): four call sites
+
+The elicitation row above is struck: in-context preference questions were the second half
+of the planner's pause, and the runner decided the planner never asks (ADR 0067). The
+`questions` call site, its prompt, `core/preferences/elicitation.py` and the template
+fallback went together. Four call sites remain - intent parsing, the close-call sentence
+and preference proposals on `CallSites`, and tier-4 extraction off it - and each keeps its
+deterministic path.
+
+`model_calls_max` stays 12. The budget's breakdown above counted three elicitation
+questions; those calls are now slack, and a ceiling that is looser than it needs to be
+costs nothing a plan would notice.

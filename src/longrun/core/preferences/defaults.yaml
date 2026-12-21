@@ -5,8 +5,9 @@
 # them. Weights are -1..+1, where negative avoids, positive seeks, and 0 means the
 # quantity is measured and reported but never costed.
 #
-# There is deliberately no up-front questionnaire (scope 6.3). These values hold until a
-# concrete in-context question makes one of them `stated`.
+# There is deliberately no up-front questionnaire (scope 6.3), and the planner asks nothing
+# while it plans (ADR 0067). These values hold until the runner says otherwise in chat and
+# confirms the proposal, which makes one of them `stated`.
 
 version: 1
 

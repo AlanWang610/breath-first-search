@@ -441,7 +441,7 @@
       "checked": false,
       "jurisdiction": "The Nelson-Atkins Museum Of Art (padus:NGO:29)",
       "kind": "access_hours",
-      "reason": "https://nelson-atkins.org/visit/ is adopted for access_hours; ANTHROPIC_API_KEY is not set; the five LLM call sites degrade to their deterministic paths (ADR 0015)",
+      "reason": "https://nelson-atkins.org/visit/ is adopted for access_hours; ANTHROPIC_API_KEY is not set; the four LLM call sites degrade to their deterministic paths (ADR 0015)",
       "source": "access_hours",
       "tier": null,
       "vintage": null

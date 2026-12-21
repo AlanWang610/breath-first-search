@@ -33,7 +33,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         """Writes through the scratchpad, which is where a lock has to live.
 
         A lock held only in a caller's memory is one the loop cannot honour on the next
-        round and a resume cannot know about - and scope 6.4 makes locks a property of the
+        round and a later edit cannot know about - and scope 6.4 makes locks a property of the
         plan, not of the conversation.
         """
         from longrun.core.plan.scratchpad import Scratchpad

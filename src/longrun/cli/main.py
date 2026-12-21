@@ -16,7 +16,6 @@ from longrun.cli import (
     export,
     freeze,
     history,
-    jobs,
     label,
     metrics,
     pages,
@@ -63,7 +62,6 @@ export.register(app)
 region.register(app)
 plan.register(app)
 edit.register(app)
-jobs.register(app)
 serve.register(app)
 history.register(app)
 metrics.register(app)

@@ -501,23 +501,25 @@ def _getting_out(plan: Plan) -> str:
 
 
 def _trade_offs_table(plan: Plan) -> str:
-    """Scope 8.4's same-tier choices, which the markdown sheet has rendered since M5.
+    """Scope 8.4's close calls, which the markdown sheet has rendered since M5.
 
-    One of two sections the HTML sheet was missing that the markdown one had. Not a
-    formatting difference: a reader handed the HTML sheet would not know the plan was
-    waiting on them.
+    The loop settles them itself (ADR 0067), and this is where it says so: what it kept,
+    what it passed over, and how the two differ. A record from before ADR 0067 has no
+    `chosen`: it says so, and shows the two options as they were offered.
     """
     if not plan.trade_offs:
         return ""
     rows = "".join(
-        f"<tr><td><code>{_e(t.segment_id)}</code></td><td>{_e(t.option_a)}</td>"
-        f"<td>{_e(t.option_b)}</td><td>{_e(t.comparison)}</td></tr>"
+        f"<tr><td><code>{_e(t.segment_id)}</code></td>"
+        f"<td>{_e(t.chosen) if t.chosen else 'not recorded'}</td>"
+        f"<td>{_e(t.passed_over) if t.passed_over else _e(f'{t.option_a} or {t.option_b}')}</td>"
+        f"<td>{_e(t.comparison)}</td></tr>"
         for t in plan.trade_offs
     )
     return (
-        "<h2>Choices left to you</h2>"
-        "<table><thead><tr><th>Segment</th><th>A</th><th>B</th><th>How they differ</th>"
-        f"</tr></thead><tbody>{rows}</tbody></table>"
+        "<h2>Close calls the planner settled</h2>"
+        "<table><thead><tr><th>Segment</th><th>Kept</th><th>Passed over</th>"
+        f"<th>How they differ</th></tr></thead><tbody>{rows}</tbody></table>"
     )
 
 

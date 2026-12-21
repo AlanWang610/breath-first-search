@@ -1,8 +1,8 @@
-"""Plans as jobs: progress, parking, and coming back to a job in another process.
+"""Plans as jobs: progress, failure, and coming back to a job in another process.
 
-Scope 4.2's bet, tested where it is actually risky. The loop's own pause and resume are
-covered in `test_loop.py` against a function call; what is covered here is the part that
-crosses a boundary - a scratchpad written by one worker and read by another.
+Scope 4.2's bet, tested where it is actually risky: the part that crosses a boundary - a
+scratchpad written by one worker and read by another. A job ends complete or failed; the
+pause scope 4.2 also designed went with ADR 0067, so nothing here waits on a person.
 
 The runner is always shut down. `conftest._block_network` patches `socket.connect` and
 restores it at teardown, so a worker that outlives its test runs with the network
@@ -79,21 +79,21 @@ def test_a_job_that_raises_is_a_state_and_not_a_crash(runner: JobRunner) -> None
     assert "RuntimeError: the router went away" in runner.events(job_id)[-1].message
 
 
-def test_a_parked_job_is_stored_where_another_process_can_find_it(
+def test_a_finished_job_is_stored_where_another_process_can_find_it(
     runner: JobRunner, tmp_path: Path
 ) -> None:
-    """The whole of scope 4.2: the pause is a persisted scratchpad, not a special
-    control flow, and "persisted" has to mean on disk or the claim is empty."""
-    job_id = runner.submit(lambda report: _pad(status="needs_input"))
+    """Scope 4.2: a job's state is a persisted scratchpad, and "persisted" has to mean on
+    disk or the claim is empty - a server restarted mid-plan still answers for it."""
+    job_id = runner.submit(lambda report: _pad())
     runner.wait(job_id, timeout=10)
 
-    assert runner.status(job_id) == "needs_input"
-    assert runner.events(job_id)[-1].kind == "needs_input"
+    assert runner.status(job_id) == "complete"
+    assert runner.events(job_id)[-1].kind == "complete"
 
     # Read back through a *different* store object, which is the closest a test gets to a
     # different process without being one.
     reread = JobStore(tmp_path / "jobs").load(job_id)
-    assert reread.status == "needs_input"
+    assert reread.status == "complete"
     assert reread.job_id == job_id
 
 

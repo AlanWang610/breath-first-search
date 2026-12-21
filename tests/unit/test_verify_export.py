@@ -7,6 +7,7 @@ are the same idea applied twice.
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -294,16 +295,21 @@ def test_sheet_carries_pacing_caveats() -> None:
     assert "projected times are a guess" in sheet
 
 
-def test_sheet_surfaces_trade_offs_left_to_the_user() -> None:
+def test_sheet_says_which_side_of_a_close_call_was_kept() -> None:
+    """ADR 0067: the planner settles a close call and the sheet says how, so the runner
+    can disagree with it by editing the stretch rather than by answering a question."""
     trade = TradeOff(
         segment_id="s00014",
         option_a="A",
         option_b="B",
         comparison="A adds 0.8 km; B lacks sidewalk at mile 41",
+        chosen="A",
     )
     sheet = render_markdown(_plan(trade_offs=[trade]))
-    assert "Choices left to you" in sheet
+    assert "Close calls the planner settled" in sheet
+    assert "kept A over B" in sheet
     assert "lacks sidewalk at mile 41" in sheet
+    assert "Choices left to you" not in sheet
 
 
 def test_sheet_includes_elevation_when_available() -> None:
@@ -402,15 +408,48 @@ def _scratchpad() -> Scratchpad:
 
 
 def test_scratchpad_round_trips_through_disk(tmp_path: Path) -> None:
-    """Scope 4.2: a needs_input pause resumes from this, so it must persist whole."""
+    """Scope 4.2: an edit reopens the loop's working state from this, so it must persist
+    whole - including which side of a close call the loop kept (ADR 0067)."""
     pad = _scratchpad()
-    pad.status = "needs_input"
+    pad.status = "complete"
     pad.round = 3
-    pad.trade_offs.append(TradeOff(segment_id="s00014", option_a="A", option_b="B", comparison="…"))
+    pad.trade_offs.append(
+        TradeOff(segment_id="s00014", option_a="A", option_b="B", comparison="…", chosen="B")
+    )
     restored = Scratchpad.load(pad.save(tmp_path / "pad.json"))
-    assert restored.status == "needs_input"
+    assert restored.status == "complete"
     assert restored.round == 3
     assert restored.trade_offs[0].segment_id == "s00014"
+    assert restored.trade_offs[0].passed_over == "A"
+
+
+def test_a_job_parked_before_adr_0067_loads_as_failed(tmp_path: Path) -> None:
+    """Nothing will resume it, and it never wrote a plan - so not `complete`, whose plan
+    id would 404. Its `question` is an unknown key now and is dropped, not refused."""
+    raw = json.loads(_scratchpad().model_dump_json())
+    raw["status"] = "needs_input"
+    raw["question"] = {"id": "q1", "kind": "trade_off", "prompt": "A or B?", "options": ["A"]}
+    path = tmp_path / "pad.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+
+    assert Scratchpad.load(path).status == "failed"
+
+
+def test_a_plan_stored_before_adr_0067_still_opens() -> None:
+    """A stored `needs_input` plan has a whole route and one unanswered close call. It
+    reads as complete, and its trade-off says "not recorded" rather than inventing a
+    choice nobody made."""
+    raw = json.loads(Plan(id="old", request=_request(), route=_route()).model_dump_json())
+    raw["status"] = "needs_input"
+    raw["trade_offs"] = [
+        {"segment_id": "s0", "option_a": "A", "option_b": "B", "comparison": "close"}
+    ]
+
+    plan = Plan.model_validate(raw)
+
+    assert plan.status == "complete"
+    assert plan.trade_offs[0].chosen is None
+    assert plan.trade_offs[0].passed_over is None
 
 
 def test_putting_a_result_twice_does_not_double_count() -> None:

@@ -1,4 +1,4 @@
-"""The five LLM call sites (scope 4.1; ADR 0015, 0019).
+"""The four LLM call sites (scope 4.1; ADR 0015, 0019, 0067).
 
 No real model, except in the one `network`-marked test at the bottom. `TestModel` and
 `FunctionModel` stand in everywhere else, and `conftest._block_model` makes a real call a
@@ -23,7 +23,7 @@ from pydantic_ai import models  # noqa: E402
 from pydantic_ai.models.function import AgentInfo, FunctionModel  # noqa: E402
 from pydantic_ai.models.test import TestModel  # noqa: E402
 
-from longrun.agent import intent, profile_updates, questions  # noqa: E402
+from longrun.agent import intent, profile_updates  # noqa: E402
 from longrun.agent.model import (  # noqa: E402
     KEY_ENV_VAR,
     ModelSettings,
@@ -47,16 +47,6 @@ def test_with_no_key_every_call_site_degrades_rather_than_raises() -> None:
     from longrun.agent.tradeoffs import describer
 
     assert describer() is None
-
-
-def test_the_question_writer_falls_back_to_a_template() -> None:
-    """The one call site whose deterministic path is prose rather than nothing, and it
-    still names the three things scope 6.3 asks for: the option, what differs, the mile."""
-    written = questions.write("surface", ["A", "B"], at_km=4.2)
-
-    assert "surface" in written
-    assert "4.2 km" in written
-    assert "A or B" in written
 
 
 def test_asking_for_a_model_that_is_not_configured_says_which_variable() -> None:
