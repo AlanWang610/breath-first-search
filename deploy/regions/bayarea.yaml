@@ -12,17 +12,25 @@ polygon: bayarea.geojson
 
 # Clipped from Geofabrik norcal by deploy/graphhopper/scripts/clip_pbf.py (M0.4).
 osm_extract: ../../data/osm/bayarea.osm.pbf
+osm_sources:
+  - https://download.geofabrik.de/north-america/us/california/norcal-latest.osm.pbf
+# Wider than the polygon, so a route along its edge has streets on both sides.
+osm_bbox: [-123.2, 36.9, -121.5, 38.5]
 
-# San Francisco Bay. Declared rather than derived: deriving it needs the Watershed
-# Boundary Dataset, which is one more national download to answer a question the person
-# writing this file already knows.
+# From the Watershed Boundary Dataset, every four-digit basin the box meets. Only 1805 was
+# named until 2026-12-24, which left the coast south of San Francisco, the Delta and the
+# Napa side of the box with no water crossings at all.
 huc4:
-  - "1805"
+  - "1802"  # Sacramento
+  - "1804"  # San Joaquin
+  - "1805"  # San Francisco Bay
+  - "1806"  # Central California Coastal
 
-# BART and Caltrain. Muni, AC Transit and SamTrans also serve this region and are not here:
-# 511.org needs a key, and their direct agency URLs are not all stable. `transit` and
-# `bailouts` therefore make a statement about the loaded feeds, not about the Bay Area,
-# and the coverage report is where that distinction has to survive. Caltrain joined in
+# Every operator with a keyless feed that runs inside the box, from the Mobility Database
+# catalog (2026-12-24). **Four are missing and need a key**: AC Transit (its own API token) and
+# SamTrans, SMART and ACE (511.org's), so `transit` and `bailouts` still make a statement about
+# the loaded feeds, not about the whole Bay Area, and are thin in Oakland and Berkeley outside
+# BART. Until 2026-12-24 this was BART and Caltrain alone. Caltrain joined in
 # M26.14: its developer page links a stable Trillium-hosted zip, and the file that sat in
 # data/gtfs/caltrain.zip until then was that page's HTML.
 gtfs:
@@ -46,3 +54,64 @@ gtfs:
     # and revocable rights to use, reproduce, and redistribute PCJPB Data"; its marks and the
     # Caltrain logo may not be used with it. ADR 0066.
     redistribution: the licence grants use, reproduction and redistribution (ADR 0066)
+  sfmta:  # San Francisco Muni
+    path: ../../data/gtfs/bayarea/sfmta.zip
+    url: https://muni-gtfs.apps.sfmta.com/data/muni_gtfs-current.zip
+    licence_url: https://www.sfmta.com/reports/gtfs-transit-data
+  vta:  # Santa Clara VTA
+    path: ../../data/gtfs/bayarea/vta.zip
+    url: https://gtfs.vta.org/gtfs_vta.zip
+  golden-gate-transit:  # Golden Gate Transit
+    path: ../../data/gtfs/bayarea/golden-gate-transit.zip
+    url: https://realtime.goldengate.org/gtfsstatic/GTFSTransitData.zip
+  marin-transit:  # Marin Transit
+    path: ../../data/gtfs/bayarea/marin-transit.zip
+    url: https://marintransit.gov/data/google_transit.zip
+  sf-bay-ferry:  # San Francisco Bay Ferry
+    path: ../../data/gtfs/bayarea/sf-bay-ferry.zip
+    url: https://gtfs.sanfranciscobayferry.com/gtfs.zip
+    licence_url: https://opendatacommons.org/licenses/by/summary/
+  county-connection:  # County Connection (CCCTA)
+    path: ../../data/gtfs/bayarea/county-connection.zip
+    url: https://countyconnection.com/GTFS/google_transit.zip
+  tri-delta-transit:  # Tri Delta Transit
+    path: ../../data/gtfs/bayarea/tri-delta-transit.zip
+    url: https://rta.trideltatransit.com/rtt/public/resource/gtfs.zip
+  westcat:  # WestCAT
+    path: ../../data/gtfs/bayarea/westcat.zip
+    url: https://data.trilliumtransit.com/gtfs/westcat-ca-us/westcat-ca-us.zip
+  soltrans:  # SolTrans
+    path: ../../data/gtfs/bayarea/soltrans.zip
+    url: https://soltrans.connexionz.net/rtt/public/resource/gtfs.zip
+  vine-transit:  # Napa VINE
+    path: ../../data/gtfs/bayarea/vine-transit.zip
+    url: https://data.trilliumtransit.com/gtfs/vinetransit-ca-us/vinetransit-ca-us.zip
+    licence_url: https://vinetransit.com/open-data-portal/
+  santa-cruz-metro:  # Santa Cruz Metro
+    path: ../../data/gtfs/bayarea/santa-cruz-metro.zip
+    url: https://developer.scmetro.org/gtfs.zip
+    licence_url: https://developer.scmetro.org/
+  capitol-corridor:  # Capitol Corridor trains
+    path: ../../data/gtfs/bayarea/capitol-corridor.zip
+    url: https://www.capitolcorridor.org/googletransit/GTFS.zip
+    licence_url: https://www.capitolcorridor.org/developer_resources/#terms
+  commute-org:  # Commute.org San Mateo County shuttles
+    path: ../../data/gtfs/bayarea/commute-org.zip
+    url: https://data.trilliumtransit.com/gtfs/commute-ca-us/commute-ca-us.zip
+  stanford-marguerite:  # Stanford Marguerite
+    path: ../../data/gtfs/bayarea/stanford-marguerite.zip
+    url: https://transportation-forms.stanford.edu/google/google_transit.zip
+  emery-go-round:  # Emery Go-Round
+    path: ../../data/gtfs/bayarea/emery-go-round.zip
+    url: https://emerygoround.com/data/emerygoround-ca-us.zip
+  mission-bay-tma:  # Mission Bay TMA
+    path: ../../data/gtfs/bayarea/mission-bay-tma.zip
+    url: https://data.trilliumtransit.com/gtfs/missionbaytma-ca-us/missionbaytma-ca-us.zip
+  mvgo:  # Mountain View TMA (MVgo)
+    path: ../../data/gtfs/bayarea/mvgo.zip
+    url: https://gtfs.mvgo.org/gtfs.zip
+    licence_url: https://mvgo.org/developers/
+  mountain-view-community:  # Mountain View Community Shuttle
+    path: ../../data/gtfs/bayarea/mountain-view-community.zip
+    url: https://gtfs.mvcommunityshuttle.com/gtfs.zip
+    licence_url: https://opendatacommons.org/licenses/by/summary/

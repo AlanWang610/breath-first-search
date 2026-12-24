@@ -109,6 +109,11 @@ class RegionSpec(BaseModel):
     #: Pre-clipped OSM extract. Not derived, because clipping a state extract to a polygon
     #: is `deploy/graphhopper/scripts/clip_pbf.py`'s job and it is a separate 10-minute run.
     osm_extract: Path | None = None
+    #: Where `osm_extract` is clipped from: one URL, or one a state for a region on a line.
+    #: The build downloads and clips these when the extract is absent, or stale on a refresh.
+    osm_sources: list[str] = Field(default_factory=list)
+    #: West, south, east, north to clip to. The polygon's own box unless the spec says wider.
+    osm_bbox: tuple[float, float, float, float] | None = None
     #: HUC4 watershed codes the region touches. Declared rather than derived: deriving them
     #: needs the Watershed Boundary Dataset, which is one more national download to answer
     #: a question a region author already knows the answer to.
@@ -593,41 +598,36 @@ def step_way_lts(ctx: BuildContext) -> StepRecord:
 
 
 def step_terrain(ctx: BuildContext) -> StepRecord:
-    """§13 step 3: terrain and canopy for the DSM.
+    """§13 step 3: terrain and canopy for the DSM, staged on this machine (ADR 0089).
 
-    Nothing is staged, and that is ADR 0007: 3DEP and the canopy raster are COGs read over
-    `/vsicurl/` at plan time, content-addressed and immutable, so a region build that
-    downloaded them would be caching bytes that never change into a place with no
-    invalidation story. What the step does is confirm the tiles the region needs *resolve*,
-    so "the DEM is missing" is discovered at build time rather than mid-plan.
+    Until ADR 0089 this step named the 3DEP tiles a region needed, said they were read over
+    `/vsicurl/` at plan time (ADR 0007), and checked nothing. Canopy was never read at all by a
+    plan, and one-metre lidar had no reader. Now the region's piece of all three is fetched
+    once, so a tile that does not resolve fails here rather than mid-plan.
 
     SVF is per corridor on first use, which §13 step 3 says in its own parenthesis.
     """
-    from longrun.core.data.rasters import three_dep_tile, three_dep_url
+    from longrun.core.data.rasters import terrain_root
+    from longrun.regions.terrain import stage_region
 
-    west, south, east, north = ctx.spec.shape().bounds
-    # A tile is one degree, so walking the bbox by whole degrees names every tile the
-    # region touches - the corners alone miss the middle of anything wider than a degree,
-    # which every region in scope 11 except the urban one is.
-    corners = [(lat, lon) for lat in _degrees(south, north) for lon in _degrees(west, east)]
-    tiles = sorted({three_dep_tile(lat, lon) for lat, lon in corners})
+    index = stage_region(
+        ctx.spec.name, ctx.spec.bounds(), root=terrain_root(), force=ctx.force, log=ctx.log
+    )
+    layers = index["layers"]
+    parts = [
+        f"{name} {entry['size_mb']:,.0f} MB at {entry['resolution_m']:g} m ({entry['vintage']})"
+        if entry["files"]
+        else f"{name}: none published over this region"
+        for name, entry in layers.items()
+    ]
     return StepRecord(
         status="done",
-        detail=(
-            f"{len(tiles)} 3DEP tile(s) cover the region: {', '.join(tiles)}. Read over "
-            f"/vsicurl/ at plan time, not staged (ADR 0007). First: "
-            f"{three_dep_url(corners[0][0], corners[0][1])}"
-        ),
-        counts={"dem_tiles": len(tiles)},
+        detail=f"staged in {terrain_root() / ctx.spec.name}: " + "; ".join(parts),
+        counts={
+            **{f"{name}_tiles": len(entry["tiles"]) for name, entry in layers.items()},
+            **{f"{name}_mb": round(entry["size_mb"]) for name, entry in layers.items()},
+        },
     )
-
-
-def _degrees(low: float, high: float) -> list[float]:
-    """Every whole degree in a span, both ends included."""
-    import math
-
-    start, stop = math.floor(low), math.ceil(high)
-    return [float(value) for value in range(start, stop + 1)] or [low]
 
 
 def step_jurisdictions(ctx: BuildContext) -> StepRecord:
