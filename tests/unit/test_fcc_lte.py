@@ -153,3 +153,13 @@ def test_a_place_the_map_does_not_draw_is_not_a_place_without_signal(
     assert not result.flags and not result.measurements
     assert not result.coverage[0].checked
     assert "draws nothing here" in (result.coverage[0].reason or "")
+
+
+def test_a_map_nobody_could_read_is_not_said_to_draw_nothing(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _score(
+        tmp_path, monkeypatch, dict.fromkeys(fcc_lte.SERVICES.values(), TimeoutError("slow"))
+    )
+    reason = result.coverage[0].reason or ""
+    assert "slow" in reason and "draws nothing" not in reason

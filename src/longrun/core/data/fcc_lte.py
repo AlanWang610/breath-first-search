@@ -160,7 +160,8 @@ def route_lte(route: Route, ctx: ScorerContext) -> LteCoverage:
     if not drawn:
         # No tile for anybody is a place off the map, not a place with no signal.
         out.covered = {carrier: [None] * len(pixels) for carrier in SERVICES}
-        out.reasons.append("the FCC's LTE map draws nothing here")
+        if not out.reasons:
+            out.reasons.append("the FCC's LTE map draws nothing here")
     out.reasons = sorted(set(out.reasons))
     return out
 
