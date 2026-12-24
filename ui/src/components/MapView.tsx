@@ -104,7 +104,7 @@ export interface Selection {
   endM: number;
 }
 
-const UNFLAGGED = "#7f8c96";
+const UNFLAGGED = "#c3ced8";
 /** Not one of the tiers' colours: an alternative is an offer, not a warning. */
 const OPTION_COLOUR = "#63d2b4";
 const OPTION_MUTED = "#8b98a5";
@@ -626,6 +626,14 @@ export function MapView({
           });
         }
         instance.addSource("segments", { type: "geojson", data });
+        // An unflagged stretch is a thin grey line, and on aerial imagery it needs an edge.
+        instance.addLayer({
+          id: "segments-edge",
+          type: "line",
+          source: "segments",
+          layout: line,
+          paint: { "line-color": "#0d1117", "line-width": ["+", ["get", "width"], 3] },
+        });
         instance.addLayer({
           id: "segments",
           type: "line",

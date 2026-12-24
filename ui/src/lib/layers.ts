@@ -12,7 +12,10 @@ import { samples, valuesBySegment } from "./timeline";
 export interface PlaceKind {
   kind: string;
   label: string;
-  /** What stands for it on the map and in the key: a letter, so colour is never the only cue. */
+  /**
+   * What stands for it on the map and in the key: a letter, so colour is never the only cue,
+   * and a plain one - an arrow here drew as an empty box on a machine whose font lacks it.
+   */
   glyph: string;
   /** Shown before anybody asks. Food is off: a city street has dozens and hides the rest. */
   shown: boolean;
@@ -22,7 +25,7 @@ export const PLACE_KINDS: PlaceKind[] = [
   { kind: "water", label: "Water", glyph: "W", shown: true },
   { kind: "toilet", label: "Toilets", glyph: "WC", shown: true },
   { kind: "food", label: "Food", glyph: "F", shown: false },
-  { kind: "bailout", label: "Bailouts", glyph: "↗", shown: true },
+  { kind: "bailout", label: "Bailouts", glyph: "X", shown: true },
   { kind: "crew", label: "Crew points", glyph: "P", shown: true },
   { kind: "hazard", label: "Hazards", glyph: "!", shown: true },
   { kind: "gate", label: "Gates", glyph: "G", shown: true },
