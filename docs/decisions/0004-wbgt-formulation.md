@@ -108,3 +108,10 @@ error is not a bound in a known direction.
 The measurement is kept standing as `tests/contract/test_wbgt_phoenix.py`, `network`-marked
 and run on demand, rather than as a number in this file that decays the moment someone
 changes `wbgt_c`.
+
+## Addendum, 2026-12-24: decision 2 is replaced
+
+`heat_stress` now runs Liljegren's model, checked against its author's own program, on the sun and
+wind this ADR left out (ADR 0074). The approximation above remains for a forecast with no wind.
+Calling it a lower bound was wrong: it assumes fairly strong sun, so at night and under cloud it
+reads high.
