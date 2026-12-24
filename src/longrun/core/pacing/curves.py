@@ -30,6 +30,27 @@ CurveProvenance = Literal["population", "history"]
 DEFAULT_UNPAVED_FACTOR = 0.93
 
 
+class RunHabits(BaseModel):
+    """What a history says about how this runner runs, beyond pace (scope 6.2).
+
+    Each is `None` when too few runs or strides said anything: a habit read off two runs is
+    a coincidence, and everything here changes a plan.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    #: Median local start, "HH:MM", and the middle half of starts either side of it.
+    #: `longrun plan` starts at this when nobody names a time.
+    typical_start: str | None = None
+    usual_starts: tuple[str, str] | None = None
+    #: The gentlest climb, in percent, on which most strides were walked, and the median
+    #: pace of those walked strides. Caps the climbs no bin measured.
+    walks_from_pct: float | None = Field(default=None, gt=0)
+    walk_speed_ms: float | None = Field(default=None, gt=0)
+    #: Seconds standing per kilometre covered: lights, fountains, laces.
+    stopped_s_per_km: float | None = Field(default=None, ge=0)
+
+
 class PacingCurves(BaseModel):
     """Everything the pacing model needs about a particular runner."""
 
@@ -40,6 +61,17 @@ class PacingCurves(BaseModel):
     fatigue_onset_m: float = Field(default=FATIGUE_ONSET_M, ge=0)
     unpaved_factor: float = Field(default=DEFAULT_UNPAVED_FACTOR, gt=0, le=1.0)
     provenance: CurveProvenance = "population"
+
+    #: Descent sensitivity: this runner's measured downhill speed as a multiple of what the
+    #: population curve gives them. Applied only to descents no bin measured, so a runner
+    #: with a week of gentle downhills is not handed Minetti's bonus on a steep one.
+    descent_factor: float = Field(default=1.0, gt=0, le=2.0)
+
+    #: How much faster heart rate climbs than pace falls: percent of speed-per-beat lost per
+    #: 10 km on the longest efforts. `None` with no heart rate recorded.
+    hr_drift_pct_per_10km: float | None = Field(default=None, ge=0)
+
+    habits: RunHabits = RunHabits()
 
     #: Longest single effort in the user's history, in metres. None with no history.
     longest_effort_m: float | None = None
@@ -58,12 +90,7 @@ class PacingCurves(BaseModel):
 
     def speed_ms(self, gradient: float, distance_m: float, unpaved: bool = False) -> float:
         """Sustainable speed at a gradient, this far into the run."""
-        speed = self._grade_speed(gradient)
-        speed *= fatigue_factor(
-            distance_m,
-            drift_pct_per_10km=self.fatigue_drift_pct_per_10km,
-            onset_m=self.fatigue_onset_m,
-        )
+        speed = self._grade_speed(gradient) * self._fatigue(distance_m)
         if unpaved:
             speed *= self.unpaved_factor
         return max(speed, 0.1)
@@ -75,7 +102,34 @@ class PacingCurves(BaseModel):
             measured = self.speed_by_grade_bin.get(bin_key)
             if measured is not None:
                 return measured
-        return self.flat_speed_ms * grade_factor(gradient)
+        speed = self.flat_speed_ms * grade_factor(gradient)
+        if gradient < 0:
+            speed *= self.descent_factor
+        walks_from, walking = self.habits.walks_from_pct, self.habits.walk_speed_ms
+        if walks_from is not None and walking is not None and gradient * 100 >= walks_from:
+            speed = min(speed, walking)
+        return speed
+
+    def _fatigue(self, distance_m: float) -> float:
+        """Pace drift as far as this runner has been, and the worse of the two drifts beyond.
+
+        Within the longest effort the measured slowdown is what happened. A runner who held
+        pace there by working harder shows none, and the cost is in the heart rate - so past
+        the distances they have covered, heart-rate drift takes over where it is larger.
+        """
+        pace_drift = self.fatigue_drift_pct_per_10km
+        factor = fatigue_factor(
+            distance_m, drift_pct_per_10km=pace_drift, onset_m=self.fatigue_onset_m
+        )
+        extra = (self.hr_drift_pct_per_10km or 0.0) - pace_drift
+        if extra <= 0 or self.longest_effort_m is None:
+            return factor
+        beyond = fatigue_factor(
+            distance_m,
+            drift_pct_per_10km=extra,
+            onset_m=max(self.longest_effort_m, self.fatigue_onset_m),
+        )
+        return max(factor - (1.0 - beyond), 0.2)
 
     def extrapolates_beyond_history(self, distance_m: float) -> bool:
         """Whether a plan of this length is past anything the runner has done.

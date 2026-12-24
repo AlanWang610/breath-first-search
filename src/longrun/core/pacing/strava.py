@@ -90,6 +90,8 @@ def read_export(source: Path) -> ExportRead:
             raise NotAStravaExport(f"{INDEX} has no {', '.join(missing)} column")
         id_col, type_col, file_col = (header.index(name) for name in _COLUMNS)
 
+        name_col = header.index("Activity Name") if "Activity Name" in header else None
+
         activities: list[Activity] = []
         not_runs: Counter[str] = Counter()
         unsupported: Counter[str] = Counter()
@@ -118,7 +120,10 @@ def read_export(source: Path) -> ExportRead:
                 continue
             if activity.sport is not None and activity.sport not in RUNNING_SPORTS:
                 relabelled += 1
-            activities.append(dataclasses.replace(activity, activity_id=activity_id, sport=sport))
+            title = row[name_col] or None if name_col is not None else None
+            activities.append(
+                dataclasses.replace(activity, activity_id=activity_id, sport=sport, name=title)
+            )
 
     return ExportRead(
         activities=activities,

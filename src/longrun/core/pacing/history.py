@@ -25,22 +25,25 @@ from __future__ import annotations
 import functools
 import gzip
 import io
+import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
-from datetime import datetime
-from statistics import median
+from datetime import UTC, datetime, timedelta
+from statistics import median, quantiles
 from typing import IO, TYPE_CHECKING, Any, Literal
 
 from longrun.core.geo.dem import DEFAULT_SMOOTH_M
 from longrun.core.geo.gpx import haversine_m
-from longrun.core.pacing.curves import PacingCurves
+from longrun.core.pacing.curves import DEFAULT_UNPAVED_FACTOR, PacingCurves, RunHabits
+from longrun.core.pacing.population import grade_factor
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Collection, Iterable, Sequence
     from pathlib import Path
 
     from longrun.core.models.geometry import Route
     from longrun.core.routing.base import Router
+    from longrun.core.routing.tuning import WayClass
 
 ElevationSource = Literal["terrain", "device"]
 
@@ -71,6 +74,25 @@ MOVING_SPEED_MS = 0.5
 #: divided by a short run, not hills.
 STRIDE_M = DEFAULT_SMOOTH_M
 
+#: Below this a runner going uphill is walking: the walk-to-run transition sits near 2 m/s.
+WALK_SPEED_MS = 2.0
+
+#: A climb this steep is where walk breaks are looked for. Gentler than this, a slow stride
+#: is a slow stride.
+WALK_CLIMB_MIN_PCT = 4.0
+
+#: One stop counts for at most this much. Longer than five minutes is a cafe or a friend,
+#: and a plan that charged every kilometre for it would arrive late everywhere.
+LONGEST_STOP_S = 300.0
+
+#: Fewer runs than this do not make a habit.
+MIN_RUNS_FOR_HABITS = 5
+
+#: Scope 6.2 "excluded or flagged": a name a person typed that reads like a race. Flagged
+#: only - "marathon training" is not a marathon - and `derive(races=...)` excludes the ones
+#: the runner confirms.
+RACE_NAME = re.compile(r"\b(race|marathon|parkrun|turkey trot|championships?)\b", re.IGNORECASE)
+
 #: Sports whose speed is a runner's pace, as FIT's enum and a GPX `<type>` spell them.
 #: Everything else - a ride, a walk, a swim, a treadmill's `virtual_run` - is excluded
 #: before a single stride is binned.
@@ -86,6 +108,7 @@ class TrackPoint:
     cum_dist_m: float
     at: datetime
     ele_m: float | None = None
+    heart_rate: float | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +140,11 @@ class History:
 
     curves: PacingCurves
     accepted_ways: frozenset[int] = frozenset()
+    #: How many activities ran each accepted way, for the store that remembers them.
+    way_runs: dict[int, int] = field(default_factory=dict)
+    #: Metres run by surface, over the matched activities. Empty with no router, or one that
+    #: does not report surfaces.
+    surface_m: dict[str, float] = field(default_factory=dict)
     activities_read: int = 0
     races_excluded: int = 0
     reasons: list[str] = field(default_factory=list)
@@ -146,15 +174,23 @@ def derive(
     min_samples: int = MIN_SAMPLES_PER_BIN,
     stride_m: float = STRIDE_M,
     elevation: ElevationSource = "device",
+    races: Collection[str] = (),
 ) -> History:
     """Turn activities into curves. No files, no network, no router.
+
+    `races` are the ids of activities the runner says were races, for the sources that
+    cannot say so themselves.
 
     `elevation` says where the points' `ele_m` came from - the device, or `with_terrain` -
     and is recorded on the curve, because it decides whether the grade bins can be trusted.
     """
-    runs = [a for a in activities if is_running(a)]
+    runs = [
+        replace(a, is_race=True) if a.activity_id in races else a
+        for a in activities
+        if is_running(a)
+    ]
     usable = [a for a in runs if not a.is_race and len(a.points) > 1]
-    races = sum(1 for a in runs if a.is_race)
+    raced = sum(1 for a in runs if a.is_race)
     reasons: list[str] = []
 
     not_running = Counter(a.sport for a in activities if not is_running(a))
@@ -168,10 +204,17 @@ def derive(
     if unlabelled and unlabelled < len(activities):
         reasons.append(f"{unlabelled} activity(ies) name no sport and were binned as running")
 
-    if races:
+    if raced:
         # Flagged, not silently dropped: scope 6.2 allows either and the caveat is what
         # makes the number honest on the sheet.
-        reasons.append(f"{races} race effort(s) excluded: a race is not the pace of a training run")
+        reasons.append(f"{raced} race effort(s) excluded: a race is not the pace of a training run")
+    named = [a.activity_id for a in usable if a.name and RACE_NAME.search(a.name)]
+    if named:
+        reasons.append(
+            f"{len(named)} run(s) have a name that reads like a race and were still counted "
+            f"({', '.join(named[:10])}{', ...' if len(named) > 10 else ''}); pass --race ID to "
+            "leave one out"
+        )
     if not usable:
         reasons.append("no usable activities: nothing with two or more track points")
         return History(curves=PacingCurves(), activities_read=len(activities), reasons=reasons)
@@ -179,7 +222,8 @@ def derive(
     samples: dict[str, list[float]] = {}
     flat: list[float] = []
     for activity in usable:
-        for gradient, speed in _strides(activity, stride_m=stride_m):
+        for stride in _stride_rows(activity, stride_m=stride_m):
+            gradient, speed = stride.gradient, stride.speed_ms
             if gradient is None:
                 # No elevation at one end: a speed with no grade to file it under.
                 continue
@@ -207,9 +251,17 @@ def derive(
             "unmeasured grade bin is scaled from it"
         )
 
+    flat_ms = flat_speed if flat_speed else PacingCurves().flat_speed_ms
+    reasons.append(
+        f"longest run counted is {longest / 1000:.1f} km: a plan longer than "
+        f"{2 * longest / 1000:.0f} km is extrapolation, and its sheet will say so"
+    )
     return History(
         curves=PacingCurves(
-            flat_speed_ms=flat_speed if flat_speed else PacingCurves().flat_speed_ms,
+            flat_speed_ms=flat_ms,
+            descent_factor=_descent_factor(samples, flat_ms, min_samples),
+            hr_drift_pct_per_10km=_hr_drift(usable, stride_m=stride_m),
+            habits=_habits(usable, samples, min_samples),
             provenance="history",
             longest_effort_m=longest,
             speed_by_grade_bin=measured,
@@ -217,14 +269,30 @@ def derive(
             fatigue_drift_pct_per_10km=_drift(usable, stride_m=stride_m),
         ),
         activities_read=len(activities),
-        races_excluded=races,
+        races_excluded=raced,
         reasons=reasons,
     )
+
+
+@dataclass(frozen=True)
+class Stride:
+    """One stretch of moving, long enough to have a speed and a gradient."""
+
+    gradient: float | None
+    speed_ms: float
+    middle_m: float
+    heart_rate: float | None = None
 
 
 def _strides(
     activity: Activity, *, stride_m: float = STRIDE_M
 ) -> Iterable[tuple[float | None, float]]:
+    """Gradient and speed alone, which is all a grade bin needs."""
+    for stride in _stride_rows(activity, stride_m=stride_m):
+        yield stride.gradient, stride.speed_ms
+
+
+def _stride_rows(activity: Activity, *, stride_m: float = STRIDE_M) -> Iterable[Stride]:
     """Gradient and speed over each stretch of at least `stride_m` of moving, ends trimmed.
 
     A stop ends a stretch and the next begins where the runner set off again, so stopped
@@ -234,14 +302,17 @@ def _strides(
     if not points:
         return
     start = points[0]
+    beats: list[float] = []
     for before, after in zip(points, points[1:], strict=False):
         seconds = (after.at - before.at).total_seconds()
         if seconds <= 0:
             continue
         if (after.cum_dist_m - before.cum_dist_m) / seconds < MOVING_SPEED_MS:
             # Stopped time, which scope 6.2 excludes: a traffic light is not a pace.
-            start = after
+            start, beats = after, []
             continue
+        if after.heart_rate:
+            beats.append(after.heart_rate)
         span = after.cum_dist_m - start.cum_dist_m
         if span <= 0 or span < stride_m:
             continue
@@ -251,8 +322,13 @@ def _strides(
             if after.ele_m is not None and start.ele_m is not None
             else None
         )
-        yield gradient, span / elapsed
-        start = after
+        yield Stride(
+            gradient=gradient,
+            speed_ms=span / elapsed,
+            middle_m=(start.cum_dist_m + after.cum_dist_m) / 2.0,
+            heart_rate=sum(beats) / len(beats) if beats else None,
+        )
+        start, beats = after, []
 
 
 def _trimmed(points: list[TrackPoint]) -> list[TrackPoint]:
@@ -343,7 +419,221 @@ def _drift(activities: Sequence[Activity], *, stride_m: float = STRIDE_M) -> flo
     return round(median(drifts), 2) if drifts else PacingCurves().fatigue_drift_pct_per_10km
 
 
+def _hr_drift(activities: Sequence[Activity], *, stride_m: float = STRIDE_M) -> float | None:
+    """Percent of speed-per-heartbeat lost per 10 km, from the longest efforts with a strap.
+
+    Scope 6.2's "HR/pace ratio vs. distance", measured the way `_drift` measures pace. A run
+    held at one pace while the heart rate climbs has no pace drift and is still slowing down;
+    this is the number that says so. `None` when no long run carried heart rate.
+    """
+    longest = sorted(activities, key=lambda a: a.distance_m, reverse=True)[:5]
+    drifts: list[float] = []
+    for activity in longest:
+        economy = [
+            stride.speed_ms / stride.heart_rate
+            for stride in _stride_rows(activity, stride_m=stride_m)
+            if stride.heart_rate
+        ]
+        if len(economy) < 8:
+            continue
+        quarter = max(1, len(economy) // 4)
+        early, late = median(economy[:quarter]), median(economy[-quarter:])
+        drifts.append(max(0.0, (1 - late / early) * 100 * (10_000 / activity.distance_m)))
+    return round(median(drifts), 2) if drifts else None
+
+
+def _descent_factor(samples: dict[str, list[float]], flat_ms: float, min_samples: int) -> float:
+    """How this runner's descents compare with what the population curve gives them.
+
+    Every downhill stride against the prediction for its own bin, so many gentle ones and a
+    few steep ones each say the same thing about the same quantity. 1.0 - the population's
+    answer - until there are enough strides to measure it.
+    """
+    ratios = [
+        speed / (flat_ms * grade_factor((float(key) + GRADE_BIN_PCT / 2) / 100.0))
+        for key, speeds in samples.items()
+        if float(key) < 0
+        for speed in speeds
+    ]
+    if len(ratios) < min_samples:
+        return 1.0
+    return round(min(max(median(ratios), 0.5), 2.0), 3)
+
+
+def _habits(
+    activities: Sequence[Activity], samples: dict[str, list[float]], min_samples: int
+) -> RunHabits:
+    """Scope 6.2's habits: when this runner starts, where they walk, how long they stand."""
+    minutes = sorted(m for m in (_local_minute(a) for a in activities) if m is not None)
+    starts: dict[str, Any] = {}
+    if len(minutes) >= MIN_RUNS_FOR_HABITS:
+        low, middle, high = quantiles(minutes, n=4, method="inclusive")
+        starts = {"typical_start": _clock(middle), "usual_starts": (_clock(low), _clock(high))}
+
+    walked_from: float | None = None
+    walked: list[float] = []
+    for key in sorted((k for k in samples if float(k) >= WALK_CLIMB_MIN_PCT), key=float):
+        speeds = samples[key]
+        slow = [speed for speed in speeds if speed < WALK_SPEED_MS]
+        if len(speeds) >= min_samples and len(slow) * 2 >= len(speeds):
+            walked_from = float(key) if walked_from is None else walked_from
+            walked.extend(slow)
+
+    standing = [s for s in (_stopped_per_km(a) for a in activities) if s is not None]
+    return RunHabits(
+        **starts,
+        walks_from_pct=walked_from,
+        walk_speed_ms=round(median(walked), 3) if walked else None,
+        stopped_s_per_km=(
+            round(median(standing), 1) if len(standing) >= MIN_RUNS_FOR_HABITS else None
+        ),
+    )
+
+
+def _local_minute(activity: Activity) -> float | None:
+    """The minute of the local day a run started, or `None` when nothing survives the trim.
+
+    A device records UTC. The zone is looked up at the first point *after* the trim, so the
+    doorstep is not asked about even on this machine.
+    """
+    from longrun.core.geo.solar import utc_offset_for
+
+    kept = _trimmed(activity.points)
+    if not kept:
+        return None
+    at = activity.points[0].at
+    if at.tzinfo is not None:
+        at = at.astimezone(UTC).replace(tzinfo=None)
+        offset, _ = utc_offset_for(kept[0].lat, kept[0].lon, at, None)
+        at += timedelta(hours=offset)
+    return at.hour * 60 + at.minute + at.second / 60
+
+
+def _clock(minute: float) -> str:
+    """A time of day to the nearest five minutes; a habit has no finer resolution."""
+    rounded = int(round(minute / 5.0)) * 5 % (24 * 60)
+    return f"{rounded // 60:02d}:{rounded % 60:02d}"
+
+
+def _stopped_per_km(activity: Activity) -> float | None:
+    points = _trimmed(activity.points)
+    if len(points) < 2:
+        return None
+    stopped = run = 0.0
+    for before, after in zip(points, points[1:], strict=False):
+        seconds = (after.at - before.at).total_seconds()
+        if seconds > 0 and (after.cum_dist_m - before.cum_dist_m) / seconds < MOVING_SPEED_MS:
+            run += seconds
+        else:
+            stopped += min(run, LONGEST_STOP_S)
+            run = 0.0
+    stopped += min(run, LONGEST_STOP_S)
+    return stopped / ((points[-1].cum_dist_m - points[0].cum_dist_m) / 1000.0)
+
+
 # --- the accepted-road set ------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MatchedRun:
+    """One activity on the graph: the way and the class under each point of the line."""
+
+    activity: Activity
+    route: Route
+    way_ids: list[int | None]
+    classes: list[WayClass] | None = None
+
+
+def match_runs(
+    activities: Sequence[Activity], router: Router
+) -> tuple[list[MatchedRun], list[str]]:
+    """Every activity snapped to the graph, ends trimmed first, and why any was not.
+
+    A router that also reports what each edge is made of (`matched_classes`, GraphHopper's
+    path details) is asked for that in the same request; one that cannot still gives way ids.
+    """
+    from longrun.core.models.geometry import Route, RoutePoint
+
+    runs: list[MatchedRun] = []
+    reasons: list[str] = []
+    detailed = getattr(router, "matched_classes", None)
+    for activity in activities:
+        points = _trimmed(activity.points)
+        if len(points) < 2:
+            continue
+        track = Route(
+            id=activity.activity_id,
+            points=[
+                RoutePoint(lat=p.lat, lon=p.lon, cum_dist_m=p.cum_dist_m - points[0].cum_dist_m)
+                for p in points
+            ],
+        )
+        try:
+            if detailed is not None:
+                route, way_ids, classes = detailed(track)
+            else:
+                (route, way_ids), classes = router.map_match(track), None
+        except Exception as exc:  # noqa: BLE001 - one bad activity is not the whole history
+            reasons.append(f"{activity.activity_id}: {type(exc).__name__}")
+            continue
+        runs.append(MatchedRun(activity, route, list(way_ids), classes))
+    return runs, reasons
+
+
+def ways_run(
+    runs: Sequence[MatchedRun], *, min_runs: int = MIN_RUNS_FOR_ACCEPTED
+) -> dict[int, int]:
+    """Way id to how many activities ran it, for ways run at least `min_runs` times."""
+    counts: Counter[int] = Counter()
+    for run in runs:
+        counts.update({w for w in run.way_ids if w is not None})
+    return {way: n for way, n in sorted(counts.items()) if n >= min_runs}
+
+
+def surface_metres(runs: Sequence[MatchedRun]) -> dict[str, float]:
+    """Metres run on unpaved ground and on everything else, where the router could say."""
+    metres = {"paved": 0.0, "unpaved": 0.0}
+    for run in runs:
+        if run.classes is None:
+            continue
+        points = run.route.points
+        for index in range(1, len(points)):
+            span = points[index].cum_dist_m - points[index - 1].cum_dist_m
+            metres["unpaved" if run.classes[index].unpaved else "paved"] += span
+    return metres if any(metres.values()) else {}
+
+
+def unpaved_factor(
+    runs: Sequence[MatchedRun], curves: PacingCurves, *, min_samples: int = MIN_SAMPLES_PER_BIN
+) -> float | None:
+    """Surface sensitivity (scope 6.2): speed off pavement over speed on it, grade removed.
+
+    Each stride is divided by what this runner's own curve says for its gradient, because
+    trails are hillier than streets and the raw ratio would charge the dirt for the hill.
+    `None` until both surfaces have enough strides.
+    """
+    on: dict[bool, list[float]] = {True: [], False: []}
+    for run in runs:
+        points = run.route.points
+        if run.classes is None or run.route.length_m <= 0:
+            continue
+        kept = _trimmed(run.activity.points)
+        # The matched line and the track differ by the snap; distance along one is scaled
+        # onto the other rather than searched for, which is right to within a stride.
+        origin = kept[0].cum_dist_m
+        scale = run.route.length_m / (kept[-1].cum_dist_m - origin)
+        index = 0
+        for stride in _stride_rows(run.activity):
+            if stride.gradient is None:
+                continue
+            at = (stride.middle_m - origin) * scale
+            while index < len(points) - 1 and points[index].cum_dist_m < at:
+                index += 1
+            expected = curves.speed_ms(stride.gradient, 0.0)
+            on[run.classes[index].unpaved].append(stride.speed_ms / expected)
+    if min(len(on[True]), len(on[False])) < min_samples:
+        return None
+    return round(min(max(median(on[True]) / median(on[False]), 0.5), 1.0), 3)
 
 
 def accepted_ways(
@@ -355,40 +645,17 @@ def accepted_ways(
     and struck the geometry-hashing fallback from the plan. This is that decision's
     implementation, and it is a *prior* rather than a constraint (scope 6.2).
     """
-    from longrun.core.models.geometry import Route, RoutePoint
-
-    counts: dict[int, int] = {}
-    reasons: list[str] = []
-    for activity in activities:
-        points = _trimmed(activity.points)
-        if len(points) < 2:
-            continue
-        route = Route(
-            id=activity.activity_id,
-            points=[
-                RoutePoint(lat=p.lat, lon=p.lon, cum_dist_m=p.cum_dist_m - points[0].cum_dist_m)
-                for p in points
-            ],
-        )
-        try:
-            _, way_ids = router.map_match(route)
-        except Exception as exc:  # noqa: BLE001 - one bad activity is not the whole history
-            reasons.append(f"{activity.activity_id}: {type(exc).__name__}")
-            continue
-        for way_id in {w for w in way_ids if w is not None}:
-            counts[way_id] = counts.get(way_id, 0) + 1
-
-    return frozenset(w for w, n in counts.items() if n >= min_runs), reasons
+    runs, reasons = match_runs(activities, router)
+    return frozenset(ways_run(runs, min_runs=min_runs)), reasons
 
 
 # --- reading ---------------------------------------------------------------------
 
 
 #: The formats a real Strava archive holds its runs in: `.fit.gz` for nearly everything a
-#: device recorded, `.gpx` for app recordings, and a few plain `.fit` and `.gpx.gz`. The
-#: archive's one `.tcx.gz` was a swim, so TCX has no reader - a TCX run is reported as a
-#: format this does not decode, never guessed at.
-READABLE_SUFFIXES = (".fit", ".fit.gz", ".gpx", ".gpx.gz")
+#: device recorded, `.gpx` for app recordings, and a few plain `.fit` and `.gpx.gz`. TCX is
+#: Garmin Connect's third export format (scope 6.2 item 3), and older archives carry it.
+READABLE_SUFFIXES = (".fit", ".fit.gz", ".gpx", ".gpx.gz", ".tcx", ".tcx.gz")
 
 
 class UnsupportedActivityFile(ValueError):
@@ -411,7 +678,9 @@ def read_activity(name: str, data: bytes) -> Activity | None:
         return _read_fit(io.BytesIO(data), activity_id)
     if base.lower().endswith(".gpx"):
         return _read_gpx(data, activity_id)
-    raise UnsupportedActivityFile(f"{base}: not a FIT or GPX file")
+    if base.lower().endswith(".tcx"):
+        return _read_tcx(data, activity_id)
+    raise UnsupportedActivityFile(f"{base}: not a FIT, GPX or TCX file")
 
 
 def read_fit(path: Path) -> Activity | None:
@@ -501,6 +770,7 @@ def _read_gpx(data: bytes, activity_id: str) -> Activity | None:
                         cum_dist_m=total,
                         at=p.time,
                         ele_m=p.elevation,
+                        heart_rate=_gpx_heart_rate(p),
                     )
                 )
     if not points:
@@ -510,6 +780,54 @@ def _read_gpx(data: bytes, activity_id: str) -> Activity | None:
         points=points,
         sport=_sport(next((t.type for t in parsed.tracks if t.type), None)),
     )
+
+
+def _gpx_heart_rate(point: Any) -> float | None:
+    """Garmin's `TrackPointExtension/hr`, whatever prefix the writer bound it to."""
+    for extension in point.extensions:
+        for element in extension.iter():
+            if str(element.tag).rsplit("}", 1)[-1] == "hr":
+                return _optional_float(element.text)
+    return None
+
+
+def _read_tcx(data: bytes, activity_id: str) -> Activity | None:
+    """A Training Center XML activity: position, distance, altitude and heart rate.
+
+    `DistanceMeters` is the device's own running total and is used as it is; a point without
+    a position is a heart-rate sample, as it is in a FIT file.
+    """
+    from xml.etree import ElementTree
+
+    # Some exporters indent the declaration, which XML forbids and every reader forgives.
+    root = ElementTree.fromstring(data.decode("utf-8-sig").strip().encode("utf-8"))
+    activity = root.find(".//{*}Activity")
+    if activity is None:
+        return None
+    points: list[TrackPoint] = []
+    for element in activity.iterfind(".//{*}Trackpoint"):
+        lat = _optional_float(element.findtext("{*}Position/{*}LatitudeDegrees"))
+        lon = _optional_float(element.findtext("{*}Position/{*}LongitudeDegrees"))
+        at = element.findtext("{*}Time")
+        if lat is None or lon is None or not at:
+            continue
+        distance = _optional_float(element.findtext("{*}DistanceMeters"))
+        if distance is None:
+            last = points[-1] if points else None
+            distance = last.cum_dist_m + haversine_m(last.lat, last.lon, lat, lon) if last else 0.0
+        points.append(
+            TrackPoint(
+                lat=lat,
+                lon=lon,
+                cum_dist_m=distance,
+                at=datetime.fromisoformat(at.strip()),
+                ele_m=_optional_float(element.findtext("{*}AltitudeMeters")),
+                heart_rate=_optional_float(element.findtext("{*}HeartRateBpm/{*}Value")),
+            )
+        )
+    if not points:
+        return None
+    return Activity(activity_id=activity_id, points=points, sport=_sport(activity.get("Sport")))
 
 
 def _sport(value: Any) -> str | None:
@@ -534,6 +852,7 @@ def _record(frame: Any) -> TrackPoint | None:
         cum_dist_m=float(distance),
         at=at,
         ele_m=_optional_float(altitude if altitude is not None else _field(frame, "altitude")),
+        heart_rate=_optional_float(_field(frame, "heart_rate")),
     )
 
 
@@ -568,28 +887,40 @@ def ingest(
     *,
     router: Router | None = None,
     elevation: ElevationSource = "device",
+    races: Collection[str] = (),
 ) -> History:
-    """Derive everything derivable, and the accepted-road set when there is a router."""
-    history = derive(activities, elevation=elevation)
+    """Derive everything derivable, and what needs the graph when there is a router."""
+    history = derive(activities, elevation=elevation, races=races)
     if router is None:
-        return History(
-            curves=history.curves,
-            activities_read=history.activities_read,
-            races_excluded=history.races_excluded,
+        return replace(
+            history,
             reasons=[
                 *history.reasons,
                 "no router: the accepted-road set needs real OSM way ids from map matching "
                 "(ADR 0001), so it is empty rather than guessed",
             ],
         )
-    ways, problems = accepted_ways(
-        [a for a in activities if is_running(a) and not a.is_race], router
+    runs, problems = match_runs(
+        [a for a in activities if is_running(a) and not a.is_race and a.activity_id not in races],
+        router,
     )
-    return History(
-        curves=history.curves,
-        accepted_ways=ways,
-        activities_read=history.activities_read,
-        races_excluded=history.races_excluded,
+    way_runs = ways_run(runs)
+    factor = unpaved_factor(runs, history.curves)
+    if factor is None:
+        problems.append(
+            "surface sensitivity not measured: too few strides on both paved and unpaved "
+            f"ground, so the default of {DEFAULT_UNPAVED_FACTOR:g} stands"
+        )
+    return replace(
+        history,
+        curves=(
+            history.curves
+            if factor is None
+            else history.curves.model_copy(update={"unpaved_factor": factor})
+        ),
+        accepted_ways=frozenset(way_runs),
+        way_runs=way_runs,
+        surface_m=surface_metres(runs),
         reasons=[*history.reasons, *problems],
     )
 
@@ -604,6 +935,7 @@ __all__ = [
     "RUNNING_SPORTS",
     "STRIDE_M",
     "Activity",
+    "MatchedRun",
     "ElevationSource",
     "History",
     "TrackPoint",
@@ -613,7 +945,11 @@ __all__ = [
     "grade_bin",
     "ingest",
     "is_running",
+    "match_runs",
     "read_activity",
     "read_fit",
+    "surface_metres",
+    "unpaved_factor",
+    "ways_run",
     "with_terrain",
 ]
