@@ -1,7 +1,7 @@
 """Jurisdiction-specific sources behind one interface (scope 7.10).
 
 An adapter declares jurisdiction (Census GEOID or PAD-US unit ID), kind
-(closures | trail_status | access_hours | speed_survey), tier, and
+(closures | trail_status | access_hours | speed_survey | park_facility), tier, and
 fetch(polygon, date) -> Features in the common schema. Registered via the
 longrun.adapters entry point group, never imported by path.
 

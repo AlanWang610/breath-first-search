@@ -249,6 +249,27 @@ LICENCES: dict[str, SourceLicence] = {
         licence="no licence declared by the layer",
         attribution="Road closures: Oklahoma Department of Transportation",
     ),
+    "portal_sf_facilities": SourceLicence(
+        source="portal_sf_facilities",
+        licence="ODC Public Domain Dedication and License (declared by the dataset)",
+        attribution="Public bathrooms and water fountains: City and County of San Francisco, "
+        "via DataSF",
+    ),
+    "portal_nyc_restrooms": SourceLicence(
+        source="portal_nyc_restrooms",
+        licence="NYC Open Data terms of use; no licence declared by the dataset",
+        attribution="Public restrooms: NYC Parks and partners, via NYC Open Data",
+    ),
+    "portal_tempe": SourceLicence(
+        source="portal_tempe",
+        licence="CC BY 4.0",
+        attribution="Park drinking fountains: City of Tempe",
+    ),
+    "portal_seattle_parks": SourceLicence(
+        source="portal_seattle_parks",
+        licence="no licence declared by the layer; the City of Seattle disclaims accuracy",
+        attribution="Park drinking fountains: Seattle Parks and Recreation",
+    ),
     "portal": SourceLicence(
         source="portal",
         licence="per publishing jurisdiction",

@@ -28,10 +28,11 @@ Three details worth stating:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from shapely.geometry import Point
 
@@ -48,6 +49,7 @@ from longrun.core.scorers.crossings import NODES_LAYER
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
+    from longrun.core.models.features import FeatureKind, FeatureSet
 
 name = "services_along"
 
@@ -101,6 +103,9 @@ PLACES_LAYER = "places"
 #: of cafes is not one cafe, so a shared name is believed further than a shared category.
 SAME_PLACE_M = 40.0
 SAME_NAME_M = 150.0
+
+#: The adapter kind that holds a city's own fountains and toilets, and what coverage calls it.
+FACILITY_KIND: FeatureKind = "park_facility"
 
 PARKS_LAYER = "parks"
 
@@ -177,28 +182,96 @@ def find_services(
     categories: Sequence[WaypointKind] = RESUPPLY_CATEGORIES,
     frame: RouteFrame | None = None,
 ) -> list[Service]:
-    """OSM's services beside the route, and Overture's that OSM does not have (ADR 0078).
+    """OSM's services beside the route, and those only Overture or the city has (ADR 0078).
 
-    The one reader of both layers, so `services_along`, `resupply_schedule` and the
+    The one reader of all three, so `services_along`, `resupply_schedule` and the
     start-time sweep cannot disagree about where the water is. Raises `LayerNotFound` when
     there are no `amenities`; a missing `places` layer is the ordinary case and adds nothing.
 
     OSM first, whole and in its own order. A place it already has is not added again, and
-    OSM's copy is the one kept because it may carry opening hours, which Overture's cannot.
+    OSM's copy is the one kept: it may carry opening hours, which Overture's cannot, and
+    somebody has stood in front of it.
     """
     frame = frame or RouteFrame(route)
     around, kinds = corridor(route, buffer_m=buffer_m), all_kinds(categories)
     found = _located(
         ctx.layers.points_in_corridor(around, kinds), frame, buffer_m, categories, "amenities"
     )
+    others: list[Service] = []
     try:
         places = ctx.layers.points_in_corridor(around, kinds, layer=PLACES_LAYER)
+        others += _located(places, frame, buffer_m, categories, PLACES_LAYER)
     except (LayerNotFound, FileNotFoundError):
-        return found
-    for place in _located(places, frame, buffer_m, categories, PLACES_LAYER):
+        pass
+    if {"water", "toilet"} & set(categories):
+        others += _facilities(park_facilities(route, ctx, buffer_m), frame, buffer_m, categories)
+    for place in others:
         if not any(_same_place(place, held) for held in found):
             found.append(place)
     return found
+
+
+class CityLists(NamedTuple):
+    """What the cities on a route list, and whose each list is."""
+
+    found: FeatureSet
+    #: Adapter name to attribution source. Coverage names the publisher rather than the kind,
+    #: because some of these lists are CC BY and the sheet owes the credit.
+    sources: dict[str, str]
+
+
+def park_facilities(
+    route: Route, ctx: ScorerContext, buffer_m: float = DEFAULT_BUFFER_M
+) -> CityLists | None:
+    """The fountains and toilets a city lists as its own (scope 7.5's "local park-facility
+    datasets as optional adapters"), or None where no city on the route has such a dataset.
+
+    Optional is the difference from `closures`: only a jurisdiction somebody claims is asked,
+    so a city that publishes no list is not reported as a place nobody checked.
+    """
+    from longrun.core.data.jurisdictions import jurisdictions_for, route_jurisdictions
+    from longrun.core.geo.segments import corridor_polygon
+
+    if ctx.features is None:
+        return None
+    scan = route_jurisdictions(route, ctx)
+    claims = {
+        j.id: ctx.features.adapters_for(FACILITY_KIND, j)
+        for j in jurisdictions_for(FACILITY_KIND, scan)
+    }
+    asked = [j for j in scan.jurisdictions if claims.get(j.id)]
+    if not asked:
+        return None
+    around = corridor(route, buffer_m=max(buffer_m, DEFAULT_CORRIDOR_BUFFER_M))
+    found = ctx.features.fetch(
+        FACILITY_KIND, asked, corridor_polygon(around), ctx.clock.now().date()
+    )
+    return CityLists(found, {c.name: c.source for claim in claims.values() for c in claim})
+
+
+def _facilities(
+    listed: CityLists | None,
+    frame: RouteFrame,
+    buffer_m: float,
+    categories: Collection[WaypointKind],
+) -> list[Service]:
+    out: list[Service] = []
+    for feature in listed.found.features if listed is not None else ():
+        if feature.geometry.get("type") != "Point":
+            continue
+        tags: dict[str, Any] = {"kind": feature.category, "name": feature.name}
+        # Written in OSM's syntax by the catalog row; a clock with seconds is not in it.
+        hours = re.sub(r"(\d\d:\d\d):\d\d", r"\1", feature.hours or "")
+        if re.search(r"\d", hours):
+            tags["opening_hours"] = hours
+        category = category_of(tags)
+        if category is None or category not in categories:
+            continue
+        lon, lat = (float(v) for v in feature.geometry["coordinates"][:2])
+        cum_m, offset_m = frame.locate(lon, lat)
+        if offset_m <= buffer_m:
+            out.append(Service(category, lat, lon, cum_m, offset_m, tags, FACILITY_KIND))
+    return out
 
 
 def _located(
@@ -327,7 +400,9 @@ def services_along(
         _add_medical(route, ctx, frame, result, summary)
     result.measurements.append(SegmentMeasurement(segment_id=ROUTE_SUMMARY_ID, values=summary))
 
-    _cover(result, ctx, parks_checked=parks is not None)
+    # The registry has the answer already; asking again here is a look in its memo.
+    facilities = park_facilities(route, ctx, buffer_m) if resupply else None
+    _cover(result, ctx, facilities, parks_checked=parks is not None)
     return result
 
 
@@ -383,7 +458,13 @@ def _containing(service: Service, parks: list[tuple[Any, str]] | None) -> list[i
     return [index for index, (shape, _) in enumerate(parks or ()) if shape.intersects(point)]
 
 
-def _cover(result: ScorerResult, ctx: ScorerContext, *, parks_checked: bool) -> None:
+def _cover(
+    result: ScorerResult,
+    ctx: ScorerContext,
+    facilities: CityLists | None,
+    *,
+    parks_checked: bool,
+) -> None:
     record_coverage(
         result, source=NODES_LAYER, kind="services", vintage=ctx.layers.vintage(NODES_LAYER)
     )
@@ -391,6 +472,10 @@ def _cover(result: ScorerResult, ctx: ScorerContext, *, parks_checked: bool) -> 
         record_coverage(
             result, source=PLACES_LAYER, kind="services", vintage=ctx.layers.vintage(PLACES_LAYER)
         )
+    if facilities is not None:
+        for answer in facilities.found.answers:
+            source = facilities.sources.get(answer.adapter or "", FACILITY_KIND)
+            result.coverage.append(answer.coverage(source))
     if parks_checked:
         record_coverage(
             result,

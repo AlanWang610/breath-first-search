@@ -373,7 +373,7 @@ def promote_adapter(
             err=True,
         )
         raise typer.Exit(code=2)
-    if kind not in ("closures", "trail_status", "access_hours", "speed_survey"):
+    if kind not in ("closures", "trail_status", "access_hours", "speed_survey", "park_facility"):
         typer.echo(f"error: unknown kind {kind!r}", err=True)
         raise typer.Exit(code=2)
 
@@ -419,7 +419,7 @@ def promote_adapter(
 
 def adapter_coverage(
     kind: str = typer.Option(
-        "all", "--kind", help="closures|trail_status|access_hours|speed_survey|all."
+        "all", "--kind", help="closures|trail_status|access_hours|speed_survey|park_facility|all."
     ),
     state: str | None = typer.Option(
         None, "--state", help="Two-digit FIPS: list every jurisdiction in one state."

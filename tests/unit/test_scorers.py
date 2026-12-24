@@ -33,7 +33,9 @@ from longrun.core.geo.gpx import normalize
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
+from longrun.core.models.features import Feature, FeatureSet, JurisdictionAnswer
 from longrun.core.models.geometry import Route, Segment
+from longrun.core.models.jurisdiction import AdapterInfo
 from longrun.core.models.measurement import FlagKind, ScorerResult, Tier
 from longrun.core.models.profile import PreferenceEntry, PreferenceProfile
 from longrun.core.preferences.floors import LTS_HARD
@@ -45,6 +47,7 @@ from longrun.core.scorers import services as services_mod
 from longrun.core.scorers import stop_density as stop_density_mod
 from longrun.core.scorers import surface as surface_mod
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, UNKNOWN_WAY_CONFIDENCE
+from longrun.core.scorers._hours import is_open
 from longrun.core.scorers.crossings import classify, crossings, grade_separated
 from longrun.core.scorers.hostility import segment_hostility, severity_for_level
 from longrun.core.scorers.legality import legality, violation_of
@@ -1113,6 +1116,93 @@ def test_an_absent_park_layer_degrades_one_value_not_the_scorer(tmp_path: Path) 
     assert _confidence(result, segments[0].id) < 1.0
     assert [e.kind for e in result.coverage if not e.checked] == ["urgent_care", "park_boundaries"]
     assert [e.kind for e in result.coverage if e.checked] == ["services"]
+
+
+class _CityList:
+    """A registry in which one city lists its own fountains and toilets."""
+
+    def __init__(self, *features: Feature, claims: bool = True) -> None:
+        self.features, self.claims = list(features), claims
+        self.asked: list[str] = []
+
+    def adapters_for(self, kind: Any, jurisdiction: Any) -> list[AdapterInfo]:
+        if kind != "park_facility" or not self.claims:
+            return []
+        return [AdapterInfo(name="portal.x", tier=3, kind=kind, source="portal_tempe")]
+
+    def fetch(self, kind: Any, jurisdictions: Any, polygon: Any, day: Any) -> FeatureSet:
+        self.asked += [j.id for j in jurisdictions]
+        answers = [
+            JurisdictionAnswer(
+                jurisdiction=j.id, kind=kind, checked=True, tier=3, adapter="portal.x"
+            )
+            for j in jurisdictions
+        ]
+        return FeatureSet.from_answers(self.features, answers)
+
+
+def _facility(lon: float, lat: float, **changes: Any) -> Feature:
+    values: dict[str, Any] = {
+        "kind": "park_facility",
+        "category": "drinking_fountain",
+        "geometry": {"type": "Point", "coordinates": [lon, lat]},
+        "tier": 3,
+        "confidence": 0.7,
+        "name": "Oak Park fountain",
+    }
+    return Feature(**(values | changes))
+
+
+def _in_a_city(root: Path, route: Route) -> None:
+    lons, lats = [p.lon for p in route.points], [p.lat for p in route.points]
+    around = box(min(lons) - 0.01, min(lats) - 0.01, max(lons) + 0.01, max(lats) + 0.01)
+    frame = gpd.GeoDataFrame(
+        [{"geoid": "0473000", "level": "place", "name": "Tempe", "statefp": "04"}],
+        geometry=[around],
+        crs="EPSG:4326",
+    )
+    frame.to_file(root / "boundaries.geojson", driver="GeoJSON")
+
+
+def test_a_citys_own_fountain_is_water_osm_did_not_have(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    """Scope 7.5's "local park-facility datasets as optional adapters"."""
+    root, route, segments = services_corridor
+    _in_a_city(root, route)
+    before = _summary(services_along(route, segments, _ctx(root)))["water_count"]
+    end = route.points[-1]
+    ctx = _ctx(root)
+    ctx.features = _CityList(
+        _facility(end.lon, end.lat, hours="Mo-Su 08:00:00-20:00:00"),
+        _facility(end.lon, end.lat + 0.02),  # over two kilometres off
+        _facility(end.lon, end.lat, category="bench"),
+    )
+
+    result = services_along(route, segments, ctx)
+
+    assert _summary(result)["water_count"] == before + 1
+    assert "Oak Park fountain" in {w.label for w in result.waypoints}
+    entry = next(e for e in result.coverage if e.kind == "park_facility")
+    # The publisher and not the kind, because the sheet credits a coverage entry's source.
+    assert (entry.source, entry.checked, entry.tier) == ("portal_tempe", True, 3)
+    found = find_services(route, ctx, categories=("water",))
+    assert found[-1].tags["opening_hours"] == "Mo-Su 08:00-20:00"
+    assert is_open(found[-1].tags["opening_hours"], datetime(2026, 9, 4, 7, 0)) is False
+
+
+def test_a_city_with_no_list_of_its_own_is_not_a_gap(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    root, route, segments = services_corridor
+    _in_a_city(root, route)
+    ctx = _ctx(root)
+    ctx.features = registry = _CityList(claims=False)
+
+    result = services_along(route, segments, ctx)
+
+    assert registry.asked == []
+    assert "park_facility" not in {e.kind for e in result.coverage}
 
 
 def test_services_along_never_flags(

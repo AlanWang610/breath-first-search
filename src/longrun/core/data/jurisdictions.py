@@ -437,7 +437,12 @@ def route_jurisdictions(route: Route, ctx: ScorerContext) -> JurisdictionScan:
 
 #: The kinds a scorer asks at plan time. `speed_survey` is not one: it is merged into the
 #: road data at region build (M18), so a plan never fetches it and a cassette never needs it.
-SCORED_KINDS: tuple[FeatureKind, ...] = ("closures", "trail_status", "access_hours")
+SCORED_KINDS: tuple[FeatureKind, ...] = (
+    "closures",
+    "trail_status",
+    "access_hours",
+    "park_facility",
+)
 
 
 def jurisdictions_for(kind: FeatureKind, scan: JurisdictionScan) -> list[Jurisdiction]:
@@ -446,13 +451,14 @@ def jurisdictions_for(kind: FeatureKind, scan: JurisdictionScan) -> list[Jurisdi
     Closures are published by DOTs and cities, which register against census boundaries,
     and by park agencies too, so every jurisdiction is asked. Trail status and access hours
     are properties of managed land, so only park agencies are. Speed surveys are municipal
-    and state road data, so only census boundaries. The scorers, the region build and
+    and state road data, and a city's list of its own fountains is the city's, so for both only
+    census boundaries. The scorers, the region build and
     `freeze-cassette` all ask through this, so a cassette records exactly the questions a
     plan will put.
     """
     if kind in ("trail_status", "access_hours"):
         return [j for j in scan.jurisdictions if j.source == "padus"]
-    if kind == "speed_survey":
+    if kind in ("speed_survey", "park_facility"):
         return [j for j in scan.jurisdictions if j.source == "tiger"]
     return list(scan.jurisdictions)
 

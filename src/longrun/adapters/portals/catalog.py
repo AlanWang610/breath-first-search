@@ -57,6 +57,7 @@ DEFAULT_CONFIDENCE: dict[str, float] = {
     "trail_status": 0.7,
     "access_hours": 0.7,
     "speed_survey": 0.85,
+    "park_facility": 0.7,
 }
 
 #: Why a place was not adopted for a kind. Closed, so the refusals can be counted and a
@@ -322,8 +323,10 @@ class CatalogEntry(BaseModel):
                 raise ValueError("every measure states its unit")
         elif self.measures:
             raise ValueError(f"only a speed survey maps measures, not {self.kind}")
-        if (self.kind == "access_hours") != (self.hours is not None):
-            raise ValueError("an access_hours dataset, and only one, maps hours")
+        if self.kind == "access_hours" and self.hours is None:
+            raise ValueError("an access_hours dataset maps hours")
+        if self.hours is not None and self.kind not in ("access_hours", "park_facility"):
+            raise ValueError(f"a {self.kind} dataset maps no hours")
         return self
 
     @property
