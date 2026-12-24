@@ -235,6 +235,12 @@ def test_a_watercourse_with_no_bridge_is_a_possible_crossing_at_low_confidence()
     assert entry is not None and entry.confidence == mod.CONFLATION_CONFIDENCE
 
 
+def test_an_unnamed_watercourse_is_not_called_nan() -> None:
+    """Most of the Ozarks' streams have no name, and a frame gives those a NaN."""
+    flow = _lines([{"permanent_identifier": "c", "gnis_name": float("nan")}], [_crossing_at(6.5)])
+    assert _run(_Layers(flowlines=flow)).flags[0].detail.startswith("an unnamed watercourse meets")
+
+
 def test_a_tagged_ford_is_a_different_and_stronger_claim() -> None:
     """`ford=yes` is somebody saying they have been there; the inferred crossing is not."""
     ways = _lines([{"way_id": 1, "highway": "path", "ford": "yes"}], [_crossing_at(0)])

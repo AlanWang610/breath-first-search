@@ -46,6 +46,7 @@ from longrun.core.scorers._common import (
     ROUTE_SUMMARY_ID,
     WAYS_LAYER,
     RouteFrame,
+    row_tags,
     segment_at,
     segment_tags,
     way_tags_in_corridor,
@@ -517,7 +518,7 @@ def _water(
             tags = segment_tags(segment, by_way) if by_way is not None else None
             if _is_separated(tags):
                 continue
-            named = str(row.get("gnis_name") or "an unnamed watercourse")
+            named = str(row_tags(row).get("gnis_name") or "an unnamed watercourse")
             where = f"{cum_m / 1000:.2f} km"
             here = LatLon(lat=point.y, lon=point.x)
             if tags is not None and _set(tags, "ford"):
