@@ -695,14 +695,23 @@ def test_a_page_about_somebody_else_is_not_nothing_closed(monkeypatch: pytest.Mo
     assert result.reason and "not about this jurisdiction" in result.reason
 
 
-def test_tier_four_does_not_read_a_speed_survey_and_charges_nothing() -> None:
+@pytest.mark.parametrize(
+    ("kind", "said"),
+    [
+        ("speed_survey", "does not read speed surveys"),
+        ("park_facility", "does not read park facilities"),
+    ],
+)
+def test_tier_four_refuses_a_kind_prose_cannot_hold_and_charges_nothing(
+    kind: Any, said: str
+) -> None:
     """A survey is a measured speed along a line; a reading of prose has neither, and every
     tier-4 survey failed `Feature`'s validator. Refused by name, and never charged."""
     registry = _registry(ModelExtractor(_book(UNCOVERED.id), fetch=_fetched))
 
-    found = registry.fetch("speed_survey", [UNCOVERED], CORRIDOR, DAY)
+    found = registry.fetch(kind, [UNCOVERED], CORRIDOR, DAY)
 
-    assert "does not read speed surveys" in (found.answers[0].reason or "")
+    assert said in (found.answers[0].reason or "")
     assert registry._fetches.get("speed_survey", 0) == 0
 
 

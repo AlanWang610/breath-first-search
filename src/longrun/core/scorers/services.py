@@ -474,8 +474,11 @@ def _cover(
         )
     if facilities is not None:
         for answer in facilities.found.answers:
-            source = facilities.sources.get(answer.adapter or "", FACILITY_KIND)
-            result.coverage.append(answer.coverage(source))
+            # An answer two lists gave names both, and each is owed its own credit.
+            names = (answer.adapter or "").split("; ") if answer.checked else [""]
+            result.coverage += [
+                answer.coverage(facilities.sources.get(name, FACILITY_KIND)) for name in names
+            ]
     if parks_checked:
         record_coverage(
             result,
