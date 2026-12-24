@@ -135,10 +135,14 @@ def test_a_demolished_building_goes_and_another_regions_stay(
     from longrun.core.data import overture
 
     def load(region: str, bounds: tuple[float, float, float, float], **at: float) -> None:
-        rows = [(name, 12.5, None, box(x, 0.1, x + 0.001, 0.101).wkb) for name, x in at.items()]
+        rows = [
+            (name, 12.5, None, box(x, 0.1, x + 0.001, 0.101).wkb, ["ODbL-1.0"])
+            for name, x in at.items()
+        ]
         monkeypatch.setattr(overture, "_open", lambda: _Duck(rows))
         area = BBox(min_lon=bounds[0], min_lat=bounds[1], max_lon=bounds[2], max_lat=bounds[3])
-        overture.load_buildings(conn, region, area, release="2026-12-16.0", schema=SCHEMA)
+        loaded = overture.load_buildings(conn, region, area, release="2026-12-16.0", schema=SCHEMA)
+        assert loaded.count == len(at) and loaded.licences == {"ODbL-1.0": len(at)}
 
     load(THERE, THERE_BOX, there=10.2)
     load(HERE, HERE_BOX, kept=0.2, gone=0.6)

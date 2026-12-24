@@ -21,6 +21,8 @@ exists.
 
 from __future__ import annotations
 
+import collections
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -47,6 +49,27 @@ COLUMNS = ("id", "height", "num_floors", "geometry")
 
 #: Rows taken from duckdb at a time, so memory is a property of this and not of the region.
 BATCH_ROWS = 50_000
+
+
+#: What Overture publishes the buildings theme under: it contains OSM's buildings, so the
+#: whole theme is ODbL. Every record also names its own, which `load_buildings` tallies.
+BUILDINGS_LICENCE = "ODbL-1.0"
+
+
+@dataclass
+class BuildingsLoad:
+    """What a region's load brought in, and under what (scope 14: "check per theme at
+    ingest; record in manifest")."""
+
+    count: int = 0
+    licences: collections.Counter[str] = field(default_factory=collections.Counter)
+
+    def licence_line(self) -> str:
+        """The licences found, and a warning when the plan sheet's credit does not cover one."""
+        found = ", ".join(f"{name} {n:,}" for name, n in self.licences.most_common())
+        other = sorted(set(self.licences) - {BUILDINGS_LICENCE})
+        warning = f"; NOT COVERED by the sheet's credit: {', '.join(other)}" if other else ""
+        return f"overture buildings licence: {found or 'none stated'}{warning}"
 
 
 def releases_in(listing: str) -> list[str]:
@@ -87,7 +110,8 @@ def buildings_query(bbox: BBox, release: str) -> str:
     """
     columns = ", ".join(c for c in COLUMNS if c != "geometry")
     return f"""
-        SELECT {columns}, ST_AsWKB(geometry) AS wkb
+        SELECT {columns}, ST_AsWKB(geometry) AS wkb,
+               list_distinct(list_transform(sources, s -> s.license)) AS licences
         FROM read_parquet('{S3_ROOT}/{release}/{BUILDINGS_PATH}', filename = true,
                           hive_partitioning = 1)
         WHERE bbox.xmin BETWEEN {bbox.min_lon} AND {bbox.max_lon}
@@ -135,7 +159,7 @@ def load_buildings(
     *,
     release: str | None = None,
     schema: str = "overture",
-) -> int:
+) -> BuildingsLoad:
     """Load a region's buildings into `overture.buildings` (scope 5, 13 step 2).
 
     Streamed from duckdb into `COPY` in batches, never held as a frame: the Bay Area is
@@ -161,16 +185,17 @@ def load_buildings(
             "CREATE TEMP TABLE stage_buildings "
             "(id text, height real, num_floors integer, wkb bytea)"
         )
-        staged = 0
+        loaded = BuildingsLoad()
         with cursor.copy(
             "COPY pg_temp.stage_buildings (id, height, num_floors, wkb) FROM STDIN"
         ) as copy:
             while rows := result.fetchmany(BATCH_ROWS):
                 for row in rows:
                     copy.write_row((row[0], row[1], row[2], bytes(row[3])))
-                staged += len(rows)
+                    loaded.licences.update(row[4] or ["not stated"])
+                loaded.count += len(rows)
         source.close()
-        if staged:
+        if loaded.count:
             cursor.execute(
                 f"INSERT INTO {table} (id, height, num_floors, geom) "
                 "SELECT id, height, num_floors, geom FROM (SELECT DISTINCT ON (id) id, height, "
@@ -200,7 +225,7 @@ def load_buildings(
             (schema, region, f"{VINTAGE_PREFIX}{release}", f"{S3_ROOT}/{release}/theme=buildings"),
         )
     connection.commit()
-    return staged
+    return loaded
 
 
 def freeze_buildings(bbox: BBox, path: Path, release: str | None = None) -> int:
@@ -214,10 +239,12 @@ def freeze_buildings(bbox: BBox, path: Path, release: str | None = None) -> int:
 
 
 __all__ = [
+    "BUILDINGS_LICENCE",
     "BUILDINGS_PATH",
     "COLUMNS",
     "S3_LISTING",
     "S3_ROOT",
+    "BuildingsLoad",
     "buildings_query",
     "fetch_buildings",
     "freeze_buildings",

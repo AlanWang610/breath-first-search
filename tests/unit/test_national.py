@@ -597,3 +597,15 @@ def test_overture_releases_are_read_from_the_bucket_listing() -> None:
         "<Prefix>release/2026-11-18.0/</Prefix><Prefix>release/notes/</Prefix>"
     )
     assert releases_in(listing) == ["2026-11-18.0", "2026-12-16.0"]
+
+
+def test_a_building_under_a_licence_the_sheet_does_not_credit_is_said() -> None:
+    """Scope 14: Overture's licence is checked per theme at ingest."""
+    from collections import Counter
+
+    from longrun.core.data.overture import BuildingsLoad
+
+    usual = BuildingsLoad(3, Counter({"ODbL-1.0": 3})).licence_line()
+    assert usual == "overture buildings licence: ODbL-1.0 3"
+    odd = BuildingsLoad(3, Counter({"ODbL-1.0": 2, "CC-BY-4.0": 1})).licence_line()
+    assert odd.endswith("NOT COVERED by the sheet's credit: CC-BY-4.0")

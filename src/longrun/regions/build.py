@@ -339,6 +339,7 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     before = ctx.manifest.steps.get("layers")
     counts: dict[str, int] = dict(before.counts) if before and ctx.refresh else {}
     blocked: list[str] = []
+    notes: list[str] = []
 
     if not ctx.wants("osm"):
         pass
@@ -428,8 +429,10 @@ def step_layers(ctx: BuildContext) -> StepRecord:
         from longrun.core.data.overture import load_buildings
 
         if ctx.wants("buildings"):
-            counts["buildings"] = load_buildings(ctx.connection, ctx.spec.name, box)
-            ctx.log(f"  overture: {counts['buildings']:,} building(s)")
+            buildings = load_buildings(ctx.connection, ctx.spec.name, box)
+            counts["buildings"] = buildings.count
+            ctx.log(f"  overture: {buildings.count:,} building(s)")
+            notes.append(buildings.licence_line())
     except ImportError as exc:
         blocked.append(f"overture ({exc}; `uv sync --extra ingest`)")
 
@@ -453,7 +456,9 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     assert TIGER  # the spec is what the loaders write against; keep the import honest
     return StepRecord(
         status="done" if counts else "blocked",
-        detail="not loaded: " + "; ".join(blocked) if blocked else "all sources loaded",
+        detail="; ".join(
+            ["not loaded: " + "; ".join(blocked) if blocked else "all sources loaded", *notes]
+        ),
         counts=counts,
     )
 

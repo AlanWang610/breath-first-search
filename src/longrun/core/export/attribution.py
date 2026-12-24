@@ -40,7 +40,9 @@ LICENCES: dict[str, SourceLicence] = {
     ),
     "overture": SourceLicence(
         source="overture",
-        licence="mixed by theme (ODbL / CDLA-Permissive)",
+        # The buildings theme, which is the one read under this name. Overture is mixed by
+        # theme (scope 14), and each record's own licence is tallied when a region loads it.
+        licence="ODbL 1.0 (buildings theme)",
         attribution="Overture Maps Foundation",
         share_alike=True,
     ),
