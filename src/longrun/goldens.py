@@ -124,6 +124,9 @@ def golden_args(directory: Path, out_dir: Path) -> list[str]:
         str(directory / "snapshot.json"),
         "--cache",
         str(directory / "cache.sqlite"),
+        # The person running this may have a history and notes of their own, and a plan
+        # judged against `expected.json` may not hold them (ADR 0071).
+        "--no-standing",
     ]
     routed = bool(request.get("from") or request.get("say"))
     if routed:

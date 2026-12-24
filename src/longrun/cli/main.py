@@ -7,7 +7,10 @@ layers land; the module exists from the first commit so `[project.scripts]` reso
 
 from __future__ import annotations
 
+from typing import Any
+
 import typer
+from typer.core import TyperGroup
 
 from longrun import __version__
 from longrun.cli import (
@@ -29,8 +32,24 @@ from longrun.cli import (
     tune,
 )
 
+
+class _Reported(TyperGroup):
+    """A profile, floors or notes file that will not do is an `error:` line, whoever read it."""
+
+    def invoke(self, ctx: Any) -> Any:
+        from longrun.core.preferences.floors import FloorViolation
+        from longrun.core.preferences.store import ProfileError
+
+        try:
+            return super().invoke(ctx)
+        except (ProfileError, FloorViolation) as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from exc
+
+
 app = typer.Typer(
     name="longrun",
+    cls=_Reported,
     help="Verified routes and plan sheets for 20-100 km runs.",
     no_args_is_help=True,
     add_completion=False,

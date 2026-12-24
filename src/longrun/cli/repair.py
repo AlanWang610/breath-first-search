@@ -28,6 +28,7 @@ from longrun.core.models.plan import Manifest, Plan, SnapshotPins
 from longrun.core.models.request import PlanRequest
 from longrun.core.models.routing import NO_ROUTER, NOT_REQUESTED, CueSheet
 from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.preferences.standing import Standing, standing_for
 from longrun.core.preferences.store import load_profile
 from longrun.core.routing.custom_model import DrawnWith
 from longrun.runtime import open_context
@@ -38,6 +39,11 @@ def repair(
     date: datetime = typer.Option(..., "--date", formats=["%Y-%m-%d"], help="Run date."),
     start: str = typer.Option("07:00", "--start", help="Start time, HH:MM."),
     profile_path: Path | None = typer.Option(None, "--profile", help="Preference profile YAML."),
+    no_standing: bool = typer.Option(
+        False,
+        "--no-standing",
+        help="Leave out the raised floors, notes and known roads kept beside the profile.",
+    ),
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
     snapshot_path: Path | None = typer.Option(
         None, "--snapshot", help="Data-snapshot pins (JSON), recorded in the manifest."
@@ -101,6 +107,7 @@ def repair(
         remote_rasters=remote_rasters,
         utc_offset=utc_offset,
         out=out,
+        standing=standing_for(profile_path, leave_out=no_standing),
     )
 
 
@@ -121,6 +128,7 @@ def score_route(
     cache: Any = None,
     budget: Any = None,
     drawn_with: DrawnWith | None = None,
+    standing: Standing | None = None,
 ) -> Plan:
     """Score one route and render its sheet. The one pipeline both modes run through.
 
@@ -148,6 +156,7 @@ def score_route(
         start_window=request.start_window,
         cache=cache,
         budget=budget,
+        standing=standing,
     ) as ctx:
         # `None` for repair's own line, which no router drew; `plan --rounds 0` passes the
         # vector its opening route was drawn with.

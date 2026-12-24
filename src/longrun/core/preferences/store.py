@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -167,6 +167,14 @@ _STATED_RANGE: dict[str, tuple[float, float]] = {
 }
 
 
+def _numbers(value: Any) -> Iterator[tuple[str, float]]:
+    """Every number in an entry's value, with the name of the part it is."""
+    parts = value.model_dump() if hasattr(value, "model_dump") else {"": value}
+    for name, part in parts.items():
+        if isinstance(part, float):
+            yield (f".{name}" if name else ""), part
+
+
 def state_entry(
     profile: PreferenceProfile,
     key: str,
@@ -210,6 +218,9 @@ def state_entry(
     if key in _STATED_RANGE and not (math.isfinite(number) and low <= number <= high):
         limit = f"at least {low:g}" if high == float("inf") else f"between {low:g} and {high:g}"
         raise ProfileError(f"{key} must be {limit}, not {number:g}")
+    for part, given in _numbers(getattr(stated, key).value):
+        if not math.isfinite(given):
+            raise ProfileError(f"{key}{part} must be a finite number, not {given:g}")
     return _check_floors(stated)
 
 

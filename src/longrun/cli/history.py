@@ -56,7 +56,7 @@ def ingest_history(
     """Derive a pacing curve from run history."""
     from longrun.core.pacing.history import ingest
     from longrun.core.preferences.inferred import inferred_entries
-    from longrun.core.preferences.standing import save_accepted
+    from longrun.core.preferences.standing import save_accepted, standing_dir
     from longrun.core.preferences.store import describe_entry, load_profile, save_entry
 
     if not source.exists():
@@ -129,7 +129,8 @@ def ingest_history(
     for key, entry in entries.items():
         typer.echo(f"wrote {key} to {save_entry(key, entry, profile_path)}")
     if history.way_runs:
-        typer.echo(f"wrote {save_accepted(history.way_runs, on=_today())}")
+        beside = standing_dir(profile_path)
+        typer.echo(f"wrote {save_accepted(history.way_runs, on=_today(), directory=beside)}")
 
 
 def read_source(source: Path, *, quiet: bool = False) -> tuple[list[Activity], list[str]]:

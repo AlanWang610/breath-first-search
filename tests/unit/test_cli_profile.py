@@ -26,8 +26,16 @@ from longrun.core.models.profile import Provenance
 from longrun.core.pacing.curves import PacingCurves, RunHabits, start_or_usual
 from longrun.core.pacing.history import History
 from longrun.core.preferences.inferred import inferred_entries
-from longrun.core.preferences.standing import load_notes, load_standing
+from longrun.core.preferences.standing import (
+    Standing,
+    add_note,
+    load_notes,
+    load_standing,
+    raise_floor,
+    standing_dir,
+)
 from longrun.core.preferences.store import load_defaults, load_profile, state_entry
+from longrun.goldens import DEFAULT_GOLDENS_DIR, golden_args
 
 __all__ = ["plan_file"]
 
@@ -346,3 +354,80 @@ def test_accepted_roads_are_evidence_and_never_an_answer(
 def test_history_evidence_needs_a_router_and_a_source(tmp_path: Path) -> None:
     assert "--router" in _longrun("tune", "--history", str(tmp_path), code=2)
     _longrun("tune", "--history", str(tmp_path / "no"), "--router", "http://x", code=2)
+
+
+# --- what review #11 found ----------------------------------------------------------
+
+
+def test_the_command_line_refuses_what_is_not_a_number() -> None:
+    assert "finite" in _longrun("profile", "floor", "wbgt_hard_c", "nan", code=2)
+    assert load_standing().floors.wbgt_hard_c == 30.0
+    for value in (".inf", "-.inf", ".nan"):
+        assert "sun.pivot_c" in _longrun("profile", "set", "sun.pivot_c", value, code=2)
+    assert load_profile() == load_defaults()
+
+
+def test_what_is_kept_beside_a_profile_follows_the_profile_named(
+    archive: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import longrun.core.routing.graphhopper as graphhopper
+
+    monkeypatch.setattr(graphhopper, "GraphHopperRouter", lambda _url: _Graph())
+    other = tmp_path / "other"
+    named = ("--profile", str(other / "profile.yaml"))
+    _longrun("ingest-history", str(archive), "--router", "http://x", "--save", *named)
+    _longrun("notes", "add", "loose dog", "--way", "7", *named)
+    _longrun("profile", "floor", "dry_gap_hard_min", "90", *named)
+
+    assert {p.name for p in other.iterdir()} >= {
+        "accepted_roads.yaml",
+        "place_notes.yaml",
+        "floors.yaml",
+    }
+    assert load_standing() == Standing(), "nothing landed beside the runner's own profile"
+    assert "loose dog" in _longrun("notes", "list", *named)
+    assert "place notes: 1" in _longrun("profile", "show", *named)
+    _longrun("notes", "remove", "n1", *named)
+    assert "no notes" in _longrun("notes", "list", *named)
+
+
+class _Opened(Exception):
+    pass
+
+
+@pytest.mark.parametrize("golden", ["synthetic-hazards", "kc-say"])
+def test_a_golden_is_run_without_what_its_reader_has_standing(
+    golden: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`label show` runs this argv on the machine of a person with a history and notes, and
+    the plan they judge has to be the one `expected.json` was written from (ADR 0048)."""
+    import longrun.cli.repair as repair
+    import longrun.runtime as runtime
+
+    raise_floor("lts_hard", 2)
+    add_note("mine", way_id=1)
+    seen: list[Any] = []
+
+    def opened(**given: Any) -> Any:
+        seen.append(given["standing"])
+        raise _Opened
+
+    monkeypatch.setattr(repair, "open_context", opened)
+    monkeypatch.setattr(runtime, "open_context", opened)
+    args = golden_args(DEFAULT_GOLDENS_DIR / golden, tmp_path / "out")
+    for argv in (args, [arg for arg in args if arg != "--no-standing"]):
+        result = runner.invoke(app, argv, env={"LONGRUN_OFFLINE": "1"})
+        assert isinstance(result.exception, _Opened), result.output
+    as_golden, as_runner = seen
+    assert as_golden == Standing()
+    # Asked for with that profile and no flag: its notes, which are none, and their own floor.
+    assert as_runner.notes == () and as_runner.floors.lts_hard == 2
+
+
+def test_a_floors_file_that_will_not_do_is_one_line_naming_it() -> None:
+    home = standing_dir()
+    home.mkdir(parents=True)
+    (home / "floors.yaml").write_text("lts_hard: 5\n")
+    args = golden_args(DEFAULT_GOLDENS_DIR / "synthetic-hazards", home)
+    out = _longrun(*(arg for arg in args if arg != "--no-standing"), code=2)
+    assert out.startswith("error: ") and "floors.yaml" in out and "Traceback" not in out

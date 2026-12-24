@@ -47,7 +47,7 @@ NoteEffect = Literal["avoid", "good", "note"]
 class PlaceNote(BaseModel):
     """One note about one way, or about everything within an area."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
     id: str
     note: str = Field(min_length=1)
@@ -99,25 +99,43 @@ class Standing:
 NOTHING_STANDING = Standing()
 
 
-def standing_dir() -> Path:
-    """The directory the profile lives in, `LONGRUN_PROFILE_PATH` included."""
-    return profile_path_from_env().parent
+def standing_dir(profile_path: Path | None = None) -> Path:
+    """The directory the profile in use lives in: `--profile`, then `LONGRUN_PROFILE_PATH`."""
+    return (profile_path or profile_path_from_env()).parent
 
 
 def load_standing(directory: Path | None = None) -> Standing:
-    """All three files, from beside the profile unless told where."""
+    """All three files, from beside the profile unless told where.
+
+    Notes and roads are the named directory's alone. Floors are the stricter of it and the
+    runner's own, limit by limit: pointing at another profile is not a way to loosen one.
+    """
     where = directory or standing_dir()
     raw = _read(where / ACCEPTED_FILE)
     try:
         accepted = {int(way): int(runs) for way, runs in (raw.get("ways") or {}).items()}
     except (AttributeError, TypeError, ValueError) as exc:
         raise ProfileError(f"{where / ACCEPTED_FILE}: ways must map way ids to runs") from exc
-    return Standing(floors=load_floors(where), notes=tuple(load_notes(where)), accepted=accepted)
+    here, own = load_floors(where), load_floors()
+    # Every floor is stricter when it is lower (`SafetyFloors._no_loosening`).
+    floors = SafetyFloors.tighten(
+        **{key: min(getattr(here, key), getattr(own, key)) for key in SafetyFloors.model_fields}
+    )
+    return Standing(floors=floors, notes=tuple(load_notes(where)), accepted=accepted)
+
+
+def standing_for(profile_path: Path | None, *, leave_out: bool = False) -> Standing:
+    """What one command's plan is scored against. `leave_out` is how a golden is run: with
+    the shipped floors and nobody's notes or roads, whoever is running it."""
+    return NOTHING_STANDING if leave_out else load_standing(standing_dir(profile_path))
 
 
 def load_floors(directory: Path | None = None) -> SafetyFloors:
     path = (directory or standing_dir()) / FLOORS_FILE
-    return _tightened(_read(path), path)
+    try:
+        return _tightened(_read(path), path)
+    except FloorViolation as exc:
+        raise FloorViolation(f"{path}: {exc}") from exc
 
 
 def raise_floor(name: str, value: float, directory: Path | None = None) -> SafetyFloors:
@@ -248,4 +266,5 @@ __all__ = [
     "remove_note",
     "save_accepted",
     "standing_dir",
+    "standing_for",
 ]

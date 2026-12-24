@@ -30,6 +30,7 @@ profile_app = typer.Typer(help="What you prefer: show it, change it.", no_args_i
 notes_app = typer.Typer(help="Notes on ways and places you know.", no_args_is_help=True)
 
 _PROFILE = typer.Option(None, "--profile", help="Preference profile YAML.")
+_BESIDE = typer.Option(None, "--profile", help="The profile this is kept beside.")
 
 
 @contextmanager
@@ -48,12 +49,12 @@ def _refusals() -> Iterator[None]:
 @profile_app.command("show")
 def show(profile_path: Path | None = _PROFILE) -> None:
     """Every entry, who said it, and the safety floors beside them."""
-    from longrun.core.preferences.standing import load_standing
+    from longrun.core.preferences.standing import load_standing, standing_dir
     from longrun.core.preferences.store import describe_entry, load_profile
     from longrun.core.preferences.wording import AXIS_MEANINGS
 
     with _refusals():
-        profile, standing = load_profile(profile_path), load_standing()
+        profile, standing = load_profile(profile_path), load_standing(standing_dir(profile_path))
     for key, meaning in AXIS_MEANINGS.items():
         typer.echo(f"{key}: {describe_entry(getattr(profile, key))}")
         typer.echo(f"    {meaning}")
@@ -154,15 +155,16 @@ def floor(
     value: float = typer.Argument(..., help="The stricter limit."),
 ) -> None:
     """Raise a safety floor. One that would loosen it is refused."""
-    from longrun.core.preferences.standing import raise_floor
+    from longrun.core.preferences.standing import raise_floor, standing_dir
 
     with _refusals():
-        floors = raise_floor(name, value)
+        floors = raise_floor(name, value, standing_dir(profile_path))
     typer.echo(f"{name} is now {getattr(floors, name):g} on every plan")
 
 
 @notes_app.command("add")
 def add(
+    profile_path: Path | None = _BESIDE,
     note: str = typer.Argument(..., help='What you know: "overgrown in summer".'),
     way: int | None = typer.Option(None, "--way", help="OSM way id."),
     at: str | None = typer.Option(None, "--at", help="A point as lat,lon, with --radius."),
@@ -174,7 +176,7 @@ def add(
     severity: float = typer.Option(0.5, "--severity", help="How much an avoid counts, 0 to 1."),
 ) -> None:
     """Write a note about a way or an area. Hostility reads it on every plan."""
-    from longrun.core.preferences.standing import add_note
+    from longrun.core.preferences.standing import add_note, standing_dir
 
     given = [way is not None, at is not None, area is not None, plan_path is not None]
     if sum(given) != 1 or (plan_path is None) != (km is None):
@@ -183,23 +185,24 @@ def add(
     where: dict[str, Any] = {"effect": effect, "severity": severity}
     if plan_path is not None and km is not None:
         where.update(_on_plan(plan_path, km * 1000.0))
+    profile_path: Path | None = _BESIDE,
     elif way is not None:
         where["way_id"] = way
     else:
         where["area"] = [_point(text) for text in (at or area or "").split()]
         where["radius_m"] = radius
     with _refusals():
-        added = add_note(note, on=_today(), **where)
+        added = add_note(note, on=_today(), directory=standing_dir(profile_path), **where)
     typer.echo(f"{added.id}: {added.note} ({added.effect}, {_where(added)})")
 
 
 @notes_app.command("list")
-def list_command() -> None:
+def list_command(profile_path: Path | None = _BESIDE) -> None:
     """Every note."""
-    from longrun.core.preferences.standing import load_notes
+    from longrun.core.preferences.standing import load_notes, standing_dir
 
     with _refusals():
-        notes = load_notes()
+        notes = load_notes(standing_dir(profile_path))
     for note in notes:
         typer.echo(f"{note.id}: {note.note} ({note.effect}, {_where(note)})")
     if not notes:
@@ -207,12 +210,15 @@ def list_command() -> None:
 
 
 @notes_app.command("remove")
-def remove(note_id: str = typer.Argument(..., help="The note's id, as `list` prints it.")) -> None:
+def remove(
+    note_id: str = typer.Argument(..., help="The note's id, as `list` prints it."),
+    profile_path: Path | None = _BESIDE,
+) -> None:
     """Take a note back."""
-    from longrun.core.preferences.standing import remove_note
+    from longrun.core.preferences.standing import remove_note, standing_dir
 
     with _refusals():
-        gone = remove_note(note_id)
+        gone = remove_note(note_id, standing_dir(profile_path))
     typer.echo(f"removed {gone.id}: {gone.note}")
 
 

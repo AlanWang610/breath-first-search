@@ -45,6 +45,7 @@ from longrun.core.preferences.standing import (
     remove_note,
     save_accepted,
     standing_dir,
+    standing_for,
 )
 from longrun.core.preferences.store import ProfileError, load_defaults, state_entry
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
@@ -418,3 +419,54 @@ def test_a_route_summary_measurement_type_is_unchanged(busy: Any) -> None:
     )
     noted = _score(busy, accepted={1: 2})
     assert _summary(noted) == plain.values
+
+
+# --- what review #11 found ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("floor", ["wbgt_hard_c", "crossing_hard_speed_kph", "dry_gap_hard_min"])
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_a_floor_that_is_not_a_number_is_refused_typed_or_written(floor: str, value: str) -> None:
+    """Every comparison with NaN is false, so as a floor it passed and then flagged nothing."""
+    with pytest.raises(ProfileError, match="finite"):
+        raise_floor(floor, float(value))
+    assert not (standing_dir() / FLOORS_FILE).exists()
+    standing_dir().mkdir(parents=True)
+    (standing_dir() / FLOORS_FILE).write_text(f"{floor}: {value.replace('nan', '.nan')}\n")
+    if value != "nan":
+        (standing_dir() / FLOORS_FILE).write_text(f"{floor}: {value.replace('inf', '.inf')}\n")
+    with pytest.raises(ProfileError, match="finite"):
+        load_standing()
+
+
+def test_a_note_takes_no_infinite_radius() -> None:
+    here = [LatLon(lat=39.0, lon=-94.0)]
+    with pytest.raises(ProfileError, match="finite"):
+        add_note("everywhere", area=here, radius_m=float("inf"))
+
+
+def test_another_profile_brings_its_own_notes_and_never_a_looser_floor(tmp_path: Path) -> None:
+    raise_floor("wbgt_hard_c", 27.0)
+    add_note("mine", way_id=1)
+    save_accepted({1: 5})
+    other = tmp_path / "other"
+    raise_floor("wbgt_hard_c", 29.0, other)
+    raise_floor("dry_gap_hard_min", 90.0, other)
+    add_note("theirs", way_id=2, directory=other)
+
+    held = standing_for(other / "profile.yaml")
+    assert [note.note for note in held.notes] == ["theirs"]
+    assert held.accepted == {}
+    assert (held.floors.wbgt_hard_c, held.floors.dry_gap_hard_min) == (27.0, 90.0)
+    assert standing_for(None).notes[0].note == "mine"
+    assert standing_for(None, leave_out=True) == Standing()
+
+
+def test_a_hard_flag_is_severity_one_where_the_floor_was_raised_too(tmp_path: Path) -> None:
+    ctx = dataclasses.replace(_ctx(tmp_path), standing=Standing(floors=SafetyFloors(lts_hard=2)))
+    route = _route(5)
+    _write_ways(tmp_path, route, [1] * 5, {1: {"highway": "tertiary", "maxspeed": "25 mph"}})
+    result = segment_hostility(route, _segments(route, [1] * 5), ctx)
+    hard = [flag for flag in result.flags if flag.kind is FlagKind.HARD]
+    assert hard and hard[0].reason_code == "lts_2"
+    assert {flag.severity for flag in hard} == {1.0}

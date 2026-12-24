@@ -41,6 +41,7 @@ from longrun.core.models.geometry import LatLon
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import PlanRequest, TimeWindow
 from longrun.core.pacing.curves import start_or_usual
+from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
 from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
@@ -103,6 +104,11 @@ def plan(
         None, "--region", help="Region whose graph to route on. Default: from the waypoints."
     ),
     profile_path: Path | None = typer.Option(None, "--profile", help="Preference profile YAML."),
+    no_standing: bool = typer.Option(
+        False,
+        "--no-standing",
+        help="Leave out the raised floors, notes and known roads kept beside the profile.",
+    ),
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
     snapshot_path: Path | None = typer.Option(None, "--snapshot", help="Data-snapshot pins."),
     out: Path | None = typer.Option(None, "--out", help="Directory for outputs."),
@@ -314,6 +320,7 @@ def plan(
             # alternative's - was drawn with the same model, so each sheet says the same.
             "drawn_with": drawn,
         }
+            "standing": standing_for(profile_path, leave_out=no_standing),
 
         if rounds > 0:
             # The model goes with the loop, not into `shared`: `score_route` scores one pass
@@ -480,6 +487,7 @@ def _iterate(
         budget=shared["budget"],
         start_window=request.start_window,
     ) as ctx:
+        standing=shared["standing"],
         outcome = plan_route(
             request,
             ctx,

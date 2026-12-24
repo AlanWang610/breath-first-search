@@ -152,7 +152,8 @@ def segment_hostility(
                     segment_id=segment.id,
                     kind=FlagKind.HARD,
                     tier=Tier.SAFETY,
-                    severity=severity,
+                    # 1.0 as every hard flag is, where the runner raised the floor too.
+                    severity=1.0,
                     reason_code=f"lts_{lts.level}",
                     detail=f"LTS {lts.level} ({'; '.join(lts.reasons)})",
                 )
