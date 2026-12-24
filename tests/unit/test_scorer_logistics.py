@@ -59,8 +59,9 @@ def _etas(route: Route) -> list[datetime]:
 
 
 class _Layers:
-    def __init__(self, **frames: Any) -> None:
+    def __init__(self, *, vintage: str | None = None, **frames: Any) -> None:
         self._frames = frames
+        self._vintage = vintage
 
     def _get(self, layer: str) -> Any:
         if layer not in self._frames:
@@ -83,7 +84,7 @@ class _Layers:
         return layer in self._frames
 
     def vintage(self, layer: str) -> str | None:
-        return None
+        return self._vintage
 
 
 class _Rasters:
@@ -459,18 +460,21 @@ def _run_cell(layers: Any, points: int = 41) -> Any:
     return cells.cell_coverage(route, _segments(route), _ctx(layers), _etas(route))
 
 
-def test_cell_coverage_names_the_blocker_rather_than_the_absence() -> None:
-    """A source nobody can load and a source nobody has loaded read the same on a sheet
-    unless the reason says which.
-
-    The blocker is not a credential: the FCC publishes this openly and serves 403 to every
-    non-browser client, so it is a manual download nobody has made. Corrected 2026-09-22,
-    and this assertion is what had pinned the wrong claim in place."""
+def test_cell_coverage_names_both_sources_when_neither_answers() -> None:
+    """The download nobody has made and the map that did not answer are two things to fix,
+    and the first is a browser errand rather than a credential (ADR 0076)."""
     result = _run_cell(_Layers())
     entry = result.coverage[0]
     assert not entry.checked
-    assert "FCC" in (entry.reason or "")
-    assert "no region build has loaded one" in (entry.reason or "")
+    assert "browser download" in (entry.reason or "")
+    assert "not in the cassette" in (entry.reason or "")
+
+
+def test_a_table_another_region_loaded_is_not_a_dead_zone_here() -> None:
+    """The table exists in every region's database the moment one region loads a file. An
+    empty answer with nothing recorded as loaded here used to read as dark end to end."""
+    result = _run_cell(_Layers(cell_coverage=_frame([], [])), points=121)
+    assert not result.flags and not result.coverage[0].checked
 
 
 def test_a_route_inside_coverage_reports_no_gap() -> None:
@@ -505,11 +509,11 @@ def test_a_long_dark_stretch_is_flagged_and_a_short_one_is_not() -> None:
     from longrun.core.scorers import cell_coverage as cells
 
     nothing = _frame([], [])
-    short = _run_cell(_Layers(cell_coverage=nothing), points=21)
+    short = _run_cell(_Layers(cell_coverage=nothing, vintage="fcc-bdc-2025-06-30"), points=21)
     assert _summary(short)["dark_fraction"] == 1.0
     assert not short.flags, "880 m is under the gap threshold"
 
-    long_route = _run_cell(_Layers(cell_coverage=nothing), points=121)
+    long_route = _run_cell(_Layers(cell_coverage=nothing, vintage="fcc-bdc-2025-06-30"), points=121)
     assert long_route.flags
     assert {f.reason_code for f in long_route.flags} == {"no_signal_gap"}
     assert _summary(long_route)["longest_gap_m"] >= cells.GAP_FLAG_M
