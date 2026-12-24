@@ -95,6 +95,7 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         from longrun.core.models.plan import Plan
         from longrun.core.plan.refresh import rescore_plan
+        from longrun.core.plan.versions import store_plan
         from longrun.tools.base import scoring_context, start_of
 
         stored = Plan.model_validate_json(_Path(plan_path).read_text(encoding="utf-8"))
@@ -103,7 +104,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         with scoring_context(pinned, stored.route, start_at) as ctx:
             out = rescore_plan(stored, ctx, start_at=start_at)
         if write:
-            _Path(plan_path).write_text(out.plan.model_dump_json(indent=2), encoding="utf-8")
+            store_plan(out.plan, _Path(plan_path))
         return {
             "plan_id": out.plan.id,
             "was": stored.request.date.isoformat(),

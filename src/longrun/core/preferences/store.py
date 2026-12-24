@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import ValidationError
 
-from longrun.core.models.profile import PreferenceEntry, PreferenceProfile
+from longrun.core.models.profile import PreferenceEntry, PreferenceProfile, Provenance
 from longrun.core.preferences.floors import check_traffic_tolerance, check_water_gap
 
 DEFAULTS_PATH = Path(__file__).with_name("defaults.yaml")
@@ -43,6 +45,32 @@ def profile_path_from_env(env: Mapping[str, str] | None = None) -> Path:
     source = os.environ if env is None else env
     configured = source.get(PROFILE_PATH_ENV_VAR, "").strip()
     return Path(configured).expanduser() if configured else USER_PROFILE_PATH
+
+
+#: The scope 6.3 axes a runner may state. `pacing` and `routing` are derived, and the safety
+#: floors are not in the profile at all (`floors.py`).
+STATABLE = (
+    "sun",
+    "water_gap_max_min",
+    "toilet_gap_max_min",
+    "carry_capacity_ml",
+    "traffic_tolerance",
+    "surface",
+    "grade",
+    "detour_tolerance_pct",
+    "stops_tolerance",
+    "darkness_tolerance",
+    "scenery_vs_directness",
+)
+
+_AT_LEAST: dict[str, float] = {
+    "water_gap_max_min": 1,
+    "toilet_gap_max_min": 1,
+    "carry_capacity_ml": 0,
+    "traffic_tolerance": 1,
+    "detour_tolerance_pct": 0,
+    "stops_tolerance": 0,
+}
 
 
 class ProfileError(ValueError):
@@ -145,6 +173,67 @@ def save_entry(
     staging.write_text(text, encoding="utf-8", newline="")
     staging.replace(target)
     return target
+
+
+def state_entry(
+    profile: PreferenceProfile,
+    key: str,
+    value: Any,
+    *,
+    on: date,
+    weight: float | None = None,
+) -> PreferenceProfile:
+    """The profile with `key` as the runner now states it: validated, floor-checked, `stated`.
+
+    The one function a preference panel, a chat reply and a command all call to turn "this is
+    what I want" into an entry `save_entry` can write. It writes nothing, so a caller can
+    show the change before a person confirms it.
+
+    A value with several parts may be given in part: `{"cool": 0.5}` for `sun` keeps the
+    `hot` and the pivot the profile already holds, because a runner who said something about
+    cool mornings said nothing about hot afternoons. `pacing` and `routing` are refused -
+    one is measured from runs and the other fitted by `longrun tune --save`, and neither is
+    something a person types.
+    """
+    if key not in STATABLE:
+        raise ProfileError(
+            f"{key!r} is not a preference that can be stated; one of {', '.join(STATABLE)}"
+        )
+    current: PreferenceEntry[Any] = getattr(profile, key)
+    held = current.model_dump()
+    if isinstance(value, dict) and isinstance(held["value"], dict):
+        if unknown := sorted(set(value) - set(held["value"])):
+            raise ProfileError(f"{key} has no {', '.join(unknown)}")
+        value = {**held["value"], **value}
+    elif isinstance(value, bool) != isinstance(held["value"], bool):
+        # `True` is an `int` in Python, so a toggle sent to a number would read as 1.
+        raise ProfileError(f"{key} takes a {type(held['value']).__name__}, not {value!r}")
+
+    data = profile.model_dump()
+    data[key] = {
+        "value": value,
+        "weight": held["weight"] if weight is None else weight,
+        "provenance": Provenance.STATED,
+        "updated": on,
+    }
+    try:
+        stated = PreferenceProfile.model_validate(data)
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in e['loc'][1:])}: {e['msg']}".lstrip(": ")
+            for e in exc.errors()
+        )
+        raise ProfileError(f"{key}: {problems}") from exc
+    _check_ranges(key, getattr(stated, key).value)
+    return _check_floors(stated)
+
+
+def _check_ranges(key: str, value: Any) -> None:
+    """The model's types admit a water gap of -5 minutes; nobody means one."""
+    if key in _AT_LEAST and not value >= _AT_LEAST[key]:
+        raise ProfileError(f"{key} must be at least {_AT_LEAST[key]:g}, not {value:g}")
+    if key == "scenery_vs_directness" and not -1.0 <= value <= 1.0:
+        raise ProfileError(f"{key} runs from -1 (direct) to 1 (scenic), not {value:g}")
 
 
 def apply_overrides(profile: PreferenceProfile, overrides: dict[str, Any]) -> PreferenceProfile:

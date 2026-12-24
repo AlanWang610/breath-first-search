@@ -21,6 +21,7 @@ from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.plan import Plan
 from longrun.core.plan.refresh import rescore_plan
+from longrun.core.plan.versions import store_plan
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, StalePrior, UnknownScorer, closure
 from longrun.runtime import open_context
@@ -124,8 +125,7 @@ def refresh(
         )
 
     destination = out or plan_path
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(refreshed.plan.model_dump_json(indent=2), encoding="utf-8")
+    store_plan(refreshed.plan, destination)
     if out:
         (out.parent / "sheet.md").write_text(render_markdown(refreshed.plan), encoding="utf-8")
 
