@@ -31,6 +31,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from longrun.core.data.jurisdictions import route_jurisdictions, unqualified_reason
+from longrun.core.geo.segments import DEFAULT_CORRIDOR_BUFFER_M
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.pacing.model import eta_at_distance
@@ -71,6 +72,14 @@ IMPASSABLE_CATEGORIES = frozenset({"full-closure", "road-closure", "sidewalk-clo
 
 #: Severity for a closure that does not clear all five gates. Scaled by confidence.
 SOFT_SEVERITY = 0.5
+
+#: How far a closure given as one point is told about (ADR 0059): the corridor the adapters
+#: are asked for. The point is somewhere on a closed road whose length nobody published, so
+#: past `CLOSURE_BUFFER_M * 3` it is no longer evidence about the route, only about the area.
+POINT_REACH_M = DEFAULT_CORRIDOR_BUFFER_M
+
+#: Severity for the closures one segment has only that much evidence of, scaled by confidence.
+POINT_SEVERITY = 0.2
 
 #: The lowest tier whose records may name a whole jurisdiction rather than a place in it: a
 #: portal or a page says "all trails in the county are closed"; a structured feed with no
@@ -243,6 +252,7 @@ def closures(
     frame = RouteFrame(route)
     counts: dict[str, dict[str, int]] = {}
     wide = 0
+    points: dict[str, list[tuple[float, Feature]]] = {}
 
     for feature in found.features:
         if not vertices(feature.geometry):
@@ -253,12 +263,17 @@ def closures(
                 wide += 1
             continue
         parallel, offset_m, cum_m = runs_along(feature, frame, route)
-        if offset_m > CLOSURE_BUFFER_M * 3:
+        beside = offset_m > CLOSURE_BUFFER_M * 3
+        if beside and not (_is_shut_point(feature) and offset_m <= POINT_REACH_M):
             continue  # not on this route at all; the adapter answered about a polygon
         segment = segment_at(segments, cum_m)
         segment_id = segment.id if segment is not None else ROUTE_SUMMARY_ID
         arrival = _eta_for(route, etas, cum_m)
         when = clock.to_utc(arrival) if arrival is not None else None
+        if beside:
+            if when is None or feature.active_at(when):
+                points.setdefault(segment_id, []).append((offset_m, feature))
+            continue
         hard = is_hard(feature, parallel, when)
 
         counts.setdefault(segment_id, {})
@@ -266,7 +281,45 @@ def closures(
         counts[segment_id][code] = counts[segment_id].get(code, 0) + 1
         result.flags.append(_flag(segment_id, feature, hard, offset_m))
 
-    return _summarise(result, segments, counts, jurisdictions=len(scan.jurisdictions), wide=wide)
+    result.flags += [_point_flag(segment_id, near) for segment_id, near in points.items()]
+    return _summarise(
+        result,
+        segments,
+        counts,
+        jurisdictions=len(scan.jurisdictions),
+        wide=wide,
+        points=sum(len(near) for near in points.values()),
+    )
+
+
+def _is_shut_point(feature: Feature) -> bool:
+    """A road said to be closed, and placed by a single coordinate."""
+    return len(vertices(feature.geometry)) == 1 and blocks_pedestrians(feature)
+
+
+def _point_flag(segment_id: str, near: list[tuple[float, Feature]]) -> Flag:
+    """One soft note for the closures a segment has a point near and no more.
+
+    Michigan, New Mexico and Oklahoma give a closed highway as one coordinate. A route that
+    crosses that highway 300 m further on used to be told nothing, under a coverage line
+    that said the state had been checked. What can be said is what is known: something is
+    closed nearby, and how far it runs was not given. One note a segment, because a city's
+    permits put a dozen of these beside a downtown block.
+    """
+    near = sorted(near, key=lambda entry: entry[0])
+    offset_m, feature = near[0]
+    more = f"; {len(near) - 1} more like it near here" if len(near) > 1 else ""
+    return Flag(
+        scorer=name,
+        segment_id=segment_id,
+        kind=FlagKind.SOFT,
+        tier=Tier.COMFORT,
+        severity=round(POINT_SEVERITY * max(f.confidence for _, f in near), 3),
+        reason_code="closure_point_nearby",
+        detail=f"{feature.detail or feature.category or 'closure'} (given as one point, "
+        f"{offset_m:.0f} m from the route, tier {feature.tier}; how far the closure runs is "
+        f"not stated, so it may or may not reach the route{more})",
+    )
 
 
 def _note_jurisdiction_wide(
@@ -351,6 +404,7 @@ def _summarise(
     counts: dict[str, dict[str, int]],
     jurisdictions: int,
     wide: int = 0,
+    points: int = 0,
 ) -> ScorerResult:
     total = 0
     for segment in segments:
@@ -380,6 +434,8 @@ def _summarise(
         # Present only when there is one, so no plan that met none gains a key - the "no key
         # versus zero" rule `expectation.py` states, and the reason no golden moved.
         values["jurisdiction_wide_closures"] = wide
+    if points:
+        values["closure_points_nearby"] = points
     result.measurements.append(
         SegmentMeasurement(segment_id=ROUTE_SUMMARY_ID, values=values, confidence=1.0)
     )
@@ -393,6 +449,7 @@ __all__ = [
     "HARD_FLAG_CONFIDENCE",
     "MIN_HARD_FLAG_TIER",
     "PARALLEL_BEARING_DEG",
+    "POINT_REACH_M",
     "STANDING_CONDITION_DAYS",
     "blocks_pedestrians",
     "closures",

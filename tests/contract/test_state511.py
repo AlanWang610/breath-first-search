@@ -485,6 +485,21 @@ def test_a_mi_drive_page_that_changed_is_a_reason_and_not_an_empty_state() -> No
     assert not result.answered and "the page has changed" in (result.reason or "")
 
 
+def test_a_traveller_map_says_its_closures_are_single_points() -> None:
+    """Its line on the sheet said "checked" while a closure 300 m along the road from its
+    one coordinate was dropped (ADR 0059)."""
+    from longrun.adapters.base import POINTS_NOTE
+
+    with SqliteCache() as cache, respx.mock:
+        respx.get(midrive.URL).mock(return_value=httpx.Response(200, json=[_midrive_row()]))
+        respx.get(url__startswith=nmroads.URL.partition("?")[0]).mock(
+            return_value=httpx.Response(200, json={"events": [_nm_event()]})
+        )
+        for module in (midrive, nmroads):
+            result = module.CLOSURES.fetch(None, DAY, _ctx(cache))
+            assert result.features and result.note == POINTS_NOTE
+
+
 def _nm_event(**changes: Any) -> dict[str, Any]:
     """Invented values in the layout NMRoads' event service has."""
     return {

@@ -233,6 +233,53 @@ def test_geometry_type_does_not_matter() -> None:
     assert cl.runs_along(multi, frame, route)[0]
 
 
+def _shut_point(north_m: float, **kwargs: Any) -> Feature:
+    at = [-122.395, LAT + north_m / 111_320.0]
+    return _feature(
+        **{
+            "geometry": {"type": "Point", "coordinates": at},
+            "tier": 2,
+            "confidence": 0.75,
+            "category": "road-closure",
+            "detail": "US 23 total closure",
+            **kwargs,
+        }
+    )
+
+
+def test_a_closure_given_as_a_point_near_the_route_is_told_and_not_overstated(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Michigan, New Mexico and Oklahoma publish a closed highway as one coordinate. Past the
+    buffer it was dropped, under a coverage line that said the state had been checked."""
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    near = [_shut_point(230), _shut_point(300, detail="M 14 total closure")]
+    etas = [START] * len(route.points)
+    result = cl.closures(route, segments, ctx_factory(near), etas)
+    (flag,) = result.flags
+    assert (flag.reason_code, flag.kind) == ("closure_point_nearby", FlagKind.SOFT)
+    assert flag.severity < cl.SOFT_SEVERITY * 0.75
+    assert "US 23 total closure" in flag.detail and "m from the route" in flag.detail
+    assert "may or may not reach the route" in flag.detail and "1 more" in flag.detail
+
+
+def test_a_point_that_is_far_over_or_only_some_lanes_is_not_told(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    quiet = [
+        _shut_point(cl.POINT_REACH_M + 60),
+        _shut_point(230, category="some-lanes-closed"),
+        _shut_point(230, end=START - timedelta(hours=8)),
+    ]
+    etas = [START] * len(route.points)
+    assert cl.closures(route, segments, ctx_factory(quiet), etas).flags == []
+
+
 # --- ADR 0013 gate 4: standing conditions -----------------------------------
 
 
