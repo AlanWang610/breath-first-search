@@ -23,6 +23,7 @@ from longrun.tools import (
     environment,
     io,
     logistics,
+    planning,
     resupply,
     routing,
     runnability,
@@ -32,8 +33,8 @@ from longrun.tools.base import ToolSettings
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Sequence
 
-#: Scope 7's groups, in the order the scope lists them.
-GROUPS = (routing, runnability, environment, resupply, access, logistics, editing, io)
+#: The planner itself, then scope 7's groups in the order the scope lists them.
+GROUPS = (planning, routing, runnability, environment, resupply, access, logistics, editing, io)
 
 SERVER_NAME = "longrun"
 

@@ -24,6 +24,19 @@ def _plan_or_route(path: str) -> Plan | Route:
     return read_route(path)
 
 
+def _stored_plan(path: str) -> Plan | None:
+    """The plan at `path`, or `None` when the file is a scratchpad."""
+    import json
+
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    return None if "job_id" in raw else Plan.model_validate(raw)
+
+
+def _store(plan: Plan, path: str, **request: Any) -> None:
+    edited = plan.model_copy(update={"request": plan.request.model_copy(update=request)})
+    Path(path).write_text(edited.model_dump_json(indent=2), encoding="utf-8")
+
+
 def _route_of(source: Plan | Route) -> Route:
     return source.route if isinstance(source, Plan) else source
 
@@ -43,14 +56,21 @@ def register(server: Any, settings: ToolSettings) -> None:
     def lock_segment(
         scratchpad_path: str, start_m: float, end_m: float, reason: str | None = None
     ) -> dict[str, Any]:
-        """Writes through the scratchpad, which is where a lock has to live.
+        """Writes to a stored plan.json, or to the scratchpad beside it.
+
+        `repair` on the plan is the round that honours it.
 
         A lock held only in a caller's memory is one the loop cannot honour on the next
         round and a later edit cannot know about - and scope 6.4 makes locks a property of the
         plan, not of the conversation.
         """
+        from longrun.core.plan.edits import lock_range
         from longrun.core.plan.scratchpad import Scratchpad
 
+        if (plan := _stored_plan(scratchpad_path)) is not None:
+            locked = lock_range(plan.request.locked, start_m, end_m, reason)
+            _store(plan, scratchpad_path, locked=locked)
+            return {"locked": [r.model_dump(mode="json") for r in locked]}
         pad = Scratchpad.load(scratchpad_path)
         pad.lock(start_m, end_m, reason=reason)
         pad.save(scratchpad_path)
@@ -224,7 +244,7 @@ def register(server: Any, settings: ToolSettings) -> None:
     def pin_waypoint(
         scratchpad_path: str, lat: float, lon: float, at_m: float | None = None
     ) -> dict[str, Any]:
-        """Writes through the scratchpad, for the same reason `lock_segment` does.
+        """Writes to a stored plan.json or a scratchpad, as `lock_segment` does.
 
         This refused until M11 because "a via point is a property of the request, and
         editing a stored request in place has no owner yet". `Scratchpad.add_via` is that
@@ -239,15 +259,21 @@ def register(server: Any, settings: ToolSettings) -> None:
         what says so.
         """
         from longrun.core.models.geometry import LatLon
+        from longrun.core.plan.edits import insert_via
         from longrun.core.plan.scratchpad import Scratchpad
 
-        pad = Scratchpad.load(scratchpad_path)
         point = LatLon(lat=lat, lon=lon)
-        index = pad.add_via(point, at_m=at_m)
-        pad.save(scratchpad_path)
+        if (plan := _stored_plan(scratchpad_path)) is not None:
+            via, index = insert_via(plan.request.via, point, plan.route, at_m)
+            _store(plan, scratchpad_path, via=via)
+        else:
+            pad = Scratchpad.load(scratchpad_path)
+            index = pad.add_via(point, at_m=at_m)
+            pad.save(scratchpad_path)
+            via = pad.request.via
         return {
             "checked": True,
-            "via": [p.model_dump(mode="json") for p in pad.request.via],
+            "via": [p.model_dump(mode="json") for p in via],
             "inserted_at": index,
             "routed": False,
             "reason": "the stored line still runs where it did; re-route to draw through it",

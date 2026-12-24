@@ -53,17 +53,31 @@ class PlanSubmission(BaseModel):
 
     Deliberately the same fields `longrun plan` takes, and no others. A parameter that
     existed here and not on the CLI would be a capability only the UI had, which is the one
-    thing scope 3.9 forbids.
+    thing scope 3.9 forbids. Both are read by `planning.build_request`, so a time, a distance
+    or a window is spelled the same way in each.
     """
 
-    start: str = Field(description="Origin as 'lat,lon'.")
-    end: str = Field(description="Destination as 'lat,lon'.")
+    start: str = Field(description="Origin: 'lat,lon', a place name, or 'stop:NAME'.")
+    end: str | None = Field(default=None, description="Destination. Left out for a loop.")
     via: list[str] = Field(default_factory=list)
+    loop: bool = False
     date: date_type
-    start_time: time_type = time_type(7, 0)
+    start_time: time_type | None = None
+    #: 'HH:MM-HH:MM', or {"earliest": ..., "latest": ...}. The planner picks the hour.
+    start_window: str | dict[str, str] | None = None
+    #: 'HH:MM' on the run's day, or a full local date and time.
+    earliest_start: str | None = None
+    arrive_by: str | None = None
+    #: 'H:MM'; or the same thing in minutes, which is what a number field posts.
+    total_budget: str | None = None
+    total_budget_min: float | None = Field(default=None, gt=0)
     utc_offset_hours: float | None = None
-    target_km: float | None = None
-    rounds: int = 5
+    #: 30, or a range such as '28-32'.
+    target_km: float | str | None = None
+    tolerance_pct: float | None = Field(default=None, ge=0)
+    #: Preferences for this plan only, as `longrun plan --set` takes them.
+    overrides: dict[str, Any] = Field(default_factory=dict)
+    rounds: int = Field(default=5, ge=0)
     avoid_high_stress: bool = False
     #: `longrun plan --neutral` (M24): stock `foot_priority` for this plan, over the vector
     #: the runner's profile holds. Here because the CLI has it, which is this model's rule.
@@ -81,11 +95,46 @@ class PlanSubmission(BaseModel):
     avoid_polygons: list[dict[str, Any]] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _one_vector(self) -> PlanSubmission:
-        # The CLI refuses the pair before routing; a 422 here is the same refusal.
+    def _can_be_asked(self) -> PlanSubmission:
+        """What the CLI refuses before routing is a 422 here, with the same words.
+
+        The whole request is read once now, with a stand-in for each place: finding a place
+        may take a network call, which belongs to the job, and nothing else in it does.
+        """
+        from longrun.core.models.geometry import LatLon
+        from longrun.planning import build_request
+
         if self.neutral and self.avoid_high_stress:
             raise ValueError("neutral and avoid_high_stress ask for two vectors; give one")
+        if self.total_budget and self.total_budget_min:
+            raise ValueError("give total_budget or total_budget_min, not both")
+        stands_for = {
+            name: LatLon(lat=0.0, lon=float(i))
+            for i, name in enumerate(dict.fromkeys([self.start, *self.via, self.end or ""]))
+        }
+        build_request(self.fields(), place=lambda text: stands_for[text])
         return self
+
+    def fields(self) -> dict[str, Any]:
+        """This submission under the names `planning.build_request` reads."""
+        return {
+            "from": self.start,
+            "to": self.end,
+            "via": self.via,
+            "loop": self.loop or None,
+            "date": self.date,
+            "start": self.start_time,
+            "start_window": self.start_window,
+            "earliest_start": self.earliest_start,
+            "arrive_by": self.arrive_by,
+            "total_budget": self.total_budget or self.total_budget_min,
+            "target_km": self.target_km,
+            "tolerance_pct": self.tolerance_pct,
+            "overrides": self.overrides,
+            "utc_offset_hours": self.utc_offset_hours,
+            "avoid_names": self.avoid_names,
+            "avoid_polygons": self.avoid_polygons,
+        }
 
 
 class RangeEdit(BaseModel):
@@ -714,92 +763,38 @@ def create_app(
 def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
     """One plan, start to finish, on a worker thread.
 
-    Deliberately the same sequence `cli/plan.py` runs, in the same order, through the same
-    functions - open the cache, wrap the router in it, route, open the context, run the
-    loop. Scope 3.9 says the UI adds no capability; the way that stops being true is a
-    second orchestration here that slowly drifts from the first, so this one calls the same
-    pieces rather than reimplementing the middle.
+    `longrun.planning.run_plan`, which is what `longrun plan` runs. Scope 3.9 says the UI adds
+    no capability, and until M34 this was a second copy of the CLI's sequence that had fallen
+    behind it: every plan asked one router whatever region it was in, and none could take a
+    start window.
     """
-    from datetime import datetime
-
-    from longrun.agent.loop import call_sites_from_env, plan_route
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
-    from longrun.core.models.plan import SnapshotPins
-    from longrun.core.models.request import PlanRequest
     from longrun.core.preferences.store import load_profile
-    from longrun.core.routing.cached import CachedRouter
-    from longrun.core.routing.custom_model import drawn_with, to_custom_model
-    from longrun.core.routing.graphhopper import GraphHopperRouter
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S, open_context
+    from longrun.planning import Places, Where, build_request, run_plan
+    from longrun.runtime import PLAN_LATENCY_BUDGET_S
     from longrun.tools.base import ToolSettings
 
     settings = ToolSettings.from_env()
-    waypoints = [_point(submission.start), *map(_point, submission.via), _point(submission.end)]
-    start_at = datetime.combine(submission.date, submission.start_time)
-    profile = load_profile(None)
-    request = PlanRequest(
-        mode="generate",
-        date=submission.date,
-        start=waypoints[0],
-        end=waypoints[-1],
-        via=list(waypoints[1:-1]),
-        loop=waypoints[0] == waypoints[-1],
-        start_time=submission.start_time,
-        target_distance_km=submission.target_km,
-        utc_offset_hours=submission.utc_offset_hours,
-        # Already rounded by the handler. `_policy` is what turns both of these into the
-        # frozen `RoutingPolicy` the whole plan is then drawn under - which is the reason
-        # they belong on the *submission* and not on an edit: an avoid the plan began with
-        # shapes every line it draws, and one added afterwards shapes none of them.
-        avoid_names=list(submission.avoid_names),
-        avoid_polygons=list(submission.avoid_polygons),
-    )
-
-    snapshot = SnapshotPins()
+    where = Where(root=settings.root, offline=settings.offline)
+    budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
     with SqliteCache(
         settings.cache_path or cache_path_from_env(), offline=settings.offline
     ) as cache:
-        budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
-        router = CachedRouter(
-            GraphHopperRouter(settings.router_url or ""),
-            cache,
-            budget,
-            graph=snapshot.graph_identity,
-        )
-        drawn = drawn_with(
-            profile, neutral=submission.neutral, avoid_high_stress=submission.avoid_high_stress
-        )
-        model = to_custom_model(drawn.params, profile) or None
+        asked = build_request(submission.fields(), place=Places(where, cache, budget, report))
         report("routing")
-        route = router.route(waypoints, custom_model=model)
-        report(f"routed {route.length_m / 1000:.2f} km")
-        with open_context(
-            route=route,
-            root=settings.root,
-            snapshot=snapshot,
-            start_at=start_at,
-            profile=profile,
-            offline=settings.offline,
-            utc_offset=submission.utc_offset_hours,
+        ran = run_plan(
+            asked,
+            where,
             cache=cache,
             budget=budget,
-        ) as ctx:
-            outcome = plan_route(
-                request,
-                ctx,
-                start_at=start_at,
-                route=route,
-                router=router,
-                max_rounds=submission.rounds,
-                custom_model=model,
-                drawn_with=drawn,
-                # The CLI has passed this since M5 and this path passed nothing, so the
-                # HTTP surface was model-free even with a key set - which made "the UI adds
-                # no capability" true in one direction and false in the other (scope 3.9).
-                sites=call_sites_from_env(budget),
-            )
-    return _finish(outcome, plans, report)
+            profile=load_profile(None),
+            rounds=submission.rounds,
+            neutral=submission.neutral,
+            avoid_high_stress=submission.avoid_high_stress,
+            report=report,
+        )
+    return _finish(ran.outcome, plans, report)
 
 
 #: What `via` and `avoid` say, and what the UI repeats, rather than implying a route that

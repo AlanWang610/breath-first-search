@@ -1,43 +1,89 @@
-"""`longrun repair` - score a user-supplied GPX and emit a plan sheet (scope 6.1, 10.1).
+"""`longrun repair` - improve and score a user-supplied GPX (scope 6.1, 10.1).
 
-Repair mode is the entry path scope 6.1 expects experienced users to take, and scope 8.1
-step 3 lets it skip straight to scoring: the user supplies the geometry, so no router is
-required. That makes this the first end-to-end command, and per scope 10.1 it is also the
-golden-test harness - every golden route runs through here with no model in the loop.
+Repair mode is the entry path scope 6.1 expects experienced users to take: "same scoring and
+improvement loop, applied to a user-supplied GPX. Locks respected." The line is the runner's,
+so it is never snapped or redrawn; a round replaces one flagged stretch and leaves every other
+point where it was. It is improved when a router covers it and only scored when none does, or
+when `--score-only` asks for that - which is what every golden route runs, since a golden
+pins what the scorers say about one line.
 
-What this module is, after M5.1, is argument parsing and output. The scoring pass lives in
-`core.plan.pipeline`, the scorer list in `core.scorers.registry`, and the context in
-`longrun.runtime` - because scope 8.1 step 6 runs the same pass several times against one
-open context, and a pass that built its own context could not be reused that way.
+What this module is, is argument parsing and output. `longrun.planning` is the rest.
 """
 
 from __future__ import annotations
 
+import json
 import sys
 from datetime import datetime
-from datetime import time as time_type
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
 
 import typer
 
-from longrun.core.data.cache import offline_from_env
+from longrun.agent.loop import MAX_ROUNDS
+from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env, offline_from_env
 from longrun.core.export.formats import export_plan
 from longrun.core.export.sheet_md import render_markdown
-from longrun.core.geo.gpx import GpxError, gpx_read
-from longrun.core.models.plan import Manifest, Plan, SnapshotPins
-from longrun.core.models.request import PlanRequest
-from longrun.core.plan.cues import cues_for
-from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.models.context import Budget
+from longrun.core.models.plan import Plan, SnapshotPins
 from longrun.core.preferences.store import load_profile
-from longrun.core.routing.custom_model import DrawnWith
-from longrun.runtime import open_context
+from longrun.planning import (
+    DEFAULT_START,
+    BadRequest,
+    Where,
+    build_request,
+    parse_overrides,
+    read_line,
+    run_plan,
+)
+from longrun.runtime import PLAN_LATENCY_BUDGET_S
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.agent.loop import LoopOutcome
 
 
 def repair(
-    gpx_path: Path = typer.Argument(..., help="Route to score (GPX 1.1)."),
-    date: datetime = typer.Option(..., "--date", formats=["%Y-%m-%d"], help="Run date."),
-    start: str = typer.Option("07:00", "--start", help="Start time, HH:MM."),
+    gpx_path: Path = typer.Argument(
+        ..., help="Route to improve and score: GPX 1.1, or a stored plan.json with its locks."
+    ),
+    date: datetime | None = typer.Option(
+        None, "--date", formats=["%Y-%m-%d"], help="Run date. Default for a plan.json: its own."
+    ),
+    start: str | None = typer.Option(
+        None, "--start", help=f"Start time, HH:MM. Default: {DEFAULT_START}."
+    ),
+    start_window: str | None = typer.Option(
+        None, "--start-window", help="Acceptable start times as HH:MM-HH:MM; the best is chosen."
+    ),
+    earliest_start: str | None = typer.Option(
+        None, "--earliest-start", help="Do not start before HH:MM."
+    ),
+    arrive_by: str | None = typer.Option(
+        None, "--arrive-by", help="Finish by HH:MM, or YYYY-MM-DDTHH:MM on another day."
+    ),
+    total_budget: str | None = typer.Option(
+        None, "--total-budget", help="Longest the whole run may take, H:MM."
+    ),
+    score_only: bool = typer.Option(
+        False, "--score-only", help="Score the line exactly as given and reroute nothing."
+    ),
+    rounds: int = typer.Option(MAX_ROUNDS, "--rounds", help="Most stretches to reroute."),
+    lock: list[str] = typer.Option(
+        [], "--lock", help="Stretch never to reroute, START-END in metres. Repeatable."
+    ),
+    avoid_name: list[str] = typer.Option(
+        [], "--avoid-name", help="A way or place no reroute may use, by name. Repeatable."
+    ),
+    overrides: list[str] = typer.Option(
+        [], "--set", help="A preference for this run only, key=value, e.g. sun.hot=-1. Repeatable."
+    ),
+    neutral: bool = typer.Option(
+        False, "--neutral", help="Draw reroutes with stock foot_priority, not your fitted vector."
+    ),
+    router_url: str | None = typer.Option(None, "--router", help="GraphHopper base URL."),
+    region: str | None = typer.Option(
+        None, "--region", help="Region whose graph to reroute on. Default: from the line."
+    ),
     profile_path: Path | None = typer.Option(None, "--profile", help="Preference profile YAML."),
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
     snapshot_path: Path | None = typer.Option(
@@ -51,157 +97,118 @@ def repair(
     remote_rasters: bool = typer.Option(
         False, "--remote-rasters", help="Read 3DEP and canopy over the network."
     ),
-    target_km: float | None = typer.Option(None, "--target-km", help="Target distance."),
+    target_km: str | None = typer.Option(
+        None, "--target-km", help="Distance to keep to: 30, a range like 28-32, or 20mi."
+    ),
+    tolerance_pct: float | None = typer.Option(
+        None, "--tolerance-pct", help="How far off the target is still on it. Default: 10."
+    ),
     utc_offset: float | None = typer.Option(
         None, "--utc-offset", help="Hours from UTC at the route, e.g. -7 for PDT."
     ),
 ) -> None:
-    """Score an existing route and write a plan sheet."""
-    try:
-        route = gpx_read(gpx_path, route_id=gpx_path.stem)
-    except GpxError as exc:
-        typer.echo(f"error: {exc}", err=True)
-        raise typer.Exit(code=2) from exc
-
-    try:
-        hour, _, minute = start.partition(":")
-        start_at = datetime.combine(date.date(), time_type(int(hour), int(minute or 0)))
-    except ValueError as exc:
-        typer.echo(f"error: could not read --start {start!r}; expected HH:MM", err=True)
-        raise typer.Exit(code=2) from exc
-
-    request = PlanRequest(
-        mode="repair",
-        date=date.date(),
-        start_time=start_at.time(),
-        target_distance_km=target_km,
-        utc_offset_hours=utc_offset,
-    )
-    profile = load_profile(profile_path)
-    root = fixtures or Path("data")
+    """Improve an existing route where it is flagged, and write a plan sheet."""
     # Either door turns no-miss mode on: the `--offline` flag, or the environment variable
     # that golden and contract runs export. Honouring only the flag would silently ignore a
     # caller who went to the trouble of exporting it.
     offline = offline or offline_from_env()
-
+    rounds = 0 if score_only else rounds
+    budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
     try:
-        snapshot = _load_snapshot(snapshot_path)
-    except (OSError, ValueError) as exc:
-        typer.echo(f"error: could not read --snapshot {snapshot_path}: {exc}", err=True)
+        route, stored = read_line(gpx_path)
+        asked = build_request(
+            {
+                "date": date,
+                "start": start,
+                "start_window": start_window,
+                "earliest_start": earliest_start,
+                "arrive_by": arrive_by,
+                "total_budget": total_budget,
+                "target_km": target_km,
+                "tolerance_pct": tolerance_pct,
+                "avoid_names": avoid_name,
+                "overrides": parse_overrides(overrides),
+                "locked": lock,
+                "utc_offset_hours": utc_offset,
+            },
+            route=route,
+            stored=stored,
+        )
+        where = Where(
+            root=fixtures or Path("data"),
+            offline=offline,
+            remote_rasters=remote_rasters,
+            router_url=router_url,
+            region=region,
+            snapshot=load_snapshot(snapshot_path),
+        )
+    except BadRequest as exc:
+        typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
-    score_route(
-        route,
-        request,
-        start_at=start_at,
-        profile=profile,
-        root=root,
-        snapshot=snapshot,
-        offline=offline,
-        cache_path=cache_path,
-        remote_rasters=remote_rasters,
-        utc_offset=utc_offset,
-        out=out,
-    )
+    with SqliteCache(cache_path or cache_path_from_env(), offline=offline) as cache:
+        try:
+            ran = run_plan(
+                asked,
+                where,
+                cache=cache,
+                budget=budget,
+                profile=load_profile(profile_path),
+                route=route,
+                rounds=rounds,
+                neutral=neutral,
+                # With no --out the sheet is what stdout is for.
+                report=lambda line: typer.echo(line, err=out is None),
+            )
+        except CacheMiss as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=5) from exc
+    write_outputs(ran.outcome, out, rounds=rounds)
 
 
-def score_route(
-    route: Any,
-    request: PlanRequest,
-    *,
-    start_at: datetime,
-    profile: Any,
-    root: Path,
-    snapshot: SnapshotPins,
-    offline: bool = False,
-    cache_path: Path | None = None,
-    remote_rasters: bool = False,
-    utc_offset: float | None = None,
-    out: Path | None = None,
-    router: Any = None,
-    cache: Any = None,
-    budget: Any = None,
-    drawn_with: DrawnWith | None = None,
-) -> Plan:
-    """Score one route and render its sheet. The one pipeline both modes run through.
+def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Plan:
+    """The sheet, the plan and the course (scope 9), or the sheet on the terminal.
 
-    Extracted from `repair` when `plan` arrived, so generate mode and repair mode are the
-    same code from the route onwards. Two entry points that each scored a route their own
-    way would drift, and the golden suite only watches one of them.
-
-    Since M5.1 this is a thin composition of three pieces - `open_context`, `score_once`,
-    `build_plan` - and what it still owns is rendering and writing, which is the half that
-    cannot move into `core/` because it speaks `typer`.
+    One writer for both commands: generate mode had its own until M34, and it was the one
+    that wrote no course. The scratchpad goes out only when there were rounds to record.
     """
-    with open_context(
-        route=route,
-        root=root,
-        snapshot=snapshot,
-        start_at=start_at,
-        profile=profile,
-        offline=offline,
-        cache_path=cache_path,
-        remote_rasters=remote_rasters,
-        utc_offset=utc_offset,
-        # Read off the request rather than passed in: the window is a property of what was
-        # asked for, and this function already holds the request. A second parameter could
-        # disagree with it, and the one that reached the scorer would be the wrong one.
-        start_window=request.start_window,
-        cache=cache,
-        budget=budget,
-    ) as ctx:
-        # `None` for repair's own line, which no router drew; `plan --rounds 0` passes the
-        # vector its opening route was drawn with.
-        manifest = Manifest(snapshot=snapshot, drawn_with=drawn_with)
-        scored = score_once(
-            route, request, ctx, start_at=start_at, router=router, manifest=manifest
-        )
-        plan = build_plan(
-            scored,
-            request,
-            profile=profile,
-            coverage=scored.coverage,
-            manifest=manifest,
-            # Repair mode has no router by design (scope 6.1), so it says *that* rather than
-            # reporting a route with no turns. Nothing here synthesises cues from geometry:
-            # a bearing detector would invent street names and turn a measurement into a
-            # guess, which is the one thing a cue sheet must never do.
-            cues=cues_for(scored.route, router),
-        )
-        sheet = render_markdown(
-            plan,
-            elevation=scored.elevation,
-            verify=scored.verify,
-            pacing_caveats=scored.caveats,
-        )
+    plan, pad = outcome.plan, outcome.scratchpad
+    assert plan is not None
+    if rounds > 0:
+        typer.echo(f"loop: {pad.round} round(s), status {pad.status}", err=out is None)
+    if plan.start_choice is not None:
+        chose = plan.start_choice
+        typer.echo(f"start {chose.start:%H:%M}: {chose.reason}", err=out is None)
 
-        if out:
-            out.mkdir(parents=True, exist_ok=True)
-            (out / "sheet.md").write_text(sheet, encoding="utf-8")
-            (out / "plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
-            # Scope 9's first listed output, and the first time this project has written
-            # one. Called `course.gpx` rather than `route.gpx` for two reasons: what is
-            # written is the route *plus its waypoints*, a different artefact from the line
-            # the user handed in, and `longrun repair route.gpx --out .` would otherwise
-            # overwrite their input.
-            (out / "course.gpx").write_bytes(export_plan(plan, "gpx").body)
-            typer.echo(f"wrote {out / 'sheet.md'}, {out / 'plan.json'} and {out / 'course.gpx'}")
-        else:
-            _echo_utf8(sheet)
-
+    sheet = render_markdown(plan)
+    if out is None:
+        _echo_utf8(sheet)
+        return plan
+    out.mkdir(parents=True, exist_ok=True)
+    if rounds > 0:
+        pad.save(out / "scratchpad.json")
+    (out / "sheet.md").write_text(sheet, encoding="utf-8")
+    (out / "plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+    # Called `course.gpx` rather than `route.gpx`: it is the route *plus its waypoints*, a
+    # different artefact from the line the runner handed in, and `longrun repair route.gpx
+    # --out .` would otherwise overwrite their input.
+    (out / "course.gpx").write_bytes(export_plan(plan, "gpx").body)
+    typer.echo(f"wrote {out / 'sheet.md'}, {out / 'plan.json'} and {out / 'course.gpx'}")
     return plan
 
 
-def _load_snapshot(path: Path | None) -> SnapshotPins:
+def load_snapshot(path: Path | None) -> SnapshotPins:
     """Read the data-snapshot pins, or return empty ones.
 
     Empty is the honest default rather than an error: a run against fixtures that carry no
-    recorded vintage should report no vintage, not a made-up one. What it must never do is
-    report a vintage the data does not have.
+    recorded vintage should report no vintage, not a made-up one.
     """
     if path is None:
         return SnapshotPins()
-    return SnapshotPins.model_validate_json(path.read_text(encoding="utf-8"))
+    try:
+        return SnapshotPins.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        raise BadRequest(f"could not read --snapshot {path}: {exc}") from exc
 
 
 def _echo_utf8(text: str) -> None:
@@ -224,4 +231,4 @@ def register(app: typer.Typer) -> None:
     app.command("repair")(repair)
 
 
-__all__ = ["register", "repair", "score_route"]
+__all__ = ["load_snapshot", "register", "repair", "write_outputs"]

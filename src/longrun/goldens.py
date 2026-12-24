@@ -114,7 +114,8 @@ def golden_args(directory: Path, out_dir: Path) -> list[str]:
             str(request.get("rounds", 5)),
         ]
     else:
-        args = ["repair", str(directory / "route.gpx"), *pinned]
+        # A golden pins what the scorers say about one line, so the line must not move.
+        args = ["repair", str(directory / "route.gpx"), "--score-only", *pinned]
     args += [
         "--fixtures",
         str(fixtures_of(directory)),

@@ -293,10 +293,26 @@ def _manifest_section(plan: Plan) -> list[str]:
         f"- {plan.manifest.api_calls_used} external API call(s), "
         f"{plan.manifest.imagery_tiles_used} imagery tile(s)"
     )
+    if (caps := budget_line(plan)) is not None:
+        out.append(f"- {caps}")
     if plan.manifest.degradation:
         out.append(f"- Degraded: {', '.join(plan.manifest.degradation)}")
     out.append("")
     return out
+
+
+def budget_line(plan: Plan) -> str | None:
+    """The caps the counts above were held to, and the time taken against the time allowed.
+
+    `None` for a plan stored before they were recorded (M34): no cap is a different claim.
+    """
+    manifest = plan.manifest
+    if manifest.api_calls_max is None:
+        return None
+    caps = f"{manifest.api_calls_max} external calls, {manifest.imagery_tiles_max} imagery tiles"
+    if manifest.latency_budget_s is not None and manifest.elapsed_s is not None:
+        caps += f", {manifest.elapsed_s:.1f} s of {manifest.latency_budget_s:.0f} s used"
+    return f"Budget: at most {caps}"
 
 
 def _attribution_section(plan: Plan) -> list[str]:
@@ -524,7 +540,11 @@ def _start_time_section(plan: Plan) -> list[str]:
     out = [
         "## If you started at a different time",
         "",
-        "The optimizer's own sweep around the requested start, not a window you asked for.",
+        (
+            "The optimizer's own sweep around the requested start, not a window you asked for."
+            if plan.request.start_window is None
+            else "The hours you said you could leave."
+        ),
         "",
         "| Start | Finish | Sunlit | Dark min | Peak WBGT |",
         "|---|---|---|---|---|",
@@ -555,6 +575,10 @@ def _start_time_section(plan: Plan) -> list[str]:
         hints.append(f"shadiest {summary['shadiest_start']}")
     if hints:
         out += ["", "Best on this route: " + ", ".join(hints) + "."]
+    if plan.start_choice is not None:
+        # ADR 0067: the planner takes a choice rather than asking about it, and says so.
+        chose = plan.start_choice
+        out += ["", f"This plan starts at {chose.start:%H:%M}: {chose.reason}."]
     out.append("")
     return out
 

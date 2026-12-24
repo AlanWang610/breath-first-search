@@ -100,13 +100,19 @@ def build_request(
     *,
     place: Callable[[str], LatLon] | None = None,
     route: Route | None = None,
+    stored: PlanRequest | None = None,
 ) -> Asked:
     """`PlanRequest` from a surface's fields. `route` makes it repair mode.
+
+    `stored` is the request behind a plan being improved again: what it locked, pinned,
+    avoided and limited still holds, and a field given now replaces or adds to it.
 
     Empty values are absent ones: a form posts `""` and a request file writes `null`, and
     neither is an answer.
     """
     given = {k: v for k, v in fields.items() if v not in (None, "", [], {})}
+    if stored is not None:
+        given = _standing(stored, given)
     unknown = sorted(set(given) - FIELDS)
     if unknown:
         raise BadRequest(f"unknown field(s): {', '.join(unknown)}")
@@ -138,9 +144,7 @@ def build_request(
     elif window is not None and earliest is not None and earliest.date() == day:
         if window.latest < earliest.time():
             raise BadRequest("the start window ends before the earliest start")
-        window = TimeWindow(
-            earliest=max(window.earliest, earliest.time()), latest=window.latest
-        )
+        window = TimeWindow(earliest=max(window.earliest, earliest.time()), latest=window.latest)
     if start_at is None and window is None:
         start_at = datetime.combine(day, _clock(DEFAULT_START, "start"))
         if earliest is not None and earliest > start_at:
@@ -176,6 +180,12 @@ def build_request(
         )
     except ValueError as exc:
         raise BadRequest(_first_message(exc)) from exc
+    if stored is not None:
+        request = request.model_copy(
+            update={
+                key: getattr(stored, key) for key in ("start", "end", "via", "shape_via", "loop")
+            }
+        )
     if points.loop and not points.via and target_km is None:
         raise BadRequest("a loop from one point needs a target distance, or points to pass")
 
@@ -183,6 +193,54 @@ def build_request(
         start_at = datetime.combine(day, window.earliest)
     assert start_at is not None
     return Asked(request, start_at, notes)
+
+
+def _standing(stored: PlanRequest, given: Mapping[str, Any]) -> dict[str, Any]:
+    """`given` over what a stored request already asked for, under the same names."""
+    limits = stored.time_constraints
+    out: dict[str, Any] = {
+        "date": stored.date,
+        "utc_offset_hours": stored.utc_offset_hours,
+        "target_km": stored.target_distance_km,
+        "tolerance_pct": stored.distance_tolerance_pct,
+        "total_budget": limits.total_budget,
+        "overrides": stored.overrides,
+    }
+    if "date" not in given:
+        # Absolute times belong to the day they were given for.
+        out |= {"arrive_by": limits.arrive_by, "earliest_start": limits.earliest_start}
+    if not {"start", "start_window"} & set(given):
+        out |= {"start": stored.start_time, "start_window": stored.start_window}
+    out = {k: v for k, v in out.items() if v not in (None, {})} | dict(given)
+    out["overrides"] = {**stored.overrides, **given.get("overrides", {})}
+    for key, held in (
+        ("locked", stored.locked),
+        ("avoid_names", stored.avoid_names),
+        ("avoid_polygons", stored.avoid_polygons),
+    ):
+        out[key] = [*held, *given.get(key, [])]
+    return {k: v for k, v in out.items() if v not in ([], {})}
+
+
+def read_line(path: Path) -> tuple[Route, PlanRequest | None]:
+    """A line to improve: a GPX, or a stored `plan.json` with the request behind it.
+
+    A lock set on a stored plan (`edit lock`, `lock_segment`) had nothing to protect it from:
+    no command ever ran the loop on that plan again. `repair plan.json` is that command.
+    """
+    from longrun.core.geo.gpx import GpxError, gpx_read
+    from longrun.core.models.plan import Plan
+
+    if path.suffix.lower() != ".json":
+        try:
+            return gpx_read(path, route_id=path.stem), None
+        except GpxError as exc:
+            raise BadRequest(str(exc)) from exc
+    try:
+        plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise BadRequest(f"{path} is not a stored plan: {exc}") from exc
+    return plan.route, plan.request
 
 
 def read_point(text: str) -> LatLon:
@@ -491,11 +549,18 @@ class Places:
 
     def _stops_near(self, area: tuple[Any, Route]) -> list[tuple[str, LatLon]]:
         from longrun.core.data.file_store import LayerNotFound
+        from longrun.core.models.geometry import BBox, Corridor
         from longrun.core.preferences.store import load_defaults
         from longrun.core.scorers.transit import STOPS_LAYER
         from longrun.runtime import open_context
 
         shape, route = area
+        west, south, east, north = shape.bounds
+        window = Corridor(
+            route_id=route.id,
+            buffer_m=0.0,
+            bbox=BBox(min_lat=south, min_lon=west, max_lat=north, max_lon=east),
+        )
         with open_context(
             route=route,
             root=self.where.root,
@@ -507,7 +572,7 @@ class Places:
             budget=self.budget,
         ) as ctx:
             try:
-                frame = ctx.layers.points_in_corridor(shape, [], layer=STOPS_LAYER)
+                frame = ctx.layers.points_in_corridor(window, [], layer=STOPS_LAYER)
             except (LayerNotFound, FileNotFoundError):
                 return []
         if "stop_name" not in frame.columns:
@@ -618,7 +683,14 @@ def run_plan(
 
     where = replace(where, snapshot=where.snapshot.model_copy(deep=True))
     wants_router = route is None or rounds > 0
-    chosen = _router_for(where, placed, required=route is None, report=report, wanted=wants_router)
+    chosen, unrouted = (
+        _router_for(where, placed, required=route is None) if wants_router else (None, None)
+    )
+    if unrouted is not None:
+        # On the sheet and not only on the terminal: a line nobody tried to improve and one
+        # that could not be improved are different plans.
+        budget.note(f"scored as given, not improved: {unrouted}")
+        report(budget.degradation[-1])
     if chosen is not None and chosen.region and where.snapshot.region is None:
         where.snapshot.region = chosen.region
     where.snapshot = pin_snapshot(where.snapshot, placed, where.root, offline=where.offline)
@@ -717,9 +789,9 @@ class _Chosen:
 
 
 def _router_for(
-    where: Where, points: list[LatLon], *, required: bool, wanted: bool, report: Report
-) -> _Chosen | None:
-    """The router to use, or `None` when a repair has none that covers its line.
+    where: Where, points: list[LatLon], *, required: bool
+) -> tuple[_Chosen | None, str | None]:
+    """The router to use, or why a repair has none that covers its line.
 
     Generate mode falls back to the default router with a note, as it has since M9. A repair
     does not: its line exists already, and a detour from another city's graph is worse than
@@ -729,25 +801,19 @@ def _router_for(
 
     from longrun.regions.routers import resolve
 
-    if not wanted:
-        return None
     chosen = resolve(points, region=where.region, explicit=where.router_url)
     found = _Chosen(chosen.url, chosen.region, chosen.note)
     if required:
-        return found
+        return found, None
     configured = where.router_url or os.environ.get("LONGRUN_GRAPHHOPPER_URL", "").strip()
     if chosen.region is None and not configured:
-        report(f"scored as given, not improved: {chosen.note.partition(';')[0]}")
-        return None
+        return None, chosen.note.partition(";")[0]
     if where.offline:
-        if where.router_url:
-            return found
-        report("scored as given, not improved: offline, with no recorded router named")
-        return None
+        # Offline a router is only its recordings, and those are named with it.
+        return (found, None) if where.router_url else (None, "offline, and no router was named")
     if not _answers(chosen.url):
-        report(f"scored as given, not improved: no router answers at {chosen.url}")
-        return None
-    return found
+        return None, f"no router answers at {chosen.url}"
+    return found, None
 
 
 def _answers(url: str) -> bool:
@@ -833,7 +899,7 @@ def _stated(intent: Any, report: Report) -> list[tuple[str, Any, str]]:
                 _window(value)
             elif key in ("earliest_start", "arrive_by"):
                 _moment(value, date_type(2000, 1, 1), key)
-            elif key == "overrides":
+            elif key == "overrides" and isinstance(value, dict):
                 _overrides(value)
         except BadRequest as exc:
             report(f"  not acted on: {exc}")
@@ -869,6 +935,7 @@ __all__ = [
     "best_stop",
     "build_request",
     "parse_overrides",
+    "read_line",
     "read_point",
     "read_say",
     "run_plan",

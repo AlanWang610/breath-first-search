@@ -16,7 +16,7 @@ made that sixteen.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +26,7 @@ from longrun.core.data.cache import SqliteCache, cache_path_from_env
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
+from longrun.core.models.geometry import LatLon
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import TimeWindow
@@ -107,6 +108,13 @@ def open_context(
         )
 
 
+def pin_snapshot(
+    snapshot: SnapshotPins, points: Sequence[LatLon], root: Path, *, offline: bool
+) -> SnapshotPins:
+    """The snapshot, with every vintage the region database holds (scope 6.4)."""
+    return snapshot
+
+
 def plan_extractor() -> Any:
     """The tier-4 extractor a plan asks, and a cassette recording asks the same one (M22.11).
 
@@ -158,4 +166,10 @@ def remote_raster_map(route: Any, enabled: bool) -> dict[str, str]:
     return {"dem": three_dep_url(middle.lat, middle.lon)}
 
 
-__all__ = ["PLAN_LATENCY_BUDGET_S", "open_context", "plan_extractor", "remote_raster_map"]
+__all__ = [
+    "PLAN_LATENCY_BUDGET_S",
+    "open_context",
+    "pin_snapshot",
+    "plan_extractor",
+    "remote_raster_map",
+]

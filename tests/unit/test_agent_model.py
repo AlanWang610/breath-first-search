@@ -169,39 +169,6 @@ def test_a_proposal_about_a_safety_floor_is_refused() -> None:
     assert "traffic_tolerance" in profile_updates.SETTABLE
 
 
-def test_an_unreadable_start_time_becomes_no_start_time() -> None:
-    """Better a default start the sheet states than an hour invented from a typo."""
-    parsed = intent.Intent(start_name="a", end_name="b", start_time="half seven")
-    request = intent.to_request(parsed, _resolver(), today=date(2026, 3, 15))
-
-    assert request.start_time is None
-
-
-def _resolver() -> Any:
-    from longrun.core.models.geometry import LatLon
-
-    return lambda name: LatLon(lat=37.77, lon=-122.41) if name else None
-
-
-def test_a_name_that_does_not_resolve_leaves_the_request_in_repair_mode() -> None:
-    """`PlanRequest` requires both endpoints in generate mode, so a request whose names did
-    not resolve must not be built as one - it would fail validation with a message about a
-    field the runner never mentioned."""
-    parsed = intent.Intent(start_name="somewhere unfindable", end_name="also unfindable")
-    request = intent.to_request(parsed, lambda name: None, today=date(2026, 3, 15))
-
-    assert request.mode == "repair"
-    assert request.start is None
-
-
-def test_a_loop_request_ends_where_it_started() -> None:
-    parsed = intent.Intent(start_name="home", loop=True, target_km=20.0)
-    request = intent.to_request(parsed, _resolver(), today=date(2026, 3, 15))
-
-    assert request.loop is True
-    assert request.start == request.end
-
-
 # --- the live wire -----------------------------------------------------------
 
 

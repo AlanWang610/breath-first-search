@@ -1,0 +1,206 @@
+"""Scope 6.1 and 8.1 as tools: make a plan, or improve a line somebody already has.
+
+Every other tool in this package answers one question about one route. These two are the
+planner itself, and until M34 a chat client had every measurement and no way to ask for a
+plan. They take what `longrun plan` and `longrun repair` take, under the same names, and are
+read by the same `planning.build_request`.
+
+They write the plan and hand back where, with the summary a caller needs to talk about it: a
+100 km plan is megabytes of measurements, and `render_plan_sheet` reads the file.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from longrun.core.models.measurement import FlagKind
+from longrun.tools.base import ToolSettings
+
+
+def register(server: Any, settings: ToolSettings) -> None:
+    @server.tool(
+        name="plan",
+        description=(
+            "Scope 8.1: draw a run between points, or a loop of a target distance, improve it, "
+            "score it, and write plan.json. Places are 'lat,lon', a name, or 'stop:NAME'."
+        ),
+    )
+    def plan(
+        start: str,
+        date: str,
+        out_dir: str,
+        end: str | None = None,
+        via: list[str] | None = None,
+        loop: bool = False,
+        target_km: str | None = None,
+        tolerance_pct: float | None = None,
+        start_time: str | None = None,
+        start_window: str | None = None,
+        earliest_start: str | None = None,
+        arrive_by: str | None = None,
+        total_budget: str | None = None,
+        avoid_names: list[str] | None = None,
+        avoid_polygons: list[dict[str, Any]] | None = None,
+        overrides: dict[str, Any] | None = None,
+        rounds: int = 5,
+    ) -> dict[str, Any]:
+        """`overrides` are for this plan only. Nothing here changes the runner's profile."""
+        from longrun.core.routing.avoid import area_from_polygon
+
+        areas = []
+        for index, polygon in enumerate(avoid_polygons or []):
+            area, refusal = area_from_polygon(polygon, area_id=f"avoid-{index}")
+            if area is None:
+                return {"checked": False, "reason": refusal}
+            areas.append(area)
+        fields = {
+            "from": start,
+            "to": end,
+            "via": via,
+            "loop": loop or None,
+            "date": date,
+            "target_km": target_km,
+            "tolerance_pct": tolerance_pct,
+            "start": start_time,
+            "start_window": start_window,
+            "earliest_start": earliest_start,
+            "arrive_by": arrive_by,
+            "total_budget": total_budget,
+            "avoid_names": avoid_names,
+            "avoid_polygons": areas,
+            "overrides": overrides,
+        }
+        return _run(settings, fields, out_dir, rounds=rounds)
+
+    @server.tool(
+        name="repair",
+        description=(
+            "Scope 6.1 repair mode: improve a GPX where it is flagged, keep the rest of the "
+            "line as given, score it, and write plan.json. score_only reroutes nothing."
+        ),
+    )
+    def repair(
+        gpx_path: str,
+        out_dir: str,
+        date: str | None = None,
+        start_time: str | None = None,
+        start_window: str | None = None,
+        earliest_start: str | None = None,
+        arrive_by: str | None = None,
+        total_budget: str | None = None,
+        target_km: str | None = None,
+        locks: list[str] | None = None,
+        avoid_names: list[str] | None = None,
+        overrides: dict[str, Any] | None = None,
+        score_only: bool = False,
+        rounds: int = 5,
+    ) -> dict[str, Any]:
+        """`locks` are stretches never to reroute, each 'START-END' in metres.
+
+        `gpx_path` may be a stored plan.json: its locks, via points and limits still hold, and
+        `date` is then optional. That is how a `lock_segment` or `pin_waypoint` takes effect.
+        """
+        fields = {
+            "date": date,
+            "start": start_time,
+            "start_window": start_window,
+            "earliest_start": earliest_start,
+            "arrive_by": arrive_by,
+            "total_budget": total_budget,
+            "target_km": target_km,
+            "locked": locks,
+            "avoid_names": avoid_names,
+            "overrides": overrides,
+        }
+        return _run(settings, fields, out_dir, rounds=0 if score_only else rounds, gpx=gpx_path)
+
+
+def _run(
+    settings: ToolSettings,
+    fields: dict[str, Any],
+    out_dir: str,
+    *,
+    rounds: int,
+    gpx: str | None = None,
+) -> dict[str, Any]:
+    from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env
+    from longrun.core.models.context import Budget
+    from longrun.core.preferences.store import load_profile
+    from longrun.core.routing.base import RoutingError
+    from longrun.planning import (
+        BadRequest,
+        Places,
+        Where,
+        build_request,
+        read_line,
+        run_plan,
+    )
+    from longrun.runtime import PLAN_LATENCY_BUDGET_S
+
+    where = Where(
+        root=settings.root,
+        offline=settings.offline,
+        router_url=settings.router_url if settings.offline else None,
+        snapshot=settings.snapshot,
+    )
+    budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
+    said: list[str] = []
+    try:
+        route, stored = read_line(Path(gpx)) if gpx is not None else (None, None)
+        with SqliteCache(
+            settings.cache_path or cache_path_from_env(), offline=settings.offline
+        ) as cache:
+            asked = build_request(
+                fields,
+                place=Places(where, cache, budget, said.append),
+                route=route,
+                stored=stored,
+            )
+            ran = run_plan(
+                asked,
+                where,
+                cache=cache,
+                budget=budget,
+                profile=load_profile(),
+                route=route,
+                rounds=rounds,
+                report=said.append,
+            )
+    except (BadRequest, RoutingError, CacheMiss, OSError) as exc:
+        return {"checked": False, "reason": str(exc), "log": said}
+
+    made, pad = ran.outcome.plan, ran.outcome.scratchpad
+    assert made is not None
+    directory = Path(out_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    plan_path, pad_path = directory / "plan.json", directory / "scratchpad.json"
+    plan_path.write_text(made.model_dump_json(indent=2), encoding="utf-8")
+    pad.save(pad_path)
+    return {
+        "checked": True,
+        "plan_id": made.id,
+        "plan_path": str(plan_path),
+        "scratchpad_path": str(pad_path),
+        "length_m": round(made.route.length_m, 1),
+        "start": made.etas[0].isoformat(timespec="minutes") if made.etas else None,
+        "finish": made.etas[-1].isoformat(timespec="minutes") if made.etas else None,
+        "start_reason": made.start_choice.reason if made.start_choice else None,
+        "rounds": pad.round,
+        "flags": [
+            {
+                "scorer": flag.scorer,
+                "segment_id": flag.segment_id,
+                "hard": flag.kind is FlagKind.HARD,
+                "reason": flag.detail or flag.reason_code,
+            }
+            for flag in made.residual_flags[:20]
+        ],
+        "flags_total": len(made.residual_flags),
+        "verify": made.verify.summary() if made.verify else None,
+        "notes": list(made.manifest.degradation),
+        "log": said,
+    }
+
+
+__all__ = ["register"]
