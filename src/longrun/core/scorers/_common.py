@@ -58,6 +58,14 @@ UNKNOWN_WAY_CONFIDENCE = 0.3
 #: intersecting the same line in degrees, so this absorbs a projection and nothing else.
 ON_LINE_M = 2.0
 
+#: How far a crossing may be from a node of the way it crosses and still be that node: the
+#: router rounds its line to six decimal places and the map to seven.
+SAME_NODE_M = 1.0
+
+#: Lines of one road or railway this close together along the route are crossed as one: the
+#: two carriageways of a divided road, the tracks of a yard throat.
+ONE_CROSSING_M = 40.0
+
 #: Running between two visits to one place before they are two (see `RouteFrame.passes`).
 PASS_GAP_M = 500.0
 
@@ -146,6 +154,7 @@ class RouteFrame:
         self._to_local = to_local
         self.line = LineString(list(zip(xs, ys, strict=True)))
         self.length_m = route.length_m
+        self._drawn = all(point.way_id is not None for point in route.points)
         self._scale = self.length_m / self.line.length if self.line.length > 0 else 1.0
         at = np.column_stack([xs, ys])
         self._from, self._step = at[:-1], np.diff(at, axis=0)
@@ -186,6 +195,26 @@ class RouteFrame:
             found.append((float(marks[best]), float(offsets[near[best]])))
         return found
 
+    def meets_at_a_node(self, geometry: Any, lon: float, lat: float) -> bool | None:
+        """Whether a way that crosses the line there joins it, or passes over or under it.
+
+        Two OSM ways that meet at grade share a node and two that do not have none in common,
+        whatever either is tagged - and a line the router drew is made of those ways, so its
+        crossings can be asked exactly. Of 135 crossings on a drawn 88 km loop every real one
+        was within 0.32 m of a node and every underpass was metres from one; seven of those
+        carried no bridge, tunnel or layer tag and were reported as walking across an
+        interstate (ADR 0090). None for a line nobody drew on the map: a GPS trace crosses a
+        road wherever it was standing, and only the tags can say.
+        """
+        if not self._drawn:
+            return None
+        here = self._to_local.transform(lon, lat)
+        nodes = np.concatenate(
+            [np.asarray(part.coords)[:, :2] for part in getattr(geometry, "geoms", [geometry])]
+        )
+        xs, ys = self._to_local.transform(nodes[:, 0], nodes[:, 1])
+        return bool(np.min(np.hypot(xs - here[0], ys - here[1])) <= SAME_NODE_M)
+
     def locate_path(self, coords: list[tuple[float, float]]) -> tuple[float, float]:
         """The same, for a whole (lon, lat) path rather than one point.
 
@@ -219,6 +248,7 @@ def segment_at(segments: list[Segment], cum_m: float) -> Segment | None:
 
 __all__ = [
     "AADT_COLUMNS",
+    "ONE_CROSSING_M",
     "ON_LINE_M",
     "ROUTE_SUMMARY_ID",
     "UNKNOWN_WAY_CONFIDENCE",
