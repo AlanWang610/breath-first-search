@@ -1,4 +1,4 @@
-"""The four LLM call sites (scope 4.1; ADR 0015, 0019, 0067).
+"""The LLM call sites (scope 4.1; ADR 0015, 0019, 0067). The fifth is `test_spot_check.py`.
 
 No real model, except in the one `network`-marked test at the bottom. `TestModel` and
 `FunctionModel` stand in everywhere else, and `conftest._block_model` makes a real call a

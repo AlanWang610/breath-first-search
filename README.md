@@ -47,6 +47,10 @@ failure in a new costume:
   of that one adopted page (ADR 0063); discovery (`longrun pages discover`, ADR 0064) has
   not been run live.
 
+- **The imagery spot-check has not met a real model.** Scope 8.1 step 8 shows a model at most
+  ten half-metre aerial photos of segments the map leaves open, and prints what it says as
+  advice (ADR 0083). It is tested on a stand-in: how well a model reads a photo is unmeasured.
+
 ## Layout
 
 ```
@@ -90,7 +94,31 @@ data/          region builds and caches; gitignored
 
 ## Licensing
 
-Code is MIT (see `LICENSE`). Some *outputs* are not: OSM-derived artifacts (the offline
-LTS table, a distributed GraphHopper graph) are derivative databases under ODbL, and
-several layers carry attribution requirements. See scope section 14; the plan sheet and
-web UI render attribution per source.
+Code is MIT (see `LICENSE`). Some *outputs* are not, because some of what this project makes
+is a derivative of somebody else's database (scope section 14).
+
+**Encumbered by the ODbL if you hand them to anyone**, under its share-alike terms:
+
+| Output | Why |
+|---|---|
+| The offline LTS table and the tagged `.osm.pbf` a region build writes | derived from OpenStreetMap |
+| A GraphHopper graph built from them | the same |
+| The `ways`, `nodes` and other OSM layers in PostGIS, and dumps of them | the same |
+| Overture layers whose theme is ODbL (buildings, transportation) | per theme, checked at ingest |
+
+**Owed a credit**: a plan sheet, a course file and a rendered map are made *from*
+OpenStreetMap. This project treats them as what the ODbL calls produced works, which need not
+be shared alike and must say where the data came from. That is a reading and not legal advice.
+
+**How the credit is shown.** `core/export/attribution.py` holds one row for each source: its
+licence and the words it asks for. A plan records which sources answered, and only those are
+credited. A source with no row prints `LICENCE NOT RECORDED` rather than nothing.
+
+* **Plan sheet**, markdown and HTML: an attribution block at the end, one line a source, with
+  each transit feed's own terms.
+* **GPX**: in `<copyright>`. A FIT or TCX course does not carry one; the sheet does.
+* **Rendered map**: in the pixels, bottom right.
+* **Web UI**: on the map for the tiles behind it, and in the credits panel for the plan.
+
+The HTML sheet and the web UI carry MapLibre GL JS (BSD 3-Clause); its licence is in
+`src/longrun/core/export/assets/maplibre-gl.LICENSE.txt`.
