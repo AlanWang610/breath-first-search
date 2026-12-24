@@ -194,7 +194,7 @@ details > :not(summary) { margin-top: 0.5rem; }
 .region-layers { width: 100%; border-collapse: collapse; }
 .region-layers th { text-align: left; color: var(--muted); font-weight: 500; }
 .region-layers td, .region-layers th { padding: 0.2rem 0.4rem 0.2rem 0; vertical-align: top;
-  border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
 .region-layers .number, .region-layers th:nth-child(2) { text-align: right; white-space: nowrap;
   overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .region-layers .absent td { color: var(--muted); }
