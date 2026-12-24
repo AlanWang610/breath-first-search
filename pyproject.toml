@@ -49,7 +49,8 @@ tools = ["mcp>=2,<3"]
 # Floors raised to what the lock actually holds, for the same reason. Note `pydantic-ai`
 # depends on `pydantic-ai-slim[...mcp...]`, so the agent extra installs the MCP stack
 # whatever the tools extra says - the two are not separable.
-agent = ["pydantic-ai>=2,<3", "anthropic>=1,<2"]
+# `pypdf` reads the PDFs a tier-4 page may be (scope 7.6); nothing else imports it.
+agent = ["pydantic-ai>=2,<3", "anthropic>=1,<2", "pypdf>=6"]
 api = ["fastapi>=0.115", "uvicorn[standard]>=0.32"]
 dev = [
   "pytest>=8",

@@ -55,3 +55,9 @@ parser (PDF), measured against the refusals it would turn into readings.
 
 Where nobody has decided a page, a plan with a key may search for one and read it, marked
 unverified (ADR 0080). A page a person adopted or refused is handled as before.
+
+**A PDF's text layer is read** (scope 7.6: "agency pages and PDFs"), in place of rule 3's
+"No PDFs". The rest of rule 3 holds: past 60,000 characters or 60 pages, under 200 characters
+(a scan), locked, or damaged, it is refused with a reason and never cut. `pypdf` is in the
+`agent` extra: BSD-3, no dependencies, and useful only beside a model. No refused row in
+`pages.yaml` was refused as `pdf_only`, so no decision there is reopened.
