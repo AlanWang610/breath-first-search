@@ -51,6 +51,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import LatLon, Segment
     from longrun.core.models.plan import Plan
     from longrun.core.models.profile import PreferenceProfile
+    from longrun.core.plan.alternatives import StretchAlternatives
     from longrun.tools.base import ToolSettings
 
 #: One to read the message, one to turn "I don't mind sun" into a profile entry.
@@ -96,6 +97,9 @@ class Proposal(BaseModel):
     end_m: float | None = Field(default=None, gt=0)
     #: `choose`: the replacement line for `start_m`-`end_m`, as [lat, lon].
     points: list[tuple[float, float]] = Field(default_factory=list)
+    #: The line `start_m` and `end_m` were measured on. A stretch of a line that has been
+    #: redrawn since names other ground, so `apply` refuses it.
+    line: str | None = None
     #: `avoid`: a street or place name. `via`: a name or 'lat,lon'.
     place: str | None = None
     #: `refresh`: the day and the hour, local.
@@ -151,10 +155,16 @@ Offers = Callable[[float, float], "list[Offer]"]
 
 
 class Offer(BaseModel):
+    """One other line past a stretch, under the letter a runner would name it by."""
+
+    option: str = "B"
     start_m: float
     end_m: float
     points: list[tuple[float, float]]
     length_delta_m: float
+
+
+_OFFER = set(Offer.model_fields)
 
 
 def read_message(
@@ -165,14 +175,18 @@ def read_message(
     today: date_type,
     selection: Selection | None = None,
     history: Sequence[Turn] = (),
+    shown: StretchAlternatives | None = None,
     offers: Offers | None = None,
     budget: Budget | None = None,
 ) -> Reply:
-    """Answer a message and propose what it asks for. Changes nothing."""
+    """Answer a message and propose what it asks for. Changes nothing.
+
+    `shown` is what the map last drew dashed, so "use B" is the B on the screen.
+    """
     said = " ".join(text.split())[:MAX_MESSAGE_CHARS]
     if not said:
         return Reply(text=HELP)
-    reader = _Reader(plan, profile, today, selection, offers)
+    reader = _Reader(plan, profile, today, selection, shown, offers)
     try:
         exact = reader.exact(said)
     except CannotDo as exc:
@@ -271,12 +285,17 @@ class _Reader:
         profile: PreferenceProfile,
         today: date_type,
         selection: Selection | None,
+        shown: StretchAlternatives | None,
         offers: Offers | None,
     ) -> None:
+        from longrun.core.plan.alternatives import line_digest
+
         self.plan = plan
+        self.line = line_digest(plan.route)
         self.profile = profile
         self.today = today
         self.selection = selection
+        self.shown = shown
         self.offers = offers
 
     def exact(self, said: str) -> Reply | None:
@@ -367,6 +386,7 @@ class _Reader:
     def lock(self, start_m: float, end_m: float) -> Proposal:
         return Proposal(
             operation="lock",
+            line=self.line,
             start_m=start_m,
             end_m=end_m,
             summary=f"Lock {self._stretch(start_m, end_m)}: no reroute will move it.",
@@ -378,6 +398,7 @@ class _Reader:
             raise CannotDo(f"Nothing is locked in {self._stretch(start_m, end_m)}.")
         return Proposal(
             operation="unlock",
+            line=self.line,
             start_m=start_m,
             end_m=end_m,
             summary=f"Unlock {self._stretch(start_m, end_m)}: the planner may move it again.",
@@ -386,9 +407,8 @@ class _Reader:
     def choose(self, option: str, start_m: float, end_m: float) -> Proposal:
         """`A` is the line the plan runs; `B` onward are the others, in order.
 
-        A line the loop passed over is used when the plan kept it. Otherwise the router is
-        asked for the lines it offers there now, so the letters always name something a
-        runner can be shown.
+        The letter means what the runner can see: the lines the map is showing for this
+        stretch, else the ones the sheet prints. Only with neither is the router asked.
         """
         letter = option.strip().upper()[:1]
         if letter == "A":
@@ -396,21 +416,21 @@ class _Reader:
             return held.model_copy(
                 update={"summary": f"A is the line the plan already runs. {held.summary}"}
             )
-        index = ord(letter) - ord("B")
-        found = self._stored_offers(start_m, end_m)
+        found = self._shown_offers(start_m, end_m) or self._stored_offers(start_m, end_m)
         if not found:
             if self.offers is None:
                 raise CannotDo("Choosing another line needs a router, and none is available here.")
             found = self.offers(start_m, end_m)
-        if not 0 <= index < len(found):
-            have = ", ".join(chr(ord("B") + i) for i in range(len(found)))
+        chosen = next((offer for offer in found if offer.option == letter), None)
+        if chosen is None:
+            have = ", ".join(offer.option for offer in found)
             raise CannotDo(
                 f"There is no {letter} for {self._stretch(start_m, end_m)}: "
                 + (f"the other lines there are {have}." if have else "no other line was found.")
             )
-        chosen = found[index]
         return Proposal(
             operation="choose",
+            line=self.line,
             start_m=chosen.start_m,
             end_m=chosen.end_m,
             points=chosen.points,
@@ -421,23 +441,47 @@ class _Reader:
             ),
         )
 
+    def _shown_offers(self, start_m: float, end_m: float) -> list[Offer]:
+        """The lettered lines the map is showing for this stretch, while they are current."""
+        shown = self.shown
+        if shown is None or shown.end_m <= start_m or shown.start_m >= end_m:
+            return []
+        if shown.line != self.line:
+            return []
+        return [Offer.model_validate(o.model_dump(include=_OFFER)) for o in shown.options]
+
     def _stored_offers(self, start_m: float, end_m: float) -> list[Offer]:
-        """The lines `Plan.attempts` kept for a stretch, where the plan has any."""
+        """The lines the loop passed over here, as the sheet letters them (scope 9).
+
+        The latest attempt wins, being the one the sheet prints for ground tried twice. An
+        option is kept as the stretch where it leaves the line, so its two ends are found on
+        the line as it is now; one that no longer meets it cannot be spliced in.
+        """
+        from longrun.core.plan.diff import place_along
+
+        route = self.plan.route
         out: list[Offer] = []
-        for attempt in getattr(self.plan, "attempts", []):
+        for attempt in self.plan.attempts:
             begins, ends = attempt.start_m, attempt.end_m
             if begins is None or ends is None or begins >= end_m or ends <= start_m:
                 continue
-            out = [
-                Offer(
-                    start_m=begins,
-                    end_m=ends,
-                    points=[(p[0], p[1]) for p in option.points],
-                    length_delta_m=option.length_delta_m,
-                )
-                for option in attempt.options
-                if len(option.points) >= 2
-            ]
+            found = []
+            for option in attempt.options:
+                if len(option.points) < 2:
+                    continue
+                leaves = place_along(route, *option.points[0], begins)
+                joins = place_along(route, *option.points[-1], ends)
+                if leaves is not None and joins is not None and leaves < joins:
+                    found.append(
+                        Offer(
+                            option=option.option,
+                            start_m=max(0.5, leaves),
+                            end_m=min(route.length_m - 0.5, joins),
+                            points=option.points,
+                            length_delta_m=option.length_delta_m,
+                        )
+                    )
+            out = found or out
         return out
 
     def avoid(self, place: str) -> Proposal:
@@ -696,8 +740,11 @@ def _prompt(said: str, reader: _Reader, history: Sequence[Turn]) -> str:
         lines.append(f"... and {len(flags) - _DIGEST_FLAGS} more flags")
     lines.append("PLAN>>>")
     if reader.selection is not None:
-        ids = ", ".join(s.id for s in reader._selected()[:10])
-        lines.append(f"Selected on the map: {ids}")
+        try:
+            ids = ", ".join(s.id for s in reader._selected()[:10])
+            lines.append(f"Selected on the map: {ids}")
+        except CannotDo:  # a selection the line has moved out from under
+            pass
     lines.append(f"Today is {reader.today.isoformat()}.")
     lines += [f"{turn.who}: {turn.text}" for turn in list(history)[-MAX_TURNS:]]
     lines.append(f"runner: {said}")
@@ -721,6 +768,11 @@ def apply(proposal: Proposal, path: Path, settings: ToolSettings, report: Any) -
     op = proposal.operation
     if op == "preference":
         raise CannotDo("a preference is saved to the profile, not applied to a plan")
+    if proposal.line is not None:
+        from longrun.core.plan.alternatives import line_digest
+
+        if proposal.line != line_digest(edits.load_plan(path).route):
+            raise CannotDo("the line has changed since this was proposed; ask again")
     if op == "refresh":
         stored = edits.load_plan(path)
         start_at = scored_at(stored, on=proposal.date, at=proposal.start_time)
@@ -768,34 +820,42 @@ def apply(proposal: Proposal, path: Path, settings: ToolSettings, report: Any) -
     return edits.edit_request(path, change, report)
 
 
-def router_offers(path: Path, settings: ToolSettings, notes: Any = None) -> Offers:
-    """`Offers` from the live router, for the surfaces that have one."""
-    from longrun.agent import edits
+def router_offers(path: Path, settings: ToolSettings) -> Offers:
+    """`Offers` from the live router, lettered as `longrun edit alternatives` letters them.
+
+    The lines only, unscored: scoring each takes a full pass, and a message is answered while
+    somebody waits. The map's own alternatives and `plan_alternatives` carry the deltas.
+    """
+    from longrun.agent.edits import load_plan, open_router
+    from longrun.core.plan.alternatives import propose
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
 
     def offers(start_m: float, end_m: float) -> list[Offer]:
-        plan = edits.load_plan(path)
+        plan = load_plan(path)
+        points = plan.route.points
         try:
-            lines = edits.alternatives_for(
-                path, start_m, end_m, settings, notes or (lambda _: None)
-            )
+            with open_router([points[0], points[-1]], plan, settings, lambda _: None) as router:
+                lines = propose(plan, start_m, end_m, router)
         except (RouterUnavailable, NoRouteError) as exc:
             raise CannotDo(f"The router could not be asked for another line: {exc}.") from exc
-        out = []
-        for line in lines:
-            begins, ends, points = edits.stretch_of(plan.route, line, start_m, end_m)
-            if len(points) >= 2:
-                out.append(
-                    Offer(
-                        start_m=begins,
-                        end_m=ends,
-                        points=[(p.lat, p.lon) for p in points],
-                        length_delta_m=line.length_m - plan.route.length_m,
-                    )
-                )
-        return out
+        return [
+            Offer(
+                option=chr(ord("B") + i),
+                start_m=line.start_m,
+                end_m=line.end_m,
+                points=line.points,
+                length_delta_m=_length(line.points) - (line.end_m - line.start_m),
+            )
+            for i, line in enumerate(lines)
+        ]
 
     return offers
+
+
+def _length(points: Sequence[tuple[float, float]]) -> float:
+    from longrun.core.geo.gpx import normalize
+
+    return normalize([(lat, lon, None) for lat, lon in points])[-1].cum_dist_m
 
 
 def _place(text: str, path: Path, settings: ToolSettings) -> LatLon:

@@ -261,56 +261,6 @@ def rescore_into(
     return rescored.plan
 
 
-def alternatives_for(
-    path: Path, start_m: float, end_m: float, settings: ToolSettings, report: Report
-) -> list[Route]:
-    """Lines the router offers around one stretch, costed as the plan's own line was.
-
-    A candidate that is the line already is not offered: `alternatives` returns the primary
-    path first when nothing better exists, and "use B" must not choose what A already is.
-    """
-    from longrun.core.plan.diff import route_diff
-    from longrun.core.plan.edits import carrier
-
-    stored = load_plan(path)
-    pad = carrier(stored)
-    areas = list(stored.request.avoid_polygons)
-    if stored.request.avoid_names:
-        named, notes = named_areas(stored, settings)
-        areas.extend(named)
-        for text in notes:
-            report(text)
-    points = stored.route.points
-    with open_router([points[0], points[-1]], stored, settings, report) as router:
-        found = router.alternatives(
-            stored.route,
-            (start_m, end_m),
-            avoid_polygons=areas or None,
-            custom_model=pad.policy.costing(),
-        )
-    return [line for line in found if route_diff(stored.route, line).spans]
-
-
-def stretch_of(before: Route, after: Route, start_m: float, end_m: float) -> tuple[Any, ...]:
-    """The part of `after` that replaces ground in `before`, as `(start_m, end_m, points)`.
-
-    A candidate from `alternatives` is a whole route that agrees with the plan's everywhere
-    but around the stretch asked about. What gets spliced and locked is where they part, not
-    the stretch that was asked for: the router leaves the old line where the streets let it.
-    """
-    from longrun.core.plan.diff import route_diff
-
-    spans = [s for s in route_diff(before, after).spans if s.end_m > start_m and s.start_m < end_m]
-    if not spans:
-        raise NotAnEdit("the alternative is the line this plan already runs")
-    begins, ends = spans[0].start_m, spans[-1].end_m
-    # Both lines share the ground up to `begins` and from `ends` on, so distance from the
-    # start finds the first join on `after`, and distance from the finish the second.
-    tail = after.length_m - (before.length_m - ends)
-    inside = [p for p in after.points if begins < p.cum_dist_m < tail]
-    return begins, ends, inside
-
-
 @contextmanager
 def open_router(
     waypoints: Sequence[Any], stored: Plan, settings: ToolSettings, report: Report
@@ -363,7 +313,6 @@ def named_areas(stored: Plan, settings: ToolSettings) -> tuple[list[dict[str, An
 
 
 __all__ = [
-    "alternatives_for",
     "choose",
     "edit_request",
     "load_plan",
@@ -372,6 +321,5 @@ __all__ = [
     "refresh",
     "reroute",
     "rescore_into",
-    "stretch_of",
     "with_request",
 ]

@@ -146,6 +146,7 @@ def _move_start(path: Path, plan_id: str, at: time_type, report: Any) -> Any:
     from longrun.core.plan.edits import scored_at
     from longrun.core.plan.refresh import affected_scorers, rescore_plan
     from longrun.core.plan.scratchpad import Scratchpad
+    from longrun.core.plan.versions import store_plan
     from longrun.runtime import open_context
     from longrun.tools.base import ToolSettings
 
@@ -169,7 +170,7 @@ def _move_start(path: Path, plan_id: str, at: time_type, report: Any) -> Any:
             moved = rescore_plan(stored, ctx, start_at=start_at, only=affected)
         for line in moved.delta.lines():
             report(line)
-        path.write_text(moved.plan.model_dump_json(indent=2), encoding="utf-8")
+        store_plan(moved.plan, path)
         stored = moved.plan
     else:
         report(f"this plan already starts at {at:%H:%M}")

@@ -167,6 +167,23 @@ _STATED_RANGE: dict[str, tuple[float, float]] = {
 }
 
 
+#: The scope 6.3 axes a runner may state. `pacing` is measured from runs and `routing` is
+#: fitted by `longrun tune --save`; neither is something a person types.
+STATABLE = (
+    "sun",
+    "water_gap_max_min",
+    "toilet_gap_max_min",
+    "carry_capacity_ml",
+    "traffic_tolerance",
+    "surface",
+    "grade",
+    "detour_tolerance_pct",
+    "stops_tolerance",
+    "darkness_tolerance",
+    "scenery_vs_directness",
+)
+
+
 def state_entry(
     profile: PreferenceProfile,
     key: str,
@@ -186,7 +203,12 @@ def state_entry(
     """
     if key not in PreferenceProfile.model_fields or key == "version":
         raise ProfileError(f"unknown preference {key!r}")
+    if key not in STATABLE:
+        raise ProfileError(f"{key} is measured or fitted, not stated; one of {', '.join(STATABLE)}")
     current: PreferenceEntry[Any] = getattr(profile, key)
+    if not isinstance(value, dict) and isinstance(value, bool) != isinstance(current.value, bool):
+        # `True` is an `int` in Python, so a toggle sent to a number would read as 1.
+        raise ProfileError(f"{key} takes a {type(current.value).__name__}, not {value!r}")
     if isinstance(value, dict) and hasattr(current.value, "model_dump"):
         unknown = set(value) - set(type(current.value).model_fields)
         if unknown:

@@ -117,6 +117,67 @@ def test_i_dont_mind_sun_when_its_cool_is_a_proposal_and_not_a_change() -> None:
     assert load_profile().sun.provenance.name == "DEFAULT", "nothing was saved"
 
 
+def _attempted(plan: Plan) -> Plan:
+    from longrun.core.models.plan import Alternative, Attempt
+
+    segment = plan.segments[14]
+    leaves, joins = plan.route.points[12], plan.route.points[17]
+    option = Alternative(
+        option="B",
+        label="alternative 1",
+        points=[(leaves.lat, leaves.lon), (39.001, -94.585), (joins.lat, joins.lon)],
+        length_delta_m=90.0,
+    )
+    gone = option.model_copy(update={"option": "C", "points": [(39.2, -94.5), (39.3, -94.5)]})
+    attempt = Attempt(
+        round=1,
+        segment_id=segment.id,
+        start_m=segment.cum_start_m,
+        end_m=segment.cum_start_m + segment.length_m,
+        outcome="kept",
+        options=[option, gone],
+    )
+    return plan.model_copy(update={"attempts": [attempt]})
+
+
+def test_b_is_the_line_the_sheet_printed_as_b_and_joins_where_it_does() -> None:
+    """The stretch replaced is where B leaves the line and comes back, which is wider than
+    the flagged segment: splicing it over the segment alone would jump across the street."""
+    plan = _attempted(_plan())
+    (proposal,) = _read("use B for segment 14", plan).proposals
+    assert proposal.start_m == pytest.approx(plan.route.points[12].cum_dist_m)
+    assert proposal.end_m == pytest.approx(plan.route.points[17].cum_dist_m)
+    assert "+90 m" in proposal.summary
+    assert "lines there are B" in _read("use C for segment 14", plan).text, "C joins nothing now"
+
+
+def test_b_on_the_map_wins_over_b_on_the_sheet_while_the_line_is_the_same() -> None:
+    from longrun.core.plan.alternatives import (
+        ScoredAlternative,
+        StretchAlternatives,
+        line_digest,
+    )
+
+    plan = _attempted(_plan())
+    start, end = plan.segments[14].cum_start_m, plan.segments[15].cum_start_m
+    shown = StretchAlternatives(
+        plan_id="p",
+        line=line_digest(plan.route),
+        start_m=start,
+        end_m=end,
+        options=[
+            ScoredAlternative(
+                option="B", start_m=start, end_m=end, points=[(1, 2), (3, 4)], length_delta_m=7
+            )
+        ],
+    )
+    (proposal,) = _read("use B for segment 14", plan, shown=shown).proposals
+    assert "+7 m" in proposal.summary
+    stale = shown.model_copy(update={"line": "another"})
+    (proposal,) = _read("use B for segment 14", plan, shown=stale).proposals
+    assert "+90 m" in proposal.summary
+
+
 # --- the other exact forms ------------------------------------------------------------
 
 
@@ -351,6 +412,16 @@ def test_a_lock_from_chat_is_the_runners_and_leaves_a_version_behind(tmp_path: P
     assert lock.source == "user"
     assert said and "locked" in said[0]
     assert len(list_versions(path)) == 2
+
+
+def test_a_proposal_for_a_line_that_has_moved_since_is_refused(tmp_path: Path) -> None:
+    from longrun.tools.base import ToolSettings
+
+    path = _stored(tmp_path)
+    (proposal,) = _read("lock segment 14").proposals
+    _stored(tmp_path, _plan(segments=16))
+    with pytest.raises(CannotDo, match="line has changed"):
+        chat.apply(proposal, path, ToolSettings(), print)
 
 
 def test_a_preference_is_never_applied_to_a_plan(tmp_path: Path) -> None:
