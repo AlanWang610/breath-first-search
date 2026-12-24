@@ -57,6 +57,7 @@ from longrun.core.routing.graphhopper import (
     cue_sheet_of,
     drive_body,
     legs_of,
+    no_route,
     path_to_route,
     route_body,
     summaries_of,
@@ -314,10 +315,8 @@ class CachedRouter:
         payload = fetch(self.cache, ROUTE_TOOL, args, STATIC_DAY, answer)
         paths = payload.get("paths") or []
         if not paths:
-            raise NoRouteError(
-                waypoints[0],
-                waypoints[-1],
-                detail=payload.get("no_route") or "the recorded answer holds no paths",
+            raise no_route(
+                waypoints, payload.get("no_route") or "the recorded answer holds no paths"
             )
         return list(paths)
 

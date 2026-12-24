@@ -148,6 +148,12 @@ def test_elevation_spike_fails_check_four() -> None:
     assert next(c for c in report.results if c.number == 4).status == "failed"
 
 
+def test_a_route_off_the_terrain_is_not_told_its_elevation_is_sane() -> None:
+    """A 110 km line with no elevation at any of its 3,756 points passed this check."""
+    report = gpx_verify(_route(n=10), _request(), elevations=[None] * 10)
+    assert _check(report, 4).status == "skipped"  # type: ignore[attr-defined]
+
+
 def test_clean_elevation_passes_check_four() -> None:
     report = gpx_verify(_route(n=10), _request(), elevations=[float(i) for i in range(10)])
     assert next(c for c in report.results if c.number == 4).status == "passed"

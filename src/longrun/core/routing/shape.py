@@ -29,9 +29,28 @@ from longrun.core.routing.base import NoRouteError
 #: Draws one line through the points and says what share of it is LTS 3 or worse.
 Draw = Callable[[Sequence[LatLon]], tuple[Route, float]]
 
-#: Directions a loop's ring is tried in, and how often each is resized towards the target.
+#: Directions a loop's ring is tried in, and how many sizes each is tried at.
 BEARINGS = 8
-RESIZES = 3
+RESIZES = 5
+
+#: Directions that came out the right length and `CLEAN` before the rest are left untried. They
+#: are tried opposite sides first, so these are spread round the compass.
+ENOUGH = 3
+
+#: The share of a line run twice or beside fast traffic that is still a good place to start.
+CLEAN = 0.1
+
+#: Lines drawn in one search. A hundred-kilometre one is a third of a second on a busy
+#: machine, and scoring has the better use for the plan's three minutes (scope 6.4).
+MAX_DRAWS = 40
+
+#: How often one size may move a point no path comes near, and how far towards the middle.
+NUDGES = 3
+NUDGE = 0.15
+
+#: How far inside the graph's edge a shaping point is put when a ring would leave it. The
+#: roads thin out where the map was cut.
+EDGE_M = 500.0
 
 #: How much longer a street route is than the smooth curve it follows. Only a first guess.
 WIGGLE = 1.25
@@ -103,16 +122,23 @@ def shape_to_distance(
     base_m = base.length_m if base is not None else 0.0
     tried: list[tuple[tuple[float, float], Shaped]] = []
     failure: NoRouteError | None = None
+    ground = _Ground()
     for layout in _layouts(points):
+        fit = _Fit(draw, points, layout, base_m, target_m, tolerance_m, ground)
         try:
-            found = _fit(draw, points, layout, base_m, target_m, tolerance_m)
+            fit.search()
         except NoRouteError as exc:
             failure = exc
-            continue
         except BudgetExceeded:
+            if fit.best is not None:
+                tried.append(fit.best)
             break
-        if found is not None:
-            tried.append(found)
+        if fit.best is not None:
+            tried.append(fit.best)
+            if sum(miss == 0 and poor <= CLEAN for (miss, poor), _ in tried) >= ENOUGH:
+                break
+        if ground.drawn >= MAX_DRAWS:
+            break
 
     if not tried:
         if base is None:
@@ -140,48 +166,165 @@ def _layouts(points: list[LatLon]) -> list[_Layout]:
     leg = max(range(len(legs)), key=lambda i: _gap_m(*legs[i]))
     a, b = legs[leg]
     if _gap_m(a, b) < APART_M:
-        return [_Layout(leg, 360.0 * i / BEARINGS, ring=True) for i in range(BEARINGS)]
+        half = BEARINGS // 2
+        turns = [i // 2 + half * (i % 2) for i in range(BEARINGS)]
+        # Every other pair first: 0, 180, 90, 270, then the four between.
+        turns = [t for t in turns if t % 2 == 0] + [t for t in turns if t % 2]
+        return [_Layout(leg, 360.0 * t / BEARINGS, ring=True) for t in turns]
     along = _bearing(a, b)
     return [_Layout(leg, along + side, ring=False) for side in (90.0, -90.0)]
 
 
-def _fit(
-    draw: Draw,
-    points: list[LatLon],
-    layout: _Layout,
-    base_m: float,
-    target_m: float,
-    tolerance_m: float,
-) -> tuple[tuple[float, float], Shaped] | None:
-    """Resize one layout until its line is long enough, and keep the best size tried."""
-    a, b = points[layout.leg], points[layout.leg + 1]
-    want = target_m - base_m
-    if layout.ring:
-        size = want / (2 * math.pi * WIGGLE)
-    else:
-        # Half the extra length each way is what an out-and-back bulge would need.
-        chord = _gap_m(a, b)
-        size = math.sqrt(max((chord + want / WIGGLE) ** 2 - chord**2, 1.0)) / 2
+@dataclass
+class _Ground:
+    """What the search has learned of the graph: where it ends, and what was spent finding out."""
 
+    bounds: tuple[float, float, float, float] | None = None
+    drawn: int = 0
+
+    def learn(self, refusal: NoRouteError) -> bool:
+        """Whether this refusal says something new about the edges."""
+        if refusal.bounds is None or refusal.bounds == self.bounds:
+            return False
+        self.bounds = refusal.bounds
+        return True
+
+    def inside(self, point: LatLon) -> LatLon:
+        """The point, or the nearest place to it that is `EDGE_M` inside the graph.
+
+        A 100 km ring in Kansas City is 25 km across and the start is 12 km from the south
+        edge, so every ring left the map and the answer was that no loop could be drawn. One
+        pressed flat against the edge is still a loop.
+        """
+        if self.bounds is None:
+            return point
+        west, south, east, north = self.bounds
+        dy = EDGE_M / _M_PER_DEG
+        dx = dy / math.cos(math.radians(point.lat))
+        return LatLon(
+            lat=round(min(max(point.lat, south + dy), north - dy), 5),
+            lon=round(min(max(point.lon, west + dx), east - dx), 5),
+        )
+
+
+@dataclass
+class _Fit:
+    """One layout, resized until its line is the length asked for."""
+
+    draw: Draw
+    points: list[LatLon]
+    layout: _Layout
+    base_m: float
+    target_m: float
+    tolerance_m: float
+    ground: _Ground
+    #: The best line drawn, whatever size it was, and how good: metres missed by, then how
+    #: much of it is run twice or beside fast traffic. A later size that cannot be drawn does
+    #: not lose an earlier one that could.
     best: tuple[tuple[float, float], Shaped] | None = None
-    for _ in range(RESIZES):
-        shape = layout.points(a, b, size)
-        route, stress = draw(_threaded(points, layout.leg, shape))
+
+    def search(self) -> None:
+        """Raises `NoRouteError` when no size of this layout could be drawn."""
+        a, b = self.points[self.layout.leg], self.points[self.layout.leg + 1]
+        want = self.target_m - self.base_m
+        if self.layout.ring:
+            size = want / (2 * math.pi * WIGGLE)
+        else:
+            # Half the extra length each way is what an out-and-back bulge would need.
+            chord = _gap_m(a, b)
+            size = math.sqrt(max((chord + want / WIGGLE) ** 2 - chord**2, 1.0)) / 2
+
+        #: Sizes that came out too short and too long, with their lengths.
+        short: tuple[float, float] | None = None
+        long: tuple[float, float] | None = None
+        refused: NoRouteError | None = None
+        seen: list[list[LatLon]] = []
+        for _ in range(RESIZES):
+            shape = [self.ground.inside(p) for p in self.layout.points(a, b, size)]
+            if self.ground.drawn >= MAX_DRAWS or shape in seen:
+                # The second is a ring pressed against the graph's edges all round: a bigger
+                # one is the same one.
+                break
+            seen.append(shape)
+            try:
+                length = self._draw_near(shape)
+            except NoRouteError as exc:
+                refused = exc
+                if not self.ground.learn(exc):
+                    # Water, or a place no path leads to. Another size passes elsewhere.
+                    size *= 0.85
+                continue
+            if abs(length - self.target_m) <= self.tolerance_m:
+                break
+            if length < self.target_m:
+                short = (size, length)
+            else:
+                long = (size, length)
+            size = self._next(size, length, short, long)
+        if self.best is None and refused is not None:
+            raise refused
+
+    def _draw_near(self, shape: list[LatLon]) -> float:
+        """`_draw`, with a point no path comes near moved towards the middle of the ring.
+
+        A ring of 25 km passes over farmland the pedestrian graph has nothing on. Changing its
+        size moved all three points to save one, and half the sizes tried were lost to it.
+        """
+        for _ in range(NUDGES):
+            try:
+                return self._draw(shape)
+            except NoRouteError as exc:
+                # The first point is the runner's own start, so the shape's are one further on.
+                lost = None if exc.point is None else exc.point - self.layout.leg - 1
+                if lost is None or not 0 <= lost < len(shape):
+                    raise
+                ring = [self.points[self.layout.leg], *shape]
+                lat, lon = (sum(getattr(p, axis) for p in ring) / 4 for axis in ("lat", "lon"))
+                point = shape[lost]
+                shape = list(shape)
+                shape[lost] = LatLon(
+                    lat=round(point.lat + (lat - point.lat) * NUDGE, 5),
+                    lon=round(point.lon + (lon - point.lon) * NUDGE, 5),
+                )
+        return self._draw(shape)
+
+    def _draw(self, shape: list[LatLon]) -> float:
+        """Draw it, and again with its dead ends left out. The length of the last drawn."""
+        route = self._consider(shape)
         moved = _off_spurs(route, shape)
         if moved != shape:
-            shape = moved
-            route, stress = draw(_threaded(points, layout.leg, shape))
-        miss = max(0.0, abs(route.length_m - target_m) - tolerance_m)
+            try:
+                route = self._consider(moved)
+            except NoRouteError:
+                pass
+        return route.length_m
+
+    def _consider(self, shape: list[LatLon]) -> Route:
+        route, stress = self.draw(_threaded(self.points, self.layout.leg, shape))
+        self.ground.drawn += 1
+        miss = max(0.0, abs(route.length_m - self.target_m) - self.tolerance_m)
         # A metre run twice and a metre beside fast traffic cost the same here. The loop
         # weighs them properly; this only picks where it starts.
         rank = (round(miss), retraced(route) + stress)
-        if best is None or rank < best[0]:
-            best = (rank, Shaped(route, shape))
-        if miss == 0:
-            break
-        extra = max(route.length_m - base_m, 1.0)
-        size *= min(max(want / extra, 0.4), 2.5)
-    return best
+        if self.best is None or rank < self.best[0]:
+            self.best = (rank, Shaped(route, shape))
+        return route
+
+    def _next(
+        self,
+        size: float,
+        length: float,
+        short: tuple[float, float] | None,
+        long: tuple[float, float] | None,
+    ) -> float:
+        """The size to try after this one."""
+        if short is None or long is None:
+            want, extra = self.target_m - self.base_m, max(length - self.base_m, 1.0)
+            return size * min(max(want / extra, 0.4), 2.5)
+        # One too short and one too long: between them, where a straight line would put it.
+        # Never at either end, because a river makes the length jump and not slope.
+        part = (self.target_m - short[1]) / max(long[1] - short[1], 1.0)
+        return short[0] + (long[0] - short[0]) * min(max(part, 0.2), 0.8)
 
 
 def _threaded(points: list[LatLon], leg: int, shape: list[LatLon]) -> list[LatLon]:
@@ -190,15 +333,17 @@ def _threaded(points: list[LatLon], leg: int, shape: list[LatLon]) -> list[LatLo
 
 def retraced(route: Route) -> float:
     """The share of the line that runs along another part of itself."""
+    import shapely
+
     x, y, cum = _local(route)
-    twice = 0
-    for i in range(len(x)):
-        near = (x - x[i]) ** 2 + (y - y[i]) ** 2 < SAME_STREET_M**2
-        # Along a closed loop the finish is next to the start, and that is not a repeat.
-        along = np.abs(cum - cum[i])
-        along = np.minimum(along, cum[-1] - along)
-        twice += bool(np.any(near & (along > APART_M)))
-    return twice / len(x)
+    # Every pair of points a street's width apart. Comparing all with all was a third of the
+    # search at 100 km, where a line has five thousand points.
+    places = shapely.points(x, y)
+    here, there = shapely.STRtree(places).query(places, predicate="dwithin", distance=SAME_STREET_M)
+    # Along a closed loop the finish is next to the start, and that is not a repeat.
+    along = np.abs(cum[here] - cum[there])
+    along = np.minimum(along, cum[-1] - along)
+    return len(np.unique(here[along > APART_M])) / len(x)
 
 
 def _off_spurs(route: Route, shape: list[LatLon]) -> list[LatLon]:

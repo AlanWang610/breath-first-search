@@ -269,7 +269,6 @@ def test_the_route_tool_draws_with_the_runners_saved_vector(
 ) -> None:
     """Chat routed with no model at all until M24, so a saved fit would never have reached
     that surface - nor had `--avoid-high-stress` (scope 3.9: one surface, one vector)."""
-    from longrun.core.models.geometry import Route, RoutePoint
     from longrun.core.models.profile import (
         FittedRouting,
         PreferenceEntry,
@@ -296,16 +295,15 @@ def test_the_route_tool_draws_with_the_runners_saved_vector(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             pass
 
-        def route(self, waypoints: list[Any], **kwargs: Any) -> Route:
-            sent.append(kwargs.get("custom_model"))
-            points = [
-                RoutePoint(lat=w.lat, lon=w.lon, cum_dist_m=index * 100.0)
-                for index, w in enumerate(waypoints)
-            ]
-            return Route(id="r", points=points)
+        def encoded_values(self) -> frozenset[str]:
+            return frozenset()
+
+        def paths(self, body: dict[str, Any], waypoints: list[Any]) -> list[dict[str, Any]]:
+            sent.append(body.get("custom_model"))
+            return [{"points": {"coordinates": body["points"]}}]
 
     monkeypatch.setattr("longrun.core.routing.graphhopper.GraphHopperRouter", _Router)
-    server = build_server(ToolSettings(router_url="http://router.invalid"))
+    server = build_server(ToolSettings(root=tmp_path, router_url="http://router.invalid"))
     tool = next(t for t in server._tool_manager.list_tools() if t.name == "route")
     ends = [[37.7955, -122.3937], [37.7715, -122.4686]]
 
@@ -445,3 +443,109 @@ def test_the_services_command_says_where_things_are_and_what_was_not_checked() -
     assert "km  water" in result.output and "toilet" not in result.output
     assert "longest stretch without water" in result.output
     assert "not checked: no places layer" in result.output
+
+
+# --- scope 7.1's tools hand over a line, not its length (ADR 0090) ------------------------
+
+
+class _Graph:
+    """A router that draws a straight line in three edges on two ways."""
+
+    bodies: list[dict[str, Any]] = []
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    def encoded_values(self) -> frozenset[str]:
+        return frozenset({"lts", "surface"})
+
+    def paths(self, body: dict[str, Any], waypoints: list[Any]) -> list[dict[str, Any]]:
+        self.bodies.append(body)
+        return [
+            {
+                "points": {"coordinates": [[-94.6, 39.0], [-94.6, 39.001], [-94.6, 39.003]]},
+                "details": {
+                    "osm_way_id": [[0, 1, 11], [1, 2, 12]],
+                    "lts": [[0, 1, 0], [1, 2, 3]],
+                    "surface": [[0, 2, "asphalt"]],
+                },
+            }
+        ]
+
+
+@pytest.fixture
+def routing_tools(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    ways = gpd.GeoDataFrame(
+        {"way_id": [11, 12], "highway": ["residential", "secondary"], "name": [None, "Main"]},
+        geometry=[
+            LineString([(-94.6, 39.0), (-94.6, 39.001)]),
+            LineString([(-94.6, 39.001), (-94.6, 39.003)]),
+        ],
+        crs="EPSG:4326",
+    )
+    ways.to_file(tmp_path / "ways.geojson", driver="GeoJSON")
+    _Graph.bodies = []
+    monkeypatch.setattr("longrun.core.routing.graphhopper.GraphHopperRouter", _Graph)
+    server = build_server(ToolSettings(root=tmp_path, router_url="http://router.invalid"))
+    return {t.name: t.fn for t in server._tool_manager.list_tools()}
+
+
+def test_a_drawn_route_is_a_gpx_with_the_tags_and_values_of_its_ways(
+    routing_tools: dict[str, Any], tmp_path: Any
+) -> None:
+    """Scope 7.1: "returns GPX + per-segment OSM tags and encoded values". It returned a
+    length, and every other tool here asks for a GPX."""
+    from longrun.core.geo.gpx import gpx_read
+
+    out = tmp_path / "mine.gpx"
+    answer = routing_tools["route"](points=[[39.0, -94.6], [39.003, -94.6]], destination=str(out))
+
+    assert answer["gpx_path"] == str(out)
+    assert gpx_read(out).length_m == pytest.approx(answer["length_m"], abs=1.0)
+    first, last = answer["ways"][0], answer["ways"][-1]
+    assert (first["way_id"], first["tags"]["highway"]) == (11, "residential")
+    assert first["encoded"] == {"lts": None, "surface": "asphalt"}
+    assert (last["way_id"], last["tags"]["name"]) == (12, "Main")
+    assert last["encoded"] == {"lts": 3, "surface": "asphalt"}
+    assert first["start_m"] == 0.0 and last["end_m"] == pytest.approx(answer["length_m"], abs=0.2)
+
+
+def test_the_route_tool_takes_an_avoid_area_and_a_custom_model(
+    routing_tools: dict[str, Any],
+) -> None:
+    ring = [[-94.61, 39.0], [-94.609, 39.0], [-94.609, 39.001], [-94.61, 39.001], [-94.61, 39.0]]
+    ends = [[39.0, -94.6], [39.003, -94.6]]
+    model = {"distance_influence": 40}
+
+    routing_tools["route"](
+        points=ends,
+        avoid_polygons=[{"type": "Polygon", "coordinates": [ring]}],
+        custom_model=model,
+    )
+    refused = routing_tools["route"](
+        points=ends, avoid_polygons=[{"type": "Point", "coordinates": [0, 0]}]
+    )
+
+    sent = _Graph.bodies[0]["custom_model"]
+    assert sent["distance_influence"] == 40 and len(sent["areas"]["features"]) == 1
+    # Not drawn without it: the line could run through what it was told to avoid.
+    assert refused["checked"] is False and "avoid polygon 1" in refused["reason"]
+    assert len(_Graph.bodies) == 1
+
+
+def test_alternatives_takes_a_segment_by_its_number_on_the_sheet(
+    routing_tools: dict[str, Any], tmp_path: Any
+) -> None:
+    out = tmp_path / "mine.gpx"
+    drawn = routing_tools["route"](points=[[39.0, -94.6], [39.003, -94.6]], destination=str(out))
+
+    none = routing_tools["alternatives"](gpx_path=str(out), segment_idx=99)
+
+    assert none["checked"] is False
+    assert none["reason"] == f"no segment 99: the route has {len(drawn['ways'])}"

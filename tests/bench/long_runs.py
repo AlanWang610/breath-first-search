@@ -33,6 +33,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
+from longrun.core.models.measurement import FlagKind
+
 #: The CLI as installed beside this interpreter, so the checkout under test is what runs.
 LONGRUN = [sys.executable, "-c", "from longrun.cli.main import app; app()"]
 
@@ -205,12 +207,10 @@ def _read_plan(result: Result, plan_path: Path, out: Path) -> None:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     manifest = plan["manifest"]
     result.km = round(plan["route"]["points"][-1]["cum_dist_m"] / 1000, 2)
-    result.rounds = len(
-        {lock["reason"] for lock in plan.get("locked_ranges") or [] if "round" in lock["reason"]}
-    )
+    result.rounds = sum(each["outcome"] == "rerouted" for each in plan.get("attempts") or [])
     result.api_calls = manifest["api_calls_used"]
     result.flags = len(plan["residual_flags"])
-    result.hard_flags = sum(flag["kind"] == "hard" for flag in plan["residual_flags"])
+    result.hard_flags = sum(flag["kind"] == int(FlagKind.HARD) for flag in plan["residual_flags"])
     result.degradation = [str(each) for each in manifest["degradation"]]
     for check in (plan.get("verify") or {}).get("results", []):
         if check["status"] != "passed":

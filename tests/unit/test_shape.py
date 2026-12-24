@@ -122,3 +122,70 @@ def test_a_spent_call_budget_keeps_the_best_line_so_far() -> None:
 
     shaped = shape_to_distance(metered, [HOME, HOME], 20_000, 2_000)
     assert shaped.route.length_m > 10_000
+
+
+def _fenced(town: Town, south_km: float, north_km: float, side_km: float) -> object:
+    """A graph with edges, which it names when it refuses, as GraphHopper does."""
+    up = 1 / 111.195
+    west, east = (HOME.lon + s * side_km * up / 0.777 for s in (-1, 1))
+    bounds = (west, HOME.lat - south_km * up, east, HOME.lat + north_km * up)
+
+    def draw(points: Sequence[LatLon]) -> tuple[Route, float]:
+        for p in points:
+            if not (bounds[0] <= p.lon <= bounds[2] and bounds[1] <= p.lat <= bounds[3]):
+                raise NoRouteError(HOME, p, detail="out of bounds", bounds=bounds)
+        return town.draw(points)
+
+    return draw
+
+
+def test_a_ring_that_would_leave_the_graph_is_pressed_against_its_edge() -> None:
+    """100 km from the Nelson-Atkins, 13 km from the graph's south edge: every ring left the
+    map, and a region 40 km across had "no loop" of 100 km in it (ADR 0090)."""
+    draw = _fenced(Town(), south_km=13, north_km=25, side_km=20)
+    shaped = shape_to_distance(draw, [HOME, HOME], 100_000, 5_000)  # type: ignore[arg-type]
+
+    assert shaped.note is None
+    assert abs(shaped.route.length_m - 100_000) <= 5_000
+
+
+def test_a_size_that_cannot_be_drawn_does_not_lose_one_that_was() -> None:
+    town = Town()
+    calls = 0
+
+    def one_then_water(points: Sequence[LatLon]) -> tuple[Route, float]:
+        nonlocal calls
+        calls += 1
+        if calls % 2 == 0:
+            raise NoRouteError(HOME, points[1], detail="water")
+        return town.draw(points)
+
+    shaped = shape_to_distance(one_then_water, [HOME, HOME], 200_000, 100)
+    assert shaped.route.length_m > 50_000
+
+
+def test_a_length_that_jumps_is_closed_in_on_from_both_sides() -> None:
+    """A ring that grows across a river gains the detour to the bridge all at once: sizes
+    either side of 80 km came out 62.6 and 107.1, and the search stopped at 94."""
+    town = Town()
+
+    def river(points: Sequence[LatLon]) -> tuple[Route, float]:
+        route, stress = town.draw(points)
+        if max(p.lat for p in points) > HOME.lat + 0.12:
+            far = [*points[:-1], LatLon(lat=HOME.lat + 0.12, lon=HOME.lon - 0.1), points[-1]]
+            route, stress = town.draw(far)
+        return route, stress
+
+    shaped = shape_to_distance(river, [HOME, HOME], 60_000, 1_500)
+    assert shaped.note is None
+
+
+def test_the_graphs_edges_are_read_from_its_refusal() -> None:
+    from longrun.core.routing.graphhopper import no_route
+
+    said = (
+        "Point 1 is out of bounds: 39.045,-94.88, the bounds are: "
+        "-94.8235376,-94.3658773,38.9263808,39.2709152"
+    )
+    assert no_route([HOME, HOME], said).bounds == (-94.8235376, 38.9263808, -94.3658773, 39.2709152)
+    assert no_route([HOME, HOME], "Cannot find point 2").bounds is None

@@ -30,6 +30,7 @@ than fails.
 
 from __future__ import annotations
 
+import re
 from bisect import bisect_right
 from typing import TYPE_CHECKING, Any
 
@@ -258,6 +259,34 @@ def _with_way_ids(
         )
         for p in points
     ]
+
+
+def encoded_along(path: dict[str, Any]) -> list[tuple[float, dict[str, Any]]]:
+    """The graph's own values along a routed path: `(from_m, {name: value})`, in order.
+
+    Metres and not point indices, for `_with_way_ids`'s reason: the decoded line has other
+    points. A new entry starts wherever any value changes, and `lts` 0 is None, a way the
+    importer could not score (docs/tuning.md).
+    """
+    raw: list[tuple[float, float, float | None]] = [
+        (float(c[1]), float(c[0]), None)
+        for c in (path.get("points") or {}).get("coordinates") or []
+    ]
+    if len(raw) < 2:
+        return []
+    edges: list[dict[str, Any]] = [{} for _ in range(len(raw) - 1)]
+    for name, intervals in (path.get("details") or {}).items():
+        if name == WAY_ID_DETAIL:
+            continue
+        for start, end, value in intervals:
+            for index in range(max(int(start), 0), min(int(end), len(edges))):
+                edges[index][name] = None if name == "lts" and value == 0 else value
+    along = cumulative_after_normalize(raw)
+    out: list[tuple[float, dict[str, Any]]] = []
+    for at, values in zip(along, edges, strict=False):
+        if not out or out[-1][1] != values:
+            out.append((at, values))
+    return out
 
 
 def path_to_summary(path: dict[str, Any], name: str) -> RouteSummary:
@@ -540,6 +569,17 @@ class GraphHopperRouter:
             )
         return dict(paths[0])
 
+    def encoded_values(self) -> frozenset[str]:
+        """What this server's graph can report per edge. `lts` only where one was imported."""
+        import httpx
+
+        try:
+            response = httpx.get(f"{self.url}/info", timeout=self.timeout_s)
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
+        return frozenset(response.json().get("encoded_values") or {})
+
     def paths(self, body: dict[str, Any], waypoints: Sequence[LatLon]) -> list[dict[str, Any]]:
         """Post a routing request and return the server's **raw** path dicts.
 
@@ -619,7 +659,35 @@ def _routing_error(response: Any, waypoints: Sequence[LatLon]) -> Exception:
     # never record as "no route" (`CachedRouter` records the graph's answers, M28).
     if response.status_code >= 500 or response.status_code in (408, 429):
         return RouterUnavailable(f"GraphHopper returned {response.status_code}: {detail}")
-    return NoRouteError(waypoints[0], waypoints[-1], detail=detail)
+    return no_route(waypoints, detail)
+
+
+_BOUNDS = re.compile(r"the bounds are: ([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)")
+
+
+_LOST_POINT = re.compile(r"Cannot find point (\d+)")
+
+
+def no_route(waypoints: Sequence[LatLon], detail: str) -> NoRouteError:
+    """The graph's refusal, with its edges when it said a point was past them, and which point
+    when it said no path comes near one.
+
+    One function for a live answer and a recorded one, which keeps only the words. GraphHopper
+    gives west, east, south, north.
+    """
+    found = _BOUNDS.search(detail)
+    bounds = None
+    if found is not None:
+        west, east, south, north = (float(each) for each in found.groups())
+        bounds = (west, south, east, north)
+    lost = _LOST_POINT.search(detail)
+    return NoRouteError(
+        waypoints[0],
+        waypoints[-1],
+        detail=detail,
+        bounds=bounds,
+        point=int(lost.group(1)) if lost else None,
+    )
 
 
 __all__ = [
@@ -629,6 +697,7 @@ __all__ = [
     "TIMEOUT_S",
     "URL_ENV_VAR",
     "GraphHopperRouter",
+    "no_route",
     "path_to_route",
     "route_body",
     "url_from_env",
