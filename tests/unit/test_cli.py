@@ -7,6 +7,7 @@ runner for speed, plus one subprocess check that the installed entry point reall
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -191,9 +192,9 @@ def test_repair_is_deterministic_apart_from_the_plan_id(route_file: Path, tmp_pa
     this failed on CI's slower Windows runner and not on this machine, where both runs
     happened to round to the same tenth of a second.
     """
-    import re
-
-    timings = re.compile(r"[\d.]+ s( total)?")
+    # The slowest tools are named in stopwatch order, so on a busy machine the names move too.
+    timings = re.compile(r"Slowest: .*|[\d.]+ s( total)?")
+    plan_id = re.compile(r"plan `[^`]+`")
     sheets = []
     for i in range(2):
         out = tmp_path / f"out{i}"
@@ -211,7 +212,9 @@ def test_repair_is_deterministic_apart_from_the_plan_id(route_file: Path, tmp_pa
             ],
         )
         text = (out / "sheet.md").read_text(encoding="utf-8")
-        sheets.append(timings.sub("<elapsed>", text.split("\n", 1)[1]))
+        text, ids = plan_id.subn("plan <id>", text)
+        assert ids == 1, "the plan id is on the sheet once"
+        sheets.append(timings.sub("<elapsed>", text))
     assert sheets[0] == sheets[1]
 
 
@@ -375,7 +378,14 @@ def test_export_writes_a_self_contained_html_sheet(route_file: Path, tmp_path: P
     assert result.exit_code == 0, result.stdout
     text = sheet.read_text(encoding="utf-8")
     assert text.startswith("<!doctype html>")
-    assert "href=" not in text and "src=" not in text
+    # The map library is in the file, and its source holds both words, so what is checked is
+    # the document around the scripts. `ui/gestures/sheet.spec.ts` watches what a browser
+    # asks for. `found` and not `text` in the assertion: pytest takes minutes to explain a
+    # failure on a string of a megabyte.
+    document = re.sub(r"(<(script|style)\b[^>]*>).*?</\2>", r"\1", text, flags=re.S)
+    assert "<script" in document
+    found = re.findall(r"\b(?:href|src)=.{0,60}", document)
+    assert found == []
 
 
 def test_export_refuses_two_formats_at_once(route_file: Path, tmp_path: Path) -> None:

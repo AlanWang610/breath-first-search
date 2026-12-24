@@ -163,9 +163,13 @@ def test_the_route_matches_its_expectation(
     # is precisely the failure scope 9's first output has had since M1: `gpx_write` took a
     # `waypoints` argument for nine milestones and no caller ever passed one.
     assert run.gpx, f"{name} wrote no course.gpx"
-    assert run.gpx.count("<wpt") == len(run.plan.waypoints), (
+    # The course also has a distance marker every 5 km, which is worked out on export and is
+    # not one of the plan's own waypoints (ADR 0081).
+    markers = run.gpx.count("<type>marker</type>")
+    assert markers == int(run.plan.route.length_m // 5000)
+    assert run.gpx.count("<wpt") - markers == len(run.plan.waypoints), (
         f"{name} carries {len(run.plan.waypoints)} waypoints and its GPX has "
-        f"{run.gpx.count('<wpt')}"
+        f"{run.gpx.count('<wpt') - markers}, besides {markers} distance marker(s)"
     )
 
 
