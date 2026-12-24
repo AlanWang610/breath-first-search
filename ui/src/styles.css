@@ -129,7 +129,11 @@ ul, ol { margin: 0; padding-left: 1.1rem; }
 .panel { overflow-x: auto; }
 
 @media (max-width: 860px) {
-  .layout { grid-template-columns: 1fr; }
+  /* `minmax(0, …)`: a bare 1fr is as wide as its widest child, and a table or a long id then
+     pushes the whole page sideways. The header wraps for the same reason. */
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .top { flex-wrap: wrap; gap: 0.25rem 1rem; }
+  .app { height: auto; min-height: 100vh; }
   .side { border-right: none; border-bottom: 1px solid var(--line); }
 }
 
@@ -161,3 +165,50 @@ ul, ol { margin: 0; padding-left: 1.1rem; }
 .shares th { text-align: right; color: var(--muted); font-weight: 500; }
 .shares td:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .pair-map { height: calc(100vh - 3rem); }
+
+/* Chat, the plan list, preferences and regions (ADR 0086, 0087). */
+select {
+  width: 100%; margin-top: 0.2rem; padding: 0.4rem 0.5rem; background: var(--bg);
+  color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit;
+}
+input[type="checkbox"] { width: auto; margin: 0; }
+.toggle { display: flex; align-items: center; gap: 0.4rem; }
+summary { cursor: pointer; }
+details > :not(summary) { margin-top: 0.5rem; }
+
+.chat-log { max-height: 22rem; overflow-y: auto; }
+.chat-line { margin-bottom: 0.6rem; }
+.chat-line p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.chat-line.runner { margin-left: 2rem; padding: 0.35rem 0.6rem; background: #1f2731;
+  border-radius: 8px; }
+.proposal { margin-top: 0.4rem; padding: 0.5rem 0.6rem; border: 1px solid var(--comfort);
+  border-radius: 8px; }
+.proposal button { margin-top: 0.4rem; }
+.chat .row { align-items: center; }
+.chat-note { margin: 0 0 0.6rem; }
+.chat-examples { margin-bottom: 0.6rem; }
+
+.open-plan { margin: 0.5rem 0; padding: 0.6rem; background: var(--bg); border-radius: 6px; }
+.open-plan details { margin-bottom: 0.5rem; }
+.exports .row { margin-top: 0.25rem; }
+.exports p { margin: 0.3rem 0 0; }
+.diff p { margin: 0.5rem 0 0.25rem; }
+
+.axis { padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
+.axis-head { display: flex; justify-content: space-between; align-items: baseline; }
+.axis-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0 0.6rem; align-items: end; margin-top: 0.25rem; }
+.axis p { margin: 0.25rem 0 0; }
+.differs { margin-top: 0.75rem; padding: 0.6rem; border: 1px solid var(--physio);
+  border-radius: 8px; }
+.differs p { margin: 0 0 0.4rem; }
+.preferences h3 { margin: 0.75rem 0 0.25rem; color: var(--muted); font-weight: 600; }
+
+.layers { width: 100%; border-collapse: collapse; }
+.layers th { text-align: left; color: var(--muted); font-weight: 500; }
+.layers td, .layers th { padding: 0.2rem 0.4rem 0.2rem 0; vertical-align: top;
+  border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.layers .number, .layers th:nth-child(2) { text-align: right;
+  font-variant-numeric: tabular-nums; }
+.layers .absent td { color: var(--muted); }
+.attribution .kv > div { display: contents; }

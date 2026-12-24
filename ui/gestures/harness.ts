@@ -261,7 +261,8 @@ export class App {
   async write(action: () => Promise<void>): Promise<void> {
     const reloaded = this.page.waitForResponse(
       (response) =>
-        response.url().includes(`/api/plans/${this.planId}`) &&
+        // The plan itself, and not its versions or its attribution, which are read with it.
+        new URL(response.url()).pathname === `/api/plans/${this.planId}` &&
         response.request().method() === "GET" &&
         response.status() === 200,
       { timeout: 60_000 },

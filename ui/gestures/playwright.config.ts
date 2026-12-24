@@ -56,7 +56,9 @@ export const LABELS_DIR = path.join(WORK_DIR, "labels");
  */
 export const PROFILE_PATH = path.join(WORK_DIR, "profile", "profile.yaml");
 
-export const PORT = 8123;
+/** Settable, because two checkouts on one machine may run this suite at the same time; each
+ *  then needs its own `TMPDIR` as well, which is what `WORK_DIR` is under. */
+export const PORT = Number(process.env.LONGRUN_GESTURES_PORT ?? 8123);
 export const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 /** The golden route the seeded plan is scored from; `seed.ts` says why this one. */

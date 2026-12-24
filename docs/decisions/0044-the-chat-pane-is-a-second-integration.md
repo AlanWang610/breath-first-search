@@ -1,6 +1,6 @@
 # 0044 — The chat pane is a second integration, not a panel
 
-Status: **accepted**, M16, 2026-09-23.
+Status: **superseded by ADR 0086**, 2026-12-24. Accepted, M16, 2026-09-23.
 
 ## Context
 
@@ -120,3 +120,11 @@ including why a close call went the way the "Close calls the planner settled" pa
 but no answers the loop is waiting for. Elicitation, the first thing §10.2 named for chat,
 was removed in the same change. The two objections stand as written: a conversational call
 site has no meter, and a session in the browser is a second integration.
+
+## Answered, 2026-12-24: built, by ADR 0086
+
+The pane exists. Both objections were answerable without the integration this ADR expected.
+"The same agent" turned out to be the same functions over the same stored plan, called by the
+pane, by `longrun chat` and by the MCP tools; no session in the browser is needed, because the
+plan on disk is the only state. The meter is per message: two model calls at most, and none
+for the forms a grammar reads. ADR 0086 has the design.

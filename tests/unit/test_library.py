@@ -424,10 +424,8 @@ def test_a_chat_client_can_do_all_of_scope_10_2(
     assert tools["edit_plan"](str(path), operation="verdict")["checked"] is False
     assert len(tools["plan_versions"](str(path))["versions"]) == 3
 
+    (stated,) = tools["read_reply"](str(path), "set water gap to 60")["proposals"]
     kept = profile.read_bytes()
-    shown = tools["state_profile_entry"]("sun", {"cool": 0.5})
-    assert shown["saved"] is False and profile.read_bytes() == kept
-    assert "cool 0.5" in shown["now"]
-    assert tools["state_profile_entry"]("traffic_tolerance", 4, confirmed=True)["checked"] is False
-    tools["state_profile_entry"]("sun", {"cool": 0.5}, confirmed=True)
-    assert load_profile(profile).sun.value.cool == 0.5
+    refused = tools["edit_plan"](str(path), operation="preference")
+    assert stated["operation"] == "preference" and "saved to the profile" in refused["reason"]
+    assert profile.read_bytes() == kept

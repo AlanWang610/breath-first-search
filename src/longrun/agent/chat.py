@@ -196,14 +196,14 @@ def read_message(
 
     settings = settings_from_env()
     if not settings.available:
-        return Reply(text=f"{no_model_note()}\n\n{HELP}", read_by="none")
+        return Reply(text=f"I could not read that. {no_model_note()}\n\n{HELP}", read_by="none")
     return _ask_model(said, reader, history, budget)
 
 
 def no_model_note() -> str:
     return (
-        "I could not read that. No language model is configured (ANTHROPIC_API_KEY is not "
-        "set), so I only read the exact forms below."
+        "No language model is configured (ANTHROPIC_API_KEY is not set), so only exact forms "
+        "are read. Say help to see them."
     )
 
 

@@ -11,7 +11,7 @@ they are not in the profile, so there is no key to state.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -165,22 +165,10 @@ def describe_floors(floors: SafetyFloors = DEFAULT_FLOORS) -> list[Floor]:
     ]
 
 
-def describe_entry(key: str, value: Any) -> str:
-    """`water gap max min: 60`, with units, for a terminal."""
-    label, _, parts = _AXES[key]
-    shown = []
-    for part in parts:
-        held = value.get(part.part) if part.part and isinstance(value, dict) else value
-        text = ("yes" if held else "no") if isinstance(held, bool) else str(held)
-        shown.append(f"{part.label} {text}{f' {part.unit}' if part.unit else ''}")
-    return f"{label}: {', '.join(shown)}"
-
-
 __all__ = [
     "Axis",
     "AxisPart",
     "Floor",
     "describe_axes",
-    "describe_entry",
     "describe_floors",
 ]

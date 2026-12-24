@@ -10,9 +10,8 @@ the loop resumes; a finished plan is not one.
 `read_reply` is the same reader the web pane uses, for a client that would rather hand the
 sentence over. `edit_plan` does one thing it proposed, or one thing the client worked out.
 
-**A preference is written only when the runner has said yes.** `state_profile_entry` without
-`confirmed` returns what would change. That flag is the client's word for the runner's, which
-is as much as a tool can hold; it is off by default so that forgetting it saves nothing.
+**No tool here writes a preference.** `read_reply` can propose one; `edit_plan` refuses it, and
+saving it is `profile_set`'s, which writes only when told the runner said yes.
 
 No tool here records a verdict or an answer to a pair, and none may (ADR 0022).
 """
@@ -134,41 +133,6 @@ def register(server: Any, settings: ToolSettings) -> None:
             "length_m": plan.route.length_m,
             "locked": [lock.model_dump(mode="json") for lock in plan.request.locked],
             "events": said,
-        }
-
-    @server.tool(
-        name="state_profile_entry",
-        description=(
-            "Scope 6.3: save one preference as the runner's own statement. Without "
-            "confirmed=true it returns what would change and saves nothing; ask the runner "
-            "first. Safety floors cannot be loosened through it."
-        ),
-    )
-    def state_profile_entry(
-        key: str, value: Any, weight: float | None = None, confirmed: bool = False
-    ) -> dict[str, Any]:
-        from longrun.core.preferences.describe import describe_entry
-        from longrun.core.preferences.store import (
-            ProfileError,
-            load_profile,
-            save_entry,
-            state_entry,
-        )
-
-        held = load_profile(None)
-        try:
-            stated = state_entry(held, key, value, weight=weight, on=date_type.today())
-        except (ProfileError, ValueError) as exc:
-            return unavailable("state_profile_entry", str(exc))
-        entry = getattr(stated, key)
-        if confirmed:
-            save_entry(key, entry)
-        return {
-            "name": "state_profile_entry",
-            "checked": True,
-            "saved": confirmed,
-            "was": describe_entry(key, getattr(held, key).model_dump(mode="json")["value"]),
-            "now": describe_entry(key, entry.model_dump(mode="json")["value"]),
         }
 
     @server.tool(

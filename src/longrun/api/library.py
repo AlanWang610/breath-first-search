@@ -12,6 +12,7 @@ which is the runner pressing Save (scope 6.3, ADR 0086). There is no endpoint th
 
 from __future__ import annotations
 
+import json
 from datetime import date as date_type
 from datetime import time as time_type
 from pathlib import Path
@@ -155,7 +156,12 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
         return Response(
             content=made.body,
             media_type=made.media_type,
-            headers={"Content-Disposition": f'attachment; filename="{made.filename}"'},
+            headers={
+                "Content-Disposition": f'attachment; filename="{made.filename}"',
+                # What the file could not hold - "this course has no turns" - which a download
+                # would otherwise swallow. JSON because a header is one line of ASCII.
+                "X-Longrun-Notes": json.dumps(list(made.notes)),
+            },
         )
 
     @app.get("/api/plans/{plan_id}/attribution")
