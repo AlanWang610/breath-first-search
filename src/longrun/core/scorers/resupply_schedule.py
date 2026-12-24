@@ -20,13 +20,14 @@ mistake in a different coat.
 **Thresholds scale down with heat.** Scope §8.3 says the dry-gap limits "both scale down
 with WBGT" and does not say by how much. The choice here: no scaling at or below the 26 °C
 soft threshold, halved at the 30 °C hard floor, linear between. Stated rather than tuned,
-so that when it is wrong it is wrong somewhere legible.
+so that when it is wrong it is wrong somewhere legible. Each gap is scaled by the heat met
+**during that gap** (ADR 0074): a hot last hour does not make a cool first one drier.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.models.coverage import CoverageEntry
@@ -75,17 +76,36 @@ def heat_scaled(threshold_min: float, wbgt: float | None) -> float:
     return threshold_min * (1.0 - over * (1.0 - HEAT_SCALE_AT_FLOOR))
 
 
-def _worst_wbgt(prior: list[ScorerResult] | None) -> float | None:
-    if not prior:
-        return None
-    for result in prior:
-        if result.name != "heat_stress":
-            continue
-        for measurement in result.measurements:
-            if measurement.segment_id == ROUTE_SUMMARY_ID:
-                value = measurement.values.get("max_wbgt_c")
-                return float(value) if isinstance(value, int | float) else None
-    return None
+class _Gap(NamedTuple):
+    """A stretch with nothing open, in minutes from the start, and the hottest of it."""
+
+    start_min: float
+    end_min: float
+    wbgt: float | None
+
+    @property
+    def minutes(self) -> float:
+        return self.end_min - self.start_min
+
+
+def _wbgt_by_minute(
+    prior: list[ScorerResult] | None, segments: list[Segment], etas: list[datetime]
+) -> list[tuple[float, float, float]]:
+    """`(from, to, wbgt)` for every segment `heat_stress` could measure."""
+    heat = next((r for r in prior or [] if r.name == "heat_stress"), None)
+    if heat is None:
+        return []
+    measured = {m.segment_id: m.values.get("wbgt_c") for m in heat.measurements}
+    out: list[tuple[float, float, float]] = []
+    for segment in segments:
+        value = measured.get(segment.id)
+        if isinstance(value, int | float):
+            start, end = (
+                (etas[min(i, len(etas) - 1)] - etas[0]).total_seconds() / 60.0
+                for i in (segment.start_idx, segment.end_idx)
+            )
+            out.append((start, end, float(value)))
+    return out
 
 
 def _minutes_at(route: Route, etas: list[datetime], cum_m: float) -> float:
@@ -158,12 +178,12 @@ def resupply_schedule(
             )
 
     total_min = (etas[-1] - etas[0]).total_seconds() / 60.0
-    wbgt = _worst_wbgt(prior)
-    water_soft = heat_scaled(float(ctx.profile.water_gap_max_min.value), wbgt)
-    water_hard = heat_scaled(DRY_GAP_HARD_MIN, wbgt)
-    toilet_soft = heat_scaled(float(ctx.profile.toilet_gap_max_min.value), wbgt)
-
-    gaps = {category: _max_gap_min(sorted(marks), total_min) for category, marks in open_at.items()}
+    heat = _wbgt_by_minute(prior, segments, etas)
+    gaps = {name: _gaps(sorted(marks), total_min, heat) for name, marks in open_at.items()}
+    longest = {name: max(found, key=lambda g: g.minutes) for name, found in gaps.items()}
+    water_max = float(ctx.profile.water_gap_max_min.value)
+    # The gap nearest its own limit, which in the heat need not be the longest.
+    tightest = max(gaps["water"], key=lambda g: g.minutes / heat_scaled(water_max, g.wbgt))
     confidence = UNKNOWN_HOURS_CONFIDENCE if unknown_hours else 1.0
 
     result = ScorerResult(name=name, waypoints=found_places)
@@ -181,26 +201,34 @@ def resupply_schedule(
             )
         )
 
-    carry_ml = gaps["water"] * ML_PER_MINUTE
+    carry_ml = longest["water"].minutes * ML_PER_MINUTE
     result.measurements.append(
         SegmentMeasurement(
             segment_id=ROUTE_SUMMARY_ID,
             values={
-                "max_dry_gap_min": gaps["water"],
-                "max_toilet_gap_min": gaps["toilet"],
-                "max_food_gap_min": gaps["food"],
+                "max_dry_gap_min": longest["water"].minutes,
+                "max_toilet_gap_min": longest["toilet"].minutes,
+                "max_food_gap_min": longest["food"].minutes,
                 "suggested_carry_ml": carry_ml,
                 "carry_capacity_ml": float(ctx.profile.carry_capacity_ml.value),
-                "water_soft_threshold_min": water_soft,
-                "water_hard_threshold_min": water_hard,
-                "wbgt_used_c": wbgt,
+                "water_soft_threshold_min": heat_scaled(water_max, tightest.wbgt),
+                "water_hard_threshold_min": heat_scaled(DRY_GAP_HARD_MIN, tightest.wbgt),
+                "wbgt_used_c": tightest.wbgt,
                 "services_with_unreadable_hours": unknown_hours,
             },
             confidence=confidence,
         )
     )
 
-    _flag_gaps(result, segments, gaps, water_soft, water_hard, toilet_soft, wbgt)
+    _flag_gaps(
+        result,
+        segments,
+        etas,
+        gaps["water"],
+        gaps["toilet"],
+        water_max=water_max,
+        toilet_max=float(ctx.profile.toilet_gap_max_min.value),
+    )
 
     record_coverage(
         result, source=NODES_LAYER, kind="opening_hours", vintage=ctx.layers.vintage(NODES_LAYER)
@@ -234,10 +262,16 @@ def _sun(route: Route, etas: list[datetime], ctx: ScorerContext) -> SunOn:
     return sun_at(lat, lon, offset)
 
 
-def _max_gap_min(marks: list[float], total_min: float) -> float:
-    """Longest stretch with nothing open ahead, start and finish included."""
+def _gaps(
+    marks: list[float], total_min: float, heat: list[tuple[float, float, float]]
+) -> list[_Gap]:
+    """Every stretch with nothing open in it, start and finish included."""
     bounds = [0.0, *marks, total_min]
-    return max(b - a for a, b in zip(bounds[:-1], bounds[1:], strict=True))
+    out: list[_Gap] = []
+    for start, end in zip(bounds[:-1], bounds[1:], strict=True):
+        met = [wbgt for lo, hi, wbgt in heat if hi > start and lo < end]
+        out.append(_Gap(start, end, max(met, default=None)))
+    return out
 
 
 def _next_ahead(marks: list[float], from_min: float) -> float | None:
@@ -248,47 +282,60 @@ def _next_ahead(marks: list[float], from_min: float) -> float | None:
 def _flag_gaps(
     result: ScorerResult,
     segments: list[Segment],
-    gaps: dict[str, float],
-    water_soft: float,
-    water_hard: float,
-    toilet_soft: float,
-    wbgt: float | None,
+    etas: list[datetime],
+    water: list[_Gap],
+    toilet: list[_Gap],
+    *,
+    water_max: float,
+    toilet_max: float,
 ) -> None:
     """One flag per exceeded gap, on the segment the gap starts in.
 
-    Scope 8.4 puts the dry gap in the physiological tier — the same tier as heat, and for
+    Scope 8.4 puts the dry gap in the physiological tier - the same tier as heat, and for
     the same reason.
     """
     if not segments:
         return
-    heat_note = f" (thresholds scaled for WBGT {wbgt:.1f} C)" if wbgt else ""
 
-    if gaps["water"] > water_soft:
-        hard = gaps["water"] > water_hard
+    def starts_in(gap: _Gap) -> str:
+        at = etas[0] + timedelta(minutes=gap.start_min)
+        ahead = (s.id for s in segments if etas[min(s.end_idx, len(etas) - 1)] > at)
+        return next(ahead, segments[-1].id)
+
+    for gap in water:
+        soft, hard_limit = (heat_scaled(limit, gap.wbgt) for limit in (water_max, DRY_GAP_HARD_MIN))
+        if gap.minutes <= soft:
+            continue
+        hard = gap.minutes > hard_limit
+        note = f" (scaled for WBGT {gap.wbgt:.1f} C)" if gap.wbgt and soft < water_max else ""
         result.flags.append(
             Flag(
                 scorer=name,
-                segment_id=segments[0].id,
+                segment_id=starts_in(gap),
                 kind=FlagKind.HARD if hard else FlagKind.SOFT,
                 tier=Tier.PHYSIOLOGICAL,
-                severity=min(gaps["water"] / max(water_hard, 1.0), 1.0),
+                severity=min(gap.minutes / max(hard_limit, 1.0), 1.0),
                 reason_code="dry_gap_above_hard_floor" if hard else "dry_gap_above_tolerance",
                 detail=(
-                    f"{gaps['water']:.0f} min without open water against "
-                    f"{water_soft:.0f} min{heat_note}"
+                    f"{gap.minutes:.0f} min without open water against {soft:.0f} min{note}, "
+                    f"from {gap.start_min:.0f} min in"
                 ),
             )
         )
-    if gaps["toilet"] > toilet_soft:
+    for gap in toilet:
+        soft = heat_scaled(toilet_max, gap.wbgt)
+        if gap.minutes <= soft:
+            continue
         result.flags.append(
             Flag(
                 scorer=name,
-                segment_id=segments[0].id,
+                segment_id=starts_in(gap),
                 kind=FlagKind.SOFT,
                 tier=Tier.COMFORT,
-                severity=min(gaps["toilet"] / max(toilet_soft * 2.0, 1.0), 1.0),
+                severity=min(gap.minutes / max(soft * 2.0, 1.0), 1.0),
                 reason_code="toilet_gap_above_tolerance",
-                detail=f"{gaps['toilet']:.0f} min without an open toilet",
+                detail=f"{gap.minutes:.0f} min without an open toilet, from {gap.start_min:.0f} "
+                "min in",
             )
         )
 
