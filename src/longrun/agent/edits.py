@@ -230,6 +230,7 @@ def rescore_into(
     """Score an edited line against the stored plan, write it, and say what the carry cost."""
     from longrun.core.plan.refresh import rescore_plan
     from longrun.core.scorers.registry import closure
+    from longrun.regions.routers import router_along
     from longrun.runtime import open_context
 
     wanted = closure(only) if only is not None else None
@@ -253,7 +254,18 @@ def rescore_into(
         start_window=stored.request.start_window,
     ) as ctx:
         rescored = rescore_plan(
-            stored, ctx, start_at=start_at, route=line, only=set(wanted) if wanted else None
+            stored,
+            ctx,
+            start_at=start_at,
+            route=line,
+            only=set(wanted) if wanted else None,
+            # Asked only for the new line's turns, so the sheet describes what will be run.
+            router=router_along(
+                line,
+                ctx,
+                graph=stored.manifest.snapshot.graph_identity,
+                explicit=settings.router_url,
+            ),
         )
     for note in rescored.delta.lines():
         report(note)

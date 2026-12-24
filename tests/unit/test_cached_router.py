@@ -299,3 +299,35 @@ def test_the_fields_the_key_ignores_are_the_ones_that_never_vary() -> None:
         assert body["points_encoded"] is False
         assert body["elevation"] is False
         assert body["ch.disable"] is True
+
+
+def test_turns_along_a_line_are_recorded_under_their_own_key() -> None:
+    """`/match` with instructions is a different question from `/match`, so asking it must
+    neither re-key a recorded match nor be answered by one."""
+    from longrun.core.data.cache import CacheMiss
+
+    class Turning(FakeEngine):
+        def match_path(self, track: Route) -> dict[str, Any]:
+            self.matches += 1
+            return {
+                **_path((-122.3937, 37.7955), (-122.3967, 37.7925)),
+                "instructions": [
+                    {"interval": [0, 1], "sign": 0, "text": "Continue", "street_name": "A St"},
+                    {"interval": [1, 1], "sign": 4, "text": "Arrive", "street_name": ""},
+                ],
+                "ascend": 3.0,
+            }
+
+    engine = Turning()
+    cache = SqliteCache(":memory:")
+    router = CachedRouter(engine, cache, Budget(), graph="g")
+    router.map_match(_track())
+    sheet = router.match_cues(_track())
+    assert [c.manoeuvre for c in sheet.cues] == ["straight", "arrive"]
+    assert router.match_cues(_track()) == sheet
+    assert engine.matches == 2, "one for the match, one for the turns, none for the replay"
+    assert router.budget.api_calls_used == 2
+
+    replay = CachedRouter(engine, SqliteCache(":memory:", offline=True), Budget(), graph="g")
+    with pytest.raises(CacheMiss):
+        replay.match_cues(_track())

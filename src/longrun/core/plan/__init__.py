@@ -17,6 +17,7 @@ Planned modules:
                      here from M1 and written in M10, which is the milestone that needed
                      it: a refresh does not re-route, so a geometry diff of one is vacuous.
                      plan_diff puts the two together, per place the lines part (M34)
+    cues.py          the turns of the line a plan ends up with, read by matching it (M34)
     attempts.py      what the loop tried on each flagged segment and the lines it passed
                      over, for the sheet and the map (M34)
     refresh.py       re-score the date-sensitive scorers against a new date and carry the

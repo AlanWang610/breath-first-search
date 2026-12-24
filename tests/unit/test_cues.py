@@ -15,7 +15,9 @@ import json
 from pathlib import Path
 
 from longrun.core.geo.gpx import cumulative_after_normalize, densify, normalize
+from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.routing import NOT_REQUESTED, NOT_RETURNED, CueSheet
+from longrun.core.plan.cues import cues_for
 from longrun.core.routing.graphhopper import (
     TURN_SIGNS,
     cue_sheet_of,
@@ -189,3 +191,60 @@ def test_a_malformed_interval_does_not_take_the_plan_down() -> None:
     cues = path_to_cues(path)
     assert len(cues) == 2
     assert all(cue.cum_dist_m >= 0 for cue in cues)
+
+
+# --- the turns of a plan's own line (M34) -----------------------------------------------
+
+
+class _Matcher:
+    """A router that matches every line to the recorded one."""
+
+    def __init__(self, fail: Exception | None = None) -> None:
+        self.fail = fail
+        self.asked: list[Route] = []
+
+    def match_cues(self, track: Route) -> CueSheet:
+        self.asked.append(track)
+        if self.fail:
+            raise self.fail
+        return cue_sheet_of(_path())
+
+
+def test_a_plans_turns_are_at_distances_along_the_plans_own_line() -> None:
+    """The router measures along the line it matched. This plan's line starts 1 km earlier,
+    so every turn is 1 km further along it than the router says."""
+    line = path_to_route(_path(), route_id="t")
+    first = line.points[0]
+    lead = [RoutePoint(lat=first.lat - 0.009, lon=first.lon, cum_dist_m=0.0)]
+    shifted = Route(
+        id="longer",
+        points=[
+            *lead,
+            *(p.model_copy(update={"cum_dist_m": p.cum_dist_m + 1000.0}) for p in line.points),
+        ],
+    )
+    sheet = cues_for(shifted, _Matcher())
+    assert sheet.checked
+    raw = path_to_cues(_path())
+    near_the_end = zip(sheet.cues[-2:], raw[-2:], strict=True)
+    for ours, theirs in near_the_end:
+        assert abs(ours.cum_dist_m - theirs.cum_dist_m - 1000.0) < 30.0
+    assert abs(sheet.frame_shift_m - 1000.0) < 5.0
+
+
+def test_a_missing_answer_is_the_sheets_reason_and_never_an_exception() -> None:
+    from longrun.core.data.cache import CacheMiss
+    from longrun.core.models.context import BudgetExceeded
+    from longrun.core.models.routing import NO_ROUTER
+    from longrun.core.routing.base import RouterUnavailable
+
+    line = path_to_route(_path(), route_id="t")
+    assert cues_for(line, None).reason == NO_ROUTER
+    assert "no turn instructions" in (cues_for(line, object()).reason or "")
+    for fail, said in (
+        (CacheMiss("graphhopper.map_match", "k", "day"), "offline"),
+        (RouterUnavailable("down"), "down"),
+        (BudgetExceeded("spent"), "spent"),
+    ):
+        sheet = cues_for(line, _Matcher(fail))
+        assert not sheet.checked and said in (sheet.reason or "")

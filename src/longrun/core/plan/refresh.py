@@ -32,7 +32,9 @@ from longrun.core.models.context import ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Manifest, Plan
+from longrun.core.models.routing import REROUTED, CueSheet
 from longrun.core.plan.attempts import carried
+from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.scorers.freshness import rescore_set
@@ -201,6 +203,15 @@ def affected_scorers(stored: Plan, *, start_at: datetime, route: Route | None = 
     return set(rescore_set()) if start_at != _measured_at(stored) else set()
 
 
+def _cues(stored: Plan, line: Route, router: object | None) -> CueSheet:
+    """The stored turns while they are still about this line, and new ones when they are not."""
+    if not route_diff(stored.route, line).spans and not route_diff(line, stored.route).spans:
+        return stored.cues
+    if router is None:
+        return CueSheet(reason=REROUTED)
+    return cues_for(line, router)
+
+
 def rescore_plan(
     stored: Plan,
     ctx: ScorerContext,
@@ -210,6 +221,7 @@ def rescore_plan(
     only: Collection[str] | None = None,
     manifest: Manifest | None = None,
     resample_elevation: bool = False,
+    router: object | None = None,
 ) -> Refreshed:
     """Re-score the scorers that need it; carry the rest, and say which was which.
 
@@ -231,6 +243,8 @@ def rescore_plan(
     routes, in either mode. The stored line and its stored segmentation go to `score_once`
     as the grounding for everything carried, so a carried measurement lands on the same
     ground it was taken on or is dropped and reported (ADR 0032).
+
+    `router` is only ever asked for the turns of an edited line. Nothing is routed.
     """
     if route is not None and only is None and not line_moved(stored.route, route):
         # The stored line, not the redrawn copy of it: the stored one carries the elevations
@@ -305,6 +319,7 @@ def rescore_plan(
         manifest=manifest,
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
+        cues=_cues(stored, scored.route, router),
     ).model_copy(
         # `build_plan` writes 14 of `Plan`'s 17 fields and the loop patches the other three
         # back. Nothing patched them here, so a refresh discarded the close calls the loop had

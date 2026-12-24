@@ -439,7 +439,46 @@ class GraphHopperRouter:
         matched = path_to_route(paths[0], route_id=track.id, source=track.source)
         return matched, _way_ids_per_point(paths[0], len(matched.points))
 
+    def match_cues(self, track: Route) -> CueSheet:
+        """The turns along a line somebody already has, by matching it to the graph (7.2)."""
+        return cue_sheet_of(self.match_path(track))
+
     # --- transport ------------------------------------------------------
+
+    def match_path(self, track: Route) -> dict[str, Any]:
+        """The server's raw answer to `/match` with instructions, as `paths` is for `/route`.
+
+        Raises where `map_match` falls back. A route scores without its way ids, so a match
+        that fails is a lowered confidence there; a cue sheet with no turns in it is a claim.
+        """
+        import httpx
+
+        from longrun.core.geo.gpx import gpx_string
+
+        try:
+            response = httpx.post(
+                f"{self.url}/match",
+                content=gpx_string(track).encode("utf-8"),
+                headers={"Content-Type": "application/gpx+xml"},
+                params={
+                    "profile": FOOT_PROFILE,
+                    "instructions": "true",
+                    "points_encoded": "false",
+                    "ch.disable": "true",
+                },
+                timeout=self.timeout_s,
+            )
+        except httpx.HTTPError as exc:
+            raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
+        ends = [LatLon(lat=p.lat, lon=p.lon) for p in (track.points[0], track.points[-1])]
+        if response.status_code >= 400:
+            raise _routing_error(response, ends)
+        paths = response.json().get("paths") or []
+        if not paths:
+            raise NoRouteError(
+                ends[0], ends[1], detail="the line could not be matched to the graph"
+            )
+        return dict(paths[0])
 
     def paths(self, body: dict[str, Any], waypoints: Sequence[LatLon]) -> list[dict[str, Any]]:
         """Post a routing request and return the server's **raw** path dicts.
