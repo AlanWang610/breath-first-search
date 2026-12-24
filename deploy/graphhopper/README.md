@@ -22,7 +22,7 @@ config-bayarea-fallback.yml  decision 0001's escape hatch: LTS smuggled into `tr
 (`longrun router-jar`)        fetch graphhopper-web-11.0.jar, checked against its sha1
 lts-wrapper/                 4-class Maven module: the custom ImportRegistry. See its README.
 scripts/clip_pbf.py          bbox clip with complete-ways semantics (pyosmium IdTracker)
-scripts/add_lts_tags.py      write `lts=1..4` from osm_lts.way_lts into a .pbf before import
+scripts/add_lts_tags.py      write `lts=1..4` from osm_lts.way_lts into a .pbf by hand
 scripts/verify_lts_routing.py  prove LTS actually steers routing (--ev lts | track_type)
 ```
 
@@ -47,31 +47,29 @@ Full evidence and timings: `docs/decisions/0001-graphhopper-lts-encoded-value.md
 ## Region build, start to finish
 
 ```bash
-# 1. clip the region out of a Geofabrik state extract
-uv run python deploy/graphhopper/scripts/clip_pbf.py \
-    data/osm/norcal-latest.osm.pbf data/osm/bayarea.osm.pbf "--bbox=-123.2,36.9,-121.5,38.5"
+mvn -f deploy/graphhopper/lts-wrapper/pom.xml package      # once per checkout
 
-# 2. load OSM into PostGIS and compute the offline LTS score per way. This is what fills
-#    `osm_lts.way_lts`, and step 3 will not run without it.
-uv run longrun build-region deploy/regions/bayarea.yaml
-
-# 3. write the score onto the ways as a synthetic `lts` tag
-uv run python deploy/graphhopper/scripts/add_lts_tags.py \
-    data/osm/bayarea.osm.pbf data/osm/bayarea-lts.osm.pbf
-
-# 4. import with the wrapper, serve with the stock jar
-mvn -f deploy/graphhopper/lts-wrapper/pom.xml package
-uv run longrun router-import bayarea     # refuses an existing graph without --force
-uv run longrun router-serve  bayarea     # refuses a missing one
+uv run longrun build-region deploy/regions/bayarea.yaml    # or a polygon: my-town.geojson
+uv run longrun router-serve bayarea                        # refuses a missing graph
+uv run python deploy/graphhopper/scripts/verify_lts_routing.py --region bayarea
 ```
 
-Step 2 is new in M9 and the ordering is not optional. `add_lts_tags.py` used to carry its own
-`lts_for_way`, a tag-only approximation its docstring called a placeholder; it now reads
-`osm_lts.way_lts`, computed by the same `lts_from_tags` every scorer calls (ADR 0025). On the
-Ozarks the two disagreed about **469 of 1,600 ways**, so the LTS a plan reported was never the
-LTS its route had been drawn to avoid.
+`build-region` does what was four commands until ADR 0088: it downloads the spec's `osm_sources`
+and clips them, loads PostGIS, computes the offline LTS score per way (`osm_lts.way_lts`), writes
+it onto the ways as a synthetic `lts` tag, and imports the graph. `--no-graph` stops before the
+last two, and a host with no JDK gets a `blocked` line for that step and a whole region otherwise.
+A server that is already running keeps its old graph until it is restarted.
 
-There is no fallback scoring path, deliberately. The script refuses to write a `.pbf` when
+The pieces still run by hand, for a graph the build does not own: `scripts/clip_pbf.py`,
+`scripts/add_lts_tags.py`, then `longrun router-import <region>`, which refuses an existing graph
+without `--force`.
+
+The score has to be computed before it is written, so OSM loads before the graph is built. The
+tagging step reads `osm_lts.way_lts`, computed by the same `lts_from_tags` every scorer calls
+(ADR 0025). Until M9 it carried its own approximation, and on the Ozarks the two disagreed about
+**469 of 1,600 ways**: the LTS a plan reported was never the LTS its route had been drawn to avoid.
+
+There is no fallback scoring path, deliberately. The step refuses to write a `.pbf` when
 fewer than 95% of the extract's roads carry a row, because a graph built on missing scores
 imports cleanly, serves routes, and is wrong in a way nothing downstream can see.
 

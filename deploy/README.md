@@ -6,6 +6,7 @@ assumes a hosted deployment (multi-user auth and hosted regions are explicit non
 ```
 deploy/
   docker-compose.yml    postgis only - see below
+  docker-compose.router.yml  one region's router in a container; `router-serve --docker`
   graphhopper/          config per region: profiles, encoded values (incl. LTS),
                         custom-model defaults, LM preparation for flexible mode;
                         the LTS import module (`longrun router-import` runs it)
@@ -13,10 +14,10 @@ deploy/
                         and the index convention the loaders follow
 ```
 
-**GraphHopper is not in the compose file.** GraphHopper 11 ships a standalone
-`graphhopper-web-11.0.jar` that needs a JRE rather than a container, so it runs from
-`longrun router-serve` with native access to `data/` — one process fewer to containerise,
-and the LTS import module (ADR 0001) needs a JDK on the host regardless.
+**GraphHopper runs either way.** GraphHopper 11 ships a standalone jar that needs a JRE, so
+`longrun router-serve` runs it directly, and `longrun router-serve <region> --docker` runs the same
+jar, config and graph in a container of its own (ADR 0088). Building a graph always happens on the
+host, because the LTS import module (ADR 0001) needs a JDK.
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d   # PostGIS on 127.0.0.1:5432
