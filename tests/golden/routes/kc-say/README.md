@@ -33,7 +33,7 @@ exercised. This one starts from what a runner would type:
 - **Timing:** about 21 s wall-clock for the plan, one round, against scope 6.4's ~180 s; no
   scorer took longer than 1.7 s.
 
-**Re-recorded on 2026-12-24 (ADR 0071).** The recorded matches had their way ids joined to the
+**Re-recorded on 2026-12-24 (ADR 0017, amended).** The recorded matches had their way ids joined to the
 wrong points. With each id on its own ground the loop flags a different stretch and asks for a
 different detour, so that detour and its match were recorded from the same graph - it answers the
 opening request exactly as the recording does. The route is 3.86 km instead of 4.21 km, and its

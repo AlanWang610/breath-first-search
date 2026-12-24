@@ -291,9 +291,7 @@ def test_a_stop_delays_what_comes_after_it_and_nothing_before(tmp_path: Path) ->
     assert vector.etas[10] == moving.etas[10]
     assert (vector.etas[20] - moving.etas[20]).total_seconds() == pytest.approx(SIGNAL_WAIT_S)
     assert any("standing" in c and "1 signal" in c for c in vector.caveats)
-    assert (
-        "ETAs include no time standing: no signals or gates are mapped here." in moving.caveats
-    )
+    assert "ETAs include no time standing: no signals or gates are mapped here." in moving.caveats
 
 
 def test_a_runner_who_stands_longer_than_the_lights_gets_their_own_figure(tmp_path: Path) -> None:

@@ -28,7 +28,7 @@ of the requested start when it did not** (M11.6, ADR 0033). A scorer receives
 `(route, segments, ctx, etas)` and never the `PlanRequest`, so §6.1's `start_window`
 reaches it on `ScorerContext` — the same route `utc_offset_hours` takes, and for the same
 reason: it is a fact about the request that one scorer needs, and widening the scorer
-contract would hand all twenty-one of them the request so that one could read one field.
+contract would hand every one of them the request so that one could read one field.
 
 The two cases are different questions and are kept apart. With no window the sweep asks
 *"would earlier be better, and by how much"* around the hour the runner named. With one it

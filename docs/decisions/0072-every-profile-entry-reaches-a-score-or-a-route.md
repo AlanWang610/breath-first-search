@@ -1,0 +1,52 @@
+# 0072 — Every profile entry reaches a score or a route, and an ETA counts the standing
+
+Status: **accepted**, 2026-12-24
+
+## Context
+
+§6.3 lists the profile's axes. Six were stored, shown and read by nothing: `grade`'s limits and
+its hills weight, `scenery_vs_directness`, `carry_capacity_ml`, the surface *weight*, and the
+sign of a surface preference. The runner who set one saw it on their profile and got the same plan.
+
+§7.3 wants an ETA at every point from grade-adjusted pace, fatigue drift *and* stop allowances.
+`pacing_model` took a stop allowance and an unpaved mask, and no caller passed either.
+
+## Decision
+
+**Each axis goes to the one place that can act on it.**
+
+| Axis | Reaches |
+|---|---|
+| `grade` limits, hills | a new `grade` scorer: a mean over a sliding kilometre; hills by their sign |
+| `scenery_vs_directness` | above 0, a new `scenery` scorer and the router's path bonus; below 0, `distance_influence` |
+| `surface` | its weight scales the flag, and its sign says which surface is the offence |
+| `carry_capacity_ml` | refills on the sheet, and a flag where a *stated* capacity cannot cover a dry stretch |
+
+- **Scenery is measured as `off_street`, and called that.** OSM says whether a way is a path. It
+  does not say whether the view is good, and no layer here does.
+- **Hills are scored and never routed.** §7.1 asks for a hills term at query time. The built
+  graphs have no elevation: `/info` reports `elevation: false` and no `average_slope`, and a model
+  naming it is a refused request. The term needs every region's graph rebuilt with an elevation
+  provider.
+- **The shipped surface entry has weight 0.1, and that weight now applies.** A runner who never
+  said anything about dirt no longer sees unpaved ground flagged at full strength. A stated one is
+  worth 0.5 unless they
+  give a weight.
+
+**ETAs go through `pacing/on_route.pace_route`, from the pipeline and from MCP alike.** It passes
+the runner's curve, the unpaved stretches, and a wait at each mapped stop, placed where it is:
+20 s at a signal, 10 s at a gate or level crossing. Heads within 40 m of the last one are one
+junction. A runner whose history says they stand longer than that gets the larger figure, the
+rest spread evenly. Where no nodes layer exists the sheet says the ETAs include no standing.
+
+## Consequences
+
+Every golden's ETAs moved later, by 30 s at `bay-urban` and by 7.5 minutes over 5.2 km of Phoenix
+arterials past 27 signals and gates. Dry gaps, daylight and heat are read at the ETA, so
+they moved with them.
+
+The 20 s is the Highway Capacity Manual's delay for one assumed cycle (90 s, 30 s of walk). It
+stands in for every city's timing plan, which no source here carries.
+
+**What would change this.** A graph with elevation, which would let hills route. Recorded signal
+waits from enough histories to replace the 20 s.

@@ -60,7 +60,7 @@ branch and the confidence it costs had been pinned end to end by nothing. The 9.
 `surface` tag is unknown, not absent, which is why the scorer reports mean confidence 0.935
 rather than a clean answer about a road nobody has surveyed.
 
-**Until ADR 0071 this page said 51.3% unknown surface, 43.5% unreadable access and 34 of 54
+**Until 2026-12-24 (ADR 0017, amended) this page said 51.3% unknown surface, 43.5% unreadable access and 34 of 54
 segments matched.** That was not thin data. The recorded match was right and its way ids were
 joined to the wrong points, with none at all on the last 126 of 292, so the route was scored
 partly on other roads' tags and partly on nothing.

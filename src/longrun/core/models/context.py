@@ -206,8 +206,8 @@ class ScorerContext:
     #:
     #: Here for exactly the reason `utc_offset_hours` is here: it is a fact about the
     #: *request*, a scorer is handed `(route, segments, ctx, etas)` and never a
-    #: `PlanRequest`, and the alternative - widening the scorer contract - would hand all
-    #: twenty-one scorers the request so that one of them could read one field.
+    #: `PlanRequest`, and the alternative - widening the scorer contract - would hand
+    #: every scorer the request so that one of them could read one field.
     #:
     #: `None` means the runner named a start time rather than a window, which is a different
     #: answer from an empty window and from a window that happens to be an hour wide.

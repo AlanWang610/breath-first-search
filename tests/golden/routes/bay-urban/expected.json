@@ -585,7 +585,7 @@
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
       "No recorded effort to compare against 2 km; projected times are a guess.",
-      "ETAs include 0 min standing, from 2 signal(s) and gate(s) on the line."
+      "ETAs include 30 s standing, from 2 signal(s) and gate(s) on the line."
     ],
     "pacing_provenance": "population",
     "rounds": null,

@@ -21,7 +21,13 @@ from longrun.core.data.cache import STATIC_DAY, CacheMiss, SqliteCache, args_has
 from longrun.core.models.context import Budget
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
-from longrun.core.routing.cached import MATCH_TOOL, ROUTE_TOOL, CachedRouter, _rounded_track, route_args
+from longrun.core.routing.cached import (
+    MATCH_TOOL,
+    ROUTE_TOOL,
+    CachedRouter,
+    _rounded_track,
+    route_args,
+)
 from longrun.core.routing.graphhopper import FOOT_PROFILE, route_body
 
 FERRY = LatLon(lat=37.7955, lon=-122.3937)
@@ -96,7 +102,7 @@ def test_every_router_call_is_charged_to_the_plan(cache: Any) -> None:
 
 
 def test_a_match_from_before_ids_stayed_on_their_ground_is_asked_again(cache: Any) -> None:
-    """A runner's cache outlives the bug that filled it (ADR 0071)."""
+    """A runner's cache outlives the bug that filled it (ADR 0017)."""
     track = _track()
     before = {"graph": "g1", "points": _rounded_track(track), "profile": FOOT_PROFILE}
     points = [[p.lon, p.lat] for p in track.points]

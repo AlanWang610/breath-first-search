@@ -1,6 +1,6 @@
 # 0017 — Router responses are metered always, and cached by graph identity
 
-Status: accepted (2026-09-12, written 2026-09-14)
+Status: accepted (2026-09-12, written 2026-09-14); amended 2026-12-24
 
 **Written two days after it was accepted, and that gap is part of the record.** M5's plan
 listed this ADR among the five it owed, `tests/golden/routes/loop-bayarea/README.md` cited it
@@ -78,3 +78,27 @@ with no turns in it. `tools/runnability.py` says so where the flag would be flip
 key collides. A graph rebuilt without a new `osm_extract_date` would replay stale routes
 against new data — the identity is only as good as the pin, and a region build that forgot
 to bump it would be the failure mode.
+
+## Amended 2026-12-24 — a match is stored decoded, so its key says how it was decoded
+
+Rule 1 stores a route raw. A map match never followed it: what is stored is the decoded line
+and one way id per point. So when the decoding was wrong, the wrong answer was stored, and
+fixing the decoder would have changed nothing for any track already matched.
+
+It was wrong. GraphHopper's `osm_way_id` ranges index the points it returned; the decoded line
+drops near-duplicates and fills gaps over 50 m, so point *n* of one is not point *n* of the
+other. On a live 18.5 km Kansas City match, 821 of 863 points carried another edge's way and the
+last 124 carried none. Every tag-driven scorer on a generated route read those ids.
+
+- Ids are joined to points by distance along the line (`graphhopper._way_ids_on`).
+- The match key carries `"ids": "distance"`. A runner's cache asks again; nothing old is served.
+- **The four goldens that hold matches were repaired from their own recordings.** A stored answer
+  keeps the server's points (six decimals, where a filled point has more) and its ids in order,
+  which is everything the join needs. In five of eight rows the edges and ids count equal. In the
+  other three, one to three edges under a metre had been dropped, and way geometry says which.
+  Against the same graphs live, `kc-say` and `ozarks-thin` differ at no point.
+- With the right ids `kc-say`'s loop asks for a different detour, recorded from its pinned graph
+  after checking that graph still gives the recorded opening route.
+
+Storing the raw match would be better and is not done: it changes what `PathRouter` asks of an
+engine, and the key now protects against the same mistake.

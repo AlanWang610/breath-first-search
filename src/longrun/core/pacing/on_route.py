@@ -93,7 +93,8 @@ def _standing(seconds: float, junctions: int, mapped: bool, by_habit: bool) -> s
         source = f"{junctions} signal(s) and gate(s) on the line"
     else:
         return "ETAs include no time standing: no signals or gates are mapped here."
-    return f"ETAs include {seconds / 60.0:.0f} min standing, from {source}.{unknown}"
+    standing = f"{seconds:.0f} s" if seconds < 90.0 else f"{seconds / 60.0:.0f} min"
+    return f"ETAs include {standing} standing, from {source}.{unknown}"
 
 
 def _unpaved_points(
