@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import CacheMiss
 from longrun.core.data.file_store import LayerNotFound
@@ -40,6 +40,9 @@ from longrun.core.plan.arbitrate import residual_flags
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
 from longrun.core.scorers.registry import run_scorers
 from longrun.core.verify.runner import gpx_verify
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.plan.ways import RouteWays
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,7 @@ def score_once(
     carried_route: Route | None = None,
     carried_segments: Sequence[Segment] | None = None,
     elevations: list[float | None] | None = None,
+    ways: RouteWays | None = None,
 ) -> ScoredRoute:
     """Score a route once against an open context.
 
@@ -115,6 +119,11 @@ def score_once(
     on a machine with no rasters. Without it `sample_elevation` returns all-`None` off-DEM and
     the pass writes that onto the route, so a refresh on such a machine would silently destroy
     the profile it was refreshing.
+
+    `ways` says which way each segment is on, for a line that has been matched already: the
+    stored plan's own answer on a refresh, and the router's laid on the edited line on an edit
+    (`core.plan.ways`). It takes the place of both ways of finding out, and unlike `router` it
+    leaves the geometry alone.
     """
     outer = ctx.coverage
     ctx.coverage = CoverageManifest()
@@ -134,6 +143,7 @@ def score_once(
             carried_route=carried_route,
             carried_segments=carried_segments,
             elevations=elevations,
+            ways=ways,
         )
         if manifest is not None:
             # The cache logs every external call; the manifest wants the ones this pass
@@ -161,30 +171,25 @@ def _score_pass(
     carried_route: Route | None = None,
     carried_segments: Sequence[Segment] | None = None,
     elevations: list[float | None] | None = None,
+    ways: RouteWays | None = None,
 ) -> ScoredRoute:
     """The pass itself, with `ctx.coverage` already scoped to it by `score_once`."""
     # Repair mode has no router by design (scope 6.1), so it snaps geometrically instead;
     # without that every way-tag scorer reads `unknown` for the whole route and the
     # commonest entry mode is the least useful.
-    matched = matched_way_ids(route, router) if router is not None else None
+    matched = matched_way_ids(route, router) if router is not None and ways is None else None
     snapped: list[float] | None
-    if matched is not None:
+    if ways is not None:
+        segments, snapped = ways.segments, ways.snapped_m
+        ctx.coverage.record(ways.coverage)
+    elif matched is not None:
         # The matcher returns the route **snapped to the graph**, which is a different
         # point list from the one it was given - 268 points for 228 in, on a route the same
         # router had just drawn. That snapped geometry is the answer, not a by-product: it
         # is the one that is provably on the network.
         route, way_ids = matched
-        known = sum(1 for w in way_ids if w is not None)
         segments = segment_route(route, way_ids=way_ids)
-        ctx.coverage.record(
-            CoverageEntry(
-                source="way_matching",
-                kind="osm_tags",
-                checked=True,
-                reason=f"{known} of {len(way_ids)} points matched by the router",
-                confidence=round(known / len(way_ids), 3),
-            )
-        )
+        ctx.coverage.record(router_coverage(way_ids))
         # Zero for **every** point, including the ones with no way id. The matched geometry
         # is edge geometry: `/match` returns the path *through the graph*, so each of its
         # points lies on a way whether or not an `osm_way_id` detail range happened to
@@ -371,6 +376,28 @@ def match_ways(route: Route, ctx: ScorerContext) -> Any:
         )
         return None
     return assign_way_ids(route, ways)
+
+
+#: What the coverage entry of a router's own match says, and how a stored plan is known to
+#: have been matched that way when it is scored again.
+ROUTER_MATCHED = "matched by the router"
+
+
+def router_coverage(
+    way_ids: Sequence[int | None], *, unmatched: str | None = None
+) -> CoverageEntry:
+    """How much of the line the router put on a way. `unmatched` is why the rest was not asked."""
+    known = sum(1 for each in way_ids if each is not None)
+    reason = f"{known} of {len(way_ids)} points {ROUTER_MATCHED}"
+    if unmatched is not None:
+        reason += f"; the rest is new ground without way tags ({unmatched})"
+    return CoverageEntry(
+        source="way_matching",
+        kind="osm_tags",
+        checked=True,
+        reason=reason,
+        confidence=round(known / len(way_ids), 3),
+    )
 
 
 def matching_coverage(match: Any) -> CoverageEntry:

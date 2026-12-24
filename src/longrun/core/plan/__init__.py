@@ -24,6 +24,8 @@ Planned modules:
                      rest, reporting which was which (scope 7.8)
     versions.py      what a stored plan was before each edit replaced it (ADR 0087)
     explain.py       a plan's own facts in sentences, by segment id, with no model
+    ways.py          which way a re-scored line is on: what the router matched when the line
+                     was drawn, matched again where it has moved
     edits.py         the two scope 10.3 gestures that change the *line* rather than the
                      request - splice an alternative into a flagged stretch, redraw through
                      the request's current waypoints. Both mark the result `source="edited"`

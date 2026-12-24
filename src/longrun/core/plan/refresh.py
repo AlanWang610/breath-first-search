@@ -37,6 +37,7 @@ from longrun.core.plan.attempts import carried
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.plan.ways import ways_for
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
 
@@ -244,7 +245,8 @@ def rescore_plan(
     as the grounding for everything carried, so a carried measurement lands on the same
     ground it was taken on or is dropped and reported (ADR 0032).
 
-    `router` is only ever asked for the turns of an edited line. Nothing is routed.
+    `router` is only ever asked about an edited line: which ways it is on, and its turns.
+    Nothing is routed, and the line stays the one it was handed.
     """
     if route is not None and only is None and not line_moved(stored.route, route):
         # The stored line, not the redrawn copy of it: the stored one carries the elevations
@@ -309,6 +311,7 @@ def rescore_plan(
         # So an edit preserves the profile of the untouched two-thirds of a route and reports
         # the spliced stretch as unmeasured, which is what it is until something samples it.
         elevations=None if resample_elevation else [point.ele_m for point in line.points],
+        ways=ways_for(stored, line, ctx, router),
     )
 
     plan = build_plan(

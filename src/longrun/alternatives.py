@@ -16,7 +16,8 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route
     from longrun.core.models.plan import Plan
-    from longrun.core.plan.alternatives import StretchAlternatives
+    from longrun.core.plan.alternatives import StretchAlternatives, StretchLine
+    from longrun.core.routing.cached import CachedRouter
 
 
 def alternatives_for(
@@ -41,9 +42,8 @@ def alternatives_for(
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon
-    from longrun.core.plan.alternatives import propose, score_alternatives, stretch_of
+    from longrun.core.plan.alternatives import score_alternatives
     from longrun.core.plan.edits import scored_at
-    from longrun.core.routing.base import NoRouteError
     from longrun.core.routing.cached import CachedRouter
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.regions.routers import resolve
@@ -59,15 +59,7 @@ def alternatives_for(
             graph=stored.manifest.snapshot.graph_identity,
         )
         report(f"asking {chosen.note} for other ways past {start_m:.0f}-{end_m:.0f} m")
-        lines = propose(stored, start_m, end_m, router, k=k)
-        if not lines:
-            cut, _ = stretch_of(stored.route, start_m, end_m)
-            try:
-                router.route(
-                    [LatLon(lat=p.lat, lon=p.lon) for p in (cut.points[0], cut.points[-1])]
-                )
-            except NoRouteError:
-                pass
+        lines = lines_past(stored, start_m, end_m, router, k=k)
 
         def context(line: Route) -> AbstractContextManager[ScorerContext]:
             return open_context(
@@ -82,7 +74,31 @@ def alternatives_for(
                 cache=cache,
             )
 
-        return score_alternatives(stored, start_m, end_m, lines, context, report=report)
+        return score_alternatives(
+            stored, start_m, end_m, lines, context, router=router, report=report
+        )
 
 
-__all__ = ["alternatives_for"]
+def lines_past(
+    stored: Plan, start_m: float, end_m: float, router: CachedRouter, *, k: int = 3
+) -> list[StretchLine]:
+    """The router's other lines past a stretch, unscored. Raises when it did not answer.
+
+    `Router.alternatives` gives an empty list for an outage and for a stretch with no way
+    round alike, so an empty one is checked by asking for something the router must know.
+    """
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.plan.alternatives import propose, stretch_of
+    from longrun.core.routing.base import NoRouteError
+
+    lines = propose(stored, start_m, end_m, router, k=k)
+    if not lines:
+        cut, _ = stretch_of(stored.route, start_m, end_m)
+        try:
+            router.route([LatLon(lat=p.lat, lon=p.lon) for p in (cut.points[0], cut.points[-1])])
+        except NoRouteError:
+            pass
+    return lines
+
+
+__all__ = ["alternatives_for", "lines_past"]
