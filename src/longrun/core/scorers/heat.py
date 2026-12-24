@@ -127,6 +127,10 @@ def heat_stress(
     readings = forecast.for_segments(segments, etas)
     result = ScorerResult(name=name)
     values: list[float] = []
+    # The runner's own floor where they raised it (scope 6.3). A hard flag is at full
+    # severity wherever its floor stands.
+    floor = ctx.standing.floors.wbgt_hard_c
+    soft = min(WBGT_SOFT_C, floor)
 
     for segment, reading in zip(segments, readings, strict=True):
         temp = None if reading is None else reading.temp_c
@@ -163,9 +167,9 @@ def heat_stress(
             )
         )
 
-        if wbgt <= WBGT_SOFT_C:
+        if wbgt <= soft:
             continue
-        hard = wbgt > WBGT_HARD_C
+        hard = wbgt > floor
         result.flags.append(
             Flag(
                 scorer=name,
@@ -174,7 +178,7 @@ def heat_stress(
                 # Physiological, not safety: scope 8.4 puts heat in the second tier. The
                 # floor decides which threshold was crossed, the tier what kind of harm.
                 tier=Tier.PHYSIOLOGICAL,
-                severity=severity_for(wbgt),
+                severity=1.0 if hard else severity_for(wbgt),
                 reason_code="wbgt_above_hard_floor" if hard else "wbgt_above_soft_threshold",
                 detail=(
                     f"WBGT {wbgt:.1f} C at {temp:.0f} C / {humidity:.0f}% RH"
@@ -193,10 +197,10 @@ def heat_stress(
             values={
                 "max_wbgt_c": max(values) if values else None,
                 "mean_wbgt_c": (sum(values) / len(values)) if values else None,
-                "soft_threshold_c": WBGT_SOFT_C,
-                "hard_floor_c": WBGT_HARD_C,
+                "soft_threshold_c": soft,
+                "hard_floor_c": floor,
                 "formula": "ACSM/BoM approximation: temperature and humidity only",
-                "segments_above_soft": sum(1 for v in values if v > WBGT_SOFT_C),
+                "segments_above_soft": sum(1 for v in values if v > soft),
             },
             confidence=1.0,
         )

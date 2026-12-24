@@ -38,6 +38,8 @@ POSITION_WEIGHTED: dict[str, float] = {
     "crossings": MAX_WEIGHT,
     "stop_density": MAX_WEIGHT,
     "surface_profile": MAX_WEIGHT,
+    # Endured, like a bad surface: the same climb is worse in the last fifth.
+    "grade": MAX_WEIGHT,
     "heat_stress": HEAT_MAX_WEIGHT,
     "trail_status": MAX_WEIGHT,
 }
@@ -74,6 +76,7 @@ FLAT_BY_DEFAULT = frozenset(
         "transit",
         "bailouts",
         "cell_coverage",
+        "scenery",
     }
 )
 

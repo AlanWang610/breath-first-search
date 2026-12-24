@@ -347,3 +347,23 @@ def test_a_saved_fit_reaches_the_router_as_the_model_any_vector_would() -> None:
     assert {"if": "road_class == PATH || road_class == FOOTWAY", "multiply_by": "0.5"} in model[
         "priority"
     ]
+
+
+# --- scenery against directness (scope 6.3) ---------------------------------------
+
+
+def test_scenery_reaches_the_router_as_paths_and_directness_as_distance() -> None:
+    from longrun.core.preferences.store import load_defaults, state_entry
+    from longrun.core.routing.custom_model import SERVER_DISTANCE_INFLUENCE
+
+    def model(value: float) -> dict[str, object]:
+        profile = state_entry(load_defaults(), "scenery_vs_directness", value)
+        return dict(to_custom_model(NEUTRAL, profile))
+
+    assert model(0.0) == {}, "no preference is no model, and every recorded request stands"
+    assert model(-1.0) == {"distance_influence": 350}
+    # GraphHopper 11 refuses a request that lowers the server's own figure.
+    assert float(str(model(-0.01)["distance_influence"])) >= SERVER_DISTANCE_INFLUENCE
+    scenic = model(1.0)
+    assert "distance_influence" not in scenic
+    assert "road_class == PATH" in str(scenic["priority"])

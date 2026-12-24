@@ -29,6 +29,7 @@ from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import TimeWindow
+from longrun.core.preferences.standing import Standing, load_standing
 
 #: Scope 6.4: "target end-to-end latency <= ~3 min". Enforced from M5.2 rather than only
 #: measured by two `slow` tests - scope 8.1 runs up to five rounds of rerouting and
@@ -52,6 +53,7 @@ def open_context(
     latency_budget_s: float | None = PLAN_LATENCY_BUDGET_S,
     cache: SqliteCache | None = None,
     budget: Budget | None = None,
+    standing: Standing | None = None,
 ) -> Iterator[ScorerContext]:
     """Open the one context a plan is scored against, and close its cache afterwards.
 
@@ -63,7 +65,10 @@ def open_context(
     - generate mode does, because the router is wrapped in the cache and the route has to
     exist before a context can be built around it. A supplied cache is not closed here: it
     belongs to whoever opened it.
+
+    `standing` is read from beside the profile unless it is given.
     """
+    standing = load_standing() if standing is None else standing
     # Precedence: an explicit path, then LONGRUN_CACHE_DIR, then in-memory. A golden route
     # pins its cassette in the route directory and passes it here, because the autouse
     # fixture that clears LONGRUN_* would otherwise leave the env var with nothing in it and
@@ -104,6 +109,7 @@ def open_context(
             # Always a `FileTimetable`: a corridor frozen before M26 has no slice, and every
             # board it is asked for says `no_timetable` rather than nothing at all.
             timetable=FileTimetable(root),
+            standing=standing,
         )
 
 

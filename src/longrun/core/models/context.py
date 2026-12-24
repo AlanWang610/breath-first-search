@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
+from longrun.core.preferences.standing import NOTHING_STANDING, Standing
+
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache, FeatureSource, LayerStore, RasterStore, Timetable
     from longrun.core.models.coverage import CoverageManifest
@@ -217,3 +219,7 @@ class ScorerContext:
     #: ADR 0065). `None` rather than an empty timetable, for the reason `features` gives:
     #: "nothing was configured" and "a timetable that runs nothing here" are different claims.
     timetable: Timetable | None = None
+    #: Raised safety floors, notes on places and the accepted roads: what the runner keeps
+    #: beside the profile (ADR 0071). Read from disk by `runtime.open_context`; empty here,
+    #: so a scorer never has to ask whether it was given one.
+    standing: Standing = NOTHING_STANDING

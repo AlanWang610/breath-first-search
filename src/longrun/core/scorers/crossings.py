@@ -255,7 +255,7 @@ def crossings(
                 continue
 
             unsignalized[segment.id] += 1
-            code = classify(rank, speed_kph)
+            code = classify(rank, speed_kph, ctx.standing.floors.crossing_hard_speed_kph)
             hard = code == "unsignalized_primary_crossing"
             result.flags.append(
                 Flag(

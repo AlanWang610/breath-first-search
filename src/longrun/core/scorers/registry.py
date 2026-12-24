@@ -33,6 +33,8 @@ SCORERS: dict[str, str] = {
     "crossings": "longrun.core.scorers.crossings",
     "stop_density": "longrun.core.scorers.stop_density",
     "surface_profile": "longrun.core.scorers.surface",
+    "grade": "longrun.core.scorers.grade",
+    "scenery": "longrun.core.scorers.scenery",
     "services_along": "longrun.core.scorers.services",
     "microclimate": "longrun.core.scorers.microclimate",
     # Order is dependency order: `sun_exposure` before `heat_stress`, which reads the

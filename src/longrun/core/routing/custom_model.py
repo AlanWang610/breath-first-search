@@ -28,6 +28,9 @@ miss every route this project has recorded, for no change in where the route goe
 `test_the_server_profile_still_carries_the_hard_excludes` reads the config file, so the two
 cannot drift apart quietly.
 
+**`scenery_vs_directness` is the profile's third term** (scope 6.3, ADR 0072). Scenery
+raises the path bonus and directness raises `distance_influence`; at 0 neither is emitted.
+
 **There is no hills term, because the graph has no elevation.**
 `graph.elevation.provider` is commented out in every deployed config, so `average_slope` is
 not among `graph.encoded_values` and a model naming it is rejected — which surfaces as a
@@ -117,6 +120,16 @@ def osm_unpaved_surfaces() -> frozenset[str]:
     return frozenset(value.lower() for value in UNPAVED_SURFACES) | frozenset(
         alias for alias, target in SURFACE_ALIASES.items() if target in UNPAVED_SURFACES
     )
+
+
+#: `distance_influence` in every deployed `foot` profile: seconds a kilometre of detour must
+#: save. A request may raise it and not lower it - GraphHopper 11 answers a lower one with a
+#: 400 - so directness has a term here and scenery works through the path bonus instead.
+SERVER_DISTANCE_INFLUENCE = 70.0
+
+#: The same at full directness: at the graph's 5 km/h, a detour must save about half the time
+#: it costs to walk.
+DIRECT_DISTANCE_INFLUENCE = 350.0
 
 
 def _any_of(field: str, values: tuple[str, ...]) -> str:
@@ -243,6 +256,7 @@ def effective_params(
             path_bonus *= 1.0 + weight
         elif surface == "paved":
             unpaved *= max(MIN_MULTIPLIER, 1.0 - weight)
+        path_bonus *= 1.0 + max(0.0, float(profile.scenery_vs_directness.value))
 
     def bounded(value: float) -> float:
         return min(max(value, MIN_MULTIPLIER), MAX_MULTIPLIER)
@@ -305,7 +319,14 @@ def to_custom_model(
         priority.extend(_lts_terms(params))
     priority.extend(_surface_terms(params, profile))
     priority.extend(_sidewalk_terms(params))
-    return {"priority": priority} if priority else {}
+    model: dict[str, object] = {"priority": priority} if priority else {}
+    directness = 0.0 if profile is None else -float(profile.scenery_vs_directness.value)
+    if directness > 0:
+        model["distance_influence"] = round(
+            SERVER_DISTANCE_INFLUENCE
+            + min(directness, 1.0) * (DIRECT_DISTANCE_INFLUENCE - SERVER_DISTANCE_INFLUENCE)
+        )
+    return model
 
 
 def describe(params: CustomModelParams) -> str:

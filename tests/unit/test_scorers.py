@@ -941,7 +941,7 @@ def test_a_long_run_split_into_many_segments_is_still_one_flag(tmp_path: Path) -
     way_ids = [1] * 21
     _write_ways(tmp_path, route, way_ids, {1: {"highway": "track", "surface": "gravel"}})
     segments = _segments(route, way_ids, max_len_m=250.0)
-    profile = apply_overrides(load_defaults(), {"surface": "paved"})
+    profile = apply_overrides(load_defaults(), {"surface": {"value": "paved", "weight": 1.0}})
 
     result = surface_profile(route, segments, _ctx(tmp_path, profile))
 

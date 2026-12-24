@@ -57,6 +57,8 @@ TIME_INDEPENDENT = frozenset(
         "crossings",
         "stop_density",
         "surface_profile",
+        "grade",
+        "scenery",
         "services_along",
         "cell_coverage",
     }

@@ -396,7 +396,13 @@ def _resupply_section(plan: Plan) -> list[str]:
         if isinstance(capacity, int | float):
             line += f" against a {float(capacity):.0f} ml capacity"
             if float(carry) > float(capacity):
-                line += " - you will need to refill"
+                refills = values.get("refills_needed")
+                if isinstance(refills, int):
+                    line += f" - you will need to refill at least {refills} time(s)"
+                elif "refills_needed" in values:
+                    line += " - and no choice of open water on the way covers it"
+                else:  # a plan stored before the refills were counted
+                    line += " - you will need to refill"
         out.append(line)
     wbgt = values.get("wbgt_used_c")
     if isinstance(wbgt, int | float):

@@ -231,7 +231,12 @@ def surface_profile(
         )
 
     preference = str(ctx.profile.surface.value)
-    flagged_class = FLAGGED_CLASS.get(preference)
+    strength = float(ctx.profile.surface.weight)
+    # Scope 6.3's sign: positive seeks what is named, negative avoids it, 0 only reports.
+    # `effective_params` gives the router the same reading of the same entry.
+    flagged_class = FLAGGED_CLASS.get(preference) if strength else None
+    if strength < 0 and flagged_class is not None:
+        flagged_class = "paved" if flagged_class == "unpaved" else "unpaved"
     if flagged_class is not None:
         for first, run_m in runs(segments, classes, flagged_class):
             if run_m < SUSTAINED_SURFACE_M:
@@ -242,11 +247,11 @@ def surface_profile(
                     segment_id=first.id,
                     kind=FlagKind.SOFT,
                     tier=Tier.COMFORT,
-                    severity=_severity(run_m, SUSTAINED_SURFACE_M),
+                    severity=_severity(run_m, SUSTAINED_SURFACE_M) * abs(strength),
                     reason_code=REASON_BY_CLASS[flagged_class],
                     detail=(
                         f"{run_m:.0f} m of {flagged_class} from {first.cum_start_m / 1000:.2f} km, "
-                        f"against a stated surface preference of {preference}"
+                        f"against a surface preference of {preference} ({strength:+.1f})"
                     ),
                 )
             )
@@ -281,6 +286,7 @@ def surface_profile(
                 "unpaved_m": metres["unpaved"],
                 "unknown_m": metres["unknown"],
                 "surface_preference": preference,
+                "surface_weight": strength,
             },
             confidence=1.0 - (metres["unknown"] / total if total else 1.0),
         )
