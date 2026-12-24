@@ -43,6 +43,16 @@ Tennessee did not answer within 20 s. Each is a different vendor or none, and no
 surveyed further: several have keyed WZDx feeds in the USDOT registry, which are tier 1 and
 the better door (M19).
 
+*Adopted since, read 2026-12-24.* **Michigan** (`midrive.py`) and **New Mexico**
+(`nmroads.py`): each state's own traveller map fills itself from one JSON document that
+answers without a key, though neither is an IBI platform and neither state's WZDx feed can be
+read without one. **Oklahoma** DOT's closures are an ArcGIS layer, so they are a row in
+`portals/catalog.yaml`. Looked at the same day and not adopted: Arkansas' map file is a
+construction programme with whole-season dates and no closures in it; Virginia's answers 401;
+Montana's 403; Wyoming's, North Dakota's and West Virginia's old addresses are gone; Oregon is
+answered at tier 1. ArcGIS Online, searched for closure layers of 28 states' DOTs, holds no
+other statewide one that is still edited.
+
 *Cut.* New York and Wisconsin run IBI platforms, and neither is wanted at tier 2: both are
 answered at tier 1 by keyless WZDx, and 511NY's terms prohibit redistribution.
 """

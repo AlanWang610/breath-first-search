@@ -30,10 +30,10 @@ from longrun.core.data.jurisdictions import (
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.pacing.model import eta_at_distance
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_at
-from longrun.core.scorers.closures import _coordinates
+from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_at, vertices
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Sequence
     from datetime import datetime
 
     from longrun.core.models.context import ScorerContext
@@ -45,6 +45,11 @@ name: FeatureKind = "trail_status"
 #: How far off the route an alert still counts. Wider than `closures`' 20 m because a park
 #: alert is about an *area* - the agency is telling you about the park, not about a line.
 ALERT_REACH_M = 500.0
+
+#: The same for an alert drawn as a line (ADR 0077). A forest or a parks department that
+#: draws the closed trail itself has said which ground it means, and a trail 400 m away is
+#: another trail. Three times `closures`' buffer, the reach that scorer flags within.
+TRAIL_REACH_M = 60.0
 
 #: Base severity before confidence scaling. Deliberately modest: this is information, and
 #: the runner decides what it is worth.
@@ -133,12 +138,8 @@ def trail_status(
     frame = RouteFrame(route)
     counts: dict[str, dict[str, int]] = {}
 
-    for feature in found.features:
-        placed = _place(feature, frame, scan)
-        if placed is None:
-            continue
-        cum_m, offset_m = placed
-        park_wide = not _coordinates(feature.geometry)
+    for feature, cum_m, offset_m in _notices(found.features, frame, scan):
+        park_wide = not vertices(feature.geometry)
         segment = segment_at(segments, cum_m)
         segment_id = segment.id if segment is not None else ROUTE_SUMMARY_ID
         # At the alert's own distance; this indexed the per-point ETAs by segment number.
@@ -172,6 +173,35 @@ def trail_status(
     return _summarise(result, segments, counts, agencies=len(agencies))
 
 
+def _notices(
+    features: Sequence[Feature], frame: RouteFrame, scan: JurisdictionScan
+) -> list[tuple[Feature, float, float]]:
+    """The alerts that meet the route, each once: the alert, where, and how far off.
+
+    An agency that draws its closed trail often draws it in pieces - Raleigh's Neuse River
+    closure is many segments carrying one paragraph (ADR 0077) - and a runner
+    crossing three of them has met one notice, not three. Pieces with the same words are
+    placed where the route first meets any of them. Only for records that are drawn: two
+    park-wide alerts are two alerts even if they read alike.
+    """
+    out: list[tuple[Feature, float, float]] = []
+    index: dict[tuple[str | None, str], int] = {}
+    for feature in features:
+        placed = _place(feature, frame, scan)
+        if placed is None:
+            continue
+        notice = (feature, *placed)
+        if feature.detail and vertices(feature.geometry):
+            key = (feature.category, feature.detail)
+            if key in index:
+                if placed[0] < out[index[key]][1]:
+                    out[index[key]] = notice
+                continue
+            index[key] = len(out)
+        out.append(notice)
+    return out
+
+
 def _place(
     feature: Feature, frame: RouteFrame, scan: JurisdictionScan
 ) -> tuple[float, float] | None:
@@ -184,12 +214,13 @@ def _place(
     (M22.3), so the start would have collected all of them. With no span on record it falls
     back to 0 m, as it always did.
     """
-    coords = _coordinates(feature.geometry)
-    if not coords:
+    if not vertices(feature.geometry):
         entries = sorted({start for start, _ in scan.spans.get(feature.jurisdiction or "", ())})
         return (entries[0] if entries else 0.0), 0.0
-    cum_m, offset_m = frame.locate_path(coords)
-    return (cum_m, offset_m) if offset_m <= ALERT_REACH_M else None
+    cum_m, offset_m = frame.locate_geometry(feature.geometry)
+    drawn_as_a_trail = str(feature.geometry.get("type") or "").endswith("LineString")
+    reach_m = TRAIL_REACH_M if drawn_as_a_trail else ALERT_REACH_M
+    return (cum_m, offset_m) if offset_m <= reach_m else None
 
 
 def _summarise(
@@ -250,6 +281,7 @@ __all__ = [
     "ALERT_REACH_M",
     "ALERT_SEVERITY",
     "SERIOUS_CATEGORIES",
+    "TRAIL_REACH_M",
     "name",
     "score",
     "severity_for",

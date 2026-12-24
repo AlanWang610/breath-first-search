@@ -120,6 +120,8 @@ def score_once(
     """
     outer = ctx.coverage
     ctx.coverage = CoverageManifest()
+    if router is not None:
+        ctx.router = router
     external_before = len(getattr(ctx.cache, "calls", ()))
     try:
         scored = _score_pass(

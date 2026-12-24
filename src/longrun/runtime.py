@@ -19,9 +19,9 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import SqliteCache, cache_path_from_env
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
@@ -34,6 +34,9 @@ from longrun.core.models.geometry import LatLon
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import TimeWindow
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.routing.cached import CachedRouter
 
 #: Scope 6.4: "target end-to-end latency <= ~3 min". Enforced from M5.2 rather than only
 #: measured by two `slow` tests - scope 8.1 runs up to five rounds of rerouting and
@@ -77,7 +80,7 @@ def open_context(
     budget = budget or Budget(latency_budget_s=latency_budget_s)
     with (
         _cache_for(store, offline, cache) as cache,
-        _layers_for(route, root, snapshot, offline, budget) as (layers, timetable),
+        _layers_for(route, root, snapshot, offline, budget, cache) as (layers, timetable),
     ):
         # Scope 6.4: every source in the manifest carries a vintage. The store is what the
         # scorers ask, so the pins go in here rather than being stitched on afterwards - a
@@ -115,9 +118,12 @@ def open_context(
             profile=profile,
             budget=budget,
             snapshot=snapshot.layer_vintages,
-            features=build_registry(cache, budget, offline=offline, extractor=plan_extractor()),
+            features=build_registry(
+                cache, budget, offline=offline, extractor=plan_extractor(search=not offline)
+            ),
             utc_offset_hours=utc_offset,
             start_window=start_window,
+            router=_named_router(cache, budget, snapshot, offline),
             timetable=timetable,
         )
 
@@ -202,7 +208,7 @@ def pin_snapshot(
 
 @contextmanager
 def _layers_for(
-    route: Any, root: Path, snapshot: SnapshotPins, offline: bool, budget: Budget
+    route: Any, root: Path, snapshot: SnapshotPins, offline: bool, budget: Budget, cache: Any
 ) -> Iterator[tuple[Any, Any]]:
     """The layer store and timetable a plan reads: a fixture's files, or the region's tables.
 
@@ -210,12 +216,14 @@ def _layers_for(
     and reported no flags (ADR 0090).
     """
     region = None if offline or reads_files(root) else snapshot.region or region_of(route.points)
+    # The live half asks nothing unless the run is near and its feed publishes (ADR 0079).
+    live = live_transit(cache, budget, offline=offline)
     with region_database(root, offline=offline) as connection:
         if connection is not None and region is not None:
             from longrun.core.data.live import RegionLayerStore, RegionTimetable
 
             layers = RegionLayerStore(connection, region)
-            yield layers, RegionTimetable(connection, layers.has_layer("transit_stops"))
+            yield layers, RegionTimetable(connection, layers.has_layer("transit_stops"), live=live)
             return
         if not offline and not reads_files(root):
             budget.degradation.append(
@@ -229,10 +237,38 @@ def _layers_for(
             )
         # A `FileTimetable` whether or not a slice is there: a corridor frozen before M26 has
         # none, and every board it is asked for says `no_timetable` rather than nothing.
-        yield FileLayerStore(root), FileTimetable(root)
+        yield FileLayerStore(root), FileTimetable(root, live=live)
 
 
-def plan_extractor() -> Any:
+def _named_router(
+    cache: Any, budget: Budget, snapshot: SnapshotPins, offline: bool
+) -> CachedRouter | None:
+    """The router the environment names, for the drive times of a line no router drew.
+
+    Only one named outright. Guessing a region's default port would make a plan's crew table
+    depend on what else is running on the machine.
+    """
+    from longrun.core.routing.cached import CachedRouter
+    from longrun.core.routing.graphhopper import URL_ENV_VAR, GraphHopperRouter
+
+    url = os.environ.get(URL_ENV_VAR, "").strip()
+    if offline or not url:
+        return None
+    return CachedRouter(GraphHopperRouter(url), cache, budget, graph=snapshot.graph_identity)
+
+
+def live_transit(cache: Any, budget: Budget | None = None, *, offline: bool = False) -> Any:
+    """The live half of a timetable, on the wall clock (ADR 0079).
+
+    The one clock here that is not the plan's: whether an agency's feed can say anything about
+    a run depends on when the plan is made. `core/` reads no clock, so it is handed one.
+    """
+    from longrun.core.data.realtime import LiveTransit
+
+    return LiveTransit(cache, budget, offline=offline, now=lambda: datetime.now(UTC))
+
+
+def plan_extractor(*, search: bool = False) -> Any:
     """The tier-4 extractor a plan asks, and a cassette recording asks the same one (M22.11).
 
     Built here because this is the one layer that may see both halves: the page book, the
@@ -243,21 +279,33 @@ def plan_extractor() -> Any:
 
     With no model configured, or no `agent` extra installed, the reader is `None` and a
     page's reading is a skip that still replays whatever was recorded.
+
+    `search` lets it look for a page where nobody has decided one (scope 7.10, ADR 0080). Off
+    for a recording: what a search found, nobody reviewed, and a cassette is committed.
     """
     from longrun.adapters.extraction.model import ModelExtractor
     from longrun.adapters.extraction.pages import default_book
     from longrun.adapters.extraction.text import fetch_page_text
 
     try:
+        from longrun.agent.discovery import plan_searcher
         from longrun.agent.extraction import page_reader, unavailable_reason
 
         read, unavailable = page_reader(), unavailable_reason()
+        searcher = plan_searcher() if search else None
     except ImportError:
-        read, unavailable = (
+        read, searcher, unavailable = (
+            None,
             None,
             "the agent extra is not installed; tier 4 has no model to read with",
         )
-    return ModelExtractor(default_book(), fetch=fetch_page_text, read=read, unavailable=unavailable)
+    return ModelExtractor(
+        default_book(),
+        fetch=fetch_page_text,
+        read=read,
+        search=searcher,
+        unavailable=unavailable,
+    )
 
 
 @contextmanager
@@ -301,6 +349,7 @@ def remote_raster_map(route: Any, enabled: bool) -> dict[str, list[str]]:
 
 __all__ = [
     "PLAN_LATENCY_BUDGET_S",
+    "live_transit",
     "open_context",
     "pin_snapshot",
     "pin_terrain",

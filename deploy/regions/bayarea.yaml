@@ -45,6 +45,10 @@ gtfs:
     # grant "non-exclusive, limited and revocable rights to use, reproduce, and redistribute
     # BART Data"; ADR 0066 quotes them and records the grant this line stands for.
     redistribution: the licence grants use, reproduction and redistribution (ADR 0066)
+    # Keyless GTFS-realtime (ADR 0079), asked only for a run in the next two hours, and for
+    # alerts up to two weeks ahead.
+    realtime_trips: https://api.bart.gov/gtfsrt/tripupdate.aspx
+    realtime_alerts: https://api.bart.gov/gtfsrt/alerts.aspx
   caltrain:
     path: ../../data/gtfs/caltrain.zip
     url: https://data.trilliumtransit.com/gtfs/caltrain-ca-us/caltrain-ca-us.zip
@@ -115,3 +119,19 @@ gtfs:
     path: ../../data/gtfs/bayarea/mountain-view-community.zip
     url: https://gtfs.mvcommunityshuttle.com/gtfs.zip
     licence_url: https://opendatacommons.org/licenses/by/summary/
+
+# Endpoint pairs for `verify_lts_routing.py`, which defaults to this region: the four ADR 0001
+# measured, so its numbers can be asked for again.
+verify_pairs:
+  - name: "SF: Ferry Building -> de Young"
+    from: [37.7955, -122.3937]
+    to: [37.7715, -122.4686]
+  - name: "Peninsula: Stanford -> Mountain View"
+    from: [37.4419, -122.1430]
+    to: [37.3894, -122.0808]
+  - name: "East Bay: Lake Merritt -> UC Berkeley"
+    from: [37.8020, -122.2585]
+    to: [37.8719, -122.2585]
+  - name: "South Bay: San Jose State -> Santana Row"
+    from: [37.3352, -121.8811]
+    to: [37.3210, -121.9482]

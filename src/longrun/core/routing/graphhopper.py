@@ -48,6 +48,7 @@ from longrun.core.routing.tuning import RouteSummary, WayClass
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Sequence
+from dataclasses import dataclass
 
 #: Where a local GraphHopper listens, and the environment variable that moves it.
 DEFAULT_URL = "http://localhost:8989"
@@ -373,6 +374,10 @@ class GraphHopperRouter:
         )
         return summaries_of(self.paths(body, waypoints), name)
 
+    def drive_legs(self, waypoints: list[LatLon]) -> list[DriveLeg]:
+        """The drive between each two consecutive points, on the car profile (scope 7.7)."""
+        return legs_of(self.paths(drive_body(waypoints), waypoints)[0])
+
     def alternatives(
         self,
         gpx: Route,
@@ -557,6 +562,34 @@ class GraphHopperRouter:
         if not paths:
             raise NoRouteError(waypoints[0], waypoints[-1], detail="the router returned no paths")
         return list(paths)
+
+
+@dataclass(frozen=True)
+class DriveLeg:
+    """One drive between two points."""
+
+    seconds: float
+    metres: float
+
+
+#: GraphHopper's per-leg path details: one interval per pair of consecutive points.
+LEG_DETAILS = ("leg_time", "leg_distance")
+
+
+def drive_body(waypoints: Sequence[LatLon]) -> dict[str, Any]:
+    """One request for every leg, rather than one per leg."""
+    return route_body(waypoints, CAR_PROFILE, details=LEG_DETAILS)
+
+
+def legs_of(path: dict[str, Any]) -> list[DriveLeg]:
+    """The legs of a path that was asked for `LEG_DETAILS`. Times arrive in milliseconds."""
+    details = path.get("details") or {}
+    return [
+        DriveLeg(seconds=float(ms) / 1000.0, metres=float(m))
+        for (_, _, ms), (_, _, m) in zip(
+            details.get("leg_time") or [], details.get("leg_distance") or [], strict=True
+        )
+    ]
 
 
 def summaries_of(paths: list[dict[str, Any]], name: str) -> list[tuple[Route, RouteSummary]]:

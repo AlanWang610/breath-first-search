@@ -42,12 +42,12 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.preferences.floors import DRY_GAP_HARD_MIN, WBGT_HARD_C
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, tagged_rows
+from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 from longrun.core.scorers._hours import is_open, sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import NODES_LAYER
 from longrun.core.scorers.heat import WBGT_SOFT_C
-from longrun.core.scorers.services import DEFAULT_BUFFER_M, all_kinds, category_of
+from longrun.core.scorers.services import find_services
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -126,51 +126,40 @@ def resupply_schedule(
     if not etas:
         return unavailable(name, "no ETA vector: opening hours are only defined at a time")
 
-    from longrun.core.geo.segments import corridor
-
     try:
-        points = ctx.layers.points_in_corridor(
-            corridor(route, buffer_m=DEFAULT_BUFFER_M), all_kinds()
-        )
+        services = find_services(route, ctx)
     except (LayerNotFound, FileNotFoundError):
         return unavailable(name, "no amenities layer: opening hours not established")
 
-    frame = RouteFrame(route)
     sun = _sun(route, etas, ctx)
     open_at: dict[str, list[float]] = {"water": [], "toilet": [], "food": []}
     unknown_hours = 0
     found_places: list[PlanWaypoint] = []
 
-    for tags, geometry in tagged_rows(points):
-        if geometry is None or geometry.is_empty:
-            continue
-        category = category_of(tags)
-        if category is None:
-            continue
-        # Every pass, because a shop shut at kilometre 10 may be open at kilometre 70.
-        for cum_m, offset_m in frame.passes(geometry.x, geometry.y, DEFAULT_BUFFER_M):
-            minutes = _minutes_at(route, etas, cum_m)
-            arrival = etas[0] + timedelta(minutes=minutes)
-            state = is_open(tags.get("opening_hours"), arrival, sun)
-            if state is None:
-                unknown_hours += 1
-            if state is not False:
-                open_at[category].append(minutes)
-                # The one place that knows both *where* a service is and *whether it is open
-                # when the runner gets there*, which is why `merge_waypoints` prefers this
-                # copy over `services_along`'s for the same point.
-                found_places.append(
-                    PlanWaypoint(
-                        position=LatLon(lat=geometry.y, lon=geometry.x),
-                        kind=category,
-                        label=tags.get("name") or category,
-                        cum_dist_m=cum_m,
-                        scorer=name,
-                        offset_m=round(offset_m, 1),
-                        eta=arrival,
-                        detail="open at arrival" if state else "hours not recorded; may be shut",
-                    )
+    for service in services:
+        category, cum_m = service.category, service.cum_m
+        minutes = _minutes_at(route, etas, cum_m)
+        arrival = etas[0] + timedelta(minutes=minutes)
+        state = is_open(service.tags.get("opening_hours"), arrival, sun)
+        if state is None:
+            unknown_hours += 1
+        if state is not False:
+            open_at[category].append(minutes)
+            # The one place that knows both *where* a service is and *whether it is open
+            # when the runner gets there*, which is why `merge_waypoints` prefers this copy
+            # over `services_along`'s for the same point.
+            found_places.append(
+                PlanWaypoint(
+                    position=LatLon(lat=service.lat, lon=service.lon),
+                    kind=category,
+                    label=service.label,
+                    cum_dist_m=cum_m,
+                    scorer=name,
+                    offset_m=round(service.offset_m, 1),
+                    eta=arrival,
+                    detail="open at arrival" if state else "hours not recorded; may be shut",
                 )
+            )
 
     total_min = (etas[-1] - etas[0]).total_seconds() / 60.0
     heat = _wbgt_by_minute(prior, segments, etas)

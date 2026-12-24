@@ -66,12 +66,13 @@ TCX_POINT_TYPES = frozenset(
     }
 )
 
-#: Our kinds to that set. Five of the eight have no member and degrade to `Generic`, keeping
+#: Our kinds to that set. Five of the nine have no member and degrade to `Generic`, keeping
 #: their identity in the point's name - a reader loses an icon and keeps the fact.
 TCX_POINT_TYPE: dict[WaypointKind, str] = {
     "water": "Water",
     "food": "Food",
     "hazard": "Danger",
+    "medical": "First Aid",
     "toilet": "Generic",
     "bailout": "Generic",
     "gate": "Generic",

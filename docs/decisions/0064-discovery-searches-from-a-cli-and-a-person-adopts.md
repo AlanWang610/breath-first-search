@@ -35,3 +35,8 @@ the goldens - kc-stateline's `padus:CITY:20` and `padus:OTHS:20`, ozarks-thin's
 Discovery proposing official pages a GET then shows are script-drawn, often enough that a
 search is mostly wasted - at which point the prompt should ask for the page's content, not
 its existence.
+
+## Addendum, 2026-12-24
+
+"Never a plan step" is amended by ADR 0080: a plan may make one search per kind and use what
+it finds for that plan only. This command is still the only way a page becomes a row.

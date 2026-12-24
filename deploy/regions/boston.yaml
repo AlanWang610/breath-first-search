@@ -54,6 +54,9 @@ gtfs:
     # provider of the Data", which is the attribution below. ADR 0066.
     redistribution: the licence grants use, reproduction and redistribution (ADR 0066)
     attribution: Schedule data provided by MassDOT
+    # Keyless GTFS-realtime (ADR 0079), under the same agreement.
+    realtime_trips: https://cdn.mbta.com/realtime/TripUpdates.pb
+    realtime_alerts: https://cdn.mbta.com/realtime/Alerts.pb
   massport:  # Massport's Logan Express and airport shuttles
     path: ../../data/gtfs/boston/massport.zip
     url: https://data.trilliumtransit.com/gtfs/massport-ma-us/massport-ma-us.zip

@@ -6,6 +6,7 @@ real build uses. A degree of latitude is ~111 km; 0.0001 is ~11 m.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -58,6 +59,44 @@ def test_a_page_is_read_and_a_section_with_no_volume_is_dropped() -> None:
     [only] = hpms.sections_from_geojson(page)
     assert only.aadt == 8400 and only.f_system == 5 and only.name == "W 20TH ST"
     assert only.year == 2025
+
+
+def test_a_posted_speed_is_read_where_a_state_gives_one_and_not_from_its_codes() -> None:
+    """Scope 5: "posted speed where populated". 999 is the Field Manual's "none posted"."""
+    line = {"type": "LineString", "coordinates": [[LON, LAT], [LON, LAT + 0.001]]}
+    page = {
+        "features": [
+            {"properties": {"aadt": 100, "speed_limit": value}, "geometry": line}
+            for value in (45, 0, None, 999, "35", 43)
+        ]
+    }
+    found = [s.speed_limit_mph for s in hpms.sections_from_geojson(page)]
+    assert found == [45, None, None, None, 35, None]
+    assert "speed_limit" in hpms.query_params((0, 0, 1, 1), 0)["outFields"]
+
+
+def test_the_posted_speed_reaches_the_way_and_the_graph_identity() -> None:
+    way = Candidate(way_id=1, tags={"highway": "primary"}, line=_ns(LON))
+    [bare] = hpms.match_section(_section(_ns(LON)), [way])
+    posted = hpms.Section(aadt=12_000, line=_ns(LON), speed_limit_mph=45)
+    [match] = hpms.match_section(posted, [way])
+    assert bare.speed_limit_kph is None
+    assert match.speed_limit_kph == pytest.approx(72.4)
+    assert hpms.vintage_of([match], {"MO": 2025}) != hpms.vintage_of([bare], {"MO": 2025})
+
+
+def test_a_cached_answer_keeps_its_posted_speed(tmp_path: Path) -> None:
+    asked: list[str] = []
+
+    def get(url: str, params: dict[str, str]) -> dict[str, Any]:
+        asked.append(url)
+        line = {"type": "LineString", "coordinates": [[LON, LAT], [LON, LAT + 0.001]]}
+        return {"features": [{"properties": {"aadt": 9, "speed_limit": 30}, "geometry": line}]}
+
+    for _ in range(2):
+        [only] = hpms.cached_sections("MO", 2025, (0, 0, 1, 1), root=tmp_path, get=get)
+        assert only.speed_limit_mph == 30
+    assert len(asked) == 1
 
 
 def test_the_newest_year_answering_without_a_token_is_used() -> None:

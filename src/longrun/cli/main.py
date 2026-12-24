@@ -25,6 +25,7 @@ from longrun.cli import (
     region,
     repair,
     serve,
+    services,
     transit,
     tune,
 )
@@ -72,6 +73,7 @@ label.register(app)
 pages.register(app)
 api.register(app)
 transit.register(app)
+services.register(app)
 
 
 if __name__ == "__main__":  # pragma: no cover

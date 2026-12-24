@@ -21,6 +21,8 @@ exists.
 
 from __future__ import annotations
 
+import collections
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -30,11 +32,16 @@ if TYPE_CHECKING:  # pragma: no cover
 
 S3_ROOT = "s3://overturemaps-us-west-2/release"
 
-#: Where the bucket answers a plain listing, which is how a build finds a release.
-S3_LISTING = "https://overturemaps-us-west-2.s3.amazonaws.com/"
+#: Where the bucket answers a plain listing, which says which releases it still holds.
+LISTING_URL = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/"
 
 #: The `meta.layer_vintage` prefix. The release a region holds is recorded, not assumed.
 VINTAGE_PREFIX = "overture-"
+
+#: The release a query names when nobody gives it one. A load never uses it: Overture keeps
+#: about two releases, some sixty days, so a constant is a build that works for two months
+#: and a refresh that renews nothing. `latest_release` is what a region loads (ADR 0088).
+DEFAULT_RELEASE = "2026-12-16.0"
 
 #: Overture's buildings theme. `height` is metres above ground where present, and it is
 #: frequently absent — `dsm.building_height_m` is what decides what to do about that.
@@ -49,6 +56,27 @@ COLUMNS = ("id", "height", "num_floors", "geometry")
 BATCH_ROWS = 50_000
 
 
+#: What Overture publishes the buildings theme under: it contains OSM's buildings, so the
+#: whole theme is ODbL. Every record also names its own, which `load_buildings` tallies.
+BUILDINGS_LICENCE = "ODbL-1.0"
+
+
+@dataclass
+class BuildingsLoad:
+    """What a region's load brought in, and under what (scope 14: "check per theme at
+    ingest; record in manifest")."""
+
+    count: int = 0
+    licences: collections.Counter[str] = field(default_factory=collections.Counter)
+
+    def licence_line(self) -> str:
+        """The licences found, and a warning when the plan sheet's credit does not cover one."""
+        found = ", ".join(f"{name} {n:,}" for name, n in self.licences.most_common())
+        other = sorted(set(self.licences) - {BUILDINGS_LICENCE})
+        warning = f"; NOT COVERED by the sheet's credit: {', '.join(other)}" if other else ""
+        return f"overture buildings licence: {found or 'none stated'}{warning}"
+
+
 def releases_in(listing: str) -> list[str]:
     """Release names out of an S3 listing, oldest first."""
     import re
@@ -56,29 +84,48 @@ def releases_in(listing: str) -> list[str]:
     return sorted(re.findall(r"<Prefix>release/(\d{4}-\d{2}-\d{2}\.\d+)/</Prefix>", listing))
 
 
-def latest_release() -> str:
-    """The newest release Overture still publishes.
-
-    Looked up rather than pinned. The pin this replaces, `2026-08-19.0`, was gone from the
-    bucket by December: Overture keeps about two releases, so a constant is a region build
-    that works for sixty days. What scope 6.4 asks for is that a plan records its vintage,
-    and `load_buildings` writes the release it read into `meta.layer_vintage`.
-    """
+def available_releases(timeout_s: float = 60.0) -> list[str]:
+    """The releases the bucket holds now, oldest first."""
     import httpx
 
     response = httpx.get(
-        S3_LISTING,
+        LISTING_URL,
         params={"list-type": "2", "prefix": "release/", "delimiter": "/"},
-        timeout=60,
+        timeout=timeout_s,
     )
     response.raise_for_status()
-    found = releases_in(response.text)
-    if not found:
-        raise ValueError(f"no Overture release listed at {S3_LISTING}")
-    return found[-1]
+    return releases_in(response.text)
 
 
-def buildings_query(bbox: BBox, release: str) -> str:
+def resolve_release(wanted: str = DEFAULT_RELEASE, available: list[str] | None = None) -> str:
+    """`wanted` if it is still published, and otherwise the newest release that is."""
+    held = available_releases() if available is None else available
+    if not held:
+        raise RuntimeError("the Overture bucket lists no releases")
+    return wanted if wanted in held else held[-1]
+
+
+def latest_release() -> str:
+    """The newest release Overture publishes, which is the one a region loads.
+
+    What scope 6.4 asks for is that a plan records its vintage, and each loader writes the
+    release it read into `meta.layer_vintage`.
+    """
+    return resolve_release("")
+
+
+def connect() -> Any:
+    """A duckdb connection that can read Overture. Needs the `ingest` extra."""
+    import duckdb
+
+    connection = duckdb.connect()
+    connection.execute("INSTALL spatial; LOAD spatial;")
+    connection.execute("INSTALL httpfs; LOAD httpfs;")
+    connection.execute("SET s3_region='us-west-2';")
+    return connection
+
+
+def buildings_query(bbox: BBox, release: str = DEFAULT_RELEASE) -> str:
     """The duckdb SQL that pulls one corridor's buildings out of Overture.
 
     Filtered on the published `bbox` struct rather than on the geometry, because that is
@@ -87,23 +134,13 @@ def buildings_query(bbox: BBox, release: str) -> str:
     """
     columns = ", ".join(c for c in COLUMNS if c != "geometry")
     return f"""
-        SELECT {columns}, ST_AsWKB(geometry) AS wkb
+        SELECT {columns}, ST_AsWKB(geometry) AS wkb,
+               list_distinct(list_transform(sources, s -> s.license)) AS licences
         FROM read_parquet('{S3_ROOT}/{release}/{BUILDINGS_PATH}', filename = true,
                           hive_partitioning = 1)
         WHERE bbox.xmin BETWEEN {bbox.min_lon} AND {bbox.max_lon}
           AND bbox.ymin BETWEEN {bbox.min_lat} AND {bbox.max_lat}
     """
-
-
-def _open() -> Any:
-    """A duckdb connection that can read Overture's bucket."""
-    import duckdb
-
-    connection = duckdb.connect()
-    connection.execute("INSTALL spatial; LOAD spatial;")
-    connection.execute("INSTALL httpfs; LOAD httpfs;")
-    connection.execute("SET s3_region='us-west-2';")
-    return connection
 
 
 def fetch_buildings(bbox: BBox, release: str | None = None) -> Any:
@@ -115,8 +152,9 @@ def fetch_buildings(bbox: BBox, release: str | None = None) -> Any:
     import geopandas as gpd
     from shapely import from_wkb
 
-    connection = _open()
-    rows = connection.execute(buildings_query(bbox, release or latest_release())).fetchall()
+    release = release or latest_release()
+    connection = connect()
+    rows = connection.execute(buildings_query(bbox, release)).fetchall()
     names = [c for c in COLUMNS if c != "geometry"]
 
     records = [dict(zip(names, row[: len(names)], strict=True)) for row in rows]
@@ -135,7 +173,7 @@ def load_buildings(
     *,
     release: str | None = None,
     schema: str = "overture",
-) -> int:
+) -> BuildingsLoad:
     """Load a region's buildings into `overture.buildings` (scope 5, 13 step 2).
 
     Streamed from duckdb into `COPY` in batches, never held as a frame: the Bay Area is
@@ -145,7 +183,7 @@ def load_buildings(
     """
     release = release or latest_release()
     table = f"{schema}.buildings"
-    source = _open()
+    source = connect()
     result = source.execute(buildings_query(bbox, release))
     with connection.cursor() as cursor:
         cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
@@ -161,16 +199,17 @@ def load_buildings(
             "CREATE TEMP TABLE stage_buildings "
             "(id text, height real, num_floors integer, wkb bytea)"
         )
-        staged = 0
+        loaded = BuildingsLoad()
         with cursor.copy(
             "COPY pg_temp.stage_buildings (id, height, num_floors, wkb) FROM STDIN"
         ) as copy:
             while rows := result.fetchmany(BATCH_ROWS):
                 for row in rows:
                     copy.write_row((row[0], row[1], row[2], bytes(row[3])))
-                staged += len(rows)
+                    loaded.licences.update(row[4] or ["not stated"])
+                loaded.count += len(rows)
         source.close()
-        if staged:
+        if loaded.count:
             cursor.execute(
                 f"INSERT INTO {table} (id, height, num_floors, geom) "
                 "SELECT id, height, num_floors, geom FROM (SELECT DISTINCT ON (id) id, height, "
@@ -200,7 +239,7 @@ def load_buildings(
             (schema, region, f"{VINTAGE_PREFIX}{release}", f"{S3_ROOT}/{release}/theme=buildings"),
         )
     connection.commit()
-    return staged
+    return loaded
 
 
 def freeze_buildings(bbox: BBox, path: Path, release: str | None = None) -> int:
@@ -214,14 +253,20 @@ def freeze_buildings(bbox: BBox, path: Path, release: str | None = None) -> int:
 
 
 __all__ = [
+    "BUILDINGS_LICENCE",
     "BUILDINGS_PATH",
     "COLUMNS",
-    "S3_LISTING",
+    "DEFAULT_RELEASE",
+    "LISTING_URL",
     "S3_ROOT",
+    "BuildingsLoad",
+    "available_releases",
     "buildings_query",
+    "connect",
     "fetch_buildings",
     "freeze_buildings",
     "latest_release",
     "load_buildings",
     "releases_in",
+    "resolve_release",
 ]

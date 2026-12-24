@@ -46,6 +46,7 @@ KIND_PRIORITY: tuple[CourseKind, ...] = (
     "toilet",
     "bailout",
     "crew",
+    "medical",
     "food",
     "marker",
 )
@@ -62,6 +63,7 @@ NAME_PREFIX: dict[CourseKind, str] = {
     "hazard": "HAZ",
     "gate": "GATE",
     "crew": "CREW",
+    "medical": "AID",
     "marker": "KM",
 }
 

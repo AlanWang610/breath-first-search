@@ -16,14 +16,16 @@ caller outside this package that needs a route frame wants `core.geo`, not this.
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
 import numpy as np
-from shapely.geometry import LineString, Point
-from shapely.ops import nearest_points
+from shapely import make_valid
+from shapely.geometry import LineString, Point, shape
+from shapely.ops import nearest_points, transform
 
 from longrun.core.data.frames import frame_tags, tagged_rows
 from longrun.core.geo.projections import local_crs, transformer_to
@@ -237,6 +239,60 @@ class RouteFrame:
         near_route, _ = nearest_points(self.line, other)
         return self.line.project(near_route) * self._scale, offset_m
 
+    def locate_geometry(self, geometry: dict[str, Any]) -> tuple[float, float]:
+        """The same, for a GeoJSON geometry of any type (ADR 0077).
+
+        `locate_path` is given a geometry's vertices as one line, which is wrong twice for
+        anything but a plain line. An **area** has an inside: a route wholly within a
+        closed forest is kilometres from the closure's edge and was measured as that far
+        from the closure. And the parts of a multi-part line are not joined, so the segment
+        that flattening drew between them closed ground nobody closed.
+
+        An area the route enters is placed where it first does, at offset 0. A geometry
+        shapely will not build is placed by its vertices, as before.
+        """
+        coords = vertices(geometry)
+        if len(coords) < 2:
+            return self.locate_path(coords)
+        try:
+            other = make_valid(transform(self._to_local.transform, shape(geometry)))
+            offset_m = self.line.distance(other)
+            if other.is_empty or not math.isfinite(offset_m):
+                return self.locate_path(coords)
+            if offset_m == 0.0 and other.area > 0.0:
+                inside = self.line.intersection(other)
+                cum_m = min(self.line.project(Point(c)) for c in _points_of(inside))
+            else:
+                cum_m = self.line.project(nearest_points(self.line, other)[0])
+        except Exception:  # noqa: BLE001 - a feed's odd geometry is not a broken plan
+            return self.locate_path(coords)
+        return cum_m * self._scale, offset_m
+
+
+def vertices(geometry: dict[str, Any]) -> list[tuple[float, float]]:
+    """Every (lon, lat) in a GeoJSON geometry, flattened. Type-agnostic by design: a feed
+    that switches LineString for MultiLineString between releases must not go silent."""
+    out: list[tuple[float, float]] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, (list, tuple)):
+            if len(node) >= 2 and all(isinstance(v, (int, float)) for v in node[:2]):
+                out.append((float(node[0]), float(node[1])))
+                return
+            for child in node:
+                walk(child)
+
+    walk(geometry.get("coordinates"))
+    return out
+
+
+def _points_of(geometry: Any) -> list[tuple[float, ...]]:
+    """The vertices of a line, a point, or a collection of them."""
+    parts = getattr(geometry, "geoms", None)
+    if parts is not None:
+        return [point for part in parts for point in _points_of(part)]
+    return list(geometry.coords)
+
 
 def eta_at(route: Route, etas: Sequence[datetime], cum_m: float) -> datetime:
     """When the runner reaches this distance along the route, at the nearest route point."""
@@ -275,5 +331,6 @@ __all__ = [
     "segment_at",
     "segment_tags",
     "tagged_rows",
+    "vertices",
     "way_tags_in_corridor",
 ]

@@ -25,7 +25,7 @@ from shapely.geometry import box
 
 from longrun.adapters.base import AdapterContext
 from longrun.adapters.keys import ApiKey
-from longrun.adapters.state511 import AWAITING_KEY, caltrans_lcs, ibi_v2
+from longrun.adapters.state511 import AWAITING_KEY, caltrans_lcs, ibi_v2, midrive, nmroads
 from longrun.adapters.state511.client import EVENTS_PATH, events_args
 from longrun.core.data.cache import SqliteCache, args_hash
 from longrun.core.models.context import Budget
@@ -431,6 +431,118 @@ def test_a_recorded_closure_picked_up_early_ends_when_it_was() -> None:
         feature = by_ref[record["lcs"]["index"]]
         assert feature.end is not None
         assert feature.end <= datetime.fromtimestamp(int(ended), UTC).replace(tzinfo=None)
+
+
+# --- traveller maps read as their own page reads them (Michigan, New Mexico) --
+
+
+def _midrive_row(**changes: Any) -> dict[str, Any]:
+    """Invented values in the layout the construction page's list has."""
+    return {
+        "route": "EB M-1",
+        "description": (
+            "EB M-1 from First St to Second St total closure <br/><br/> Detour: Third &amp; "
+            'Fourth <a href="/MiDrive/map?constZone=true&lat=42.5&lon=-83.5&zoom=15&id=ETX-1"'
+            'target="_blank">Go to</a>'
+        ),
+        "type": "unknown",
+        "startDate": "<span class='data-table-hidden-date'>20261116</span>11/16/2026",
+        "endDate": "<span class='data-table-hidden-date'>20270115</span>01/15/2027",
+        "county": "Wayne",
+    } | changes
+
+
+def test_a_mi_drive_row_becomes_a_dated_closure_at_its_link() -> None:
+    (feature,) = midrive.parse_construction([_midrive_row()], source_url="x")
+    assert feature.geometry == {"type": "Point", "coordinates": [-83.5, 42.5]}
+    assert feature.detail == (
+        "EB M-1 from First St to Second St total closure Detour: Third & Fourth"
+    )
+    # Whole days in Detroit: midnight to the midnight after the last one, in UTC.
+    assert (feature.start, feature.end) == (datetime(2026, 11, 16, 5), datetime(2027, 1, 16, 5))
+    assert feature.ref == "ETX-1" and feature.tier == 2
+    assert feature.confidence < HARD_FLAG_CONFIDENCE
+
+
+def test_mi_drives_unknown_is_read_from_its_own_description() -> None:
+    total, alternating, lanes = midrive.parse_construction(
+        [
+            _midrive_row(),
+            _midrive_row(description=_midrive_row()["description"].replace("total", "alternating")),
+            _midrive_row(type="some-lanes-closed"),
+        ]
+    )
+    assert total.category == "road-closure" and blocks_pedestrians(total)
+    assert alternating.category == "unknown" and not blocks_pedestrians(alternating)
+    assert lanes.category == "some-lanes-closed"
+
+
+def test_a_mi_drive_page_that_changed_is_a_reason_and_not_an_empty_state() -> None:
+    changed = [_midrive_row(description="EB M-1 total closure, no link")]
+    with SqliteCache() as cache, respx.mock:
+        respx.get(midrive.URL).mock(return_value=httpx.Response(200, json=changed))
+        result = midrive.CLOSURES.fetch(None, DAY, _ctx(cache))
+    assert not result.answered and "the page has changed" in (result.reason or "")
+
+
+def _nm_event(**changes: Any) -> dict[str, Any]:
+    """Invented values in the layout NMRoads' event service has."""
+    return {
+        "GUID": "g-1",
+        "eventType": 5,
+        "title": "Closure, NM 1 northbound from mile marker 6 to mile marker 13.",
+        "description": "Rock fall.<autodescriptiondelimiter>Detour &amp; delays.",
+        "routeNumber": "1",
+        "latitude": 4163881.1,
+        "longitude": -11800329.6,
+        "geometryType": "polyline",
+        "enteredDate": "12/22/2026 0:5:9 PM",
+        "expirationDate": "12/31/2099 0:0:0 AM",
+    } | changes
+
+
+def test_an_nmroads_closure_is_placed_from_web_mercator_and_has_no_end() -> None:
+    (feature,) = nmroads.parse_events({"events": [_nm_event()]}, source_url="x")
+    assert feature.geometry["coordinates"] == pytest.approx([-106.0043, 35.0], abs=1e-3)
+    assert feature.start == datetime(2026, 12, 22, 19, 5, 9)
+    assert feature.end is None, "an expiry the service sets itself is not when the road opens"
+    assert feature.category == "road-closure"
+    assert (feature.detail or "").endswith("mile marker 13. Rock fall. Detour & delays.")
+    assert feature.confidence < HARD_FLAG_CONFIDENCE
+
+
+def test_an_nmroads_record_already_in_degrees_is_placed_too() -> None:
+    event = _nm_event(latitude=35.1, longitude=-106.7, routeNumber="", eventType=9)
+    (feature,) = nmroads.parse_events({"events": [event]})
+    assert feature.geometry["coordinates"] == [-106.7, 35.1]
+    assert "Rock fall" in (feature.detail or ""), "its title names no road"
+
+
+def test_an_nmroads_crash_and_a_record_outside_the_state_are_dropped() -> None:
+    events = [_nm_event(eventType=6), _nm_event(latitude=0.0, longitude=0.0), "not an event"]
+    assert nmroads.parse_events({"events": events}) == []
+
+
+@pytest.mark.parametrize("module", [midrive, nmroads])
+def test_a_keyless_traveller_map_is_a_licensed_tier_two_claimant(module: Any) -> None:
+    from longrun.adapters.base import Adapter, key_of
+    from longrun.adapters.registry import discover
+    from longrun.core.export.attribution import licence_for
+
+    adapter = module.CLOSURES
+    assert isinstance(adapter, Adapter) and adapter.tier == 2 and key_of(adapter) is None
+    assert licence_for(adapter.source) is not None
+    assert adapter.name in {a.name for a in discover()[0]}
+
+
+@pytest.mark.network
+@pytest.mark.parametrize("module", [midrive, nmroads])
+def test_a_live_traveller_map_still_parses(module: Any) -> None:
+    """Neither page documents its list, so this is how a change to one is noticed."""
+    with SqliteCache() as cache:
+        result = module.CLOSURES.fetch(None, date.today(), _ctx(cache))
+    assert result.answered, result.reason
+    assert result.features
 
 
 # --- the survey, as data -----------------------------------------------------

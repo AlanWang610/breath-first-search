@@ -107,6 +107,20 @@ section records that decision and how far it reaches.
   payload's grant. A second publisher whose payload is silent needs its own decision, by a
   person, recorded the same way.
 
+## Michigan and New Mexico, from the map their own page draws (2026-12-24)
+
+Both states' WZDx feeds need a key or do not answer. Each state's traveller map fills itself
+from one JSON document that answers without one, and the rule above fits both unchanged:
+every record is a single point, so none can fail a route.
+
+* Neither document is described anywhere, so each parser refuses to read a changed page as an
+  empty state, and a `network` test reads both live.
+* No terms were found for either (looked for 2026-12-24: `nmroads.com` publishes none and its
+  `robots.txt` disallows nothing; `michigan.gov`'s policy page answers 403 to a program). They
+  are read live, once per plan day, and nothing from them is recorded or committed.
+* Mi Drive gives whole days and leaves a nightly schedule in prose. NMRoads gives one point
+  for a closure that runs for miles and an expiry it sets itself, which is not read.
+
 ## What would make us revisit
 
 * **A Caltrans feed that draws its closures**, such as a WZDx feed from Caltrans, or LCS

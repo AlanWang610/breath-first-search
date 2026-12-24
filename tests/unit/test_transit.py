@@ -481,6 +481,62 @@ def test_a_private_road_is_not_a_pickup_point() -> None:
     assert not bailouts_mod.is_drivable({"highway": "service", "access": "private"})
 
 
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ({"highway": "residential"}, "likely"),
+        ({"highway": "secondary", "surface": "asphalt"}, "likely"),
+        ({"highway": "unclassified", "surface": "gravel"}, "possible"),
+        ({"highway": "service", "service": "parking_aisle"}, "possible"),
+        ({"highway": "trunk"}, "possible"),
+        ({"highway": "service", "service": "driveway"}, None),
+        ({"highway": "residential", "motor_vehicle": "permit"}, None),
+        ({"highway": "residential", "access": "private"}, None),
+        ({"highway": "motorway"}, None),
+        ({"highway": "footway"}, None),
+    ],
+)
+def test_a_pickup_is_only_as_plausible_as_the_road(tags: dict, expected: str | None) -> None:
+    assert bailouts_mod.pickup_plausibility(tags) == expected
+
+
+def test_a_motorway_beside_the_route_is_not_an_exit() -> None:
+    """It was: any drivable way counted, and a runner beside a freeway was told they could
+    be collected from it."""
+    road = LineString([(LON, LAT + 0.0002), (LON + 0.04, LAT + 0.0002)])
+    result = _run_bailouts(_Layers(ways=_ways([{"way_id": 1, "highway": "motorway"}], [road])))
+    assert {f.reason_code for f in result.flags} == {"no_bailout_in_reach"}
+    assert result.measurements[0].values["drivable_road_m"] < 50.0
+    assert result.measurements[0].values["nearest_exit_m"] is None
+
+
+def test_a_named_street_is_preferred_to_a_nearer_car_park_aisle() -> None:
+    ways = _ways(
+        [
+            {"way_id": 1, "highway": "service", "service": "parking_aisle", "name": None},
+            {"way_id": 2, "highway": "residential", "service": None, "name": "Oak Street"},
+        ],
+        [
+            LineString([(LON, LAT + 0.002), (LON + 0.04, LAT + 0.002)]),
+            LineString([(LON, LAT + 0.006), (LON + 0.04, LAT + 0.006)]),
+        ],
+    )
+    result = _run_bailouts(_Layers(ways=ways))
+    assert result.measurements[0].values["pickup_plausibility"] == "likely"
+    assert 600 < result.measurements[0].values["pickup_m"] < 720
+    # One marker for the street, not one per segment, on the street and not on the route.
+    assert [(w.label, w.kind) for w in result.waypoints] == [("Oak Street", "bailout")]
+    assert abs(result.waypoints[0].position.lat - (LAT + 0.006)) < 1e-4
+
+
+def test_a_segment_whose_only_exit_is_doubtful_says_so() -> None:
+    road = LineString([(LON, LAT + 0.0002), (LON + 0.04, LAT + 0.0002)])
+    result = _run_bailouts(_Layers(ways=_ways([{"way_id": 1, "highway": "service"}], [road])))
+    assert {f.reason_code for f in result.flags} == {"pickup_doubtful"}
+    assert _summary(result)["segments_out_of_reach"] == 0
+    assert _summary(result)["segments_pickup_doubtful"] > 0
+
+
 def test_a_stop_out_of_service_at_the_eta_is_not_an_exit() -> None:
     """The plausibility scope 7.7 asks for: a station 40 m away with no Saturday service
     is not somewhere a runner can leave from on a Saturday."""
@@ -633,13 +689,46 @@ def test_agencies_that_disagree_about_the_clock_are_recorded_as_mixed(tmp_path: 
                 "A,A,https://a.example,America/New_York\nB,B,https://b.example,America/Chicago\n"
             ),
             "frequencies.txt": (
-                "trip_id,start_time,end_time,headway_secs\nT1,06:00:00,09:00:00,600\n"
+                "trip_id,start_time,end_time,headway_secs\nT1,06:00:00,09:00:00,0\n"
             ),
         },
     )
 
     assert record.timezone == "mixed"
-    assert record.uses_frequencies is True
+    assert record.uses_frequencies is True, "a headway of zero cannot be expanded"
+
+
+HEADWAYS = "trip_id,start_time,end_time,headway_secs,exact_times\n"
+
+
+def test_a_trip_run_by_headway_becomes_its_departures(tmp_path: Path) -> None:
+    """Phoenix's Sky Train is four rows of `frequencies.txt`, and refusing the whole feed for
+    them cost every bus in the valley its board (ADR 0079)."""
+    import zipfile
+
+    from longrun.core.data.gtfs import departures, read_timetable
+
+    override = {
+        "frequencies.txt": HEADWAYS + "T1,05:00:00,05:20:00,600,0\nT1,06:00:00,06:10:00,300,0\n"
+    }
+    assert _described(tmp_path, **override).uses_frequencies is False
+    path = _feed(tmp_path, **override)
+    with zipfile.ZipFile(path) as archive:
+        rows = list(departures(archive, read_timetable(archive, "t")))
+    runs = [row for row in rows if "about every" in row.headsign]
+    first = min(row.seconds for row in runs)
+    assert first == 5 * 3600, "the window's start, not the time stop_times.txt wrote"
+    at_first_stop = sorted(r.seconds - first for r in runs if r.stop_key == runs[0].stop_key)
+    assert at_first_stop == [0, 600, 3600, 3900]
+    assert runs[0].headsign.endswith("(about every 5-10 min)")
+    assert {row.trip_id for row in runs} == {""}, "one id for every run amends none of them"
+
+    exact = _feed(tmp_path, **{"frequencies.txt": HEADWAYS + "T1,05:00:00,05:20:00,600,1\n"})
+    with zipfile.ZipFile(exact) as archive:
+        named = [r.headsign for r in departures(archive, read_timetable(archive, "t"))]
+    assert not any("about every" in headsign for headsign in named)
+    summary = {s.stop_id: s for s in summarise_feed(exact, "t")}
+    assert max(s.departures["weekday"] for s in summary.values()) >= 2
 
 
 def test_a_lagging_declared_window_and_an_ending_calendar_are_both_warned_about(
@@ -924,3 +1013,35 @@ def test_the_summary_does_not_count_drop_offs_or_a_trips_last_stop(tmp_path: Pat
 
     assert summaries["S1"].departures["weekday"] == 1, "06:40 is T1's last stop"
     assert "S2" not in summaries, "drop-off only, so never a departure"
+
+
+def test_a_no_service_alert_at_the_finish_is_a_flag() -> None:
+    from longrun.core.models.transit import DepartureBoard, ServiceAlert
+
+    class _Closed:
+        def has_timetable(self) -> bool:
+            return True
+
+        def vintage(self) -> str | None:
+            return None
+
+        def board(self, stop_key: str, arrive_at: datetime, **_: object) -> DepartureBoard:
+            return DepartureBoard(
+                stop_key=stop_key,
+                arrive_at=arrive_at,
+                checked=True,
+                alerts=[ServiceAlert(header="Station closed Saturday", effect="no service")],
+            )
+
+    route = _route()
+    end = route.points[-1]
+    frame = _stops_frame(
+        [_stop() | {"stop_id": "S1", "stop_key": "t:S1"}], [Point(end.lon, end.lat)]
+    )
+    result = transit_mod.transit(
+        route,
+        _segments(route),
+        _ctx_with(_Layers(transit_stops=frame), _Closed()),
+        [MONDAY] * len(route.points),
+    )
+    assert "finish_no_service_alert" in [flag.reason_code for flag in result.flags]
