@@ -5,15 +5,18 @@ extension reads it directly with a bounding-box filter, so a corridor's building
 without staging a national extract — which is what makes building heights reachable in M2
 at all, well before the scope 13 region build exists.
 
+Two ways in. A region build loads its box into `overture.buildings` (`load_buildings`, ADR
+0088), and an ad-hoc corridor can still be frozen straight to a GeoPackage.
+
 **Nothing in `core/` imports this.** It is ingest: `dsm.py` reads buildings through
-`LayerStore.polygons_intersecting`, from a GeoPackage a freeze wrote. Two reasons that
+`LayerStore.polygons_intersecting`. Two reasons that
 separation is not fussiness. `conftest._block_network` fails any non-`network` test that
 opens an off-host socket, so a `dsm.py` that reached S3 would make every golden route
 scoring `sun_exposure` unrunnable in CI. And duckdb lives in the `ingest` extra, while
 `core/` has to import on a bare `uv sync`.
 
-So the path is: this module writes a GeoPackage, `FileLayerStore` reads it, and the DSM
-never knows S3 exists.
+So this module writes a table or a GeoPackage, a store reads it, and the DSM never knows S3
+exists.
 """
 
 from __future__ import annotations
@@ -27,10 +30,11 @@ if TYPE_CHECKING:  # pragma: no cover
 
 S3_ROOT = "s3://overturemaps-us-west-2/release"
 
-#: Pinned rather than "latest" on purpose. Scope 6.4 wants the manifest to record which
-#: vintage a plan was built from, and a floating release makes two plans incomparable for
-#: a reason neither of them records.
-DEFAULT_RELEASE = "2026-08-19.0"
+#: Where the bucket answers a plain listing, which is how a build finds a release.
+S3_LISTING = "https://overturemaps-us-west-2.s3.amazonaws.com/"
+
+#: The `meta.layer_vintage` prefix. The release a region holds is recorded, not assumed.
+VINTAGE_PREFIX = "overture-"
 
 #: Overture's buildings theme. `height` is metres above ground where present, and it is
 #: frequently absent — `dsm.building_height_m` is what decides what to do about that.
@@ -41,8 +45,40 @@ BUILDINGS_PATH = "theme=buildings/type=building/*"
 #: large enough that the difference matters.
 COLUMNS = ("id", "height", "num_floors", "geometry")
 
+#: Rows taken from duckdb at a time, so memory is a property of this and not of the region.
+BATCH_ROWS = 50_000
 
-def buildings_query(bbox: BBox, release: str = DEFAULT_RELEASE) -> str:
+
+def releases_in(listing: str) -> list[str]:
+    """Release names out of an S3 listing, oldest first."""
+    import re
+
+    return sorted(re.findall(r"<Prefix>release/(\d{4}-\d{2}-\d{2}\.\d+)/</Prefix>", listing))
+
+
+def latest_release() -> str:
+    """The newest release Overture still publishes.
+
+    Looked up rather than pinned. The pin this replaces, `2026-08-19.0`, was gone from the
+    bucket by December: Overture keeps about two releases, so a constant is a region build
+    that works for sixty days. What scope 6.4 asks for is that a plan records its vintage,
+    and `load_buildings` writes the release it read into `meta.layer_vintage`.
+    """
+    import httpx
+
+    response = httpx.get(
+        S3_LISTING,
+        params={"list-type": "2", "prefix": "release/", "delimiter": "/"},
+        timeout=60,
+    )
+    response.raise_for_status()
+    found = releases_in(response.text)
+    if not found:
+        raise ValueError(f"no Overture release listed at {S3_LISTING}")
+    return found[-1]
+
+
+def buildings_query(bbox: BBox, release: str) -> str:
     """The duckdb SQL that pulls one corridor's buildings out of Overture.
 
     Filtered on the published `bbox` struct rather than on the geometry, because that is
@@ -59,22 +95,28 @@ def buildings_query(bbox: BBox, release: str = DEFAULT_RELEASE) -> str:
     """
 
 
-def fetch_buildings(bbox: BBox, release: str = DEFAULT_RELEASE) -> Any:
-    """A GeoDataFrame of building footprints with heights, in WGS84.
-
-    Needs the `ingest` extra (duckdb) and the network. `network`-marked wherever it is
-    exercised.
-    """
+def _open() -> Any:
+    """A duckdb connection that can read Overture's bucket."""
     import duckdb
-    import geopandas as gpd
-    from shapely import from_wkb
 
     connection = duckdb.connect()
     connection.execute("INSTALL spatial; LOAD spatial;")
     connection.execute("INSTALL httpfs; LOAD httpfs;")
     connection.execute("SET s3_region='us-west-2';")
+    return connection
 
-    rows = connection.execute(buildings_query(bbox, release)).fetchall()
+
+def fetch_buildings(bbox: BBox, release: str | None = None) -> Any:
+    """A GeoDataFrame of building footprints with heights, in WGS84.
+
+    Needs the `ingest` extra (duckdb) and the network. `network`-marked wherever it is
+    exercised.
+    """
+    import geopandas as gpd
+    from shapely import from_wkb
+
+    connection = _open()
+    rows = connection.execute(buildings_query(bbox, release or latest_release())).fetchall()
     names = [c for c in COLUMNS if c != "geometry"]
 
     records = [dict(zip(names, row[: len(names)], strict=True)) for row in rows]
@@ -86,7 +128,82 @@ def fetch_buildings(bbox: BBox, release: str = DEFAULT_RELEASE) -> Any:
     return gpd.GeoDataFrame(records, geometry=geometries, crs="EPSG:4326")
 
 
-def freeze_buildings(bbox: BBox, path: Path, release: str = DEFAULT_RELEASE) -> int:
+def load_buildings(
+    connection: Any,
+    region: str,
+    bbox: BBox,
+    *,
+    release: str | None = None,
+    schema: str = "overture",
+) -> int:
+    """Load a region's buildings into `overture.buildings` (scope 5, 13 step 2).
+
+    Streamed from duckdb into `COPY` in batches, never held as a frame: the Bay Area is
+    millions of footprints. PostGIS makes each one a flat MultiPolygon on insert, which is
+    work it does faster than shapely. Buildings the release no longer has are removed from
+    the box, for the reason `load_frame(replaces=...)` gives.
+    """
+    release = release or latest_release()
+    table = f"{schema}.buildings"
+    source = _open()
+    result = source.execute(buildings_query(bbox, release))
+    with connection.cursor() as cursor:
+        cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        cursor.execute(
+            f"CREATE TABLE IF NOT EXISTS {table} (id text PRIMARY KEY, height real, "
+            "num_floors integer, geom geometry(MultiPolygon, 4326) NOT NULL)"
+        )
+        cursor.execute(
+            f"CREATE INDEX IF NOT EXISTS buildings_geom_idx ON {table} USING GIST (geom)"
+        )
+        cursor.execute("DROP TABLE IF EXISTS pg_temp.stage_buildings")
+        cursor.execute(
+            "CREATE TEMP TABLE stage_buildings "
+            "(id text, height real, num_floors integer, wkb bytea)"
+        )
+        staged = 0
+        with cursor.copy(
+            "COPY pg_temp.stage_buildings (id, height, num_floors, wkb) FROM STDIN"
+        ) as copy:
+            while rows := result.fetchmany(BATCH_ROWS):
+                for row in rows:
+                    copy.write_row((row[0], row[1], row[2], bytes(row[3])))
+                staged += len(rows)
+        source.close()
+        if staged:
+            cursor.execute(
+                f"INSERT INTO {table} (id, height, num_floors, geom) "
+                "SELECT id, height, num_floors, geom FROM (SELECT DISTINCT ON (id) id, height, "
+                "num_floors, ST_Multi(ST_Force2D(ST_GeomFromWKB(wkb, 4326))) AS geom "
+                "FROM pg_temp.stage_buildings ORDER BY id) s "
+                "WHERE GeometryType(geom) = 'MULTIPOLYGON' "
+                "ON CONFLICT (id) DO UPDATE SET height = EXCLUDED.height, "
+                "num_floors = EXCLUDED.num_floors, geom = EXCLUDED.geom"
+            )
+            cursor.execute("CREATE INDEX ON pg_temp.stage_buildings (id)")
+            cursor.execute(
+                # The rule the query selects by: the south-west corner is in the box.
+                f"DELETE FROM {table} t WHERE t.geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326) "
+                "AND ST_XMin(t.geom) BETWEEN %s AND %s AND ST_YMin(t.geom) BETWEEN %s AND %s "
+                "AND NOT EXISTS (SELECT 1 FROM pg_temp.stage_buildings s WHERE s.id = t.id)",
+                (
+                    *(bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat),
+                    *(bbox.min_lon, bbox.max_lon, bbox.min_lat, bbox.max_lat),
+                ),
+            )
+        cursor.execute("DROP TABLE IF EXISTS pg_temp.stage_buildings")
+        cursor.execute(
+            "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage, source_url) "
+            "VALUES (%s, 'overture_buildings', %s, %s, %s) "
+            "ON CONFLICT (layer_schema, source, region) DO UPDATE SET "
+            "vintage = EXCLUDED.vintage, source_url = EXCLUDED.source_url, loaded_at = now()",
+            (schema, region, f"{VINTAGE_PREFIX}{release}", f"{S3_ROOT}/{release}/theme=buildings"),
+        )
+    connection.commit()
+    return staged
+
+
+def freeze_buildings(bbox: BBox, path: Path, release: str | None = None) -> int:
     """Write a corridor's buildings to a GeoPackage a `FileLayerStore` can serve."""
     frame = fetch_buildings(bbox, release)
     if path.exists():
@@ -99,9 +216,12 @@ def freeze_buildings(bbox: BBox, path: Path, release: str = DEFAULT_RELEASE) -> 
 __all__ = [
     "BUILDINGS_PATH",
     "COLUMNS",
-    "DEFAULT_RELEASE",
+    "S3_LISTING",
     "S3_ROOT",
     "buildings_query",
     "fetch_buildings",
     "freeze_buildings",
+    "latest_release",
+    "load_buildings",
+    "releases_in",
 ]

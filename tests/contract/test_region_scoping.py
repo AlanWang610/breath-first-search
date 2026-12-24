@@ -1,0 +1,151 @@
+"""One region's load leaves every other region's rows alone (scope 13, ADR 0088).
+
+Every region shares one set of tables. A load therefore has two ways to be wrong that no
+single-region test can see: it can overwrite a row another region put there, and it can keep
+a row its own source has since withdrawn. Both are asked here of the real SQL, in a scratch
+schema that is dropped afterwards.
+
+    uv run pytest tests/contract/test_region_scoping.py -m network
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import geopandas as gpd
+import pytest
+from shapely.geometry import box
+
+from longrun.core.data.national import load_frame
+from longrun.core.data.padus import PADUS
+from longrun.core.models.geometry import BBox
+
+pytestmark = [pytest.mark.network, pytest.mark.postgis]
+
+DSN = os.environ.get("LONGRUN_POSTGIS_DSN", "postgresql://longrun:longrun@localhost:5432/longrun")
+SCHEMA = "scoping_contract_scratch"
+HERE, THERE = "scoping-here", "scoping-there"
+
+#: Two regions' boxes, well apart.
+HERE_BOX = (0.0, 0.0, 1.0, 1.0)
+THERE_BOX = (10.0, 0.0, 11.0, 1.0)
+
+
+@pytest.fixture
+def conn() -> Iterator[Any]:
+    psycopg = pytest.importorskip("psycopg")
+    try:
+        connection = psycopg.connect(DSN, connect_timeout=5)
+    except psycopg.OperationalError as exc:
+        pytest.skip(f"no PostGIS at {DSN}: {exc}")
+    with connection:
+        connection.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
+        connection.commit()
+        yield connection
+        connection.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
+        connection.execute(
+            "DELETE FROM meta.layer_vintage WHERE region = ANY(%s)", ([HERE, THERE],)
+        )
+        connection.commit()
+
+
+def _parks(*units: tuple[str, float]) -> gpd.GeoDataFrame:
+    return gpd.GeoDataFrame(
+        [{"unit_id": name, "name": name, "agency": "CITY"} for name, _ in units],
+        geometry=[box(x, 0.1, x + 0.1, 0.2) for _, x in units],
+        crs="EPSG:4326",
+    )
+
+
+def _ids(conn: Any, table: str, key: str) -> list[Any]:
+    return [r[0] for r in conn.execute(f"SELECT {key} FROM {SCHEMA}.{table} ORDER BY 1").fetchall()]
+
+
+def test_a_withdrawn_park_goes_and_another_regions_parks_stay(conn: Any) -> None:
+    spec = replace(PADUS, schema=SCHEMA)
+    load_frame(conn, _parks(("there", 10.2)), spec, region=THERE, replaces=THERE_BOX)
+    load_frame(conn, _parks(("kept", 0.2), ("gone", 0.6)), spec, region=HERE, replaces=HERE_BOX)
+    load_frame(conn, _parks(("kept", 0.2), ("new", 0.4)), spec, region=HERE, replaces=HERE_BOX)
+    assert _ids(conn, "units", "unit_id") == ["kept", "new", "there"]
+
+
+def test_a_source_that_answered_nothing_empties_nothing(conn: Any) -> None:
+    spec = replace(PADUS, schema=SCHEMA)
+    load_frame(conn, _parks(("kept", 0.2)), spec, region=HERE, replaces=HERE_BOX)
+    load_frame(conn, _parks(), spec, region=HERE, replaces=HERE_BOX)
+    assert _ids(conn, "units", "unit_id") == ["kept"]
+
+
+def _extract(path: Path, bounds: tuple[float, float, float, float], ways: dict[int, float]) -> Path:
+    """A `.pbf` clipped to `bounds` holding one short street per id, at the given longitude."""
+    osmium = pytest.importorskip("osmium")
+    from osmium.osm.mutable import Node, Way
+
+    header = osmium.io.Header()
+    header.add_box(osmium.osm.Box(*bounds))
+    writer = osmium.SimpleWriter(str(path), header=header, overwrite=True)
+    for way, lon in ways.items():
+        writer.add_node(Node(id=way * 10, location=(lon, 0.5), tags={}))
+        writer.add_node(Node(id=way * 10 + 1, location=(lon + 0.01, 0.5), tags={}))
+    for way in ways:
+        nodes = [way * 10, way * 10 + 1]
+        writer.add_way(Way(id=way, nodes=nodes, tags={"highway": "residential"}))
+    writer.close()
+    return path
+
+
+def test_a_street_osm_deleted_goes_and_another_regions_streets_stay(
+    conn: Any, tmp_path: Path
+) -> None:
+    from longrun.core.data.osm import load_extract
+
+    there = _extract(tmp_path / "there.osm.pbf", THERE_BOX, {9: 10.5})
+    first = _extract(tmp_path / "first.osm.pbf", HERE_BOX, {1: 0.2, 2: 0.4})
+    second = _extract(tmp_path / "second.osm.pbf", HERE_BOX, {1: 0.2, 3: 0.6})
+    load_extract(there, conn, region=THERE, schema=SCHEMA)
+    load_extract(first, conn, region=HERE, schema=SCHEMA)
+    report = load_extract(second, conn, region=HERE, schema=SCHEMA)
+    assert _ids(conn, "ways", "way_id") == [1, 3, 9]
+    assert report.removed == 1
+
+
+class _Duck:
+    """Stands in for duckdb: hands back rows the way `fetchmany` does."""
+
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        self.rows = rows
+
+    def execute(self, _: str) -> _Duck:
+        return self
+
+    def fetchmany(self, size: int) -> list[tuple[Any, ...]]:
+        taken, self.rows = self.rows[:size], self.rows[size:]
+        return taken
+
+    def close(self) -> None: ...
+
+
+def test_a_demolished_building_goes_and_another_regions_stay(
+    conn: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.core.data import overture
+
+    def load(region: str, bounds: tuple[float, float, float, float], **at: float) -> None:
+        rows = [(name, 12.5, None, box(x, 0.1, x + 0.001, 0.101).wkb) for name, x in at.items()]
+        monkeypatch.setattr(overture, "_open", lambda: _Duck(rows))
+        area = BBox(min_lon=bounds[0], min_lat=bounds[1], max_lon=bounds[2], max_lat=bounds[3])
+        overture.load_buildings(conn, region, area, release="2026-12-16.0", schema=SCHEMA)
+
+    load(THERE, THERE_BOX, there=10.2)
+    load(HERE, HERE_BOX, kept=0.2, gone=0.6)
+    load(HERE, HERE_BOX, kept=0.2, new=0.4)
+    assert _ids(conn, "buildings", "id") == ["kept", "new", "there"]
+    vintage = conn.execute(
+        "SELECT vintage FROM meta.layer_vintage WHERE region = %s AND layer_schema = %s",
+        (HERE, SCHEMA),
+    ).fetchone()
+    assert vintage == ("overture-2026-12-16.0",)

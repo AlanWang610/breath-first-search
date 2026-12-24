@@ -21,6 +21,7 @@ reads them, because a reload costs a region build and adding a column does not.
 
 from __future__ import annotations
 
+import hashlib
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.national import NationalSource
@@ -111,9 +112,11 @@ def fetch_units(bbox: BBox, *, timeout_s: float = 120.0) -> GeoDataFrame:
     the first thousand parks of a region and call it the region.
     """
     import geopandas as gpd
-    from shapely.geometry import shape
+    from shapely.geometry import box, shape
 
     from longrun.core.data.national import get_json
+
+    region = box(bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat)
 
     records: list[dict[str, Any]] = []
     geometries: list[Any] = []
@@ -122,13 +125,17 @@ def fetch_units(bbox: BBox, *, timeout_s: float = 120.0) -> GeoDataFrame:
     for _ in range(MAX_PAGES):
         payload = get_json(PADUS_ROOT, query_params(bbox, offset), timeout_s=timeout_s)
         features = payload.get("features") or []
-        for index, feature in enumerate(features):
+        for feature in features:
             raw = feature.get("geometry")
             if not raw:
                 continue
             properties = feature.get("properties") or {}
-            for part, piece in enumerate(_parts(shape(raw))):
-                records.append(_normalise(properties, offset + index, part))
+            for piece in _parts(shape(raw)):
+                # An aggregate is every small park in a jurisdiction, most of them nowhere
+                # near this region: a part outside the box asked for is not this region's.
+                if not piece.intersects(region):
+                    continue
+                records.append(_normalise(properties, piece))
                 geometries.append(piece)
         offset += len(features)
         if not features or not (payload.get("properties") or {}).get("exceededTransferLimit"):
@@ -160,19 +167,23 @@ def _parts(geometry: Any) -> list[Any]:
     return [part for part in parts if part is not None and not part.is_empty]
 
 
-def _normalise(properties: dict[str, Any], index: int, part: int) -> dict[str, Any]:
-    """PAD-US field names to ours, with a stable id derived from the row.
+def _normalise(properties: dict[str, Any], piece: Any) -> dict[str, Any]:
+    """PAD-US field names to ours, with an id derived from the unit and its own ground.
 
     PAD-US's `OBJECTID` is a service-side row number that changes between releases, so it
     is not an id an upsert can key on across two builds. The name and agency together are
-    what identifies a unit to a reader; `index` disambiguates the genuinely repeated ones -
-    a county with nine unnamed `CITY` mini parks is ordinary - and `part` the pieces of an
-    exploded aggregate.
+    what identifies a unit to a reader, and a county with nine unnamed `CITY` mini parks is
+    ordinary, so the boundary itself tells those apart.
+
+    Until M34 the row's position in the answer did that, and every region's answer starts
+    at 0: `unknown:unnamed:14:3` was one park in Kansas City and another in Portland, and
+    `padus.units` holds both regions, so loading one could overwrite the other's (ADR 0088).
     """
     name = str(properties.get("Unit_Nm") or "").strip() or "unnamed"
     agency = str(properties.get("Mang_Name") or "").strip() or "unknown"
+    ground = hashlib.sha256(piece.normalize().wkb).hexdigest()[:16]
     return {
-        PADUS.key: f"{agency}:{name}:{index}:{part}",
+        PADUS.key: f"{agency}:{name}:{ground}",
         "name": name,
         "agency": agency,
         "agency_type": properties.get("Mang_Type"),
@@ -183,10 +194,17 @@ def _normalise(properties: dict[str, Any], index: int, part: int) -> dict[str, A
 
 
 def load_padus(connection: Any, region: str, bbox: BBox) -> int:
-    """Load a region's protected areas into `padus.units`."""
+    """Load a region's protected areas into `padus.units`, replacing what its box held."""
     from longrun.core.data.national import load_frame
 
-    return load_frame(connection, fetch_units(bbox), PADUS, region=region, source_url=PADUS_ROOT)
+    return load_frame(
+        connection,
+        fetch_units(bbox),
+        PADUS,
+        region=region,
+        source_url=PADUS_ROOT,
+        replaces=(bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat),
+    )
 
 
 __all__ = [

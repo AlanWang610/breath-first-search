@@ -6,11 +6,10 @@ id, the downloads are content-addressed on disk, and a run that dies in step 2 p
 step 2 rather than re-fetching a hundred megabytes of TIGER to get there.
 
 **A step that cannot run is recorded, never skipped silently.** Of the seven sources scope 13
-step 2 names, six load per region here — OSM, TIGER, NHD, PAD-US, GTFS and, since M31,
-**HPMS**, in its own step: ADR 0012 found no unauthenticated endpoint in September, and
-`geo.dot.gov` has since published one per state (`regions/hpms.py`).
-**Overture** has a loader and a corridor-shaped one, by ADR 0009, so a region build is the
-wrong unit for it. And `cell_coverage`, which §13 does not list but §7.7 needs, has had a
+step 2 names, all load per region here — OSM, TIGER, NHD, PAD-US, GTFS, Overture buildings
+(ADR 0088) and, since M31, **HPMS**, in its own step: ADR 0012 found no unauthenticated
+endpoint in September, and `geo.dot.gov` has since published one per state
+(`regions/hpms.py`). And `cell_coverage`, which §13 does not list but §7.7 needs, has had a
 loader since M13.4 and no file to feed it: the FCC download needs no credential and its CDN
 403s every non-browser request, so the file is an errand and a region spec names it.
 
@@ -163,6 +162,11 @@ class RegionSpec(BaseModel):
         if frame.crs is not None and frame.crs.to_epsg() != 4326:
             frame = frame.to_crs(epsg=4326)
         return frame.union_all()
+
+    def bounds(self) -> tuple[float, float, float, float]:
+        """The polygon's west, south, east, north - what every bbox-sliced source is asked."""
+        west, south, east, north = (float(v) for v in self.shape().bounds)
+        return (west, south, east, north)
 
 
 def _feed_source(root: Path, value: Any) -> dict[str, Any]:
@@ -345,7 +349,13 @@ def step_layers(ctx: BuildContext) -> StepRecord:
 
     if ctx.spec.huc4:
         counts["nhd_flowlines"] = sum(
-            load_nhd(ctx.connection, ctx.spec.name, ctx.spec.huc4, into=ctx.spec.downloads).values()
+            load_nhd(
+                ctx.connection,
+                ctx.spec.name,
+                ctx.spec.huc4,
+                into=ctx.spec.downloads,
+                bounds=ctx.spec.bounds(),
+            ).values()
         )
     else:
         blocked.append("nhd (no huc4 in the spec)")
@@ -367,12 +377,18 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     from longrun.core.data.padus import load_padus
     from longrun.core.models.geometry import BBox
 
-    west, south, east, north = ctx.spec.shape().bounds
-    counts["padus_units"] = load_padus(
-        ctx.connection,
-        ctx.spec.name,
-        BBox(min_lon=west, min_lat=south, max_lon=east, max_lat=north),
-    )
+    west, south, east, north = ctx.spec.bounds()
+    box = BBox(min_lon=west, min_lat=south, max_lon=east, max_lat=north)
+    counts["padus_units"] = load_padus(ctx.connection, ctx.spec.name, box)
+
+    # `duckdb` is in the `ingest` extra, and Overture is the one source only it can read.
+    try:
+        from longrun.core.data.overture import load_buildings
+
+        counts["buildings"] = load_buildings(ctx.connection, ctx.spec.name, box)
+        ctx.log(f"  overture: {counts['buildings']:,} building(s)")
+    except ImportError as exc:
+        blocked.append(f"overture ({exc}; `uv sync --extra ingest`)")
 
     if ctx.spec.cell_coverage:
         from longrun.core.data.national import load_fcc_bdc
@@ -388,11 +404,9 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     else:
         blocked.append(FCC_ERRAND_REASON)
 
-    # Named individually rather than as "some layers missing": a region missing HPMS and a
-    # region missing cell coverage support different plans, and the coverage report has to
-    # say which. `overture` is the odd one - it has a loader, but a corridor one (ADR 0009).
-    # HPMS left this list in M31: it is conflated in the `hpms` step, which reports itself.
-    blocked.append("overture (loads per corridor, not per region - ADR 0009)")
+    # Named individually rather than as "some layers missing": a region missing buildings and
+    # a region missing cell coverage support different plans, and the coverage report has to
+    # say which. HPMS is not here: it is conflated in the `hpms` step, which reports itself.
     assert TIGER  # the spec is what the loaders write against; keep the import honest
     return StepRecord(
         status="done" if counts else "blocked",
