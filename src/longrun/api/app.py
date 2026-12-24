@@ -731,7 +731,7 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
     from longrun.core.routing.cached import CachedRouter
     from longrun.core.routing.custom_model import drawn_with, to_custom_model
     from longrun.core.routing.graphhopper import GraphHopperRouter
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S, open_context
+    from longrun.runtime import PLAN_LATENCY_BUDGET_S, open_context, pin_snapshot
     from longrun.tools.base import ToolSettings
 
     settings = ToolSettings.from_env()
@@ -756,7 +756,7 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
         avoid_polygons=list(submission.avoid_polygons),
     )
 
-    snapshot = SnapshotPins()
+    snapshot = pin_snapshot(SnapshotPins(), waypoints, settings.root, offline=settings.offline)
     with SqliteCache(
         settings.cache_path or cache_path_from_env(), offline=settings.offline
     ) as cache:

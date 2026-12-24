@@ -45,7 +45,7 @@ from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.routing.cached import CachedRouter
 from longrun.core.routing.custom_model import drawn_with, to_custom_model
-from longrun.runtime import PLAN_LATENCY_BUDGET_S
+from longrun.runtime import PLAN_LATENCY_BUDGET_S, pin_snapshot
 
 #: The hour a plan is paced and scored at when nothing names one.
 DEFAULT_START = "07:00"
@@ -230,6 +230,10 @@ def plan(
         # because a line drawn on the wrong region's graph has real streets and a real
         # elevation profile and belongs to a different city.
         chosen = resolve(waypoints, region=region, explicit=router_url)
+        if chosen.region and snapshot.region is None:
+            snapshot.region = chosen.region
+        root = fixtures or Path("data")
+        snapshot = pin_snapshot(snapshot, waypoints, root, offline=offline)
         engine = GraphHopperRouter(chosen.url)
         router = CachedRouter(
             engine,
@@ -239,8 +243,6 @@ def plan(
             # that. Two graphs must not share a cache key.
             graph=snapshot.graph_identity,
         )
-        if chosen.region and snapshot.region is None:
-            snapshot.region = chosen.region
         # M6.1 made the six scope 7.1 parameters a vector; M24 lets a runner's own fit be it.
         # NEUTRAL unless their profile holds a vector they saved (`tune --save`, ADR 0051)
         # or a flag names one - ADR 0021 ships neutral, and risk R1 is the measurement
@@ -299,7 +301,7 @@ def plan(
         shared: dict[str, Any] = {
             "start_at": start_at,
             "profile": profile,
-            "root": fixtures or Path("data"),
+            "root": root,
             "snapshot": snapshot,
             "offline": offline,
             "remote_rasters": remote_rasters,
