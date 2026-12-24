@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.tools import (
     access,
+    conversation,
     editing,
     environment,
     io,
@@ -32,8 +33,8 @@ from longrun.tools.base import ToolSettings
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Sequence
 
-#: Scope 7's groups, in the order the scope lists them.
-GROUPS = (routing, runnability, environment, resupply, access, logistics, editing, io)
+#: Scope 7's groups, in the order the scope lists them, and scope 10.2's conversation.
+GROUPS = (routing, runnability, environment, resupply, access, logistics, editing, conversation, io)
 
 SERVER_NAME = "longrun"
 

@@ -38,6 +38,12 @@ def refresh(
         None, "--only", help="Comma-separated scorers to re-run, instead of the usual set."
     ),
     every: bool = typer.Option(False, "--all", help="Re-run every scorer, carrying none."),
+    saved_profile: bool = typer.Option(
+        False,
+        "--saved-profile",
+        help="Score against your profile as it is saved now, not the one the plan was made "
+        "with. Re-runs every scorer.",
+    ),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Say what would be re-run and carried, then stop."
     ),
@@ -61,6 +67,10 @@ def refresh(
         typer.echo("error: choose one of --only or --all", err=True)
         raise typer.Exit(code=2)
 
+    if saved_profile and only:
+        typer.echo("error: --saved-profile re-runs every scorer; drop --only", err=True)
+        raise typer.Exit(code=2)
+
     try:
         stored = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -74,7 +84,11 @@ def refresh(
         typer.echo(f"error: could not read --start {start!r}; expected HH:MM", err=True)
         raise typer.Exit(code=2) from exc
 
-    if every:
+    if saved_profile:
+        from longrun.core.preferences.store import load_profile
+
+        stored = stored.model_copy(update={"profile": load_profile(None)})
+    if every or saved_profile:
         requested = set(SCORERS)
     elif only:
         requested = {name.strip() for name in only.split(",") if name.strip()}

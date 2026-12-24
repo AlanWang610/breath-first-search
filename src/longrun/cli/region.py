@@ -934,6 +934,32 @@ def region_init(
     )
 
 
+def region_status(
+    name: str | None = typer.Argument(None, help="One region; every region when left out."),
+    as_json: bool = typer.Option(False, "--json", help="The same as data."),
+) -> None:
+    """Say which layers each region loaded, at what resolution, and who can be asked there.
+
+    Read from what `build-region` recorded, which is what the map's region panel shows.
+    """
+    import json
+
+    from longrun.regions.status import region_statuses, router_answers
+
+    found = [s for s in region_statuses(probe=router_answers) if name in (None, s.name)]
+    if not found:
+        typer.echo(
+            f"error: no region {name!r} in deploy/regions" if name else "no regions", err=True
+        )
+        raise typer.Exit(code=2)
+    if as_json:
+        typer.echo(json.dumps([s.model_dump(mode="json") for s in found], indent=2))
+        return
+    for status in found:
+        for line in status.lines():
+            typer.echo(line)
+
+
 def register(app: typer.Typer) -> None:
     app.command("region-init")(region_init)
     app.command("router-jar")(router_jar)
@@ -944,6 +970,7 @@ def register(app: typer.Typer) -> None:
     app.command("load-nhd")(load_nhd)
     app.command("load-gtfs")(load_gtfs)
     app.command("build-region")(build_region)
+    app.command("region-status")(region_status)
     app.command("region-config")(region_config)
     app.command("promote-adapter")(promote_adapter)
     app.command("adapter-coverage")(adapter_coverage)

@@ -241,7 +241,7 @@ def create_app(
     from fastapi import FastAPI, HTTPException
     from fastapi.responses import JSONResponse
 
-    from longrun.api import planning
+    from longrun.api import library, planning
     from longrun.goldens import DEFAULT_GOLDENS_DIR
     from longrun.jobs.runner import JobRunner, JobStore
 
@@ -707,6 +707,8 @@ def create_app(
     # The map's alternatives and the start-time slider. Before the page, whose mount at `/`
     # would otherwise answer for them.
     planning.register(app, jobs, plans)
+    # The plan list, the preference panel and the chat pane.
+    library.register(app, jobs, plans)
 
     if ui_dir is not None and ui_dir.is_dir():
         from fastapi.staticfiles import StaticFiles
@@ -1186,27 +1188,9 @@ def _length_of(plan: dict[str, Any]) -> float | None:
 
 
 def _regions() -> list[dict[str, Any]]:
-    specs = Path("deploy/regions")
-    out: list[dict[str, Any]] = []
-    if not specs.is_dir():
-        return out
-    for spec in sorted(specs.glob("*.yaml")):
-        manifest = spec.with_suffix(".build.json")
-        entry: dict[str, Any] = {"name": spec.stem, "built": manifest.is_file()}
-        if manifest.is_file():
-            try:
-                data = _read_json(manifest)
-            except (OSError, ValueError):
-                data = {}
-            entry["steps"] = {
-                # `complete` is a property on `StepRecord` and the manifest stores
-                # `status`, so reading `complete` reported every step of every built
-                # region as not done. Found by looking at the panel after a real build.
-                name: bool(step.get("complete", step.get("status") == "done"))
-                for name, step in (data.get("steps") or {}).items()
-            }
-        out.append(entry)
-    return out
+    from longrun.regions.status import region_statuses, router_answers
+
+    return [status.model_dump(mode="json") for status in region_statuses(probe=router_answers)]
 
 
 __all__ = ["DEFAULT_PLANS_DIR", "JobView", "PlanSubmission", "create_app"]
