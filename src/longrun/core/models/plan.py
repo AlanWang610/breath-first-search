@@ -92,6 +92,14 @@ class Manifest(BaseModel):
     #: currency. Zero on every plan that ran without one, which is most of them (ADR 0015).
     model_calls_used: int = 0
     model_tokens_used: int = 0
+    raster_windows_used: int = 0
+    #: The caps those counts were held to, and the clock (scope 6.4: "budgets are recorded in
+    #: the manifest"). A count without its cap cannot say whether a plan was cut short.
+    #: `None` on a plan stored before they were recorded.
+    api_calls_max: int | None = None
+    imagery_tiles_max: int | None = None
+    latency_budget_s: float | None = None
+    elapsed_s: float | None = None
     degradation: list[str] = Field(default_factory=list)
     #: The vector the router drew this plan's lines with, and why (ADR 0021, 0051). `None`
     #: for a route nobody routed - repair mode scores the runner's own line - and for a plan
@@ -137,6 +145,31 @@ class TradeOff(BaseModel):
         return None
 
 
+class StartChoice(BaseModel):
+    """The hour the planner picked inside a start window, and why (scope 8.1 step 7)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    start: datetime
+    reason: str
+    #: How many start times the sweep compared.
+    considered: int = 0
+
+
+class Observation(BaseModel):
+    """What a look at one flagged segment's aerial tile said (scope 8.1 step 8)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    segment_id: str
+    question: str
+    answer: str
+    #: Capped at 0.5: scope 12 calls imagery reading unreliable for fine features.
+    confidence: float = Field(default=0.0, ge=0.0, le=0.5)
+    provider: str | None = None
+    reason: str | None = None
+
+
 class Plan(BaseModel):
     """Everything a plan sheet is rendered from, and everything a refresh needs."""
 
@@ -149,6 +182,10 @@ class Plan(BaseModel):
     residual_flags: list[Flag] = Field(default_factory=list)
     trade_offs: list[TradeOff] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    #: Set when a start window was given and the planner chose the hour inside it.
+    start_choice: StartChoice | None = None
+    #: Step 8's spot checks. Empty when nothing looked, which the manifest says in words.
+    observations: list[Observation] = Field(default_factory=list)
     #: Scope 6.2's obligations about the pacing model itself - the population curve
     #: disclosure, and "longest recorded effort is 42 km against a 100 km plan".
     #: Produced with the ETAs and stored here rather than handed straight to the

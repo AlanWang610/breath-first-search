@@ -25,7 +25,7 @@ from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.dem import elevation_profile, sample_elevation
 from longrun.core.geo.matching import assign_way_ids
 from longrun.core.geo.segments import corridor, segment_route
-from longrun.core.models.context import ScorerContext
+from longrun.core.models.context import Budget, ScorerContext
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import ScorerResult
@@ -37,6 +37,7 @@ from longrun.core.models.verification import VerifyReport
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.pacing.model import pacing_model
 from longrun.core.plan.arbitrate import residual_flags
+from longrun.core.plan.constraints import time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
 from longrun.core.scorers.registry import run_scorers
 from longrun.core.verify.runner import gpx_verify
@@ -242,6 +243,10 @@ def _score_pass(
         carried_segments=carried_segments,
     )
 
+    limits = time_constraint_result(request.time_constraints, eta_vector.etas)
+    if limits is not None:
+        results.append(limits)
+
     # Verification runs before the plan is assembled so the plan can carry its own report:
     # `plan.json` is the golden-test artifact and the scope 10.3 API contract, and a
     # verification the plan cannot report is one every later consumer has to recompute from
@@ -257,19 +262,7 @@ def _score_pass(
         original=original,
     )
     if manifest is not None:
-        # Scope 6.4: "budgets are recorded in the manifest". These two fields have existed
-        # since M1 and were written by nothing and read by nothing, so every plan ever
-        # produced reported zero external calls whether or not it made any.
-        manifest.api_calls_used = ctx.budget.api_calls_used
-        manifest.imagery_tiles_used = ctx.budget.imagery_tiles_used
-        # The same hole one field over (M22.2): `model_calls_used` was on the manifest and
-        # the sheet printed it, and nothing wrote it. Tier-4 readings happen inside scoring,
-        # so this is where a plan learns what it spent on them; both pools are counted.
-        manifest.model_calls_used = ctx.budget.model_calls_used + ctx.budget.extraction_calls_used
-        manifest.model_tokens_used = ctx.budget.model_tokens_used
-        for note in ctx.budget.degradation:
-            if note not in manifest.degradation:
-                manifest.degradation.append(note)
+        record_spend(manifest, ctx.budget)
 
     return ScoredRoute(
         route=route,
@@ -280,6 +273,29 @@ def _score_pass(
         verify=report,
         caveats=list(eta_vector.caveats),
     )
+
+
+def record_spend(manifest: Manifest, budget: Budget) -> None:
+    """Scope 6.4: "budgets are recorded in the manifest" - what was spent, the caps it was
+    held to, and what a cap cut short.
+
+    The counts existed from M1 written by nothing, so every plan reported zero external
+    calls. The caps and the clock had no field at all until M34, so a sheet could say 200
+    calls were made and not that 200 was where it was stopped.
+    """
+    manifest.api_calls_used = budget.api_calls_used
+    manifest.api_calls_max = budget.api_calls_max
+    manifest.imagery_tiles_used = budget.imagery_tiles_used
+    manifest.imagery_tiles_max = budget.imagery_tiles_max
+    manifest.raster_windows_used = budget.raster_windows_used
+    # Tier-4 readings happen inside scoring and have their own pool (M22.2); both count.
+    manifest.model_calls_used = budget.model_calls_used + budget.extraction_calls_used
+    manifest.model_tokens_used = budget.model_tokens_used
+    manifest.latency_budget_s = budget.latency_budget_s
+    manifest.elapsed_s = round(budget.elapsed_s, 1)
+    for note in budget.degradation:
+        if note not in manifest.degradation:
+            manifest.degradation.append(note)
 
 
 #: Which scorer's copy of a duplicated waypoint to keep. `services_along` and
@@ -435,4 +451,4 @@ def matched_way_ids(route: Route, router: Any) -> tuple[Route, list[int | None]]
     return matched, list(way_ids)
 
 
-__all__ = ["ScoredRoute", "build_plan", "score_once"]
+__all__ = ["ScoredRoute", "build_plan", "record_spend", "score_once"]

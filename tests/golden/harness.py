@@ -132,7 +132,13 @@ def patient_deadline() -> Iterator[None]:
         if self.elapsed_s > GOLDEN_LATENCY_BUDGET_S:
             real(self)
 
-    with mock.patch.object(Budget, "check_deadline", check):
+    # The loop and the ray-cast ladder ask how much time is *left*, and both change a plan
+    # by the answer. A replay's speed is the machine's, so here there is always plenty.
+    plenty = property(lambda self: GOLDEN_LATENCY_BUDGET_S)
+    with (
+        mock.patch.object(Budget, "check_deadline", check),
+        mock.patch.object(Budget, "time_left_s", plenty),
+    ):
         yield
 
 
