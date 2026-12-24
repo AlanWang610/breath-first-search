@@ -49,7 +49,12 @@ class CoverageEntry(BaseModel):
         """
         state = "checked" if self.checked else "NOT CHECKED"
         where = f" [{self.jurisdiction}]" if self.jurisdiction else ""
-        how = f" (tier {self.tier})" if self.checked and self.tier is not None else ""
+        how = f" (tier {self.tier}" if self.checked and self.tier is not None else ""
+        if how:
+            # Scope 9: "extraction confidence for scraped records". Tiers 3 and 4 are read off
+            # a page, and how sure the reading is belongs beside the fact that there was one.
+            scraped = self.tier in (3, 4) and self.confidence is not None
+            how += f", confidence {self.confidence:.1f})" if scraped else ")"
         why = f" - {self.reason}" if self.reason else ""
         return f"{self.source}{where}: {state}{how}{why}"
 

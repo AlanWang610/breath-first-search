@@ -60,6 +60,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.models.request import PlanRequest
     from longrun.core.plan.arbitrate import Candidate, RankedFlag
+    from longrun.core.models.routing import CueSheet
     from longrun.core.plan.pipeline import ScoredRoute
     from longrun.core.routing.base import CostingModel, Router
     from longrun.core.routing.custom_model import DrawnWith
@@ -349,9 +350,11 @@ def plan_route(
     scored = _checked_against_the_first_line(scored, first_line, first_locks)
 
     observations = _spot_check(pad, ctx, sites, manifest)
-    record_spend(manifest, ctx.budget)
     pad.status = "complete"
-    plan = _finish(pad, request, scored, manifest, router)
+    # Last, because only now is this the line the runner gets.
+    cues = cues_for(scored.route, router)
+    record_spend(manifest, ctx.budget)
+    plan = _finish(pad, request, scored, manifest, cues)
     plan = plan.model_copy(
         update={"start_choice": search.start_choice, "observations": observations}
     )
@@ -1147,7 +1150,7 @@ def _finish(
     request: PlanRequest,
     scored: ScoredRoute,
     manifest: Manifest,
-    router: Router | None = None,
+    cues: CueSheet,
 ) -> Plan:
     plan = build_plan(
         scored,
@@ -1156,7 +1159,7 @@ def _finish(
         coverage=pad.coverage,
         manifest=manifest,
         plan_id=pad.plan_id,
-        cues=cues_for(scored.route, router),
+        cues=cues,
     )
     return plan.model_copy(
         update={

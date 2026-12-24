@@ -39,6 +39,7 @@ from longrun.core.pacing.model import pacing_model
 from longrun.core.plan.arbitrate import residual_flags
 from longrun.core.plan.constraints import time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
+from longrun.core.plan.warnings import explicit_warnings
 from longrun.core.scorers.registry import run_scorers
 from longrun.core.verify.runner import gpx_verify
 
@@ -275,29 +276,6 @@ def _score_pass(
     )
 
 
-def record_spend(manifest: Manifest, budget: Budget) -> None:
-    """Scope 6.4: "budgets are recorded in the manifest" - what was spent, the caps it was
-    held to, and what a cap cut short.
-
-    The counts existed from M1 written by nothing, so every plan reported zero external
-    calls. The caps and the clock had no field at all until M34, so a sheet could say 200
-    calls were made and not that 200 was where it was stopped.
-    """
-    manifest.api_calls_used = budget.api_calls_used
-    manifest.api_calls_max = budget.api_calls_max
-    manifest.imagery_tiles_used = budget.imagery_tiles_used
-    manifest.imagery_tiles_max = budget.imagery_tiles_max
-    manifest.raster_windows_used = budget.raster_windows_used
-    # Tier-4 readings happen inside scoring and have their own pool (M22.2); both count.
-    manifest.model_calls_used = budget.model_calls_used + budget.extraction_calls_used
-    manifest.model_tokens_used = budget.model_tokens_used
-    manifest.latency_budget_s = budget.latency_budget_s
-    manifest.elapsed_s = round(budget.elapsed_s, 1)
-    for note in budget.degradation:
-        if note not in manifest.degradation:
-            manifest.degradation.append(note)
-
-
 #: Which scorer's copy of a duplicated waypoint to keep. `services_along` and
 #: `resupply_schedule` read the same nodes layer with the same buffer, so every fountain
 #: arrives twice; the resupply copy carries an ETA and whether the place is open at it, which
@@ -333,6 +311,30 @@ def merge_waypoints(results: list[ScorerResult]) -> list[PlanWaypoint]:
     return sorted(best.values(), key=lambda w: (w.cum_dist_m, w.kind, w.label))
 
 
+def record_spend(manifest: Manifest, budget: Budget) -> None:
+    """Scope 6.4: "budgets are recorded in the manifest", and what each was allowed.
+
+    Called again by whatever spends after the last scoring pass - the cue sheet, the imagery
+    spot-check - because the counters are totals and the last reading is the true one.
+    """
+    manifest.api_calls_used = budget.api_calls_used
+    manifest.imagery_tiles_used = budget.imagery_tiles_used
+    manifest.raster_windows_used = budget.raster_windows_used
+    manifest.elapsed_s = round(budget.elapsed_s, 1)
+    # Tier-4 readings happen inside scoring, and both pools are model calls the plan made.
+    manifest.model_calls_used = budget.model_calls_used + budget.extraction_calls_used
+    manifest.model_tokens_used = budget.model_tokens_used
+    manifest.caps = {
+        "api_calls": budget.api_calls_max,
+        "imagery_tiles": budget.imagery_tiles_max,
+        "model_calls": budget.model_calls_max + budget.extraction_calls_max,
+        **({"seconds": budget.latency_budget_s} if budget.latency_budget_s else {}),
+    }
+    for note in budget.degradation:
+        if note not in manifest.degradation:
+            manifest.degradation.append(note)
+
+
 def build_plan(
     scored: ScoredRoute,
     request: PlanRequest,
@@ -359,6 +361,7 @@ def build_plan(
         manifest=manifest,
         pacing_caveats=scored.caveats,
         waypoints=merge_waypoints(scored.results),
+        warnings=explicit_warnings(scored.results, scored.segments, coverage),
         # `None` means the caller did not say, which is not the same as asking and getting
         # nothing back.
         cues=cues if cues is not None else CueSheet(checked=False, reason=NOT_REQUESTED),

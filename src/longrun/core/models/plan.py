@@ -93,12 +93,11 @@ class Manifest(BaseModel):
     model_calls_used: int = 0
     model_tokens_used: int = 0
     raster_windows_used: int = 0
-    #: The caps those counts were held to, and the clock (scope 6.4: "budgets are recorded in
-    #: the manifest"). A count without its cap cannot say whether a plan was cut short.
-    #: `None` on a plan stored before they were recorded.
-    api_calls_max: int | None = None
-    imagery_tiles_max: int | None = None
-    latency_budget_s: float | None = None
+    #: What each of those was allowed (scope 6.4), so a sheet can say "3 of 200" - a spend
+    #: with no cap beside it does not tell a reader whether the plan was cut short. Empty on
+    #: a plan stored before M34.
+    caps: dict[str, float] = Field(default_factory=dict)
+    #: The plan's own clock, against `caps["seconds"]`. `None` on a plan stored before M34.
     elapsed_s: float | None = None
     degradation: list[str] = Field(default_factory=list)
     #: The vector the router drew this plan's lines with, and why (ADR 0021, 0051). `None`
