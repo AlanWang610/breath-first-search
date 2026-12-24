@@ -387,6 +387,77 @@ def test_no_router_is_flag_but_do_not_fix(tmp_path: Path, improving: None) -> No
     assert outcome.plan.residual_flags, "the flags are still reported"
 
 
+# --- what was tried ------------------------------------------------------------
+
+
+class BendingRouter(StubRouter):
+    """Leaves the line 200 m either side of the flagged span, ~110 m to the north."""
+
+    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
+        self.asked += 1
+        start, end = around
+        points = [
+            p.model_copy(update={"lat": 37.7759}) if start - 200 < p.cum_dist_m < end + 200 else p
+            for p in gpx.points
+        ]
+        return [Route(id=f"alt-{self.asked}-0", points=points)]
+
+
+def test_a_reroute_records_the_line_it_left(tmp_path: Path, improving: None) -> None:
+    """Scope 9: the alternatives, and what was tried beside each flagged segment."""
+    outcome = plan_route(
+        _request(),
+        _ctx(tmp_path),
+        start_at=START,
+        route=_route(),
+        router=BendingRouter(),
+        max_rounds=1,
+    )
+
+    assert outcome.plan is not None
+    (tried,) = outcome.plan.attempts
+    assert (tried.round, tried.outcome, tried.kept) == (1, "rerouted", "alternative 1")
+    assert (tried.scorer, tried.reason_code) == ("segment_hostility", "lts_high")
+    (left,) = tried.options
+    assert (left.option, left.label) == ("B", "original")
+    assert all(lat == 37.7749 for lat, _ in left.points), "the street it left, not the new one"
+    assert len(left.points) < len(outcome.plan.route.points), "the stretch, not the route"
+    assert [(d.scorer, d.soft) for d in left.score_deltas] == [("segment_hostility", 1)]
+
+
+def test_an_attempt_says_where_it_is_on_the_final_line(tmp_path: Path, improving: None) -> None:
+    outcome = plan_route(
+        _request(), _ctx(tmp_path), start_at=START, route=_route(), router=BendingRouter()
+    )
+    assert outcome.plan is not None
+    assert [a.round for a in outcome.plan.attempts] == [1, 2, 3, 4, 5]
+    for each in outcome.plan.attempts:
+        assert each.start_m is not None and each.end_m is not None
+        assert 0 <= each.start_m < each.end_m <= outcome.plan.route.length_m
+
+
+def test_a_router_that_offers_the_same_line_is_recorded_as_no_alternative(tmp_path: Path) -> None:
+    """A flag nobody could fix and one nobody tried to fix are different things to read."""
+
+    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
+        return _scored(route, [_flag("s00000")])
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(loop, "score_once", fake)
+        same = plan_route(
+            _request(),
+            _ctx(tmp_path),
+            start_at=START,
+            route=_route(),
+            router=StubRouter(same=True),
+        )
+        none = plan_route(_request(), _ctx(tmp_path), start_at=START, route=_route(), router=None)
+
+    assert same.plan is not None and none.plan is not None
+    assert [(a.outcome, a.options) for a in same.plan.attempts] == [("no_alternative", [])]
+    assert none.plan.attempts == [], "with no router nothing was tried"
+
+
 # --- a close call -------------------------------------------------------------
 
 

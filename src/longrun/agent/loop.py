@@ -42,6 +42,7 @@ from longrun.core.models.measurement import FlagKind
 from longrun.core.models.plan import Observation, Plan
 from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.arbitrate import arbitrate, rank_flags, score_candidate
+from longrun.core.plan.attempts import attempt, carried
 from longrun.core.plan.edits import distance_along, rejoin
 from longrun.core.plan.pipeline import build_plan, record_spend, score_once
 from longrun.core.plan.scratchpad import Scratchpad
@@ -53,7 +54,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from longrun.core.models.context import Budget, ScorerContext
     from longrun.core.models.geometry import Route, Segment
-    from longrun.core.models.measurement import ScorerResult
+    from longrun.core.models.measurement import Flag, ScorerResult
     from longrun.core.models.plan import Manifest, SnapshotPins, StartChoice
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.models.request import PlanRequest
@@ -314,7 +315,19 @@ def plan_route(
                 scored=scored,
                 candidates=[p.route for p in proposals],
                 segment_id=stretch.segment_id,
+                span=stretch.widest,
                 sites=sites,
+            )
+        else:
+            assert pad.route is not None
+            pad.attempts.append(
+                attempt(
+                    round=pad.round + 1,
+                    segment_id=stretch.segment_id,
+                    span=stretch.widest,
+                    kept=("original", pad.route, pad.results),
+                    flag=_worst_flag(pad, stretch.segment_id),
+                )
             )
         if winner is None:
             # Scope 8.1 step 6 degrades to flag-but-don't-fix for this stretch (R12: a
@@ -359,6 +372,10 @@ class _Stretch:
     scorer: str
     hard: bool
     spans: list[_Span]
+
+    @property
+    def widest(self) -> tuple[float, float]:
+        return min(s.start_m for s in self.spans), max(s.end_m for s in self.spans)
 
 
 @dataclass(frozen=True)
@@ -653,6 +670,12 @@ def _spans(segments: list[Segment], at: int, alike: frozenset[str]) -> list[_Spa
     return [alone] if run == alone else [alone, run]
 
 
+def _worst_flag(pad: Scratchpad, segment_id: str) -> Flag | None:
+    """The flag that made `_next_stretch` pick this segment, for the record of the attempt."""
+    ranked = rank_flags(pad.results, pad.segments, _total(pad))
+    return next((r.flag for r in ranked if r.flag.segment_id == segment_id), None)
+
+
 def _with_locks(request: PlanRequest, pad: Scratchpad) -> PlanRequest:
     """The request as the *plan* now stands, not as it arrived.
 
@@ -855,6 +878,7 @@ def _arbitrate(
     scored: ScoredRoute,
     candidates: list[Route],
     segment_id: str,
+    span: tuple[float, float],
     sites: CallSites,
 ) -> tuple[str | None, ScoredRoute]:
     """Score the field and choose - and when the choice was close, say so on the sheet.
@@ -894,6 +918,16 @@ def _arbitrate(
         )
 
     if len(field) == 1:
+        assert pad.route is not None
+        pad.attempts.append(
+            attempt(
+                round=pad.round + 1,
+                segment_id=segment_id,
+                span=span,
+                kept=("original", pad.route, pad.results),
+                flag=_worst_flag(pad, segment_id),
+            )
+        )
         return None, scored
 
     # `describe=None` is the deterministic path, and `compare` already owns the fallback
@@ -905,10 +939,25 @@ def _arbitrate(
         pad.trade_offs.append(
             decision.trade_off.model_copy(update={"chosen": adopted or "original"})
         )
+    assert pad.route is not None
+    lines = {"original": (pad.route, list(pad.results))} | {
+        label: (each.route, each.results) for label, each in scoredby.items()
+    }
+    kept = adopted or "original"
+    record = attempt(
+        round=pad.round + 1,
+        segment_id=segment_id,
+        span=span,
+        kept=(kept, *lines[kept]),
+        passed_over=[(label, *each) for label, each in lines.items() if label != kept],
+        flag=_worst_flag(pad, segment_id),
+    )
     if adopted is None:
+        pad.attempts.append(record)
         return None, scored
 
     chosen = scoredby[adopted]
+    pad.attempts = [*carried(pad.attempts, pad.route, chosen.route), record]
     _adopt(pad, chosen)
     return adopted, chosen
 
@@ -1009,6 +1058,8 @@ def _verify_rounds(
             fails, failed = _failed_checks(tried), _failed_checks(scored)
             if number in fails or fails - failed or _half_scored(scored, tried, ctx):
                 continue
+            assert pad.route is not None
+            pad.attempts = carried(pad.attempts, pad.route, tried.route)
             _adopt(pad, tried)
             scored = tried
             pad.round += 1
@@ -1088,6 +1139,7 @@ def _finish(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute, manifest
     return plan.model_copy(
         update={
             "trade_offs": list(pad.trade_offs),
+            "attempts": list(pad.attempts),
             "status": "complete",
         }
     )

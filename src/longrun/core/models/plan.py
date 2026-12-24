@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from longrun.core.geo.dem import ElevationProfile
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, Segment
-from longrun.core.models.measurement import Flag, ScorerResult
+from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import PlanRequest
 from longrun.core.models.routing import CueSheet
@@ -156,18 +156,101 @@ class StartChoice(BaseModel):
     considered: int = 0
 
 
+class ScoreDelta(BaseModel):
+    """One scorer's flags on one line, less its flags on another (scope 7.8).
+
+    Always *option minus kept*, or *second minus first*: a negative number is an improvement.
+    The counts and the summed severity are both here because a reader needs the first and a
+    ranking uses the second.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    scorer: str
+    tier: Tier
+    hard: int = 0
+    soft: int = 0
+    severity: float = 0.0
+
+    def line(self) -> str:
+        """`segment_hostility -1 hard, +2 soft`, or the severity when no count moved."""
+        parts = []
+        if self.hard:
+            parts.append(f"{self.hard:+d} hard")
+        if self.soft:
+            parts.append(f"{self.soft:+d} soft")
+        if not parts:
+            parts.append(f"{self.severity:+.2f} severity")
+        return f"{self.scorer} {', '.join(parts)}"
+
+
+class Alternative(BaseModel):
+    """A line the loop scored and did not keep, for the stretch where it differs.
+
+    Scope 9 wants these drawn as dashed lines. `points` is that stretch and not the whole
+    route: the rest is the line already on the map.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    #: How the sheet names it: `B`, `C`, ... with `A` always the line that was kept.
+    option: str
+    #: What the loop called it - `original` or `alternative 2`, as `TradeOff` names them.
+    label: str
+    #: `[lat, lon]` pairs.
+    points: list[tuple[float, float]] = Field(default_factory=list)
+    #: Metres longer (or shorter) than the line that was kept.
+    length_delta_m: float = 0.0
+    score_deltas: list[ScoreDelta] = Field(default_factory=list)
+
+
+class Attempt(BaseModel):
+    """What the loop tried on one flagged segment (scope 8.1 step 6, scope 9).
+
+    The sheet owes "what was tried" beside every flagged segment, and until M34 the loop
+    threw it away: a flag that survived five rounds and one nobody attempted read the same.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    round: int = Field(ge=1)
+    #: The segment as it was named when the loop worked on it. A reroute renumbers, so a
+    #: reader matches an attempt to the final line by `start_m` and `end_m`.
+    segment_id: str
+    #: The stretch on the final line, or `None` when that ground is no longer on it.
+    start_m: float | None = None
+    end_m: float | None = None
+    scorer: str | None = None
+    reason_code: str | None = None
+    #: `rerouted`: an alternative was adopted. `kept`: alternatives were scored and none was
+    #: better. `no_alternative`: the router had none to offer.
+    outcome: Literal["rerouted", "kept", "no_alternative"]
+    #: Which line was kept, by its loop label.
+    kept: str = "original"
+    options: list[Alternative] = Field(default_factory=list)
+
+
 class Observation(BaseModel):
-    """What a look at one flagged segment's aerial tile said (scope 8.1 step 8)."""
+    """What a model reported seeing in an aerial image of one flagged segment (ADR 0083).
+
+    Scope 11 caps how far this may be believed: advisory, at most half confidence, and never
+    grounds to drop a flag. The cap is a bound on the field so that no producer can exceed it.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     segment_id: str
     question: str
     answer: str
-    #: Capped at 0.5: scope 12 calls imagery reading unreliable for fine features.
-    confidence: float = Field(default=0.0, ge=0.0, le=0.5)
-    provider: str | None = None
-    reason: str | None = None
+    confidence: float = Field(ge=0.0, le=0.5)
+    #: Which imagery was looked at.
+    provider: str
+    #: Why this segment was worth looking at.
+    reason: str
+
+    @property
+    def text(self) -> str:
+        return f"{self.question} {self.answer} (confidence {self.confidence:.1f}, {self.provider})"
 
 
 class Plan(BaseModel):
@@ -181,11 +264,14 @@ class Plan(BaseModel):
     etas: list[datetime] = Field(default_factory=list)
     residual_flags: list[Flag] = Field(default_factory=list)
     trade_offs: list[TradeOff] = Field(default_factory=list)
+    #: What the loop tried on each segment it worked on, with the lines it passed over.
+    #: Empty in repair mode, and on a plan stored before M34.
+    attempts: list[Attempt] = Field(default_factory=list)
+    #: What the imagery spot-check reported, when one ran. Never a flag, never a measurement.
+    observations: list[Observation] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     #: Set when a start window was given and the planner chose the hour inside it.
     start_choice: StartChoice | None = None
-    #: Step 8's spot checks. Empty when nothing looked, which the manifest says in words.
-    observations: list[Observation] = Field(default_factory=list)
     #: Scope 6.2's obligations about the pacing model itself - the population curve
     #: disclosure, and "longest recorded effort is 42 km against a 100 km plan".
     #: Produced with the ETAs and stored here rather than handed straight to the
