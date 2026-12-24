@@ -351,6 +351,26 @@ adopted:
     licence: {id: null, read_on: 2026-10-28, from: "https://services1.arcgis.com/79kfd2K6fskCAkyg/arcgis/rest/services/Louisville_KY_ROW_Construction_Permits_new/FeatureServer/0?f=json"}
     survey: {read_on: 2026-10-28, rows: 286, updated: 2026-10-25, max_staleness_days: 14}
 
+  # Oklahoma DOT's state highway closures; its WZDx feed is keyed. A handful of points, edited as roads close and reopen, with no dates: a
+  # record is in force while its status says so, and a reopened road stays with status OPEN.
+  # The sibling line layer (`Road_ClosuresLine`) still holds the storm of November 2015.
+  - name: portal.arcgis.oklahoma-highway-closures
+    jurisdiction: tiger:state:40
+    kind: closures
+    platform: arcgis
+    domain: services.arcgis.com
+    dataset: /268FQVIBhnf3Eunr/ArcGIS/rest/services/RoadClosureViewLayer/FeatureServer/0
+    source: portal_okdot
+    zone: America/Chicago
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: road-closure}
+    detail: {kind: template, template: "{ROADWAY}, {COUNTY} County: {DESC_}"}
+    ref: {kind: field, field: OBJECTID}
+    label: {kind: field, field: ROADWAY}
+    where: "STATUS = 'CLOSED'"
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/ff96fc208cbc40afbe696435c53df011?f=json"}
+    survey: {read_on: 2026-12-24, rows: 4, updated: 2026-12-22, max_staleness_days: 90}
+
   # --- trail status (ADR 0077) ----------------------------------------------
   #
   # Scope 7.6's "USFS/BLM alert pages, state park systems", where the agency publishes the

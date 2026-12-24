@@ -233,6 +233,22 @@ LICENCES: dict[str, SourceLicence] = {
         licence="public domain, per the Caltrans conditions of use",
         attribution="Lane closures: California Department of Transportation (Caltrans) LCS",
     ),
+    # Read live and never recorded: neither service publishes terms (looked for 2026-12-24).
+    "state511_midrive": SourceLicence(
+        source="state511_midrive",
+        licence="no licence or terms published with the service",
+        attribution="Road closures: Michigan Department of Transportation, Mi Drive",
+    ),
+    "state511_nmroads": SourceLicence(
+        source="state511_nmroads",
+        licence="no licence or terms published with the service",
+        attribution="Road closures: New Mexico Department of Transportation, NMRoads",
+    ),
+    "portal_okdot": SourceLicence(
+        source="portal_okdot",
+        licence="no licence declared by the layer",
+        attribution="Road closures: Oklahoma Department of Transportation",
+    ),
     "portal": SourceLicence(
         source="portal",
         licence="per publishing jurisdiction",

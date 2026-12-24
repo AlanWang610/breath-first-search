@@ -114,6 +114,9 @@ wzdx-mndot = "longrun.adapters.wzdx.mndot:CLOSURES"
 # Tier 2: a state DOT's own feed that is not WZDx (M20). Caltrans' Lane Closure System,
 # keyless, read per district; California had no statewide closure source before it.
 state511-caltrans = "longrun.adapters.state511.caltrans_lcs:CLOSURES"
+# Two traveller maps that answer without a key, where the state's WZDx feed does not.
+state511-midrive = "longrun.adapters.state511.midrive:CLOSURES"
+state511-nmroads = "longrun.adapters.state511.nmroads:CLOSURES"
 # Tier 3: agency portals. Keyed on a PAD-US agency rather than a census boundary.
 portal-nps = "longrun.adapters.portals.nps:TRAIL_STATUS"
 portal-nps-hours = "longrun.adapters.portals.nps:ACCESS_HOURS"
