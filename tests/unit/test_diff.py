@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import Plan
@@ -215,3 +217,22 @@ def test_an_unchanged_scoring_says_so_once_rather_than_twenty_one_times() -> Non
     diff = result_diff(results, results)
     assert diff.moved == ()
     assert diff.summary() == "no scorer changed its flags"
+
+
+def test_the_route_diff_tool_scores_plans_and_says_when_it_could_not(tmp_path: Path) -> None:
+    pytest.importorskip("mcp.server.mcpserver", reason="the `tools` extra is not installed")
+    from longrun.core.geo.gpx import gpx_write
+    from longrun.tools.server import build_server
+
+    tool = next(t for t in build_server()._tool_manager.list_tools() if t.name == "route_diff")
+    a, b, line = tmp_path / "a.json", tmp_path / "b.json", tmp_path / "b.gpx"
+    a.write_text(
+        _plan(_route(points=31), _flag("closed", segment="s00008")).model_dump_json(), "utf-8"
+    )
+    b.write_text(_plan(_bent(6, 12)).model_dump_json(), "utf-8")
+    gpx_write(_bent(6, 12), line)
+
+    scored = tool.fn(a=str(a), b=str(b))
+    assert scored["scored"] is True
+    assert scored["spans"][0]["scores"][0]["soft"] == -1
+    assert tool.fn(a=str(a), b=str(line))["scored"] is False
