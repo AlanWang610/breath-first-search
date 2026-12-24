@@ -874,9 +874,11 @@ def step_graph(ctx: BuildContext) -> StepRecord:
             )
     try:
         java = require_importer()
-        tagged = tag_extract(
-            extract, Path(entry.pbf), lts_table.lookup(ctx.connection), log=ctx.log
-        )
+        levels = lts_table.lookup(ctx.connection)
+        # Nothing below reads the database for up to half an hour, and a transaction left open
+        # that long keeps every other region's load waiting on the table it read.
+        ctx.connection.rollback()
+        tagged = tag_extract(extract, Path(entry.pbf), levels, log=ctx.log)
         build_graph(entry, identity, java=java, ground=ground)
     except LaunchError as exc:
         return StepRecord(status="blocked", detail=str(exc))

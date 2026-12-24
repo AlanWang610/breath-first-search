@@ -33,6 +33,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.ddl import ensure
+
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable
     from pathlib import Path
@@ -465,7 +467,7 @@ def load_frame(
 
     with connection.cursor() as cursor:
         for statement in create_statements(spec):
-            cursor.execute(statement)
+            ensure(cursor, statement)
 
         cursor.execute(f"DROP TABLE IF EXISTS pg_temp.{staging}")
         columns = ", ".join(f"{name} {sql}" for name, sql in spec.columns.items())

@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from longrun.core.data.ddl import ensure
 from longrun.regions.speed_surveys import (
     MATCH_BEARING_DEG,
     MATCH_DISTANCE_M,
@@ -397,7 +398,7 @@ def compute(
     report = HpmsReport()
     with connection.cursor() as cursor:
         for statement in create_statements():
-            cursor.execute(statement)
+            ensure(cursor, statement)
         cursor.execute(
             f"SELECT way_id, aadt, speed_limit_kph FROM {TABLE} WHERE region = %s", (region,)
         )

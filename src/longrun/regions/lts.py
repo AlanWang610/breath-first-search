@@ -30,6 +30,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.ddl import ensure
 from longrun.core.routing.lts import (
     HPMS_SPEED_COLUMN,
     LTS_VERSION,
@@ -420,7 +421,7 @@ def compute(
 
     with connection.cursor() as cursor:
         for statement in create_statements():
-            cursor.execute(statement)
+            ensure(cursor, statement)
     connection.commit()
 
     with_aadt = _aadt_available(connection)
