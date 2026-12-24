@@ -170,20 +170,25 @@ def terrain_root() -> Path:
     return Path(os.environ.get("LONGRUN_TERRAIN_DIR") or TERRAIN_ROOT)
 
 
-def staged_terrain(route: Route, root: Path | None = None) -> StagedTerrain | None:
-    """The staged region a whole route lies in, or None.
+#: The least of a route a staged region must hold to be the one it is read from.
+MOSTLY_HELD = 0.5
 
-    The whole route, not its centroid: past the edge of a staged file there is no ground and
-    no trees, and a surface model reads both as open sky. The smallest box wins where two
-    regions hold the route. An index that will not parse, or names a file that is gone, is
-    passed over, because a build may be rewriting it.
+
+def staged_terrain(
+    route: Route, root: Path | None = None, *, least: float = MOSTLY_HELD
+) -> StagedTerrain | None:
+    """The staged region that holds most of a route, or None where none holds `least` of it.
+
+    All of it was asked until ADR 0090, and a 110 km line that went 700 m past the north edge
+    lost its elevation, its shade and its pace on every hill for the whole way. Past the edge
+    there is no value, and everything that reads one says how much it was missing. The smaller
+    box wins where two regions hold as much. An index that will not parse, or names a file that
+    is gone, is passed over, because a build may be rewriting it.
     """
     folder = terrain_root() if root is None else root
     if not route.points or not folder.is_dir():
         return None
-    west, east = min(p.lon for p in route.points), max(p.lon for p in route.points)
-    south, north = min(p.lat for p in route.points), max(p.lat for p in route.points)
-    found: list[tuple[float, StagedTerrain]] = []
+    found: list[tuple[tuple[float, float], StagedTerrain]] = []
     for path in sorted(folder.glob(f"*/{STAGED_INDEX}")):
         try:
             index = json.loads(path.read_text(encoding="utf-8"))
@@ -195,12 +200,14 @@ def staged_terrain(route: Route, root: Path | None = None) -> StagedTerrain | No
             }
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        if not (w <= west and east <= e and s <= south and north <= n):
+        held = sum(w <= p.lon <= e and s <= p.lat <= n for p in route.points)
+        share = held / len(route.points)
+        if not held or share < least:
             continue
         files = {name: paths for name, paths in files.items() if all(p.exists() for p in paths)}
         found.append(
             (
-                (e - w) * (n - s),
+                (-share, (e - w) * (n - s)),
                 StagedTerrain(
                     region=str(index.get("region") or path.parent.name),
                     bounds=(w, s, e, n),

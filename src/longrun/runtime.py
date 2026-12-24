@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.data.cache import SqliteCache, cache_path_from_env
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, DSN_ENV_VAR, dsn_from_env
-from longrun.core.data.rasters import StagedTerrain, staged_terrain
+from longrun.core.data.rasters import MOSTLY_HELD, StagedTerrain, staged_terrain
 from longrun.core.data.timetable import FileTimetable
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
@@ -88,9 +88,12 @@ def open_context(
         for layer, vintage in snapshot.layer_vintages.items():
             layers.set_vintage(layer, vintage)
 
-        # A region's own rasters, when the whole route is in one (ADR 0089). Not offline: a
-        # golden is offline, and its answer may not depend on what this machine has staged.
-        staged = None if offline else staged_terrain(route)
+        # A region's own rasters, when most of the route is in one (ADR 0089, 0090) - or all of
+        # it, where the caller let the rest be read over the network. Not offline: a golden is
+        # offline, and its answer may not depend on what this machine has staged.
+        staged = (
+            None if offline else staged_terrain(route, least=1.0 if remote_rasters else MOSTLY_HELD)
+        )
         if staged is not None:
             pin_terrain(snapshot, staged, root)
         # Off unless asked. A local fixture of the same name still wins, so this only fills

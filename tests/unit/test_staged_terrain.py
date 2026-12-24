@@ -202,7 +202,19 @@ def test_a_staged_region_answers_for_a_route_wholly_inside_it(tmp_path: Path) ->
     assert inside is not None and inside.region == "city"  # the smaller box
     leaving = staged_terrain(_route((LAT, LON), (LAT + 0.5, LON)), tmp_path)
     assert leaving is not None and leaving.region == "state"
-    assert staged_terrain(_route((LAT, LON), (10.0, 10.0)), tmp_path) is None
+    assert staged_terrain(_route((LAT, LON), (10.0, 10.0), (11.0, 10.0)), tmp_path) is None
+
+
+def test_a_route_that_slips_past_the_edge_keeps_the_region_it_is_in(tmp_path: Path) -> None:
+    """110 km through Kansas City went 700 m past the staged box at its north end, and the
+    whole plan had no elevation, no shade and flat pacing (ADR 0090)."""
+    _stage(tmp_path, "city", BOX, dem=_degrees(tmp_path / "city" / "dem.tif", 5.0))
+    route = _route((LAT, LON), (LAT + 0.0005, LON), (LAT + 0.001, LON), (LAT + 0.5, LON))
+
+    held = staged_terrain(route, tmp_path)
+    assert held is not None and held.region == "city"
+    # Where the rest can be read over the network, a region that holds only part stands aside.
+    assert staged_terrain(route, tmp_path, least=1.0) is None
 
 
 def test_a_staged_file_that_is_gone_is_not_offered(tmp_path: Path) -> None:
