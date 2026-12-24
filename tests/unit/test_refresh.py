@@ -17,7 +17,7 @@ from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
-from longrun.core.models.plan import Manifest, Plan, SnapshotPins, TradeOff
+from longrun.core.models.plan import Manifest, Observation, Plan, SnapshotPins, TradeOff
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.refresh import rescore_plan
@@ -128,6 +128,32 @@ def test_a_refresh_keeps_the_close_calls_the_loop_settled(tmp_path: Path) -> Non
     # The warnings are about what was read, so a new reading writes its own (M34).
     assert "what the last reading could not see" not in out.plan.warnings
     assert out.plan.status == stored.status
+
+
+def test_a_refresh_keeps_what_was_measured_about_a_line_that_did_not_move(
+    tmp_path: Path,
+) -> None:
+    """The detour ratio costs a routing call and the photo a model call. Neither is about the
+    date, and a refresh dropped both."""
+    stored = _stored_plan(tmp_path)
+    seen = Observation(
+        segment_id="s00000",
+        question="Is the marked line paved?",
+        answer="Yes.",
+        confidence=0.4,
+        provider="usgs-naip",
+        reason="surface not tagged",
+    )
+    stored = stored.model_copy(
+        update={
+            "metrics": {**stored.metrics, "shortest_legal_m": 900.0, "detour_ratio": 1.2},
+            "observations": [seen],
+        }
+    )
+    out = rescore_plan(stored, _ctx(tmp_path, REFRESHED_AT), start_at=REFRESHED_AT).plan
+    assert (out.metrics["shortest_legal_m"], out.metrics["detour_ratio"]) == (900.0, 1.2)
+    assert not any("detour" in reason for reason in out.metrics["reasons"])
+    assert out.observations == [seen]
 
 
 def test_a_refresh_does_not_destroy_the_elevation_profile(tmp_path: Path) -> None:

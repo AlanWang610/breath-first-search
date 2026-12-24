@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime, time
+from typing import Any
 
 from longrun.core.models.context import ScorerContext
 from longrun.core.models.coverage import CoverageManifest
@@ -35,6 +36,7 @@ from longrun.core.models.routing import REROUTED, CueSheet
 from longrun.core.plan.attempts import carried
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import ResultDiff, RouteDiff, result_diff, route_diff
+from longrun.core.plan.metrics import PLAN_DETOUR_REASON
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
@@ -148,6 +150,22 @@ def _cues(stored: Plan, line: Route, router: object | None) -> CueSheet:
     return cues_for(line, router)
 
 
+def _metrics(stored: Plan, built: Plan) -> dict[str, Any]:
+    """This pass's metrics, with the detour ratio `longrun metrics --router` measured.
+
+    A scoring pass never measures it, so without this a refresh turned a measured ratio into
+    "not measured" for a line that had not moved.
+    """
+    if stored.metrics.get("detour_ratio") is None:
+        return built.metrics
+    return {
+        **built.metrics,
+        "shortest_legal_m": stored.metrics.get("shortest_legal_m"),
+        "detour_ratio": stored.metrics["detour_ratio"],
+        "reasons": [r for r in built.metrics.get("reasons", []) if r != PLAN_DETOUR_REASON],
+    }
+
+
 def rescore_plan(
     stored: Plan,
     ctx: ScorerContext,
@@ -232,7 +250,7 @@ def rescore_plan(
         elevations=None if resample_elevation else [point.ele_m for point in line.points],
     )
 
-    plan = build_plan(
+    built = build_plan(
         scored,
         request,
         profile=stored.profile,
@@ -241,7 +259,8 @@ def rescore_plan(
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
         cues=_cues(stored, scored.route, router),
-    ).model_copy(
+    )
+    plan = built.model_copy(
         # `build_plan` writes what a scoring pass knows and the loop patches the rest
         # back. Nothing patched them here, so a refresh discarded the close calls the loop had
         # recorded and rewrote the stored status.
@@ -251,6 +270,9 @@ def rescore_plan(
             "attempts": carried(stored.attempts, stored.route, scored.route)
             if edited
             else list(stored.attempts),
+            # A photo is of the ground, and its segment ids are of this line.
+            "observations": [] if edited else list(stored.observations),
+            "metrics": built.metrics if edited else _metrics(stored, built),
             "status": stored.status,
         }
     )
