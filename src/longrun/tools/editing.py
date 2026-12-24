@@ -10,9 +10,22 @@ and still for its own reason: nothing in the tree models a user note.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
+from longrun.core.models.geometry import Route
+from longrun.core.models.plan import Plan
 from longrun.tools.base import ToolSettings, read_route, unavailable
+
+
+def _plan_or_route(path: str) -> Plan | Route:
+    if path.lower().endswith(".json"):
+        return Plan.model_validate_json(Path(path).read_text(encoding="utf-8"))
+    return read_route(path)
+
+
+def _route_of(source: Plan | Route) -> Route:
+    return source.route if isinstance(source, Plan) else source
 
 
 def register(server: Any, settings: ToolSettings) -> None:
@@ -43,12 +56,21 @@ def register(server: Any, settings: ToolSettings) -> None:
         pad.save(scratchpad_path)
         return {"locked": [r.model_dump(mode="json") for r in pad.locked]}
 
-    @server.tool(name="route_diff", description="Scope 7.8: where two routes differ.")
-    def route_diff_tool(gpx_a: str, gpx_b: str) -> dict[str, Any]:
-        from longrun.core.plan.diff import route_diff
+    @server.tool(
+        name="route_diff",
+        description="Scope 7.8: where two routes differ, and what each scorer says there.",
+    )
+    def route_diff_tool(a: str, b: str) -> dict[str, Any]:
+        """`a` and `b` are each a GPX file or a stored `plan.json`.
 
-        diff = route_diff(read_route(gpx_a), read_route(gpx_b))
-        return {
+        The per-difference score deltas need a plan on both sides, since a GPX carries no
+        scores; without them `scored` is false rather than the deltas merely absent.
+        """
+        from longrun.core.plan.diff import plan_diff, route_diff
+
+        first, second = _plan_or_route(a), _plan_or_route(b)
+        diff = route_diff(_route_of(first), _route_of(second))
+        out: dict[str, Any] = {
             "length_delta_m": diff.length_delta_m,
             "shared_fraction": round(diff.shared_fraction, 3),
             "summary": diff.summary(),
@@ -60,7 +82,25 @@ def register(server: Any, settings: ToolSettings) -> None:
                 }
                 for s in diff.spans
             ],
+            "scored": False,
         }
+        if isinstance(first, Plan) and isinstance(second, Plan):
+            full = plan_diff(first, second)
+            out["scored"] = True
+            out["results"] = full.results.summary()
+            out["spans"] = [
+                {
+                    "start_m": round(s.start_m, 1),
+                    "end_m": round(s.end_m, 1),
+                    "b_start_m": round(s.b_start_m, 1),
+                    "b_end_m": round(s.b_end_m, 1),
+                    "max_offset_m": round(s.max_offset_m, 1),
+                    "length_delta_m": round(s.length_delta_m, 1),
+                    "scores": [delta.model_dump(mode="json") for delta in s.scores],
+                }
+                for s in full.spans
+            ]
+        return out
 
     @server.tool(name="distance_markers", description="Scope 7.8: waypoints every N metres.")
     def distance_markers(gpx_path: str, interval_m: float = 1000.0) -> dict[str, Any]:
