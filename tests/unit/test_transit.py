@@ -481,6 +481,62 @@ def test_a_private_road_is_not_a_pickup_point() -> None:
     assert not bailouts_mod.is_drivable({"highway": "service", "access": "private"})
 
 
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ({"highway": "residential"}, "likely"),
+        ({"highway": "secondary", "surface": "asphalt"}, "likely"),
+        ({"highway": "unclassified", "surface": "gravel"}, "possible"),
+        ({"highway": "service", "service": "parking_aisle"}, "possible"),
+        ({"highway": "trunk"}, "possible"),
+        ({"highway": "service", "service": "driveway"}, None),
+        ({"highway": "residential", "motor_vehicle": "permit"}, None),
+        ({"highway": "residential", "access": "private"}, None),
+        ({"highway": "motorway"}, None),
+        ({"highway": "footway"}, None),
+    ],
+)
+def test_a_pickup_is_only_as_plausible_as_the_road(tags: dict, expected: str | None) -> None:
+    assert bailouts_mod.pickup_plausibility(tags) == expected
+
+
+def test_a_motorway_beside_the_route_is_not_an_exit() -> None:
+    """It was: any drivable way counted, and a runner beside a freeway was told they could
+    be collected from it."""
+    road = LineString([(LON, LAT + 0.0002), (LON + 0.04, LAT + 0.0002)])
+    result = _run_bailouts(_Layers(ways=_ways([{"way_id": 1, "highway": "motorway"}], [road])))
+    assert {f.reason_code for f in result.flags} == {"no_bailout_in_reach"}
+    assert result.measurements[0].values["drivable_road_m"] < 50.0
+    assert result.measurements[0].values["nearest_exit_m"] is None
+
+
+def test_a_named_street_is_preferred_to_a_nearer_car_park_aisle() -> None:
+    ways = _ways(
+        [
+            {"way_id": 1, "highway": "service", "service": "parking_aisle", "name": None},
+            {"way_id": 2, "highway": "residential", "service": None, "name": "Oak Street"},
+        ],
+        [
+            LineString([(LON, LAT + 0.002), (LON + 0.04, LAT + 0.002)]),
+            LineString([(LON, LAT + 0.006), (LON + 0.04, LAT + 0.006)]),
+        ],
+    )
+    result = _run_bailouts(_Layers(ways=ways))
+    assert result.measurements[0].values["pickup_plausibility"] == "likely"
+    assert 600 < result.measurements[0].values["pickup_m"] < 720
+    # One marker for the street, not one per segment, on the street and not on the route.
+    assert [(w.label, w.kind) for w in result.waypoints] == [("Oak Street", "bailout")]
+    assert abs(result.waypoints[0].position.lat - (LAT + 0.006)) < 1e-4
+
+
+def test_a_segment_whose_only_exit_is_doubtful_says_so() -> None:
+    road = LineString([(LON, LAT + 0.0002), (LON + 0.04, LAT + 0.0002)])
+    result = _run_bailouts(_Layers(ways=_ways([{"way_id": 1, "highway": "service"}], [road])))
+    assert {f.reason_code for f in result.flags} == {"pickup_doubtful"}
+    assert _summary(result)["segments_out_of_reach"] == 0
+    assert _summary(result)["segments_pickup_doubtful"] > 0
+
+
 def test_a_stop_out_of_service_at_the_eta_is_not_an_exit() -> None:
     """The plausibility scope 7.7 asks for: a station 40 m away with no Saturday service
     is not somewhere a runner can leave from on a Saturday."""
