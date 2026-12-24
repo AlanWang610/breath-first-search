@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import warnings
 from datetime import datetime
 from typing import Any
@@ -71,7 +70,7 @@ def _score(
             raise found
         if isinstance(found, int):
             return {"status": found}
-        return {"status": 200, "png": base64.b64encode(found).decode("ascii")}
+        return {"status": 200, "mask": fcc_lte.pack(found)}
 
     monkeypatch.setattr(fcc_lte, "_fetch_tile", ask)
     route = _route()
@@ -102,6 +101,15 @@ def test_a_point_lands_in_the_tile_the_basemap_would_use() -> None:
 @pytest.mark.parametrize("opacity", [0, 255])
 def test_a_flat_tile_comes_as_a_palette_and_reads_the_same(opacity: int) -> None:
     assert set(np.unique(fcc_lte.opacity(_palette_png(opacity)))) == {opacity}
+
+
+def test_an_edge_is_good_to_one_pixel_and_no_more() -> None:
+    """A waterfront street is a pixel outside a map drawn over land, and has signal."""
+    alpha = np.zeros((256, 256))
+    alpha[:, :100] = 255
+    covered = fcc_lte.unpack(fcc_lte.pack(_png(alpha)))
+    assert covered[50, 100] and not covered[50, 101]
+    assert not fcc_lte.unpack(fcc_lte.pack(_png(np.zeros((256, 256))))).any()
 
 
 def test_a_gap_every_carrier_leaves_is_flagged_from_where_it_starts(

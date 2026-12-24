@@ -7,7 +7,12 @@ own ArcGIS Online organisation (`fcc.maps.arcgis.com`). A tile's pixel is opaque
 carrier filed coverage and transparent where it did not, so the picture is the data.
 
 At zoom 10 a pixel is about 120 m on the ground at these latitudes, against a gap that has to
-be 3 km to matter, and a day's running is one or two tiles per carrier.
+be 3 km to matter, and a day's running is one or two tiles per carrier. An edge drawn that
+coarsely is only good to a pixel, so a point one pixel outside coverage counts as inside. What
+is cached is the answer, one bit a pixel, not the picture.
+
+**It is drawn over land only.** A street on a waterfront is saved by that pixel; a long bridge
+is not, and reads as a gap its carriers may well cover.
 
 It is old. Networks have grown since, so a gap here may have closed, and `VINTAGE` goes on
 every answer. A loaded BDC file is newer and is preferred.
@@ -18,6 +23,7 @@ from __future__ import annotations
 import base64
 import math
 import warnings
+import zlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -87,6 +93,24 @@ def opacity(png: bytes) -> np.ndarray:
             return np.asarray(alpha[image.read(1)])
 
 
+def pack(png: bytes) -> str:
+    """A tile as cached: one bit a pixel, covered or not."""
+    bits = np.packbits(opacity(png) >= OPAQUE)
+    return base64.b64encode(zlib.compress(bits.tobytes(), 9)).decode("ascii")
+
+
+def unpack(mask: str) -> np.ndarray:
+    """The cached bits as booleans, grown by the one pixel an edge is uncertain by."""
+    bits = np.frombuffer(zlib.decompress(base64.b64decode(mask)), dtype=np.uint8)
+    covered = np.unpackbits(bits).reshape(TILE_PX, TILE_PX).astype(bool)
+    padded = np.pad(covered, 1)
+    grown = np.zeros_like(covered)
+    for down in range(3):
+        for across in range(3):
+            grown |= padded[down : down + TILE_PX, across : across + TILE_PX]
+    return grown
+
+
 def _fetch_tile(service: str, x: int, y: int, ctx: ScorerContext) -> dict[str, Any]:
     import httpx
 
@@ -102,7 +126,7 @@ def _fetch_tile(service: str, x: int, y: int, ctx: ScorerContext) -> dict[str, A
     response.raise_for_status()
     if not response.content.startswith(b"\x89PNG"):
         raise ValueError(f"expected a PNG from {service}")
-    return {"status": 200, "png": base64.b64encode(response.content).decode("ascii")}
+    return {"status": 200, "mask": pack(response.content)}
 
 
 def route_lte(route: Route, ctx: ScorerContext) -> LteCoverage:
@@ -123,7 +147,7 @@ def route_lte(route: Route, ctx: ScorerContext) -> LteCoverage:
                 if payload["status"] == 404:
                     tiles[x, y] = False
                 else:
-                    tiles[x, y] = opacity(base64.b64decode(payload["png"])) >= OPAQUE
+                    tiles[x, y] = unpack(payload["mask"])
                     drawn += 1
             except Exception as exc:
                 tiles[x, y] = None
@@ -148,6 +172,8 @@ __all__ = [
     "ZOOM",
     "LteCoverage",
     "opacity",
+    "pack",
     "pixel_of",
     "route_lte",
+    "unpack",
 ]

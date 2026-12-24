@@ -203,8 +203,9 @@ def cell_coverage(
     claim = "coverage is filed by carriers, not measured; a gap is evidence and coverage is a claim"
     if source == "fcc_lte":
         claim += (
-            ". This is the FCC's LTE voice map of 15 May 2021, so a gap may have closed since; "
-            "its current data is a browser download (deploy/README.md)"
+            ". This is the FCC's LTE voice map of 15 May 2021, so a gap may have closed since, and "
+            "it stops at the shore, so a long bridge reads as one; the current data is a browser "
+            "download (deploy/README.md)"
         )
     result.coverage.append(
         CoverageEntry(

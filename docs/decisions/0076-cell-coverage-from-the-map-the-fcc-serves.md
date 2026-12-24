@@ -25,7 +25,11 @@ and is not used either.
 reads the *LTE voice* tiles of AT&T, T-Mobile, UScellular and Verizon at zoom 10, where a pixel is
 about 120 m, and takes a pixel at least half opaque as filed coverage. Voice, because the question
 is whether a runner who falls can call. It costs one to a few requests per carrier, kept for good
-since the map does not change.
+since the map does not change - as one bit a pixel, because a raw tile of rural edges is 60 KB.
+
+**An edge is good to one pixel.** The map is drawn over land only, and San Francisco's waterfront
+first read as a quarter dark. A point one pixel outside coverage now counts as inside. A long
+bridge still reads as a gap, and the coverage line says so.
 
 **It says how old it is.** Confidence is 0.5 against a current file's 0.6, the vintage is
 `fcc-lte-voice-2021-05-15`, and the coverage line says a gap may have closed since. Networks have
