@@ -413,3 +413,37 @@ def test_stating_past_a_floor_is_refused_as_a_floor() -> None:
         state_entry(load_defaults(), "traffic_tolerance", 4)
     with pytest.raises(FloorViolation):
         state_entry(load_defaults(), "water_gap_max_min", 200)
+
+
+def test_what_the_panel_says_may_be_typed_is_what_is_accepted() -> None:
+    """Every number on it, one step past each end. `describe` said 0-40 and 900 was saved."""
+    from longrun.core.preferences.describe import describe_axes
+
+    held, tried = load_defaults(), 0
+    for axis in describe_axes():
+        for part in axis.parts:
+            if part.control != "number":
+                continue
+            assert part.low is not None, f"{axis.key} {part.part} has no lower end"
+            ends = [(part.low, part.low - 1)]
+            if part.high is not None:
+                ends.append((part.high, part.high + 1))
+            for inside, outside in ends:
+                tried += 1
+
+                def stated(value: float, name: str | None = part.part) -> object:
+                    return {name: value} if name else value
+
+                state_entry(held, axis.key, stated(inside))
+                with pytest.raises((ProfileError, FloorViolation)):
+                    state_entry(held, axis.key, stated(outside))
+            with pytest.raises((ProfileError, FloorViolation)):
+                state_entry(held, axis.key, stated(float("nan")))
+    assert tried > 15
+
+
+def test_a_range_holds_what_was_said_and_not_what_the_file_already_had() -> None:
+    held = PreferenceProfile.model_validate(
+        {**load_defaults().model_dump(), "sun": {"value": {"pivot_c": 45.0}}}
+    )
+    assert state_entry(held, "sun", {"cool": 0.5}).sun.value.pivot_c == 45.0

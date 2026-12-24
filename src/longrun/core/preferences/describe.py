@@ -20,7 +20,7 @@ from longrun.core.preferences.floors import (
     MAX_TRAFFIC_TOLERANCE,
     SafetyFloors,
 )
-from longrun.core.preferences.store import STATABLE
+from longrun.core.preferences.store import STATABLE, STATED_RANGE
 
 
 class AxisPart(BaseModel):
@@ -52,7 +52,7 @@ class Floor(BaseModel):
 
 
 def _weight(part: str, label: str) -> AxisPart:
-    return AxisPart(part=part, label=label, low=-1, high=1, step=0.1)
+    return AxisPart(part=part, label=label, step=0.1)
 
 
 _AXES: dict[str, tuple[str, str, list[AxisPart]]] = {
@@ -63,9 +63,7 @@ _AXES: dict[str, tuple[str, str, list[AxisPart]]] = {
         [
             _weight("cool", "when it is cool"),
             _weight("hot", "when it is hot"),
-            AxisPart(
-                part="pivot_c", label="cool turns to hot at", unit="C", low=0, high=40, step=1
-            ),
+            AxisPart(part="pivot_c", label="cool turns to hot at", unit="C", step=1),
         ],
     ),
     "water_gap_max_min": (
@@ -75,7 +73,6 @@ _AXES: dict[str, tuple[str, str, list[AxisPart]]] = {
             AxisPart(
                 label="at most",
                 unit="min",
-                low=1,
                 high=DEFAULT_FLOORS.dry_gap_hard_min,
                 step=5,
             )
@@ -84,18 +81,18 @@ _AXES: dict[str, tuple[str, str, list[AxisPart]]] = {
     "toilet_gap_max_min": (
         "Toilets",
         "The longest you want to go between toilets.",
-        [AxisPart(label="at most", unit="min", low=1, step=5)],
+        [AxisPart(label="at most", unit="min", step=5)],
     ),
     "carry_capacity_ml": (
         "Water carried",
         "How much you can carry between refills.",
-        [AxisPart(label="carry", unit="ml", low=0, step=50)],
+        [AxisPart(label="carry", unit="ml", step=50)],
     ),
     "traffic_tolerance": (
         "Traffic",
         "The busiest road you accept, as a level of traffic stress: 1 is quiet, 3 is busy. "
         "Level 4 is always flagged.",
-        [AxisPart(label="up to level", low=1, high=MAX_TRAFFIC_TOLERANCE, step=1)],
+        [AxisPart(label="up to level", high=MAX_TRAFFIC_TOLERANCE, step=1)],
     ),
     "surface": (
         "Surface",
@@ -106,22 +103,20 @@ _AXES: dict[str, tuple[str, str, list[AxisPart]]] = {
         "Hills",
         "The steepest sustained grades you accept, and whether you look for hills.",
         [
-            AxisPart(part="max_climb_pct", label="up at most", unit="%", low=1, high=40, step=1),
-            AxisPart(
-                part="max_descent_pct", label="down at most", unit="%", low=1, high=40, step=1
-            ),
+            AxisPart(part="max_climb_pct", label="up at most", unit="%", step=1),
+            AxisPart(part="max_descent_pct", label="down at most", unit="%", step=1),
             _weight("hills", "avoid (-1) or seek (1)"),
         ],
     ),
     "detour_tolerance_pct": (
         "Detours",
         "How much longer the run may get to be nicer.",
-        [AxisPart(label="up to", unit="%", low=0, high=100, step=1)],
+        [AxisPart(label="up to", unit="%", step=1)],
     ),
     "stops_tolerance": (
         "Stops",
         "Signals and stop signs you accept.",
-        [AxisPart(label="up to", unit="per km", low=0, step=0.5)],
+        [AxisPart(label="up to", unit="per km", step=0.5)],
     ),
     "darkness_tolerance": (
         "Darkness",
@@ -131,7 +126,7 @@ _AXES: dict[str, tuple[str, str, list[AxisPart]]] = {
     "scenery_vs_directness": (
         "Scenery",
         "-1 goes direct, 1 goes the scenic way.",
-        [AxisPart(label="direct (-1) to scenic (1)", low=-1, high=1, step=0.1)],
+        [AxisPart(label="direct (-1) to scenic (1)", step=0.1)],
     ),
 }
 
@@ -139,9 +134,26 @@ _AXES: dict[str, tuple[str, str, list[AxisPart]]] = {
 def describe_axes() -> list[Axis]:
     """Every axis a runner may state, in the scope 6.3 table's order."""
     return [
-        Axis(key=key, label=_AXES[key][0], help=_AXES[key][1], parts=_AXES[key][2])
+        Axis(
+            key=key,
+            label=_AXES[key][0],
+            help=_AXES[key][1],
+            parts=[_ranged(key, part) for part in _AXES[key][2]],
+        )
         for key in STATABLE
     ]
+
+
+def _ranged(key: str, part: AxisPart) -> AxisPart:
+    """A control with the range `state_entry` enforces, unless a floor has given it a nearer one."""
+    name = f"{key}.{part.part}" if part.part else key
+    if name not in STATED_RANGE:
+        return part
+    low, high = STATED_RANGE[name]
+    limit = None if high == float("inf") else high
+    return part.model_copy(
+        update={"low": low, "high": part.high if part.high is not None else limit}
+    )
 
 
 def describe_floors(floors: SafetyFloors = DEFAULT_FLOORS) -> list[Floor]:

@@ -154,9 +154,11 @@ def save_entry(
 #: to `mixed`, which flags nothing; carried onto "I like dirt" it would weigh a tenth of it.
 STATED_SURFACE_WEIGHT = 0.5
 
-#: What each plain number may be when somebody states it. The model accepts any float, so a
-#: file kept by hand still loads; a value typed at a prompt is worth refusing with a reason.
-_STATED_RANGE: dict[str, tuple[float, float]] = {
+#: What each number may be when somebody states it, a part of an axis under its dotted name.
+#: The model accepts any float, so a file kept by hand still loads; a value typed at a prompt
+#: is worth refusing with a reason. `describe` prints these beside each control, so what a
+#: panel says may be typed is what is accepted.
+STATED_RANGE: dict[str, tuple[float, float]] = {
     "water_gap_max_min": (1.0, float("inf")),
     "toilet_gap_max_min": (1.0, float("inf")),
     "carry_capacity_ml": (0.0, float("inf")),
@@ -164,6 +166,12 @@ _STATED_RANGE: dict[str, tuple[float, float]] = {
     "detour_tolerance_pct": (0.0, 100.0),
     "stops_tolerance": (0.0, float("inf")),
     "scenery_vs_directness": (-1.0, 1.0),
+    "sun.cool": (-1.0, 1.0),
+    "sun.hot": (-1.0, 1.0),
+    "sun.pivot_c": (0.0, 40.0),
+    "grade.max_climb_pct": (1.0, 40.0),
+    "grade.max_descent_pct": (1.0, 40.0),
+    "grade.hills": (-1.0, 1.0),
 }
 
 
@@ -206,6 +214,9 @@ def state_entry(
     if key not in STATABLE:
         raise ProfileError(f"{key} is measured or fitted, not stated; one of {', '.join(STATABLE)}")
     current: PreferenceEntry[Any] = getattr(profile, key)
+    #: What the runner named, which is what is held to a range: a part a hand-kept file set
+    #: outside it is not theirs to answer for while they are talking about another.
+    said = [key]
     if not isinstance(value, dict) and isinstance(value, bool) != isinstance(current.value, bool):
         # `True` is an `int` in Python, so a toggle sent to a number would read as 1.
         raise ProfileError(f"{key} takes a {type(current.value).__name__}, not {value!r}")
@@ -213,6 +224,7 @@ def state_entry(
         unknown = set(value) - set(type(current.value).model_fields)
         if unknown:
             raise ProfileError(f"{key} has no part called {', '.join(sorted(unknown))}")
+        said = [f"{key}.{part}" for part in value]
         value = {**current.value.model_dump(), **value}
     if weight is None:
         weight = current.weight
@@ -227,11 +239,16 @@ def state_entry(
         where = ".".join(str(part) for part in first["loc"][2:])
         raise ProfileError(f"{key}{'.' + where if where else ''}: {first['msg']}") from exc
 
-    low, high = _STATED_RANGE.get(key, (float("-inf"), float("inf")))
-    number = getattr(stated, key).value
-    if key in _STATED_RANGE and not (math.isfinite(number) and low <= number <= high):
-        limit = f"at least {low:g}" if high == float("inf") else f"between {low:g} and {high:g}"
-        raise ProfileError(f"{key} must be {limit}, not {number:g}")
+    for name in said:
+        if name not in STATED_RANGE:
+            continue
+        low, high = STATED_RANGE[name]
+        _, _, part = name.partition(".")
+        number = getattr(stated, key).value
+        number = getattr(number, part) if part else number
+        if not (math.isfinite(number) and low <= number <= high):
+            limit = f"at least {low:g}" if high == float("inf") else f"between {low:g} and {high:g}"
+            raise ProfileError(f"{name} must be {limit}, not {number:g}")
     return _check_floors(stated)
 
 
