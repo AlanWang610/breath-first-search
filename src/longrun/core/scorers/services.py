@@ -35,7 +35,7 @@ from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
 from longrun.core.models.waypoint import PlanWaypoint, WaypointKind
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, row_tags
+from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, tagged_rows
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import NODES_LAYER
 
@@ -101,7 +101,7 @@ def _park_shapes(route: Route, ctx: ScorerContext) -> list[Any] | None:
         frame = ctx.layers.polygons_intersecting(corridor(route), PARKS_LAYER)
     except LayerNotFound:
         return None
-    return [row.geometry for _, row in frame.iterrows() if row.geometry is not None]
+    return [shape for shape in frame.geometry if shape is not None]
 
 
 def services_along(
@@ -124,16 +124,13 @@ def services_along(
 
     positions: dict[WaypointKind, list[float]] = {c: [] for c in SERVICE_CATEGORIES}
     found_places: list[PlanWaypoint] = []
-    for _, row in points.iterrows():
-        geometry = row.geometry
+    for tags, geometry in tagged_rows(points):
         if geometry is None or geometry.is_empty:
             continue
-        tags = row_tags(row)
         category = category_of(tags)
         if category is None:
             continue
-        cum_m, offset_m = frame.locate(geometry.x, geometry.y)
-        if offset_m <= buffer_m:
+        for cum_m, offset_m in frame.passes(geometry.x, geometry.y, buffer_m):
             positions[category].append(cum_m)
             # The lat/lon was in hand here from M1 and thrown away on the next line, so a
             # stored plan could not say where the water was (scope 9). `geometry.y` is the

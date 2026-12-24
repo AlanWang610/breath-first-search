@@ -382,7 +382,7 @@ def _best(rows: list[dict[str, Any]]) -> dict[str, str]:
 
 def _water_points(route: Route, ctx: ScorerContext) -> list[tuple[float, str | None]] | None:
     """Water and food points along the route as (distance, opening hours)."""
-    from longrun.core.scorers._common import RouteFrame
+    from longrun.core.scorers._common import RouteFrame, tagged_rows
 
     try:
         frame = ctx.layers.points_in_corridor(
@@ -393,18 +393,14 @@ def _water_points(route: Route, ctx: ScorerContext) -> list[tuple[float, str | N
 
     positions = RouteFrame(route)
     out: list[tuple[float, str | None]] = []
-    for _, row in frame.iterrows():
-        geometry = row.geometry
-        if geometry is None or geometry.is_empty:
-            continue
-        tags = {k: v for k, v in row.items() if k != "geometry"}
-        if category_of(tags) is None:
-            continue
-        cum_m, offset_m = positions.locate(geometry.x, geometry.y)
-        if offset_m > DEFAULT_BUFFER_M:
+    for tags, geometry in tagged_rows(frame):
+        if geometry is None or geometry.is_empty or category_of(tags) is None:
             continue
         hours = tags.get("opening_hours")
-        out.append((cum_m, None if hours is None else str(hours)))
+        out.extend(
+            (cum_m, None if hours is None else str(hours))
+            for cum_m, _ in positions.passes(geometry.x, geometry.y, DEFAULT_BUFFER_M)
+        )
     return out
 
 
@@ -417,9 +413,7 @@ def _stops(route: Route, ctx: ScorerContext) -> list[dict[str, Any]] | None:
         )
     except (LayerNotFound, FileNotFoundError):
         return None
-    return [
-        {k: v for k, v in row.items() if k != frame.geometry.name} for _, row in frame.iterrows()
-    ]
+    return list(frame.drop(columns=frame.geometry.name).to_dict("records"))
 
 
 score = start_time_optimizer

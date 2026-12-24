@@ -306,7 +306,7 @@
     },
     {
       "checked": true,
-      "jurisdiction": "Neighborhood 407 (padus:CITY:29)",
+      "jurisdiction": "Bloch Cancer Survivors' Park (padus:CITY:29)",
       "kind": "closures",
       "reason": null,
       "source": "closures",
@@ -321,15 +321,6 @@
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Shawnee Indian Mission (padus:OTHS:20)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.0"
     },
     {
       "checked": true,
@@ -351,7 +342,7 @@
     },
     {
       "checked": false,
-      "jurisdiction": "Neighborhood 407 (padus:CITY:29)",
+      "jurisdiction": "Bloch Cancer Survivors' Park (padus:CITY:29)",
       "kind": "trail_status",
       "reason": "pages.yaml refuses padus:CITY:29 for trail_status: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
       "source": "trail_status",
@@ -363,15 +354,6 @@
       "jurisdiction": "The Nelson-Atkins Museum Of Art (padus:NGO:29)",
       "kind": "trail_status",
       "reason": "pages.yaml refuses padus:NGO:29 for trail_status: no page (a museum and its sculpture park post no trail alerts)",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Shawnee Indian Mission (padus:OTHS:20)",
-      "kind": "trail_status",
-      "reason": "no page in pages.yaml covers padus:OTHS:20 where this route crosses it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -396,7 +378,7 @@
     },
     {
       "checked": false,
-      "jurisdiction": "Neighborhood 407 (padus:CITY:29)",
+      "jurisdiction": "Bloch Cancer Survivors' Park (padus:CITY:29)",
       "kind": "access_hours",
       "reason": "pages.yaml refuses padus:CITY:29 for access_hours: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
       "source": "access_hours",
@@ -411,15 +393,6 @@
       "source": "access_hours",
       "tier": 4,
       "vintage": "read 2026-12-18 from https://nelson-atkins.org/visit/"
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Shawnee Indian Mission (padus:OTHS:20)",
-      "kind": "access_hours",
-      "reason": "no page in pages.yaml covers padus:OTHS:20 where this route crosses it",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
     },
     {
       "checked": false,
@@ -572,7 +545,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "766d6560edab2aedeb0a8899b5b17bcd5cbd69127557ebcfcaa83b4b1188eaed",
+  "measurements_sha256": "59ea9c5d6ccf9e14200f8ae2f95db87b97a5f322fba024a5f423589b041bd1f0",
   "pacing": {
     "duration_s": 1547.0,
     "finish": "2026-12-19T08:25:47"
@@ -1260,7 +1233,7 @@
       "summary": {
         "access_violations": 0,
         "agencies_answered": 1,
-        "agencies_crossed": 5
+        "agencies_crossed": 4
       },
       "waypoints": {},
       "worst": []
@@ -1319,8 +1292,8 @@
       "measured_segments": 104,
       "summary": {
         "closures": 0,
-        "jurisdictions_answered": 11,
-        "jurisdictions_crossed": 11,
+        "jurisdictions_answered": 10,
+        "jurisdictions_crossed": 10,
         "jurisdictions_unanswered": 0
       },
       "waypoints": {},
@@ -1645,7 +1618,7 @@
       "measured_segments": 104,
       "summary": {
         "agencies_answered": 0,
-        "agencies_crossed": 5,
+        "agencies_crossed": 4,
         "trail_alerts": 0
       },
       "waypoints": {},

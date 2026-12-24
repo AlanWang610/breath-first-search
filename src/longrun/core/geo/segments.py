@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
 from longrun.core.geo.projections import bbox_of
@@ -121,8 +122,13 @@ def _boundary_indices(
 def corridor(
     route: Route, buffer_m: float = DEFAULT_CORRIDOR_BUFFER_M, pad_deg: float = 0.01
 ) -> Corridor:
-    """The query window every scorer opens with (scope 5)."""
-    return Corridor(route_id=route.id, buffer_m=buffer_m, bbox=bbox_of(route, pad_deg))
+    """The query window every scorer opens with (scope 5): a strip along the route."""
+    return Corridor(
+        route_id=route.id,
+        buffer_m=buffer_m,
+        bbox=bbox_of(route, pad_deg),
+        line=tuple((p.lon, p.lat) for p in route.points),
+    )
 
 
 def corridor_polygon(corridor: Corridor) -> Any:
@@ -136,7 +142,41 @@ def corridor_polygon(corridor: Corridor) -> Any:
     Buffered in the corridor's local metric CRS and transformed back, never buffered in
     degrees - 400 m of longitude is not 400 m of latitude, and the error grows with
     latitude until a corridor in Alaska is several times wider than one in Texas.
+
+    **A strip when the corridor carries its line, the box when it does not** (M34). A 90 km
+    loop's bounding box is most of Kansas City - 200,000 ways, where the strip holds 12,000 -
+    and every scorer opened with the box. Memoised on the corridor because fifteen scorers
+    ask for the same strip in one pass, and building it is the larger half of a small query.
     """
+    return _strip(corridor) if corridor.line is not None else _box(corridor)
+
+
+#: How far the strip's centre line may stray from the route when it is thinned before
+#: buffering, in metres. Added back to the buffer, so nothing within `buffer_m` is ever lost.
+STRIP_TOLERANCE_M = 5.0
+
+
+@lru_cache(maxsize=64)
+def _strip(corridor: Corridor) -> Any:
+    from pyproj import CRS
+    from shapely.geometry import LineString
+    from shapely.ops import transform as shapely_transform
+
+    from longrun.core.geo.projections import transformer_from, transformer_to, utm_epsg
+
+    assert corridor.line is not None
+    centre_lat = (corridor.bbox.min_lat + corridor.bbox.max_lat) / 2
+    centre_lon = (corridor.bbox.min_lon + corridor.bbox.max_lon) / 2
+    crs = CRS.from_epsg(utm_epsg(centre_lat, centre_lon))
+    lons, lats = zip(*corridor.line, strict=True)
+    xs, ys = transformer_to(crs).transform(lons, lats)
+    line = LineString(list(zip(xs, ys, strict=True))).simplify(STRIP_TOLERANCE_M)
+    strip = line.buffer(corridor.buffer_m + STRIP_TOLERANCE_M, quad_segs=4)
+    to_wgs = transformer_from(crs)
+    return shapely_transform(lambda x, y: to_wgs.transform(x, y), strip)
+
+
+def _box(corridor: Corridor) -> Any:
     from pyproj import CRS
     from shapely.geometry import box
 

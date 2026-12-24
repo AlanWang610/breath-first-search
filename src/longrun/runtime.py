@@ -16,6 +16,7 @@ made that sixteen.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
@@ -24,6 +25,8 @@ from typing import Any
 
 from longrun.core.data.cache import SqliteCache, cache_path_from_env
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
+from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, DSN_ENV_VAR, dsn_from_env
+from longrun.core.data.timetable import FileTimetable
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon
@@ -70,8 +73,11 @@ def open_context(
     # fixture that clears LONGRUN_* would otherwise leave the env var with nothing in it and
     # every forecast key would miss.
     store = cache_path or cache_path_from_env()
-    with _cache_for(store, offline, cache) as cache:
-        layers = FileLayerStore(root)
+    budget = budget or Budget(latency_budget_s=latency_budget_s)
+    with (
+        _cache_for(store, offline, cache) as cache,
+        _layers_for(route, root, snapshot, offline, budget) as (layers, timetable),
+    ):
         # Scope 6.4: every source in the manifest carries a vintage. The store is what the
         # scorers ask, so the pins go in here rather than being stitched on afterwards - a
         # coverage entry then reports the vintage of the data it actually read.
@@ -82,13 +88,11 @@ def open_context(
         # gaps - and a GDAL /vsicurl/ read bypasses the cache, the budget and
         # LONGRUN_OFFLINE, which is a hole worth keeping deliberate (ADR 0007).
         remote = remote_raster_map(route, remote_rasters)
-        budget = budget or Budget(latency_budget_s=latency_budget_s)
         # Imported here rather than at module scope so `longrun --version` does not pay for
         # entry-point scanning, and so a third-party adapter that will not import cannot
         # break a command that never asked for one. `discover()` reports rather than raises,
         # but the import itself is still work nobody asked for on most invocations.
         from longrun.adapters.registry import build_registry
-        from longrun.core.data.timetable import FileTimetable
 
         yield ScorerContext(
             layers=layers,
@@ -102,17 +106,118 @@ def open_context(
             features=build_registry(cache, budget, offline=offline, extractor=plan_extractor()),
             utc_offset_hours=utc_offset,
             start_window=start_window,
-            # Always a `FileTimetable`: a corridor frozen before M26 has no slice, and every
-            # board it is asked for says `no_timetable` rather than nothing at all.
-            timetable=FileTimetable(root),
+            timetable=timetable,
         )
+
+
+#: Set `LONGRUN_POSTGIS_DSN` to this to plan without a database at all.
+NO_DATABASE = "none"
+
+#: A database on this machine answers in milliseconds; one that is down should not cost a
+#: plan its first ten seconds.
+CONNECT_TIMEOUT_S = 3
+
+
+def reads_files(root: Path) -> bool:
+    """Whether a layer directory is a fixture: it carries at least one frozen layer.
+
+    A fixture is complete as it stands - a layer it lacks is one nobody froze, and filling
+    the gap from whatever database this machine runs would make a golden depend on it.
+    """
+    from longrun.core.data.file_store import LAYER_SUFFIXES
+
+    return root.is_dir() and any(
+        (root / f"{layer}{suffix}").exists()
+        for layer in DEFAULT_LAYER_TABLES
+        for suffix in LAYER_SUFFIXES
+    )
+
+
+@contextmanager
+def region_database(root: Path, *, offline: bool) -> Iterator[Any | None]:
+    """A read-only connection to the region database, or None where a plan reads files.
+
+    None as well when nothing answers, and `_layers_for` is what says so on the sheet: a
+    machine with no PostGIS can still route, and the plan it gets has no map in it.
+    """
+    if offline or reads_files(root) or os.environ.get(DSN_ENV_VAR, "").strip() == NO_DATABASE:
+        yield None
+        return
+    import psycopg
+
+    try:
+        connection = psycopg.connect(
+            dsn_from_env(),
+            connect_timeout=CONNECT_TIMEOUT_S,
+            autocommit=True,
+            options="-c default_transaction_read_only=on",
+        )
+    except psycopg.OperationalError:
+        yield None
+        return
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+def region_of(points: Sequence[LatLon]) -> str | None:
+    """The region holding both ends of a line, whether or not a router was asked."""
+    from longrun.regions.routers import region_for, region_specs
+
+    return region_for([points[0], points[-1]], region_specs()).region
 
 
 def pin_snapshot(
     snapshot: SnapshotPins, points: Sequence[LatLon], root: Path, *, offline: bool
 ) -> SnapshotPins:
-    """The snapshot, with every vintage the region database holds (scope 6.4)."""
-    return snapshot
+    """The snapshot, with every vintage the region database holds (scope 6.4).
+
+    Called *before* the router is wrapped in the cache: the graph identity is part of the
+    key a route is recorded under, so a snapshot pinned afterwards would file this week's
+    routes under last week's graph.
+    """
+    region = snapshot.region or region_of(points)
+    if region is None:
+        return snapshot
+    with region_database(root, offline=offline) as connection:
+        if connection is None:
+            return snapshot
+        from longrun.core.data.live import pin_region
+
+        return pin_region(snapshot, connection, region)
+
+
+@contextmanager
+def _layers_for(
+    route: Any, root: Path, snapshot: SnapshotPins, offline: bool, budget: Budget
+) -> Iterator[tuple[Any, Any]]:
+    """The layer store and timetable a plan reads: a fixture's files, or the region's tables.
+
+    Until M34 this was always the files, so a live plan on a built region read no map at all
+    and reported no flags (ADR 0090).
+    """
+    region = None if offline or reads_files(root) else snapshot.region or region_of(route.points)
+    with region_database(root, offline=offline) as connection:
+        if connection is not None and region is not None:
+            from longrun.core.data.live import RegionLayerStore, RegionTimetable
+
+            layers = RegionLayerStore(connection, region)
+            yield layers, RegionTimetable(connection, layers.has_layer("transit_stops"))
+            return
+        if not offline and not reads_files(root):
+            budget.degradation.append(
+                "no map layers: "
+                + (
+                    "no built region contains this route"
+                    if region is None
+                    else f"the region database for {region} did not answer"
+                )
+                + ", so nothing that reads OSM, parks, transit or water was scored"
+            )
+        # A `FileTimetable` whether or not a slice is there: a corridor frozen before M26 has
+        # none, and every board it is asked for says `no_timetable` rather than nothing.
+        yield FileLayerStore(root), FileTimetable(root)
 
 
 def plan_extractor() -> Any:
@@ -171,5 +276,6 @@ __all__ = [
     "open_context",
     "pin_snapshot",
     "plan_extractor",
+    "region_database",
     "remote_raster_map",
 ]

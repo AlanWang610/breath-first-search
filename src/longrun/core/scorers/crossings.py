@@ -45,12 +45,13 @@ from longrun.core.models.measurement import (
 from longrun.core.preferences.floors import CROSSING_HARD_SPEED_KPH
 from longrun.core.routing.lts import parse_maxspeed
 from longrun.core.scorers._common import (
+    ON_LINE_M,
     ROUTE_SUMMARY_ID,
     WAYS_LAYER,
     RouteFrame,
     frame_tags_by_way,
-    row_tags,
     segment_at,
+    tagged_rows,
 )
 from longrun.core.scorers.base import record_coverage, unavailable
 
@@ -161,16 +162,12 @@ def signal_positions(route: Route, ctx: ScorerContext, frame: RouteFrame) -> lis
     except LayerNotFound:
         return None
     positions: list[float] = []
-    for _, row in points.iterrows():
-        tags = row_tags(row)
-        if not is_signalized(tags):
+    for tags, geometry in tagged_rows(points):
+        if not is_signalized(tags) or geometry is None or geometry.is_empty:
             continue
-        geometry = row.geometry
-        if geometry is None or geometry.is_empty:
-            continue
-        cum_m, offset_m = frame.locate(geometry.x, geometry.y)
-        if offset_m <= SIGNAL_RADIUS_M:
-            positions.append(cum_m)
+        positions.extend(
+            cum_m for cum_m, _ in frame.passes(geometry.x, geometry.y, SIGNAL_RADIUS_M)
+        )
     return positions
 
 
@@ -225,8 +222,7 @@ def crossings(
     total = 0
     separated = 0
 
-    for _, row in frame.iterrows():
-        tags = row_tags(row)
+    for tags, geometry in tagged_rows(frame):
         way_id = tags.get("way_id")
         if way_id is not None and int(way_id) in own_way_ids:
             continue
@@ -235,8 +231,12 @@ def crossings(
             continue
 
         speed_kph = parse_maxspeed(tags.get("maxspeed"))
-        for point in _intersection_points(route_line, row.geometry):
-            cum_m, _ = route_frame.locate(point.x, point.y)
+        met = [
+            at
+            for point in _intersection_points(route_line, geometry)
+            for at, _ in route_frame.passes(point.x, point.y, ON_LINE_M)
+        ]
+        for cum_m in met:
             segment = segment_at(segments, cum_m)
             if segment is None:
                 continue

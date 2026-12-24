@@ -31,6 +31,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.frames import TAGS_COLUMN
 from longrun.core.geo.segments import corridor_polygon
 from longrun.core.routing.lts import (
     AADT_CONFLATED_COLUMN,
@@ -91,7 +92,6 @@ AADT_TABLE = "osm.way_aadt"
 
 #: Column holding OSM tags as `jsonb`, expanded into flat columns on read. Absent on
 #: layers that have no tags (PAD-US units, TIGER boundaries), which is not an error.
-TAGS_COLUMN = "tags"
 
 
 class PostGISLayerStore:
@@ -169,8 +169,26 @@ class PostGISLayerStore:
         line = "LINESTRING(" + ", ".join(f"{p.lon} {p.lat}" for p in route.points) + ")"
         return self._intersecting(layer, line)
 
+    def fetch(self, layer: str, area: Any, *, held: Any = None) -> GeoDataFrame:
+        """Every row touching `area` and not already touching `held` (M34).
+
+        What `RegionLayerStore` grows its in-memory window with. The exclusion is in the
+        query, so ground fetched twice cannot bring a row twice and no layer needs a key
+        this method would have to know the name of.
+
+        `tags` stays the one column it is in the table, a dict per row: `frame_tags` reads it.
+        """
+        return self._intersecting(
+            layer, area.wkt, held_wkt=None if held is None else held.wkt, spread=False
+        )
+
     def _intersecting(
-        self, layer: str, geometry_wkt: str, kinds: list[str] | None = None
+        self,
+        layer: str,
+        geometry_wkt: str,
+        kinds: list[str] | None = None,
+        held_wkt: str | None = None,
+        spread: bool = True,
     ) -> GeoDataFrame:
         """Index pass then exact predicate, which is what `ST_Intersects` plans to.
 
@@ -189,6 +207,9 @@ class PostGISLayerStore:
             f'WHERE ST_Intersects("{GEOM_COLUMN}", ST_GeomFromText(%s, {WGS84}))'
         )
         params: list[Any] = [geometry_wkt]
+        if held_wkt is not None:
+            sql += f' AND NOT ST_Intersects("{GEOM_COLUMN}", ST_GeomFromText(%s, {WGS84}))'
+            params.append(held_wkt)
         if kinds and "kind" in columns:
             sql += " AND kind = ANY(%s)"
             params.append(list(kinds))
@@ -201,7 +222,7 @@ class PostGISLayerStore:
             cur.execute(sql, params)
             rows = cur.fetchall()
 
-        return _to_geodataframe(rows, [*selected, "wkb", *joined])
+        return _to_geodataframe(rows, [*selected, "wkb", *joined], spread=spread)
 
     def _with_way_inputs(self, sql: str) -> tuple[str, list[str]]:
         """The `ways` query, with the LTS inputs a region build merged beside OSM (M18).
@@ -304,8 +325,8 @@ class PostGISLayerStore:
         self._vintages[layer] = vintage
 
 
-def _to_geodataframe(rows: list[Any], columns: list[str]) -> GeoDataFrame:
-    """Build a WGS84 GeoDataFrame, expanding a `tags` column into flat columns.
+def _to_geodataframe(rows: list[Any], columns: list[str], *, spread: bool = True) -> GeoDataFrame:
+    """Build a WGS84 GeoDataFrame, expanding a `tags` column into flat columns when `spread`.
 
     Scorers read tags as columns because that is what a GeoPackage gives them; PostGIS
     keeps them in one `jsonb`. Expanding here rather than in each scorer is what lets one
@@ -313,6 +334,11 @@ def _to_geodataframe(rows: list[Any], columns: list[str]) -> GeoDataFrame:
     """
     import geopandas as gpd
     from shapely import from_wkb
+
+    if rows and not spread:
+        data = dict(zip(columns, zip(*rows, strict=True), strict=True))
+        shapes = from_wkb([None if wkb is None else bytes(wkb) for wkb in data.pop("wkb")])
+        return gpd.GeoDataFrame(data, geometry=shapes, crs=f"EPSG:{WGS84}")
 
     records: list[dict[str, Any]] = []
     geometries: list[Any] = []

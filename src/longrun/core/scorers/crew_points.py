@@ -25,6 +25,7 @@ unsupported run in the system. The measurement is there for the runs that want i
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -34,7 +35,13 @@ from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
 from longrun.core.models.waypoint import PlanWaypoint
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID, WAYS_LAYER, RouteFrame, row_tags
+from longrun.core.scorers._common import (
+    ROUTE_SUMMARY_ID,
+    WAYS_LAYER,
+    RouteFrame,
+    frame_tags,
+    tagged_rows,
+)
 from longrun.core.scorers.bailouts import is_drivable
 from longrun.core.scorers.base import record_coverage, unavailable
 
@@ -107,15 +114,13 @@ def crew_points(
     roads = _drivable(route, ctx, crs)
     found: list[dict[str, Any]] = []
 
-    for _, row in frame.iterrows():
-        geometry = row.geometry
+    for tags, geometry in tagged_rows(frame):
         if geometry is None or geometry.is_empty:
             continue
-        tags = row_tags(row)
         if not is_parking(tags):
             continue
-        cum_m, offset_m = positions.locate(geometry.x, geometry.y)
-        if offset_m > MEET_REACH_M:
+        visits = positions.passes(geometry.x, geometry.y, MEET_REACH_M)
+        if not visits:
             continue
 
         road_m: float | None = None
@@ -127,7 +132,7 @@ def crew_points(
                 # that including it would put a crew on a track they cannot drive.
                 continue
 
-        found.append(
+        found.extend(
             {
                 "cum_dist_m": round(cum_m, 1),
                 "offset_m": round(offset_m, 1),
@@ -141,6 +146,8 @@ def crew_points(
                 "lat": geometry.y,
                 "lon": geometry.x,
             }
+            # A crew can meet the runner at one car park twice, and wants both times.
+            for cum_m, offset_m in visits
         )
 
     # Sorted on three keys, not one, because the id is derived from the position and two
@@ -246,7 +253,7 @@ def _drivable(route: Route, ctx: ScorerContext, crs: Any) -> Any | None:
         return None
     from shapely.strtree import STRtree
 
-    keep = [index for index, row in frame.iterrows() if is_drivable(row_tags(row))]
+    keep = [is_drivable(tags) for tags in frame_tags(frame)]
     geometries = list(frame.loc[keep].to_crs(crs.to_epsg()).geometry)
     return STRtree(geometries) if geometries else None
 
@@ -267,12 +274,11 @@ def _eta_at(route: Route, etas: list[datetime] | None, cum_m: float) -> datetime
     """
     if not etas:
         return None
-    best, arrival = None, etas[0]
-    for index, point in enumerate(route.points):
-        gap = abs(point.cum_dist_m - cum_m)
-        if best is None or gap < best:
-            best, arrival = gap, etas[min(index, len(etas) - 1)]
-    return arrival
+    points = route.points
+    after = bisect_left(points, cum_m, key=lambda p: p.cum_dist_m)
+    near = range(max(0, after - 1), min(len(points), after + 1))
+    index = min(near, key=lambda i: abs(points[i].cum_dist_m - cum_m))
+    return etas[min(index, len(etas) - 1)]
 
 
 def _largest_gap(route: Route, found: list[dict[str, Any]]) -> float:

@@ -103,6 +103,9 @@ def _clear_longrun_env(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureR
     # cleared the credential it needs would skip forever and look like it was passing.
     if not live:
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        # A plan with no fixture reads the region database (ADR 0090), and localhost is not
+        # blocked: without this a developer with a built region would test against their map.
+        monkeypatch.setenv("LONGRUN_POSTGIS_DSN", "none")
 
 
 def live_test_credentials() -> frozenset[str]:

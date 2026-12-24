@@ -231,15 +231,6 @@
       "vintage": null
     },
     {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "closures",
-      "reason": "1 park agency code could not be tied to a state (CITY); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
-      "source": "closures",
-      "tier": null,
-      "vintage": null
-    },
-    {
       "checked": true,
       "jurisdiction": "Johnson (tiger:county:20091)",
       "kind": "closures",
@@ -285,53 +276,8 @@
       "vintage": "wzdx-4.1"
     },
     {
-      "checked": false,
-      "jurisdiction": "Rosedale (padus:CITY)",
-      "kind": "closures",
-      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
-      "source": "closures",
-      "tier": null,
-      "vintage": null
-    },
-    {
       "checked": true,
-      "jurisdiction": "Granada (padus:CITY:20)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.0"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Neighborhood 407 (padus:CITY:29)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "The Nelson-Atkins Museum Of Art (padus:NGO:29)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Shawnee Indian Mission (padus:OTHS:20)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.0"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Legacy (padus:PVT:29)",
+      "jurisdiction": "Bloch Cancer Survivors' Park (padus:CITY:29)",
       "kind": "closures",
       "reason": null,
       "source": "closures",
@@ -340,34 +286,7 @@
     },
     {
       "checked": false,
-      "jurisdiction": null,
-      "kind": "trail_status",
-      "reason": "1 park agency code could not be tied to a state (CITY); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Rosedale (padus:CITY)",
-      "kind": "trail_status",
-      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Granada (padus:CITY:20)",
-      "kind": "trail_status",
-      "reason": "pages.yaml refuses padus:CITY:20 for trail_status: no page (the City of Roeland Park's own page for Granada Park lists its address and amenities and states no hours, alerts or closures; no other official page appeared in the search)",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Neighborhood 407 (padus:CITY:29)",
+      "jurisdiction": "Bloch Cancer Survivors' Park (padus:CITY:29)",
       "kind": "trail_status",
       "reason": "pages.yaml refuses padus:CITY:29 for trail_status: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
       "source": "trail_status",
@@ -376,90 +295,9 @@
     },
     {
       "checked": false,
-      "jurisdiction": "The Nelson-Atkins Museum Of Art (padus:NGO:29)",
-      "kind": "trail_status",
-      "reason": "pages.yaml refuses padus:NGO:29 for trail_status: no page (a museum and its sculpture park post no trail alerts)",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Shawnee Indian Mission (padus:OTHS:20)",
-      "kind": "trail_status",
-      "reason": "no page in pages.yaml covers padus:OTHS:20 where this route crosses it",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Legacy (padus:PVT:29)",
-      "kind": "trail_status",
-      "reason": "pages.yaml refuses padus:PVT:29 for trail_status: private land (a private landowner, which publishes nothing a plan may read)",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "access_hours",
-      "reason": "1 park agency code could not be tied to a state (CITY); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Rosedale (padus:CITY)",
-      "kind": "access_hours",
-      "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Granada (padus:CITY:20)",
-      "kind": "access_hours",
-      "reason": "pages.yaml refuses padus:CITY:20 for access_hours: no page (the City of Roeland Park's own page for Granada Park lists its address and amenities and states no hours, alerts or closures; no other official page appeared in the search)",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Neighborhood 407 (padus:CITY:29)",
+      "jurisdiction": "Bloch Cancer Survivors' Park (padus:CITY:29)",
       "kind": "access_hours",
       "reason": "pages.yaml refuses padus:CITY:29 for access_hours: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "The Nelson-Atkins Museum Of Art (padus:NGO:29)",
-      "kind": "access_hours",
-      "reason": "https://nelson-atkins.org/visit/ is adopted for access_hours; ANTHROPIC_API_KEY is not set; the four LLM call sites degrade to their deterministic paths (ADR 0015)",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Shawnee Indian Mission (padus:OTHS:20)",
-      "kind": "access_hours",
-      "reason": "no page in pages.yaml covers padus:OTHS:20 where this route crosses it",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Legacy (padus:PVT:29)",
-      "kind": "access_hours",
-      "reason": "pages.yaml refuses padus:PVT:29 for access_hours: private land (a private landowner, which publishes nothing a plan may read)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -591,7 +429,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "209b4f7ce1cccdf0bd7d57a4cf084ff390df66fbe03070c274e9272184928c9b",
+  "measurements_sha256": "503014c87fc188a5e26d07644d660c410cd6f7178b9c36ac1fde95d9b8608dd1",
   "pacing": {
     "duration_s": 1130.3,
     "finish": "2026-09-15T08:18:50"
@@ -1159,7 +997,7 @@
       "summary": {
         "access_violations": 0,
         "agencies_answered": 0,
-        "agencies_crossed": 6
+        "agencies_crossed": 1
       },
       "waypoints": {},
       "worst": []
@@ -1218,9 +1056,9 @@
       "measured_segments": 64,
       "summary": {
         "closures": 0,
-        "jurisdictions_answered": 10,
-        "jurisdictions_crossed": 11,
-        "jurisdictions_unanswered": 1
+        "jurisdictions_answered": 6,
+        "jurisdictions_crossed": 6,
+        "jurisdictions_unanswered": 0
       },
       "waypoints": {},
       "worst": []
@@ -1571,7 +1409,7 @@
       "measured_segments": 64,
       "summary": {
         "agencies_answered": 0,
-        "agencies_crossed": 6,
+        "agencies_crossed": 1,
         "trail_alerts": 0
       },
       "waypoints": {},
@@ -1630,7 +1468,7 @@
       "name": "no_active_closures",
       "number": 6,
       "offenders": 0,
-      "status": "skipped"
+      "status": "passed"
     },
     {
       "name": "distance_in_tolerance",

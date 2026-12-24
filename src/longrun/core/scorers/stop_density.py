@@ -34,7 +34,7 @@ from longrun.core.models.measurement import (
     SegmentMeasurement,
     Tier,
 )
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, row_tags, segment_at
+from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_at, tagged_rows
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import NODES_LAYER, SIGNAL_KINDS, is_signalized
 
@@ -71,20 +71,16 @@ def _stops_on_route(route: Route, ctx: ScorerContext, frame: RouteFrame) -> list
     """`(cum_dist_m, "signal" | "gate")` for every stop actually on the line."""
     points = ctx.layers.points_in_corridor(corridor(route), list(STOP_KINDS), layer=NODES_LAYER)
     stops: list[tuple[float, str]] = []
-    for _, row in points.iterrows():
-        geometry = row.geometry
+    for tags, geometry in tagged_rows(points):
         if geometry is None or geometry.is_empty:
             continue
-        tags = row_tags(row)
         if is_signalized(tags):
             kind = "signal"
         elif is_gate(tags):
             kind = "gate"
         else:
             continue
-        cum_m, offset_m = frame.locate(geometry.x, geometry.y)
-        if offset_m <= ON_ROUTE_M:
-            stops.append((cum_m, kind))
+        stops.extend((at, kind) for at, _ in frame.passes(geometry.x, geometry.y, ON_ROUTE_M))
     return stops
 
 

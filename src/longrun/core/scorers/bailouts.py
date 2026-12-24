@@ -27,6 +27,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.segments import corridor
 from longrun.core.models.coverage import CoverageEntry
@@ -39,10 +41,11 @@ from longrun.core.models.measurement import (
     Tier,
 )
 from longrun.core.models.waypoint import PlanWaypoint
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID, WAYS_LAYER, row_tags
+from longrun.core.scorers._common import ROUTE_SUMMARY_ID, WAYS_LAYER, frame_tags
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.transit import (
     STOPS_LAYER,
+    day_type,
     departure_board,
     in_service,
     record_departures,
@@ -122,7 +125,7 @@ def _drivable_ways(route: Route, ctx: ScorerContext) -> Any | None:
         frame = ctx.layers.ways_in_corridor(corridor(route, buffer_m=SEARCH_BUFFER_M))
     except (LayerNotFound, FileNotFoundError):
         return None
-    keep = [index for index, row in frame.iterrows() if is_drivable(row_tags(row))]
+    keep = [is_drivable(tags) for tags in frame_tags(frame)]
     return frame.loc[keep]
 
 
@@ -138,7 +141,6 @@ def bailouts(
     if stops is None and ways is None:
         return unavailable(name, "no transit stops and no ways layer: bailouts not established")
 
-    from shapely.geometry import Point
     from shapely.strtree import STRtree
 
     from longrun.core.geo.projections import local_crs, transformer_to
@@ -157,19 +159,8 @@ def bailouts(
     # set of exits at 8 km than it does at 85 km, and that difference is the measurement.
     # The WGS84 position is kept alongside the projected point rather than inverted back
     # later: an inverse transform would add numerical error to a coordinate we already have.
-    stop_points: list[tuple[Point, LatLon, dict[str, Any]]] = []
-    if stops is not None:
-        for _, row in stops.iterrows():
-            geometry = row.geometry
-            if geometry is None or geometry.is_empty:
-                continue
-            stop_points.append(
-                (
-                    Point(*to_local.transform(geometry.x, geometry.y)),
-                    LatLon(lat=geometry.y, lon=geometry.x),
-                    dict(row.drop(labels=[stops.geometry.name])),
-                )
-            )
+    exits = _Stops(stops, to_local)
+    marked: set[tuple[float, float]] = set()
 
     worst_m = 0.0
     flagged = 0
@@ -179,7 +170,7 @@ def bailouts(
         midpoint = _midpoint(route, segment, to_local)
         eta = _eta_for(etas, segment, route, index)
 
-        stop_m, stop_at, stop_row, unreadable = _nearest_served_stop(stop_points, midpoint, eta)
+        stop_m, stop_at, stop_row, unreadable = exits.nearest_served(midpoint, eta)
         unknown_service += 1 if unreadable else 0
         road_m = _nearest_road(road_tree, midpoint)
 
@@ -227,7 +218,8 @@ def bailouts(
         # already says so, and a marker at a place you cannot leave from would be a lie.
         if stop_at is not None and stop_m is not None and stop_m <= BAILOUT_REACH_M:
             label = str((stop_row or {}).get("name") or "transit stop")
-            if not any(w.position == stop_at for w in result.waypoints):
+            if (stop_at.lat, stop_at.lon) not in marked:
+                marked.add((stop_at.lat, stop_at.lon))
                 detail = f"in service at {eta:%H:%M}" if eta else None
                 # M26.9: when the next train leaves, read at the time the runner reaches the
                 # stop. A corridor with no frozen timetable keeps the old line rather than
@@ -346,34 +338,59 @@ def _eta_for(
     return etas[min(segment.start_idx, len(etas) - 1)]
 
 
-def _nearest_served_stop(
-    stops: list[tuple[Any, LatLon, dict[str, Any]]], where: Any, when: datetime | None
-) -> tuple[float | None, LatLon | None, dict[str, Any] | None, bool]:
-    """The nearest stop in service: how far, where, what, and whether any was unreadable.
+class _Stops:
+    """The corridor's stops, asked once per segment which is nearest and running.
 
-    A stop whose service is unreadable is skipped rather than counted either way, and the
-    caller is told it happened — reporting an unknown as an exit is the failure this scorer
-    exists to avoid, and reporting it as no exit is the opposite one.
-
-    The winner's position and attributes used to be dropped on the return. They are the only
-    bailout worth putting on a course: a *named place* a runner can walk to and leave from.
+    A long run has thousands of stops in reach and hundreds of segments, so the question is
+    put to the nearest stops first and stops at the first that answers. Whether a stop's
+    service can be *read* depends on the kind of day and not on the time, so the unreadable
+    ones are found once per kind of day.
     """
-    best: float | None = None
-    at: LatLon | None = None
-    winner: dict[str, Any] | None = None
-    unreadable = False
-    for point, position, attributes in stops:
-        if when is not None:
-            served = in_service(attributes, when)
-            if served is None:
-                unreadable = True
+
+    def __init__(self, frame: Any, to_local: Any) -> None:
+        rows: list[dict[str, Any]] = []
+        places: list[LatLon] = []
+        if frame is not None and len(frame) > 0:
+            attributes = frame.drop(columns=frame.geometry.name).to_dict("records")
+            for row, geometry in zip(attributes, frame.geometry, strict=True):
+                if geometry is None or geometry.is_empty:
+                    continue
+                rows.append(row)
+                places.append(LatLon(lat=geometry.y, lon=geometry.x))
+        self._rows, self._places = rows, places
+        self._at = np.array([to_local.transform(p.lon, p.lat) for p in places]).reshape(-1, 2)
+        self._unread: dict[str, frozenset[int]] = {}
+
+    def _unreadable(self, when: datetime) -> frozenset[int]:
+        kind = day_type(when)
+        if kind not in self._unread:
+            self._unread[kind] = frozenset(
+                index for index, row in enumerate(self._rows) if in_service(row, when) is None
+            )
+        return self._unread[kind]
+
+    def nearest_served(
+        self, where: Any, when: datetime | None
+    ) -> tuple[float | None, LatLon | None, dict[str, Any] | None, bool]:
+        """The nearest stop in service: how far, where, what, and whether any was unreadable.
+
+        A stop whose service is unreadable is skipped rather than counted either way, and the
+        caller is told it happened - reporting an unknown as an exit is the failure this
+        scorer exists to avoid, and reporting it as no exit is the opposite one.
+
+        The winner's position and attributes used to be dropped on the return. They are the
+        only bailout worth putting on a course: a *named place* a runner can walk to and
+        leave from.
+        """
+        if not self._rows:
+            return None, None, None, False
+        unread = frozenset[int]() if when is None else self._unreadable(when)
+        away = np.hypot(self._at[:, 0] - where.x, self._at[:, 1] - where.y)
+        for index in np.argsort(away, kind="stable").tolist():
+            if index in unread or (when is not None and not in_service(self._rows[index], when)):
                 continue
-            if not served:
-                continue
-        distance = where.distance(point)
-        if best is None or distance < best:
-            best, at, winner = distance, position, attributes
-    return best, at, winner, unreadable
+            return float(away[index]), self._places[index], self._rows[index], bool(unread)
+        return None, None, None, bool(unread)
 
 
 def _nearest_road(tree: Any, where: Any) -> float | None:

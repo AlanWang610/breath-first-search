@@ -25,6 +25,7 @@ so that when it is wrong it is wrong somewhere legible.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -40,7 +41,7 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.preferences.floors import DRY_GAP_HARD_MIN, WBGT_HARD_C
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, row_tags
+from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, tagged_rows
 from longrun.core.scorers._hours import is_open, sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import NODES_LAYER
@@ -90,10 +91,8 @@ def _worst_wbgt(prior: list[ScorerResult] | None) -> float | None:
 
 def _minutes_at(route: Route, etas: list[datetime], cum_m: float) -> float:
     """Elapsed minutes from the start at a distance along the route."""
-    for index, point in enumerate(route.points):
-        if point.cum_dist_m >= cum_m:
-            return (etas[index] - etas[0]).total_seconds() / 60.0
-    return (etas[-1] - etas[0]).total_seconds() / 60.0
+    index = bisect_left(route.points, cum_m, key=lambda p: p.cum_dist_m)
+    return (etas[min(index, len(etas) - 1)] - etas[0]).total_seconds() / 60.0
 
 
 def resupply_schedule(
@@ -122,40 +121,36 @@ def resupply_schedule(
     unknown_hours = 0
     found_places: list[PlanWaypoint] = []
 
-    for _, row in points.iterrows():
-        geometry = row.geometry
+    for tags, geometry in tagged_rows(points):
         if geometry is None or geometry.is_empty:
             continue
-        tags = row_tags(row)
         category = category_of(tags)
         if category is None:
             continue
-        cum_m, offset_m = frame.locate(geometry.x, geometry.y)
-        if offset_m > DEFAULT_BUFFER_M:
-            continue
-
-        minutes = _minutes_at(route, etas, cum_m)
-        arrival = etas[0] + timedelta(minutes=minutes)
-        state = is_open(tags.get("opening_hours"), arrival, sun)
-        if state is None:
-            unknown_hours += 1
-        if state is not False:
-            open_at[category].append(minutes)
-            # The one place that knows both *where* a service is and *whether it is open
-            # when the runner gets there*, which is why `merge_waypoints` prefers this copy
-            # over `services_along`'s for the same point.
-            found_places.append(
-                PlanWaypoint(
-                    position=LatLon(lat=geometry.y, lon=geometry.x),
-                    kind=category,
-                    label=tags.get("name") or category,
-                    cum_dist_m=cum_m,
-                    scorer=name,
-                    offset_m=round(offset_m, 1),
-                    eta=arrival,
-                    detail="open at arrival" if state else "hours not recorded; may be shut",
+        # Every pass, because a shop shut at kilometre 10 may be open at kilometre 70.
+        for cum_m, offset_m in frame.passes(geometry.x, geometry.y, DEFAULT_BUFFER_M):
+            minutes = _minutes_at(route, etas, cum_m)
+            arrival = etas[0] + timedelta(minutes=minutes)
+            state = is_open(tags.get("opening_hours"), arrival, sun)
+            if state is None:
+                unknown_hours += 1
+            if state is not False:
+                open_at[category].append(minutes)
+                # The one place that knows both *where* a service is and *whether it is open
+                # when the runner gets there*, which is why `merge_waypoints` prefers this
+                # copy over `services_along`'s for the same point.
+                found_places.append(
+                    PlanWaypoint(
+                        position=LatLon(lat=geometry.y, lon=geometry.x),
+                        kind=category,
+                        label=tags.get("name") or category,
+                        cum_dist_m=cum_m,
+                        scorer=name,
+                        offset_m=round(offset_m, 1),
+                        eta=arrival,
+                        detail="open at arrival" if state else "hours not recorded; may be shut",
+                    )
                 )
-            )
 
     total_min = (etas[-1] - etas[0]).total_seconds() / 60.0
     wbgt = _worst_wbgt(prior)

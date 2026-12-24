@@ -16,11 +16,16 @@ caller outside this package that needs a route frame wants `core.geo`, not this.
 
 from __future__ import annotations
 
+from bisect import bisect_right
+from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
+import numpy as np
 from shapely.geometry import LineString, Point
 from shapely.ops import nearest_points
 
+from longrun.core.data.frames import frame_tags, tagged_rows
 from longrun.core.geo.projections import local_crs, transformer_to
 from longrun.core.geo.segments import DEFAULT_CORRIDOR_BUFFER_M, corridor
 from longrun.core.models.geometry import Route, Segment
@@ -49,6 +54,14 @@ ROUTE_SUMMARY_ID = "route"
 UNKNOWN_WAY_CONFIDENCE = 0.3
 
 
+#: How close a computed crossing point must be to the line to be on it. The point came from
+#: intersecting the same line in degrees, so this absorbs a projection and nothing else.
+ON_LINE_M = 2.0
+
+#: Running between two visits to one place before they are two (see `RouteFrame.passes`).
+PASS_GAP_M = 500.0
+
+
 def row_tags(row: Any) -> dict[str, Any]:
     """One GeoDataFrame row as an OSM tag dict, with geometry and nulls dropped.
 
@@ -74,13 +87,18 @@ def frame_tags_by_way(frame: Any) -> dict[int, dict[str, Any]]:
     by_way: dict[int, dict[str, Any]] = {}
     if len(frame) == 0 or WAY_ID_COLUMN not in frame.columns:
         return by_way
-    for _, row in frame.iterrows():
+    for tags in frame_tags(frame):
         try:
-            way_id = int(row[WAY_ID_COLUMN])
-        except (TypeError, ValueError):
+            by_way[int(tags[WAY_ID_COLUMN])] = tags
+        except (KeyError, TypeError, ValueError):
             continue
-        by_way[way_id] = row_tags(row)
     return by_way
+
+
+#: The last few corridors' tags per layer store. Six scorers read the same corridor in one
+#: pass, and the tags they share are read and never written.
+_BY_WAY: WeakKeyDictionary[Any, OrderedDict[Any, dict[int, dict[str, Any]]]] = WeakKeyDictionary()
+_BY_WAY_KEPT = 3
 
 
 def way_tags_in_corridor(
@@ -91,7 +109,13 @@ def way_tags_in_corridor(
     Raises `LayerNotFound` when the layer is absent; callers turn that into an
     `unavailable()` result rather than letting it escape (scope 3.6).
     """
-    return frame_tags_by_way(ctx.layers.ways_in_corridor(corridor(route, buffer_m=buffer_m)))
+    box = corridor(route, buffer_m=buffer_m)
+    held = _BY_WAY.setdefault(ctx.layers, OrderedDict())
+    if box not in held:
+        held[box] = frame_tags_by_way(ctx.layers.ways_in_corridor(box))
+        while len(held) > _BY_WAY_KEPT:
+            held.popitem(last=False)
+    return held[box]
 
 
 def segment_tags(segment: Segment, by_way: dict[int, dict[str, Any]]) -> dict[str, Any] | None:
@@ -123,12 +147,44 @@ class RouteFrame:
         self.line = LineString(list(zip(xs, ys, strict=True)))
         self.length_m = route.length_m
         self._scale = self.length_m / self.line.length if self.line.length > 0 else 1.0
+        at = np.column_stack([xs, ys])
+        self._from, self._step = at[:-1], np.diff(at, axis=0)
+        self._lengths = np.hypot(self._step[:, 0], self._step[:, 1])
+        self._step_sq = np.where(self._lengths > 0, self._lengths**2, 1.0)
+        self._marks = np.concatenate([[0.0], np.cumsum(self._lengths)[:-1]])
 
     def locate(self, lon: float, lat: float) -> tuple[float, float]:
         """`(cum_dist_m of the nearest point on the route, perpendicular distance in m)`."""
         x, y = self._to_local.transform(lon, lat)
         point = Point(x, y)
         return self.line.project(point) * self._scale, self.line.distance(point)
+
+    def passes(self, lon: float, lat: float, within_m: float) -> list[tuple[float, float]]:
+        """Every time the route comes within `within_m` of a point, as `locate` pairs.
+
+        `locate` answers with the one nearest place, and a long run is rarely that simple: an
+        out-and-back meets each fountain twice, and a loop's first and last kilometres are
+        often one street. Placed once, the second pass read as a stretch with no water and a
+        dry gap was reported over a tap the runner stands beside (ADR 0090). One pass is a
+        run of the line inside the radius; two that are less than `PASS_GAP_M` of running
+        apart are one visit, or a bend beside a tap would count it twice.
+        """
+        x, y = self._to_local.transform(lon, lat)
+        here = np.array([x, y])
+        along = np.clip(
+            np.einsum("ij,ij->i", here - self._from, self._step) / self._step_sq, 0.0, 1.0
+        )
+        offsets = np.hypot(*(self._from + along[:, None] * self._step - here).T)
+        near = np.nonzero(offsets <= within_m)[0]
+        if near.size == 0:
+            return []
+        marks = (self._marks[near] + along[near] * self._lengths[near]) * self._scale
+        breaks = np.nonzero(np.diff(marks) > PASS_GAP_M)[0] + 1
+        found = []
+        for run in np.split(np.arange(near.size), breaks):
+            best = run[np.argmin(offsets[near[run]])]
+            found.append((float(marks[best]), float(offsets[near[best]])))
+        return found
 
     def locate_path(self, coords: list[tuple[float, float]]) -> tuple[float, float]:
         """The same, for a whole (lon, lat) path rather than one point.
@@ -154,24 +210,27 @@ def segment_at(segments: list[Segment], cum_m: float) -> Segment | None:
     """The segment containing a distance-along-route, or None when it falls outside."""
     if not segments:
         return None
-    for segment in segments:
-        if cum_m < segment.cum_end_m:
-            return segment
+    index = bisect_right(segments, cum_m, key=lambda s: s.cum_end_m)
+    if index < len(segments):
+        return segments[index]
     last = segments[-1]
     return last if cum_m <= last.cum_end_m + 1.0 else None
 
 
 __all__ = [
     "AADT_COLUMNS",
+    "ON_LINE_M",
     "ROUTE_SUMMARY_ID",
     "UNKNOWN_WAY_CONFIDENCE",
     "WAYS_LAYER",
     "WAY_ID_COLUMN",
     "RouteFrame",
     "aadt_of",
+    "frame_tags",
     "frame_tags_by_way",
     "row_tags",
     "segment_at",
     "segment_tags",
+    "tagged_rows",
     "way_tags_in_corridor",
 ]
