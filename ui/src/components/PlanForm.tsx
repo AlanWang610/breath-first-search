@@ -1,0 +1,174 @@
+/**
+ * The plan form: every field of a request a person can fill in by hand (scope 6.1, 6.4).
+ *
+ * Start, end, date and hour are always there; the rest sits under "More", because a request
+ * with six constraints on it is the exception and a phone screen is short. What a field
+ * means and whether two of them agree is the server's to say: this sends what was typed and
+ * shows the refusal as written (`lib/request`).
+ */
+import { useState } from "react";
+import type { RequestForm } from "../lib/request";
+import { effectiveChoice, vectorOptions, type VectorChoice } from "../lib/vector";
+
+type Fields = Omit<RequestForm, "vector">;
+
+const FIRST: Fields = {
+  start: "37.7955,-122.3937",
+  end: "37.7715,-122.4686",
+  loop: false,
+  via: "",
+  avoidNames: "",
+  date: "2026-09-15",
+  leave: "at",
+  startTime: "08:00",
+  windowFrom: "06:00",
+  windowTo: "09:00",
+  distance: "",
+  tolerance: "",
+  arriveBy: "",
+  earliestStart: "",
+  totalTime: "",
+};
+
+export function PlanForm({
+  savedFit,
+  busy,
+  onPlan,
+}: {
+  savedFit: boolean;
+  busy: boolean;
+  onPlan: (form: RequestForm) => void;
+}) {
+  const [fields, setFields] = useState(FIRST);
+  // `null` until the person picks: the default follows the profile, which may load after the
+  // form renders (lib/vector.ts).
+  const [vectorPick, setVectorPick] = useState<VectorChoice | null>(null);
+  const vector = effectiveChoice(vectorPick, savedFit);
+  const set = <K extends keyof Fields>(key: K, value: Fields[K]) =>
+    setFields((current) => ({ ...current, [key]: value }));
+
+  return (
+    <section className="panel plan-form">
+      <h2>Plan a route</h2>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onPlan({ ...fields, vector });
+        }}
+      >
+        <label>
+          From{" "}
+          <input value={fields.start} placeholder="lat,lon or a place" onChange={(e) => set("start", e.target.value)} />
+        </label>
+        <label className="choice">
+          <input type="checkbox" checked={fields.loop} onChange={(e) => set("loop", e.target.checked)} />
+          Loop back to the start
+        </label>
+        {!fields.loop && (
+          <label>
+            To{" "}
+            <input value={fields.end} placeholder="lat,lon or a place" onChange={(e) => set("end", e.target.value)} />
+          </label>
+        )}
+        <label>
+          Date <input type="date" value={fields.date} onChange={(e) => set("date", e.target.value)} />
+        </label>
+        <fieldset className="vector" role="radiogroup" aria-label="Leave">
+          <legend>Leave</legend>
+          {(
+            [
+              ["at", "at a time"],
+              ["between", "any time between"],
+            ] as const
+          ).map(([value, label]) => (
+            <label key={value} className="choice">
+              <input
+                type="radio"
+                name="leave"
+                value={value}
+                checked={fields.leave === value}
+                onChange={() => set("leave", value)}
+              />{" "}
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        {fields.leave === "at" ? (
+          <label>
+            Start{" "}
+            <input type="time" value={fields.startTime} onChange={(e) => set("startTime", e.target.value)} />
+          </label>
+        ) : (
+          <div className="pair">
+            <label>
+              Window from{" "}
+              <input type="time" value={fields.windowFrom} onChange={(e) => set("windowFrom", e.target.value)} />
+            </label>
+            <label>
+              Window to{" "}
+              <input type="time" value={fields.windowTo} onChange={(e) => set("windowTo", e.target.value)} />
+            </label>
+          </div>
+        )}
+        <details className="more">
+          <summary>More: distance, places, times</summary>
+          <div className="pair">
+            <label>
+              Distance, km{" "}
+              <input value={fields.distance} placeholder="30 or 28-32" onChange={(e) => set("distance", e.target.value)} />
+            </label>
+            <label>
+              Give or take, %{" "}
+              <input
+                inputMode="decimal"
+                value={fields.tolerance}
+                placeholder="10"
+                onChange={(e) => set("tolerance", e.target.value)}
+              />
+            </label>
+          </div>
+          <label>
+            Pass through, one a line{" "}
+            <textarea rows={2} value={fields.via} onChange={(e) => set("via", e.target.value)} />
+          </label>
+          <label>
+            Stay off these streets, one a line{" "}
+            <textarea rows={2} value={fields.avoidNames} onChange={(e) => set("avoidNames", e.target.value)} />
+          </label>
+          <div className="pair">
+            <label>
+              Not before{" "}
+              <input type="time" value={fields.earliestStart} onChange={(e) => set("earliestStart", e.target.value)} />
+            </label>
+            <label>
+              Arrive by{" "}
+              <input type="time" value={fields.arriveBy} onChange={(e) => set("arriveBy", e.target.value)} />
+            </label>
+          </div>
+          <label>
+            Total time, H:MM{" "}
+            <input value={fields.totalTime} placeholder="5:30" onChange={(e) => set("totalTime", e.target.value)} />
+          </label>
+        </details>
+        <fieldset className="vector" role="radiogroup" aria-label="Draw with">
+          <legend>Draw with</legend>
+          {vectorOptions(savedFit).map((option) => (
+            <label key={option.choice} className="choice">
+              <input
+                type="radio"
+                name="vector"
+                value={option.choice}
+                checked={vector === option.choice}
+                onChange={() => setVectorPick(option.choice)}
+              />{" "}
+              {option.label}
+            </label>
+          ))}
+        </fieldset>
+        <button type="submit" disabled={busy}>
+          {busy ? "planning…" : "Plan"}
+        </button>
+      </form>
+    </section>
+  );
+}

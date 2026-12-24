@@ -43,7 +43,7 @@ export function PreferencePanel({ profile, plan, busy, onProfile, onApply }: Pro
       {/* Measured or fitted, so there is nothing to type; a runner still gets to see them. */}
       {(["pacing", "routing"] as const).map((key) =>
         profile[key] ? (
-          <div key={key} className="axis">
+          <div key={key} className="pref-axis">
             <div className="axis-head">
               <strong>{key === "pacing" ? "Pace" : "Routing"}</strong>
               <Provenance of={profile[key].provenance} />
@@ -110,7 +110,7 @@ function AxisRow({
 
   return (
     <form
-      className="axis"
+      className="pref-axis"
       aria-label={axis.label}
       onSubmit={(event) => {
         event.preventDefault();

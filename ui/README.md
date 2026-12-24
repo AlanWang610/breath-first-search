@@ -18,8 +18,10 @@ uv run longrun api --ui ui/dist     # one server, API and pages
 ```
 
 `npm run test:gestures` needs a browser once: `npx playwright install chromium`. It builds
-`ui/dist`, starts its own `longrun api` on port 8123 (`LONGRUN_GESTURES_PORT` to change it) and scores its own plan from a golden,
-so it needs no server running and leaves nothing behind in the tree.
+`ui/dist`, starts its own `longrun api` on port 8123 and scores its own plan from a golden,
+so it needs no server running and leaves nothing behind in the tree. To run it in shards, or
+beside another checkout's, give each run a port and a temporary directory of its own:
+`TMPDIR=/tmp/g1 LONGRUN_GESTURES_PORT=8131 npx playwright test -c gestures/playwright.config.ts --shard=1/3 --output=/tmp/g1/out`.
 
 ## What it is for
 
@@ -30,11 +32,21 @@ version, and it stays small: **every control calls a tool that already works fro
 ## What it draws
 
 - **Map**: the route, each segment coloured by its worst flag's **tier**, hover for the
-  reason in prose. Tier and not severity — scope 8.4 makes the tiers lexicographic, so a
+  reasons in prose, each beside its own tier's colour. Tier and not severity — scope 8.4 makes the tiers lexicographic, so a
   gradient over severity would paint a 0.9 comfort flag and a 0.9 safety flag the same
   colour, which is the comparison arbitration exists to refuse.
-- **Timeline**: elevation and flagged segments against distance, and a line naming the
-  series it *could not* draw.
+- **On the map besides** (ADR 0085): water, toilet, food, bailout, crew, hazard and gate
+  markers, each kind with a switch; sun exposure and traffic hostility as switchable bands
+  *beside* the line, because the line's own colour is a safety reading; other ways past a
+  stretch as dashed lines labelled with their length and score deltas; the vias and avoid
+  areas the request holds.
+- **Timeline**: elevation and flags, air temperature and WBGT, shade, minutes to the next
+  open water and toilet, daylight, and distance and clock along the bottom — one lane each,
+  because metres and degrees share no axis. The cursor reads all of them out, a drag selects
+  a stretch, the arrow keys do both, and there is a table. A series the plan does not carry
+  is named as not drawn.
+- **When to start**: the hours `start_time_optimizer` swept, on a slider, with what each
+  would mean against the hour planned. It ranks nothing; **Start at** is the write.
 - **Panels**: acceptance metrics, the close calls the planner settled (which route it kept,
   which it passed over, and how they differ), warnings, coverage, and the data the plan was
   made from with its credits (scope 14).
@@ -47,22 +59,31 @@ version, and it stays small: **every control calls a tool that already works fro
 
 ## What it edits (M12)
 
-Click a segment to select a stretch — the selection is a pair of **distances**, never a
+Click a segment to select a stretch, Shift-click to extend it, drag along the timeline, type
+two distances or pick a flagged one from the list — the selection is a pair of **distances**, never a
 segment id, because `segment_id` is positional and an id read before an edit names
 different ground after one (ADR 0032). Then:
 
 - **Lock** / **Unlock mine** the selected stretch. "Mine" leaves the loop's own reroute
   locks standing, which is what `LockedRange.source` was added for.
+- **Find other ways**: asks the router for other lines past the stretch and scores each
+  inside the whole route (ADR 0084, `longrun edit alternatives`). They appear dashed; **Use B
+  and lock it** takes one. Lines the planner itself passed over are drawn the same way.
 - **Replace this stretch**: click along the line you want instead, and the server splices
   it in, auto-locks it as your choice (ADR 0019), and re-scores in one job.
-- **Add a via**: one click.
+- **Add a via**: drag the line to where it should pass — on a touch screen hold it first,
+  since the same finger pans — or press the button and click, or type a coordinate.
 - **Draw an avoid area**: click the corners. The polygon goes up **unrounded** — rounding
   at `AREA_PRECISION` and the 4 km² cap are the server's, in `core.routing.avoid`, because
   an avoid area travels inside `custom_model` and the router's cache key is hashed from it.
   An area over the cap comes back refused with its size, which is something you can act on
   by drawing a smaller one.
 - **Re-route**: draw the whole line again through the request as it now stands — the
-  gesture that makes a via and an avoid area count (M32, below).
+  gesture that makes a via and an avoid area count (M32, below). On a plan that can be
+  routed it follows either one by itself, unless the box beside it is cleared.
+- **Start at HH:MM**: move the plan's start to the slider's hour. Only what reads the clock is
+  scored again; a lock, a via or an area re-scores nothing, and a moved line re-scores
+  everything (ADR 0084).
 
 Every one of those is a `POST /api/plans/{id}/...` that wraps the same `core.plan.edits`
 function `longrun edit` calls, and every one takes an **id and never a path** (ADR 0036).
@@ -184,7 +205,8 @@ that work can be quietly thrown away.
 Two suites, and they are deliberately separate (ADR 0040).
 
 **`npm test` — the node tier (M12.8).** The functions in `src/lib/plan.ts`: everything that
-is a function of a plan and returns a value. Flag ordering, tier colour, segment→`(start_m,
+is a function of a plan and returns a value, with the series, overlays, slider rows,
+alternatives and request body beside it in `strip.test.ts`. Flag ordering, tier colour, segment→`(start_m,
 end_m)`, the elevation runs that keep an unmeasured stretch from being drawn as flat ground,
 and the shape of a drawn polygon. `environment: "node"` and `include: ["src/**/*.test.ts"]`
 are unchanged from M12, so a component still cannot reach this tier and masquerade as
@@ -206,6 +228,12 @@ scores for itself from `tests/golden/routes/` (ADR 0041 — nothing is committed
 | **choose** | a drawn line spliced in, auto-locked as the runner's, re-scored offline against the golden's fixtures, and the unmeasured middle drawn as a break rather than as flat ground |
 | **timeline scrub** | the distance named, the cursor drawn, the map marker walking the route, and all of it cleared on leaving the strip |
 | **draw with** | the vector choice the form offers with and without a saved fit (written to the suite's own profile), and the two flags each choice sends — read off an intercepted `POST /api/plans`; a plan with no recorded vector says so |
+| **drag for a via** | a press on the line and a drop off it store one via there, the map does not pan, Escape undoes it; a finger has to hold first, and moving at once pans; the re-route after it is sent on a routable plan and not when switched off |
+| **overlays, places, alternatives** | each is off or on as its switch says, read back through the hover off the rendered frame; an option seeded beside the plan is labelled, used, locked, and gone once the line has moved |
+| **the strip** | every series read out at the cursor against the plan's own measurements; a drag selects; the same with the keyboard alone, through to a lock |
+| **the start slider** | an hour's outcomes against the sweep's row, and using it moves the plan's start, carrying what does not read the clock |
+| **the form** | a loop, a window, a range of distances, vias, streets and limits in the body as the server spells them; a validation refusal shown as its sentence |
+| **a phone** | 390 px wide: map first, nothing off the side, a tap selects |
 | **re-route** | on a repaired plan the button is off and the reason is on the page; the redraw itself is the API tests' (stubbed router) and the contract tier's (a live one) |
 | **chat** | a message changes nothing until its button is pressed; a preference is saved only by its own button; "this" is the selection; the no-key notice |
 | **preferences** | an edit saved as `stated`; a floor refused in the server's words; the plan re-scored against the saved profile |
@@ -217,7 +245,9 @@ The last row is the one M12 flagged as the reason M12.4 exists and nothing check
 **What is still hand-driven only.** `POST /api/plans` reaching the server — the submit
 form's *body* is checked (above), its plan is not. It needs a GraphHopper server, which the hermetic suite does not have and must not reach, and driving
 it against whatever a developer happens to have running is the difference between a test and
-a coincidence. The map's own MapLibre controls (zoom buttons, scroll zoom, double-click
+a coincidence. **Find other ways** needs the same server: the suite seeds what it would have
+stored, `test_alternatives.py` scores against a stub router and
+`tests/contract/test_reroute_live.py` asks a real one. The map's own MapLibre controls (zoom buttons, scroll zoom, double-click
 zoom) are also uncovered: they are the library's behaviour rather than this project's, and
 the one thing that depends on them — that a camera the user moved stays moved — is covered
 above by dragging the canvas.

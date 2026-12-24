@@ -48,7 +48,7 @@ function Built({ region }: { region: Region }) {
           {loaded}/{region.layers.length} layers · {router(region)}
         </span>
       </summary>
-      <table className="layers small">
+      <table className="region-layers small">
         <thead>
           <tr>
             <th>Layer</th>

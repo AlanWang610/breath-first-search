@@ -22,8 +22,8 @@ export function MetricsPanel({ plan }: { plan: Plan }) {
       <h2>Acceptance metrics</h2>
       <dl className="kv">
         <dt>Length</dt>
-        {/* `Route.length_m` is computed and never reaches the JSON; the last point does. */}
-        <dd>{fmt((plan.route.points.at(-1)?.cum_dist_m ?? 0) / 1000, 2, " km")}</dd>
+        {/* The last point's distance: `length_m` is computed on the server and not sent. */}
+        <dd>{fmt((plan.route.points[plan.route.points.length - 1]?.cum_dist_m ?? 0) / 1000, 2, " km")}</dd>
         <dt>At LTS 3 or worse</dt>
         <dd>
           {fraction === null || fraction === undefined

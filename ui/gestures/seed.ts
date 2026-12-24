@@ -43,6 +43,7 @@
  * have been `fittedFor.current !== null` and passed everything.
  */
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -215,4 +216,90 @@ export function seedReviewTasks(count = 2): void {
     ],
     { cwd: REPO_ROOT, stdio: "pipe", shell: process.platform === "win32" },
   );
+}
+
+/** A line past segments 9 to 11, bowed north of the route: what a router would have found. */
+function bowed(points: { lat: number; lon: number; cum_dist_m: number }[], startM: number, endM: number) {
+  const under = points.filter((point) => point.cum_dist_m >= startM && point.cum_dist_m <= endM);
+  return under.map((point, index): [number, number] => [
+    point.lat + 0.0012 * Math.sin((Math.PI * index) / (under.length - 1)),
+    point.lon,
+  ]);
+}
+
+function rewrite(planId: string, change: (plan: any) => void): any {
+  const file = path.join(PLANS_DIR, planId, "plan.json");
+  const plan = JSON.parse(fs.readFileSync(file, "utf-8"));
+  change(plan);
+  fs.writeFileSync(file, JSON.stringify(plan), "utf-8");
+  return plan;
+}
+
+/**
+ * Other ways past a stretch, as `POST /api/plans/{id}/alternatives` would have stored them.
+ *
+ * Finding them needs GraphHopper, which this suite does not run; drawing and using them does
+ * not. The server only hands them out while `line` matches the plan's own line, so the digest
+ * here is `core.plan.alternatives.line_digest` spelled again, and a change to either one shows
+ * as an option that never appears.
+ */
+export function seedAlternatives(planId: string): void {
+  const plan = rewrite(planId, () => undefined);
+  const points: { lat: number; lon: number; cum_dist_m: number }[] = plan.route.points;
+  const text = points.map((p) => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`).join(";");
+  const [startM, endM] = [plan.segments[9].cum_start_m, plan.segments[12].cum_start_m];
+  const directory = path.join(PLANS_DIR, "alternatives");
+  fs.mkdirSync(directory, { recursive: true });
+  const found = {
+    plan_id: planId,
+    line: createHash("sha256").update(text).digest("hex").slice(0, 16),
+    start_m: startM,
+    end_m: endM,
+    notes: [],
+    options: [
+      {
+        option: "B",
+        start_m: startM,
+        end_m: endM,
+        points: bowed(points, startM, endM),
+        length_delta_m: 84,
+        tiers: [
+          { tier: 0, hard: -1, severity: -0.8 },
+          { tier: 1, hard: 0, severity: 0 },
+          { tier: 2, hard: 0, severity: 0.25 },
+        ],
+        changes: ["segment_hostility: 1 fewer hard flag"],
+        better: true,
+      },
+    ],
+  };
+  fs.writeFileSync(path.join(directory, `${planId}.json`), JSON.stringify(found), "utf-8");
+}
+
+/** One round's passed-over line on the plan, as the loop records it (`Plan.attempts`). */
+export function seedAttempt(planId: string): void {
+  rewrite(planId, (plan) => {
+    const [startM, endM] = [plan.segments[9].cum_start_m, plan.segments[12].cum_start_m];
+    plan.attempts = [
+      {
+        round: 1,
+        segment_id: plan.segments[9].id,
+        start_m: startM,
+        end_m: endM,
+        scorer: "crossings",
+        reason_code: "seeded",
+        outcome: "kept",
+        kept: "A",
+        options: [
+          {
+            option: "C",
+            label: "seeded",
+            points: bowed(plan.route.points, startM, endM),
+            length_delta_m: 120,
+            score_deltas: [{ scorer: "crossings", tier: 0, hard: 1, soft: 0, severity: 0.9 }],
+          },
+        ],
+      },
+    ];
+  });
 }

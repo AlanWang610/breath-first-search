@@ -26,9 +26,13 @@
  * sends is unrounded, because rounding at `AREA_PRECISION` has one owner and it is on the
  * server. Every refusal shown below is the server's sentence, verbatim.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapView, type DrawMode, type Selection } from "./components/MapView";
 import { Timeline } from "./components/Timeline";
+import { EditPanel, routable, selectionOf, type NamedSelection } from "./components/EditPanel";
+import { LayerBar } from "./components/LayerBar";
+import { PlanForm } from "./components/PlanForm";
+import { StartSlider } from "./components/StartSlider";
 import { JudgePanel } from "./components/JudgePanel";
 import { ReviewView } from "./components/ReviewView";
 import { AttributionPanel } from "./components/AttributionPanel";
@@ -38,40 +42,20 @@ import { PlansPanel } from "./components/PlansPanel";
 import { PreferencePanel } from "./components/PreferencePanel";
 import { RegionsPanel } from "./components/RegionsPanel";
 import { api } from "./api";
-import type { Health, JobView, Measured, Plan, PlanSummary, Region } from "./api";
-import { lineFromVertices, polygonFromVertices, type Vertex } from "./lib/plan";
-import {
-  effectiveChoice,
-  hasSavedFit,
-  planBody,
-  vectorOptions,
-  type VectorChoice,
-} from "./lib/vector";
+import type { FoundAlternatives, Health, JobView, Measured, Plan, PlanSummary, Region } from "./api";
+import { askedOptions, passedOver, type Option } from "./lib/alternatives";
+import { PLACE_KINDS, type Overlay } from "./lib/layers";
+import { requestBody, type RequestForm } from "./lib/request";
+import type { Vertex } from "./lib/plan";
+import { hasSavedFit } from "./lib/vector";
 
 const POLL_MS = 1500;
 
-/**
- * Why a via or an avoid area leaves the line alone, said where the button is rather than
- * only in an event log.
- *
- * `RoutingPolicy` is frozen and resolved once, persisted so that an edit in another
- * process cannot compute a different one. Patching an avoid area into the policy the first
- * half of a line was already drawn under would cost that invariant and buy a line that is
- * half one thing and half another. The honest option is a whole re-route, which is a
- * routing call: the Re-route button (M32), which draws the whole line again through the
- * request as it now stands and re-scores it in the same job.
- */
-const FROZEN_POLICY_NOTE =
-  "A via point and an avoid area change the request, not the line: the stored route was " +
-  "drawn under a routing policy frozen when the plan began. Re-route draws the whole line " +
-  "again through them, with the vector it was drawn with, and re-scores it.";
-
-/** Why the button is off for a repaired plan, rather than a button that fails when pressed. */
-const NOTHING_TO_ROUTE =
-  "This plan has no start and end to route between: a repaired route is your own line.";
-
-function routable(plan: Plan | null): boolean {
-  return Boolean(plan?.request?.start && plan.request.end);
+/** A set with one member's presence flipped: what a layer switch does. */
+function toggled<T>(set: Set<T>, member: T): Set<T> {
+  const next = new Set(set);
+  if (!next.delete(member)) next.add(member);
+  return next;
 }
 
 export default function App() {
@@ -91,23 +75,32 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const [start, setStart] = useState("37.7955,-122.3937");
-  const [end, setEnd] = useState("37.7715,-122.4686");
-  const [date, setDate] = useState("2026-09-15");
-  const [startTime, setStartTime] = useState("08:00");
-  // `null` until the person picks: the default follows the profile, which may load after the
-  // form renders (lib/vector.ts).
-  const [vectorPick, setVectorPick] = useState<VectorChoice | null>(null);
   const savedFit = hasSavedFit(profile);
-  const vector = effectiveChoice(vectorPick, savedFit);
 
   // Direct manipulation (scope 10.3). `selection` is a pair of distances and never a
   // segment id: `segment_id` is positional, so an id read before an edit names different
   // ground after one (M11.3), and the write endpoints take metres for that reason.
   const [drawMode, setDrawMode] = useState<DrawMode>(null);
   const [vertices, setVertices] = useState<Vertex[]>([]);
-  const [selection, setSelection] = useState<(Selection & { id: string }) | null>(null);
+  const [selection, setSelection] = useState<NamedSelection | null>(null);
   const [cursorM, setCursorM] = useState<number | null>(null);
+  // Whether a via or an avoid area is followed by the re-route that makes the line obey it.
+  const [rerouteAfter, setRerouteAfter] = useState(true);
+
+  // What the map draws besides the route. The overlays start off: they colour the ground the
+  // tiers are read against, so they are there when asked for.
+  const [overlays, setOverlays] = useState<Set<Overlay>>(new Set());
+  const [places, setPlaces] = useState(
+    () => new Set(PLACE_KINDS.filter((each) => each.shown).map((each) => each.kind)),
+  );
+  const [showPassedOver, setShowPassedOver] = useState(true);
+  const [found, setFound] = useState<{ found: FoundAlternatives | null; reason: string | null } | null>(null);
+  const [activeOption, setActiveOption] = useState<string | null>(null);
+  const passed = useMemo(() => passedOver(plan), [plan]);
+  const options = useMemo<Option[]>(
+    () => [...askedOptions(found?.found ?? null), ...(showPassedOver ? passed : [])],
+    [found, passed, showPassedOver],
+  );
 
   const timer = useRef<number | null>(null);
 
@@ -134,9 +127,20 @@ export default function App() {
     refreshPlans();
   }, [refreshPlans]);
 
+  const shownId = useRef<string | null>(null);
   const openPlan = useCallback((id: string) => {
     setError(null);
     setPlanId(id);
+    setActiveOption(null);
+    // Distances along one plan's line name nothing on another's. The same plan back from an
+    // edit keeps them, so that Lock can be followed by Unlock on the same stretch.
+    if (shownId.current !== id) {
+      setSelection(null);
+      setCursorM(null);
+      // On a phone the list of plans is a long way under the map it opens one on.
+      document.querySelector(".map")?.scrollIntoView({ block: "nearest" });
+    }
+    shownId.current = id;
     api
       .plan(id)
       .then(setPlan)
@@ -154,8 +158,21 @@ export default function App() {
       .catch(() => setMeasured(null));
   }, [plan, planId]);
 
+  useEffect(() => {
+    setFound(null);
+    if (!plan || !planId) return;
+    let current = true;
+    api.alternatives
+      .read(planId)
+      .then((answer) => current && setFound(answer))
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [plan, planId]);
+
   const poll = useCallback(
-    (jobId: string) => {
+    (jobId: string, then?: () => void) => {
       if (timer.current !== null) window.clearInterval(timer.current);
       timer.current = window.setInterval(async () => {
         try {
@@ -164,9 +181,11 @@ export default function App() {
           if (view.status !== "running") {
             window.clearInterval(timer.current!);
             timer.current = null;
-            setBusy(false);
             refreshPlans();
             if (view.plan_id) openPlan(view.plan_id);
+            // The second half of a gesture only follows a first half that worked.
+            if (then && view.status === "complete") then();
+            else setBusy(false);
           }
         } catch (e) {
           window.clearInterval(timer.current!);
@@ -186,11 +205,11 @@ export default function App() {
     [],
   );
 
-  async function submit() {
+  async function submit(form: RequestForm) {
     setError(null);
     setBusy(true);
     try {
-      const view = await api.submit(planBody({ start, end, date, startTime, vector }));
+      const view = await api.submit(requestBody(form));
       setJob(view);
       poll(view.job_id);
     } catch (e) {
@@ -200,14 +219,18 @@ export default function App() {
   }
 
   /**
-   * One path for all five gestures.
+   * One path for every gesture.
+   *
+   * `then` is the re-route after a via or an avoid area. It goes out as its own job once the
+   * first is stored, because that is what the two are on the server: the request is edited
+   * whether or not a router answers, and a router that is down must not lose the via.
    *
    * Every refusal the server makes on purpose — a range with no length, a polygon over the
    * cap with its size in square kilometres — arrives as `detail` and is shown as written.
    * A UI that replaced "the polygon covers 11.4 km2, larger than the 4 km2 cap" with
    * "invalid request" would take a sentence a runner can act on and return one they cannot.
    */
-  async function edit(send: (id: string) => Promise<JobView>) {
+  async function edit(send: (id: string) => Promise<JobView>, line = false) {
     if (!planId) return;
     setError(null);
     setBusy(true);
@@ -216,7 +239,8 @@ export default function App() {
     try {
       const view = await send(planId);
       setJob(view);
-      poll(view.job_id);
+      const follow = line && rerouteAfter && routable(plan);
+      poll(view.job_id, follow ? () => void edit((id) => api.edit.reroute(id)) : undefined);
     } catch (e) {
       setBusy(false);
       setError((e as Error).message);
@@ -225,46 +249,38 @@ export default function App() {
 
   function onVertex(vertex: Vertex) {
     if (drawMode === "via") {
-      void edit((id) => api.edit.via(id, { at: `${vertex.lat},${vertex.lng}` }));
+      addVia(`${vertex.lat},${vertex.lng}`);
       return;
     }
     setVertices((current) => [...current, vertex]);
   }
 
-  function useDrawnArea() {
-    const polygon = polygonFromVertices(vertices);
-    if (!polygon) {
-      setError("An avoid area needs at least three corners.");
-      return;
-    }
-    void edit((id) => api.edit.avoid(id, { polygon }));
+  function addVia(at: string, atM?: number) {
+    void edit((id) => api.edit.via(id, atM === undefined ? { at } : { at, at_m: atM }), true);
   }
 
-  function useDrawnLine() {
-    const alternative = lineFromVertices(vertices);
-    if (!alternative || !selection) {
-      setError("Pick a stretch on the map, then click along the line you want instead.");
-      return;
-    }
-    void edit((id) =>
-      api.edit.choose(id, {
-        start_m: selection.startM,
-        end_m: selection.endM,
-        alternative,
+  /** A stretch, whoever named it: the map, the strip, the two boxes or the list of flags. */
+  function select(range: Selection, extend = false) {
+    if (!plan) return;
+    const both = extend && selection;
+    setSelection(
+      selectionOf(plan, {
+        startM: both ? Math.min(selection.startM, range.startM) : range.startM,
+        endM: both ? Math.max(selection.endM, range.endM) : range.endM,
       }),
     );
-  }
-
-  /** A stretch named by distance rather than clicked: a difference between two versions. */
-  function selectStretch(startM: number, endM: number) {
-    const id = `${(startM / 1000).toFixed(2)}–${(endM / 1000).toFixed(2)} km`;
-    setSelection({ id, startM, endM });
   }
 
   /** The same day and hour, so what changes is what the preference changed. */
   function rescoreWithProfile() {
     const day = plan?.request?.date ?? plan?.etas[0]?.slice(0, 10);
     if (day) void edit((id) => api.edit.refresh(id, { date: day, saved_profile: true }));
+  }
+
+  function pickOption(key: string | null) {
+    setActiveOption(key);
+    const option = options.find((each) => each.key === key);
+    if (option) select(option);
   }
 
   return (
@@ -299,151 +315,30 @@ export default function App() {
       ) : (
         <div className="layout">
           <aside className="side">
-            <section className="panel">
-              <h2>Plan a route</h2>
-              <label>
-                From <input value={start} onChange={(e) => setStart(e.target.value)} />
-              </label>
-              <label>
-                To <input value={end} onChange={(e) => setEnd(e.target.value)} />
-              </label>
-              <label>
-                Date <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-              </label>
-              <label>
-                Start{" "}
-                <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
-              </label>
-              <fieldset className="vector" role="radiogroup" aria-label="Draw with">
-                <legend>Draw with</legend>
-                {vectorOptions(savedFit).map((option) => (
-                  <label key={option.choice} className="choice">
-                    <input
-                      type="radio"
-                      name="vector"
-                      value={option.choice}
-                      checked={vector === option.choice}
-                      onChange={() => setVectorPick(option.choice)}
-                    />{" "}
-                    {option.label}
-                  </label>
-                ))}
-              </fieldset>
-              <button onClick={submit} disabled={busy}>
-                {busy ? "planning…" : "Plan"}
-              </button>
-            </section>
+            <PlanForm savedFit={savedFit} busy={busy} onPlan={(form) => void submit(form)} />
 
             {plan && planId && (
-              <section className="panel">
-                <h2>Edit this plan</h2>
-                {selection ? (
-                  <p className="small">
-                    {selection.id} · {(selection.startM / 1000).toFixed(2)}–
-                    {(selection.endM / 1000).toFixed(2)} km
-                  </p>
-                ) : (
-                  <p className="muted small">Click a segment on the map to select a stretch.</p>
-                )}
-                <div className="row">
-                  <button
-                    disabled={busy || !selection}
-                    onClick={() =>
-                      selection &&
-                      void edit((id) =>
-                        api.edit.lock(id, {
-                          start_m: selection.startM,
-                          end_m: selection.endM,
-                          reason: "locked on the map",
-                        }),
-                      )
-                    }
-                  >
-                    Lock
-                  </button>
-                  <button
-                    disabled={busy || !selection}
-                    onClick={() =>
-                      selection &&
-                      void edit((id) =>
-                        api.edit.unlock(id, {
-                          start_m: selection.startM,
-                          end_m: selection.endM,
-                          mine: true,
-                        }),
-                      )
-                    }
-                    title="Releases locks you set, leaving the loop's own reroute locks standing."
-                  >
-                    Unlock mine
-                  </button>
-                  <button
-                    disabled={busy || !selection}
-                    onClick={() => {
-                      setVertices([]);
-                      setDrawMode("alternative");
-                    }}
-                  >
-                    Replace this stretch
-                  </button>
-                </div>
-                <div className="row">
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      setVertices([]);
-                      setDrawMode("via");
-                    }}
-                  >
-                    Add a via
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      setVertices([]);
-                      setDrawMode("avoid");
-                    }}
-                  >
-                    Draw an avoid area
-                  </button>
-                  {drawMode && (
-                    <button
-                      onClick={() => {
-                        setDrawMode(null);
-                        setVertices([]);
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  )}
-                </div>
-                {drawMode === "avoid" && (
-                  <div className="row">
-                    <button disabled={busy || vertices.length < 3} onClick={useDrawnArea}>
-                      Use this area ({vertices.length})
-                    </button>
-                  </div>
-                )}
-                {drawMode === "alternative" && (
-                  <div className="row">
-                    <button disabled={busy || vertices.length < 2} onClick={useDrawnLine}>
-                      Use this line ({vertices.length})
-                    </button>
-                  </div>
-                )}
-                <div className="row">
-                  <button
-                    disabled={busy || !routable(plan)}
-                    title={routable(plan) ? undefined : NOTHING_TO_ROUTE}
-                    onClick={() => void edit((id) => api.edit.reroute(id))}
-                  >
-                    Re-route
-                  </button>
-                </div>
-                {/* Said at the button, not only in the event log the server writes. */}
-                <p className="muted small">{FROZEN_POLICY_NOTE}</p>
-                {!routable(plan) && <p className="muted small">{NOTHING_TO_ROUTE}</p>}
-              </section>
+              <EditPanel
+                plan={plan}
+                busy={busy}
+                selection={selection}
+                drawMode={drawMode}
+                vertices={vertices}
+                options={options}
+                activeOption={activeOption}
+                notes={[...(found?.found?.notes ?? []), ...(found?.reason ? [found.reason] : [])]}
+                rerouteAfter={rerouteAfter}
+                onSelect={select}
+                onDraw={(next) => {
+                  setVertices([]);
+                  setDrawMode(next);
+                }}
+                onVia={addVia}
+                onOption={pickOption}
+                onRerouteAfter={setRerouteAfter}
+                onError={setError}
+                edit={(send, line) => void edit(send, line)}
+              />
             )}
 
             {plan && planId && (
@@ -455,8 +350,7 @@ export default function App() {
                 onAct={(proposal) => void edit((id) => api.chat.act(id, proposal))}
                 onProfile={setProfile}
                 onSegment={(segment) =>
-                  setSelection({
-                    id: segment.id,
+                  select({
                     startM: segment.cum_start_m,
                     endM: segment.cum_start_m + segment.length_m,
                   })
@@ -499,7 +393,7 @@ export default function App() {
               busy={busy}
               onOpen={openPlan}
               onRefresh={(body) => void edit((id) => api.edit.refresh(id, body))}
-              onStretch={selectStretch}
+              onStretch={(startM, endM) => select({ startM, endM })}
             />
 
             <PreferencePanel
@@ -519,10 +413,42 @@ export default function App() {
               vertices={vertices}
               selection={selection}
               cursorM={cursorM}
-              onPickSegment={(segment) => setSelection(segment)}
+              overlays={overlays}
+              places={places}
+              options={options}
+              activeOption={activeOption}
+              canEdit={!busy}
+              onPickSegment={select}
               onVertex={onVertex}
+              onPickOption={pickOption}
+              onDragVia={(vertex, atM) => addVia(`${vertex.lat},${vertex.lng}`, atM)}
             />
-            <Timeline plan={plan} cursorM={cursorM} onCursor={setCursorM} />
+            {plan && (
+              <LayerBar
+                plan={plan}
+                overlays={overlays}
+                places={places}
+                passedOver={passed.length}
+                showPassedOver={showPassedOver}
+                onOverlay={(overlay) => setOverlays((current) => toggled(current, overlay))}
+                onPlace={(kind) => setPlaces((current) => toggled(current, kind))}
+                onPassedOver={() => setShowPassedOver((current) => !current)}
+              />
+            )}
+            <Timeline
+              plan={plan}
+              cursorM={cursorM}
+              selection={selection}
+              onCursor={setCursorM}
+              onSelect={select}
+            />
+            {plan && (
+              <StartSlider
+                plan={plan}
+                busy={busy}
+                onUse={(at) => void edit((id) => api.edit.start(id, { at }))}
+              />
+            )}
             {plan && (
               <div className="panels">
                 <MetricsPanel plan={plan} />

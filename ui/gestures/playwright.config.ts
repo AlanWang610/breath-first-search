@@ -56,8 +56,10 @@ export const LABELS_DIR = path.join(WORK_DIR, "labels");
  */
 export const PROFILE_PATH = path.join(WORK_DIR, "profile", "profile.yaml");
 
-/** Settable, because two checkouts on one machine may run this suite at the same time; each
- *  then needs its own `TMPDIR` as well, which is what `WORK_DIR` is under. */
+/**
+ * Settable so that two shards, or two checkouts, can run at once: each needs a port of its
+ * own and, through `TMPDIR`, a `WORK_DIR` of its own. `ui/README.md` has the command.
+ */
 export const PORT = Number(process.env.LONGRUN_GESTURES_PORT ?? 8123);
 export const BASE_URL = `http://127.0.0.1:${PORT}`;
 

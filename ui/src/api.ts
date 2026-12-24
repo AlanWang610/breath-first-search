@@ -15,6 +15,7 @@
  */
 import type { AnswerBody } from "./lib/review";
 import type { MetricRow, VerdictBody } from "./lib/verdict";
+import { refusalText } from "./lib/request";
 
 export interface Health {
   ok: boolean;
@@ -117,12 +118,63 @@ export interface TradeOff {
   chosen?: string | null;
 }
 
+export interface ScorerResult {
+  name: string;
+  flags: Flag[];
+  /** Per segment, plus one `route` row and - for the sweep - one `start@HH:MM` row an hour. */
+  measurements?: { segment_id: string; values: Record<string, unknown> }[];
+  coverage?: CoverageEntry[];
+}
+
+/** `core.models.waypoint.PlanWaypoint`. `position` is the place, `cum_dist_m` where you pass it. */
+export interface PlanWaypoint {
+  position: { lat: number; lon: number };
+  kind: string;
+  label: string;
+  cum_dist_m: number;
+  scorer: string;
+  offset_m?: number | null;
+  eta?: string | null;
+  detail?: string | null;
+}
+
+/** One round's stretch and the lines it passed over; `start_m` is null once the ground moved. */
+export interface Attempt {
+  round: number;
+  segment_id: string;
+  start_m: number | null;
+  end_m: number | null;
+  options: {
+    option: string;
+    points: [number, number][];
+    length_delta_m: number;
+    score_deltas: { scorer: string; tier: number; hard: number; soft: number; severity: number }[];
+  }[];
+}
+
+/** `core.plan.alternatives.StretchAlternatives`: every delta is the option minus the line. */
+export interface FoundAlternatives {
+  start_m: number;
+  end_m: number;
+  options: {
+    option: string;
+    start_m: number;
+    end_m: number;
+    points: [number, number][];
+    length_delta_m: number;
+    tiers: { tier: number; hard: number; severity: number }[];
+    changes: string[];
+    better: boolean;
+  }[];
+  notes: string[];
+}
+
 export interface Plan {
   id: string;
   status: string;
   route: { id: string; points: RoutePoint[]; length_m?: number };
   segments: Segment[];
-  results: { name: string; flags: Flag[] }[];
+  results: ScorerResult[];
   etas: string[];
   residual_flags: Flag[];
   trade_offs: TradeOff[];
@@ -132,6 +184,10 @@ export interface Plan {
   metrics: Partial<Metrics>;
   elevation: { gain_m: number; loss_m: number; has_elevation: boolean } | null;
   profile: Record<string, { value: unknown; provenance: string; weight: number }>;
+  /** Places the scorers found, merged by the pipeline. Absent on a plan from before M10. */
+  waypoints?: PlanWaypoint[];
+  /** What each round of the loop tried. Absent on a plan stored before it was recorded. */
+  attempts?: Attempt[];
   /** Only the part of `Manifest` the page reads. Optional: a plan's JSON is hand-typed here. */
   manifest?: { drawn_with?: DrawnWith | null };
   /**
@@ -142,6 +198,11 @@ export interface Plan {
     date?: string;
     start?: { lat: number; lon: number } | null;
     end?: { lat: number; lon: number } | null;
+    loop?: boolean;
+    /** What the person asked for on the map, drawn back on it until a re-route obeys it. */
+    via?: { lat: number; lon: number }[];
+    avoid_polygons?: { type: "Feature"; geometry: unknown }[];
+    locked?: { start_m: number; end_m: number; reason?: string | null; source?: string }[];
   };
 }
 
@@ -404,7 +465,7 @@ async function answered(path: string, init?: RequestInit): Promise<Response> {
     let detail = `${response.status} ${response.statusText}`;
     try {
       const body = await response.json();
-      if (body && typeof body.detail === "string") detail = body.detail;
+      detail = refusalText(body?.detail) ?? detail;
     } catch {
       /* a non-JSON error body is still an error; keep the status line */
     }
@@ -529,6 +590,18 @@ export const api = {
     ) => write(id, "refresh", body),
     /** Draw the line again through the stored request - what makes a via and an avoid count. */
     reroute: (id: string, body: { only?: string[] } = {}) => write(id, "reroute", body),
+    /** The slider's hour, on the plan's own date: only what reads the clock is re-scored. */
+    start: (id: string, body: { at: string }) => write(id, "start", body),
+  },
+  /** Other ways past a stretch. A job, but not an edit: it changes no plan. */
+  alternatives: {
+    find: (id: string, body: { start_m: number; end_m: number; k?: number }) =>
+      write(id, "alternatives", body),
+    /** The last ones found, or null with the reason when the line has moved since. */
+    read: (id: string) =>
+      call<{ found: FoundAlternatives | null; reason: string | null }>(
+        `/api/plans/${encodeURIComponent(id)}/alternatives`,
+      ),
   },
 };
 
