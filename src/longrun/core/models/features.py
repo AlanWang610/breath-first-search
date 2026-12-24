@@ -16,7 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from longrun.core.models.coverage import Confidence, CoverageEntry, Tier
 
-FeatureKind = Literal["closures", "trail_status", "access_hours", "speed_survey"]
+#: `park_facility` is a fountain or a toilet in a city's own list (scope 7.5): the one kind that
+#: is optional, so a place nobody claims it for is not a gap in a plan's coverage.
+FeatureKind = Literal["closures", "trail_status", "access_hours", "speed_survey", "park_facility"]
 
 #: Above this, a record must have come from a structured feed rather than extraction.
 MAX_EXTRACTION_CONFIDENCE = 0.5
@@ -99,7 +101,7 @@ class Feature(BaseModel):
         so. The same holds for a measure on anything but a survey.
         """
         if self.hours is not None:
-            if self.kind != "access_hours":
+            if self.kind not in ("access_hours", "park_facility"):
                 raise ValueError(f"only an access_hours record carries hours, not {self.kind}")
             if not self.hours.strip():
                 raise ValueError("an hours rule cannot be blank")

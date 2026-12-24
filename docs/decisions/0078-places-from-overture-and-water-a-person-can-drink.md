@@ -27,6 +27,13 @@ Two faults were found on the way:
   reader of both sources, used by `services_along`, `resupply_schedule` and
   `start_time_optimizer`. The same place in both is one row, OSM's, because OSM has the hours:
   within 40 m in one category, or 150 m with one name.
+- **A city's own list is a third source** (scope §7.5: "local park-facility datasets as optional
+  adapters"). A new adapter kind, `park_facility`, read at plan time through the same catalog
+  and registry as closures: San Francisco (fountains and toilets, with hours), Tempe and
+  Seattle (fountains) and New York (restrooms). Optional means a city nobody has a list for is
+  not asked and not reported as a gap. Looked at and not adopted: Boston's park features and
+  Portland's restrooms do not say when they were last updated, which the catalog refuses, and
+  New York's fountains were last updated in July 2024.
 - **Overture publishes no opening hours**, so a place only it knows is "hours unknown" at the
   ETA, never open.
 - **Medical** is hospitals, clinics and urgent care within 2 km. With no places layer it is a

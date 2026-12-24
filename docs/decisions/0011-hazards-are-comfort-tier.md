@@ -70,6 +70,15 @@ choose to accept. Nothing in §7.6's list makes a route unrunnable on its own.
   §8.2's weighting exists to say that a problem at 80 km hurts more than the same problem at
   8 km, and a flood warning is at neither.
 
+## Addendum, 2026-12-24: wind on a bridge
+
+Scope §7.6 lists "bridges with no walkway or high wind exposure". The second half is now
+measured: a run of bridge of 100 m or more has the forecast wind read at the runner's arrival,
+and from 10.8 m/s (24 mph, Beaufort force 6) it is `bridge_high_wind`, soft and in COMFORT for
+the reason above. It is once per bridge, whether or not the bridge has a footway. A long bridge
+with no forecast at the ETA is an unchecked coverage row. The threshold is mean wind over open
+ground, so it is set a step below the force at which walking becomes hard.
+
 ## What would make us revisit
 
 **A hazard that is genuinely impassable rather than unpleasant.** A confirmed ford of a

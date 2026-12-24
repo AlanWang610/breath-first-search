@@ -371,6 +371,86 @@ adopted:
     licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/ff96fc208cbc40afbe696435c53df011?f=json"}
     survey: {read_on: 2026-12-24, rows: 4, updated: 2026-12-22, max_staleness_days: 90}
 
+  # --- park facilities (ADR 0078) -------------------------------------------
+  #
+  # A city's own fountains and toilets, for `services_along` beside OSM's. `category` is one
+  # of the kinds `core/scorers/services.py` reads. Nothing here closes a route, so a list a
+  # year old is worth having where a closure list a month old is not.
+
+  # San Francisco: Recreation and Parks, the Port, the Library, the PUC and the Pit Stops in
+  # one table, with the hours the place around each is open. Rows not open to the public are
+  # left out. Every row but eleven is open daily, which is what the hours template says.
+  - name: portal.socrata.sf-bathrooms-and-water
+    jurisdiction: tiger:place:0667000
+    kind: park_facility
+    platform: socrata
+    domain: data.sf.gov
+    dataset: wfq4-upmv
+    source: portal_sf_facilities
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: point}
+    category:
+      kind: map
+      field: resource_type
+      values: {restroom: toilets, drinking_water: drinking_water}
+    hours: {kind: template, template: "Mo-Su {public_access_hours_open}-{public_access_hours_close}"}
+    ref: {kind: field, field: uid}
+    label: {kind: field, field: name}
+    where: "access = 'publicly_accessible' AND public_access_days = 'Daily'"
+    licence: {id: PDDL, read_on: 2026-12-24, from: "https://data.sf.gov/api/views/wfq4-upmv.json"}
+    survey: {read_on: 2026-12-24, rows: 515, updated: 2026-12-01, max_staleness_days: 400}
+
+  - name: portal.arcgis.tempe-park-drinking-fountains
+    jurisdiction: tiger:place:0473000
+    kind: park_facility
+    platform: arcgis
+    domain: services.arcgis.com
+    dataset: /lQySeXwbBg53XWDi/arcgis/rest/services/Drinking_Fountains_-_Parks_App_-_Public_View/FeatureServer/0
+    source: portal_tempe
+    zone: America/Phoenix
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: drinking_fountain}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: template, template: "{Park} Park fountain"}
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/572134b2b4994c83a77c5004ea389438?f=json"}
+    survey: {read_on: 2026-12-24, rows: 129, updated: 2025-11-04, max_staleness_days: 1100}
+
+  # Seattle turns some fountains off for the winter and says which; those are left out, and
+  # so are the ones it lists as planned or taken away.
+  - name: portal.arcgis.seattle-park-drinking-fountains
+    jurisdiction: tiger:place:5363000
+    kind: park_facility
+    platform: arcgis
+    domain: services.arcgis.com
+    dataset: /ZOyb2t4B0UYuYNYH/arcgis/rest/services/Drinking_Fountain/FeatureServer/0
+    source: portal_seattle_parks
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: drinking_fountain}
+    ref: {kind: field, field: GLOBALID}
+    label: {kind: template, template: "{PARK} fountain"}
+    where: "LIFE_CYCLE_CODE IN ('A', 'N') AND (CURRENT_STATUS IS NULL OR CURRENT_STATUS <> 'OFF')"
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/703a15f2fd924cb4beab92b0c28d7c07?f=json"}
+    survey: {read_on: 2026-12-24, rows: 226, updated: 2026-12-21, max_staleness_days: 400}
+
+  # New York's restrooms, parks and libraries together. Hours are prose ("8am-4pm, Open
+  # later seasonally"), so a restroom only this table knows is "hours unknown" at the ETA.
+  - name: portal.socrata.nyc-public-restrooms
+    jurisdiction: tiger:place:3651000
+    kind: park_facility
+    platform: socrata
+    domain: data.cityofnewyork.us
+    dataset: i7jb-7jku
+    source: portal_nyc_restrooms
+    zone: America/New_York
+    geometry: {kind: field, field: location_1}
+    category: {kind: const, value: toilets}
+    detail: {kind: template, template: "{operator}; {open}; {hours_of_operation}"}
+    label: {kind: field, field: facility_name}
+    where: "status = 'Operational'"
+    licence: {id: null, read_on: 2026-12-24, from: "https://data.cityofnewyork.us/api/views/i7jb-7jku.json"}
+    survey: {read_on: 2026-12-24, rows: 1100, updated: 2026-11-04, max_staleness_days: 400}
+
   # --- trail status (ADR 0077) ----------------------------------------------
   #
   # Scope 7.6's "USFS/BLM alert pages, state park systems", where the agency publishes the

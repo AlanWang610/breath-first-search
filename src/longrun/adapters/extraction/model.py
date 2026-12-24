@@ -88,10 +88,17 @@ EXTRACTION_CEILING_REASON = "tier-4 extraction ceiling reached for this plan"
 #: and a reading of prose has neither, so tier 4 refuses it rather than inventing one.
 TIER_FOUR_KINDS = ("closures", "trail_status", "access_hours")
 
-SPEED_SURVEY_REASON = (
-    "tier 4 does not read speed surveys: a survey is a measured speed along a line, and a "
-    "page reading has neither"
-)
+#: Why a kind outside `TIER_FOUR_KINDS` is not read, said in the coverage row.
+NOT_READ_REASONS = {
+    "speed_survey": (
+        "tier 4 does not read speed surveys: a survey is a measured speed along a line, and a "
+        "page reading has neither"
+    ),
+    "park_facility": (
+        "tier 4 does not read park facilities: a fountain is a point on a map, and a page "
+        "reading has none"
+    ),
+}
 
 #: The closed set a notice's category is read into. The first four are `trail_status`'s
 #: `SERIOUS_CATEGORIES`, so a page's "closed" ranks as a feed's does; anything a model
@@ -361,7 +368,7 @@ class ModelExtractor:
         from longrun.adapters.base import AdapterResult
 
         if request.kind not in TIER_FOUR_KINDS:
-            return AdapterResult(reason=SPEED_SURVEY_REASON)
+            return AdapterResult(reason=NOT_READ_REASONS[request.kind])
         rows = self.book.select(request)
         if rows:
             return _merged([self._one(row, request, ctx) for row in rows])
@@ -802,9 +809,9 @@ __all__ = [
     "READING_TEXT_LIMIT",
     "READ_TOOL",
     "NO_FETCHER_REASON",
+    "NOT_READ_REASONS",
     "NO_READER_REASON",
     "SCRIPT_DRAWN_REASON",
-    "SPEED_SURVEY_REASON",
     "TIER_FOUR_KINDS",
     "WHOLE_JURISDICTION",
     "ExtractedClosure",
