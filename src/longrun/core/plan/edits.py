@@ -26,7 +26,7 @@ from collections.abc import Sequence
 from datetime import datetime, time
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.geo.gpx import haversine_m, normalize
+from longrun.core.geo.gpx import haversine_m, joined
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.request import LockedRange, LockSource
 from longrun.core.routing.base import NoRouteError
@@ -200,14 +200,10 @@ def splice(route: Route, start_m: float, end_m: float, replacement: Route) -> Ro
             f"splicing {start_m:.0f}-{end_m:.0f} m of a {route.length_m:.0f} m route would "
             f"consume one of its ends; re-route instead of splicing"
         )
-    coordinates = (
-        [(p.lat, p.lon, p.ele_m) for p in head]
-        + [(p.lat, p.lon, None) for p in replacement.points]
-        + [(p.lat, p.lon, p.ele_m) for p in tail]
-    )
+    middle = [p.model_copy(update={"ele_m": None}) for p in replacement.points]
     return Route(
         id=route.id,
-        points=normalize(coordinates),
+        points=joined([*head, *middle, *tail]),
         name=route.name,
         source="edited",
     )
@@ -226,7 +222,7 @@ def rejoin(route: Route, start_index: int, end_index: int, replacement: Route) -
         *replacement.points,
         *route.points[end_index:],
     ]
-    return route.model_copy(update={"points": normalize([(p.lat, p.lon, p.ele_m) for p in points])})
+    return route.model_copy(update={"points": joined(points)})
 
 
 def carrier(plan: Plan) -> Scratchpad:

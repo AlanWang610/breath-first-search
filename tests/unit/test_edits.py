@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.request import LockedRange, PlanRequest, TimeWindow
+from longrun.core.plan.edits import rejoin
 from longrun.core.plan.scratchpad import Scratchpad
 
 
@@ -305,3 +306,37 @@ def test_a_redraw_passes_the_points_that_gave_the_line_its_length() -> None:
     closed = Asked(closed=True)
     redraw(pad, closed)  # type: ignore[arg-type]
     assert [p.lat for p in closed.calls[-1]] == [ends[0].lat, theirs.lat, ends[1].lat]
+
+
+# --- a detour knows its way ids too (ADR 0090) --------------------------------
+
+
+def _on(route: Route, way: int | None) -> Route:
+    return route.model_copy(
+        update={"points": [p.model_copy(update={"way_id": way}) for p in route.points]}
+    )
+
+
+def test_a_detour_cut_into_a_drawn_line_keeps_the_way_every_point_is_on() -> None:
+    """A line that lost its way ids at a splice is matched to the map again, and that was two
+    of a candidate's ten seconds on a 23 km loop."""
+    line, ends = _on(_straight_route(), 10), _straight_route().points[3:7]
+    aside = [
+        ends[0],
+        *(p.model_copy(update={"lat": p.lat + 0.001}) for p in ends[1:3]),
+        ends[3],
+    ]
+    detour = _on(Route(id="d", points=aside), 20)
+
+    out = rejoin(line, 3, 6, detour)
+
+    # Where the lines meet, the point is on the way being entered.
+    assert [p.way_id for p in out.points] == [10, 10, 10, 20, 20, 20, 10, 10, 10, 10, 10, 10]
+    marks = [p.cum_dist_m for p in out.points]
+    assert marks == sorted(marks) and out.length_m > line.length_m
+
+
+def test_a_detour_nobody_matched_leaves_the_line_to_be_matched() -> None:
+    line = _on(_straight_route(), 10)
+    detour = _on(Route(id="d", points=_straight_route().points[3:7]), None)
+    assert None in {p.way_id for p in rejoin(line, 3, 6, detour).points}

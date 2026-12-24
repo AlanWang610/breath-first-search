@@ -435,3 +435,34 @@ def test_two_fully_covered_tiles_average_to_one_rather_than_overflowing() -> Non
         cell_m=1.0,
     )
     assert coverage.layers[DEM_LAYER].valid_fraction == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("resolutions", "cell"),
+    [
+        ({"lidar": 2.0, "canopy": 2.4, "dem": 10.0}, 2.0),
+        ({"lidar": 1.8, "dem": 10.0}, 2.0),
+        ({"lidar": 0.9, "canopy": 2.4}, 1.0),
+        ({"dem": 10.0}, 2.0),
+        # A store that cannot say how fine it is has not said it is coarse.
+        ({"dem": None}, 1.0),
+        ({}, 1.0),
+    ],
+)
+def test_the_grid_is_no_finer_than_the_finest_raster(
+    ctx: Any, resolutions: dict[str, float | None], cell: float
+) -> None:
+    from longrun.core.geo.dsm import LIDAR_LAYER, cell_for
+
+    names = {"lidar": LIDAR_LAYER, "canopy": CANOPY_LAYER, "dem": DEM_LAYER}
+    held = {names[key]: value for key, value in resolutions.items()}
+
+    class Rasters:
+        def has_layer(self, layer: str) -> bool:
+            return layer in held
+
+        def resolution_m(self, layer: str) -> float | None:
+            return held[layer]
+
+    ctx.rasters = Rasters()
+    assert cell_for(ctx) == cell

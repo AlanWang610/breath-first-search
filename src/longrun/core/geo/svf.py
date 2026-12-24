@@ -30,11 +30,11 @@ import numpy as np
 from longrun.core.geo.dsm import (
     BUILDINGS_LAYER,
     CANOPY_LAYER,
-    DEFAULT_CELL_M,
     DEM_LAYER,
     LayerContribution,
     accumulate_coverage,
     build_tile,
+    cell_for,
     tile_rows_cols,
     tile_specs,
 )
@@ -107,7 +107,7 @@ def corridor_horizons(
     ctx: ScorerContext,
     *,
     settings: RaycastSettings | None = None,
-    cell_m: float = DEFAULT_CELL_M,
+    cell_m: float | None = None,
     layers: tuple[str, ...] = (DEM_LAYER, CANOPY_LAYER, BUILDINGS_LAYER),
 ) -> CorridorHorizons:
     """Cast a horizon profile at every route point, tile by tile.
@@ -117,6 +117,7 @@ def corridor_horizons(
     less shade than there may be, and report having done so. A caller that treats
     `support` as decoration turns "we could not tell" back into "there is nothing there".
     """
+    cell_m = cell_m if cell_m is not None else cell_for(ctx)
     keys = [(point.lon, point.lat) for point in route.points]
     skylines = _HELD.setdefault(ctx.rasters, {})
     # A line whose skylines are mostly cast already is cheapest at full resolution, and a

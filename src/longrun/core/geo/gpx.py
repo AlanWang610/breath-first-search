@@ -12,7 +12,7 @@ is expressed in distance along the route.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, cast
 
@@ -90,6 +90,27 @@ def normalize(
             continue
         total += step
         out.append(RoutePoint(lat=lat, lon=lon, ele_m=ele, cum_dist_m=total))
+    return out
+
+
+def joined(points: Iterable[RoutePoint], dedupe_m: float = DEFAULT_DEDUPE_M) -> list[RoutePoint]:
+    """Points taken from two lines, measured again as one.
+
+    `normalize` for points that already know something: the way a router drew them along goes
+    with them, so a line with a detour cut into it need not be matched to the map again (ADR
+    0090). Where the lines meet, two points stand on one spot, and the one kept is on the way
+    being *entered*, which is the second line's.
+    """
+    out: list[RoutePoint] = []
+    total = 0.0
+    for point in points:
+        if out:
+            step = haversine_m(out[-1].lat, out[-1].lon, point.lat, point.lon)
+            if step < dedupe_m:
+                out[-1] = out[-1].model_copy(update={"way_id": point.way_id})
+                continue
+            total += step
+        out.append(point.model_copy(update={"cum_dist_m": total}))
     return out
 
 

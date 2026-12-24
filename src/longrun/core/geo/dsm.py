@@ -64,9 +64,31 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Route
 
 #: Working resolution. ADR 0003: 1 m is affordable, and scope 7.4 asks for it "where
-#: LiDAR exists". Fixed rather than derived from the source raster, because deriving it
-#: would make the grid depend on which DEM tile happened to answer.
+#: LiDAR exists". `cell_for` takes the coarser one when nothing in the store is finer.
 DEFAULT_CELL_M = 1.0
+
+#: The resolution scope 5 names for the surface model, and what a staged region holds.
+COARSE_CELL_M = 2.0
+
+
+def cell_for(ctx: ScorerContext) -> float:
+    """The grid a plan's surface is built on: 1 m, or 2 m where no raster is finer than that.
+
+    Asked of the store once and not of each tile, so one plan has one grid and it does not
+    depend on which file happened to answer. A staged region keeps lidar at 2 m and canopy at
+    2.4 m (ADR 0089), and warping those onto a 1 m grid drew every source cell four times:
+    two thirds of the processor time of an 88 km plan, for no new ground (ADR 0090).
+    """
+    finest = [
+        resolution
+        for layer in (LIDAR_LAYER, CANOPY_LAYER, DEM_LAYER)
+        if ctx.rasters.has_layer(layer)
+        and (resolution := ctx.rasters.resolution_m(layer)) is not None
+    ]
+    # Published resolutions are nominal: a "1 m" Web Mercator raster is 0.9 m on the ground
+    # in Kansas and a "2 m" one is 1.8.
+    return COARSE_CELL_M if finest and min(finest) > 1.5 else DEFAULT_CELL_M
+
 
 #: Route covered by one tile before margins.
 DEFAULT_TILE_M = 2000.0
@@ -695,6 +717,7 @@ def accumulate_coverage(
 __all__ = [
     "BUILDINGS_LAYER",
     "CANOPY_LAYER",
+    "COARSE_CELL_M",
     "DEFAULT_CELL_M",
     "DEFAULT_CORRIDOR_M",
     "DEFAULT_MARGIN_M",
@@ -709,6 +732,7 @@ __all__ = [
     "LayerContribution",
     "TileSpec",
     "accumulate_coverage",
+    "cell_for",
     "build_tile",
     "building_height_m",
     "iter_dsm_tiles",
