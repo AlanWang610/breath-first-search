@@ -63,7 +63,12 @@ def _ctx(tmp_path: Any, *, wind: float | None = 2.0, cloud: float = 0.0) -> Scor
         }
         for site in sample_points(_route()):
             key = args_hash(open_meteo_args(site.lat, site.lon, day))
-            cache.put("open_meteo.forecast", key, day.isoformat(), {"hourly": hourly})
+            cache.put(
+                "open_meteo.forecast",
+                key,
+                day.isoformat(),
+                {"hourly": hourly, "hourly_units": {"wind_speed_10m": "m/s"}},
+            )
     return ScorerContext(
         layers=FileLayerStore(tmp_path),
         rasters=FileRasterStore(tmp_path),

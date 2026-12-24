@@ -142,6 +142,10 @@ _UOM_SCALE: dict[str, float] = {
     "wmoUnit:km_h-1": 1.0 / 3.6,
 }
 
+#: Open-Meteo states its units per response, and unasked its wind is in km/h. Read rather than
+#: asked for, because a unit in the request would change every recorded key.
+_OPEN_METEO_WIND_SCALE: dict[str, float] = {"km/h": 1.0 / 3.6, "m/s": 1.0}
+
 _DURATION = re.compile(r"^P(?:(?P<days>\d+)D)?(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?)?$")
 
 
@@ -513,6 +517,13 @@ def parse_open_meteo(payload: dict[str, Any]) -> list[HourlyPoint]:
         "cloud_cover_pct": hourly.get("cloud_cover") or [],
         "precip_probability_pct": hourly.get("precipitation_probability") or [],
     }
+    unit = (payload.get("hourly_units") or {}).get("wind_speed_10m", "km/h")
+    # A unit nobody here can read is no wind rather than a wrong one.
+    scale = _OPEN_METEO_WIND_SCALE.get(unit)
+    columns["wind_speed_ms"] = [
+        None if value is None or scale is None else float(value) * scale
+        for value in columns["wind_speed_ms"]
+    ]
     out: list[HourlyPoint] = []
     for i, stamp in enumerate(stamps):
         try:
@@ -698,15 +709,20 @@ def _open_meteo_site(site: ForecastSite, ctx: ScorerContext, days: Sequence[date
     return SiteForecast(site=site, provider="open-meteo", provider_detail="open-meteo", hours=hours)
 
 
-def _describe(exc: Exception) -> str:
+def describe_failure(exc: Exception) -> str:
     """A short cause, fit for a coverage line in a plan sheet.
 
-    Deliberately without the cache key: two sites missing from the same cassette are one
-    fact for a reader, and including the args hash makes them two different strings that
-    cannot be deduplicated. The full key is still in the `CacheMiss` a caller can catch.
+    Deliberately without the cache key or the request URL: two sites missing from the same
+    cassette, or refused by the same service, are one fact for a reader, and a string with
+    each one's coordinates in it is two that cannot be deduplicated.
     """
     if isinstance(exc, CacheMiss):
         return "not in the cassette"
+    if isinstance(exc, BudgetExceeded):
+        return "external API budget exhausted"
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status is not None:
+        return f"HTTP {status} from {exc.response.url.host}"  # type: ignore[attr-defined]
     return f"{type(exc).__name__}: {exc}"
 
 
@@ -826,7 +842,7 @@ def route_forecast(
                 reasons.append("external API budget exhausted for this plan")
                 break
             except Exception as exc:  # network, HTTP status, cassette miss, bad payload
-                reasons.append(_describe(exc))
+                reasons.append(describe_failure(exc))
                 continue
             if candidate.covers(window):
                 answered = candidate
@@ -868,6 +884,7 @@ __all__ = [
     "SiteForecast",
     "OPEN_METEO_FIELDS",
     "as_naive_utc",
+    "describe_failure",
     "expand_intervals",
     "nws_grid_args",
     "nws_points_args",

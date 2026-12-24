@@ -207,6 +207,21 @@ def test_open_meteo_parses_to_the_same_shape() -> None:
     assert hours[0].cloud_cover_pct == 20.0
 
 
+@pytest.mark.parametrize(
+    ("unit", "expected"), [("km/h", 5.0), ("m/s", 18.0), (None, 5.0), ("knots", None)]
+)
+def test_open_meteo_wind_is_read_in_the_unit_the_response_states(
+    unit: str | None, expected: float | None
+) -> None:
+    """km/h unless asked, and stored as m/s it was 3.6 times the wind on every plan."""
+    payload: dict[str, Any] = {
+        "hourly": {"time": ["2026-09-12T14:00"], "wind_speed_10m": [18.0]},
+    }
+    if unit is not None:
+        payload["hourly_units"] = {"wind_speed_10m": unit}
+    assert parse_open_meteo(payload)[0].wind_speed_ms == expected
+
+
 def test_a_missing_open_meteo_column_is_none_not_zero() -> None:
     """Scope 12: unknown is not absent, and 0% cloud is a very different claim."""
     hours = parse_open_meteo({"hourly": {"time": ["2026-09-12T12:00"], "temperature_2m": [24.0]}})
