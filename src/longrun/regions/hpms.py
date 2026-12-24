@@ -283,6 +283,21 @@ class HpmsReport:
         )
 
 
+def vintage_of(rows: Sequence[VolumeMatch], years: Mapping[str, int]) -> str | None:
+    """`KS2025.MO2025.<hash>` - the `+aadt<vintage>` on the graph's identity.
+
+    The state-years say where the volumes came from and the hash says what was merged, which
+    is `speed_surveys.vintage_of`'s rule. The years alone kept one identity while the volumes
+    under it moved - a revised service, a changed matching rule, new OSM geometry - so a
+    route cached on the old graph was served as if it had been drawn on the new one.
+    """
+    if not rows:
+        return None
+    text = "\n".join(f"{r.way_id}|{r.aadt:.1f}" for r in sorted(rows, key=lambda r: r.way_id))
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+    return ".".join([*(f"{state}{year}" for state, year in sorted(years.items())), digest])
+
+
 def create_statements() -> list[str]:
     return [
         f"CREATE TABLE IF NOT EXISTS {TABLE} ("
@@ -350,16 +365,14 @@ def compute(
         before = {(int(w), round(float(a), 1)) for w, a in cursor.fetchall()}
 
     matches: list[VolumeMatch] = []
-    years: list[str] = []
-    for state, (year, found) in sorted(sections.items()):
+    for state in sorted(sections):
+        _, found = sections[state]
         report.sections += len(found)
-        years.append(f"{state}{year}")
         for section in found:
             matches.extend(match_section(section, _candidates(connection, section)))
     rows = resolve_conflicts(matches)
     report.matched = len(rows)
-    # Compact, because it becomes part of the graph identity: `+aadtKS2025.MO2025`.
-    report.vintage = ".".join(years) if years else None
+    report.vintage = vintage_of(rows, {state: year for state, (year, _) in sections.items()})
     for state, (_, found) in sections.items():
         report.by_state[state] = len(found)
     measured = _measured(connection, region_wkt)
@@ -394,7 +407,14 @@ def compute(
                     report.vintage or "",
                 ),
             )
-        if report.vintage is not None:
+        if report.vintage is None:
+            # No volume is merged any more, so the last build's vintage must not stay on the
+            # identity of a graph scored without one.
+            cursor.execute(
+                "DELETE FROM meta.layer_vintage WHERE layer_schema = %s AND region = %s",
+                (VINTAGE_SCHEMA, region),
+            )
+        else:
             cursor.execute(
                 "INSERT INTO meta.layer_vintage "
                 "(layer_schema, source, region, vintage, source_url) VALUES (%s, %s, %s, %s, %s) "
@@ -464,4 +484,5 @@ __all__ = [
     "query_params",
     "resolve_conflicts",
     "sections_from_geojson",
+    "vintage_of",
 ]

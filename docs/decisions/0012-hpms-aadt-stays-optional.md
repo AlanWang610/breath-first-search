@@ -88,6 +88,11 @@ one polygon) rather than a Bay Area county, because that was the region being bu
 | **match rate on OSM `trunk|primary|secondary`** | **91% of 6,578 ways** |
 | graph identity after | `2026-12-18+lts1+aadtKS2025.MO2025` |
 
+From 2026-12-24 the identity also ends in a hash of the merged volumes
+(`+aadtKS2025.MO2025.<hash>`), as a speed survey's always has. The state and year alone did
+not move when a rebuild merged different volumes, so routes cached on the old graph were
+reused on the new one. A region built before then takes the new form on its next build.
+
 91% clears the spike's 60% bar, so the feature stays. The rate is recomputed and reported in
 every build's manifest (`HpmsReport.match_rate`), so a region where it falls under 60% says
 so rather than shipping a conflation nobody checked. The same rules match it as match a

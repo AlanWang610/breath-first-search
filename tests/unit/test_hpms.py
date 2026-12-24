@@ -154,6 +154,28 @@ def test_a_conflated_volume_is_part_of_the_graph_identity() -> None:
     )
 
 
+def _volume(way: int, aadt: float) -> hpms.VolumeMatch:
+    return hpms.VolumeMatch(way, aadt, 4, "r", 2025, 100.0, 1.0, 1.0, False)
+
+
+def test_the_vintage_moves_with_the_volumes_and_not_only_with_the_year() -> None:
+    """Codex on #31: `KS2025.MO2025` alone stayed put while the volumes under it changed, so
+    a route cached on the old graph was served as one drawn on the new."""
+    years = {"MO": 2025, "KS": 2025}
+    rows = [_volume(1, 9_000), _volume(2, 4_000)]
+    vintage = hpms.vintage_of(rows, years)
+
+    assert vintage is not None and vintage.startswith("KS2025.MO2025.")
+    assert vintage == hpms.vintage_of(rows[::-1], years), "an unchanged rebuild keeps its routes"
+    assert vintage != hpms.vintage_of([_volume(1, 9_100), _volume(2, 4_000)], years)
+    assert vintage != hpms.vintage_of(rows[:1], years)
+    assert vintage != hpms.vintage_of(rows, {"MO": 2025, "KS": 2024})
+
+
+def test_no_volume_merged_is_no_vintage() -> None:
+    assert hpms.vintage_of([], {"KS": 2025}) is None
+
+
 def test_every_state_and_dc_has_a_service_code() -> None:
     assert len(hpms.USPS) == 52
     assert hpms.USPS["29"] == "MO" and hpms.USPS["20"] == "KS" and hpms.USPS["11"] == "DC"

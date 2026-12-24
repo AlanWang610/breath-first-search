@@ -916,7 +916,7 @@ def region_init(
     )
     if name not in registry:
         with REGISTRY_PATH.open("a", encoding="utf-8") as out:
-            out.write(f"\n{name}:\n  port: {port}\n  xmx: {xmx}\n")
+            out.write(f"\n{derive.quoted(name)}:\n  port: {port}\n  xmx: {xmx}\n")
     entry = load_registry()[name]
     entry.config_path.write_text(render_config(entry, spec_path), encoding="utf-8")
 
