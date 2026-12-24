@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -244,8 +245,45 @@ NO_READER_REASON = "no model is configured to read pages for tier 4"
 class TextFetcher(Protocol):
     """One adopted page's text, or an exception saying why there is none (M22.9)."""
 
-    def __call__(self, row: PageRow, request: ExtractionRequest, ctx: AdapterContext) -> str: ...
+    def __call__(
+        self, row: PageRow | SearchedPage, request: ExtractionRequest, ctx: AdapterContext
+    ) -> str: ...
 
+
+@dataclass(frozen=True)
+class SearchedPage:
+    """A page a plan's own search found (ADR 0080): what a reading needs of a `PageRow`, and
+    none of what makes one a row - nobody read its terms, its extent or who runs it."""
+
+    url: str
+    publisher: str
+    zone: str | None
+    #: What the search says the page states. Empty means it did not say.
+    kinds: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SearchedPages:
+    """What a search came back with, or why it has nothing."""
+
+    pages: tuple[SearchedPage, ...] = ()
+    reason: str | None = None
+    #: `False` when no search was made, so nothing is charged for it.
+    tried: bool = True
+
+
+class PageSearcher(Protocol):
+    """A web search for one jurisdiction's own page, within the plan's allowance.
+
+    Built in `agent/discovery.py` and handed in, as `Reader` is.
+    """
+
+    def __call__(self, request: ExtractionRequest, ctx: AdapterContext) -> SearchedPages: ...
+
+
+#: How every answer from a searched page begins its vintage - scope 7.10's "manifest entry
+#: marked unverified".
+UNVERIFIED = "UNVERIFIED page found by a web search and reviewed by nobody"
 
 #: Said when nothing was handed in to fetch a page with.
 NO_FETCHER_REASON = "nothing in this process fetches a page for tier 4"
@@ -273,6 +311,7 @@ class ModelExtractor:
         *,
         fetch: TextFetcher | None = None,
         read: Reader | None = None,
+        search: PageSearcher | None = None,
         unavailable: str = NO_READER_REASON,
         today: Callable[[], date] = date.today,
     ) -> None:
@@ -282,6 +321,7 @@ class ModelExtractor:
         self.budget = budget
         self.fetch = fetch
         self.read = read
+        self.search = search
         self.unavailable = unavailable
         #: When a reading happened, for its record - not the plan's day, which it is keyed by.
         self.today = today
@@ -292,7 +332,25 @@ class ModelExtractor:
         A jurisdiction with no page to read is a sentence, not a fetch, and charging it
         spent the plan's per-kind ceiling on places nobody could have answered for.
         """
-        return request.kind in TIER_FOUR_KINDS and bool(self.book.select(request))
+        if request.kind not in TIER_FOUR_KINDS:
+            return False
+        return bool(self.book.select(request)) or self._searches(request)
+
+    def _searches(self, request: ExtractionRequest) -> bool:
+        """Whether a search may answer: one is wired, and no person has decided this place.
+
+        A refusal in `pages.yaml` is a decision. "The city posts no closures" stays true when
+        a search proposes the city's home page.
+        """
+        from longrun.adapters.extraction.pages import _qualified
+
+        if self.search is None or self.read is None or self.book.decided(request):
+            return False
+        try:
+            _qualified(request.jurisdiction.id)
+        except ValueError:
+            return False
+        return True
 
     def memo_key(self, request: ExtractionRequest) -> tuple[str, ...]:
         """What this request would read: the pages' URLs, which join the registry's memo
@@ -305,11 +363,38 @@ class ModelExtractor:
         if request.kind not in TIER_FOUR_KINDS:
             return AdapterResult(reason=SPEED_SURVEY_REASON)
         rows = self.book.select(request)
-        if not rows:
+        if rows:
+            return _merged([self._one(row, request, ctx) for row in rows])
+        if not self._searches(request) or ctx.offline or ctx.cache.offline:
             return AdapterResult(reason=self.book.reason(request))
-        return _merged([self._one(row, request, ctx) for row in rows])
+        return self._searched(request, ctx)
 
-    def _one(self, row: PageRow, request: ExtractionRequest, ctx: AdapterContext) -> AdapterResult:
+    def _searched(self, request: ExtractionRequest, ctx: AdapterContext) -> AdapterResult:
+        """Scope 7.10's generic search-and-extract, for a place nobody has looked at.
+
+        One page, the first the search says states this kind: a second would be a second
+        reading from a pool of six, about a place whose first answer is already a guess.
+        """
+        from dataclasses import replace
+
+        from longrun.adapters.base import AdapterResult
+
+        assert self.search is not None
+        found = self.search(request, ctx)
+        page = next((p for p in found.pages if not p.kinds or request.kind in p.kinds), None)
+        if page is None:
+            why = found.reason or f"the page a search found does not state {request.kind}"
+            return AdapterResult(
+                reason=f"{self.book.reason(request)}; {why}", key_missing=not found.tried
+            )
+        result = self._one(page, request, ctx)
+        if not result.answered:
+            return replace(result, reason=f"{UNVERIFIED}: {result.reason}")
+        return replace(result, vintage=f"{UNVERIFIED}; {result.vintage}")
+
+    def _one(
+        self, row: PageRow | SearchedPage, request: ExtractionRequest, ctx: AdapterContext
+    ) -> AdapterResult:
         """One adopted page, read for one kind: a recorded reading if there is one.
 
         **Peek first** (M22.10), the way a keyed adapter with no key peeks (M17): a reading
@@ -364,7 +449,7 @@ class ModelExtractor:
         return self._from_record(record, row, request)
 
     def _from_record(
-        self, record: dict[str, Any], row: PageRow, request: ExtractionRequest
+        self, record: dict[str, Any], row: PageRow | SearchedPage, request: ExtractionRequest
     ) -> AdapterResult:
         """A recorded reading as the answer a live one was - `to_result` is pure for this."""
         from dataclasses import replace
@@ -406,7 +491,7 @@ def grounded(answer: Extraction, text: str, page_url: str) -> Extraction:
     )
 
 
-def reading_args(row: PageRow, request: ExtractionRequest) -> dict[str, str]:
+def reading_args(row: PageRow | SearchedPage, request: ExtractionRequest) -> dict[str, str]:
     """What a reading is keyed by, with the plan's day: the page, the kind, the publisher.
 
     Not the model or the prompt version - those go in the value. A golden recorded on a

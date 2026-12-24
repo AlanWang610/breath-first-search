@@ -50,3 +50,8 @@ built that path, and exploring it changed three assumptions.
 A county that publishes closures as a page and in no feed, on a route somebody runs - the
 case tier 4 exists for, which the goldens do not yet contain. Or a page format worth a
 parser (PDF), measured against the refusals it would turn into readings.
+
+## Addendum, 2026-12-24
+
+Where nobody has decided a page, a plan with a key may search for one and read it, marked
+unverified (ADR 0080). A page a person adopted or refused is handled as before.

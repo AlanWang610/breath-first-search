@@ -81,3 +81,8 @@ carries `cell_coverage` — which would give the extractor a page, exercise ever
 describes, and need no discovery step, no HTML-to-text heuristics and no crawler. If tier 4
 is ever wanted in earnest, that is the thing to try first, and it should be measured against
 the honest-absence baseline before anything is crawled.
+
+## Addendum, 2026-12-24
+
+A plan now makes a small search of its own (ADR 0080), after the path that carries its answer
+was built and tested, which is the order this decision asked for.

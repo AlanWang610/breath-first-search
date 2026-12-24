@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.adapters.base import AdapterContext
+    from longrun.adapters.extraction.model import SearchedPage
     from longrun.adapters.extraction.pages import PageRow
     from longrun.adapters.extraction.seam import ExtractionRequest
 
@@ -151,8 +152,10 @@ def page_text(body: bytes, content_type: str) -> str:
     return text
 
 
-def fetch_page_text(row: PageRow, request: ExtractionRequest, ctx: AdapterContext) -> str:
-    """An adopted page's text, through the cache under `extraction.page` (M22.9).
+def fetch_page_text(
+    row: PageRow | SearchedPage, request: ExtractionRequest, ctx: AdapterContext
+) -> str:
+    """A page's text, through the cache under `extraction.page` (M22.9).
 
     The one way tier 4 reaches the network for a page: streamed and capped by
     `http.get_bytes`, on the plan's clock, one API call from the plan's budget, and cached

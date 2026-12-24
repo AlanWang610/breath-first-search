@@ -34,7 +34,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache
     from longrun.core.models.context import Budget
 
-#: Cache tool names. Listed so a cassette recording can leave them out.
+#: Cache tool names.
 TRIPS_TOOL = "gtfs_rt.trips"
 ALERTS_TOOL = "gtfs_rt.alerts"
 

@@ -615,9 +615,7 @@ def _record_adapters(route: Any, ctx: Any, when: datetime, *, readings: bool = F
     # when this returns. A reading - the facts read, never the page - enters the cassette
     # only when the recording asks for it by name (`--with-extraction`, M22.15); otherwise
     # it goes to the scratch cache too.
-    # A live transit feed is never recorded: replayed on another day it is a train that has
-    # long left (ADR 0079).
-    kept_out = (PAGE_TOOL, "gtfs_rt.") + (() if readings else (READ_TOOL,))
+    kept_out = (PAGE_TOOL,) if readings else (PAGE_TOOL, READ_TOOL)
     cache = RoutedCache(ctx.cache, SqliteCache(), kept_out)
     registry = build_registry(cache, ctx.budget, offline=False, extractor=plan_extractor())
     polygon = corridor_polygon(corridor(route))

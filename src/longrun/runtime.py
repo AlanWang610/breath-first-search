@@ -98,7 +98,9 @@ def open_context(
             profile=profile,
             budget=budget,
             snapshot=snapshot.layer_vintages,
-            features=build_registry(cache, budget, offline=offline, extractor=plan_extractor()),
+            features=build_registry(
+                cache, budget, offline=offline, extractor=plan_extractor(search=not offline)
+            ),
             utc_offset_hours=utc_offset,
             start_window=start_window,
             # Always a `FileTimetable`: a corridor frozen before M26 has no slice, and every
@@ -120,7 +122,7 @@ def live_transit(cache: Any, budget: Budget | None = None, *, offline: bool = Fa
     return LiveTransit(cache, budget, offline=offline, now=lambda: datetime.now(UTC))
 
 
-def plan_extractor() -> Any:
+def plan_extractor(*, search: bool = False) -> Any:
     """The tier-4 extractor a plan asks, and a cassette recording asks the same one (M22.11).
 
     Built here because this is the one layer that may see both halves: the page book, the
@@ -131,21 +133,33 @@ def plan_extractor() -> Any:
 
     With no model configured, or no `agent` extra installed, the reader is `None` and a
     page's reading is a skip that still replays whatever was recorded.
+
+    `search` lets it look for a page where nobody has decided one (scope 7.10, ADR 0080). Off
+    for a recording: what a search found, nobody reviewed, and a cassette is committed.
     """
     from longrun.adapters.extraction.model import ModelExtractor
     from longrun.adapters.extraction.pages import default_book
     from longrun.adapters.extraction.text import fetch_page_text
 
     try:
+        from longrun.agent.discovery import plan_searcher
         from longrun.agent.extraction import page_reader, unavailable_reason
 
         read, unavailable = page_reader(), unavailable_reason()
+        searcher = plan_searcher() if search else None
     except ImportError:
-        read, unavailable = (
+        read, searcher, unavailable = (
+            None,
             None,
             "the agent extra is not installed; tier 4 has no model to read with",
         )
-    return ModelExtractor(default_book(), fetch=fetch_page_text, read=read, unavailable=unavailable)
+    return ModelExtractor(
+        default_book(),
+        fetch=fetch_page_text,
+        read=read,
+        search=searcher,
+        unavailable=unavailable,
+    )
 
 
 @contextmanager

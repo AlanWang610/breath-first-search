@@ -99,6 +99,10 @@ class Budget:
     #: against a 180-second plan: the first plan in an area pays, later ones replay.
     extraction_calls_max: int = 6
     extraction_calls_used: int = 0
+    #: Jurisdictions one plan may search the web for a page about (ADR 0080). Its own pool,
+    #: and three because that is one per tier-4 kind: a search is ten to forty seconds.
+    search_calls_max: int = 3
+    search_calls_used: int = 0
     api_calls_used: int = 0
     imagery_tiles_used: int = 0
     raster_windows_used: int = 0
@@ -160,6 +164,18 @@ class Budget:
             )
         self.extraction_calls_used += 1
         self.model_tokens_used += max(0, tokens)
+
+    def spend_search_call(self, tokens: int = 0) -> None:
+        """Charge one plan-time search for a jurisdiction's page (ADR 0080)."""
+        if self.search_calls_used >= self.search_calls_max:
+            raise BudgetExceeded(f"tier-4 search budget exhausted ({self.search_calls_max})")
+        self.search_calls_used += 1
+        self.model_tokens_used += max(0, tokens)
+
+    @property
+    def remaining_s(self) -> float | None:
+        """What is left of the plan's clock, or `None` when it has none."""
+        return None if self.latency_budget_s is None else self.latency_budget_s - self.elapsed_s
 
     def check_deadline(self) -> None:
         """Raise once the plan has outrun scope 6.4's latency target.
