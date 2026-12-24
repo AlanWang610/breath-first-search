@@ -321,3 +321,20 @@ def test_the_fields_the_key_ignores_are_the_ones_that_never_vary() -> None:
         assert body["points_encoded"] is False
         assert body["elevation"] is False
         assert body["ch.disable"] is True
+
+
+def test_what_a_graph_holds_is_recorded_for_that_graph_and_not_for_an_unnamed_one(
+    cache: Any,
+) -> None:
+    class _Engine(FakeEngine):
+        asked = 0
+
+        def encoded_values(self) -> frozenset[str]:
+            self.asked += 1
+            return frozenset({"average_slope"})
+
+    engine = _Engine()
+    for graph, asked in (("g1", 1), ("g1", 1), ("g2", 2), (None, 3), (None, 4)):
+        router = CachedRouter(engine, cache, Budget(), graph=graph)
+        assert router.encoded_values() == {"average_slope"}
+        assert engine.asked == asked

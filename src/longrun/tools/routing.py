@@ -41,7 +41,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             ],
         }
 
-    def _vector(neutral: bool) -> tuple[Any, str]:
+    def _vector(neutral: bool, router: Any) -> tuple[Any, str]:
         """The model these tools draw with: `custom_model.drawn_with`, as `plan` uses.
 
         Both drew with no model until M24, so a runner's saved fit would never have reached
@@ -49,11 +49,11 @@ def register(server: Any, settings: ToolSettings) -> None:
         reads it, so a `tune --save` applies without restarting the server.
         """
         from longrun.core.preferences.store import load_profile
-        from longrun.core.routing.custom_model import drawn_with, to_custom_model
+        from longrun.core.routing.custom_model import costing, drawn_with, with_hills
 
         profile = load_profile()
-        drawn = drawn_with(profile, neutral=neutral)
-        return to_custom_model(drawn.params, profile) or None, drawn.text
+        drawn = with_hills(drawn_with(profile, neutral=neutral), profile, router)
+        return costing(drawn, profile), drawn.text
 
     @server.tool(name="route", description="Scope 7.1: draw a pedestrian route.")
     def route(
@@ -68,11 +68,10 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.routing.graphhopper import GraphHopperRouter
 
         waypoints = [LatLon(lat=p[0], lon=p[1]) for p in points]
-        model, text = _vector(neutral)
+        router = GraphHopperRouter(settings.router_url)
         try:
-            drawn = GraphHopperRouter(settings.router_url).route(
-                waypoints, profile=profile, custom_model=model
-            )
+            model, text = _vector(neutral, router)
+            drawn = router.route(waypoints, profile=profile, custom_model=model)
         except (RouterUnavailable, NoRouteError) as exc:
             return unavailable("route", f"{type(exc).__name__}: {exc}")
         return {
@@ -91,13 +90,16 @@ def register(server: Any, settings: ToolSettings) -> None:
         neutral: bool = False,
     ) -> dict[str, Any]:
         """A detour around a span, or whole-route alternatives when no span is given."""
+        from longrun.core.routing.base import RouterUnavailable
         from longrun.core.routing.graphhopper import GraphHopperRouter
 
         around = None if start_m is None or end_m is None else (start_m, end_m)
-        model, text = _vector(neutral)
-        found = GraphHopperRouter(settings.router_url).alternatives(
-            read_route(gpx_path), around, k=k, custom_model=model
-        )
+        router = GraphHopperRouter(settings.router_url)
+        try:
+            model, text = _vector(neutral, router)
+        except RouterUnavailable as exc:
+            return unavailable("alternatives", str(exc))
+        found = router.alternatives(read_route(gpx_path), around, k=k, custom_model=model)
         return {
             "count": len(found),
             "candidates": [{"id": r.id, "length_m": r.length_m} for r in found],

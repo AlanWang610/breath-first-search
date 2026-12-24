@@ -233,10 +233,10 @@ def carrier(plan: Plan) -> Scratchpad:
     """
     from longrun.core.models.routing import RoutingPolicy
     from longrun.core.plan.scratchpad import Scratchpad
-    from longrun.core.routing.custom_model import drawn_with, to_custom_model
+    from longrun.core.routing.custom_model import costing, drawn_with
 
     drawn = plan.manifest.drawn_with or drawn_with(None)
-    model = to_custom_model(drawn.params, plan.profile) or None
+    model = costing(drawn, plan.profile)
     return Scratchpad(
         plan_id=plan.id,
         request=plan.request,

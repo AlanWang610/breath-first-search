@@ -24,10 +24,17 @@ sign of a surface preference. The runner who set one saw it on their profile and
 
 - **Scenery is measured as `off_street`, and called that.** OSM says whether a way is a path. It
   does not say whether the view is good, and no layer here does.
-- **Hills are scored and never routed.** §7.1 asks for a hills term at query time. The built
-  graphs have no elevation: `/info` reports `elevation: false` and no `average_slope`, and a model
-  naming it is a refused request. The term needs every region's graph rebuilt with an elevation
-  provider.
+- **Hills are routed where the graph has slopes, and scored everywhere.** `grade` becomes up to
+  four priority terms (§7.1), sent only when `GET /info` lists `average_slope`: a
+  graph without them refuses a model that names one, and the refusal reads as "no route". On such a
+  graph the sheet's "Drawn with" line says the preference was scored and not routed.
+  - Seeking or avoiding: a block averaging 3% is worth 0.6 of flatter ground at a weight of -1, and
+    one averaging 6% is worth 0.6 of that; +1 is the reverse. On 80 random Ozarks routes, -1 cut the
+    length at 6% and over by 23% to 26% for 0.5% to 1.8% more distance, and total ascent by 0% to 4%.
+    A single step of 0.3 made routes 7% longer that climbed 6% *more*. `max_slope` is not used: one
+    steep stretch marks nine tenths of the Ozarks' length.
+  - A *stated* climb or descent limit: a block averaging steeper than it, in the direction run, is
+    worth 0.3. The shipped 10% is nobody's statement and routes nothing (ADR 0021).
 - **The shipped surface entry has weight 0.1, and that weight now applies.** A runner who never
   said anything about dirt no longer sees unpaved ground flagged at full strength. A stated one is
   worth 0.5 unless they
@@ -50,5 +57,4 @@ The 20 s is the Highway Capacity Manual's pedestrian delay (2000, eq. 18-5) for 
 a source. The 90 s cycle and the 10 s at a gate are assumptions, and each sheet says so. A signal is
 charged every time the line meets it, so a lap waits at its lights on every lap.
 
-**What would change this.** A graph with elevation, which would let hills route. Recorded signal
-waits from enough histories to replace the 20 s.
+**What would change this.** Recorded signal waits from enough histories to replace the 20 s.

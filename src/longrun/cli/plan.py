@@ -46,7 +46,7 @@ from longrun.core.preferences.store import load_profile
 from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.routing.cached import CachedRouter
-from longrun.core.routing.custom_model import drawn_with, to_custom_model
+from longrun.core.routing.custom_model import costing, drawn_with, with_hills
 from longrun.runtime import PLAN_LATENCY_BUDGET_S
 
 #: The hour a plan is paced and scored at when nothing names one.
@@ -257,11 +257,12 @@ def plan(
         # therefore every cache key, is what it was before any of this existed.
         profile = load_profile(profile_path)
         drawn = drawn_with(profile, neutral=neutral, avoid_high_stress=avoid_high_stress)
-        model = to_custom_model(drawn.params, profile) or None
         typer.echo(f"routing {len(waypoints)} point(s) through {chosen.note}")
-        typer.echo(f"drawn with {drawn.text}")
 
         try:
+            drawn = with_hills(drawn, profile, router)
+            typer.echo(f"drawn with {drawn.text}")
+            model = costing(drawn, profile)
             route = router.route(waypoints, custom_model=model)
         except RouterUnavailable as exc:
             # Distinct exits, because they need different things done about them: a missing
@@ -319,8 +320,8 @@ def plan(
             # Every plan this command writes - the loop's, `--rounds 0`'s and each
             # alternative's - was drawn with the same model, so each sheet says the same.
             "drawn_with": drawn,
-        }
             "standing": standing_for(profile_path, leave_out=no_standing),
+        }
 
         if rounds > 0:
             # The model goes with the loop, not into `shared`: `score_route` scores one pass
@@ -486,8 +487,8 @@ def _iterate(
         cache=shared["cache"],
         budget=shared["budget"],
         start_window=request.start_window,
-    ) as ctx:
         standing=shared["standing"],
+    ) as ctx:
         outcome = plan_route(
             request,
             ctx,

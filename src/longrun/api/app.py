@@ -729,7 +729,7 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
     from longrun.core.models.request import PlanRequest
     from longrun.core.preferences.store import load_profile
     from longrun.core.routing.cached import CachedRouter
-    from longrun.core.routing.custom_model import drawn_with, to_custom_model
+    from longrun.core.routing.custom_model import costing, drawn_with, with_hills
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.runtime import PLAN_LATENCY_BUDGET_S, open_context
     from longrun.tools.base import ToolSettings
@@ -770,7 +770,8 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
         drawn = drawn_with(
             profile, neutral=submission.neutral, avoid_high_stress=submission.avoid_high_stress
         )
-        model = to_custom_model(drawn.params, profile) or None
+        drawn = with_hills(drawn, profile, router)
+        model = costing(drawn, profile)
         report("routing")
         route = router.route(waypoints, custom_model=model)
         report(f"routed {route.length_m / 1000:.2f} km")

@@ -495,6 +495,21 @@ class GraphHopperRouter:
 
     # --- transport ------------------------------------------------------
 
+    def encoded_values(self) -> frozenset[str]:
+        """What a custom model may name on this graph, from `GET /info`.
+
+        Asked before a slope is named: a graph without one refuses the whole request, and
+        that refusal reads as "no route between these points".
+        """
+        import httpx
+
+        try:
+            response = httpx.get(f"{self.url}/info", timeout=self.timeout_s)
+            response.raise_for_status()
+            return frozenset(response.json().get("encoded_values") or {})
+        except (httpx.HTTPError, ValueError) as exc:
+            raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
+
     def paths(self, body: dict[str, Any], waypoints: Sequence[LatLon]) -> list[dict[str, Any]]:
         """Post a routing request and return the server's **raw** path dicts.
 

@@ -80,6 +80,8 @@ class PathRouter(Protocol):
 
     def map_match(self, track: Route) -> tuple[Route, list[int | None]]: ...
 
+    def encoded_values(self) -> frozenset[str]: ...
+
 
 #: Tool names are provider-scoped and dotted, as `nws.points` and `open_meteo.forecast`
 #: are. One neutral `route` key would collide across engines the first time a second one
@@ -254,6 +256,18 @@ class CachedRouter:
         replayed = path_to_route({"points": {"coordinates": points}}, route_id=track.id)
         return replayed, list(payload.get("way_ids") or [None] * len(replayed.points))
 
+    def encoded_values(self) -> frozenset[str]:
+        """Recorded for a pinned graph. An unpinned one is asked each time: a graph rebuilt
+        with slopes would otherwise be remembered as one without."""
+
+        def producer() -> Any:
+            self.budget.spend_api_call()
+            return sorted(self.inner.encoded_values())
+
+        if self.graph is None and not getattr(self.cache, "offline", False):
+            return frozenset(producer())
+        return frozenset(fetch(self.cache, INFO_TOOL, {"graph": self.graph}, STATIC_DAY, producer))
+
     # -- the one door ----------------------------------------------------------
 
     def inner_paths(self, body: dict[str, Any], waypoints: list[LatLon]) -> list[dict[str, Any]]:
@@ -347,4 +361,4 @@ def _rounded_track(track: Route) -> list[list[float]]:
     ]
 
 
-__all__ = ["route_args", "MATCH_TOOL", "ROUTE_TOOL", "CachedRouter", "PathRouter"]
+__all__ = ["route_args", "INFO_TOOL", "MATCH_TOOL", "ROUTE_TOOL", "CachedRouter", "PathRouter"]
