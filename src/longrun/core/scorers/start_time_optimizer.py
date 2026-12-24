@@ -10,7 +10,7 @@ each is read from the source the scorer that owns it reads:
 
 | column | from | owned by |
 |---|---|---|
-| peak WBGT | forecast temperature and humidity | `heat` |
+| peak WBGT | forecast, and the sun left by the horizons | `heat` |
 | sunlit fraction, mean irradiance | the corridor horizons and solar geometry | `sun_exposure` |
 | minutes in darkness | solar elevation against civil twilight | `lighting` |
 | water points open on arrival | `opening_hours` at the shifted ETA | `resupply_schedule` |
@@ -51,7 +51,14 @@ from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.forecast import route_forecast
 from longrun.core.geo.raycast import is_sunlit
 from longrun.core.geo.segments import corridor
-from longrun.core.geo.solar import CIVIL_TWILIGHT_DEG, clear_sky, solar_positions, utc_offset_for
+from longrun.core.geo.solar import (
+    CIVIL_TWILIGHT_DEG,
+    ClearSky,
+    SolarPosition,
+    clear_sky,
+    solar_positions,
+    utc_offset_for,
+)
 from longrun.core.geo.svf import corridor_horizons
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import Route, Segment
@@ -60,8 +67,9 @@ from longrun.core.models.request import TimeWindow
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 from longrun.core.scorers._hours import is_open, sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
-from longrun.core.scorers.heat import wbgt_c
+from longrun.core.scorers.heat import segment_wbgt
 from longrun.core.scorers.services import DEFAULT_BUFFER_M, all_kinds, category_of
+from longrun.core.scorers.sun import irradiance
 from longrun.core.scorers.transit import STOPS_LAYER, in_service
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -164,14 +172,18 @@ def start_time_optimizer(
     lat, lon = route.points[0].lat, route.points[0].lon
     offset, how = utc_offset_for(lat, lon, etas[0], ctx.utc_offset_hours)
     day = etas[0].date()
-    forecast = route_forecast(route, ctx, day)
+    starts = candidate_starts(etas[0], window=ctx.start_window)
+    # Every hour the sweep will ask about, or the evening candidates have no weather.
+    latest = max(starts) + (etas[-1] - etas[0])
+    forecast = route_forecast(route, ctx, day, etas=etas, also=[min(starts), latest])
     water = _water_points(route, ctx)
     stops = _stops(route, ctx)
 
     result = ScorerResult(name=name)
     rows: list[dict[str, Any]] = []
-    for start in candidate_starts(etas[0], window=ctx.start_window):
-        rows.append(_evaluate(route, _shift(etas, start), horizons, offset, forecast, water, stops))
+    for start in starts:
+        shifted = _shift(etas, start)
+        rows.append(_evaluate(route, segments, shifted, horizons, offset, forecast, water, stops))
 
     # One measurement per candidate rather than a table nested inside one. `values` holds
     # scalars by design - that is what keeps the plan sheet renderable and the golden
@@ -278,6 +290,7 @@ def _summary_values(
 
 def _evaluate(
     route: Route,
+    segments: list[Segment],
     etas: list[datetime],
     horizons: Any,
     offset: float,
@@ -295,13 +308,7 @@ def _evaluate(
     minutes = (etas[-1] - etas[0]).total_seconds() / 60.0
     ghi = np.asarray(sky.ghi, dtype=float)
 
-    peak_wbgt: float | None = None
-    for index, when in enumerate(etas):
-        reading = forecast.at_distance(route.points[index].cum_dist_m, when)
-        if reading is None or reading.temp_c is None or reading.relative_humidity_pct is None:
-            continue
-        value = wbgt_c(reading.temp_c, reading.relative_humidity_pct)
-        peak_wbgt = value if peak_wbgt is None else max(peak_wbgt, value)
+    peak_wbgt = _peak_wbgt(route, segments, etas, horizons, forecast, position, sky, lit)
 
     open_now = None
     if water is not None:
@@ -328,6 +335,32 @@ def _evaluate(
         "water_open": open_now,
         "finish_served": finish_served,
     }
+
+
+def _peak_wbgt(
+    route: Route,
+    segments: list[Segment],
+    etas: list[datetime],
+    horizons: Any,
+    forecast: Any,
+    position: SolarPosition,
+    sky: ClearSky,
+    lit: Any,
+) -> float | None:
+    """`heat_stress`'s own figure at these hours, from the horizons already cast."""
+    hours = [
+        forecast.at_distance(p.cum_dist_m, when) for p, when in zip(route.points, etas, strict=True)
+    ]
+    cloud = [None if hour is None else hour.cloud_cover_pct for hour in hours]
+    direct, diffuse = irradiance(position, sky, horizons.svf, cloud, lit)
+    beam, rest = (
+        np.array([float(np.mean(light[s.start_idx : s.end_idx + 1])) for s in segments])
+        for light in (direct, diffuse)
+    )
+    readings = forecast.for_segments(segments, etas)
+    wbgt = segment_wbgt(route, segments, readings, beam, rest, position.elevation)["wbgt_c"]
+    known = wbgt[~np.isnan(wbgt)]
+    return float(known.max()) if known.size else None
 
 
 def _eta_at(route: Route, etas: list[datetime], cum_m: float) -> datetime:
