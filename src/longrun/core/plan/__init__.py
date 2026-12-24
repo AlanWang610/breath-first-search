@@ -22,6 +22,8 @@ Planned modules:
                      over, for the sheet and the map (M34)
     refresh.py       re-score the date-sensitive scorers against a new date and carry the
                      rest, reporting which was which (scope 7.8)
+    versions.py      what a stored plan was before each edit replaced it (ADR 0087)
+    explain.py       a plan's own facts in sentences, by segment id, with no model
     edits.py         the two scope 10.3 gestures that change the *line* rather than the
                      request - splice an alternative into a flagged stretch, redraw through
                      the request's current waypoints. Both mark the result `source="edited"`

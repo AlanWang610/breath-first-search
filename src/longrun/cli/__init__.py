@@ -8,8 +8,11 @@ Commands, added here as their layers land:
     longrun refresh plan.json --date YYYY-MM-DD
     longrun export plan.json --fit --out course.fit
     longrun edit lock|unlock|via|avoid|choose|reroute plan.json
+    longrun chat plan.json ["use B for segment 14"]
+    longrun versions plan.json
+    longrun region-status [REGION]
 
-Both of those last two were advertised here from the first commit and built in M10. `--date`
+`refresh` and `export` were advertised here from the first commit and built in M10. `--date`
 is required on a refresh rather than defaulting to today: a command that reads the wall clock
 is one the golden harness cannot freeze, which is scope 3.3's no-implicit-clock rule applied
 to a CLI.
