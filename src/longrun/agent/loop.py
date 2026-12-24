@@ -39,7 +39,7 @@ from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.arbitrate import arbitrate, rank_flags, score_candidate
 from longrun.core.plan.attempts import attempt, carried
 from longrun.core.plan.cues import cues_for
-from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.plan.pipeline import build_plan, record_spend, score_once
 from longrun.core.plan.scratchpad import Scratchpad
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -51,6 +51,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.plan import Manifest, SnapshotPins
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.models.request import PlanRequest
+    from longrun.core.models.routing import CueSheet
     from longrun.core.plan.arbitrate import Candidate
     from longrun.core.plan.pipeline import ScoredRoute
     from longrun.core.routing.base import CostingModel, Router
@@ -221,7 +222,10 @@ def plan_route(
         pad.lock(*span, reason=f"round {pad.round}: rerouted", source="loop")
 
     pad.status = "complete"
-    plan = _finish(pad, request, scored, manifest, router)
+    # Last, because only now is this the line the runner gets.
+    cues = cues_for(scored.route, router)
+    record_spend(manifest, ctx.budget)
+    plan = _finish(pad, request, scored, manifest, cues)
     return LoopOutcome(scratchpad=pad, plan=plan, scored=scored)
 
 
@@ -542,7 +546,7 @@ def _finish(
     request: PlanRequest,
     scored: ScoredRoute,
     manifest: Manifest,
-    router: Router | None,
+    cues: CueSheet,
 ) -> Plan:
     plan = build_plan(
         scored,
@@ -551,8 +555,7 @@ def _finish(
         coverage=pad.coverage,
         manifest=manifest,
         plan_id=pad.plan_id,
-        # Last, because only now is this the line the runner gets.
-        cues=cues_for(scored.route, router),
+        cues=cues,
     )
     return plan.model_copy(
         update={

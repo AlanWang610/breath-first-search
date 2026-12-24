@@ -339,7 +339,7 @@ def test_sheet_is_valid_utf8_markdown(tmp_path: Path) -> None:
     """It is written to disk and read by other tools; encoding must not surprise."""
     path = tmp_path / "sheet.md"
     path.write_text(render_markdown(_plan()), encoding="utf-8")
-    assert path.read_text(encoding="utf-8").startswith("# Plan p1")
+    assert path.read_text(encoding="utf-8").startswith("# Plan: ")
 
 
 # --- attribution (scope 14) -------------------------------------------------

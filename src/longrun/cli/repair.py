@@ -28,7 +28,7 @@ from longrun.core.geo.gpx import GpxError, gpx_read
 from longrun.core.models.plan import Manifest, Plan, SnapshotPins
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.cues import cues_for
-from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.plan.pipeline import build_plan, record_spend, score_once
 from longrun.core.preferences.store import load_profile
 from longrun.core.routing.custom_model import DrawnWith
 from longrun.runtime import open_context
@@ -156,6 +156,8 @@ def score_route(
         scored = score_once(
             route, request, ctx, start_at=start_at, router=router, manifest=manifest
         )
+        cues = cues_for(scored.route, router)
+        record_spend(manifest, ctx.budget)
         plan = build_plan(
             scored,
             request,
@@ -166,7 +168,7 @@ def score_route(
             # reporting a route with no turns. Nothing here synthesises cues from geometry:
             # a bearing detector would invent street names and turn a measurement into a
             # guess, which is the one thing a cue sheet must never do.
-            cues=cues_for(scored.route, router),
+            cues=cues,
         )
         sheet = render_markdown(
             plan,

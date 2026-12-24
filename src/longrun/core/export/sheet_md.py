@@ -12,13 +12,15 @@ indistinguishable from a route with no water problems.
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
 from typing import Any
 
 from longrun.core.export import attribution
 from longrun.core.geo.dem import ElevationProfile
+from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, Tier
-from longrun.core.models.plan import Plan
+from longrun.core.models.plan import Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
 
 WORST_N = 5
@@ -26,6 +28,9 @@ WORST_N = 5
 #: Meet points shown in the crew table before it is thinned by spacing. One golden route
 #: reports 201 of them, and a table of all 201 is a table nobody reads.
 MEET_ROWS = 12
+
+#: Tool calls named on the sheet's "slowest" line.
+SLOWEST_N = 3
 
 
 def _fmt_duration(seconds: float) -> str:
@@ -37,13 +42,39 @@ def _fmt_time(when: datetime | None) -> str:
     return when.strftime("%H:%M") if when else "unknown"
 
 
-def _flag_line(flag: Flag) -> str:
+def _flag_line(plan: Plan, flag: Flag) -> str:
     mark = "HARD" if flag.kind is FlagKind.HARD else "soft"
     detail = f" — {flag.detail}" if flag.detail else ""
-    return (
-        f"  - `{flag.segment_id}` [{mark}/{Tier(flag.tier).name.lower()}] "
+    segment = next((s for s in plan.segments if s.id == flag.segment_id), None)
+    where = f" at {segment.cum_start_m / 1000:.1f} km" if segment else ""
+    line = (
+        f"  - `{flag.segment_id}`{where} [{mark}/{Tier(flag.tier).name.lower()}] "
         f"`{flag.reason_code}` severity {flag.severity:.2f}{detail}"
     )
+    rounds = [str(a.round) for a in attempts_on(plan, segment)] if segment else []
+    return line + (f" (tried in round {', '.join(rounds)}, below)" if rounds else "")
+
+
+def established(plan: Plan, scorer: str) -> bool:
+    """Whether a scorer measured anything. `False` is not "found nothing".
+
+    A scorer with no layer to read returns a result with no measurements and a coverage
+    entry under its own name (`scorers.base.unavailable`). Testing only for the result made
+    the sheet say "every segment has an exit within reach" about a route nobody had looked
+    for exits on.
+    """
+    result = plan.result(scorer)
+    return result is not None and bool(result.measurements or result.flags)
+
+
+def attempts_on(plan: Plan, segment: Segment) -> list[Attempt]:
+    """What the loop tried on this stretch of the final line."""
+    start, end = segment.cum_start_m, segment.cum_start_m + segment.length_m
+    return [
+        a
+        for a in plan.attempts
+        if a.start_m is not None and a.end_m is not None and a.start_m < end and a.end_m > start
+    ]
 
 
 def render_markdown(
@@ -65,17 +96,56 @@ def render_markdown(
         verify = plan.verify
     if pacing_caveats is None:
         pacing_caveats = plan.pacing_caveats
-    out: list[str] = []
-    route = plan.route
+    out = [
+        f"# Plan: {title_of(plan)}",
+        "",
+        f"{plan.request.date.isoformat()} — plan `{plan.id}`",
+        "",
+    ]
+    for section in sections(plan, elevation, verify, pacing_caveats).values():
+        out.extend(section)
+    return "\n".join(out).rstrip() + "\n"
 
-    out.append(f"# Plan {plan.id}")
-    out.append("")
-    out.append(f"{route.name or route.id} — {plan.request.date.isoformat()}")
-    out.append("")
 
-    out.append("## Summary")
-    out.append("")
-    out.append(f"- Distance: {route.length_m / 1000:.1f} km")
+def title_of(plan: Plan) -> str:
+    """The route's name, or its length: a drawn route's id is a hash and names nothing."""
+    return plan.route.name or f"{plan.route.length_m / 1000:.1f} km route"
+
+
+def sections(
+    plan: Plan,
+    elevation: ElevationProfile | None,
+    verify: VerifyReport | None,
+    pacing_caveats: list[str] | None,
+) -> dict[str, list[str]]:
+    """Every section of the sheet as markdown lines, in scope 9's order.
+
+    Named, because the HTML sheet is these same sections with a map and tables where a page
+    can do better. One reading of a plan, so the two formats cannot disagree about it.
+    """
+    return {
+        "summary": _summary_section(plan, elevation),
+        "metrics": _metrics_section(plan),
+        "elevation": _elevation_section(plan, elevation),
+        "resupply": _resupply_section(plan),
+        "sun_heat": _sun_heat_section(plan),
+        "start_time": _start_time_section(plan),
+        "flags": _flags_section(plan),
+        "tried": _tried_section(plan),
+        "trade_offs": _trade_offs_section(plan),
+        "imagery": _imagery_section(plan),
+        "logistics": _logistics_section(plan),
+        "cues": _cue_section(plan),
+        "verify": _verify_section(verify),
+        "warnings": _warnings_section(plan, pacing_caveats),
+        "coverage": _coverage_section(plan),
+        "manifest": _manifest_section(plan),
+        "attribution": _attribution_section(plan),
+    }
+
+
+def _summary_section(plan: Plan, elevation: ElevationProfile | None) -> list[str]:
+    out = ["## Summary", "", f"- Distance: {plan.route.length_m / 1000:.1f} km"]
     if elevation and elevation.has_elevation:
         out.append(f"- Gain / loss: {elevation.gain_m:.0f} m / {elevation.loss_m:.0f} m")
     else:
@@ -89,23 +159,7 @@ def render_markdown(
     else:
         out.append("- Projected duration: not computed")
     out.append("")
-
-    out.extend(_metrics_section(plan))
-    out.extend(_elevation_section(elevation))
-    out.extend(_resupply_section(plan))
-    out.extend(_sun_heat_section(plan))
-    out.extend(_start_time_section(plan))
-    out.extend(_flags_section(plan))
-    out.extend(_trade_offs_section(plan))
-    out.extend(_logistics_section(plan))
-    out.extend(_cue_section(plan))
-    out.extend(_verify_section(verify))
-    out.extend(_warnings_section(plan, pacing_caveats))
-    out.extend(_coverage_section(plan))
-    out.extend(_manifest_section(plan))
-    out.extend(_attribution_section(plan))
-
-    return "\n".join(out).rstrip() + "\n"
+    return out
 
 
 def _metrics_section(plan: Plan) -> list[str]:
@@ -143,11 +197,59 @@ def _metrics_section(plan: Plan) -> list[str]:
     return out
 
 
-def _elevation_section(elevation: ElevationProfile | None) -> list[str]:
+#: A bar chart in one line of text: the profile, in a format that has no pictures.
+_BARS = "▁▂▃▄▅▆▇█"
+_BAR_COUNT = 60
+
+
+def _profile_line(plan: Plan) -> str | None:
+    """The elevation profile in sixty characters, or `None` when too little was sampled."""
+    known = [(p.cum_dist_m, p.ele_m) for p in plan.route.points if p.ele_m is not None]
+    if len(known) < 2 or plan.route.length_m <= 0:
+        return None
+    low, high = min(e for _, e in known), max(e for _, e in known)
+    span = max(high - low, 1.0)
+    bars: list[str] = []
+    index = 0
+    for step in range(_BAR_COUNT):
+        at = plan.route.length_m * step / (_BAR_COUNT - 1)
+        while index + 1 < len(known) and abs(known[index + 1][0] - at) <= abs(known[index][0] - at):
+            index += 1
+        bars.append(_BARS[round((known[index][1] - low) / span * (len(_BARS) - 1))])
+    return "".join(bars)
+
+
+#: The grade summary's bands, in percent, on `dem.GRADE_BIN_PCT`'s own edges.
+_GRADE_BANDS: tuple[tuple[str, float, float], ...] = (
+    ("steep down (over 6%)", float("-inf"), -6.0),
+    ("down (2-6%)", -6.0, -2.0),
+    ("flat (under 2%)", -2.0, 2.0),
+    ("up (2-6%)", 2.0, 6.0),
+    ("steep up (over 6%)", 6.0, float("inf")),
+)
+
+
+def _grade_lines(elevation: ElevationProfile) -> list[str]:
+    """Scope 9's grade summary, from the histogram a plan has stored since M1."""
+    bins = {float(lower): metres for lower, metres in elevation.grade_histogram.items()}
+    total = sum(bins.values())
+    if total <= 0:
+        return []
+    out = ["", "| Grade | Distance | Share |", "|---|---|---|"]
+    for label, low, high in _GRADE_BANDS:
+        metres = sum(m for lower, m in bins.items() if low <= lower < high)
+        out.append(f"| {label} | {metres / 1000:.1f} km | {metres / total:.0%} |")
+    return out
+
+
+def _elevation_section(plan: Plan, elevation: ElevationProfile | None) -> list[str]:
     out = ["## Elevation", ""]
     if elevation is None or not elevation.has_elevation:
         out += ["No elevation data was sampled for this route.", ""]
         return out
+    profile = _profile_line(plan)
+    if profile is not None:
+        out += [f"`{profile}`", ""]
     out.append(f"- Range: {elevation.min_ele_m:.0f}–{elevation.max_ele_m:.0f} m")
     if elevation.longest_climb:
         climb = elevation.longest_climb
@@ -163,6 +265,7 @@ def _elevation_section(elevation: ElevationProfile | None) -> list[str]:
         )
     if elevation.samples_missing:
         out.append(f"- Elevation missing at {elevation.samples_missing} points")
+    out.extend(_grade_lines(elevation))
     out.append("")
     return out
 
@@ -181,9 +284,69 @@ def _flags_section(plan: Plan) -> list[str]:
             continue
         any_flags = True
         out.append(f"- **{result.name}** ({len(result.flags)} flagged)")
-        out.extend(_flag_line(flag) for flag in worst)
+        out.extend(_flag_line(plan, flag) for flag in worst)
     if not any_flags:
         out.append("No segment was flagged by any scorer that ran.")
+    silent = sorted(r.name for r in plan.results if not established(plan, r.name))
+    if silent:
+        # Beside the flags and not only under coverage: "no flags" from a scorer with nothing
+        # to read is the one claim this section could make falsely.
+        out += ["", f"Nothing was measured by: {', '.join(silent)}. Coverage says why."]
+    out.append("")
+    return out
+
+
+_OUTCOMES = {
+    "rerouted": "rerouted",
+    "kept": "kept the line; no alternative scored better",
+    "no_alternative": "kept the line; the router had no other",
+}
+
+
+def _tried_section(plan: Plan) -> list[str]:
+    """Scope 9: the worst segments "with reasons and what was tried".
+
+    Each alternative is named by its round and letter - `2B` - which is also its name on the
+    HTML sheet's map, where it is a dashed line.
+    """
+    out = ["## What was tried", ""]
+    if not plan.attempts:
+        why = (
+            "this plan scores a line you supplied, and nothing was rerouted"
+            if plan.request.mode == "repair"
+            else "no alternative was drawn for any segment"
+        )
+        return [*out, f"Nothing: {why}.", ""]
+    for each in plan.attempts:
+        where = (
+            f"{each.start_m / 1000:.1f}-{each.end_m / 1000:.1f} km"
+            if each.start_m is not None and each.end_m is not None
+            else "ground this line no longer covers"
+        )
+        why = f" for `{each.reason_code}` ({each.scorer})" if each.reason_code else ""
+        out.append(f"- **Round {each.round}**, {where}{why}: {_OUTCOMES[each.outcome]}.")
+        for option in each.options:
+            changes = "; ".join(d.line() for d in option.score_deltas) or "no scorer differs"
+            name = "the line as it was" if option.label == "original" else option.label
+            out.append(
+                f"  - `{each.round}{option.option}` {name}, passed over: "
+                f"{option.length_delta_m:+.0f} m; {changes}"
+            )
+    out += ["", "Every change is the passed-over line less the one kept.", ""]
+    return out
+
+
+def _imagery_section(plan: Plan) -> list[str]:
+    """What the imagery spot-check saw (scope 8.1 step 8), and how far to believe it."""
+    if not plan.observations:
+        return []
+    out = [
+        "## Seen in aerial imagery",
+        "",
+        "A model looked at a photo of each of these. Advisory: it changed no flag.",
+        "",
+    ]
+    out.extend(f"- `{o.segment_id}` ({o.reason}): {o.text}" for o in plan.observations)
     out.append("")
     return out
 
@@ -263,40 +426,66 @@ def _manifest_section(plan: Plan) -> list[str]:
     if plan.manifest.drawn_with is not None:
         out.append(f"- Drawn with: {plan.manifest.drawn_with.text}")
     snapshot = plan.manifest.snapshot
-    pins = {
+    pins: dict[str, object] = {
+        "Region": snapshot.region,
+        "Routing graph": snapshot.graph,
         "OSM extract": snapshot.osm_extract_date,
         "HPMS vintage": snapshot.hpms_vintage,
-        "DEM resolution (m)": snapshot.dem_resolution_m,
+        "DEM resolution (m)": (
+            None if snapshot.dem_resolution_m is None else f"{snapshot.dem_resolution_m:.1f}"
+        ),
         "Canopy version": snapshot.canopy_version,
+        # Scope 6.4 names all three; each is a table, so one line a table.
+        "GTFS feeds": _versions(snapshot.gtfs_feed_versions),
+        "Adapters": _versions(snapshot.adapter_versions),
+        "Layers": _versions(snapshot.layer_vintages),
+        "Other": _versions(snapshot.extra),
     }
-    recorded: dict[str, object] = {k: v for k, v in pins.items() if v is not None}
-    # Scope 6.4 names GTFS feed versions among the pins, and until M26.3 nothing filled them.
-    if snapshot.gtfs_feed_versions:
-        recorded["GTFS feeds"] = ", ".join(
-            f"{feed} {version}" for feed, version in sorted(snapshot.gtfs_feed_versions.items())
-        )
+    recorded = {k: v for k, v in pins.items() if v}
     if recorded:
         out.extend(f"- {k}: {v}" for k, v in recorded.items())
     else:
         out.append("- No data-snapshot versions recorded.")
 
-    if plan.manifest.tool_calls:
+    manifest = plan.manifest
+    if manifest.tool_calls:
+        calls = Counter(call.tool for call in manifest.tool_calls)
+        cached = sum(1 for call in manifest.tool_calls if call.cached)
         out.append(
-            f"- {len(plan.manifest.tool_calls)} tool calls, "
-            f"{plan.manifest.total_elapsed_s:.1f} s total"
+            f"- {len(manifest.tool_calls)} tool calls, {manifest.total_elapsed_s:.1f} s total"
+            + _of(manifest, "seconds", " s")
+            + (f", {cached} from cache" if cached else "")
         )
+        slowest = sorted(manifest.tool_calls, key=lambda c: -c.elapsed_s)[:SLOWEST_N]
+        out.append("- Slowest: " + ", ".join(f"{c.tool} {c.elapsed_s:.1f} s" for c in slowest))
+        repeated = [f"{tool} x{n}" for tool, n in sorted(calls.items())]
+        out.append(f"- Calls: {', '.join(repeated)}")
     # Always, including the zero. Scope 6.4 puts budgets in the manifest and scope 9 puts
     # the manifest on the sheet, and "this plan replayed a cassette and called nothing" is
     # the more interesting of the two readings - a number that only appears when it is
     # non-zero cannot report that.
     out.append(
-        f"- {plan.manifest.api_calls_used} external API call(s), "
-        f"{plan.manifest.imagery_tiles_used} imagery tile(s)"
+        f"- {manifest.api_calls_used}{_of(manifest, 'api_calls')} external API call(s), "
+        f"{manifest.imagery_tiles_used}{_of(manifest, 'imagery_tiles')} imagery tile(s), "
+        f"{manifest.model_calls_used}{_of(manifest, 'model_calls')} model call(s)"
     )
+    carried = sum(1 for r in plan.results if r.carried)
+    if carried:
+        out.append(f"- {carried} scorer result(s) carried from an earlier pass, not re-measured")
     if plan.manifest.degradation:
         out.append(f"- Degraded: {', '.join(plan.manifest.degradation)}")
     out.append("")
     return out
+
+
+def _versions(pins: dict[str, str]) -> str:
+    return ", ".join(f"{name} {version}" for name, version in sorted(pins.items()))
+
+
+def _of(manifest: Manifest, what: str, unit: str = "") -> str:
+    """` of 200`, or nothing for a plan stored before the caps were."""
+    cap = manifest.caps.get(what)
+    return "" if cap is None else f" of {cap:.0f}{unit}"
 
 
 def _attribution_section(plan: Plan) -> list[str]:
@@ -432,13 +621,18 @@ def _sun_heat_section(plan: Plan) -> list[str]:
     out = ["## Sun and heat by hour", ""]
     heat = plan.result("heat_stress")
     sun = plan.result("sun_exposure")
-    if heat is None and sun is None:
+    if not established(plan, "heat_stress") and not established(plan, "sun_exposure"):
         out += ["Not established: neither heat stress nor sun exposure ran.", ""]
         return out
 
     by_segment = {s.id: s for s in plan.segments}
     buckets: dict[int, dict[str, list[float]]] = {}
-    for result, keys in ((heat, ("wbgt_c",)), (sun, ("shaded_fraction",))):
+    light = plan.result("lighting")
+    for result, keys in (
+        (heat, ("wbgt_c",)),
+        (sun, ("shaded_fraction",)),
+        (light, ("dark_fraction",)),
+    ):
         if result is None:
             continue
         for measurement in result.measurements:
@@ -456,17 +650,33 @@ def _sun_heat_section(plan: Plan) -> list[str]:
                     slot.setdefault(key, []).append(float(value))
 
     if buckets:
-        out += ["| Hour | From km | Max WBGT | Mean shade |", "|---|---|---|---|"]
+        out += [
+            "| Hour | From km | Max WBGT | Mean shade | Daylight |",
+            "|---|---|---|---|---|",
+        ]
         for hour in sorted(buckets):
             slot = buckets[hour]
             wbgt = max(slot.get("wbgt_c", []), default=None)
             shade = slot.get("shaded_fraction", [])
+            dark = slot.get("dark_fraction", [])
             out.append(
                 f"| {hour:02d}:00 | {min(slot.get('km', [0.0])):.1f} | "
                 f"{'-' if wbgt is None else f'{wbgt:.1f} C'} | "
-                f"{'-' if not shade else f'{sum(shade) / len(shade) * 100:.0f}%'} |"
+                f"{'-' if not shade else f'{sum(shade) / len(shade) * 100:.0f}%'} | "
+                f"{'-' if not dark else _daylight(sum(dark) / len(dark))} |"
             )
         out.append("")
+        if sun is not None:
+            # Scope 9: exposure is reported neutrally, and scored only as the profile asks.
+            out += [
+                "Shade is a measurement, not a verdict: "
+                + (
+                    "your profile gives sun a weight, and that is what any sun flag uses."
+                    if plan.profile.scores_sun
+                    else "your profile gives sun no weight, so it was never held against a line."
+                ),
+                "",
+            ]
 
     lighting = _summary_of(plan, "lighting")
     if lighting is not None:
@@ -486,6 +696,12 @@ def _sun_heat_section(plan: Plan) -> list[str]:
             )
         out.append("")
     return out
+
+
+def _daylight(dark_fraction: float) -> str:
+    if dark_fraction <= 0:
+        return "day"
+    return "dark" if dark_fraction >= 1 else f"{dark_fraction:.0%} dark"
 
 
 def _start_time_section(plan: Plan) -> list[str]:
@@ -521,10 +737,13 @@ def _start_time_section(plan: Plan) -> list[str]:
     if not rows:
         return []
 
+    window = plan.request.start_window
     out = [
         "## If you started at a different time",
         "",
-        "The optimizer's own sweep around the requested start, not a window you asked for.",
+        "The optimizer's own sweep around the requested start, not a window you asked for."
+        if window is None
+        else f"Within the window you gave, {window.earliest:%H:%M} to {window.latest:%H:%M}.",
         "",
         "| Start | Finish | Sunlit | Dark min | Peak WBGT |",
         "|---|---|---|---|---|",
@@ -614,12 +833,19 @@ def _logistics_section(plan: Plan) -> list[str]:
     out = ["## Getting out, and being met", ""]
 
     result = plan.result("bailouts")
-    if result is None:
+    if result is None or not established(plan, "bailouts"):
         out.append(f"Bailouts: not established - {_not_run(plan, 'bailouts')}.")
     else:
         stranded = [f for f in result.flags if f.reason_code == "no_bailout_in_reach"]
         if not stranded:
-            out.append("Every segment has an exit within reach.")
+            read = _summary_of(plan, "bailouts") or {}
+            both = read.get("transit_checked", True) and read.get("roads_checked", True)
+            only = "a road" if read.get("roads_checked", True) else "a transit stop"
+            out.append(
+                "Every segment has an exit within reach."
+                if both
+                else f"Every segment has {only} within reach; nothing else was looked for."
+            )
         else:
             by_segment = {s.id: s for s in plan.segments}
             out.append(f"**{len(stranded)} segment(s) with no exit in reach:**")
@@ -636,7 +862,7 @@ def _logistics_section(plan: Plan) -> list[str]:
     out += _departures_lines(plan)
 
     crew = plan.result("crew_points")
-    if crew is None:
+    if crew is None or not established(plan, "crew_points"):
         out += [f"Crew access: not established - {_not_run(plan, 'crew_points')}.", ""]
         return out
 

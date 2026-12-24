@@ -242,7 +242,7 @@ def rescore_plan(
         plan_id=stored.id,
         cues=_cues(stored, scored.route, router),
     ).model_copy(
-        # `build_plan` writes 14 of `Plan`'s 17 fields and the loop patches the other three
+        # `build_plan` writes what a scoring pass knows and the loop patches the rest
         # back. Nothing patched them here, so a refresh discarded the close calls the loop had
         # recorded and rewrote the stored status.
         update={
@@ -251,7 +251,6 @@ def rescore_plan(
             "attempts": carried(stored.attempts, stored.route, scored.route)
             if edited
             else list(stored.attempts),
-            "warnings": list(stored.warnings),
             "status": stored.status,
         }
     )

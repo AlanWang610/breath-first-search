@@ -118,14 +118,15 @@ def test_a_refresh_keeps_the_close_calls_the_loop_settled(tmp_path: Path) -> Non
                     chosen="A",
                 )
             ],
-            "warnings": ["a warning worth keeping"],
+            "warnings": ["what the last reading could not see"],
         }
     )
     out = rescore_plan(stored, _ctx(tmp_path, REFRESHED_AT), start_at=REFRESHED_AT)
 
     assert [t.chosen for t in out.plan.trade_offs] == ["A"]
     assert out.plan.trade_offs[0].passed_over == "B"
-    assert out.plan.warnings == ["a warning worth keeping"]
+    # The warnings are about what was read, so a new reading writes its own (M34).
+    assert "what the last reading could not see" not in out.plan.warnings
     assert out.plan.status == stored.status
 
 

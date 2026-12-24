@@ -1,0 +1,241 @@
+"""What the plan sheet says beyond a list of flags (scope 9, M34).
+
+Each of these is a scope 9 clause that the sheet either left out or got wrong: what was
+tried, what a flag cannot say because nothing measured it, and what a plan was allowed to
+spend beside what it spent.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+
+from longrun.core.export.sheet_md import render_markdown
+from longrun.core.geo.dem import ElevationProfile
+from longrun.core.models.context import Budget
+from longrun.core.models.coverage import CoverageEntry, CoverageManifest
+from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
+from longrun.core.models.measurement import (
+    Flag,
+    FlagKind,
+    ScorerResult,
+    SegmentMeasurement,
+    Tier,
+)
+from longrun.core.models.plan import (
+    Alternative,
+    Attempt,
+    Manifest,
+    Observation,
+    Plan,
+    ScoreDelta,
+)
+from longrun.core.models.request import PlanRequest
+from longrun.core.plan.pipeline import record_spend
+from longrun.core.plan.warnings import explicit_warnings
+
+START = datetime(2026, 3, 15, 7, 30)
+
+SEGMENTS = [
+    Segment(
+        id=f"s{i:05d}",
+        index=i,
+        start_idx=i * 5,
+        end_idx=i * 5 + 5,
+        cum_start_m=i * 500.0,
+        length_m=500.0,
+    )
+    for i in range(4)
+]
+
+
+def _plan(**update: object) -> Plan:
+    points = [
+        RoutePoint(lat=37.77 + i * 0.0009, lon=-122.4, cum_dist_m=i * 100.0, ele_m=float(i))
+        for i in range(21)
+    ]
+    fields: dict[str, object] = {
+        "id": "p1",
+        "request": PlanRequest(
+            date=date(2026, 3, 15),
+            start=LatLon(lat=37.77, lon=-122.4),
+            end=LatLon(lat=37.79, lon=-122.4),
+        ),
+        "route": Route(id="alt-0", points=points),
+        "segments": SEGMENTS,
+        "etas": [START + timedelta(seconds=36 * i) for i in range(21)],
+        **update,
+    }
+    return Plan(**fields)  # type: ignore[arg-type]
+
+
+def _surface(*sidewalks: str | None) -> ScorerResult:
+    return ScorerResult(
+        name="surface_profile",
+        measurements=[
+            SegmentMeasurement(
+                segment_id=s.id,
+                values={"sidewalk": side, "on_shoulder": None if side is None else False},
+            )
+            for s, side in zip(SEGMENTS, sidewalks, strict=True)
+        ],
+    )
+
+
+# --- warnings ---------------------------------------------------------------
+
+
+def test_missing_sidewalk_data_is_a_warning_with_its_length() -> None:
+    (warning,) = explicit_warnings(
+        [_surface("both", None, None, "left")], SEGMENTS, CoverageManifest()
+    )
+    assert warning.startswith("Sidewalk data is missing on 1.0 of 2.0 km (50%)")
+    assert "unknown, not safe" in warning
+
+
+def test_a_route_whose_sidewalks_are_all_tagged_warns_of_nothing() -> None:
+    results = [_surface("both", "both", "no", "left")]
+    assert explicit_warnings(results, SEGMENTS, CoverageManifest()) == []
+
+
+def test_sidewalks_nobody_read_are_said_to_be_unchecked() -> None:
+    (warning,) = explicit_warnings([], SEGMENTS, CoverageManifest())
+    assert "Sidewalks were not checked" in warning
+
+
+def test_an_unchecked_jurisdiction_is_named_once_for_what_nobody_asked_it() -> None:
+    coverage = CoverageManifest()
+    for place, checked in (("Alameda (06001)", False), ("Oakland (0653000)", True)):
+        coverage.record(
+            CoverageEntry(
+                source="closures",
+                kind="closures",
+                jurisdiction=place,
+                checked=checked,
+                reason=None if checked else "no adapter",
+            )
+        )
+    warnings = explicit_warnings([_surface("no", "no", "no", "no")], SEGMENTS, coverage)
+    assert warnings == ["Nobody checked road and path closures in Alameda. Coverage says why."]
+
+
+# --- what was tried ---------------------------------------------------------
+
+
+def test_the_sheet_says_what_was_tried_and_what_it_would_have_cost() -> None:
+    passed_over = Alternative(
+        option="B",
+        label="alternative 1",
+        points=[(37.77, -122.4), (37.78, -122.39)],
+        length_delta_m=240.0,
+        score_deltas=[ScoreDelta(scorer="crossings", tier=Tier.SAFETY, soft=-2)],
+    )
+    tried = Attempt(
+        round=2,
+        segment_id="s00001",
+        start_m=500.0,
+        end_m=1000.0,
+        scorer="crossings",
+        reason_code="unsignalized_crossing",
+        outcome="kept",
+        options=[passed_over],
+    )
+    sheet = render_markdown(_plan(attempts=[tried]))
+    assert "**Round 2**, 0.5-1.0 km for `unsignalized_crossing` (crossings)" in sheet
+    assert "no alternative scored better" in sheet
+    assert "`2B` alternative 1, passed over: +240 m; crossings -2 soft" in sheet
+
+
+def test_a_supplied_line_says_nothing_was_rerouted() -> None:
+    plan = _plan(request=PlanRequest(mode="repair", date=date(2026, 3, 15)))
+    assert "scores a line you supplied" in render_markdown(plan)
+    assert "no alternative was drawn" in render_markdown(_plan())
+
+
+# --- naming, elevation, imagery ---------------------------------------------
+
+
+def test_an_unnamed_route_is_called_by_its_length_and_not_its_id() -> None:
+    sheet = render_markdown(_plan())
+    assert sheet.startswith("# Plan: 2.0 km route\n")
+    assert "alt-0" not in sheet
+
+
+def test_the_markdown_has_a_profile_and_a_grade_summary() -> None:
+    elevation = ElevationProfile(
+        gain_m=20.0,
+        loss_m=0.0,
+        min_ele_m=0.0,
+        max_ele_m=20.0,
+        grade_histogram={"-1.0": 500.0, "3.0": 1500.0},
+    )
+    sheet = render_markdown(_plan(elevation=elevation))
+    assert "`▁" in sheet and "█`" in sheet
+    assert "| flat (under 2%) | 0.5 km | 25% |" in sheet
+    assert "| up (2-6%) | 1.5 km | 75% |" in sheet
+
+
+def test_what_imagery_showed_is_advisory_and_says_so() -> None:
+    assert "aerial imagery" not in render_markdown(_plan())
+    seen = Observation(
+        segment_id="s00001",
+        question="Is there a sidewalk?",
+        answer="Yes, on the north side.",
+        confidence=0.4,
+        provider="usgs-naip",
+        reason="sidewalk unknown",
+    )
+    sheet = render_markdown(_plan(observations=[seen]))
+    assert "- `s00001` (sidewalk unknown): Is there a sidewalk? Yes, on the north side." in sheet
+    assert "it changed no flag" in sheet
+
+
+def test_a_flag_is_placed_by_distance_and_a_silent_scorer_is_named() -> None:
+    flag = Flag(
+        scorer="grade_profile",
+        segment_id="s00002",
+        kind=FlagKind.SOFT,
+        tier=Tier.PHYSIOLOGICAL,
+        severity=0.5,
+        reason_code="steep_grade",
+    )
+    measured = [SegmentMeasurement(segment_id="s00002", values={"grade_pct": 9.0})]
+    results = [
+        ScorerResult(name="grade_profile", measurements=measured, flags=[flag]),
+        ScorerResult(name="air_quality"),
+    ]
+    sheet = render_markdown(_plan(results=results))
+    line = next(x for x in sheet.splitlines() if "steep_grade" in x)
+    assert "s00002" in line and "1.0" in line
+    assert "Nothing was measured by: air_quality" in sheet
+
+
+# --- the manifest and coverage ----------------------------------------------
+
+
+def test_the_manifest_holds_what_was_spent_beside_what_was_allowed() -> None:
+    """Scope 6.4: "budgets are recorded in the manifest"."""
+    budget = Budget(latency_budget_s=180.0)
+    budget.spend_api_call(3)
+    budget.spend_model_call()
+    budget.extraction_calls_used = 2
+    budget.degradation.append("ran out of time for closures")
+    manifest = Manifest()
+    record_spend(manifest, budget)
+    record_spend(manifest, budget)  # a later reading replaces, and repeats no note
+
+    assert manifest.model_calls_used == 3, "a tier-4 reading is a model call the plan made"
+    assert manifest.degradation == ["ran out of time for closures"]
+    sheet = render_markdown(_plan(manifest=manifest))
+    assert "3 of 200 external API call(s), 0 of 10 imagery tile(s), 3 of 18 model call(s)" in sheet
+
+
+def test_a_plan_stored_before_the_caps_still_renders() -> None:
+    assert "- 0 external API call(s)," in render_markdown(_plan())
+
+
+def test_a_scraped_record_carries_its_confidence() -> None:
+    """Scope 9: "extraction confidence for scraped records"."""
+    entry = CoverageEntry(source="trail_status", kind="t", checked=True, tier=4, confidence=0.5)
+    assert "(tier 4, confidence 0.5)" in str(entry)
+    official = entry.model_copy(update={"tier": 1, "confidence": 1.0})
+    assert str(official).endswith("(tier 1)")

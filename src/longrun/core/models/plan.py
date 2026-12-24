@@ -92,6 +92,10 @@ class Manifest(BaseModel):
     #: currency. Zero on every plan that ran without one, which is most of them (ADR 0015).
     model_calls_used: int = 0
     model_tokens_used: int = 0
+    #: What each of those was allowed (scope 6.4), so a sheet can say "3 of 200" - a spend
+    #: with no cap beside it does not tell a reader whether the plan was cut short. Empty on
+    #: a plan stored before M34.
+    caps: dict[str, float] = Field(default_factory=dict)
     degradation: list[str] = Field(default_factory=list)
     #: The vector the router drew this plan's lines with, and why (ADR 0021, 0051). `None`
     #: for a route nobody routed - repair mode scores the runner's own line - and for a plan
