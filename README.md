@@ -19,6 +19,22 @@ Six regions are buildable — Bay Area, Boston, Phoenix, Kansas City, the Ozarks
 Portland–Vancouver — each with a GraphHopper graph carrying LTS as an encoded value; the last
 was stood up from its polygon by `longrun region-init`.
 
+A plan is asked for the same way from every surface (ADR 0070). From a shell:
+
+```sh
+longrun plan --from "39.0458,-94.5808" --loop --target-km 28-32 --date 2027-03-06 \
+    --start-window 06:00-09:00 --arrive-by 12:30 --avoid-name "Ward Parkway" --out plans/loop
+longrun plan request.yaml                 # the same fields as keys: from, to, loop, target_km, ...
+longrun plan --say "20 miles from ..."    # the same, read from a sentence (needs a key)
+longrun repair my-route.gpx --date 2027-03-06 --lock 0-2000 --out plans/mine
+longrun repair my-route.gpx --date 2027-03-06 --score-only   # measure it and change nothing
+```
+
+`--from` and `--to` take `lat,lon`, a place name or `stop:NAME` for a transit stop. `--set
+sun.hot=-1` changes a preference for one plan. The MCP tools `plan` and `repair` take the same
+fields. A target distance shapes the line (ADR 0068), and a start window is settled on one hour
+with the reason on the sheet (ADR 0069).
+
 What is **not** here, stated because a status line that only lists successes is the same
 failure in a new costume:
 

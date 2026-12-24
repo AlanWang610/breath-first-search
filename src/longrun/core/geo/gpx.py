@@ -107,7 +107,8 @@ def joined(points: Iterable[RoutePoint], dedupe_m: float = DEFAULT_DEDUPE_M) -> 
         if out:
             step = haversine_m(out[-1].lat, out[-1].lon, point.lat, point.lon)
             if step < dedupe_m:
-                out[-1] = out[-1].model_copy(update={"way_id": point.way_id})
+                if point.way_id is not None:
+                    out[-1] = out[-1].model_copy(update={"way_id": point.way_id})
                 continue
             total += step
         out.append(point.model_copy(update={"cum_dist_m": total}))

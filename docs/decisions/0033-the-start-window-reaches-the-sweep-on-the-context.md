@@ -113,3 +113,8 @@ the loop does something with the answer, and today it does not — the table rea
 and the runner decides. Making the loop *re-plan* at a chosen hour would change the ETAs
 every other scorer was measured against, which is a whole pass and not an adjustment, and
 nobody has asked for it yet.
+
+**Addendum, 2026-12-24 (M34): it chooses now, and `_best` still does not.** The full scope is the
+asking this section waited for. `core/plan/start_time.py` takes an hour from the same table, the
+plan is re-scored at it, and the sheet says which and why (ADR 0069). The scorer is unchanged and
+ranks nothing.

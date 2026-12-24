@@ -27,7 +27,7 @@ uv run pytest -m golden --update-golden     # then read the diff before committi
 The unit tests pin each scorer against a corridor built for it. Nothing else pins the
 *pipeline*. A change to segmentation, position weighting or arbitration alters what every
 scorer says about a whole route while leaving every unit test green — that is the gap
-these close, and it is why the run goes through `longrun repair` rather than calling
+these close, and it is why the run goes through `longrun repair --score-only` rather than calling
 scorers directly.
 
 ## Two kinds of route, and the difference matters

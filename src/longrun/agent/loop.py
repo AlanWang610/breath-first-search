@@ -91,6 +91,11 @@ MAX_RUN_M = 3000.0
 #: How far a detour's ends may be from the pins they were asked for.
 JOIN_M = 50.0
 
+#: Two lines this close all the way along are one line, compared this often - closer than a
+#: city block, so a detour round one is seen.
+SAME_LINE_M = 10.0
+SAME_LINE_EVERY_M = 25.0
+
 #: How near the line one of the runner's own points must be for the line to be through it.
 THROUGH_M = 150.0
 
@@ -259,7 +264,10 @@ def plan_route(
     began = ctx.budget.elapsed_s
     scored = _score(pad, request, ctx, start_at=start_at, router=matcher, manifest=manifest)
     first_line, first_locks = scored.route, list(request.locked)
-    search = _Search(pass_s=ctx.budget.elapsed_s - began, first_length_m=scored.route.length_m)
+    search = _Search(
+        pass_s=_repeat_cost_s(ctx.budget.elapsed_s - began, manifest),
+        first_length_m=scored.route.length_m,
+    )
 
     def settle_start() -> bool:
         """Step 7: take the window's best hour, and score the line at it."""
@@ -294,17 +302,21 @@ def plan_route(
                 continue
         if stretch is None or router is None:
             break
-        if not search.time_for(ctx.budget, CANDIDATES_PER_ROUND):
+        # A window may move the start once more before the end, and that is a pass of its own.
+        later = 1 if request.start_window is not None and not settled else 0
+        fits = search.passes_left(ctx.budget) - later
+        if fits < 1:
             ctx.budget.note(
                 f"stopped improving after {pad.round} round(s): the time left would not "
                 "score another candidate"
             )
             break
 
-        proposals = _propose(pad, router, stretch, search)
+        proposals = _propose(pad, router, stretch, search)[:fits]
         search.tried.extend((s.start_m, s.end_m) for s in stretch.spans)
         winner = None
         if proposals:
+            began = ctx.budget.elapsed_s
             winner, scored = _arbitrate(
                 pad,
                 request,
@@ -318,6 +330,9 @@ def plan_route(
                 span=stretch.widest,
                 sites=sites,
             )
+            # The slowest pass seen, not the first: a machine that has got busier is one the
+            # next round has to fit on.
+            search.pass_s = max(search.pass_s, (ctx.budget.elapsed_s - began) / len(proposals))
         else:
             assert pad.route is not None
             pad.attempts.append(
@@ -414,10 +429,30 @@ class _Search:
 
     def time_for(self, budget: Budget, passes: int) -> bool:
         """Whether that many more passes fit, with a third to spare for the write-up."""
-        return budget.time_left_s > 1.3 * passes * self.pass_s
+        return self.passes_left(budget) >= passes
+
+    def passes_left(self, budget: Budget) -> int:
+        if self.pass_s <= 0 or budget.time_left_s == float("inf"):
+            return MAX_TRIES
+        return int(budget.time_left_s / (1.3 * self.pass_s))
 
 
 # --- the steps ---------------------------------------------------------------
+
+
+def _repeat_cost_s(first_pass_s: float, manifest: Manifest) -> float:
+    """What another pass will cost: the first, less the fetches the cache now answers.
+
+    A forecast or a closure feed is fetched once a plan. Counting that against every later
+    pass left a 10 km run in Portland with six hard crossings, 108 s in hand and no round
+    tried. A router call names a line, and the next line is new, so those stay in.
+    """
+    fetched = sum(
+        call.elapsed_s
+        for call in manifest.tool_calls
+        if not call.cached and "." in call.tool and not call.tool.startswith("graphhopper.")
+    )
+    return max(first_pass_s - fetched, first_pass_s / 4)
 
 
 def _fresh(
@@ -809,9 +844,29 @@ def _meets(asked: Route, path: Route) -> bool:
 
 
 def _same_line(a: Route, b: Route) -> bool:
-    if len(a.points) != len(b.points):
+    """Whether two lines run along the same streets, by ground and not by points.
+
+    The same detour cut from two different pins is the same choice, and its points fall a
+    few metres apart along it.
+    """
+    if abs(a.length_m - b.length_m) > SAME_LINE_M:
         return False
-    return all((p.lat, p.lon) == (q.lat, q.lon) for p, q in zip(a.points, b.points, strict=True))
+    steps = max(2, int(a.length_m / SAME_LINE_EVERY_M))
+    return all(
+        haversine_m(*p, *q) <= SAME_LINE_M
+        for p, q in zip(_along(a, steps), _along(b, steps), strict=True)
+    )
+
+
+def _along(route: Route, steps: int) -> list[tuple[float, float]]:
+    """That many positions, evenly spread from the start of the line to its end."""
+    import numpy as np
+
+    cum = [p.cum_dist_m for p in route.points]
+    at = np.linspace(0.0, route.length_m, steps)
+    lat = np.interp(at, cum, [p.lat for p in route.points])
+    lon = np.interp(at, cum, [p.lon for p in route.points])
+    return list(zip(lat.tolist(), lon.tolist(), strict=True))
 
 
 def _unwanted(pad: Scratchpad, line: Route, stretch: _Stretch, search: _Search) -> bool:

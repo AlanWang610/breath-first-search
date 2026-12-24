@@ -106,3 +106,6 @@ shared helper would put a UI concern inside the golden harness — worse, for no
 `globalSetup` with the route name in the message, which is the right failure, but nothing
 tells somebody trimming a golden that a UI suite reads it. If that becomes a real risk the
 answer is a note in `tests/golden/README`, not a mechanism.
+
+**Addendum, 2026-12-24 (M34):** the command is now `longrun repair --score-only`. Plain `repair`
+improves the line (ADR 0070), and a browser test wants the line the golden pins.

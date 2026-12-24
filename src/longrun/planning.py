@@ -577,12 +577,12 @@ class Places:
                 frame = ctx.layers.points_in_corridor(window, [], layer=STOPS_LAYER)
             except (LayerNotFound, FileNotFoundError):
                 return []
-        if "stop_name" not in frame.columns:
+        if "name" not in frame.columns:
             return []
         return [
-            (str(row.stop_name), LatLon(lat=row.geometry.y, lon=row.geometry.x))
+            (str(row.name), LatLon(lat=row.geometry.y, lon=row.geometry.x))
             for row in frame.itertuples()
-            if row.stop_name
+            if row.name
         ]
 
 
