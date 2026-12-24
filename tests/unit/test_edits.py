@@ -335,3 +335,100 @@ def test_locks_follow_a_redrawn_line_and_a_lost_one_is_named() -> None:
     assert lock.end_m == pytest.approx(after.points[12].cum_dist_m)
     assert lock.end_m > end
     assert len(lost) == 1 and "could not be kept" in lost[0]
+
+
+def _there_and_back(steps: int = 20) -> Route:
+    """2 km out along one street and home along it: every place on it is passed twice."""
+    from longrun.core.geo.gpx import normalize
+
+    lons = [*range(steps + 1), *range(steps - 1, -1, -1)]
+    return Route(id="oab", points=normalize([(39.0, -94.6 + i * 0.00116, None) for i in lons]))
+
+
+@pytest.mark.parametrize(
+    ("start_m", "end_m"), [(500, 900), (2600, 3100), (1800, 2200), (10, 60), (3950, 3990)]
+)
+def test_a_lock_on_an_out_and_back_stays_on_its_own_leg(start_m: float, end_m: float) -> None:
+    """Out, home, across the turn and at both ends. The nearest point alone put marks on
+    either leg, so the way home and the turn were lost: "runs up to 0 m from it"."""
+    from longrun.core.plan.edits import relocate_locks
+
+    line = _there_and_back()
+    kept, lost = relocate_locks([LockedRange(start_m=start_m, end_m=end_m)], line, line)
+
+    assert lost == []
+    assert (kept[0].start_m, kept[0].end_m) == pytest.approx((start_m, end_m), abs=1)
+
+
+def test_a_lock_on_the_way_home_follows_a_line_that_grew_before_it() -> None:
+    from longrun.core.geo.gpx import normalize
+    from longrun.core.plan.edits import relocate_locks
+
+    before = _there_and_back()
+    # The same line with a 1 km spur on the way out, so the way home is that much later.
+    out = [(p.lat, p.lon, None) for p in before.points]
+    spur = [(39.0 + i * 0.0009, -94.6 + 5 * 0.00116, None) for i in (1, 2, 3, 4, 5, 4, 3, 2, 1, 0)]
+    after = Route(id="oab", points=normalize([*out[:6], *spur, *out[6:]]))
+    grew = after.length_m - before.length_m
+
+    (lock,), lost = relocate_locks([LockedRange(start_m=2600, end_m=3100)], before, after)
+    assert lost == []
+    assert (lock.start_m, lock.end_m) == pytest.approx((2600 + grew, 3100 + grew), abs=1)
+
+
+def test_a_second_lap_keeps_its_lock_on_the_second_lap() -> None:
+    from longrun.core.geo.gpx import normalize
+    from longrun.core.plan.edits import relocate_locks
+
+    block = [(39.0, -94.6), (39.0, -94.59), (39.008, -94.59), (39.008, -94.6)]
+    laps = Route(id="laps", points=normalize([(a, b, None) for a, b in [*block, *block, block[0]]]))
+    held = LockedRange(start_m=laps.length_m * 0.6, end_m=laps.length_m * 0.7)
+
+    (lock,), _ = relocate_locks([held], laps, laps)
+    assert (lock.start_m, lock.end_m) == pytest.approx((held.start_m, held.end_m), abs=1)
+
+
+def test_a_street_run_the_other_way_is_not_the_locked_one() -> None:
+    from longrun.core.plan.edits import relocate_locks
+
+    before = _line([39.0] * 21)
+    turned = Route(
+        id="r",
+        points=[
+            p.model_copy(update={"cum_dist_m": before.length_m - p.cum_dist_m})
+            for p in reversed(before.points)
+        ],
+    )
+    kept, lost = relocate_locks([LockedRange(start_m=400, end_m=900)], before, turned)
+    assert kept == [] and len(lost) == 1
+
+
+def test_a_via_on_the_way_home_is_pinned_after_the_turn() -> None:
+    """Nearest-point put it on the way out, and the redraw was asked to double back."""
+    from longrun.core.plan.edits import redraw_waypoints
+
+    line = _there_and_back()
+
+    def at(index: int) -> LatLon:
+        return LatLon(lat=line.points[index].lat, lon=line.points[index].lon)
+
+    request = PlanRequest(
+        date=date(2026, 9, 1),
+        start=at(0),
+        end=at(40),
+        via=[at(20), at(35)],
+        locked=[LockedRange(start_m=2400, end_m=2600)],
+    )
+    points = redraw_waypoints(request, line)
+    turn, home = points.index(request.via[0]), points.index(request.via[1])
+    assert turn < home
+    assert home == len(points) - 2, "the lock lies between the turn and the via on the way home"
+
+
+def test_a_stretch_past_the_finish_cannot_be_locked() -> None:
+    from longrun.core.plan.edits import NotAnEdit, on_line
+
+    line = _line([39.0] * 21)
+    assert on_line(line, 100, 99_999) == (100, line.length_m)
+    with pytest.raises(NotAnEdit, match="m long"):
+        on_line(line, 100_000, 200_000)

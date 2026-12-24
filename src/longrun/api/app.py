@@ -538,14 +538,13 @@ def create_app(
         path = _writable(plan_id)
 
         def change(plan: Any) -> tuple[Any, str]:
-            from longrun.core.plan.edits import lock_range
+            from longrun.core.plan.edits import lock_range, on_line
 
-            locked = lock_range(
-                plan.request.locked, edit.start_m, edit.end_m, edit.reason, source="user"
-            )
+            start_m, end_m = on_line(plan.route, edit.start_m, edit.end_m)
+            locked = lock_range(plan.request.locked, start_m, end_m, edit.reason, source="user")
             return (
                 _with_request(plan, locked=locked),
-                f"locked {edit.start_m:.0f}-{edit.end_m:.0f} m; {len(locked)} lock(s) on this plan",
+                f"locked {start_m:.0f}-{end_m:.0f} m; {len(locked)} lock(s) on this plan",
             )
 
         return _started(plan_id, lambda report: _edit_request(path, plan_id, change, report))

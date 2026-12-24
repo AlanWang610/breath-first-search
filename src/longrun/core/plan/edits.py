@@ -26,8 +26,9 @@ from collections.abc import Sequence
 from datetime import datetime, time
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.geo.follow import Track
 from longrun.core.geo.gpx import haversine_m, normalize
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.request import LockedRange, LockSource, PlanRequest
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -61,6 +62,19 @@ def lock_range(
     overlaps because it has to.
     """
     return [*locked, LockedRange(start_m=start_m, end_m=end_m, reason=reason, source=source)]
+
+
+def on_line(route: Route, start_m: float, end_m: float) -> tuple[float, float]:
+    """`start_m`-`end_m` as a stretch `route` has, cut at its finish.
+
+    A lock on ground past the finish holds nothing and says it does.
+    """
+    length_m = route.length_m
+    if start_m >= length_m:
+        raise NotAnEdit(
+            f"this line is {length_m:.0f} m long, so it has no {start_m:.0f}-{end_m:.0f} m"
+        )
+    return start_m, min(end_m, length_m)
 
 
 def unlock_range(
@@ -143,31 +157,76 @@ def relocate_locks(
     requests contradict each other, and the runner is told which lock was lost rather than
     left with one that names somebody else's street.
     """
-    from longrun.core.plan.diff import SAME_LINE_M
-
+    track = Track(after)
+    grew_m = after.length_m - before.length_m
     kept: list[LockedRange] = []
     lost: list[str] = []
     for lock in locked:
-        inside = [p for p in before.points if lock.start_m <= p.cum_dist_m <= lock.end_m]
-        if not inside:
-            kept.append(lock)
-            continue
-        marks = [_nearest(after, p.lat, p.lon) for p in inside]
-        off = max(gap for gap, _ in marks)
-        begins, ends = marks[0][1], marks[-1][1]
-        if off > SAME_LINE_M or ends <= begins:
+        held = _stretch_points(before, lock.start_m, lock.end_m)
+        found = _held_again(track, held, grew_m) if held else None
+        if found is None:
             lost.append(
                 f"the lock on {lock.start_m:.0f}-{lock.end_m:.0f} m could not be kept: "
-                f"the new line runs up to {off:.0f} m from it"
+                "the new line does not run along that stretch"
             )
             continue
-        kept.append(lock.model_copy(update={"start_m": begins, "end_m": ends}))
+        kept.append(lock.model_copy(update={"start_m": found[0], "end_m": found[1]}))
     return kept, lost
 
 
-def _nearest(route: Route, lat: float, lon: float) -> tuple[float, float]:
-    """`(metres away, metres along)` for the sampled point of `route` nearest to a place."""
-    return min((haversine_m(lat, lon, p.lat, p.lon), p.cum_dist_m) for p in route.points)
+def _held_again(
+    track: Track, held: Sequence[RoutePoint], grew_m: float
+) -> tuple[float, float] | None:
+    """Where the new line runs along `held`, in the same order and over the same length.
+
+    **Every pass is tried, and the direction is what tells them apart.** An out-and-back runs
+    along the locked street twice; only one of the two goes the way the lock does. A second lap
+    goes the same way too, so between those the nearer to where the lock was wins - counted from
+    the start, or from the finish, since a redraw may have grown the line before the lock.
+    """
+    from longrun.core.plan.diff import SAME_LINE_M
+
+    start_m, length_m = held[0].cum_dist_m, held[-1].cum_dist_m - held[0].cum_dist_m
+    slack_m = max(2 * SAME_LINE_M, length_m * 0.1)
+    best: tuple[float, float, float] | None = None
+    for begins in track.passes(held[0], SAME_LINE_M):
+        marks = track.follow(held, begins, SAME_LINE_M, slack_m)
+        ends = marks[-1].at_m
+        if ends is None or ends <= begins or any(mark.at_m is None for mark in marks):
+            continue
+        stretched = abs(ends - begins - length_m)
+        if stretched > slack_m:
+            continue
+        moved = min(abs(begins - start_m), abs(begins - start_m - grew_m))
+        if best is None or stretched + moved < best[0]:
+            best = (stretched + moved, begins, ends)
+    return None if best is None else best[1:]
+
+
+def _stretch_points(line: Route, start_m: float, end_m: float) -> list[RoutePoint]:
+    """The line from `start_m` to `end_m`, with a point put exactly at each end.
+
+    The ends matter: a lock read off the sampled points inside it lost up to a point spacing
+    at either end each time it was moved.
+    """
+    points = line.points
+    start_m, end_m = max(0.0, start_m), min(end_m, points[-1].cum_dist_m)
+    if end_m <= start_m:
+        return []
+
+    def at(metres: float) -> RoutePoint:
+        after = next(i for i, p in enumerate(points) if p.cum_dist_m >= metres)
+        a, b = points[max(0, after - 1)], points[after]
+        run = b.cum_dist_m - a.cum_dist_m
+        part = (metres - a.cum_dist_m) / run if run > 0 else 0.0
+        return RoutePoint(
+            lat=a.lat + (b.lat - a.lat) * part,
+            lon=a.lon + (b.lon - a.lon) * part,
+            cum_dist_m=metres,
+        )
+
+    inside = [p for p in points if start_m < p.cum_dist_m < end_m]
+    return [at(start_m), *inside, at(end_m)]
 
 
 #: How often a redraw is pinned to a locked stretch. Close enough that the router has no
@@ -187,9 +246,7 @@ def redraw_waypoints(request: PlanRequest, line: Route | None) -> list[LatLon]:
         raise NotAnEdit("a redraw needs a start and an end; this request has neither")
     if line is None or not request.locked:
         return [request.start, *request.via, request.end]
-    marks: list[tuple[float, LatLon]] = [
-        (distance_along(line, via) or 0.0, via) for via in request.via
-    ]
+    marks = _via_marks(line, request.via)
     for lock in request.locked:
         inside = [p for p in line.points if lock.start_m <= p.cum_dist_m <= lock.end_m]
         due = lock.start_m
@@ -199,6 +256,27 @@ def redraw_waypoints(request: PlanRequest, line: Route | None) -> list[LatLon]:
                 due = point.cum_dist_m + LOCK_PIN_M
     ordered = [point for _, point in sorted(marks, key=lambda mark: mark[0])]
     return [request.start, *ordered, request.end]
+
+
+def _via_marks(line: Route, vias: Sequence[LatLon]) -> list[tuple[float, LatLon]]:
+    """Each via at the pass of the line that visits it, given that they are visited in order.
+
+    The nearest place alone puts a via on the way home of an out-and-back at the same street on
+    the way out, ahead of the turn it comes after, and the redraw is then asked for a line that
+    doubles back.
+    """
+    from longrun.core.plan.diff import SAME_LINE_M
+
+    track = Track(line)
+    out: list[tuple[float, LatLon]] = []
+    reached = 0.0
+    for via in vias:
+        nearest = distance_along(line, via) or 0.0
+        where = RoutePoint(lat=via.lat, lon=via.lon, cum_dist_m=0.0)
+        later = [at for at in track.passes(where, SAME_LINE_M) if at >= reached]
+        reached = max(reached, later[0] if later else nearest)
+        out.append((reached, via))
+    return out
 
 
 def insert_via(
@@ -405,6 +483,7 @@ __all__ = [
     "insert_via",
     "lock_range",
     "locks_after_splice",
+    "on_line",
     "redraw",
     "redraw_waypoints",
     "relocate_locks",

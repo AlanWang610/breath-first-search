@@ -42,6 +42,7 @@ from longrun.core.plan.edits import (
     insert_via,
     lock_range,
     locks_after_splice,
+    on_line,
     scored_at,
     splice,
     unlock_range,
@@ -90,6 +91,11 @@ def lock_command(
 ) -> None:
     """Exclude a range from rerouting (scope 6.4, 10.3)."""
     plan = _load(plan_path)
+    try:
+        start_m, end_m = on_line(plan.route, start_m, end_m)
+    except NotAnEdit as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
     locked = lock_range(plan.request.locked, start_m, end_m, reason, source="user")
     edited = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": locked})})
     typer.echo(f"locked {start_m:.0f}-{end_m:.0f} m; {len(locked)} lock(s) on this plan")
