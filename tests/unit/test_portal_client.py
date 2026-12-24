@@ -187,6 +187,21 @@ def test_a_stale_dataset_answers_nothing_and_is_not_asked() -> None:
     assert data.call_count == 0
 
 
+def test_a_corridor_outside_a_datasets_extent_is_a_reason_and_asks_nothing() -> None:
+    """One Forest Service region publishes its own closures under an id that means every
+    national forest (ADR 0077). "Nothing closed" from it in Missouri is a false all-clear."""
+    entry = _arcgis(extent=[-124.9, 41.9, -116.4, 49.1], complete=False)
+    with SqliteCache() as cache:
+        result = fetch_portal(entry, CORRIDOR, DAY, _ctx(cache))
+    assert not result.answered and "covers only part" in (result.reason or "")
+
+
+def test_a_corridor_that_reaches_into_the_extent_is_asked_about() -> None:
+    entry = _arcgis(extent=[-94.575, 39.0, -94.0, 40.0], complete=False)
+    assert client.outside_reason(entry, CORRIDOR) is None
+    assert client.outside_reason(entry, None) is None
+
+
 @respx.mock
 def test_a_dataset_that_does_not_say_when_it_changed_is_refused() -> None:
     respx.get("https://data.example.gov/api/views/abcd-1234.json").mock(

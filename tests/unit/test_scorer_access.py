@@ -541,6 +541,99 @@ def test_a_park_wide_alert_is_placed_where_the_route_enters_the_park(
     assert "park-wide, entered at" in (result.flags[0].detail or "")
 
 
+def _trail_alert(geometry: dict[str, Any], detail: str = "Order 06-26: trail closed") -> Feature:
+    return Feature(
+        kind="trail_status",
+        category="closure",
+        geometry=geometry,
+        tier=3,
+        confidence=0.7,
+        jurisdiction="padus:NPS",
+        detail=detail,
+    )
+
+
+def test_a_route_wholly_inside_a_closed_area_meets_it(ctx_factory: Any, tmp_path: Any) -> None:
+    """A forest order closes an area, and an area has an inside (ADR 0077). The nearest
+    vertex of this one is 11 km away, which is how far off a route in the middle of it was
+    measured - so the bigger the closure, the surer it was to be dropped."""
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    ring = [[-122.5, LAT - 0.1], [-122.3, LAT - 0.1], [-122.3, LAT + 0.1], [-122.5, LAT + 0.1]]
+    area = {"type": "Polygon", "coordinates": [[*ring, ring[0]]]}
+    result = ts.trail_status(
+        route, segments, ctx_factory([_trail_alert(area)]), [START] * len(segments)
+    )
+    assert [f.segment_id for f in result.flags] == [segments[0].id]
+    assert "(0 m from the route" in (result.flags[0].detail or "")
+
+    closed = _feature(geometry=area, tier=3, confidence=0.7)
+    found = cl.closures(route, segments, ctx_factory([closed]), [START] * len(segments))
+    assert [f.reason_code for f in found.flags] == ["closure_nearby"]
+    assert all(f.kind is FlagKind.SOFT for f in found.flags)
+
+
+def test_a_closed_area_is_placed_where_the_route_enters_it() -> None:
+    from longrun.core.scorers._common import RouteFrame
+
+    route = _route()
+    ring = [[-122.39, LAT - 0.1], [-122.3, LAT - 0.1], [-122.3, LAT + 0.1], [-122.39, LAT + 0.1]]
+    cum_m, offset_m = RouteFrame(route).locate_geometry(
+        {"type": "Polygon", "coordinates": [[*ring, ring[0]]]}
+    )
+    assert offset_m == 0.0
+    assert cum_m == pytest.approx(route.length_m / 2, rel=0.02)
+
+
+def test_the_gap_between_two_parts_of_a_line_is_not_closed() -> None:
+    """Joining the parts end to end drew a closure across ground between them."""
+    from longrun.core.scorers._common import RouteFrame
+
+    north, south = LAT + 0.01, LAT - 0.01
+    parts = [[[-122.39, north], [-122.389, north]], [[-122.39, south], [-122.389, south]]]
+    _, offset_m = RouteFrame(_route()).locate_geometry(
+        {"type": "MultiLineString", "coordinates": parts}
+    )
+    assert offset_m == pytest.approx(1110, rel=0.02)
+
+
+def test_a_trail_drawn_beside_the_route_is_another_trail(ctx_factory: Any, tmp_path: Any) -> None:
+    """500 m is the reach of a notice about a park. An agency that draws the closed trail
+    has said which one it means."""
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+
+    def flags(geometry: dict[str, Any]) -> int:
+        ctx = ctx_factory([_trail_alert(geometry)])
+        return len(ts.trail_status(route, segments, ctx, [START] * len(segments)).flags)
+
+    def line(lat: float) -> dict[str, Any]:
+        return {"type": "LineString", "coordinates": [[-122.395, lat], [-122.392, lat]]}
+
+    assert flags(line(LAT)) == 1
+    assert flags(line(LAT + 0.002)) == 0  # 220 m
+    assert flags({"type": "Point", "coordinates": [-122.395, LAT + 0.002]}) == 1
+
+
+def test_one_closure_drawn_in_pieces_is_one_notice(ctx_factory: Any, tmp_path: Any) -> None:
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    pieces = [_trail_alert(_along(lon, lon + 0.001)) for lon in (-122.39, -122.395, -122.385)]
+    other = _trail_alert(_along(-122.388, -122.387), detail="Bridge out")
+    result = ts.trail_status(
+        route, segments, ctx_factory([*pieces, other]), [START] * len(segments)
+    )
+    assert len(result.flags) == 2
+    first = next(s for s in segments if s.id == result.flags[0].segment_id)
+    assert first.cum_start_m <= route.length_m * 0.25 <= first.cum_end_m + 50
+
+
 def test_a_serious_category_outranks_an_advisory() -> None:
     serious = Feature(kind="trail_status", category="closure", geometry={}, tier=1, confidence=1.0)
     notice = Feature(

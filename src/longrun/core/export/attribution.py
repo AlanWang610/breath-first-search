@@ -296,6 +296,38 @@ LICENCES: dict[str, SourceLicence] = {
         licence="no licence declared by the layer; Louisville Metro terms of use",
         attribution="Right-of-way permits: Louisville Metro Public Works",
     ),
+    # Park and forest agencies (ADR 0077), read from each layer's own item page 2026-12-24.
+    "portal_usfs": SourceLicence(
+        source="portal_usfs",
+        licence="US Government work; the Forest Service disclaims warranty and legal standing",
+        attribution="Forest closure orders: USDA Forest Service",
+    ),
+    "portal_tn_state_parks": SourceLicence(
+        source="portal_tn_state_parks",
+        licence="no licence declared by the layer",
+        attribution="Trail closures: Tennessee Department of Environment and Conservation",
+    ),
+    "portal_ny_state_parks": SourceLicence(
+        source="portal_ny_state_parks",
+        licence="no licence declared by the layer",
+        attribution="Trail closures: New York State Office of Parks, Recreation and Historic "
+        "Preservation",
+    ),
+    "portal_raleigh_parks": SourceLicence(
+        source="portal_raleigh_parks",
+        licence="no licence declared by the layer; City of Raleigh terms of use",
+        attribution="Greenway closures: City of Raleigh Parks, Recreation and Cultural Resources",
+    ),
+    "portal_denver_parks": SourceLicence(
+        source="portal_denver_parks",
+        licence="no licence declared by the layer",
+        attribution="Trail closures: Denver Parks and Recreation",
+    ),
+    "portal_king_county_parks": SourceLicence(
+        source="portal_king_county_parks",
+        licence="King County GIS terms of use",
+        attribution="Park alerts: King County Parks and Recreation",
+    ),
     "nps": SourceLicence(
         source="nps",
         licence="US public domain",
