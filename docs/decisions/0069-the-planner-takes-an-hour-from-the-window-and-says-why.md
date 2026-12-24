@@ -1,0 +1,51 @@
+# 0069 — The planner takes an hour from the window, and says why
+
+Status: **accepted**, M34, 2026-12-24. Answers what ADR 0033 left open.
+
+## Context
+
+`start_time_optimizer` sweeps a window and returns a table. ADR 0033 stopped there: a scorer
+attaches no sign (scope §3.2), the coolest hour and the shadiest routinely disagree, and
+"nobody has asked for it yet". So a plan with a window was scored at the window's *first* hour
+whatever the table said, which is a choice too, and the worst-explained one available.
+
+The full scope asks for it in §8.1 step 7, and §6.4 adds the reason it matters: arrive-by,
+earliest start and a total time budget were fields on the request that no surface could set
+and nothing but one verification check read.
+
+## Decision
+
+**Choosing is `core/plan`'s job**, where preferences already meet measurements
+(`core/plan/start_time.py`). Candidates are ordered as §8.4 orders everything:
+
+1. minutes past a time limit;
+2. WBGT over the hard floor, then degrees over the soft one;
+3. minutes in the dark, unless the profile accepts it;
+4. a finish with no transit, then water and food open on arrival;
+5. sun, with the runner's own sign at that hour's temperature;
+6. the earlier hour.
+
+An axis with no data ties, so an unread forecast cannot decide.
+
+**The plan is re-scored at the chosen hour**, once after the first pass so the rounds fix what
+is wrong at the hour the run will happen, and once more before the last round, where the scope
+puts it, because the line has moved. Each costs a pass, and neither starts without time for it.
+
+**It is not a question.** ADR 0067 settled that the planner never asks. `Plan.start_choice`
+holds the hour, the reason and how many were considered, and the sheet prints it under the
+table it came from, so a runner who disagrees gives `--start`.
+
+**A time limit is a hard safety flag** (`core/plan/constraints.py`), so two lines can be told
+apart by it. It is not a scorer: a scorer is never handed the request. The row is there only
+when a limit was given.
+
+**A limit with no start time makes a window.** "Finish by noon" with no hour is swept over the
+hours that could meet it.
+
+## Consequences
+
+The window's table still ranks nothing. No golden moves for this, because none sets a window.
+
+## Revisit when
+
+A runner's feedback says the order is wrong for them. The order is a policy and is one tuple.
