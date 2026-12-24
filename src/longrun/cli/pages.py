@@ -414,11 +414,11 @@ def show_command(
     """Fetch one page and show what tier 4 would read: its text, a licence hint, a zone.
 
     A plain GET - no model, no search, nothing billed - through the same reader a plan uses
-    (`http.get_bytes`, `text.page_text`), so a page it refuses here is one a plan would.
+    (`http.get_public_bytes`, `text.page_text`), so a page it refuses here is one a plan would.
     """
     from longrun.adapters.base import AdapterContext
     from longrun.adapters.extraction.text import PageRefused, page_text
-    from longrun.adapters.http import get_bytes
+    from longrun.adapters.http import get_public_bytes
     from longrun.core.data.cache import SqliteCache
     from longrun.core.models.context import Budget
 
@@ -431,7 +431,9 @@ def show_command(
         typer.echo(f"publisher: {picked.get('publisher')} - {picked.get('why', '')}")
     typer.echo(f"page:      {url}")
     try:
-        body, content_type = get_bytes(url, AdapterContext(cache=SqliteCache(), budget=Budget()))
+        body, content_type = get_public_bytes(
+            url, AdapterContext(cache=SqliteCache(), budget=Budget())
+        )
         text = page_text(body, content_type)
     except PageRefused as exc:
         typer.echo(f"refused:   {exc}")

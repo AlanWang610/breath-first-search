@@ -203,18 +203,18 @@ def fetch_page_text(
     """A page's text, through the cache under `extraction.page` (M22.9).
 
     The one way tier 4 reaches the network for a page: streamed and capped by
-    `http.get_bytes`, on the plan's clock, one API call from the plan's budget, and cached
-    for the plan's day so a second candidate - or a second kind read from the same page -
-    does not fetch it again. Offline, a miss is `CacheMiss`, which reads "not in the
-    cassette": the page text is never recorded into one.
+    `http.get_public_bytes`, which checks every address it is sent to, on the plan's clock,
+    one API call from the plan's budget, and cached for the plan's day so a second candidate
+    - or a second kind read from the same page - does not fetch it again. Offline, a miss is
+    `CacheMiss`, which reads "not in the cassette": the page text is never recorded into one.
     """
-    from longrun.adapters.http import get_bytes
+    from longrun.adapters.http import get_public_bytes
     from longrun.core.data.cache import fetch
 
     def produce() -> dict[str, str]:
         ctx.budget.check_deadline()
         ctx.budget.spend_api_call()
-        body, content_type = get_bytes(row.url, ctx, max_bytes=MAX_PAGE_BYTES)
+        body, content_type = get_public_bytes(row.url, ctx, max_bytes=MAX_PAGE_BYTES)
         return {"url": row.url, "text": page_text(body, content_type)}
 
     return str(fetch(ctx.cache, PAGE_TOOL, {"url": row.url}, request.day, produce)["text"])

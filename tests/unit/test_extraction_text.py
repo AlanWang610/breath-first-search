@@ -8,11 +8,13 @@ a committed copy of a real page would carry that page's terms into the repositor
 from __future__ import annotations
 
 from datetime import date
+from typing import Any
 
 import httpx
 import pytest
 import respx
 from shapely.geometry import Polygon
+from tests.conftest import PUBLIC_ADDRESS
 
 from longrun.adapters.base import AdapterContext
 from longrun.adapters.extraction.pages import Extent, PageLicence, PageRow
@@ -54,6 +56,10 @@ for culvert replacement.</li>
 <footer>Example Riverways is a unit of an invented park service.</footer>
 </body></html>
 """
+
+
+def _at_its_address(url: str) -> str:
+    return str(httpx.URL(url).copy_with(host=PUBLIC_ADDRESS))
 
 
 def _row() -> PageRow:
@@ -188,8 +194,8 @@ def test_the_charset_comes_from_the_header_else_the_page() -> None:
 
 
 @respx.mock
-def test_a_page_is_fetched_once_through_the_cache_and_costs_one_call() -> None:
-    route = respx.get(URL).mock(
+def test_a_page_is_fetched_once_through_the_cache_and_costs_one_call(public_dns: Any) -> None:
+    route = respx.get(_at_its_address(URL)).mock(
         return_value=httpx.Response(200, html=PAGE, headers={"content-type": "text/html"})
     )
     cache, budget = SqliteCache(), Budget()
