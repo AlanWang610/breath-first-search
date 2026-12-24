@@ -212,9 +212,12 @@ def serve_launch(
     _require(config, f"run `longrun region-config deploy/regions/{entry.region}.yaml`")
     _require(jar, _jar_hint())
     graph = graph_location(config)
-    if not graph.exists() and declares_lts(config):
+    # `properties` is written last. A folder without it is an import that is still running, or one
+    # that died, and the stock jar would start writing into it.
+    if not (graph / "properties").exists() and declares_lts(config):
+        found = "an unfinished graph" if graph.exists() else "no graph"
         raise LaunchError(
-            f"no graph at {graph}. The stock jar would start an import of its own and fail on "
+            f"{found} at {graph}. The stock jar would start an import of its own and fail on "
             f"'Unknown encoded value: lts' - run `longrun router-import {entry.region}` first."
         )
     heap = xmx or entry.xmx

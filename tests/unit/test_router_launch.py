@@ -111,8 +111,21 @@ def test_serve_refuses_a_missing_graph_rather_than_letting_the_stock_jar_import(
         serve_launch(_entry(), java=Path("java"))
 
 
-def test_serve_uses_the_stock_jar_and_the_same_config_import_used(tree: Path) -> None:
+def _finished_graph(tree: Path) -> None:
+    graph = tree / "data/graphhopper/kcmetro-lts-gh"
+    graph.mkdir(parents=True)
+    (graph / "properties").write_text("x", encoding="utf-8")
+
+
+def test_serve_refuses_a_graph_an_import_is_still_writing(tree: Path) -> None:
+    """The stock jar starts an import of its own in the same folder, and removes the lock."""
     (tree / "data/graphhopper/kcmetro-lts-gh").mkdir(parents=True)
+    with pytest.raises(LaunchError, match="an unfinished graph"):
+        serve_launch(_entry(), java=Path("java"))
+
+
+def test_serve_uses_the_stock_jar_and_the_same_config_import_used(tree: Path) -> None:
+    _finished_graph(tree)
     launch = serve_launch(_entry(), java=Path("java"), xmx="3g")
     imported, _ = import_launch(_entry(), java=Path("java"), force=True)
     assert launch.argv[-4:] == ["-jar", str(graphhopper.JAR), "server", str(imported.config)]
@@ -151,7 +164,7 @@ def test_the_cli_removes_a_stale_graph_only_after_every_input_checked(
 def test_the_cli_passes_the_jvms_exit_code_through(
     tree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tree / "data/graphhopper/kcmetro-lts-gh").mkdir(parents=True)
+    _finished_graph(tree)
     monkeypatch.setattr("subprocess.run", lambda argv, check: type("Done", (), {"returncode": 3})())
     result = runner.invoke(app, ["router-serve", "kcmetro"])
     assert result.exit_code == 3
@@ -324,7 +337,7 @@ def test_a_region_is_served_in_its_own_container(
     refused = runner.invoke(app, ["router-serve", "kcmetro", "--docker"])
     assert refused.exit_code == 2 and not ran, "a container cannot import a missing graph"
 
-    (tree / "data/graphhopper/kcmetro-lts-gh").mkdir(parents=True)
+    _finished_graph(tree)
     (tree / graphhopper.COMPOSE).write_text("services: {}\n", encoding="utf-8")
     result = runner.invoke(app, ["router-serve", "kcmetro", "--docker"])
     assert result.exit_code == 0, result.output
