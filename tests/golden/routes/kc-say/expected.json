@@ -173,7 +173,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "aqi_forecast",
-      "reason": "forecast for Kansas City, MO; data from Mid-America Regional Council",
+      "reason": "forecast for Kansas City, MO: Good; data from Mid-America Regional Council",
       "source": "airnow",
       "tier": null,
       "vintage": null
@@ -182,7 +182,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "pm2_5_observed",
-      "reason": "nearest monitor at 2026-12-20 03:00 UTC; preliminary, not a forecast",
+      "reason": "nearest monitor, up to 5.4 ug/m3 at 2026-12-20 03:00 UTC; preliminary, not a forecast",
       "source": "airnow",
       "tier": null,
       "vintage": null
@@ -590,7 +590,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "386857dd25f1b81578397c060addb36b1e0ac62f54e920b381f8f198b6a77324",
+  "measurements_sha256": "1b6b0172ab80ddde3a211c8248cb18afa51cf0a7ce59f031ea3178e9f54abd6f",
   "pacing": {
     "duration_s": 1547.0,
     "finish": "2026-12-19T08:25:47"
@@ -1298,7 +1298,8 @@
         "reporting_area": "Kansas City, MO",
         "sites": 2,
         "sites_answered": 2,
-        "source": "Open-Meteo (CAMS model)"
+        "source": "Open-Meteo (CAMS model)",
+        "worst_forecast_category": "Good"
       },
       "waypoints": {},
       "worst": []

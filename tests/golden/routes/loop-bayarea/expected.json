@@ -173,7 +173,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "aqi_forecast",
-      "reason": "forecast for San Francisco, CA; data from Bay Area Air District",
+      "reason": "forecast for San Francisco, CA: AQI 50, Good; data from Bay Area Air District",
       "source": "airnow",
       "tier": null,
       "vintage": null
@@ -182,7 +182,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "pm2_5_observed",
-      "reason": "nearest monitor at 2026-09-16 03:00 UTC; preliminary, not a forecast",
+      "reason": "nearest monitor, up to 11.0 ug/m3 at 2026-09-16 03:00 UTC; preliminary, not a forecast",
       "source": "airnow",
       "tier": null,
       "vintage": null
@@ -465,7 +465,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "2c9c05fc7df2bbae2132a8da5d43ffb86e2ab3ec8f5b1c179805f9adb4d2a04d",
+  "measurements_sha256": "f1a283939543a761a8dfb118412c481743c92affaca4593a1175c2d2166dec51",
   "pacing": {
     "duration_s": 2864.0,
     "finish": "2026-09-15T08:47:44"
@@ -581,7 +581,8 @@
         "reporting_area": "San Francisco, CA",
         "sites": 2,
         "sites_answered": 2,
-        "source": "AirNow forecast"
+        "source": "AirNow forecast",
+        "worst_forecast_category": "Good"
       },
       "waypoints": {},
       "worst": []

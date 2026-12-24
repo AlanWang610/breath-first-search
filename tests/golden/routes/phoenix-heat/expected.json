@@ -171,7 +171,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "aqi_forecast",
-      "reason": "forecast for Phoenix, AZ; data from Arizona Department of Environmental Quality",
+      "reason": "forecast for Phoenix, AZ: AQI 154, Unhealthy; data from Arizona Department of Environmental Quality",
       "source": "airnow",
       "tier": null,
       "vintage": null
@@ -180,7 +180,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "pm2_5_observed",
-      "reason": "nearest monitor at 2026-07-16 03:00 UTC; preliminary, not a forecast",
+      "reason": "nearest monitor, up to 9.1 ug/m3 at 2026-07-16 03:00 UTC; preliminary, not a forecast",
       "source": "airnow",
       "tier": null,
       "vintage": null
@@ -483,7 +483,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "87b61840aa64c7b4252445d63644111e14bf6743f547b259ed00e5cef09f587f",
+  "measurements_sha256": "e28ad90eb96f5b12b0398dbce2976cfd69af14862ae7ed349d467a995f667a6a",
   "pacing": {
     "duration_s": 1884.2,
     "finish": "2026-07-15T12:31:24"
@@ -2095,7 +2095,8 @@
         "reporting_area": "Phoenix, AZ",
         "sites": 2,
         "sites_answered": 2,
-        "source": "AirNow forecast"
+        "source": "AirNow forecast",
+        "worst_forecast_category": "Unhealthy"
       },
       "waypoints": {},
       "worst": []

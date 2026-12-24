@@ -21,7 +21,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from longrun.core.data.air import route_air_quality
-from longrun.core.data.airnow import AREA_RADIUS_M, AirNow, as_utc_label, route_airnow
+from longrun.core.data.airnow import (
+    AREA_RADIUS_M,
+    AirNow,
+    AreaAqi,
+    as_utc_label,
+    route_airnow,
+    severity,
+)
 from longrun.core.data.purpleair import PurpleAir, route_purpleair
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.coverage import CoverageEntry
@@ -64,7 +71,7 @@ def air_quality(
     expected: list[float] = []
     observed: list[float] = []
     sources: set[str] = set()
-    areas: set[str] = set()
+    areas: dict[str, AreaAqi] = {}
 
     for segment in segments:
         when = etas[segment.start_idx] if segment.start_idx < len(etas) else etas[0]
@@ -79,7 +86,7 @@ def air_quality(
 
         aqi, source, confidence = modelled, MODEL, MODEL_CONFIDENCE
         if area is not None:
-            areas.add(area.area)
+            areas[area.area] = area
             if area.aqi is not None:
                 aqi, source, confidence = area.aqi, AIRNOW, AIRNOW_CONFIDENCE
         if aqi is not None:
@@ -110,12 +117,16 @@ def air_quality(
             )
         )
 
+    worst = max(areas.values(), key=lambda a: severity(a.category), default=None)
     result.measurements.append(
         SegmentMeasurement(
             segment_id=ROUTE_SUMMARY_ID,
             values={
                 "max_us_aqi": max(expected) if expected else None,
                 "mean_us_aqi": (sum(expected) / len(expected)) if expected else None,
+                # Beside the number, not derived from it: an agency may forecast "Unhealthy" and
+                # publish no figure, and the figure above is then the model's.
+                "worst_forecast_category": worst.category if worst else None,
                 "max_observed_pm2_5_ug_m3": max(observed) if observed else None,
                 "observed_at_utc": airnow.observed_at.isoformat()
                 if observed and airnow.observed_at
@@ -129,21 +140,29 @@ def air_quality(
         )
     )
     result.coverage.extend(air.coverage())
-    result.coverage.extend(_airnow_coverage(airnow, areas, bool(observed)))
+    result.coverage.extend(_airnow_coverage(airnow, areas, observed))
     result.coverage.append(_purpleair_coverage(purpleair))
     return result
 
 
-def _airnow_coverage(airnow: AirNow, areas: set[str], observed: bool) -> list[CoverageEntry]:
+def _forecast_text(area: AreaAqi) -> str:
+    """`Portland, OR: AQI 50, Good`, and only the category where the agency gave no number."""
+    number = None if area.aqi is None else f"AQI {area.aqi:.0f}"
+    return f"{area.area}: {', '.join(p for p in (number, area.category) if p) or 'no figure'}"
+
+
+def _airnow_coverage(
+    airnow: AirNow, areas: dict[str, AreaAqi], observed: list[float]
+) -> list[CoverageEntry]:
     """Two lines: the forecast and the monitors fail separately, and mean separate things."""
-    agencies = sorted({a.agency for a in airnow.areas if a.area in areas and a.agency})
+    agencies = sorted({a.agency for a in areas.values() if a.agency})
     credit = f"; data from {', '.join(agencies)}" if agencies else ""
     far = f"no reporting area within {AREA_RADIUS_M / 1000:.0f} km has a forecast for this date"
     forecast = CoverageEntry(
         source="airnow",
         kind="aqi_forecast",
         checked=bool(areas),
-        reason=f"forecast for {'; '.join(sorted(areas))}{credit}"
+        reason=f"forecast for {'; '.join(_forecast_text(areas[a]) for a in sorted(areas))}{credit}"
         if areas
         else airnow.forecast_reason or far,
     )
@@ -151,8 +170,9 @@ def _airnow_coverage(airnow: AirNow, areas: set[str], observed: bool) -> list[Co
     monitors = CoverageEntry(
         source="airnow",
         kind="pm2_5_observed",
-        checked=observed,
-        reason=f"nearest monitor{when}; preliminary, not a forecast"
+        checked=bool(observed),
+        reason=f"nearest monitor, up to {max(observed):.1f} ug/m3{when}; "
+        "preliminary, not a forecast"
         if observed
         else airnow.observed_reason or "no PM2.5 monitor within reach of the route",
     )
@@ -160,12 +180,13 @@ def _airnow_coverage(airnow: AirNow, areas: set[str], observed: bool) -> list[Co
 
 
 def _purpleair_coverage(purpleair: PurpleAir) -> CoverageEntry:
+    when = "" if purpleair.read_at is None else f" at {as_utc_label(purpleair.read_at)}"
     return CoverageEntry(
         source="purpleair",
         kind="pm2_5_observed",
         checked=bool(purpleair.sensors),
         reason=purpleair.reason
-        or f"{len(purpleair.sensors)} sensor(s) by the route, with EPA's correction",
+        or f"{len(purpleair.sensors)} sensor(s) by the route{when}, with EPA's correction",
     )
 
 
