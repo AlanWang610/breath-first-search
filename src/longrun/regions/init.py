@@ -21,8 +21,8 @@ source that can answer it:
 * **the port and heap** - the next free pair in `routers.yaml`, and a heap sized by the
   clipped extract.
 
-What none of them can answer is said rather than guessed: FCC mobile coverage still arrives
-by hand (its CDN refuses non-browser requests), and a GTFS feed's licence is recorded as the
+What none of them can answer is said rather than guessed: the FCC's current
+coverage files arrive by hand (a plan reads its 2021 map without them, ADR 0076), and a GTFS feed's licence is recorded as the
 catalog states it with **no `redistribution` line**, because ADR 0066 makes that a grant a
 person makes by name.
 """
@@ -341,8 +341,8 @@ def render_spec(derived: Derived, *, polygon_file: str, on: date) -> str:
         lines += [f"#   - {note}" for note in derived.notes]
     lines += [
         "",
-        "# FCC mobile coverage cannot be fetched (deploy/README.md); `cell_coverage` stays empty",
-        "# until a person downloads it.",
+        "# Cell coverage is the FCC's 2021 LTE map unless `cell_coverage` names a newer file",
+        "# (deploy/README.md, ADR 0076).",
         "",
     ]
     return "\n".join(lines)

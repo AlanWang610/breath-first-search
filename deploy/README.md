@@ -72,11 +72,9 @@ cell_coverage:
 cell_coverage_vintage: fcc-bdc-2025-06-30
 ```
 
-Until that file exists, `cell_coverage` reports `unavailable` on every plan and names this
-errand as the reason. That is the correct answer and not a placeholder: *nobody has run an
-errand*, *nobody wrote a loader* and *there is no signal here* are three different
-statements, and a plan sheet that blurred them would be worse than one that said nothing.
-The loader has existed since M13.4; the file is what is missing.
+Until that file exists, `cell_coverage` reads the FCC's public LTE map of 15 May 2021 instead,
+at lower confidence, and every plan says which it read (ADR 0076). A loaded file is current and
+is preferred.
 
 **The column names are a guess.** `national.FCC_COLUMN_ALIASES` was read off the FCC's
 published field list, because nobody here has been able to download a file to check. If
