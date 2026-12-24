@@ -561,6 +561,7 @@ def _departures_lines(plan: Plan) -> list[str]:
     never the exits themselves; a runner deciding at 32 km wants the station and the train.
     """
     from longrun.core.export.departures import bailout_rows, finish_board, unread
+    from longrun.core.models.transit import line_times
 
     out: list[str] = []
     board = finish_board(plan)
@@ -571,13 +572,12 @@ def _departures_lines(plan: Plan) -> list[str]:
         )
         if board.lines:
             for line in board.lines:
-                times = ", ".join(f"{t:%H:%M}" for t in line.next)
+                times = ", ".join(line_times(line))
                 last = f"; last tonight {line.last:%H:%M}" if line.last else ""
                 out.append(f"- {line.route} to {line.headsign}: {times}{last}")
         else:
             out.append(f"- {board.summary()}")
-        if board.caveat:
-            out.append(f"- ({board.caveat})")
+        out += [f"- ({note})" for note in board.notes()]
         out.append("")
     rows = bailout_rows(plan)
     if rows:

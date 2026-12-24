@@ -1,6 +1,7 @@
 # 0043 — GTFS-RT departure boards are not built, and `transit_at` stays honestly absent
 
-Status: **accepted**, M16, 2026-09-23; **amended** M26, 2026-12-02, by ADR 0065.
+Status: **accepted**, M16, 2026-09-23; **amended** M26, 2026-12-02, by
+ADR 0065; **superseded** 2026-12-24 by ADR 0079.
 
 ## Context
 
@@ -112,3 +113,7 @@ operator large enough to make RT tempting - TriMet's full schedule, 2.0 million 
 departures from 40,681 trips - and it loads the static half, which is what `bailouts` reads
 at the ETA. Of the three revisit conditions above, M26 met the first; the other two - a
 cache tier with a TTL, and an RT feed that carries a redistribution grant - are unmet.
+
+## Superseded, 2026-12-24
+
+ADR 0079 builds it. The four obstacles were real and each has an answer there.

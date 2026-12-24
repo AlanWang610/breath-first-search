@@ -25,15 +25,19 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from datetime import date, datetime, time, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.transit import BoardLine, DepartureBoard
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.data.realtime import LiveTransit
 
 #: The file a freeze writes beside a fixture's GeoPackages.
 SLICE_FILE = "transit_timetable.json"
@@ -87,6 +91,9 @@ class SliceFeed(BaseModel):
     licence_url: str | None = None
     redistribution: str | None = None
     attribution: str | None = None
+    #: Where the agency publishes GTFS-realtime, when it does and a plan may ask (ADR 0079).
+    realtime_trips: str | None = None
+    realtime_alerts: str | None = None
 
     @property
     def vintage(self) -> str:
@@ -131,6 +138,16 @@ class TimetableSlice(BaseModel):
     patterns: list[tuple[str, str, str]] = Field(default_factory=list)
     #: (stop_key, "feed:service_id", seconds after the service day's midnight, pattern).
     departures: list[tuple[str, str, int, int]] = Field(default_factory=list)
+    #: The trip behind each departure, in the same order, or empty in a slice that carries
+    #: none. A live update names a trip, so without this a prediction has nothing to amend.
+    trips: list[str] = Field(default_factory=list)
+    #: "feed:route_id" -> the pattern's route label. A live alert names a route by its id.
+    routes: dict[str, str] = Field(default_factory=dict)
+
+
+#: `SliceFeed` fields written only when set, so a slice frozen before them re-freezes to the
+#: same bytes.
+_OPTIONAL_FEED_FIELDS = ("realtime_trips", "realtime_alerts")
 
 
 def write_slice(timetable: TimetableSlice, path: Path) -> int:
@@ -143,11 +160,16 @@ def write_slice(timetable: TimetableSlice, path: Path) -> int:
     """
     order = sorted(set(timetable.patterns))
     position = {pattern: index for index, pattern in enumerate(order)}
-    departures = sorted(
-        (stop, service, seconds, position[timetable.patterns[pattern]])
-        for stop, service, seconds, pattern in timetable.departures
+    trips = timetable.trips or [""] * len(timetable.departures)
+    rows = sorted(
+        (stop, service, seconds, position[timetable.patterns[pattern]], trip)
+        for (stop, service, seconds, pattern), trip in zip(timetable.departures, trips, strict=True)
     )
     data = timetable.model_dump(mode="json")
+    for feed in data["feeds"].values():
+        for name in _OPTIONAL_FEED_FIELDS:
+            if feed[name] is None:
+                del feed[name]
     sections: list[str] = [f'"format": {timetable.format}']
     for name in ("feeds", "stops", "services"):
         entries = [
@@ -160,7 +182,12 @@ def write_slice(timetable: TimetableSlice, path: Path) -> int:
     )
     sections.append(_block("exceptions", [f"  {json.dumps(row)}" for row in exceptions]))
     sections.append(_block("patterns", [f"  {json.dumps(list(row))}" for row in order]))
-    sections.append(_block("departures", [f"  {json.dumps(list(row))}" for row in departures]))
+    sections.append(_block("departures", [f"  {json.dumps(list(row[:4]))}" for row in rows]))
+    if timetable.trips:
+        sections.append(_block("trips", [f"  {json.dumps(row[4])}" for row in rows]))
+    if timetable.routes:
+        entries = [f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in timetable.routes.items()]
+        sections.append(_block("routes", sorted(entries), "{", "}"))
     text = "{\n" + ",\n".join(sections) + "\n}\n"
     path.write_text(text, encoding="utf-8", newline="\n")
     return len(text.encode("utf-8"))
@@ -188,9 +215,12 @@ class _Index:
 
     def __init__(self, timetable: TimetableSlice) -> None:
         self.slice = timetable
-        self.by_stop: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
-        for stop, service, seconds, pattern in timetable.departures:
-            self.by_stop[stop].append((service, seconds, pattern))
+        self.by_stop: dict[str, list[tuple[str, int, int, str]]] = defaultdict(list)
+        trips = timetable.trips or [""] * len(timetable.departures)
+        for (stop, service, seconds, pattern), trip in zip(
+            timetable.departures, trips, strict=True
+        ):
+            self.by_stop[stop].append((service, seconds, pattern, trip))
         self.exceptions: dict[tuple[str, date], bool] = {
             (service, day): added for service, day, added in timetable.exceptions
         }
@@ -230,12 +260,16 @@ def board(
     arrive_at: datetime,
     *,
     utc_offset_hours: float | None,
+    live: LiveTransit | None = None,
 ) -> DepartureBoard:
     """What leaves `stop_key`'s station after `arrive_at`, or why that could not be read.
 
     `arrive_at` is local wall-clock time, as every ETA is (ADR 0045), and GTFS times are the
     agency's wall clock. The two are compared only when the agency's clock and the route's
     agree on that date; when they do not, the board refuses rather than converts.
+
+    `live` amends the answer where the agency publishes GTFS-realtime and the arrival is near
+    enough for it to speak: predicted times, cancellations and service alerts (ADR 0079).
     """
 
     def unread(code: Any, reason: str, *, station: str | None = None) -> DepartureBoard:
@@ -273,7 +307,7 @@ def board(
     if feed.uses_frequencies:
         return no(
             "frequency_based",
-            f"{feed.vintage} defines trips by headway, which this reader does not expand",
+            f"{feed.vintage} defines trips by headway that are not expanded in this timetable",
         )
     if feed.untimed_rows:
         return no(
@@ -308,7 +342,14 @@ def board(
             f"and {day} is outside it",
         )
 
-    candidates = _candidates(index, feed_name, stop_key, stop, day)
+    cluster = _cluster(index, feed_name, stop_key, stop)
+    departures = _candidates(index, feed_name, cluster, day)
+    amended: dict[str, Any] = {}
+    if live is not None:
+        departures, amended = _amend(
+            index, feed, cluster, departures, arrive_at, utc_offset_hours, live
+        )
+    candidates = [(d.when, d.pattern) for d in departures]
     horizon = arrive_at + timedelta(minutes=HORIZON_MIN)
     tonight = datetime.combine(day + timedelta(days=1), NIGHT_ENDS)
     caveat = None
@@ -329,6 +370,7 @@ def board(
         vintage=feed.vintage,
         licence=feed.licence,
         attribution=feed.attribution,
+        **amended,
     )
 
     if not any(t.date() == day for t, _ in candidates):
@@ -341,8 +383,10 @@ def board(
         )
 
     by_line: dict[int, list[datetime]] = defaultdict(list)
-    for when, pattern in candidates:
-        by_line[pattern].append(when)
+    late: dict[tuple[int, datetime], float | None] = {}
+    for departure in departures:
+        by_line[departure.pattern].append(departure.when)
+        late[departure.pattern, departure.when] = departure.late_min
     lines: list[BoardLine] = []
     for pattern, times in by_line.items():
         ordered = sorted(t for t in times if t >= arrive_at)
@@ -358,6 +402,7 @@ def board(
                 headsign=headsign,
                 next=upcoming,
                 last=remaining[-1] if remaining else None,
+                late_min=[late[pattern, t] for t in upcoming] if answered.live_at else [],
             )
         )
     lines.sort(key=lambda line: (line.next[0], line.route, line.headsign))
@@ -374,16 +419,21 @@ def board(
     return answered.model_copy(update={"lines": lines})
 
 
-def _candidates(
-    index: _Index, feed: str, stop_key: str, stop: SliceStop, day: date
-) -> list[tuple[datetime, int]]:
-    """Every departure from the stop's cluster on service days D-1, D and D+1.
+@dataclass(frozen=True)
+class _Departure:
+    """One departure on one service day, amended by a live feed or not."""
 
-    Three service days, because GTFS times run past 24:00: yesterday's 24:57 is this
-    morning's 00:57, and an arrival at 23:30 wants tomorrow's first train when tonight's are
-    gone.
-    """
-    cluster = [
+    when: datetime
+    pattern: int
+    stop_key: str
+    trip: str
+    service_day: date
+    late_min: float | None = None
+
+
+def _cluster(index: _Index, feed: str, stop_key: str, stop: SliceStop) -> list[str]:
+    """The stops that board together with this one: its station, and any within `CLUSTER_M`."""
+    return [
         key
         for key, other in index.slice.stops.items()
         if key.startswith(f"{feed}:")
@@ -392,7 +442,16 @@ def _candidates(
             or haversine_m(stop.lat, stop.lon, other.lat, other.lon) <= CLUSTER_M
         )
     ]
-    found: list[tuple[datetime, int]] = []
+
+
+def _candidates(index: _Index, feed: str, cluster: list[str], day: date) -> list[_Departure]:
+    """Every scheduled departure from a cluster of stops on service days D-1, D and D+1.
+
+    Three service days, because GTFS times run past 24:00: yesterday's 24:57 is this
+    morning's 00:57, and an arrival at 23:30 wants tomorrow's first train when tonight's are
+    gone.
+    """
+    found: list[_Departure] = []
     for offset in (-1, 0, 1):
         service_day = day + timedelta(days=offset)
         running = index.active(feed, service_day)
@@ -400,10 +459,98 @@ def _candidates(
             continue
         midnight = datetime.combine(service_day, time())
         for key in cluster:
-            for service, seconds, pattern in index.by_stop.get(key, ()):
+            for service, seconds, pattern, trip in index.by_stop.get(key, ()):
                 if service in running:
-                    found.append((midnight + timedelta(seconds=seconds), pattern))
+                    when = midnight + timedelta(seconds=seconds)
+                    found.append(_Departure(when, pattern, key, trip, service_day))
     return found
+
+
+def _amend(
+    index: _Index,
+    feed: SliceFeed,
+    cluster: list[str],
+    departures: list[_Departure],
+    arrive_at: datetime,
+    offset_hours: float,
+    live: LiveTransit,
+) -> tuple[list[_Departure], dict[str, Any]]:
+    """The departures as the agency's live feed has them, and what the board says about it.
+
+    A trip the feed does not mention keeps its scheduled time: most feeds predict only the
+    trips already running. A trip mentioned *without this stop* also keeps it, because a feed
+    drops the stops a vehicle has passed and never says which case it is.
+    """
+    from longrun.core.data.realtime import alerts_during
+
+    offset = timedelta(hours=offset_hours)
+    arrive = (arrive_at - offset).replace(tzinfo=UTC)
+    prefix = f"{feed.feed}:"
+    # Asked about every stop and route in the slice rather than this board's, so a plan's
+    # dozen boards are one request and one cache entry.
+    said: dict[str, Any] = {}
+    if feed.realtime_trips is not None and live.predicts(arrive):
+        if not index.slice.trips:
+            said["live_reason"] = "the frozen timetable names no trips; freeze it again"
+        else:
+            stops = [key[len(prefix) :] for key in index.slice.stops if key.startswith(prefix)]
+            told = live.trips(feed.realtime_trips, stops)
+            if told.reason is not None:
+                said["live_reason"] = told.reason
+            else:
+                said["live_at"] = told.at
+                kept: list[_Departure] = []
+                cancelled: list[tuple[datetime, str]] = []
+                for one in departures:
+                    update = told.of(one.trip, one.service_day)
+                    at_stop = (update or {}).get("stops", {}).get(one.stop_key[len(prefix) :], {})
+                    if update is not None and (update["cancelled"] or at_stop.get("skipped")):
+                        route, _mode, headsign = index.slice.patterns[one.pattern]
+                        cancelled.append((one.when, f"{one.when:%H:%M} {route} to {headsign}"))
+                        continue
+                    when = one.when
+                    if at_stop.get("time") is not None:
+                        when = datetime.fromtimestamp(at_stop["time"], tz=UTC) + offset
+                        when = when.replace(tzinfo=None, second=0)
+                    elif at_stop.get("delay") is not None:
+                        when = one.when + timedelta(seconds=at_stop["delay"])
+                    minutes = (
+                        round((when - one.when).total_seconds() / 60.0, 1) if at_stop else None
+                    )
+                    kept.append(replace(one, when=when, late_min=minutes))
+                departures = kept
+                if departures and not cancelled and all(d.late_min is None for d in departures):
+                    # Read, and it speaks about none of these: the times stay the schedule's
+                    # and must not be shown as live ones.
+                    said = {"live_reason": "the live feed names none of these departures"}
+                horizon = arrive_at + timedelta(minutes=HORIZON_MIN)
+                said["cancelled"] = [
+                    text for when, text in sorted(cancelled) if arrive_at <= when <= horizon
+                ]
+    if feed.realtime_alerts is not None and live.announces(arrive):
+        stops = [key[len(prefix) :] for key in index.slice.stops if key.startswith(prefix)]
+        stops += [s.station[len(prefix) :] for k, s in index.slice.stops.items() if k in cluster]
+        routes = {
+            key[len(prefix) :]: label
+            for key, label in index.slice.routes.items()
+            if key.startswith(prefix)
+        }
+        found, reason = live.alerts(feed.realtime_alerts, stops, routes)
+        if reason is not None:
+            said.setdefault("live_reason", f"service alerts: {reason}")
+        here = {key[len(prefix) :] for key in cluster}
+        here |= {index.slice.stops[key].station[len(prefix) :] for key in cluster}
+        lines = {index.slice.patterns[one.pattern][0] for one in departures}
+        said["alerts"] = alerts_during(
+            found,
+            arrive,
+            arrive + timedelta(minutes=HORIZON_MIN),
+            now=live.now(),
+            stops=here,
+            routes={key for key, label in routes.items() if label in lines},
+            offset_hours=offset_hours,
+        )
+    return departures, said
 
 
 def _offset(zone: str | None, when: datetime) -> float | None:
@@ -478,8 +625,9 @@ class FileTimetable:
     `no_timetable` gives for every stop, which is what a corridor frozen before M26 has.
     """
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, live: LiveTransit | None = None) -> None:
         self._path = Path(root) / SLICE_FILE
+        self._live = live
         self._index: _Index | None = None
         self._loaded = False
 
@@ -504,7 +652,9 @@ class FileTimetable:
     def board(
         self, stop_key: str, arrive_at: datetime, *, utc_offset_hours: float | None
     ) -> DepartureBoard:
-        return board(self._load(), stop_key, arrive_at, utc_offset_hours=utc_offset_hours)
+        return board(
+            self._load(), stop_key, arrive_at, utc_offset_hours=utc_offset_hours, live=self._live
+        )
 
 
 __all__ = [

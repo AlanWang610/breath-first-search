@@ -92,3 +92,8 @@ reach the stop. GTFS-RT is not built.**
 
 The same as ADR 0043's: a same-day use case, and an agency RT feed whose terms grant
 redistribution, so it could be recorded and tested.
+
+## Addendum, 2026-12-24
+
+GTFS-RT is built, for a run in the next two hours and for alerts, and `frequencies.txt` is
+expanded (ADR 0079). Everything else here stands.

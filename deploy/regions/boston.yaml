@@ -55,6 +55,9 @@ gtfs:
     # provider of the Data", which is the attribution below. ADR 0066.
     redistribution: the licence grants use, reproduction and redistribution (ADR 0066)
     attribution: Schedule data provided by MassDOT
+    # Keyless GTFS-realtime (ADR 0079), under the same agreement.
+    realtime_trips: https://cdn.mbta.com/realtime/TripUpdates.pb
+    realtime_alerts: https://cdn.mbta.com/realtime/Alerts.pb
 
 # What the build found, 2026-09-13:
 #

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -103,8 +103,21 @@ def open_context(
             start_window=start_window,
             # Always a `FileTimetable`: a corridor frozen before M26 has no slice, and every
             # board it is asked for says `no_timetable` rather than nothing at all.
-            timetable=FileTimetable(root),
+            # The live half asks nothing unless the run is near and its feed publishes
+            # (ADR 0079).
+            timetable=FileTimetable(root, live=live_transit(cache, budget, offline=offline)),
         )
+
+
+def live_transit(cache: Any, budget: Budget | None = None, *, offline: bool = False) -> Any:
+    """The live half of a timetable, on the wall clock (ADR 0079).
+
+    The one clock here that is not the plan's: whether an agency's feed can say anything about
+    a run depends on when the plan is made. `core/` reads no clock, so it is handed one.
+    """
+    from longrun.core.data.realtime import LiveTransit
+
+    return LiveTransit(cache, budget, offline=offline, now=lambda: datetime.now(UTC))
 
 
 def plan_extractor() -> Any:
@@ -158,4 +171,10 @@ def remote_raster_map(route: Any, enabled: bool) -> dict[str, str]:
     return {"dem": three_dep_url(middle.lat, middle.lon)}
 
 
-__all__ = ["PLAN_LATENCY_BUDGET_S", "open_context", "plan_extractor", "remote_raster_map"]
+__all__ = [
+    "PLAN_LATENCY_BUDGET_S",
+    "live_transit",
+    "open_context",
+    "plan_extractor",
+    "remote_raster_map",
+]
