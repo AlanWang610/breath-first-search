@@ -1,9 +1,9 @@
 """Things on the route that can hurt you and are not traffic (scope 7.6).
 
 The scope's list is deliberately miscellaneous — at-grade rail crossings, tunnels, bridges
-with no walkway, water crossings, cattle guards, seasonal snow, NWS flood and red-flag
-warnings — and what unifies it is not the hazard but the reporting: **six independent
-sources, each of which can be absent, and a plan that must say which ones answered.** A
+with no walkway or in high wind, water crossings, cattle guards, seasonal snow, NWS flood
+and red-flag warnings — and what unifies it is not the hazard but the reporting: **seven
+independent sources, each of which can be absent, and a plan that must say which ones answered.** A
 route scored with no railway layer and no alerts is not a route with no rail crossings.
 
 So the shape here is one measurement pass per source, each guarded, each writing its own
@@ -30,6 +30,7 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.forecast import route_forecast
 from longrun.core.geo.segments import corridor
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon, Route, Segment
@@ -82,12 +83,23 @@ SNOW_MONTHS = frozenset({11, 12, 1, 2, 3, 4})
 #: a residential street over a creek and a runner shares it with nobody.
 BRIDGE_ROAD_CLASSES = frozenset({"motorway", "trunk", "primary", "secondary", "tertiary"})
 
+#: The shortest run of bridge whose wind is worth asking a forecast for. Below it the deck is
+#: over a creek between the same trees and buildings as the road either side.
+WIND_SPAN_M = 100.0
+
+#: Forecast mean wind at which an exposed deck is reported. 10.8 m/s (24 mph) is where the
+#: Beaufort scale's force 6, a strong breeze, begins. A forecast gives the ten-minute mean over
+#: open ground, and a deck above water sees gusts beyond it, so waiting for force 7
+#: ("inconvenience felt when walking against the wind") would report it a step late.
+WIND_HIGH_MS = 10.8
+
 SEVERITY_BY_CODE: dict[str, float] = {
     "rail_at_grade": 0.5,
     "confirmed_ford": 0.8,
     "possible_water_crossing": 0.4,
     "tunnel": 0.4,
     "bridge_no_walkway": 0.6,
+    "bridge_high_wind": 0.5,
     "cattle_grid": 0.2,
     "seasonal_snow": 0.5,
     "flood_warning": 0.8,
@@ -175,6 +187,7 @@ def hazards(
     line = wgs84_line(route)
     counts: dict[str, dict[str, int]] = {s.id: {} for s in segments}
     lowered: set[str] = set()
+    winds: dict[str, float] = {}
 
     def record(
         segment_id: str,
@@ -241,6 +254,8 @@ def hazards(
             kind="osm_hazard_tags",
             vintage=ctx.layers.vintage(WAYS_LAYER),
         )
+
+        winds = _bridge_wind(route, segments, ctx, etas, by_way, result, record)
 
     # --- railways -----------------------------------------------------------
     rail_crossings = _rail(route, segments, ctx, frame, line, by_way, record)
@@ -326,7 +341,11 @@ def hazards(
         result.measurements.append(
             SegmentMeasurement(
                 segment_id=segment.id,
-                values={"hazards": sum(found.values()), **{k: v for k, v in found.items()}},
+                values={
+                    "hazards": sum(found.values()),
+                    **found,
+                    **({"bridge_wind_ms": winds[segment.id]} if segment.id in winds else {}),
+                },
                 confidence=CONFLATION_CONFIDENCE if segment.id in lowered else 1.0,
             )
         )
@@ -351,6 +370,86 @@ def hazards(
 
 
 # --- one function per source ------------------------------------------------
+
+
+def _long_spans(segments: list[Segment], by_way: dict[int, dict[str, Any]]) -> list[list[Segment]]:
+    """Runs of consecutive bridge segments at least `WIND_SPAN_M` long, end to end."""
+    spans: list[list[Segment]] = [[]]
+    for segment in segments:
+        tags = segment_tags(segment, by_way)
+        if tags is not None and _set(tags, "bridge"):
+            spans[-1].append(segment)
+        elif spans[-1]:
+            spans.append([])
+    return [span for span in spans if sum(s.length_m for s in span) >= WIND_SPAN_M]
+
+
+def _bridge_wind(
+    route: Route,
+    segments: list[Segment],
+    ctx: ScorerContext,
+    etas: list[datetime] | None,
+    by_way: dict[int, dict[str, Any]],
+    result: ScorerResult,
+    record: Any,
+) -> dict[str, float]:
+    """Forecast wind on each long bridge when the runner is on it; one flag per bridge.
+
+    A route with no long bridge asks nothing and says nothing: the way-tag entry already
+    states that bridges were looked for. The forecast is the one `microclimate` reads, from
+    the same cache.
+    """
+    spans = _long_spans(segments, by_way)
+    if not spans:
+        return {}
+    where = f"{len(spans)} bridge(s) of {WIND_SPAN_M:.0f} m or more"
+    if not etas:
+        result.coverage.append(
+            CoverageEntry(
+                source="forecast",
+                kind="bridge_wind",
+                checked=False,
+                reason=f"no ETA vector: wind on {where} not established",
+            )
+        )
+        return {}
+
+    forecast = route_forecast(route, ctx, etas[0].date())
+    winds: dict[str, float] = {}
+    unread = 0
+    for span in spans:
+        readings = forecast.for_segments(span, etas)
+        speeds = {
+            s.id: r.wind_speed_ms
+            for s, r in zip(span, readings, strict=True)
+            if r is not None and r.wind_speed_ms is not None
+        }
+        unread += len(speeds) < len(span)
+        winds.update({k: round(v, 1) for k, v in speeds.items()})
+        if not speeds:
+            continue
+        worst = max(speeds, key=lambda k: speeds[k])
+        if speeds[worst] >= WIND_HIGH_MS:
+            length = sum(s.length_m for s in span)
+            record(
+                worst,
+                "bridge_high_wind",
+                f"{length:.0f} m bridge at {span[0].cum_start_m / 1000:.2f} km with "
+                f"{speeds[worst]:.0f} m/s ({speeds[worst] * 2.237:.0f} mph) wind forecast",
+            )
+    result.coverage.append(
+        CoverageEntry(
+            source="forecast",
+            kind="bridge_wind",
+            checked=not unread,
+            reason=(
+                f"no wind forecast at the ETA on {unread} of {where}"
+                if unread
+                else f"wind at the ETA read on {where}"
+            ),
+        )
+    )
+    return winds
 
 
 def _rail(
