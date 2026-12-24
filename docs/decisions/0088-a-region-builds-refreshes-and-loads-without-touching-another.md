@@ -57,7 +57,9 @@ says how old its streets are.
 
 **Inputs are fetched.** `osm_sources` names the Geofabrik files a spec is clipped from and
 `osm_bbox` a clip wider than the polygon. The build downloads and clips when the extract is
-absent, and downloads feeds that have a URL.
+absent, and downloads feeds that have a URL. When an agency's own address does not answer, the
+feed comes from the Mobility Database's copy (`mirror_url`); it may be old, and its calendar is
+what says so.
 
 **`build-region poly.geojson` works**: `region-init --fetch`, then the build. The same polygon
 again resumes; another polygon under a taken name is refused.
