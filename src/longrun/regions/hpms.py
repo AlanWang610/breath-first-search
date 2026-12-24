@@ -50,6 +50,7 @@ from longrun.regions.speed_surveys import (
 
 SERVICE = "https://geo.dot.gov/server/rest/services/Hosted/HPMS_FULL_{state}_{year}/FeatureServer/0"
 PAGE = 2000
+KPH_PER_MPH = 1.609344
 #: Years probed, newest first. A state's newest service is the one used.
 YEARS = (2025, 2024, 2023, 2022, 2021, 2020)
 
@@ -100,6 +101,8 @@ class Section:
     route_id: str | None = None
     name: str | None = None
     year: int | None = None
+    #: The posted limit in mph, as published; `None` where the state left it empty.
+    speed_limit_mph: float | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +116,19 @@ class VolumeMatch:
     offset_m: float
     bearing_diff_deg: float
     name_matched: bool
+    speed_limit_kph: float | None = None
+
+
+def posted_mph(value: Any) -> float | None:
+    """HPMS's `speed_limit` when it is a limit: a multiple of five a road could be signed at.
+
+    The Field Manual codes a section with no posted limit 999, and states also leave 0.
+    """
+    try:
+        mph = float(value)
+    except (TypeError, ValueError):
+        return None
+    return mph if 5 <= mph <= 85 and mph % 5 == 0 else None
 
 
 def sections_from_geojson(payload: dict[str, Any], *, year: int | None = None) -> list[Section]:
@@ -132,9 +148,14 @@ def sections_from_geojson(payload: dict[str, Any], *, year: int | None = None) -
                 route_id=str(props["route_id"]) if props.get("route_id") is not None else None,
                 name=props.get("route_name"),
                 year=int(props.get("data_year") or year or 0) or None,
+                speed_limit_mph=posted_mph(props.get("speed_limit")),
             )
         )
     return found
+
+
+#: What is asked for: scope 5's "AADT, functional class, posted speed where populated".
+FIELDS = ("aadt", "f_system", "route_id", "route_name", "data_year", "speed_limit")
 
 
 def query_params(bounds: tuple[float, float, float, float], offset: int) -> dict[str, str]:
@@ -146,7 +167,7 @@ def query_params(bounds: tuple[float, float, float, float], offset: int) -> dict
         "inSR": "4326",
         "outSR": "4326",
         "spatialRel": "esriSpatialRelIntersects",
-        "outFields": "aadt,f_system,route_id,route_name,data_year",
+        "outFields": ",".join(FIELDS),
         "orderByFields": "objectid",
         "resultOffset": str(offset),
         "resultRecordCount": str(PAGE),
@@ -234,6 +255,9 @@ def match_section(section: Section, candidates: Sequence[Candidate]) -> list[Vol
                 offset_m=round(float(middle.distance(measured)), 2),
                 bearing_diff_deg=round(difference, 2),
                 name_matched=bool(wanted and wanted in _names(candidate.tags)),
+                speed_limit_kph=None
+                if section.speed_limit_mph is None
+                else round(section.speed_limit_mph * KPH_PER_MPH, 1),
             )
         )
     return found
@@ -257,6 +281,7 @@ def _rank(match: VolumeMatch) -> tuple[float, bool, float]:
 class HpmsReport:
     sections: int = 0
     matched: int = 0
+    posted: int = 0
     measured: int = 0
     measured_matched: int = 0
     vintage: str | None = None
@@ -279,7 +304,8 @@ class HpmsReport:
         states = ", ".join(f"{s} {n}" for s, n in sorted(self.by_state.items()))
         return (
             f"{self.matched} way(s) carry an HPMS volume from {self.sections} section(s) "
-            f"({states}); R2 match rate {r2}; vintage {self.vintage}"
+            f"({states}), {self.posted} of them a posted speed; R2 "
+            f"match rate {r2}; vintage {self.vintage}"
         )
 
 
@@ -289,11 +315,16 @@ def vintage_of(rows: Sequence[VolumeMatch], years: Mapping[str, int]) -> str | N
     The state-years say where the volumes came from and the hash says what was merged, which
     is `speed_surveys.vintage_of`'s rule. The years alone kept one identity while the volumes
     under it moved - a revised service, a changed matching rule, new OSM geometry - so a
-    route cached on the old graph was served as if it had been drawn on the new one.
+    route cached on the old graph was served as if it had been drawn on the new one. A posted
+    speed is merged too, so it is hashed where there is one.
     """
     if not rows:
         return None
-    text = "\n".join(f"{r.way_id}|{r.aadt:.1f}" for r in sorted(rows, key=lambda r: r.way_id))
+    text = "\n".join(
+        f"{r.way_id}|{r.aadt:.1f}"
+        + ("" if r.speed_limit_kph is None else f"|{r.speed_limit_kph:.1f}")
+        for r in sorted(rows, key=lambda r: r.way_id)
+    )
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
     return ".".join([*(f"{state}{year}" for state, year in sorted(years.items())), digest])
 
@@ -313,6 +344,8 @@ def create_statements() -> list[str]:
         "region text NOT NULL, "
         "vintage text NOT NULL)",
         f"CREATE INDEX IF NOT EXISTS way_aadt_region_idx ON {TABLE} (region)",
+        # ADR 0088. Added rather than declared above so an earlier table gains it in place.
+        f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS speed_limit_kph real",
     ]
 
 
@@ -348,6 +381,10 @@ def _measured(connection: Any, region_wkt: str) -> set[int]:
         return {int(row[0]) for row in cursor.fetchall()}
 
 
+def _inputs(way_id: Any, aadt: Any, kph: Any) -> tuple[int, float, float | None]:
+    return int(way_id), round(float(aadt), 1), None if kph is None else round(float(kph), 1)
+
+
 def compute(
     connection: Any,
     *,
@@ -361,8 +398,10 @@ def compute(
     with connection.cursor() as cursor:
         for statement in create_statements():
             cursor.execute(statement)
-        cursor.execute(f"SELECT way_id, aadt FROM {TABLE} WHERE region = %s", (region,))
-        before = {(int(w), round(float(a), 1)) for w, a in cursor.fetchall()}
+        cursor.execute(
+            f"SELECT way_id, aadt, speed_limit_kph FROM {TABLE} WHERE region = %s", (region,)
+        )
+        before = {_inputs(w, a, s) for w, a, s in cursor.fetchall()}
 
     matches: list[VolumeMatch] = []
     for state in sorted(sections):
@@ -372,27 +411,28 @@ def compute(
             matches.extend(match_section(section, _candidates(connection, section)))
     rows = resolve_conflicts(matches)
     report.matched = len(rows)
+    report.posted = sum(r.speed_limit_kph is not None for r in rows)
     report.vintage = vintage_of(rows, {state: year for state, (year, _) in sections.items()})
     for state, (_, found) in sections.items():
         report.by_state[state] = len(found)
     measured = _measured(connection, region_wkt)
     report.measured = len(measured)
     report.measured_matched = len(measured & {r.way_id for r in rows})
-    after = {(r.way_id, round(r.aadt, 1)) for r in rows}
+    after = {_inputs(r.way_id, r.aadt, r.speed_limit_kph) for r in rows}
 
     with connection.cursor() as cursor:
         cursor.execute(f"DELETE FROM {TABLE} WHERE region = %s", (region,))
         for r in rows:
             cursor.execute(
                 f"INSERT INTO {TABLE} (way_id, aadt, f_system, route_id, data_year, overlap_m, "
-                "offset_m, bearing_diff_deg, name_matched, region, vintage) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "offset_m, bearing_diff_deg, name_matched, region, vintage, speed_limit_kph) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (way_id) DO UPDATE SET aadt = EXCLUDED.aadt, "
                 "f_system = EXCLUDED.f_system, route_id = EXCLUDED.route_id, "
                 "data_year = EXCLUDED.data_year, overlap_m = EXCLUDED.overlap_m, "
                 "offset_m = EXCLUDED.offset_m, bearing_diff_deg = EXCLUDED.bearing_diff_deg, "
                 "name_matched = EXCLUDED.name_matched, region = EXCLUDED.region, "
-                "vintage = EXCLUDED.vintage",
+                "vintage = EXCLUDED.vintage, speed_limit_kph = EXCLUDED.speed_limit_kph",
                 (
                     r.way_id,
                     r.aadt,
@@ -405,6 +445,7 @@ def compute(
                     r.name_matched,
                     region,
                     report.vintage or "",
+                    r.speed_limit_kph,
                 ),
             )
         if report.vintage is None:
@@ -440,7 +481,8 @@ def cached_sections(
     and a refresh does not."""
     from shapely.geometry import mapping
 
-    key = hashlib.sha256(json.dumps([state, year, bounds]).encode()).hexdigest()[:16]
+    # The fields are in the key: a file written before one was asked for cannot answer for it.
+    key = hashlib.sha256(json.dumps([state, year, bounds, FIELDS]).encode()).hexdigest()[:16]
     target = root / f"{state}_{year}_{key}.geojson"
     if target.exists() and not refresh:
         return sections_from_geojson(json.loads(target.read_text(encoding="utf-8")), year=year)
@@ -459,6 +501,7 @@ def cached_sections(
                             "route_id": s.route_id,
                             "route_name": s.name,
                             "data_year": s.year,
+                            "speed_limit": s.speed_limit_mph,
                         },
                         "geometry": mapping(s.line),
                     }

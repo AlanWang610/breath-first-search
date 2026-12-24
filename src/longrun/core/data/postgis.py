@@ -34,6 +34,7 @@ from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.segments import corridor_polygon
 from longrun.core.routing.lts import (
     AADT_CONFLATED_COLUMN,
+    HPMS_SPEED_COLUMN,
     SURVEY_SOURCE_COLUMN,
     SURVEY_SPEED_COLUMN,
 )
@@ -126,6 +127,15 @@ class PostGISLayerStore:
             cur.execute("SELECT to_regclass(%s) IS NOT NULL", (table,))
             row = cur.fetchone()
         return bool(row and row[0])
+
+    def _has_column(self, table: str, column: str) -> bool:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%s) "
+                "AND attname = %s AND NOT attisdropped",
+                (table, column),
+            )
+            return cur.fetchone() is not None
 
     def has_layer(self, layer: str) -> bool:
         """Whether the layer's table exists at all (scope 3.6)."""
@@ -227,6 +237,10 @@ class PostGISLayerStore:
             selects.append(f'a.aadt AS "{AADT_CONFLATED_COLUMN}"')
             joins.append(f"LEFT JOIN {AADT_TABLE} a ON a.way_id = q.way_id")
             joined.append(AADT_CONFLATED_COLUMN)
+            # A table from before posted speeds were stored (ADR 0088) has no such column.
+            if self._has_column(AADT_TABLE, "speed_limit_kph"):
+                selects.append(f'a.speed_limit_kph AS "{HPMS_SPEED_COLUMN}"')
+                joined.append(HPMS_SPEED_COLUMN)
         if not joined:
             return sql, []
         return f"SELECT q.*, {', '.join(selects)} FROM ({sql}) q {' '.join(joins)}", joined

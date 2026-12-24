@@ -34,6 +34,7 @@ the two disagreed about **469 of 1,600 ways**.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -679,7 +680,7 @@ def step_jurisdictions(ctx: BuildContext) -> StepRecord:
     and this step only ever asked TIGER, so a region could cross Yosemite and report three
     counties. The PAD-US half arrived in M4 along with something to look the agencies up in.
 
-    "Which adapters exist" is still answered by nobody here; M4.8 wires the registry in.
+    The coverage report names the ones without an adapter (`uncovered_lines`).
     """
     found = jurisdictions_in(ctx)
     by_level: dict[str, int] = {}
@@ -979,8 +980,44 @@ def coverage_report(ctx: BuildContext) -> list[str]:
     lines.extend(
         feed_lines(read_feed_records(ctx.connection, ctx.spec.name), datetime.now(UTC).date())
     )
+    lines.extend(terrain_lines(ctx.spec.name))
     lines.extend(f"age of {age.line()}" for age in ages(ctx.connection, ctx.spec))
+    found = jurisdictions_in(ctx) if _table_exists(ctx, "tiger", "boundaries") else []
+    lines.extend(uncovered_lines(found))
     return lines
+
+
+def terrain_lines(region: str) -> list[str]:
+    """One line per raster, with its resolution: "3DEP 1 m where available" (scope 5) is a
+    question about a region, and the ten-metre fallback is only visible if it is said."""
+    from longrun.core.data.rasters import STAGED_INDEX, terrain_root
+
+    index = terrain_root() / region / STAGED_INDEX
+    if not index.exists():
+        return ["terrain: not staged; plans read 3DEP 1/3 arc-second over the network (ADR 0089)"]
+    layers = json.loads(index.read_text(encoding="utf-8"))["layers"]
+    return [
+        f"{name}: {len(entry['tiles'])} source tile(s) of "
+        f"{entry.get('source_resolution_m', entry['resolution_m']):g} m read at "
+        f"{entry['resolution_m']:g} m, vintage {entry['vintage']}"
+        if entry["files"]
+        else f"{name}: none published over this region"
+        for name, entry in sorted(layers.items())
+    ]
+
+
+def uncovered_lines(found: list[Jurisdiction]) -> list[str]:
+    """Which jurisdictions no closure adapter answers for, by name (scope 13 step 4: "list
+    which adapters exist and which are missing"). A count cannot be acted on."""
+    covered = {j.id for j in adapter_coverage(found)[0]}
+    missing: dict[str, list[str]] = {}
+    for record in found:
+        if record.id not in covered:
+            missing.setdefault(record.level, []).append(record.name)
+    return [
+        f"no closure adapter for {len(names)} {level}: {', '.join(sorted(names))}"
+        for level, names in sorted(missing.items())
+    ]
 
 
 def feed_lines(records: list[Any], today: Any) -> list[str]:

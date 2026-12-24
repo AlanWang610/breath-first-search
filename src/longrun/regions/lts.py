@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.routing.lts import (
+    HPMS_SPEED_COLUMN,
     LTS_VERSION,
     SURVEY_SOURCE_COLUMN,
     SURVEY_SPEED_COLUMN,
@@ -47,6 +48,10 @@ SCHEMA = "osm_lts"
 
 #: A way's tags as one value. `jsonb` orders its keys, so equal tags have equal text.
 TAGS_MD5 = "md5(w.tags::text)"
+
+#: The same digest with HPMS's posted limit in it. A way without one keeps the digest of its
+#: tags alone, so rows scored before posted speeds were stored are not rescored for nothing.
+TAGS_AND_LIMIT_MD5 = "md5(w.tags::text || coalesce('|' || a.speed_limit_kph::text, ''))"
 TABLE = "way_lts"
 
 #: The optional AADT conflation, left-joined when it exists. Written by `regions/hpms.py`
@@ -175,6 +180,17 @@ def _aadt_available(connection: Any) -> bool:
     return bool(row and row[0])
 
 
+def _limits_available(connection: Any) -> bool:
+    """Whether the conflation table stores posted speeds (ADR 0088); an older one does not."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%s) "
+            "AND attname = 'speed_limit_kph' AND NOT attisdropped",
+            (AADT_TABLE,),
+        )
+        return cursor.fetchone() is not None
+
+
 def _survey_available(connection: Any) -> bool:
     with connection.cursor() as cursor:
         cursor.execute("SELECT to_regclass(%s)", (SURVEY_TABLE,))
@@ -223,6 +239,11 @@ def with_survey(tags: dict[str, Any], speed: float | None, source: str | None) -
     if speed is None:
         return tags
     return {**tags, SURVEY_SPEED_COLUMN: speed, SURVEY_SOURCE_COLUMN: source or "survey"}
+
+
+def with_limit(tags: dict[str, Any], kph: float | None) -> dict[str, Any]:
+    """A way's tags with HPMS's posted limit merged in, under the plan-time column's name."""
+    return tags if kph is None else {**tags, HPMS_SPEED_COLUMN: kph}
 
 
 def resolve_aadt(tags: dict[str, Any], conflated: float | None) -> tuple[float | None, str | None]:
@@ -301,7 +322,10 @@ def _rows(
     version: int,
     with_aadt: bool,
     with_speed: bool = False,
-) -> Iterator[tuple[int, dict[str, Any], float | None, float | None, str | None, str]]:
+    with_limits: bool = False,
+) -> Iterator[
+    tuple[int, dict[str, Any], float | None, float | None, str | None, str, float | None]
+]:
     """Ways to score, streamed through a server-side cursor.
 
     Incremental by default: a way already carrying a row at this `lts_version` is skipped, so
@@ -326,6 +350,7 @@ def _rows(
     else:
         select.append(", NULL::real AS speed_85_kph, NULL::text AS source")
 
+    digest = TAGS_AND_LIMIT_MD5 if with_limits else TAGS_MD5
     if not force:
         joins.append(f"LEFT JOIN {SCHEMA}.{TABLE} l ON l.way_id = w.way_id AND l.lts_version = %s")
         params.append(f"{version}")
@@ -336,7 +361,7 @@ def _rows(
         # tag and has no conflated one is left alone - nothing about its input changed.
         # So is one whose tags are not the tags it was scored from (ADR 0088). A row from
         # before that was recorded has none, and is scored once more.
-        stale = ["l.way_id IS NULL", f"l.tags_md5 IS DISTINCT FROM {TAGS_MD5}"]
+        stale = ["l.way_id IS NULL", f"l.tags_md5 IS DISTINCT FROM {digest}"]
         if with_speed:
             stale.append("l.operating_speed_kph IS DISTINCT FROM s.speed_85_kph")
         if with_aadt:
@@ -344,7 +369,8 @@ def _rows(
             stale.append("(a.aadt IS NULL AND l.aadt_source = 'conflated')")
         where.append("(" + " OR ".join(stale) + ")")
 
-    select.append(f", {TAGS_MD5} AS tags_md5")
+    select.append(f", {digest} AS tags_md5")
+    select.append(", a.speed_limit_kph" if with_limits else ", NULL::real AS speed_limit_kph")
     if polygon_wkt is not None:
         where.append(f"ST_Intersects(w.geom, ST_GeomFromText(%s, {WGS84}))")
         params.append(polygon_wkt)
@@ -445,15 +471,17 @@ def compute(
                     copy.write_row(row)
             buffer.clear()
 
-        for way_id, tags, conflated, speed, speed_source, tags_md5 in _rows(
+        for way_id, tags, conflated, speed, speed_source, tags_md5, limit in _rows(
             connection,
             polygon_wkt=None,
             force=force,
             version=version,
             with_aadt=with_aadt,
             with_speed=with_speed,
+            with_limits=with_aadt and _limits_available(connection),
         ):
-            row = score_way(way_id, with_survey(tags, speed, speed_source), conflated)
+            merged = with_limit(with_survey(tags, speed, speed_source), limit)
+            row = score_way(way_id, merged, conflated)
             if row is None:
                 report.not_highway += 1
                 continue
@@ -563,5 +591,6 @@ __all__ = [
     "resolve_aadt",
     "score_way",
     "survey_vintage",
+    "with_limit",
     "with_survey",
 ]

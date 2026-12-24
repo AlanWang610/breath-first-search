@@ -36,6 +36,7 @@ from longrun.regions.lts import (
     composite_vintage,
     lookup,
     resolve_aadt,
+    with_limit,
     with_survey,
 )
 
@@ -95,7 +96,10 @@ def scored(conn: Any, polygon: str) -> list[tuple[int, int, float, list[str], di
         # every region until a speed-survey adapter exists.
         cur.execute(
             f"SELECT l.way_id, l.lts, l.confidence, l.reasons, w.tags, l.operating_speed_kph, "
-            "CASE WHEN l.aadt_source = 'conflated' THEN l.aadt END "
+            "CASE WHEN l.aadt_source = 'conflated' THEN l.aadt END, "
+            # Through `to_jsonb`, so a table from before posted speeds were stored reads null.
+            "(SELECT (to_jsonb(a)->>'speed_limit_kph')::real FROM osm.way_aadt a "
+            " WHERE a.way_id = l.way_id) "
             f"FROM {SCHEMA}.{TABLE} l JOIN osm.ways w USING (way_id) "
             "WHERE ST_Intersects(w.geom, ST_GeomFromText(%s, 4326))",
             (polygon,),
@@ -107,10 +111,10 @@ def scored(conn: Any, polygon: str) -> list[tuple[int, int, float, list[str], di
                 confidence,
                 reasons,
                 # And the conflated volume under its plan-time name, since M31 loaded HPMS.
-                with_survey(tags, speed, "survey")
+                with_limit(with_survey(tags, speed, "survey"), limit)
                 | ({} if aadt is None else {AADT_CONFLATED_COLUMN: aadt}),
             )
-            for way_id, lts, confidence, reasons, tags, speed, aadt in cur.fetchall()
+            for way_id, lts, confidence, reasons, tags, speed, aadt, limit in cur.fetchall()
         ]
     if not rows:
         pytest.skip("no scored ways in the Ozarks; run build-region first")
