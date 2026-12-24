@@ -296,3 +296,18 @@ def test_a_vector_that_seeks_is_a_route_and_moves_toward_what_it_seeks(
         return sum(m for key, m in summary.metres_by_class.items() if key[2]) / summary.length_m
 
     assert path_share(CustomModelParams(path_bonus=4.0)) > path_share(NEUTRAL)
+
+
+# --- M34: the turns along a line somebody already has -------------------------
+
+
+def test_matching_a_drawn_line_gives_the_turns_it_was_drawn_with(
+    router: GraphHopperRouter,
+) -> None:
+    from longrun.core.plan.cues import cues_for
+
+    route, drawn = router.route_cues([FERRY, DEYOUNG])
+    sheet = cues_for(route, router)
+    assert sheet.checked
+    assert abs(len(sheet.cues) - len(drawn.cues)) <= len(drawn.cues) // 10
+    assert sheet.frame_shift_m < 20.0

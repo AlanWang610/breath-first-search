@@ -38,6 +38,7 @@ from longrun.core.models.plan import Plan
 from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.arbitrate import arbitrate, rank_flags, score_candidate
 from longrun.core.plan.attempts import attempt, carried
+from longrun.core.plan.cues import cues_for
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.scratchpad import Scratchpad
 
@@ -220,7 +221,7 @@ def plan_route(
         pad.lock(*span, reason=f"round {pad.round}: rerouted", source="loop")
 
     pad.status = "complete"
-    plan = _finish(pad, request, scored, manifest)
+    plan = _finish(pad, request, scored, manifest, router)
     return LoopOutcome(scratchpad=pad, plan=plan, scored=scored)
 
 
@@ -536,7 +537,13 @@ def _adopted(winner: str | None, field: list[Candidate]) -> str | None:
     return winner
 
 
-def _finish(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute, manifest: Manifest) -> Plan:
+def _finish(
+    pad: Scratchpad,
+    request: PlanRequest,
+    scored: ScoredRoute,
+    manifest: Manifest,
+    router: Router | None,
+) -> Plan:
     plan = build_plan(
         scored,
         request,
@@ -544,6 +551,8 @@ def _finish(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute, manifest
         coverage=pad.coverage,
         manifest=manifest,
         plan_id=pad.plan_id,
+        # Last, because only now is this the line the runner gets.
+        cues=cues_for(scored.route, router),
     )
     return plan.model_copy(
         update={

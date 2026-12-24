@@ -992,6 +992,7 @@ def _rescore_into(
     from longrun.core.plan.refresh import rescore_plan
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.scorers.registry import closure
+    from longrun.regions.routers import router_along
     from longrun.runtime import open_context
     from longrun.tools.base import ToolSettings
 
@@ -1017,7 +1018,17 @@ def _rescore_into(
         start_window=stored.request.start_window,
     ) as ctx:
         rescored = rescore_plan(
-            stored, ctx, start_at=start_at, route=line, only=set(wanted) if wanted else None
+            stored,
+            ctx,
+            start_at=start_at,
+            route=line,
+            only=set(wanted) if wanted else None,
+            router=router_along(
+                line,
+                ctx,
+                graph=stored.manifest.snapshot.graph_identity,
+                explicit=settings.router_url,
+            ),
         )
     for note in rescored.delta.lines():
         report(note)
