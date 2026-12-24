@@ -31,6 +31,7 @@ from longrun.core.models.context import ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Manifest, Plan
+from longrun.core.plan.attempts import carried
 from longrun.core.plan.diff import ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.scorers.freshness import rescore_set
@@ -231,6 +232,10 @@ def rescore_plan(
         # recorded and rewrote the stored status.
         update={
             "trade_offs": list(stored.trade_offs),
+            # What was tried is history: it is still true, at wherever that ground is now.
+            "attempts": carried(stored.attempts, stored.route, scored.route)
+            if edited
+            else list(stored.attempts),
             "warnings": list(stored.warnings),
             "status": stored.status,
         }

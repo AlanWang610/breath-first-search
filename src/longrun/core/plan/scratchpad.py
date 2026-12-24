@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, field_validator
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import ScorerResult
-from longrun.core.models.plan import Manifest, TradeOff
+from longrun.core.models.plan import Attempt, Manifest, TradeOff
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import LockedRange, LockSource, PlanRequest
 from longrun.core.models.routing import RoutingPolicy
@@ -52,6 +52,8 @@ class Scratchpad(BaseModel):
     etas: list[datetime] = Field(default_factory=list)
     locked: list[LockedRange] = Field(default_factory=list)
     trade_offs: list[TradeOff] = Field(default_factory=list)
+    #: What each round tried, measured along `route` as it now stands.
+    attempts: list[Attempt] = Field(default_factory=list)
     coverage: CoverageManifest = Field(default_factory=CoverageManifest)
     manifest: Manifest = Field(default_factory=Manifest)
     round: int = 0

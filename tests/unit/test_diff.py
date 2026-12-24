@@ -8,10 +8,13 @@ and gives both halves the tests the module never had.
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
-from longrun.core.plan.diff import SAME_LINE_M, result_diff, route_diff
+from longrun.core.models.plan import Plan
+from longrun.core.models.request import PlanRequest
+from longrun.core.plan.diff import SAME_LINE_M, plan_diff, result_diff, route_diff
 
 MEASURED_AT = datetime(2026, 3, 15, 7, 30)
 
@@ -53,6 +56,99 @@ def test_a_route_that_moves_sideways_reports_a_span() -> None:
     diff = route_diff(_route(), _route(lat=37.7749 + 0.001))
     assert diff.spans, f"a {0.001 * 111_000:.0f} m offset is more than {SAME_LINE_M} m"
     assert diff.shared_fraction == 0.0
+
+
+def test_a_sparse_drawing_of_the_same_street_is_the_same_line() -> None:
+    """A GPX with a kilometre between points is the street its densified copy is."""
+    dense = _route()
+    sparse = Route(id="s", points=[dense.points[0], dense.points[-1]])
+    assert route_diff(dense, sparse).spans == []
+    assert route_diff(sparse, dense).spans == []
+
+
+# --- plan_diff: the difference, and what each scorer says there --------------------------
+
+
+def _plan(route: Route, *flags: Flag) -> Plan:
+    from longrun.core.geo.segments import segment_route
+
+    return Plan(
+        id="p",
+        request=PlanRequest(mode="repair", date=MEASURED_AT.date(), start_time=MEASURED_AT.time()),
+        route=route,
+        segments=segment_route(route, max_len_m=100.0),
+        results=[ScorerResult(name="closures", flags=list(flags))],
+    )
+
+
+def _bent(start: int, end: int, points: int = 31) -> Route:
+    """The straight line, ~111 m to the north between two points."""
+    line = _route(points=points)
+    return Route(
+        id="b",
+        points=[
+            p.model_copy(update={"lat": p.lat + 0.001}) if start <= i <= end else p
+            for i, p in enumerate(line.points)
+        ],
+    )
+
+
+def test_each_difference_carries_the_scores_of_its_own_ground() -> None:
+    """Scope 7.8: "geometry plus per-difference score deltas". The flag at the start is on
+    ground both plans run, so it belongs to neither difference."""
+    plan = _plan(
+        _route(points=31), _flag("closed", FlagKind.HARD, "s00008"), _flag("far", segment="s00000")
+    )
+    other = _plan(_bent(6, 12), _flag("muddy", segment="s00009"), _flag("far", segment="s00000"))
+
+    (span,) = plan_diff(plan, other).spans
+    assert span.start_m == 500.0 and span.end_m == 1300.0
+    assert (span.b_start_m, span.b_end_m) == (500.0, 1300.0)
+    (delta,) = span.scores
+    assert (delta.scorer, delta.hard, delta.soft) == ("closures", -1, 1)
+    assert "closures -1 hard, +1 soft" in span.line()
+
+
+def test_a_spur_only_the_second_plan_runs_is_a_difference() -> None:
+    """Every point of the first line is on the second, so reading one way finds nothing."""
+    line = _route(points=31)
+    out = [
+        RoutePoint(lat=37.7749 + 0.001 * i, lon=line.points[15].lon, cum_dist_m=0.0)
+        for i in (1, 2, 1)
+    ]
+    points = [*line.points[:16], *out, *line.points[15:]]
+    spur = Route(
+        id="spur",
+        points=[p.model_copy(update={"cum_dist_m": i * 100.0}) for i, p in enumerate(points)],
+    )
+    assert route_diff(line, spur).spans == []
+    (span,) = plan_diff(_plan(line), _plan(spur)).spans
+    assert span.start_m == span.end_m == 1500.0
+    assert (span.b_start_m, span.b_end_m) == (1500.0, 1900.0)
+    assert span.length_delta_m == 400.0
+
+
+def test_the_diff_command_reads_plans_and_says_when_it_only_has_lines(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+    from longrun.core.geo.gpx import gpx_write
+
+    a, b, line = tmp_path / "a.json", tmp_path / "b.json", tmp_path / "b.gpx"
+    a.write_text(
+        _plan(_route(points=31), _flag("closed", segment="s00008")).model_dump_json(), "utf-8"
+    )
+    b.write_text(_plan(_bent(6, 12)).model_dump_json(), "utf-8")
+    gpx_write(_bent(6, 12), line)
+
+    plans = CliRunner().invoke(app, ["diff", str(a), str(b)])
+    assert plans.exit_code == 0, plans.output
+    assert "closures -1 soft" in plans.output
+
+    lines = CliRunner().invoke(app, ["diff", str(a), str(line)])
+    assert lines.exit_code == 0, lines.output
+    assert "1 difference(s)" in lines.output
+    assert "no scores compared" in lines.output
 
 
 # --- result_diff ------------------------------------------------------------------------
