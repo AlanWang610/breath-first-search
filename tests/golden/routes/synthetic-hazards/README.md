@@ -87,16 +87,20 @@ Two properties this fixture is built to demonstrate, both visible in `expected.j
 - The canyon does **not** shade the route at 07:00. The sun is barely up and almost due
   east, the street runs east–west, and a canyon parallel to the sun's azimuth is lit down
   its axis. Shade appears where geometry puts it, not where buildings are.
-- `heat_stress` reports WBGT around **18 °C** at 15–16 °C and high humidity, well under the
+- `heat_stress` reports WBGT around **14 °C** at 15–16 °C under a low sun, well under the
   26 °C soft threshold — so the flag path stays untested here on purpose. A hot-region
   golden is what would exercise it (scope §11 test region 2).
+
+- `cell_coverage` flags a 3.1 km gap. The hand-drawn line runs due east off the Embarcadero, so
+  from its first kilometre it is over the Bay, where the FCC's map draws nothing (ADR 0076).
 
 ## The forecast cassette
 
 `cache.sqlite` is a recorded Open-Meteo forecast for 2026-09-12 at the route's two sample
 sites, written by `longrun freeze-cassette` — the same `route_forecast` a scorer calls, so
-it holds exactly the keys a scorer will ask for. It is permanent: a forecast for a past
-date can never be re-fetched, which is also why `request.yaml` pins an absolute date.
+it holds exactly the keys a scorer will ask for. It is permanent: the forecast that was made
+for a past date can never be re-fetched, which is also why `request.yaml` pins an absolute
+date. AirNow's files and the FCC's map were added on 2026-12-24.
 
 `request.yaml` pins `utc_offset_hours: -7`. Longitude alone gives −8, and 12 September is
 Pacific Daylight Time; an hour of error is fifteen degrees of solar azimuth.

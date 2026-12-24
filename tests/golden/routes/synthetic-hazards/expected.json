@@ -162,8 +162,35 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "air_quality",
-      "reason": "2 of 2 sites, modelled (CAMS) rather than measured; AirNow needs a key this install does not have",
+      "reason": "2 of 2 sites, modelled (CAMS) rather than measured",
       "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "aqi_forecast",
+      "reason": "forecast for Oakland, CA; San Francisco, CA; data from Bay Area Air District",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "nearest monitor at 2026-09-13 03:00 UTC; preliminary, not a forecast",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
+      "source": "purpleair",
       "tier": null,
       "vintage": null
     },
@@ -225,7 +252,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "warnings",
-      "reason": "LONGRUN_NWS_USER_AGENT is not set; NWS requires a contact string",
+      "reason": "not in the cassette",
       "source": "nws_alerts",
       "tier": null,
       "vintage": null
@@ -375,11 +402,20 @@
       "vintage": null
     },
     {
-      "checked": false,
+      "checked": true,
       "jurisdiction": null,
       "kind": "cell_coverage",
-      "reason": "no cell coverage layer: the FCC mobile coverage download is a manual step and no region build has loaded one",
-      "source": "cell_coverage",
+      "reason": null,
+      "source": "fcc_lte",
+      "tier": null,
+      "vintage": "fcc-lte-voice-2021-05-15"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "self_report",
+      "reason": "coverage is filed by carriers, not measured; a gap is evidence and coverage is a claim. This is the FCC's LTE voice map of 15 May 2021, so a gap may have closed since, and it stops at the shore, so a long bridge reads as one; the current data is a browser download (deploy/README.md)",
+      "source": "fcc_lte",
       "tier": null,
       "vintage": null
     }
@@ -402,7 +438,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "53e4121a1220da2cebab1e003d330b0dfcc442fb24213c7b2792000f3f4e92da",
+  "measurements_sha256": "fbd7ca986a4ba1aaafee16628be1c72d9c538c67feab0e61f1b1874a8fa2580e",
   "pacing": {
     "duration_s": 1544.9,
     "finish": "2026-09-12T07:25:44"
@@ -538,6 +574,14 @@
     },
     {
       "kind": "soft",
+      "reason_code": "no_signal_gap",
+      "scorer": "cell_coverage",
+      "segment_id": "s00004",
+      "severity": 0.5,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
       "segment_id": "s00014",
@@ -652,14 +696,17 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 1.0,
+      "mean_confidence": 0.81,
       "measured_segments": 20,
       "summary": {
-        "max_us_aqi": 57.0,
-        "mean_us_aqi": 57.0,
+        "max_observed_pm2_5_ug_m3": 6.0,
+        "max_us_aqi": 44.0,
+        "mean_us_aqi": 44.0,
+        "observed_at_utc": "2026-09-13T03:00:00",
+        "reporting_area": "Oakland, CA; San Francisco, CA",
         "sites": 2,
         "sites_answered": 2,
-        "source": "open-meteo (CAMS model)"
+        "source": "AirNow forecast"
       },
       "waypoints": {},
       "worst": []
@@ -684,13 +731,27 @@
     "cell_coverage": {
       "flags": {
         "hard": 0,
-        "soft": 0
+        "soft": 1
       },
-      "mean_confidence": null,
-      "measured_segments": 0,
-      "summary": null,
+      "mean_confidence": 0.5,
+      "measured_segments": 20,
+      "summary": {
+        "carriers": "AT&T, T-Mobile, Verizon",
+        "dark_fraction": 0.782,
+        "gap_threshold_m": 3000.0,
+        "longest_gap_by_carrier": "AT&T 3.1 km; T-Mobile 3.1 km; UScellular 4.0 km; Verizon 3.1 km",
+        "longest_gap_m": 3084.1
+      },
       "waypoints": {},
-      "worst": []
+      "worst": [
+        {
+          "kind": "soft",
+          "reason_code": "no_signal_gap",
+          "segment_id": "s00004",
+          "severity": 0.5,
+          "tier": "comfort"
+        }
+      ]
     },
     "closures": {
       "flags": {
@@ -831,13 +892,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.7,
+      "mean_confidence": 0.997,
       "measured_segments": 20,
       "summary": {
-        "formula": "ACSM/BoM approximation: temperature and humidity only",
+        "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 18.189,
-        "mean_wbgt_c": 17.763,
+        "max_wbgt_c": 13.981,
+        "mean_wbgt_c": 13.586,
         "segments_above_soft": 0,
         "soft_threshold_c": 26.0
       },
@@ -932,7 +993,7 @@
         "suggested_carry_ml": 213.699,
         "water_hard_threshold_min": 150.0,
         "water_soft_threshold_min": 90.0,
-        "wbgt_used_c": 18.189
+        "wbgt_used_c": 13.981
       },
       "waypoints": {
         "food": 1,
@@ -1090,6 +1151,7 @@
       "mean_confidence": 0.997,
       "measured_segments": 20,
       "summary": {
+        "energy_j_m2": 28657.071,
         "mean_sky_view_factor": 0.908,
         "peak_irradiance_w_m2": 45.545,
         "raycast_rung": "full",

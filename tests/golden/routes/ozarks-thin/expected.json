@@ -162,8 +162,35 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "air_quality",
-      "reason": "3 of 3 sites, modelled (CAMS) rather than measured; AirNow needs a key this install does not have",
+      "reason": "3 of 3 sites, modelled (CAMS) rather than measured",
       "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "aqi_forecast",
+      "reason": "no reporting area within 50 km has a forecast for this date",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "no PM2.5 monitor within reach of the route",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
+      "source": "purpleair",
       "tier": null,
       "vintage": null
     },
@@ -225,7 +252,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "warnings",
-      "reason": "LONGRUN_NWS_USER_AGENT is not set; NWS requires a contact string",
+      "reason": "not in the cassette",
       "source": "nws_alerts",
       "tier": null,
       "vintage": null
@@ -429,11 +456,20 @@
       "vintage": null
     },
     {
-      "checked": false,
+      "checked": true,
       "jurisdiction": null,
       "kind": "cell_coverage",
-      "reason": "no cell coverage layer: the FCC mobile coverage download is a manual step and no region build has loaded one",
-      "source": "cell_coverage",
+      "reason": null,
+      "source": "fcc_lte",
+      "tier": null,
+      "vintage": "fcc-lte-voice-2021-05-15"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "self_report",
+      "reason": "coverage is filed by carriers, not measured; a gap is evidence and coverage is a claim. This is the FCC's LTE voice map of 15 May 2021, so a gap may have closed since, and it stops at the shore, so a long bridge reads as one; the current data is a browser download (deploy/README.md)",
+      "source": "fcc_lte",
       "tier": null,
       "vintage": null
     }
@@ -456,7 +492,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "4e044bdd0fe33fb79f5df9cd2d03c182c77e5c15f50468c655d27ebfc4ff4803",
+  "measurements_sha256": "0170325a8603306b7cfb00a920439c50ab3f5782c867cba4cf219fcb4238cdfa",
   "pacing": {
     "duration_s": 3979.4,
     "finish": "2026-09-26T08:36:19"
@@ -610,14 +646,17 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 1.0,
+      "mean_confidence": 0.607,
       "measured_segments": 55,
       "summary": {
+        "max_observed_pm2_5_ug_m3": null,
         "max_us_aqi": 30.0,
         "mean_us_aqi": 29.519,
+        "observed_at_utc": null,
+        "reporting_area": null,
         "sites": 3,
         "sites_answered": 3,
-        "source": "open-meteo (CAMS model)"
+        "source": "Open-Meteo (CAMS model)"
       },
       "waypoints": {},
       "worst": []
@@ -644,9 +683,15 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": null,
-      "measured_segments": 0,
-      "summary": null,
+      "mean_confidence": 0.5,
+      "measured_segments": 55,
+      "summary": {
+        "carriers": "AT&T, T-Mobile, UScellular",
+        "dark_fraction": 0.0,
+        "gap_threshold_m": 3000.0,
+        "longest_gap_by_carrier": "AT&T 0.0 km; T-Mobile 8.1 km; UScellular 0.3 km; Verizon 10.4 km",
+        "longest_gap_m": 0.0
+      },
       "waypoints": {},
       "worst": []
     },
@@ -760,13 +805,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.651,
+      "mean_confidence": 0.607,
       "measured_segments": 55,
       "summary": {
-        "formula": "ACSM/BoM approximation: temperature and humidity only",
+        "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 20.345,
-        "mean_wbgt_c": 19.832,
+        "max_wbgt_c": 16.493,
+        "mean_wbgt_c": 15.635,
         "segments_above_soft": 0,
         "soft_threshold_c": 26.0
       },
@@ -846,7 +891,7 @@
         "suggested_carry_ml": 663.233,
         "water_hard_threshold_min": 150.0,
         "water_soft_threshold_min": 90.0,
-        "wbgt_used_c": 20.345
+        "wbgt_used_c": 16.493
       },
       "waypoints": {
         "food": 2,
@@ -952,6 +997,7 @@
       "mean_confidence": 0.499,
       "measured_segments": 55,
       "summary": {
+        "energy_j_m2": 131452.025,
         "mean_sky_view_factor": 0.966,
         "peak_irradiance_w_m2": 61.089,
         "raycast_rung": "full",
