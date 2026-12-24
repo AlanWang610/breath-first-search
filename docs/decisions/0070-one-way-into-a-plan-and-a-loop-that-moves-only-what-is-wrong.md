@@ -68,8 +68,10 @@ counted against every later pass, so a Portland run with six hard crossings and 
 tried nothing; one detour cut from two pins was scored twice; and a transit stop was looked for
 under a column the database does not have. After them that 9-11 km run took four rounds in 75 s
 on a machine at load 85, and three of the six hard crossings were gone. A 15 km Kansas City loop
-with a window, an arrive-by and a two-hour budget, before them, took the whole 180 s, went to
-the coarsest ray-cast rung, and missed one scorer of 21 in its last pass, all of it on the sheet.
+with a window, an arrive-by and a two-hour budget had taken the whole 180 s, gone to the coarsest
+ray-cast rung and missed one scorer of 21 in its last pass, all of it said on the sheet. With
+those fixed, and spliced detours keeping their way ids (ADR 0090), the same request took 135 s at
+load 130: three rounds, every scorer, full resolution, no hard flag left.
 
 ## Consequences
 
