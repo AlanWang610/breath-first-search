@@ -45,9 +45,20 @@ may spend two calls (`MODEL_CALLS_PER_MESSAGE`): one to read it, one to turn a s
 profile entry through the call site §6.3 already had. A session costs at most twice what the
 runner typed, and a message the grammar reads costs nothing.
 
+**A preference proposal carries only what was said.** "I love the sun when it is cool" is
+`{"cool": 1.0}` and no more, so a second proposal on the sun, read before the first was saved,
+does not put the first one back. A unit the axis does not have is refused by name: "2 gallons"
+is not 2 ml.
+
+**"Avoid" is three different things.** A stretch of the plan ("avoid segment 14", "avoid this")
+is a line that leaves the whole of it. Hills, the sun and the dark have an axis, so they are a
+preference. Only what is left is looked up as a place, and a kind of ground with no name in it
+("avoid busy roads") is not: a geocoder would find a road called that, somewhere.
+
 **"B" is what the runner can see.** The lines the map last drew for that stretch, else the ones
 the plan recorded and the sheet prints, else the router's, lettered as `longrun edit
-alternatives` letters them.
+alternatives` letters them. A router that cannot be asked is said to be that, and
+not reported as a stretch with no other line.
 
 ## Consequences
 

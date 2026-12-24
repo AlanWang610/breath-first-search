@@ -111,7 +111,7 @@ def test_i_dont_mind_sun_when_its_cool_is_a_proposal_and_not_a_change() -> None:
 
     (proposal,) = reply.proposals
     assert (proposal.operation, proposal.key) == ("preference", "sun")
-    assert proposal.value == {"cool": 0.0, "hot": -0.8, "pivot_c": 22.0}
+    assert proposal.value == {"cool": 0.0}, "what was said, and not the rest of the axis"
     assert "cool -0.6 -> 0" in proposal.summary
     assert held.sun.value.cool == -0.6
     assert load_profile().sun.provenance.name == "DEFAULT", "nothing was saved"
@@ -270,6 +270,161 @@ def test_with_no_key_an_unread_message_says_so_and_lists_what_works() -> None:
     reply = _read("what do you reckon to the middle bit")
     assert reply.read_by == "none"
     assert "ANTHROPIC_API_KEY" in reply.text and "use B for segment 14" in reply.text
+
+
+# --- review #16: what the exact forms misread, and what they fell over on ---------------
+
+
+def test_avoid_a_stretch_goes_round_it_and_not_to_a_place_of_that_name() -> None:
+    plan = _plan()
+    segment = plan.segments[14]
+    chosen = Selection(start_m=segment.cum_start_m, end_m=segment.cum_start_m + segment.length_m)
+    for said in ("avoid segment 14", "avoid this", "avoid this segment", "stay off this road"):
+        (proposal,) = _read(said, plan, selection=chosen, offers=_offer).proposals
+        assert (proposal.operation, proposal.place) == ("choose", None), said
+        assert proposal.start_m == pytest.approx(segment.cum_start_m - 10)
+        assert "Go around s00014" in proposal.summary
+
+    assert "Click a segment" in _read("avoid this", offers=_offer).text
+    none = _read("avoid segment 14", offers=lambda *_: [])
+    assert none.proposals == [] and "No other line past s00014" in none.text
+
+
+def test_a_line_that_leaves_only_part_of_the_stretch_does_not_avoid_it() -> None:
+    def short(start_m: float, end_m: float) -> list[Offer]:
+        return [o.model_copy(update={"start_m": start_m + 30}) for o in _offer(start_m, end_m)]
+
+    assert _read("avoid segment 14", offers=short).proposals == []
+
+
+@pytest.mark.parametrize(
+    ("said", "key", "value"),
+    [
+        ("avoid hills", "grade", {"hills": -1.0}),
+        ("avoid the sun", "sun", {"cool": -1.0, "hot": -1.0}),
+        ("avoid the sun when it's hot", "sun", {"hot": -1.0}),
+        ("avoid the dark", "darkness_tolerance", False),
+    ],
+)
+def test_avoiding_what_has_an_axis_is_a_preference(said: str, key: str, value: Any) -> None:
+    (proposal,) = _read(said).proposals
+    assert (proposal.operation, proposal.key, proposal.value) == ("preference", key, value)
+
+
+@pytest.mark.parametrize(
+    "said", ["avoid traffic", "avoid busy roads", "stay off the main roads", "avoid the highway"]
+)
+def test_a_kind_of_ground_is_not_looked_up_as_a_place(said: str) -> None:
+    """Not read here, so that a model can be asked what it meant."""
+    reply = _read(said)
+    assert reply.read_by == "none" and reply.proposals == []
+
+
+@pytest.mark.parametrize(
+    ("said", "place"),
+    [
+        ("avoid Ward Parkway please", "Ward Parkway"),
+        ("avoid ward parkway, thanks", "ward parkway"),
+        ("avoid Main Street", "Main Street"),
+        ("avoid Signal Hill", "Signal Hill"),
+        ("avoid Hills Road", "Hills Road"),
+        ("avoid Highway 40", "Highway 40"),
+    ],
+)
+def test_a_name_is_still_a_name(said: str, place: str) -> None:
+    (proposal,) = _read(said).proposals
+    assert (proposal.operation, proposal.place) == ("avoid", place)
+
+
+@pytest.mark.parametrize(
+    ("said", "because"),
+    [
+        ("lock segment 14 to 3", "say segments 3 to 14"),
+        ("unlock segments 9-2", "say segments 2 to 9"),
+        ("explain segments 5 to 3", "say segments 3 to 5"),
+        ("set water gap to nan", "water_gap_max_min"),
+        ("set water gap to inf", "water_gap_max_min"),
+        ("set carry to nan", "carry_capacity_ml"),
+        ("set carry to 2 gallons", "'gallons'"),
+        ("set water gap to 45 miles", "'miles'"),
+        ("set traffic to 3 km", "no unit"),
+        ("set max climb to 900", "between 1 and 40"),
+        ("set sun pivot to -300", "between 0 and 40"),
+    ],
+)
+def test_a_wrong_value_is_refused_in_words_and_never_proposed(said: str, because: str) -> None:
+    reply = _read(said)
+    assert because in reply.text, reply.text
+    assert reply.proposals == []
+
+
+@pytest.mark.parametrize(
+    ("said", "value"),
+    [
+        ("set carry to 20 oz", 591.47),
+        ("set carry to 500ml", 500),
+        ("set water gap to 1.5 hours", 90),
+        ("set max climb to 8%", {"max_climb_pct": 8}),
+        ("set sun pivot to 18 c", {"pivot_c": 18}),
+        ("set stops to 2 per km", 2),
+        ("set surface to dirt", "dirt"),
+    ],
+)
+def test_a_unit_it_knows_is_converted(said: str, value: Any) -> None:
+    (proposal,) = _read(said).proposals
+    assert proposal.value == value
+
+
+def test_two_proposals_on_one_axis_can_both_be_saved() -> None:
+    """Each was read before either was saved. A proposal that carried the whole axis put the
+    first one back to what it was."""
+    from longrun.core.preferences.store import state_entry
+
+    held = load_defaults()
+    said = ("I love the sun when it is cool", "I hate the sun when it is hot")
+    read = [read_message(each, _plan(), held, today=TODAY).proposals[0] for each in said]
+    saved = held
+    for proposal in read:
+        assert proposal.key is not None
+        saved = state_entry(saved, proposal.key, proposal.value, weight=proposal.weight)
+    assert (saved.sun.value.cool, saved.sun.value.hot) == (1.0, -1.0)
+
+
+class _Router:
+    """What `router_offers` opens, giving no line and then this when asked for a route."""
+
+    def __init__(self, raises: Exception) -> None:
+        self.raises = raises
+
+    def alternatives(self, *_args: Any, **_kwargs: Any) -> list[Route]:
+        return []
+
+    def route(self, *_args: Any, **_kwargs: Any) -> Route:
+        raise self.raises
+
+
+def test_a_router_that_is_down_is_not_a_stretch_with_no_way_round(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import nullcontext
+
+    from longrun.core.data.cache import CacheMiss
+    from longrun.core.routing.base import NoRouteError, RouterUnavailable
+    from longrun.tools.base import ToolSettings
+
+    path = _stored(tmp_path)
+
+    def said(raises: Exception) -> str:
+        monkeypatch.setattr(
+            "longrun.agent.edits.open_router", lambda *_: nullcontext(_Router(raises))
+        )
+        offers = chat.router_offers(path, ToolSettings())
+        return _read("use B for segments 4 to 6", offers=offers).text
+
+    assert "could not be asked" in said(RouterUnavailable("connection refused"))
+    assert "offline" in said(CacheMiss("graphhopper.route", "0" * 64, "static"))
+    here = LatLon(lat=39.0, lon=-94.6)
+    assert "no other line was found" in said(NoRouteError(here, here))
 
 
 # --- explanations ----------------------------------------------------------------------
@@ -450,3 +605,19 @@ def test_a_proposal_missing_what_it_needs_is_refused(proposal: Proposal, tmp_pat
 
     with pytest.raises(CannotDo):
         chat.apply(proposal, _stored(tmp_path), ToolSettings(), print)
+
+
+def test_a_lock_past_the_finish_is_refused_and_one_across_it_is_cut(tmp_path: Path) -> None:
+    from longrun.core.plan.edits import NotAnEdit
+    from longrun.tools.base import ToolSettings
+
+    path = _stored(tmp_path)
+    before = path.read_bytes()
+    past = Proposal(operation="lock", summary="", start_m=100_000, end_m=200_000)
+    with pytest.raises(NotAnEdit, match="m long"):
+        chat.apply(past, path, ToolSettings(), print)
+    assert path.read_bytes() == before
+
+    across = past.model_copy(update={"start_m": 100.0})
+    plan = chat.apply(across, path, ToolSettings(), print)
+    assert plan.request.locked[0].end_m == plan.route.length_m

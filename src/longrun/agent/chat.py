@@ -212,7 +212,7 @@ What I can read exactly:
 - explain, explain segment 14, why is this flagged, how is the water, close calls
 - use B for segment 14
 - lock segment 14, lock km 2 to 3.5, unlock segment 14
-- avoid Foothill Expressway
+- avoid Foothill Expressway, avoid segment 14 (or "avoid this", with it selected)
 - go via 39.0452,-94.5812 (or a place name)
 - reroute
 - refresh for 2026-10-04 at 06:30
@@ -234,7 +234,27 @@ def _range(unit: str) -> str:
     return rf"(?:{unit}\s*{span}|{span}\s*{unit}\b)"
 
 
-_THIS_ONE = r"(this|here|that)(?: (?:segment|stretch|one|bit))?"
+_THIS_ONE = (
+    r"(this|here|that|it)(?: (?:segment|stretch|one|bit|part|section|street|road|hill|climb))?"
+)
+
+#: What a runner stays off that is not a place: "avoid hills" is about every hill. Read as a
+#: name it was geocoded, and somewhere is always called Hills.
+_KINDS_OF_GROUND = frozenset(
+    "traffic cars trucks roads streets highways freeways motorways hills climbs climbing slopes "
+    "descents stairs steps heat sun sunlight sunshine shade dark darkness night wind rain ice "
+    "snow mud flooding puddles smoke pollution noise dogs people crowds cyclists bikes crossings "
+    "intersections junctions lights signals stops signs gravel dirt trails tracks pavement "
+    "asphalt concrete sidewalks bridges tunnels construction closures".split()
+)
+_WHAT_SORT = frozenset(
+    "busy main major big large steep long short any all too much many more most unlit unpaved "
+    "paved wet icy hot sunny loud fast quiet lonely stop traffic the a as of lots".split()
+)
+#: One on its own is a kind of place; with a name before it, it is that place.
+_ONE_OF_A_KIND = frozenset(
+    "road street highway freeway motorway hill bridge tunnel trail path sidewalk park".split()
+)
 
 #: A second instruction in one sentence. One rule per message is what makes the exact forms
 #: safe to act on, so a sentence with two goes to the model or gets the help text.
@@ -300,7 +320,9 @@ class _Reader:
 
     def exact(self, said: str) -> Reply | None:
         text = re.sub(r"^(?:please|can you|could you)\s+", "", said.strip(), flags=re.I)
-        text = text.rstrip(" .!?")
+        text = re.sub(
+            r"[\s,]+(?:please|pls|thanks|thank you)$", "", text.rstrip(" .!?"), flags=re.I
+        )
         if _COMPOUND.search(text):
             return None
         return self._question(text) or self._instruction(text)
@@ -361,7 +383,7 @@ class _Reader:
             re.I,
         )
         if match:
-            return _one(self.avoid(match.group(1)))
+            return self._avoid(match.group(1).strip())
         match = re.fullmatch(
             r"(?:go|run|route)(?: me)? (?:via|through|past|by)\s+(.+)|(?:add |insert )?(?:a )?via"
             r"(?: point)?(?: at| through)?\s+(.+)",
@@ -380,6 +402,20 @@ class _Reader:
         if match:
             return _one(self.refresh(self._day(match.group(1)), _clock(match.group(2))))
         return self._preference(text)
+
+    def _avoid(self, what: str) -> Reply | None:
+        """A stretch, a liking or a place: three things people say in the same words."""
+        if (extent := self._where(what.lower())) is not None:
+            return _one(self.around(*extent))
+        match = re.fullmatch(
+            r"(sun|hills|dark|darkness)"
+            r"(?:\s+(?:when|if)\s+(?:it'?s|it is)\s+(cool|cold|hot|warm))?",
+            what.lower(),
+        )
+        if match:
+            return self._feeling(match.group(1), match.group(2), -1.0)
+        # Not a name, and what it means is a judgement: the model's, when there is one.
+        return None if _names_no_place(what) else _one(self.avoid(what))
 
     # --- one resolver per operation --------------------------------------------
 
@@ -417,10 +453,7 @@ class _Reader:
                 update={"summary": f"A is the line the plan already runs. {held.summary}"}
             )
         found = self._shown_offers(start_m, end_m) or self._stored_offers(start_m, end_m)
-        if not found:
-            if self.offers is None:
-                raise CannotDo("Choosing another line needs a router, and none is available here.")
-            found = self.offers(start_m, end_m)
+        found = found or self._router_offers(start_m, end_m)
         chosen = next((offer for offer in found if offer.option == letter), None)
         if chosen is None:
             have = ", ".join(offer.option for offer in found)
@@ -428,6 +461,29 @@ class _Reader:
                 f"There is no {letter} for {self._stretch(start_m, end_m)}: "
                 + (f"the other lines there are {have}." if have else "no other line was found.")
             )
+        return self._use(chosen, f"Use {letter} for {self._stretch(start_m, end_m)}")
+
+    def around(self, start_m: float, end_m: float) -> Proposal:
+        """The first other line that leaves the whole stretch out: "avoid segment 14".
+
+        An avoid area over the stretch would do it too, and would also redraw the rest of the
+        line. This is the smaller change, and the one the map can show before it is made.
+        """
+
+        def clears(offers: list[Offer]) -> list[Offer]:
+            return [o for o in offers if o.start_m <= start_m + 1 and o.end_m >= end_m - 1]
+
+        found = (
+            clears(self._shown_offers(start_m, end_m))
+            or clears(self._stored_offers(start_m, end_m))
+            or clears(self._router_offers(start_m, end_m))
+        )
+        where = self._stretch(start_m, end_m)
+        if not found:
+            raise CannotDo(f"No other line past {where} was found, so the plan cannot avoid it.")
+        return self._use(found[0], f"Go around {where} by {found[0].option}")
+
+    def _use(self, chosen: Offer, what: str) -> Proposal:
         return Proposal(
             operation="choose",
             line=self.line,
@@ -435,11 +491,16 @@ class _Reader:
             end_m=chosen.end_m,
             points=chosen.points,
             summary=(
-                f"Use {letter} for {self._stretch(start_m, end_m)}: replaces km "
+                f"{what}: replaces km "
                 f"{chosen.start_m / 1000:.2f} to {chosen.end_m / 1000:.2f} "
                 f"({chosen.length_delta_m:+.0f} m), locks it and re-scores the plan."
             ),
         )
+
+    def _router_offers(self, start_m: float, end_m: float) -> list[Offer]:
+        if self.offers is None:
+            raise CannotDo("Choosing another line needs a router, and none is available here.")
+        return self.offers(start_m, end_m)
 
     def _shown_offers(self, start_m: float, end_m: float) -> list[Offer]:
         """The lettered lines the map is showing for this stretch, while they are current."""
@@ -488,6 +549,10 @@ class _Reader:
         name = place.strip(" \"'.")
         if not name:
             raise CannotDo("Say which street or place to stay off.")
+        if _names_no_place(name):
+            raise CannotDo(
+                f"{name!r} is not the name of a street or place, so it cannot be avoided."
+            )
         self._needs_ends(f"stay off {name}")
         return Proposal(
             operation="avoid",
@@ -525,7 +590,12 @@ class _Reader:
         )
 
     def preference(self, key: str, value: Any, weight: float | None = None) -> Proposal:
-        """A stated entry, validated and floor-checked now, saved only when the runner says."""
+        """A stated entry, validated and floor-checked now, saved only when the runner says.
+
+        The proposal carries **what was said and no more**: `{"cool": 1}` and not the whole of
+        `sun`. It may be saved minutes later, after another proposal or an edit in the panel,
+        and a whole value read back then would quietly undo that.
+        """
         from longrun.core.preferences.floors import FloorViolation
         from longrun.core.preferences.store import ProfileError, state_entry
 
@@ -544,8 +614,8 @@ class _Reader:
         return Proposal(
             operation="preference",
             key=key,
-            value=now["value"],
-            weight=now["weight"],
+            value=value if isinstance(value, dict) else now["value"],
+            weight=weight,
             was=was["value"],
             summary=f"Save to your profile as stated: {key.replace('_', ' ')}: {change}.",
         )
@@ -554,8 +624,8 @@ class _Reader:
         low = text.lower()
         # "set water gap to 60", or with the "to" left out when a number says where it was.
         match = re.fullmatch(
-            r"set (?:my )?([a-z_. ]+?)(?:\s+to\s+|\s*=\s*)(-?[\w.]+)(.*)", low
-        ) or re.fullmatch(r"set (?:my )?([a-z_. ]+?)\s+(-?\d[\w.]*)(.*)", low)
+            r"set (?:my )?([a-z_. ]+?)(?:\s+to\s+|\s*=\s*)(\S.*)", low
+        ) or re.fullmatch(r"set (?:my )?([a-z_. ]+?)\s+([-+.]?\d.*)", low)
         if match:
             named = re.sub(r"[_.]+", " ", match.group(1)).strip()
             dotted = _AXES.get(named) or _AXES.get(named.removesuffix(" tolerance"))
@@ -564,9 +634,8 @@ class _Reader:
                 dotted = known if known in type(self.profile).model_fields else None
             if dotted is None:
                 return None
-            unit = match.group(3).strip()
             key, _, part = dotted.partition(".")
-            value = _value(match.group(2), unit, key)
+            value = _value(match.group(2).strip(), dotted)
             return _one(self.preference(key, {part: value} if part else value))
         for verb, weight in _FEELING:
             match = re.fullmatch(
@@ -624,6 +693,10 @@ class _Reader:
             raise CannotDo(
                 f"This plan has no segment {last if begin is not None else first}; its "
                 f"{len(self.plan.segments)} segments are numbered from 0."
+            )
+        if end.index < begin.index:
+            raise CannotDo(
+                f"Segments {first} to {last} run backwards; say segments {last} to {first}."
             )
         return [s for s in self.plan.segments if begin.index <= s.index <= end.index]
 
@@ -698,8 +771,8 @@ def _ask_model(said: str, reader: _Reader, history: Sequence[Turn], budget: Budg
 
 def _resolve(read: ReadOperation, reader: _Reader, budget: Budget) -> Proposal | None:
     """The model's operation through the resolvers the exact forms use."""
-    if read.operation == "avoid":
-        return reader.avoid(read.place or "")
+    if read.operation == "avoid" and read.place:
+        return reader.avoid(read.place)
     if read.operation == "via":
         return reader.via(read.place or "")
     if read.operation == "reroute":
@@ -712,8 +785,16 @@ def _resolve(read: ReadOperation, reader: _Reader, budget: Budget) -> Proposal |
         update = propose(read.statement or "", reader.profile, budget=budget)
         if update is None:
             raise CannotDo("I could not turn that into a preference, so nothing is proposed.")
-        return reader.preference(update.axis, update.value, getattr(update, "weight", None))
+        value = update.value
+        if isinstance(value, dict):
+            # The call site may answer with the whole axis; what it changed is what was said.
+            held = getattr(reader.profile, update.axis).value.model_dump()
+            value = {k: v for k, v in value.items() if v != held.get(k)} or value
+        return reader.preference(update.axis, value, getattr(update, "weight", None))
 
+    if read.operation == "avoid" and read.segment is None and read.from_km is None:
+        if reader.selection is None:
+            raise CannotDo("Say which street or place to stay off.")
     if read.segment is not None:
         last = None if read.last_segment is None else str(read.last_segment)
         extent = _extent(reader._segments(str(read.segment), last))
@@ -721,6 +802,8 @@ def _resolve(read: ReadOperation, reader: _Reader, budget: Budget) -> Proposal |
         extent = reader.stretch(read.from_km * 1000, read.to_km * 1000)
     else:
         extent = _extent(reader._selected())
+    if read.operation == "avoid":
+        return reader.around(*extent)
     if read.operation == "choose":
         return reader.choose(read.option or "B", *extent)
     return reader.lock(*extent) if read.operation == "lock" else reader.unlock(*extent)
@@ -763,7 +846,7 @@ def apply(proposal: Proposal, path: Path, settings: ToolSettings, report: Any) -
     """
     from longrun.agent import edits
     from longrun.core.models.geometry import LatLon
-    from longrun.core.plan.edits import insert_via, lock_range, scored_at, unlock_range
+    from longrun.core.plan.edits import insert_via, lock_range, on_line, scored_at, unlock_range
 
     op = proposal.operation
     if op == "preference":
@@ -802,6 +885,8 @@ def apply(proposal: Proposal, path: Path, settings: ToolSettings, report: Any) -
     end_m = _given(proposal.end_m, op, "a stretch")
     if end_m <= start_m:
         raise CannotDo("a range must have positive length")
+    if op != "unlock":
+        start_m, end_m = on_line(edits.load_plan(path).route, start_m, end_m)
     if op == "choose":
         if len(proposal.points) < 2:
             raise CannotDo("choose needs the line to use instead")
@@ -827,7 +912,8 @@ def router_offers(path: Path, settings: ToolSettings) -> Offers:
     somebody waits. The map's own alternatives and `plan_alternatives` carry the deltas.
     """
     from longrun.agent.edits import load_plan, open_router
-    from longrun.core.plan.alternatives import propose
+    from longrun.alternatives import lines_past
+    from longrun.core.data.cache import CacheMiss
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
 
     def offers(start_m: float, end_m: float) -> list[Offer]:
@@ -835,9 +921,14 @@ def router_offers(path: Path, settings: ToolSettings) -> Offers:
         points = plan.route.points
         try:
             with open_router([points[0], points[-1]], plan, settings, lambda _: None) as router:
-                lines = propose(plan, start_m, end_m, router)
+                lines = lines_past(plan, start_m, end_m, router)
         except (RouterUnavailable, NoRouteError) as exc:
             raise CannotDo(f"The router could not be asked for another line: {exc}.") from exc
+        except CacheMiss as exc:
+            raise CannotDo(
+                "The router cannot be asked for another line offline, and none is recorded for "
+                "that stretch."
+            ) from exc
         return [
             Offer(
                 option=chr(ord("B") + i),
@@ -923,19 +1014,67 @@ def _clock(text: str | None) -> time_type | None:
         raise CannotDo(f"{text} is not a time of day.") from None
 
 
-def _value(word: str, unit: str, key: str) -> Any:
-    if word in {"yes", "true", "on"}:
+def _names_no_place(what: str) -> bool:
+    """Whether "avoid X" was about a kind of ground rather than somewhere with a name."""
+    if re.search(r"\d", what):
+        return False  # "Highway 40"
+    words = [w for w in re.findall(r"[a-z']+", what.lower()) if w not in {"the", "a", "any"}]
+    if len(words) == 1 and words[0] in _ONE_OF_A_KIND:
         return True
-    if word in {"no", "false", "off"}:
+    return any(w in _KINDS_OF_GROUND for w in words) and all(
+        w in _KINDS_OF_GROUND or w in _WHAT_SORT for w in words
+    )
+
+
+def _each(words: str, times: float) -> dict[str, float]:
+    return dict.fromkeys(words.split(","), times)
+
+
+_MINUTES = _each("min,mins,minute,minutes", 1) | _each("h,hr,hrs,hour,hours", 60)
+_PERCENT = _each("%,percent,per cent,pct", 1)
+
+#: What each axis may be given in, as a multiple of what it is stored in. An axis that is not
+#: here has no unit, and a unit that is not here is refused: "2 gallons" read as 2 ml is a
+#: runner whose plan has them carrying nothing.
+_UNITS: dict[str, dict[str, float]] = {
+    "water_gap_max_min": _MINUTES,
+    "toilet_gap_max_min": _MINUTES,
+    "carry_capacity_ml": _each("ml,millilitre,millilitres,milliliter,milliliters", 1)
+    | _each("l,litre,litres,liter,liters", 1000)
+    | _each("oz,fl oz,ounce,ounces,fluid ounces", 29.5735),
+    "detour_tolerance_pct": _PERCENT,
+    "grade.max_climb_pct": _PERCENT,
+    "grade.max_descent_pct": _PERCENT,
+    "sun.pivot_c": _each("c,\N{DEGREE SIGN}c,celsius,degrees,degrees c,degrees celsius", 1),
+    "stops_tolerance": _each("per km,a km,/km,per kilometre,per kilometer", 1)
+    | _each("per mile,a mile,/mi,/mile", 1 / 1.609344),
+}
+
+
+def _value(text: str, dotted: str) -> Any:
+    """What followed "set X to": a number in the axis's own unit, a yes or no, or a word."""
+    if text in {"yes", "true", "on"}:
+        return True
+    if text in {"no", "false", "off"}:
         return False
-    try:
-        number = float(word)
-    except ValueError:
-        return word
-    if key == "carry_capacity_ml" and unit in {"l", "litre", "litres", "liter", "liters"}:
-        number *= 1000
-    if key.endswith("_min") and unit in {"h", "hour", "hours"}:
-        number *= 60
+    match = re.fullmatch(r"([-+]?(?:\d+(?:\.\d+)?|\.\d+))\s*(.*)", text)
+    if match is None:
+        return text
+    number, unit = float(match.group(1)), match.group(2).strip(" .")
+    known = _UNITS.get(dotted, {})
+    if unit and unit not in known:
+        named = dotted.replace("_", " ").replace(".", " ")
+        # One spelling of each, the way the list was written.
+        kinds = {times: name for name, times in reversed(known.items())}
+        raise CannotDo(
+            f"I do not know {unit!r} for {named}: "
+            + (
+                f"say it in {' or '.join(reversed(kinds.values()))}."
+                if kinds
+                else "it has no unit."
+            )
+        )
+    number = round(number * known.get(unit, 1.0), 2)
     return int(number) if number == int(number) else number
 
 
