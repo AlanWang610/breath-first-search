@@ -11,6 +11,8 @@ import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from longrun.core.export import attribution
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.dem import ElevationProfile, SustainedRun
@@ -63,6 +65,33 @@ def test_a_bare_route_skips_rather_than_passes_what_it_cannot_check() -> None:
     skipped = {c.number for c in report.skipped}
     assert {2, 4, 5, 6, 8, 10} <= skipped
     assert not any(c.status == "passed" for c in report.results if c.number in skipped)
+
+
+def test_check_one_reads_back_what_would_be_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Scope 7.9: "valid GPX 1.1 XML". Counting points was all this did until M34."""
+    assert _check(gpx_verify(_route(), _request()), 1).status == "passed"  # type: ignore[attr-defined]
+
+    from longrun.core.verify import checks
+
+    monkeypatch.setattr(checks, "gpx_string", lambda route: "<gpx><trk></gpx>")
+    broken = _check(gpx_verify(_route(), _request()), 1)
+    assert broken.status == "failed"  # type: ignore[attr-defined]
+    assert "does not parse as XML" in broken.offenders[0]  # type: ignore[attr-defined]
+
+
+def test_a_control_character_in_a_name_does_not_break_a_course() -> None:
+    """XML 1.0 cannot hold one even escaped, and a route is named by whoever made the file."""
+    from xml.etree import ElementTree
+
+    from longrun.core.export.tcx import tcx_course
+    from longrun.core.geo.gpx import gpx_string
+
+    route = _route().model_copy(update={"name": "River\x0b loop"})
+    etas = [START + timedelta(seconds=20 * i) for i in range(len(route.points))]
+    assert "River loop" in gpx_string(route)
+    ElementTree.fromstring(gpx_string(route))
+    ElementTree.fromstring(tcx_course(route, [], etas=etas)[0].encode())
+    assert _check(gpx_verify(route, _request()), 1).status == "passed"  # type: ignore[attr-defined]
 
 
 def test_a_lock_the_reroute_respected_passes_check_ten() -> None:

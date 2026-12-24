@@ -13,12 +13,15 @@ false assurance scope 3.6 exists to prevent.
 from __future__ import annotations
 
 from datetime import datetime
+from xml.etree import ElementTree
 
 from longrun.core.geo.dem import SPIKE_THRESHOLD_M
-from longrun.core.geo.gpx import haversine_m
+from longrun.core.geo.gpx import gpx_string, haversine_m
 from longrun.core.models.geometry import Route
 from longrun.core.models.request import LockedRange, TimeConstraints
 from longrun.core.models.verification import CheckResult
+
+GPX_NAMESPACE = "http://www.topografix.com/GPX/1/1"
 
 #: Scope 7.9 check 3: a gap larger than this means the track is not continuous.
 MAX_POINT_GAP_M = 100.0
@@ -50,10 +53,24 @@ def _skip(number: int, name: str, reason: str) -> CheckResult:
 
 
 def check_1_valid_gpx(route: Route) -> CheckResult:
-    """Valid GPX 1.1 with a usable track."""
-    offenders = []
+    """Valid GPX 1.1 XML with a usable track: what this route is written as, read back.
+
+    The frame and two points, not the whole line. Every point is the same element with two
+    numbers `RoutePoint` has already bounded, and this runs on each candidate a loop scores.
+    """
     if len(route.points) < 2:
-        offenders.append("route has fewer than two points")
+        return _result(1, "valid_gpx", ["route has fewer than two points"])
+    try:
+        root = ElementTree.fromstring(
+            gpx_string(route.model_copy(update={"points": route.points[:2]}))
+        )
+    except (ElementTree.ParseError, UnicodeEncodeError) as exc:
+        return _result(1, "valid_gpx", [f"does not parse as XML: {exc}"])
+    offenders = []
+    if root.tag != f"{{{GPX_NAMESPACE}}}gpx" or root.get("version") != "1.1":
+        offenders.append(f"is {root.tag} {root.get('version')}, not GPX 1.1")
+    if len(root.findall(f".//{{{GPX_NAMESPACE}}}trkpt")) != 2:
+        offenders.append("the track did not survive being written")
     return _result(1, "valid_gpx", offenders)
 
 

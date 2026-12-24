@@ -8,12 +8,17 @@ pretending to topological correctness.
 from __future__ import annotations
 
 import warnings
+from types import SimpleNamespace
+from typing import Any
 
 import geopandas as gpd
+import pytest
 from shapely.geometry import LineString
 
 from longrun.core.geo.matching import DEFAULT_TOLERANCE_M, assign_way_ids
 from longrun.core.models.geometry import Route, RoutePoint
+from longrun.core.plan.pipeline import walkable_distances
+from longrun.core.verify.checks import check_2_on_network
 
 LAT, LON = 37.7955, -122.3937
 
@@ -112,3 +117,38 @@ def test_usability_threshold_reflects_partial_coverage() -> None:
 def test_default_tolerance_is_sane_for_a_sidewalk_offset() -> None:
     """Wide enough for a separately-mapped sidewalk, narrow enough not to cross a median."""
     assert 10.0 <= DEFAULT_TOLERANCE_M <= 40.0
+
+
+# --- check 2's distance, which is to a way a runner may be on ------------------
+
+
+class _Layers:
+    def __init__(self, ways: gpd.GeoDataFrame) -> None:
+        self.ways = ways
+
+    def ways_in_corridor(self, corridor: object) -> gpd.GeoDataFrame:
+        return self.ways
+
+
+def test_a_barred_way_is_read_for_its_tags_and_is_not_a_way_to_be_on() -> None:
+    """Scope 7.9 check 2 is "a routable way with `foot != no`". The snap finds the barred way
+    so that `legality` can name it, and check 2 passed the same point as on the network."""
+    ctx: Any = SimpleNamespace(
+        layers=_Layers(_ways(highway=["residential"] * 2, foot=[None, "no"]))
+    )
+    route = _route()
+    match = assign_way_ids(route, ctx.layers.ways)
+
+    distances = walkable_distances(route, ctx, match)
+
+    assert match.way_ids[-1] == 2 and match.distances_m[-1] < 1.0
+    assert distances[0] < 1.0
+    assert distances[-1] == pytest.approx(9 * 40.0, rel=0.05), "back to the way that is allowed"
+    check = check_2_on_network(route, distances)
+    assert check.status == "failed" and len(check.offenders) == 9
+
+
+def test_with_nothing_barred_the_snap_is_the_answer() -> None:
+    ctx: Any = SimpleNamespace(layers=_Layers(_ways(highway=["residential", "footway"])))
+    match = assign_way_ids(_route(), ctx.layers.ways)
+    assert walkable_distances(_route(), ctx, match) == match.distances_m

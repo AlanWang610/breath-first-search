@@ -194,7 +194,7 @@ def _score_pass(
     else:
         match = match_ways(route, ctx)
         segments = segment_route(route, way_ids=match.way_ids if match else None)
-        snapped = list(match.distances_m) if match is not None else None
+        snapped = walkable_distances(route, ctx, match) if match is not None else None
         if match is not None:
             ctx.coverage.record(matching_coverage(match))
 
@@ -387,6 +387,32 @@ def match_ways(route: Route, ctx: ScorerContext) -> Any:
         )
         return None
     return assign_way_ids(route, ways)
+
+
+def walkable_distances(route: Route, ctx: ScorerContext, match: Any) -> list[float]:
+    """How far each point is from a way a runner may be on (scope 7.9 check 2).
+
+    `match` snaps to the nearest way of any kind, which is right for reading tags: a point on
+    a `foot=no` way has to be found on it for `legality` to say so. It is wrong for "within
+    15 m of a routable way with `foot != no`", so where the nearest way is barred the
+    distance is measured again to the nearest one that is not.
+    """
+    from longrun.core.scorers.legality import violation_of
+
+    ways = ctx.layers.ways_in_corridor(corridor(route))
+    used = {way for way in match.way_ids if way is not None}
+    if not used or "way_id" not in ways.columns:
+        return list(match.distances_m)
+    columns = [c for c in ("highway", "railway", "foot", "access") if c in ways.columns]
+    barred = {
+        row["way_id"]
+        for row in ways[["way_id", *columns]].to_dict("records")
+        if violation_of({c: row[c] for c in columns if isinstance(row[c], str)}) is not None
+    }
+    if not used & barred:
+        return list(match.distances_m)
+    allowed = assign_way_ids(route, ways[~ways["way_id"].isin(barred)])
+    return list(allowed.distances_m)
 
 
 def matching_coverage(match: Any) -> CoverageEntry:

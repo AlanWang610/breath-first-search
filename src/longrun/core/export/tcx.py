@@ -36,6 +36,7 @@ from longrun.core.export.course import (
     require_etas,
     select_for_device,
 )
+from longrun.core.geo.gpx import xml_text
 from longrun.core.models.geometry import Route
 from longrun.core.models.routing import Cue
 from longrun.core.models.waypoint import PlanWaypoint, WaypointKind
@@ -189,6 +190,9 @@ def tcx_course(
             f"kept in the point's name."
         )
 
+    for element in root.iter():
+        if element.text:
+            element.text = xml_text(element.text)
     ET.indent(root, space="  ")
     body = ET.tostring(root, encoding="unicode", xml_declaration=True)
     return body, notes

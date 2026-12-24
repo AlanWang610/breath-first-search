@@ -1166,8 +1166,8 @@
     {
       "name": "on_network",
       "number": 2,
-      "offenders": 0,
-      "status": "passed"
+      "offenders": 9,
+      "status": "failed"
     },
     {
       "name": "no_gaps",

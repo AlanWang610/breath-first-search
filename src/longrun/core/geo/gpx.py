@@ -279,11 +279,24 @@ def gpx_write(
     return path
 
 
+def xml_text(text: str) -> str:
+    """`text` without the characters XML 1.0 cannot hold at all, escaped or not.
+
+    A route is named by whoever made the file it came from, and one control character in a
+    name is a course no watch will open.
+    """
+    return "".join(
+        c
+        for c in text
+        if c in "\t\n\r" or " " <= c <= "\ud7ff" or "\ue000" <= c <= "\ufffd" or c > "\uffff"
+    )
+
+
 def _build(route: Route, waypoints: Sequence[GpxWaypoint] | None = None) -> gpxpy.gpx.GPX:
     gpx = gpxpy.gpx.GPX()
     gpx.creator = "longrun"
 
-    track = gpxpy.gpx.GPXTrack(name=route.name or route.id)
+    track = gpxpy.gpx.GPXTrack(name=xml_text(route.name or route.id))
     # Provenance survives the round trip. Without this an edited line exported to GPX and
     # read back is indistinguishable from the runner's own, and `Route.source` would be a
     # field that only holds while the process that set it is alive.
@@ -303,9 +316,9 @@ def _build(route: Route, waypoints: Sequence[GpxWaypoint] | None = None) -> gpxp
             gpxpy.gpx.GPXWaypoint(
                 latitude=position.lat,
                 longitude=position.lon,
-                name=label,
+                name=xml_text(label),
                 type=kind,
-                description=rest[0] if rest and rest[0] else None,
+                description=xml_text(rest[0]) if rest and rest[0] else None,
             )
         )
 
