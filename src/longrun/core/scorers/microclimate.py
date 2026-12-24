@@ -61,7 +61,7 @@ def microclimate(
         return unavailable(name, "no ETA vector: the forecast is only defined at a time")
 
     day = etas[0].date()
-    forecast = route_forecast(route, ctx, day)
+    forecast = route_forecast(route, ctx, day, etas=etas)
 
     result = ScorerResult(name=name)
     readings = forecast.for_segments(segments, etas)

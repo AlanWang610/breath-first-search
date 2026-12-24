@@ -20,6 +20,7 @@ import pytest
 from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, SqliteCache, args_hash
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.data.forecast import (
+    DEFAULT_USER_AGENT,
     USER_AGENT_ENV_VAR,
     ForecastSite,
     HourlyPoint,
@@ -35,6 +36,7 @@ from longrun.core.data.forecast import (
     sample_points,
     to_utc,
     user_agent,
+    utc_days,
     window_gap_entry,
 )
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
@@ -341,12 +343,10 @@ class TestTheTwoClocks:
         assert forecast.sites[0].at(datetime(2026, 9, 12, 12, 0)) is None
 
     def test_an_eta_outside_the_fetched_window_is_absent_rather_than_clamped(self) -> None:
-        """`open_meteo_args` asks for one local calendar day of UTC hours (ADR 0045).
+        """One UTC day of hours ends at local 17:00 at UTC-7, and nothing past it is guessed.
 
-        At UTC-7 that window ends at local 17:00, so `bay-urban`'s 17:30 start has no
-        forecast at all. Pinned here because it is a **known coverage gap** rather than an
-        accident: widening the request changes the cache key, and an air-quality cassette
-        for a past date can never be re-fetched.
+        `route_forecast` asks for the next UTC day too when it is given the arrivals
+        (ADR 0075); this is what is left when that day could not be had.
         """
         hours = parse_open_meteo(
             {
@@ -371,7 +371,8 @@ class TestTheTwoClocks:
 
         entry = window_gap_entry(forecast, [None])
         assert entry is not None and not entry.checked
-        assert "local 2026-09-11 17:00 to 16:00" in (entry.reason or "")
+        assert "1 of 1 segments" in (entry.reason or "")
+        assert window_gap_entry(forecast, [HourlyPoint(time=NOON)]) is None
 
     def test_no_resolved_offset_reads_as_absent_rather_than_as_utc(self) -> None:
         """A defaulted zero would look well-formed and be seven hours wrong.
@@ -459,14 +460,81 @@ def test_a_recorded_cassette_serves_the_forecast_offline(
     assert reading is not None and reading.temp_c == 25.0
 
 
-def test_without_a_contact_string_nws_is_not_called_at_all(
+def test_nws_is_asked_with_the_projects_address_unless_it_is_set_to_blank(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """NWS policy asks for a contact; sending a default is how a project gets blocked."""
+    """Scope 7.4 makes NWS primary, so an install nobody configured has to reach it."""
     monkeypatch.delenv(USER_AGENT_ENV_VAR, raising=False)
-    assert user_agent() is None
+    assert user_agent() == DEFAULT_USER_AGENT
+    assert "http" in DEFAULT_USER_AGENT and "@" not in DEFAULT_USER_AGENT
     monkeypatch.setenv(USER_AGENT_ENV_VAR, "  ")
     assert user_agent() is None
+
+
+def _hours(day: date, temp: float) -> dict[str, Any]:
+    return {
+        "hourly": {
+            "time": [f"{day.isoformat()}T{h:02d}:00" for h in range(24)],
+            "temperature_2m": [temp] * 24,
+        }
+    }
+
+
+class TestTheHoursAPlanNeeds:
+    """ADR 0075: every UTC day the arrivals touch, from a provider that reaches them all."""
+
+    def test_an_evening_plan_reads_the_next_utc_day(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(USER_AGENT_ENV_VAR, "")
+        route = _route(points=6)
+        start = datetime(2026, 9, 12, 16, 0)
+        etas = [start + timedelta(minutes=30 * i) for i in range(6)]
+        with SqliteCache() as cache:
+            for site in sample_points(route):
+                for day, temp in ((DAY, 20.0), (DAY + timedelta(days=1), 15.0)):
+                    key = args_hash(open_meteo_args(site.lat, site.lon, day))
+                    cache.put("open_meteo.forecast", key, day.isoformat(), _hours(day, temp))
+            forecast = route_forecast(route, _ctx(tmp_path, cache), DAY, etas=etas)
+
+        assert [forecast.at_distance(0.0, when) is not None for when in etas] == [True] * 6
+        last = forecast.at_distance(0.0, etas[-1])
+        assert last is not None and last.temp_c == 15.0
+
+    def test_utc_days_are_the_plans_own_and_what_the_hours_touch(self) -> None:
+        evening = datetime(2026, 9, 12, 17, 30)
+        assert utc_days(DAY, -7.0) == [DAY]
+        assert utc_days(DAY, -7.0, NOON) == [DAY]
+        assert utc_days(DAY, -7.0, NOON, evening) == [DAY, DAY + timedelta(days=1)]
+        assert utc_days(DAY, None, evening) == [DAY]
+
+    @pytest.mark.parametrize(("nws_hours", "winner"), [(48, "nws"), (3, "open-meteo")])
+    def test_nws_answers_only_when_it_reaches_the_last_arrival(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, nws_hours: int, winner: str
+    ) -> None:
+        """NWS stops seven days out. A plan it covers half of goes to Open-Meteo whole."""
+        monkeypatch.setenv(USER_AGENT_ENV_VAR, "test")
+        route = _route(points=2)
+        etas = [NOON, NOON + timedelta(hours=2)]
+        grid = {"properties": {"gridId": "MTR", "gridX": 1, "gridY": 2}}
+        series = {
+            "uom": "wmoUnit:degC",
+            "values": [{"validTime": f"2026-09-12T17:00:00+00:00/PT{nws_hours}H", "value": 30}],
+        }
+        with SqliteCache() as cache:
+            for site in sample_points(route):
+                points_key = args_hash(nws_points_args(site.lat, site.lon))
+                cache.put("nws.points", points_key, STATIC_DAY, grid)
+                key = args_hash(open_meteo_args(site.lat, site.lon, DAY))
+                cache.put("open_meteo.forecast", key, DAY.isoformat(), _hours(DAY, 20.0))
+            cache.put(
+                "nws.gridpoints",
+                args_hash(nws_grid_args("MTR", 1, 2)),
+                DAY.isoformat(),
+                {"properties": {"temperature": series}},
+            )
+            forecast = route_forecast(route, _ctx(tmp_path, cache), DAY, etas=etas)
+        assert set(forecast.providers) == {winner}
 
 
 def test_the_budget_stops_the_sweep_and_says_so(
