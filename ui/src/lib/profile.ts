@@ -29,6 +29,23 @@ export function draftOf(axis: Axis, entry: Entry): Draft {
   return draft;
 }
 
+/**
+ * What is typed, over a stored value that has just changed underneath it.
+ *
+ * Every save re-reads the whole profile, so an axis being typed into sees its entry replaced
+ * by the save of another one. A field nobody touched follows the stored value; one somebody
+ * did keeps what they typed.
+ */
+export function rebase(axis: Axis, before: Entry, after: Entry, draft: Draft): Draft {
+  const [was, now] = [draftOf(axis, before), draftOf(axis, after)];
+  const out: Draft = {};
+  for (const part of axis.parts) {
+    const name = nameOf(part);
+    out[name] = draft[name] === was[name] ? now[name]! : draft[name]!;
+  }
+  return out;
+}
+
 /** The parts that differ from what is stored, as `PUT /api/profile/{key}` takes them. */
 export function changeOf(
   axis: Axis,

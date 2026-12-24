@@ -101,6 +101,20 @@ test("a preference is edited in place, and a floor refuses in the server's words
   await expect(app.page.locator(".differs")).toHaveCount(0);
 });
 
+test("saving one preference leaves what is typed in another", async ({ app }) => {
+  await app.open();
+  const row = (name: string) => app.page.getByRole("form", { name, exact: true });
+  await row("Sun").getByLabel("when it is hot").fill("-0.7");
+
+  await row("Water").getByLabel("at most (min)").fill("50");
+  await row("Water").getByRole("button", { name: "Save as stated" }).click();
+  await expect(row("Water").locator(".prov")).toHaveText("stated");
+  await expect(row("Water").getByRole("button", { name: "Save as stated" })).toHaveCount(0);
+
+  await expect(row("Sun").getByLabel("when it is hot")).toHaveValue("-0.7");
+  await expect(row("Sun").getByRole("button", { name: "Save as stated" })).toBeVisible();
+});
+
 test("an edit leaves a version, and the two are compared on the page", async ({ app }) => {
   await app.open();
   const open = app.page.locator(".open-plan");

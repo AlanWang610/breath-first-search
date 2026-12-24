@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Axis, Profile } from "../api";
-import { changeOf, differsFromPlan, draftOf, valueText } from "./profile";
+import { changeOf, differsFromPlan, draftOf, rebase, valueText } from "./profile";
 
 const number = { control: "number" as const, unit: null, low: null, high: null, step: null, choices: [] };
 const SUN: Axis = {
@@ -25,6 +25,20 @@ const DARK: Axis = {
   parts: [{ ...number, part: null, label: "dark is fine", control: "toggle" }],
 };
 const entry = (value: unknown) => ({ value, provenance: "default", weight: 1 });
+
+describe("rebase", () => {
+  const was = entry({ cool: 0, hot: 0 });
+
+  it("keeps what is being typed when another axis is saved", () => {
+    const typed = { ...draftOf(SUN, was), hot: "-0.7" };
+    expect(rebase(SUN, was, entry({ cool: 0, hot: 0 }), typed)).toEqual(typed);
+  });
+
+  it("follows the stored value where nobody typed", () => {
+    const typed = { ...draftOf(SUN, was), hot: "-0.7" };
+    expect(rebase(SUN, was, entry({ cool: 1, hot: 0 }), typed)).toEqual({ cool: "1", hot: "-0.7" });
+  });
+});
 
 describe("changeOf", () => {
   it("offers nothing for an axis nobody touched, so a default is never saved as stated", () => {

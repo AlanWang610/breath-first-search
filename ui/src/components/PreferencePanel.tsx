@@ -9,10 +9,10 @@
  * no key to write: they are not in the profile (scope 6.3), and an axis that would reach past
  * one is refused by the server in a sentence, shown beside the field that asked.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Axis, AxisPart, AxisTable, Plan, Profile } from "../api";
-import { changeOf, differsFromPlan, draftOf, type Draft } from "../lib/profile";
+import { changeOf, differsFromPlan, draftOf, rebase, type Draft } from "../lib/profile";
 import { drawnWithLine } from "../lib/vector";
 
 interface Props {
@@ -92,8 +92,13 @@ function AxisRow({
   const [draft, setDraft] = useState<Draft>(() => draftOf(axis, entry));
   const [said, setSaid] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  // A preference saved from the chat pane lands here too.
-  useEffect(() => setDraft(draftOf(axis, entry)), [axis, entry]);
+  // A preference saved from the chat pane, or on another axis, lands here too.
+  const stored = useRef(entry);
+  useEffect(() => {
+    const before = stored.current;
+    stored.current = entry;
+    setDraft((now) => rebase(axis, before, entry, now));
+  }, [axis, entry]);
   const change = changeOf(axis, entry, draft);
 
   async function save() {
