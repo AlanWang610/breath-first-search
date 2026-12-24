@@ -94,3 +94,6 @@ Code is MIT (see `LICENSE`). Some *outputs* are not: OSM-derived artifacts (the 
 LTS table, a distributed GraphHopper graph) are derivative databases under ODbL, and
 several layers carry attribution requirements. See scope section 14; the plan sheet and
 web UI render attribution per source.
+
+The WBGT calculation follows Argonne National Laboratory's program; the notice and
+acknowledgement its licence asks for are in `docs/third-party/argonne-wbgt.txt`.
