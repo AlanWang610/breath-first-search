@@ -128,6 +128,20 @@ def test_feeds_are_active_local_and_keyed_as_a_person_would_key_them() -> None:
     assert not any("Somewhere Else" in d for d in dropped), "a feed elsewhere is not news"
 
 
+def test_a_citys_own_system_is_not_intercity_because_the_region_is_small() -> None:
+    """Boston's region is 0.012 square degrees, and the MBTA's box is 163 times it."""
+    boston = (-71.15, 42.31, -71.02, 42.40)
+    rows = [
+        _row(
+            "437", "Massachusetts Bay Transportation Authority (MBTA)", (-71.8, 41.6, -70.6, 42.8)
+        ),
+        _row("11", "Amtrak", (-124, 25, -68, 49)),
+    ]
+    kept, dropped = derive.feeds_from_catalog(rows, boston)
+    assert [f.key for f in kept] == ["mbta"]
+    assert len(dropped) == 1 and "Amtrak" in dropped[0]
+
+
 def test_two_feeds_with_one_name_get_two_keys() -> None:
     rows = [_row("1", "Metro (RT)", KC), _row("2", "Metro (RT)", KC)]
     kept, _ = derive.feeds_from_catalog(rows, KC)

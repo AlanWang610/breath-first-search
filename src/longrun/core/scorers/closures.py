@@ -28,13 +28,13 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from longrun.core.data.jurisdictions import route_jurisdictions, unqualified_reason
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.pacing.model import eta_at_distance
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_at
+from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_at, vertices
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.features import RouteFeatures
@@ -98,23 +98,6 @@ def _bearing_difference(one: float, other: float) -> float:
     return min(delta, 180.0 - delta)
 
 
-def _coordinates(geometry: dict[str, Any]) -> list[tuple[float, float]]:
-    """Every (lon, lat) in a GeoJSON geometry, flattened. Type-agnostic by design: a feed
-    that switches LineString for MultiLineString between releases must not go silent."""
-    out: list[tuple[float, float]] = []
-
-    def walk(node: Any) -> None:
-        if isinstance(node, (list, tuple)):
-            if len(node) >= 2 and all(isinstance(v, (int, float)) for v in node[:2]):
-                out.append((float(node[0]), float(node[1])))
-                return
-            for child in node:
-                walk(child)
-
-    walk(geometry.get("coordinates"))
-    return out
-
-
 def runs_along(feature: Feature, frame: RouteFrame, route: Route) -> tuple[bool, float, float]:
     """ADR 0013 gate 2: does this closure lie along the route, or merely meet it?
 
@@ -123,11 +106,11 @@ def runs_along(feature: Feature, frame: RouteFrame, route: Route) -> tuple[bool,
     corridor lengthwise, and treating it as if it could is how a single reported incident
     would shut a route down.
     """
-    coords = _coordinates(feature.geometry)
+    coords = vertices(feature.geometry)
     if not coords:
         return False, math.inf, 0.0
 
-    cum_m, offset_m = frame.locate_path(coords)
+    cum_m, offset_m = frame.locate_geometry(feature.geometry)
     if len(coords) < 2:
         return False, offset_m, cum_m
 
@@ -262,7 +245,7 @@ def closures(
     wide = 0
 
     for feature in found.features:
-        if not _coordinates(feature.geometry):
+        if not vertices(feature.geometry):
             # A record about a whole jurisdiction ("every trail in the county is closed
             # through the 30th"). It was dropped here as off-route, which made a portal's or
             # a page's answer count as checked while saying nothing (M18).

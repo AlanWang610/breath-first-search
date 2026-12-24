@@ -103,7 +103,7 @@ def build_agent[T](
     return Agent(model, output_type=output_type, instructions=instructions)
 
 
-def bounded_model(settings: ModelSettings) -> Any:
+def bounded_model(settings: ModelSettings, timeout_s: float = BOUNDED_TIMEOUT_S) -> Any:
     """The configured model on a client that never retries and gives up after a timeout.
 
     Only an Anthropic model is bounded here - it is the only provider this project names.
@@ -116,9 +116,7 @@ def bounded_model(settings: ModelSettings) -> Any:
     from pydantic_ai.models.anthropic import AnthropicModel
     from pydantic_ai.providers.anthropic import AnthropicProvider
 
-    client = AsyncAnthropic(
-        api_key=settings.key, max_retries=BOUNDED_RETRIES, timeout=BOUNDED_TIMEOUT_S
-    )
+    client = AsyncAnthropic(api_key=settings.key, max_retries=BOUNDED_RETRIES, timeout=timeout_s)
     return AnthropicModel(
         settings.name.removeprefix("anthropic:"),
         provider=AnthropicProvider(anthropic_client=client),

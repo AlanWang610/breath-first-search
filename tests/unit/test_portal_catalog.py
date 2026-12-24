@@ -297,3 +297,53 @@ def test_a_survey_in_mph_becomes_kph_and_a_point_survey_is_dropped() -> None:
 def test_a_record_without_geometry_is_dropped_and_counted() -> None:
     mapped = to_features(_entry(), [{"start_date": "2026-10-27T00:00:00"}, {"the_geom": None}])
     assert (mapped.features, mapped.dropped, mapped.first_problem) == ([], 2, "no geometry")
+
+
+# --- park and forest agencies (ADR 0077) ------------------------------------
+
+
+def _packaged(name: str) -> CatalogEntry:
+    return next(e for e in read(CATALOG).adopted if e.name == name)
+
+
+def test_every_trail_status_row_claims_an_agency_and_never_stands_for_all_of_it() -> None:
+    """`jurisdictions_for` asks trail status of managed land only, so a row keyed on a
+    census boundary would never be reached; and none of these publishers is the whole of
+    the PAD-US manager it is filed under."""
+    rows = [e for e in read(CATALOG).adopted if e.kind == "trail_status"]
+    assert len(rows) >= 10
+    for row in rows:
+        assert row.jurisdiction.startswith("padus:") and not row.complete, row.name
+
+
+@pytest.mark.parametrize("extent", [[-116, 41, -124, 49], [-124, 49, -116, 41], [-200, 0, 0, 1]])
+def test_an_extent_that_is_not_a_box_is_refused(extent: list[float]) -> None:
+    with pytest.raises(ValueError, match="extent"):
+        _entry(extent=extent)
+
+
+def test_a_forest_order_becomes_a_dated_closure() -> None:
+    """Shape as read from the layer on 2026-12-24, with invented values: an ArcGIS payload
+    is never committed (ADR 0061)."""
+    entry = _packaged("portal.arcgis.usfs-r6-fire-closure-routes")
+    record = {
+        "ClosureOrderName": "Example Fire Closure",
+        "ClosureOrderNumber": "06-00-00-26-01",
+        "ClosureStatus": "Active",
+        "ClosureStartDate": 1793257200000,
+        "ClosureEndDate": 1798704000000,
+        "ForestUnit": "Example National Forest",
+        "RouteName": "RIDGE TRAIL",
+        "RouteNum": "501",
+        "GlobalID": "g-1",
+        "geometry": {"type": "LineString", "coordinates": [[-122.0, 45.2], [-121.9, 45.2]]},
+    }
+    mapped = to_features(entry, [record])
+    (feature,) = mapped.features
+    assert (feature.kind, feature.category, feature.tier) == ("trail_status", "closure", 3)
+    assert feature.jurisdiction == "padus:USFS"
+    assert feature.start == datetime(2026, 10, 29, 7) and feature.end is not None
+    assert feature.detail == (
+        "Example Fire Closure: RIDGE TRAIL 501 closed by order 06-00-00-26-01, "
+        "Example National Forest"
+    )

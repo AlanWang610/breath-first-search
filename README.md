@@ -49,19 +49,20 @@ failure in a new costume:
   through them.
 - **Cell coverage is from 2021 unless somebody runs an errand**: the FCC's current files are a
   browser download (`deploy/README.md`), so a plan reads the FCC's public LTE map of May 2021
-  and says so (ADR 0076). Overture buildings load per corridor rather than per region (ADR
-  0009). HPMS loads at region build where the state has a service without a token, 91% matched
-  on Kansas City's arterials (ADR 0012's amendment).
+  and says so (ADR 0076). Every other source of scope 5 loads per region, and
+  `longrun region-status` says which are past their refresh date (ADR 0088). HPMS loads where
+  the state has a service without a token.
 - **The submit form is driven by hand.** `ui/` has a Vitest tier and a Playwright tier, both
   in CI (`ui/README.md`), but a real `POST /api/plans` needs GraphHopper, so the browser
   suite checks the body the form sends and stops there.
-- **Tier 4 reads one page, and only with a key.** Every plan asks the extractor that reads
+- **Tier 4 reads one reviewed page, and only with a key.** Every plan asks the extractor that reads
   `adapters/extraction/pages.yaml` (ADR 0062), but the list is new: one page adopted (the
   Nelson-Atkins' grounds hours) and fifteen refused - every National Park Service page is
   drawn by script. A reading needs `ANTHROPIC_API_KEY`; without one a recorded reading
   replays and nothing new is read. One golden, `kc-reading`, replays a recorded reading
-  of that one adopted page (ADR 0063); discovery (`longrun pages discover`, ADR 0064) has
-  not been run live.
+  of that one adopted page (ADR 0063). Where nobody has decided a page, a plan with a key may
+  make one search per kind and read what it finds as unverified (ADR 0080); that has not
+  been run live.
 
 ## Layout
 
@@ -107,7 +108,8 @@ data/          region builds and caches; gitignored
 ## Licensing
 
 Code is MIT (see `LICENSE`). Some *outputs* are not: OSM-derived artifacts (the offline
-LTS table, a distributed GraphHopper graph) are derivative databases under ODbL, and
+LTS table, a tagged extract, a distributed GraphHopper graph) and a copy of
+`overture.buildings` are derivative databases under ODbL, and
 several layers carry attribution requirements. See scope section 14; the plan sheet and
 web UI render attribution per source.
 

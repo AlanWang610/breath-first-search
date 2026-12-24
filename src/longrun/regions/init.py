@@ -45,6 +45,13 @@ MDB_CATALOG = "https://files.mobilitydatabase.org/feeds_v2.csv"
 #: A feed whose stated box is this many times the region's box is treated as intercity.
 NATIONAL_RATIO = 25.0
 
+#: And it must also be this big, in square degrees. The ratio alone calls every city's own
+#: system intercity when the region is a small part of the city: over Boston's 0.012 square
+#: degrees it left out the MBTA, whose box is 1.9. The smallest true intercity box in the
+#: catalog's Oregon rows is 2.4 and a state's is ten, so a few bus lines get in and no city's
+#: transit is left out.
+INTERCITY_AREA = 4.0
+
 #: The most extracts a region is read from. Three meets a corner where three states touch;
 #: past that the one enclosing sub-region is the saner download.
 MOST_PARTS = 3
@@ -217,8 +224,9 @@ def feeds_from_catalog(
         if status != "active":
             dropped.append(f"{provider} (mdb-{row.get('id')}): status {status}")
             continue
-        spans = (fmaxx - fminx) * (fmaxy - fminy) / region_area
-        if spans > ratio:
+        area = (fmaxx - fminx) * (fmaxy - fminy)
+        spans = area / region_area
+        if spans > ratio and area > INTERCITY_AREA:
             dropped.append(
                 f"{provider} (mdb-{row.get('id')}): its box is {spans:,.0f}x the region's - "
                 "an intercity operator, not loaded"
@@ -297,6 +305,8 @@ def render_spec(derived: Derived, *, polygon_file: str, on: date) -> str:
             *(f"#   {extract.url}" for extract in derived.extracts),
             f"#   bbox {minx},{miny},{maxx},{maxy}",
             f"osm_extract: ../../data/osm/{derived.name}.osm.pbf",
+            "osm_sources:",
+            *(f"  - {extract.url}" for extract in derived.extracts),
         ]
     else:
         lines += [

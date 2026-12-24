@@ -32,6 +32,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from geopandas import GeoDataFrame
 
+    from longrun.core.data.realtime import LiveTransit
     from longrun.core.models.geometry import Corridor, Route
     from longrun.core.models.plan import SnapshotPins
     from longrun.core.models.transit import DepartureBoard
@@ -131,9 +132,10 @@ class RegionTimetable:
     about, and a hundred kilometres of a city's stops is most of its timetable.
     """
 
-    def __init__(self, connection: Any, present: bool) -> None:
+    def __init__(self, connection: Any, present: bool, live: LiveTransit | None = None) -> None:
         self._connection = connection
         self._present = present
+        self._live = live
         self._held: dict[str, _Index] = {}
 
     def has_timetable(self) -> bool:
@@ -155,7 +157,7 @@ class RegionTimetable:
         self, stop_key: str, arrive_at: datetime, *, utc_offset_hours: float | None
     ) -> DepartureBoard:
         held = self._index(stop_key) if self._present else None
-        return board(held, stop_key, arrive_at, utc_offset_hours=utc_offset_hours)
+        return board(held, stop_key, arrive_at, utc_offset_hours=utc_offset_hours, live=self._live)
 
 
 def pin_region(snapshot: SnapshotPins, connection: Any, region: str) -> SnapshotPins:

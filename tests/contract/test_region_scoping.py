@@ -135,10 +135,14 @@ def test_a_demolished_building_goes_and_another_regions_stay(
     from longrun.core.data import overture
 
     def load(region: str, bounds: tuple[float, float, float, float], **at: float) -> None:
-        rows = [(name, 12.5, None, box(x, 0.1, x + 0.001, 0.101).wkb) for name, x in at.items()]
-        monkeypatch.setattr(overture, "_open", lambda: _Duck(rows))
+        rows = [
+            (name, 12.5, None, box(x, 0.1, x + 0.001, 0.101).wkb, ["ODbL-1.0"])
+            for name, x in at.items()
+        ]
+        monkeypatch.setattr(overture, "connect", lambda: _Duck(rows))
         area = BBox(min_lon=bounds[0], min_lat=bounds[1], max_lon=bounds[2], max_lat=bounds[3])
-        overture.load_buildings(conn, region, area, release="2026-12-16.0", schema=SCHEMA)
+        loaded = overture.load_buildings(conn, region, area, release="2026-12-16.0", schema=SCHEMA)
+        assert loaded.count == len(at) and loaded.licences == {"ODbL-1.0": len(at)}
 
     load(THERE, THERE_BOX, there=10.2)
     load(HERE, HERE_BOX, kept=0.2, gone=0.6)
@@ -149,3 +153,18 @@ def test_a_demolished_building_goes_and_another_regions_stay(
         (HERE, SCHEMA),
     ).fetchone()
     assert vintage == ("overture-2026-12-16.0",)
+
+
+def test_two_layers_in_one_schema_are_dated_apart(conn: Any) -> None:
+    """Places are renewed weekly and buildings quarterly, and both are `overture`. Joined, a
+    plan pinned its buildings to `<buildings>+<places>`."""
+    from longrun.core.data.postgis import PostGISLayerStore
+
+    for source, vintage in (("overture_buildings", "b1"), ("overture_places", "p1")):
+        conn.execute(
+            "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage) "
+            "VALUES ('overture', %s, %s, %s)",
+            (source, HERE, vintage),
+        )
+    store = PostGISLayerStore(conn, region=HERE)
+    assert (store.vintage("buildings"), store.vintage("places")) == ("b1", "p1")

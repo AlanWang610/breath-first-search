@@ -37,9 +37,20 @@ huc4:
   - "1030"
   - "1027"
 
-# None loaded. KCATA publishes GTFS for the metro and it is not here, so `transit` and
-# `bailouts` report what the loaded feeds say - nothing - rather than what Kansas City has.
-gtfs: {}
+# RideKC, both sides of the state line. The zip is the *next* schedule when one has been
+# posted: read on 2026-12-24 its calendar began 2027-01-03, and a plan for an earlier date
+# says so rather than reading the wrong timetable (ADR 0065).
+#
+# RideKC publishes GTFS-realtime through a vendor that wants a key, so none is named here.
+gtfs:
+  kcata:
+    path: ../../data/gtfs/kcmetro/kcata.zip
+    url: https://ridekc.org/static-gtfs
+    # "This data is provided as-is and is free for anyone to use" (ridekc.org/open-data, read
+    # 2026-12-24). `redistribution` is absent: committing a slice is a grant a person makes
+    # by name (ADR 0066).
+    licence: RideKC open data, free for anyone to use
+    licence_url: https://ridekc.org/open-data/
 
 # Endpoint pairs for `verify_lts_routing.py --region kcmetro`. The third crosses State Line
 # Road, which is what region 4 exists for: one graph has to answer for both states, and a

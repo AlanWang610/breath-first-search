@@ -53,7 +53,10 @@ from longrun.core.routing.detour import detour_area, detour_waypoints, round_coo
 from longrun.core.routing.graphhopper import (
     FOOT_PROFILE,
     WAY_ID_DETAIL,
+    DriveLeg,
     cue_sheet_of,
+    drive_body,
+    legs_of,
     path_to_route,
     route_body,
     summaries_of,
@@ -187,6 +190,10 @@ class CachedRouter:
         )
         paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))
         return summaries_of(paths, name)
+
+    def drive_legs(self, waypoints: list[LatLon]) -> list[DriveLeg]:
+        body = drive_body(waypoints)
+        return legs_of(self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))[0])
 
     def alternatives(
         self,

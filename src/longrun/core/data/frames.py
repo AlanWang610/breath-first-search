@@ -10,13 +10,14 @@ fill one cell in thirty, and building that table took fifteen seconds of a three
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 #: The column a live store leaves each row's OSM tags in, as a dict.
 TAGS_COLUMN = "tags"
 
 
-def frame_tags(frame: Any) -> list[dict[str, Any]]:
+def frame_tags(frame: Any, only: Collection[str] | None = None) -> list[dict[str, Any]]:
     """Each row's tags as a dict, in row order, with geometry and nulls dropped.
 
     A null in a wide OSM layer means "this way does not carry that tag" and nothing else, so
@@ -26,16 +27,24 @@ def frame_tags(frame: Any) -> list[dict[str, Any]]:
     Built a column at a time rather than a row at a time. Walking the rows made a pandas
     Series per way and tested every null, once per scorer, and was seventy percent of a 23 km
     plan; by column only the values that exist are touched.
+
+    `only` names the tags a caller will read. Asking of 60,000 ways which of them a car can
+    use needs four tags of the 272, and copying the rest was most of the asking.
     """
     import pandas as pd
 
     rows: list[dict[str, Any]]
     if TAGS_COLUMN in frame.columns:
-        rows = [dict(tags) if isinstance(tags, dict) else {} for tags in frame[TAGS_COLUMN]]
+        held = [tags if isinstance(tags, dict) else {} for tags in frame[TAGS_COLUMN]]
+        rows = (
+            [dict(tags) for tags in held]
+            if only is None
+            else [{key: tags[key] for key in only if key in tags} for tags in held]
+        )
     else:
         rows = [{} for _ in range(len(frame))]
     for column in frame.columns:
-        if column in ("geometry", TAGS_COLUMN):
+        if column in ("geometry", TAGS_COLUMN) or (only is not None and column not in only):
             continue
         values = frame[column]
         present = pd.notna(values).to_numpy()

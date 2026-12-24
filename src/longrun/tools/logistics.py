@@ -7,9 +7,12 @@ rather than a route, so it reads the timetable directly (M26.12, ADR 0065).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from longrun.tools.base import ToolSettings, register_scorers, start_of, unavailable
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.data.timetable import FileTimetable
 
 #: Scope 7 tool name -> the scorer that answers it.
 TOOLS = {
@@ -21,16 +24,28 @@ TOOLS = {
 }
 
 
+def live_timetable(settings: ToolSettings) -> FileTimetable:
+    """The frozen timetable with its live half, for the two doors that ask about a point."""
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.data.timetable import FileTimetable
+    from longrun.runtime import live_transit
+
+    cache = SqliteCache(settings.cache_path or ":memory:", offline=settings.offline)
+    return FileTimetable(settings.root, live=live_transit(cache))
+
+
 def register(server: Any, settings: ToolSettings) -> None:
     register_scorers(server, settings, TOOLS)
 
     @server.tool(
         name="transit_at",
         description=(
-            "Scope 7.7: the next scheduled departures from the stations within radius_m of a "
-            "point, at the time a runner walking there from it would arrive. Read from the "
-            "timetable frozen beside the fixtures - the agency's schedule, not live data "
-            "(ADR 0065). date is YYYY-MM-DD and time HH:MM, local."
+            "Scope 7.7: the next departures from the stations within radius_m of a point, at "
+            "the time a runner walking there from it would arrive. Read from the timetable "
+            "frozen beside the fixtures (ADR 0065); for a time in the next two hours, amended "
+            "by the agency's live feed where it publishes one, with live_at set, and with its "
+            "service alerts up to two weeks ahead (ADR 0079). date is YYYY-MM-DD and time "
+            "HH:MM, local."
         ),
     )
     def _transit_at(
@@ -44,9 +59,9 @@ def register(server: Any, settings: ToolSettings) -> None:
         this data root has no slice for it to read.
         """
         from longrun.core.data.file_store import FileLayerStore, LayerNotFound
-        from longrun.core.data.timetable import FileTimetable, boards_near
+        from longrun.core.data.timetable import boards_near
 
-        timetable = FileTimetable(settings.root)
+        timetable = live_timetable(settings)
         if not timetable.has_timetable():
             return unavailable(
                 "transit_at",
@@ -73,4 +88,4 @@ def register(server: Any, settings: ToolSettings) -> None:
         }
 
 
-__all__ = ["TOOLS", "register"]
+__all__ = ["TOOLS", "live_timetable", "register"]

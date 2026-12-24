@@ -50,12 +50,13 @@ FIT_EPOCH = 631_065_600
 _SEMICIRCLES = 2**31 / 180.0
 
 #: `course_point.type`, read from `fitdecode.profile.FIELD_TYPES["course_point"].enum`.
-#: All eight of our kinds have a native member, so **nothing degrades in FIT** - the
+#: All nine of our kinds have a native member, so **nothing degrades in FIT** - the
 #: generic fallback is a TCX rule only.
 COURSE_POINT_TYPE: dict[WaypointKind, int] = {
     "water": 3,  # water
     "food": 4,  # food
     "hazard": 5,  # danger
+    "medical": 9,  # first_aid
     "marker": 34,  # mile_marker
     "crew": 37,  # meeting_spot
     "toilet": 39,  # toilet

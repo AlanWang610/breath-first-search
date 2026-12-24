@@ -24,6 +24,8 @@ from typing import Any
 
 import pytest
 
+from longrun.core.models.jurisdiction import Jurisdiction
+from longrun.regions import build
 from longrun.regions.build import (
     STEPS,
     BuildContext,
@@ -346,3 +348,76 @@ def test_the_manifest_is_written_after_every_step(
     # Each step sees exactly its predecessors already on disk, so a build interrupted
     # after step n resumes at step n+1 rather than at the beginning.
     assert seen == list(range(len(STEPS)))
+
+
+# --- refresh (ADR 0088) ------------------------------------------------------
+
+
+def test_a_refresh_re_runs_what_reads_the_source_and_nothing_else(
+    tmp_path: Path, steps: dict
+) -> None:
+    _run(tmp_path)
+    steps["order"].clear()
+    _run(tmp_path, refresh=["gtfs"])
+    assert steps["order"] == ["layers", "coverage_report"]
+    steps["order"].clear()
+    _run(tmp_path, refresh=["osm"])
+    assert steps["order"] == [
+        "osm_graph",
+        "layers",
+        "speed_surveys",
+        "hpms",
+        "way_lts",
+        "graph",
+        "coverage_report",
+    ]
+
+
+def test_the_graph_can_be_left_out(tmp_path: Path, steps: dict) -> None:
+    manifest = _run(tmp_path, skip=("graph",))
+    assert "graph" not in steps["order"]
+    assert not manifest.complete, "a region with no graph has not finished building"
+
+
+def test_a_refresh_loads_only_its_own_sources_over_a_finished_layers_step(tmp_path: Path) -> None:
+    def ctx(layers: str | None, refresh: set[str]) -> BuildContext:
+        manifest = BuildManifest(region="r")
+        if layers:
+            manifest.record("layers", StepRecord(status=layers))
+        return BuildContext(
+            spec=RegionSpec.load(_spec_dir(tmp_path)),
+            connection=None,
+            manifest=manifest,
+            manifest_path=tmp_path / "b.json",
+            refresh=frozenset(refresh),
+        )
+
+    assert ctx("done", set()).wants("nhd")
+    assert ctx("done", {"gtfs"}).wants("gtfs") and not ctx("done", {"gtfs"}).wants("nhd")
+    # Half a layers step is not a base to renew one source over.
+    assert ctx("failed", {"gtfs"}).wants("nhd") and ctx(None, {"gtfs"}).wants("nhd")
+
+
+def test_the_coverage_report_names_who_has_no_closure_adapter() -> None:
+    """Scope 13 step 4 asks which are missing; a count named nobody."""
+    nowhere = Jurisdiction(id="tiger:place:0000000", name="Nowhere", level="place", source="tiger")
+    assert build.uncovered_lines([nowhere]) == ["no closure adapter for 1 place: Nowhere"]
+    assert build.uncovered_lines([]) == []
+
+
+def test_the_coverage_report_says_the_terrain_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LONGRUN_TERRAIN_DIR", str(tmp_path))
+    assert "not staged" in build.terrain_lines("ozarks")[0]
+    (tmp_path / "ozarks").mkdir()
+    entry = {"files": ["f.tif"], "tiles": ["a", "b"], "resolution_m": 2.0, "vintage": "2021"}
+    layers = {
+        "lidar": {**entry, "source_resolution_m": 1.0},
+        "canopy": {**entry, "files": [], "tiles": []},
+    }
+    (tmp_path / "ozarks" / "index.json").write_text(json.dumps({"layers": layers}))
+    assert build.terrain_lines("ozarks") == [
+        "canopy: none published over this region",
+        "lidar: 2 source tile(s) of 1 m read at 2 m, vintage 2021",
+    ]

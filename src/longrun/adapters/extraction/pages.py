@@ -43,7 +43,7 @@ PageKind = Literal["closures", "trail_status", "access_hours"]
 #: text reason is one nobody can count.
 PageRefusalReason = Literal[
     "no_page",  # the manager publishes nothing of the kind
-    "pdf_only",  # only as a PDF, which tier 4 does not read
+    "pdf_only",  # only as a PDF tier 4 cannot read: a scan, or refused before it read any
     "script_rendered",  # the text is drawn by script; the HTML holds none of it
     "not_the_manager",  # the pages found are someone else's
     "needs_login",

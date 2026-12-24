@@ -89,6 +89,7 @@ from longrun.core.scorers._common import (
     WAYS_LAYER,
     RouteFrame,
     segment_at,
+    vertices,
     way_tags_in_corridor,
 )
 from longrun.core.scorers._hours import is_open, next_open, sun_at
@@ -522,11 +523,9 @@ def _places(
     wherever the park was. With no span on record it falls back to 0 m, which is what it
     always did.
     """
-    from longrun.core.scorers.closures import _coordinates
-
-    coords = _coordinates(feature.geometry)
+    coords = vertices(feature.geometry)
     if coords:
-        cum_m, offset_m = frame.locate_path(coords)
+        cum_m, offset_m = frame.locate_geometry(feature.geometry)
         if offset_m > GATE_REACH_M:
             return []
         lon, lat = coords[0]

@@ -11,6 +11,7 @@ them have their own tests.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -407,3 +408,40 @@ def test_the_environment_tools_answer_from_their_named_sources(name: str) -> Non
     summary = next(m["values"] for m in answer["measurements"] if m["segment_id"] == "route")
     assert summary[measured] is not None
     assert {c["source"] for c in answer["coverage"] if c["checked"]} & set(source.split("|"))
+
+
+# --- services_along (scope 7.5, ADR 0078) -----------------------------------
+
+KC = Path(__file__).resolve().parents[1] / "golden" / "routes" / "kc-stateline"
+
+
+def test_services_along_takes_the_types_and_the_reach_the_scope_gives_it() -> None:
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.resupply import services
+
+    settings = ToolSettings(root=KC / "fixtures", offline=True)
+    gpx = str(KC / "route.gpx")
+    food = services(settings, gpx, types=["food"])
+    assert {w["kind"] for w in food["waypoints"]} == {"food"}
+    wide = services(settings, gpx, buffer_m=400.0, types=["food"])
+    assert len(wide["waypoints"]) > len(food["waypoints"])
+
+    refused = services(settings, gpx, types=["beer"])
+    assert refused["checked"] is False and "no such type: beer" in refused["reason"]
+    assert "buffer_m" in services(settings, gpx, buffer_m=-1.0)["reason"]
+
+
+def test_the_services_command_says_where_things_are_and_what_was_not_checked() -> None:
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+
+    result = CliRunner().invoke(
+        app,
+        ["services", str(KC / "route.gpx"), "--types", "water,medical"]
+        + ["--fixtures", str(KC / "fixtures")],
+    )
+    assert result.exit_code == 0, result.output
+    assert "km  water" in result.output and "toilet" not in result.output
+    assert "longest stretch without water" in result.output
+    assert "not checked: no places layer" in result.output

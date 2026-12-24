@@ -13,7 +13,7 @@ drawn. What is here is the semantics those numbers rest on.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import geopandas as gpd
@@ -31,6 +31,7 @@ from longrun.core.data.alerts import (
 )
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.forecast import ForecastSite, HourlyPoint, RouteForecast, SiteForecast
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
@@ -234,6 +235,12 @@ def test_a_watercourse_with_no_bridge_is_a_possible_crossing_at_low_confidence()
     assert entry is not None and entry.confidence == mod.CONFLATION_CONFIDENCE
 
 
+def test_an_unnamed_watercourse_is_not_called_nan() -> None:
+    """Most of the Ozarks' streams have no name, and a frame gives those a NaN."""
+    flow = _lines([{"permanent_identifier": "c", "gnis_name": float("nan")}], [_crossing_at(6.5)])
+    assert _run(_Layers(flowlines=flow)).flags[0].detail.startswith("an unnamed watercourse meets")
+
+
 def test_a_tagged_ford_is_a_different_and_stronger_claim() -> None:
     """`ford=yes` is somebody saying they have been there; the inferred crossing is not."""
     ways = _lines([{"way_id": 1, "highway": "path", "ford": "yes"}], [_crossing_at(0)])
@@ -263,6 +270,69 @@ def test_a_trunk_bridge_with_no_footway_is_flagged() -> None:
         [{"way_id": 1, "highway": "trunk", "bridge": "yes", "sidewalk": "no"}], [_crossing_at(0)]
     )
     assert "bridge_no_walkway" in _codes(_run(_Layers(ways=ways)))
+
+
+def _windy(monkeypatch: pytest.MonkeyPatch, wind_ms: float | None) -> list[int]:
+    """Answer every forecast site with one wind, and count how often a forecast was asked."""
+    asked: list[int] = []
+    when = datetime(2026, 9, 12, 7, 0)
+
+    def forecast(route: Route, ctx: ScorerContext, day: date) -> RouteForecast:
+        asked.append(1)
+        site = ForecastSite(index=0, route_index=0, lat=LAT, lon=LON, cum_dist_m=0.0)
+        hours = [
+            HourlyPoint(time=when + timedelta(hours=h), wind_speed_ms=wind_ms) for h in (-1, 1)
+        ]
+        return RouteForecast(sites=[SiteForecast(site=site, hours=hours)], utc_offset_hours=0.0)
+
+    monkeypatch.setattr(mod, "route_forecast", forecast)
+    return asked
+
+
+def _bridge(points: int = 11) -> Any:
+    ways = _lines([{"way_id": 1, "highway": "cycleway", "bridge": "yes"}], [_crossing_at(0)])
+    route = _route(points)
+    etas = [datetime(2026, 9, 12, 7, 0)] * points
+    return mod.hazards(route, _segments(route), _ctx(_Layers(ways=ways)), etas)
+
+
+def _wind_entry(result: Any) -> Any:
+    return next((c for c in result.coverage if c.kind == "bridge_wind"), None)
+
+
+def test_a_long_bridge_in_a_strong_breeze_is_flagged_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two segments of one 440 m deck are one bridge, and a footway does not shelter it."""
+    _windy(monkeypatch, 14.0)
+    result = _bridge()
+    flags = [f for f in result.flags if f.reason_code == "bridge_high_wind"]
+    assert len(flags) == 1
+    assert "14 m/s (31 mph)" in (flags[0].detail or "")
+    assert flags[0].tier is Tier.COMFORT
+    assert _wind_entry(result).checked
+    assert result.measurements[0].values["bridge_wind_ms"] == 14.0
+
+
+def test_a_calm_bridge_is_measured_and_not_flagged(monkeypatch: pytest.MonkeyPatch) -> None:
+    _windy(monkeypatch, 4.0)
+    result = _bridge()
+    assert "bridge_high_wind" not in _codes(result)
+    assert result.measurements[0].values["bridge_wind_ms"] == 4.0
+
+
+def test_a_bridge_with_no_wind_forecast_is_not_a_calm_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    _windy(monkeypatch, None)
+    result = _bridge()
+    assert "bridge_high_wind" not in _codes(result)
+    assert "bridge_wind_ms" not in result.measurements[0].values
+    assert _wind_entry(result).checked is False
+    assert "no wind forecast at the ETA on 1 of 1 bridge(s)" in _wind_entry(result).reason
+
+
+def test_a_creek_bridge_asks_for_no_forecast(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = _windy(monkeypatch, 14.0)
+    result = _bridge(points=3)
+    assert asked == []
+    assert _wind_entry(result) is None
 
 
 def test_a_residential_bridge_with_no_footway_is_not_flagged() -> None:
