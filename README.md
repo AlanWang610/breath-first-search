@@ -47,11 +47,11 @@ failure in a new costume:
   doors a person labels through - `longrun label`, the Judge panel, the Review tab and the
   hosted page - record to `~/.longrun/labels/` first (ADR 0048), and an agent never walks
   through them.
-- **Two sources are absent, for two different reasons**: FCC mobile coverage is a manual
-  download nobody has made (`deploy/README.md`), and Overture buildings load per corridor
-  rather than per region (ADR 0009). HPMS was the third until M31 found a per-state
-  service that answers without a token; it loads at region build where the state has one,
-  91% matched on Kansas City's arterials (ADR 0012's amendment).
+- **Cell coverage is from 2021 unless somebody runs an errand**: the FCC's current files are a
+  browser download (`deploy/README.md`), so a plan reads the FCC's public LTE map of May 2021
+  and says so (ADR 0076). Overture buildings load per corridor rather than per region (ADR
+  0009). HPMS loads at region build where the state has a service without a token, 91% matched
+  on Kansas City's arterials (ADR 0012's amendment).
 - **The submit form is driven by hand.** `ui/` has a Vitest tier and a Playwright tier, both
   in CI (`ui/README.md`), but a real `POST /api/plans` needs GraphHopper, so the browser
   suite checks the body the form sends and stops there.
@@ -110,3 +110,6 @@ Code is MIT (see `LICENSE`). Some *outputs* are not: OSM-derived artifacts (the 
 LTS table, a distributed GraphHopper graph) are derivative databases under ODbL, and
 several layers carry attribution requirements. See scope section 14; the plan sheet and
 web UI render attribution per source.
+
+The WBGT calculation follows Argonne National Laboratory's program; the notice and
+acknowledgement its licence asks for are in `docs/third-party/argonne-wbgt.txt`.

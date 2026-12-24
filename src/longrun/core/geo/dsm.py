@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -80,8 +81,15 @@ DEFAULT_CORRIDOR_M = 400.0
 #: Cell ceiling per tile, ~64 MB of float32. A tile over this is bisected.
 MAX_TILE_CELLS = 16_000_000
 
+#: Held around a question to the layer store. Tiles are built on several threads
+#: (`svf.corridor_horizons`) and a store is one connection and one set of frames in memory.
+_ONE_AT_A_TIME = Lock()
+
 #: Layer names, in the store, for the three sources.
 DEM_LAYER = "dem"
+#: One-metre 3DEP where it was flown, painted over the ten-metre ground. Not a source of its
+#: own in `DSM_CONFIDENCE`: it is the same ground, seen better.
+LIDAR_LAYER = "lidar"
 CANOPY_LAYER = "canopy"
 BUILDINGS_LAYER = "buildings"
 
@@ -443,6 +451,42 @@ def _raster_contribution(
     )
 
 
+def _ground(
+    ctx: ScorerContext, bbox: BBox, spec: TileSpec
+) -> tuple[NDArray[np.float32], LayerContribution]:
+    """The ground, with lidar wherever lidar was flown, still reported as the DEM.
+
+    Both are bare-earth heights in NAVD88 out of the same programme, so painting one over the
+    other adds no step at the seam. The reported resolution is the lidar's only when it is
+    most of the tile. Lidar is read first because where it fills the tile the coarse ground
+    would be warped only to be painted over.
+    """
+    from rasterio.enums import Resampling
+
+    fine: NDArray[np.float32] | None = None
+    if ctx.rasters.has_layer(LIDAR_LAYER):
+        fine, contribution = _raster_contribution(ctx, LIDAR_LAYER, bbox, spec, Resampling.bilinear)
+        if fine is not None and contribution.valid_fraction == 1.0:
+            return fine, contribution.model_copy(update={"layer": DEM_LAYER})
+
+    # Bilinear for terrain: it is smooth, and 10 m to 1 m is pure upsampling.
+    warped, coarse = _raster_contribution(ctx, DEM_LAYER, bbox, spec, Resampling.bilinear)
+    ground = np.full(spec.shape, np.nan, dtype=np.float32) if warped is None else warped
+    if fine is None or contribution.valid_fraction == 0.0:
+        return ground, coarse
+    merged = np.where(np.isfinite(fine), fine, ground)
+    return merged, LayerContribution(
+        layer=DEM_LAYER,
+        available=True,
+        valid_fraction=float(np.isfinite(merged).mean()),
+        native_res_m=(
+            contribution.native_res_m
+            if contribution.valid_fraction > 0.5 or not coarse.available
+            else coarse.native_res_m
+        ),
+    )
+
+
 def build_tile(
     spec: TileSpec,
     route: Route,
@@ -460,11 +504,8 @@ def build_tile(
 
     ground = np.full(spec.shape, np.nan, dtype=np.float32)
     if DEM_LAYER in layers:
-        # Bilinear for terrain: it is smooth, and 10 m to 1 m is pure upsampling.
-        warped, contribution = _raster_contribution(ctx, DEM_LAYER, bbox, spec, Resampling.bilinear)
+        ground, contribution = _ground(ctx, bbox, spec)
         contributions.append(contribution)
-        if warped is not None:
-            ground = warped
     valid = np.isfinite(ground)
 
     above = np.zeros(spec.shape, dtype=np.float32)
@@ -479,9 +520,10 @@ def build_tile(
 
     if BUILDINGS_LAYER in layers:
         try:
-            frame = ctx.layers.polygons_intersecting(
-                Corridor(route_id=route.id, buffer_m=0.0, bbox=bbox), BUILDINGS_LAYER
-            )
+            with _ONE_AT_A_TIME:
+                frame = ctx.layers.polygons_intersecting(
+                    Corridor(route_id=route.id, buffer_m=0.0, bbox=bbox), BUILDINGS_LAYER
+                )
         except (LayerNotFound, FileNotFoundError):
             # Deliberately without the exception text: a LayerNotFound names an absolute
             # path, and a coverage reason is both a user-facing sentence and a value a
@@ -660,6 +702,7 @@ __all__ = [
     "DEM_LAYER",
     "DSM_CONFIDENCE",
     "FLOOR_HEIGHT_M",
+    "LIDAR_LAYER",
     "MAX_TILE_CELLS",
     "DsmCoverage",
     "DsmTile",

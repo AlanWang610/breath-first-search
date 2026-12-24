@@ -1,34 +1,24 @@
 """Where the phone stops working (scope 7.7).
 
-The measurement is simple — which stretches of the route fall outside every carrier's
-mapped coverage, and how long the worst one is — and its value is entirely in the
-*reporting*, because the data behind it is both patchy and optimistic.
+The measurement is simple - which stretches of the route fall outside every carrier's mapped
+coverage, and how long the worst one is - and its value is in the *reporting*, because the
+data behind it is both patchy and optimistic.
 
-**FCC Broadband Data Collection is carrier self-report.** A provider files the area it
-believes it serves; nobody drives it. So a route inside a coverage polygon has not been
-shown to have signal, and a plan that said "covered" would be repeating a claim rather
-than making one. Every measurement here carries `SELF_REPORT_CONFIDENCE`, and the coverage
-manifest says whose claim it is. A *gap* is the finding worth trusting: a carrier has no
-incentive to under-report.
+**Coverage is carrier self-report.** A provider files the area it believes it serves; nobody
+drives it. So a route inside a coverage polygon has not been shown to have signal, and every
+measurement here carries a self-report confidence. A *gap* is the finding worth trusting: a
+carrier has no incentive to under-report.
 
-**The layer is not loaded, and this scorer says so rather than pretending otherwise.**
-Not for want of a credential, which is what this said until 2026-09-22.
-`broadbandmap.fcc.gov/data-download` publishes mobile broadband coverage by state and by
-provider as Shapefile or GeoPackage; the account and API token generated at `bdc.fcc.gov`
-are for the *API*, which this project has no use for — a coverage polygon set is a
-build-time layer, not a per-plan call. `.env.example` carries no FCC key and needs none.
+**Two sources, both the FCC's** (ADR 0076):
 
-What blocks automation is the host rather than the licence: every non-browser request,
-`curl` included, comes back 403 from its CDN. So the download is a manual step into
-`data/` whatever credential you hold, in the shape the OSM extracts already use, and no
-loader here will ever fetch it unattended.
+* A Broadband Data Collection file, where a region build loaded one. It is current, and it is
+  a browser download: `broadbandmap.fcc.gov` answers 403 to everything else.
+* Otherwise the FCC's own LTE map of 15 May 2021 (`core.data.fcc_lte`), which it serves to
+  anyone. Older, so less confident and dated on every plan - and an answer, where this used to
+  report that nobody had run the errand.
 
-**Since M13.4 the loader exists and the file does not.** `national.load_fcc_bdc` reads a
-hand-downloaded state file into `fcc_bdc.cell_coverage`, and a region spec names it under
-`cell_coverage:`. Nothing else has to change: this scorer answers the moment a build loads
-one. Until then it reports `unavailable` naming the errand — the answer scope 3.6 wants for
-an absent source, and the distinction worth keeping is that "nobody has run an errand" is
-not "nobody wrote the code" and neither is "there is no signal here".
+Where neither answers, the scorer is `unavailable`. A stretch some carrier's map could not be
+read for is unknown rather than dark (scope 12).
 
 Soft flags in COMFORT (ADR 0011). A dead zone is a logistics fact, and one hill without
 signal must not outrank the heat findings for the whole route.
@@ -39,6 +29,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.fcc_lte import VINTAGE, route_lte
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.segments import corridor
 from longrun.core.models.coverage import CoverageEntry
@@ -70,12 +61,41 @@ GAP_FLAG_M = 3000.0
 #: Coverage is carrier self-report, not measurement. A route inside a filed polygon has
 #: not been shown to have signal.
 SELF_REPORT_CONFIDENCE = 0.6
+#: The same, from a map of 2021.
+OLD_MAP_CONFIDENCE = 0.5
 
 SEVERITY_BY_CODE: dict[str, float] = {"no_signal_gap": 0.5}
 
 
-def _covered(point: Any, polygons: list[Any]) -> bool:
-    return any(polygon is not None and polygon.covers(point) for polygon in polygons)
+def _from_layer(route: Route, ctx: ScorerContext) -> dict[str, list[bool | None]] | None:
+    """Carrier -> covered at each point, from a loaded BDC file. None when none was loaded."""
+    try:
+        frame = ctx.layers.polygons_intersecting(corridor(route), COVERAGE_LAYER)
+    except (LayerNotFound, FileNotFoundError):
+        return None
+    if frame.empty and ctx.layers.vintage(COVERAGE_LAYER) is None:
+        # The table is another region's. Nothing was ever loaded here to be dark in.
+        return None
+
+    from shapely.geometry import Point
+
+    points = [Point(p.lon, p.lat) for p in route.points]
+    by_carrier: dict[str, list[Any]] = {}
+    for _, row in frame.iterrows():
+        if row.geometry is not None:
+            carrier = str(row.get("provider") or "unnamed carrier")
+            by_carrier.setdefault(carrier, []).append(row.geometry)
+    return {
+        carrier: [any(shape.covers(point) for shape in shapes) for point in points]
+        for carrier, shapes in sorted(by_carrier.items())
+    }
+
+
+def _dark(marks: list[bool | None]) -> bool | None:
+    """Dark only when every carrier was read and none covers the point."""
+    if any(marks):
+        return False
+    return None if None in marks else True
 
 
 def cell_coverage(
@@ -85,26 +105,27 @@ def cell_coverage(
     etas: list[datetime] | None = None,
 ) -> ScorerResult:
     """Stretches of the route outside every carrier's filed coverage (scope 7.7)."""
-    try:
-        frame = ctx.layers.polygons_intersecting(corridor(route), COVERAGE_LAYER)
-    except (LayerNotFound, FileNotFoundError):
-        return unavailable(
-            name,
-            "no cell coverage layer: the FCC mobile coverage download is a manual step "
-            "and no region build has loaded one",
-        )
-
-    from shapely.geometry import Point
-
-    polygons = [shape for shape in frame.geometry if shape is not None]
-    carriers = sorted(
-        {str(provider) for provider in frame["provider"] if provider}
-        if "provider" in frame.columns
-        else set()
-    )
+    covered = _from_layer(route, ctx)
+    source, vintage, confidence = "fcc_bdc", None, SELF_REPORT_CONFIDENCE
+    unread: list[str] = []
+    if covered is None:
+        lte = route_lte(route, ctx)
+        if not lte.answered:
+            return unavailable(
+                name,
+                "no FCC coverage file is loaded for this region (a browser download), and the "
+                f"FCC's LTE map did not answer: {'; '.join(lte.reasons)}",
+            )
+        covered, unread = lte.covered, lte.reasons
+        source, vintage, confidence = "fcc_lte", VINTAGE, OLD_MAP_CONFIDENCE
+    else:
+        vintage = ctx.layers.vintage(COVERAGE_LAYER)
 
     result = ScorerResult(name=name)
-    dark = [not _covered(Point(p.lon, p.lat), polygons) for p in route.points]
+    state = [
+        _dark([marks[index] for marks in covered.values()]) for index in range(len(route.points))
+    ]
+    dark = [value is True for value in state]
 
     worst_gap = 0.0
     for segment in segments:
@@ -112,17 +133,18 @@ def cell_coverage(
         # A segment counts as dark when *every* sampled point in it is: a segment with one
         # covered point still has somewhere to stand and make the call.
         all_dark = bool(span) and all(span)
+        unknown = None in state[segment.start_idx : segment.end_idx + 1]
         if all_dark:
             worst_gap = max(worst_gap, segment.length_m)
         result.measurements.append(
             SegmentMeasurement(
                 segment_id=segment.id,
                 values={
-                    "no_signal": all_dark,
+                    "no_signal": None if unknown and not any(span) else all_dark,
                     "dark_points": sum(1 for value in span if value),
                     "points": len(span),
                 },
-                confidence=SELF_REPORT_CONFIDENCE,
+                confidence=0.0 if unknown else confidence,
             )
         )
 
@@ -145,6 +167,19 @@ def cell_coverage(
         )
         worst_gap = max(worst_gap, length)
 
+    # A runner carries one phone. Whether *somebody* has signal is the gap above; whether
+    # their own carrier does is this.
+    longest = {
+        carrier: max(
+            (
+                end_m - start_m
+                for start_m, end_m, _ in _runs(route, segments, [m is False for m in marks])
+            ),
+            default=0.0,
+        )
+        for carrier, marks in covered.items()
+        if None not in marks
+    }
     result.measurements.append(
         SegmentMeasurement(
             segment_id=ROUTE_SUMMARY_ID,
@@ -152,31 +187,40 @@ def cell_coverage(
                 "dark_fraction": round(sum(dark) / len(dark), 3) if dark else None,
                 "longest_gap_m": round(worst_gap, 1),
                 "gap_threshold_m": GAP_FLAG_M,
-                "carriers": ", ".join(carriers) or None,
+                "carriers": ", ".join(c for c, marks in covered.items() if any(marks)) or None,
+                "longest_gap_by_carrier": "; ".join(
+                    f"{carrier} {gap / 1000:.1f} km" for carrier, gap in longest.items()
+                )
+                or None,
             },
-            confidence=SELF_REPORT_CONFIDENCE,
+            confidence=confidence,
         )
     )
 
     record_coverage(
-        result,
-        source="fcc_bdc",
-        kind="cell_coverage",
-        vintage=ctx.layers.vintage(COVERAGE_LAYER),
-        confidence=SELF_REPORT_CONFIDENCE,
+        result, source=source, kind="cell_coverage", vintage=vintage, confidence=confidence
     )
+    claim = "coverage is filed by carriers, not measured; a gap is evidence and coverage is a claim"
+    if source == "fcc_lte":
+        claim += (
+            ". This is the FCC's LTE voice map of 15 May 2021, so a gap may have closed since, and "
+            "it stops at the shore, so a long bridge reads as one; the current data is a browser "
+            "download (deploy/README.md)"
+        )
     result.coverage.append(
         CoverageEntry(
-            source="fcc_bdc",
-            kind="self_report",
-            checked=True,
-            reason=(
-                "coverage is filed by carriers, not measured; a gap is evidence and "
-                "coverage is a claim"
-            ),
-            confidence=SELF_REPORT_CONFIDENCE,
+            source=source, kind="self_report", checked=True, reason=claim, confidence=confidence
         )
     )
+    if unread:
+        result.coverage.append(
+            CoverageEntry(
+                source=source,
+                kind="cell_coverage",
+                checked=False,
+                reason=f"part of the map could not be read: {'; '.join(unread)}",
+            )
+        )
     return result
 
 
@@ -216,6 +260,7 @@ score = cell_coverage
 __all__ = [
     "COVERAGE_LAYER",
     "GAP_FLAG_M",
+    "OLD_MAP_CONFIDENCE",
     "SELF_REPORT_CONFIDENCE",
     "SEVERITY_BY_CODE",
     "cell_coverage",

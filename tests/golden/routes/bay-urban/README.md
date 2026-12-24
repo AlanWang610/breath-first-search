@@ -98,6 +98,6 @@ different paddings agree exactly.
 
 `route.gpx` is interpolated between six real waypoints. The fixtures were built by the
 script recorded in the M2.6 commit; `cache.sqlite` was recorded with
-`longrun freeze-cassette` **before** 2026-09-12, because a forecast for a past date can
-never be re-fetched. Do not regenerate the cassette — re-record only if the route or the
-sampling changes, and then only against a future date.
+`longrun freeze-cassette` before 2026-09-12. Its evening, which is the next UTC day, was added
+on 2026-12-24 from Open-Meteo's archives (ADR 0075); what was there was not touched. Do not
+regenerate the cassette: an archive's hours are not the forecast that was recorded.

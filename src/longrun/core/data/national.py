@@ -432,6 +432,7 @@ def load_frame(
     vintage: str | None = None,
     source_url: str | None = None,
     source: str | None = None,
+    replaces: tuple[float, float, float, float] | None = None,
 ) -> int:
     """Upsert a normalised frame into its table and record the vintage.
 
@@ -444,6 +445,11 @@ def load_frame(
     `source` names the `meta.layer_vintage` row when one table holds several sources of the
     same kind - two GTFS feeds in one region (M26.2) - and defaults to `spec.source`. Without
     it the second feed's vintage overwrote the first's, and the region recorded one feed.
+
+    `replaces` is a west, south, east, north box the frame is the source's whole answer for.
+    A row meeting it that the frame does not carry has been withdrawn, and is removed: an
+    upsert alone keeps every park and stream that ever was. Never applied to an empty frame,
+    because a service that answered nothing has not said the region is empty.
     """
     names = [spec.key, *spec.columns, "geom"]
     types = ["text", *spec.columns.values(), "text"]
@@ -480,6 +486,14 @@ def load_frame(
                 f"ORDER BY {spec.key} "
                 f"ON CONFLICT ({spec.key}) DO UPDATE SET {updates}"
             )
+            if replaces is not None:
+                cursor.execute(
+                    f"DELETE FROM {spec.qualified} t "
+                    f"WHERE ST_Intersects(t.geom, ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})) "
+                    f"AND NOT EXISTS (SELECT 1 FROM pg_temp.{staging} s "
+                    f"WHERE s.{spec.key} = t.{spec.key})",
+                    replaces,
+                )
         cursor.execute(f"DROP TABLE IF EXISTS pg_temp.{staging}")
 
         cursor.execute(
@@ -658,10 +672,39 @@ def load_tiger(
     return counts
 
 
+def nhd_vintage(path: Path) -> str:
+    """When USGS last wrote the flowlines in a HUC4 archive, as `nhd-hu4@YYYY-MM-DD`.
+
+    The archive is one S3 key rewritten in place, so its URL pins nothing. The date the
+    zip records for its own GeoPackage does, and survives a copy, which a file's mtime
+    would not.
+    """
+    import zipfile
+
+    with zipfile.ZipFile(path) as archive:
+        dates = [
+            info.date_time[:3]
+            for info in archive.infolist()
+            if info.filename.lower().endswith(VECTOR_MEMBER_SUFFIXES)
+        ]
+    if not dates:
+        return NHD.vintage
+    year, month, day = max(dates)
+    return f"{NHD.vintage}@{year:04d}-{month:02d}-{day:02d}"
+
+
 def load_nhd(
-    connection: Any, region: str, huc4s: list[str], *, into: Path | None = None
+    connection: Any,
+    region: str,
+    huc4s: list[str],
+    *,
+    into: Path | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
 ) -> dict[str, int]:
     """Load flowlines for each HUC4 watershed a region touches into `nhd.flowlines`.
+
+    `bounds` keeps the flowlines that meet the region's box. Without it a basin loads
+    whole, and Portland's two are 513,548 flowlines of which 1,442 are in the region.
 
     Per watershed rather than per state: California's NHD download is 1,831 MB and the
     San Francisco Bay HUC4 is 121 MB for the same water a Bay Area region can reach.
@@ -670,14 +713,39 @@ def load_nhd(
 
     directory = into or _Path(DEFAULT_DOWNLOAD_DIR)
     counts: dict[str, int] = {}
+    # A plain tuple is read in the layer's own CRS, which for NHD is NAD83, not WGS84.
+    clip = {} if bounds is None else {"bbox": _wgs84_box(bounds)}
 
     for huc4 in huc4s:
         url = NHD.url(huc4=huc4)
-        frame = read_zipped_vector(download(url, directory), layer=NHD_FLOWLINE_LAYER)
+        archive = download(url, directory)
+        frame = read_zipped_vector(archive, layer=NHD_FLOWLINE_LAYER, **clip)
         counts[huc4] = load_frame(
-            connection, normalise_nhd(frame, huc4), NHD, region=region, source_url=url
+            connection,
+            normalise_nhd(frame, huc4),
+            NHD,
+            region=region,
+            source=f"nhd_{huc4}",
+            vintage=nhd_vintage(archive),
+            source_url=url,
         )
+    if counts:
+        with connection.cursor() as cursor:
+            # The one shared row a region wrote before each basin had its own.
+            cursor.execute(
+                "DELETE FROM meta.layer_vintage "
+                "WHERE layer_schema = %s AND source = %s AND region = %s",
+                (NHD.schema, NHD.source, region),
+            )
+        connection.commit()
     return counts
+
+
+def _wgs84_box(bounds: tuple[float, float, float, float]) -> Any:
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    return gpd.GeoSeries([box(*bounds)], crs=f"EPSG:{WGS84}")
 
 
 def read_vector(path: Path, layer: str | None = None, **kwargs: Any) -> GeoDataFrame:
@@ -761,6 +829,7 @@ __all__ = [
     "load_frame",
     "load_nhd",
     "load_tiger",
+    "nhd_vintage",
     "normalise_fcc_bdc",
     "normalise_nhd",
     "normalise_tiger",

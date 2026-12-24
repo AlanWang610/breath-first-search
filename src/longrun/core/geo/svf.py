@@ -20,8 +20,10 @@ reason the tile is the unit of work.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 import numpy as np
 
@@ -32,18 +34,27 @@ from longrun.core.geo.dsm import (
     DEM_LAYER,
     LayerContribution,
     accumulate_coverage,
-    iter_dsm_tiles,
+    build_tile,
     tile_rows_cols,
+    tile_specs,
 )
 from longrun.core.geo.raycast import LADDER, horizon_profile, sky_view_factor
 
 if TYPE_CHECKING:  # pragma: no cover
     from numpy.typing import NDArray
 
-    from longrun.core.geo.dsm import DsmCoverage
+    from longrun.core.geo.dsm import DsmCoverage, TileSpec
     from longrun.core.geo.raycast import RaycastSettings
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route
+
+
+#: The share of a line's skylines that must be held at full resolution for the rest to be
+#: cast at it too, however little time is left.
+MOSTLY_CAST = 0.75
+
+#: Tiles built at once.
+TILE_THREADS = 6
 
 
 @dataclass(frozen=True)
@@ -106,33 +117,77 @@ def corridor_horizons(
     less shade than there may be, and report having done so. A caller that treats
     `support` as decoration turns "we could not tell" back into "there is nothing there".
     """
-    config = settings or rung_for(ctx)
+    keys = [(point.lon, point.lat) for point in route.points]
+    skylines = _HELD.setdefault(ctx.rasters, {})
+    # A line whose skylines are mostly cast already is cheapest at full resolution, and a
+    # coarser rung would cast every one of them again.
+    full = skylines.get((LADDER[0], cell_m, layers), {})
+    known_already = sum(1 for key in keys if key in full) > MOSTLY_CAST * len(keys)
+    config = settings or (LADDER[0] if known_already else rung_for(ctx))
     count = len(route.points)
     horizons = np.zeros((count, config.azimuths), dtype=np.float64)
     support = np.zeros(count, dtype=np.float64)
 
-    contributions: list[LayerContribution] = []
-    tiles = 0
-    for tile in iter_dsm_tiles(route, ctx, cell_m=cell_m, layers=layers, settings=config):
-        tiles += 1
-        contributions.extend(tile.contributions)
-        indices = list(tile.spec.point_indices)
-        if not indices:
-            continue
+    held = skylines.setdefault((config, cell_m, layers), {})
+    fresh = [index for index, key in enumerate(keys) if key not in held]
+    if fresh:
+        wanted = route.model_copy(update={"points": [route.points[index] for index in fresh]})
+        # No corridor either side: rays start from the route's own points, so the search
+        # radius is all the ground a tile needs, and the 400 m the tiler adds by default is
+        # more than half of what was being warped.
+        specs = tile_specs(wanted, cell_m=cell_m, settings=config, corridor_m=0.0)
 
-        rows, cols = tile_rows_cols(tile.spec, route, indices=indices)
-        horizons[indices] = horizon_profile(tile.surface, tile.cell_m, rows, cols, config)
-        # How much of each sample's surroundings the tile actually knew. A point whose
-        # neighbourhood is half nodata has a horizon built partly from ground never seen.
-        support[indices] = float(tile.valid.mean())
+        def cast(spec: TileSpec) -> list[_Skyline]:
+            tile = build_tile(spec, wanted, ctx, layers=layers)
+            rows, cols = tile_rows_cols(spec, wanted)
+            skyline = horizon_profile(tile.surface, tile.cell_m, rows, cols, config)
+            # How much of each sample's surroundings the tile actually knew. A point whose
+            # neighbourhood is half nodata has a horizon built partly from ground never seen.
+            known = float(tile.valid.mean())
+            return [_Skyline(horizon, known, tile.contributions) for horizon in skyline]
+
+        # Reading and warping rasters is nine tenths of this and GDAL does it outside the
+        # interpreter lock. A tile lives only as long as its own cast, so what is resident is
+        # one tile per thread whatever the route's length (ADR 0003).
+        with ThreadPoolExecutor(max_workers=TILE_THREADS) as pool:
+            for spec, cast_here in zip(specs, pool.map(cast, specs), strict=True):
+                for index, skyline in zip(spec.point_indices, cast_here, strict=True):
+                    held[keys[fresh[index]]] = skyline
+
+    contributions: list[LayerContribution] = []
+    tiles: set[int] = set()
+    for index, key in enumerate(keys):
+        found = held[key]
+        horizons[index], support[index] = found.horizon, found.support
+        if id(found.contributions) not in tiles:
+            tiles.add(id(found.contributions))
+            contributions.extend(found.contributions)
 
     return CorridorHorizons(
         horizons=horizons,
         svf=sky_view_factor(horizons),
         support=support,
-        coverage=accumulate_coverage(tiles, contributions, cell_m),
+        coverage=accumulate_coverage(len(tiles), contributions, cell_m),
         settings=config,
     )
+
+
+@dataclass(frozen=True)
+class _Skyline:
+    """One point's horizon, and the tile it was cast in."""
+
+    horizon: NDArray[np.float64]
+    support: float
+    contributions: tuple[LayerContribution, ...]
+
+
+#: Skylines already cast, per raster store - so per plan - and settings. A skyline belongs to
+#: a place and not to a route: `sun` and the start-time sweep ask for the same ones, and a
+#: candidate in the loop differs from the route it would replace by a few hundred points out
+#: of thousands (ADR 0090). A hundred kilometres is three thousand points of 72 numbers.
+_HELD: WeakKeyDictionary[
+    Any, dict[tuple[RaycastSettings, float, tuple[str, ...]], dict[tuple[float, float], _Skyline]]
+] = WeakKeyDictionary()
 
 
 __all__ = ["CorridorHorizons", "corridor_horizons", "rung_for"]

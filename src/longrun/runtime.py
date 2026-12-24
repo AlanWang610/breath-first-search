@@ -26,6 +26,7 @@ from typing import Any
 from longrun.core.data.cache import SqliteCache, cache_path_from_env
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, DSN_ENV_VAR, dsn_from_env
+from longrun.core.data.rasters import StagedTerrain, staged_terrain
 from longrun.core.data.timetable import FileTimetable
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
@@ -84,6 +85,11 @@ def open_context(
         for layer, vintage in snapshot.layer_vintages.items():
             layers.set_vintage(layer, vintage)
 
+        # A region's own rasters, when the whole route is in one (ADR 0089). Not offline: a
+        # golden is offline, and its answer may not depend on what this machine has staged.
+        staged = None if offline else staged_terrain(route)
+        if staged is not None:
+            pin_terrain(snapshot, staged, root)
         # Off unless asked. A local fixture of the same name still wins, so this only fills
         # gaps - and a GDAL /vsicurl/ read bypasses the cache, the budget and
         # LONGRUN_OFFLINE, which is a hole worth keeping deliberate (ADR 0007).
@@ -96,7 +102,13 @@ def open_context(
 
         yield ScorerContext(
             layers=layers,
-            rasters=FileRasterStore(root, remote=remote, offline=offline, budget=budget),
+            rasters=FileRasterStore(
+                root,
+                remote=remote,
+                offline=offline,
+                budget=budget,
+                staged=staged.files if staged is not None else None,
+            ),
             cache=cache,
             clock=FrozenClock(start_at),
             coverage=CoverageManifest(),
@@ -260,21 +272,38 @@ def _cache_for(
         yield opened
 
 
-def remote_raster_map(route: Any, enabled: bool) -> dict[str, str]:
+def pin_terrain(snapshot: SnapshotPins, staged: StagedTerrain, root: Path) -> None:
+    """Write what the staged rasters are into the plan's pins (scope 6.4).
+
+    In place, because the caller's `SnapshotPins` is the one its `Manifest` is built with and
+    which rasters answer is only known here. A raster the root carries is what gets read, so
+    its pin is left alone.
+    """
+    for layer in staged.files:
+        if (root / f"{layer}.tif").exists():
+            continue
+        if layer in staged.vintages:
+            snapshot.layer_vintages[layer] = staged.vintages[layer]
+        if layer == "dem":
+            snapshot.dem_resolution_m = staged.resolutions_m.get(layer)
+        elif layer == "canopy":
+            snapshot.canopy_version = staged.vintages.get(layer)
+
+
+def remote_raster_map(route: Any, enabled: bool) -> dict[str, list[str]]:
     """National raster URLs, or nothing at all when remote reads were not asked for."""
     if not enabled:
         return {}
-    from longrun.core.data.rasters import three_dep_url
-    from longrun.core.geo.projections import centroid
+    from longrun.core.data.rasters import three_dep_urls
 
-    middle = centroid(route)
-    return {"dem": three_dep_url(middle.lat, middle.lon)}
+    return {"dem": three_dep_urls(route)}
 
 
 __all__ = [
     "PLAN_LATENCY_BUDGET_S",
     "open_context",
     "pin_snapshot",
+    "pin_terrain",
     "plan_extractor",
     "region_database",
     "remote_raster_map",

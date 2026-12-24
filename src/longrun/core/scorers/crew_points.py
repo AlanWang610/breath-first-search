@@ -25,7 +25,6 @@ unsupported run in the system. The measurement is there for the runs that want i
 
 from __future__ import annotations
 
-from bisect import bisect_left
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -39,6 +38,7 @@ from longrun.core.scorers._common import (
     ROUTE_SUMMARY_ID,
     WAYS_LAYER,
     RouteFrame,
+    eta_at,
     frame_tags,
     tagged_rows,
 )
@@ -138,7 +138,7 @@ def crew_points(
                 "offset_m": round(offset_m, 1),
                 "road_m": None if road_m is None else round(road_m, 1),
                 "name": str(tags.get("name") or "unnamed parking"),
-                "eta": _eta_at(route, etas, cum_m),
+                "eta": eta_at(route, etas, cum_m) if etas else None,
                 # Kept so the waypoint can carry the true position. The measurement below
                 # keeps only `cum_dist_m`, from which a coordinate is recoverable only by
                 # interpolating back against the route - which is the wrong place for a
@@ -168,7 +168,7 @@ def crew_points(
                     "road_m": item["road_m"],
                     "name": item["name"],
                     # Formatted here, so `values` still holds a scalar and the golden
-                    # content hash does not move; `_eta_at` returns the datetime the
+                    # content hash does not move; `eta_at` returns the datetime the
                     # waypoint needs.
                     "runner_eta": None if item["eta"] is None else item["eta"].strftime("%H:%M"),
                     # Along-route metres from the previous meet point. **Not** a drive
@@ -263,22 +263,6 @@ def _nearest(tree: Any, where: Any) -> float | None:
     if index is None:
         return None
     return float(tree.geometries[int(index)].distance(where))
-
-
-def _eta_at(route: Route, etas: list[datetime] | None, cum_m: float) -> datetime | None:
-    """When the runner reaches this distance along the route.
-
-    Returns the `datetime` rather than the "%H:%M" string it used to, because a waypoint
-    can carry one and a `SegmentMeasurement` cannot. The measurement formats at its own call
-    site, so `values["runner_eta"]` is byte-identical and no golden hash moves.
-    """
-    if not etas:
-        return None
-    points = route.points
-    after = bisect_left(points, cum_m, key=lambda p: p.cum_dist_m)
-    near = range(max(0, after - 1), min(len(points), after + 1))
-    index = min(near, key=lambda i: abs(points[i].cum_dist_m - cum_m))
-    return etas[min(index, len(etas) - 1)]
 
 
 def _largest_gap(route: Route, found: list[dict[str, Any]]) -> float:

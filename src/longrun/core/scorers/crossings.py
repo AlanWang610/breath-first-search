@@ -27,7 +27,7 @@ rather than something that outranks every comfort consideration on the route.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from shapely.geometry import LineString
 
@@ -46,6 +46,7 @@ from longrun.core.preferences.floors import CROSSING_HARD_SPEED_KPH
 from longrun.core.routing.lts import parse_maxspeed
 from longrun.core.scorers._common import (
     ON_LINE_M,
+    ONE_CROSSING_M,
     ROUTE_SUMMARY_ID,
     WAYS_LAYER,
     RouteFrame,
@@ -197,6 +198,44 @@ def classify(rank: int, speed_kph: float | None, floor_kph: float = CROSSING_HAR
     return "unsignalized_primary_crossing_low_speed"
 
 
+class _Met(NamedTuple):
+    """One place the route and one road's line cross."""
+
+    cum_m: float
+    segment: Segment
+    rank: int
+    tags: dict[str, Any]
+    apart: bool
+
+
+def _one_per_road(met: list[_Met]) -> list[_Met]:
+    """The crossings in order along the route, a divided road's carriageways as one.
+
+    OSM draws a dual carriageway as two ways, and a runner crosses one road: counting both
+    doubled `crossings_per_km` on exactly the arterials it is about, and flagged each twice.
+    The faster carriageway stands for the pair.
+    """
+    kept: list[_Met] = []
+    for here in sorted(met, key=lambda m: (m.cum_m, m.rank, str(m.tags.get("way_id")))):
+        for index in range(len(kept) - 1, -1, -1):
+            before = kept[index]
+            if here.cum_m - before.cum_m > ONE_CROSSING_M:
+                kept.append(here)
+                break
+            same_name = here.tags.get("name") == before.tags.get("name")
+            if here.rank == before.rank and here.apart == before.apart and same_name:
+                if _speed(here.tags) > _speed(before.tags):
+                    kept[index] = before._replace(tags=here.tags)
+                break
+        else:
+            kept.append(here)
+    return kept
+
+
+def _speed(tags: dict[str, Any]) -> float:
+    return parse_maxspeed(tags.get("maxspeed")) or 0.0
+
+
 def crossings(
     route: Route,
     segments: list[Segment],
@@ -221,6 +260,7 @@ def crossings(
     result = ScorerResult(name=name)
     total = 0
     separated = 0
+    met: list[_Met] = []
 
     for tags, geometry in tagged_rows(frame):
         way_id = tags.get("way_id")
@@ -230,48 +270,50 @@ def crossings(
         if rank is None or rank < MIN_REPORTED_RANK:
             continue
 
-        speed_kph = parse_maxspeed(tags.get("maxspeed"))
-        met = [
-            at
-            for point in _intersection_points(route_line, geometry)
-            for at, _ in route_frame.passes(point.x, point.y, ON_LINE_M)
-        ]
-        for cum_m in met:
-            segment = segment_at(segments, cum_m)
-            if segment is None:
-                continue
-            route_tags = by_way.get(int(segment.way_id)) if segment.way_id is not None else None
-            if grade_separated(route_tags, tags):
-                separated += 1
-                continue
+        for point in _intersection_points(route_line, geometry):
+            joined = route_frame.meets_at_a_node(geometry, point.x, point.y)
+            for cum_m, _ in route_frame.passes(point.x, point.y, ON_LINE_M):
+                segment = segment_at(segments, cum_m)
+                if segment is None:
+                    continue
+                own = by_way.get(int(segment.way_id)) if segment.way_id is not None else None
+                apart = grade_separated(own, tags) or joined is False
+                met.append(_Met(cum_m, segment, rank, tags, apart))
 
-            total += 1
-            counts[segment.id] += 1
+    for here in _one_per_road(met):
+        segment, cum_m = here.segment, here.cum_m
+        if here.apart:
+            separated += 1
+            continue
 
-            if signals is None:
-                unknown_signal.add(segment.id)
-                continue
-            if any(abs(position - cum_m) <= SIGNAL_RADIUS_M for position in signals):
-                continue
+        total += 1
+        counts[segment.id] += 1
 
-            unsignalized[segment.id] += 1
-            code = classify(rank, speed_kph)
-            hard = code == "unsignalized_primary_crossing"
-            result.flags.append(
-                Flag(
-                    scorer=name,
-                    segment_id=segment.id,
-                    kind=FlagKind.HARD if hard else FlagKind.SOFT,
-                    tier=Tier.SAFETY if hard else Tier.COMFORT,
-                    severity=SEVERITY_BY_CODE[code],
-                    reason_code=code,
-                    detail=(
-                        f"unsignalized crossing of {tags.get('highway')} at "
-                        f"{cum_m / 1000:.2f} km"
-                        + (f", posted {speed_kph:.0f} kph" if speed_kph is not None else "")
-                    ),
-                )
+        if signals is None:
+            unknown_signal.add(segment.id)
+            continue
+        if any(abs(position - cum_m) <= SIGNAL_RADIUS_M for position in signals):
+            continue
+
+        unsignalized[segment.id] += 1
+        speed_kph = parse_maxspeed(here.tags.get("maxspeed"))
+        code = classify(here.rank, speed_kph)
+        hard = code == "unsignalized_primary_crossing"
+        result.flags.append(
+            Flag(
+                scorer=name,
+                segment_id=segment.id,
+                kind=FlagKind.HARD if hard else FlagKind.SOFT,
+                tier=Tier.SAFETY if hard else Tier.COMFORT,
+                severity=SEVERITY_BY_CODE[code],
+                reason_code=code,
+                detail=(
+                    f"unsignalized crossing of {here.tags.get('highway')} at "
+                    f"{cum_m / 1000:.2f} km"
+                    + (f", posted {speed_kph:.0f} kph" if speed_kph is not None else "")
+                ),
             )
+        )
 
     for segment in segments:
         unknown = segment.id in unknown_signal

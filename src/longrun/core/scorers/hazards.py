@@ -43,6 +43,7 @@ from longrun.core.models.measurement import (
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.scorers._common import (
     ON_LINE_M,
+    ONE_CROSSING_M,
     ROUTE_SUMMARY_ID,
     WAYS_LAYER,
     RouteFrame,
@@ -369,9 +370,20 @@ def _rail(
     except (LayerNotFound, FileNotFoundError):
         return None
 
+    tracks = [
+        (cum_m, point)
+        for geometry in rails.geometry
+        for point, cum_m in _met(frame, line, geometry)
+        # None is a line nobody drew on the map, and the tags below decide as they always did.
+        if frame.meets_at_a_node(geometry, point.x, point.y) is not False
+    ]
     found = 0
-    for geometry in rails.geometry:
-        for point, cum_m in _met(frame, line, geometry):
+    last_m: float | None = None
+    for cum_m, point in sorted(tracks, key=lambda track: track[0]):
+        # Three tracks of one yard throat are one place to stop and look.
+        together = last_m is not None and cum_m - last_m <= ONE_CROSSING_M
+        last_m = cum_m
+        if not together:
             segment = segment_at(segments, cum_m)
             if segment is None:
                 continue

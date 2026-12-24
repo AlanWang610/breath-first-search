@@ -364,15 +364,26 @@ LICENCES: dict[str, SourceLicence] = {
         attribution="Tide predictions: NOAA CO-OPS",
     ),
     "fcc_bdc": SourceLicence(source="fcc_bdc", licence="US public domain"),
+    "fcc_lte": SourceLicence(
+        source="fcc_lte",
+        licence="US public domain",
+        attribution="LTE coverage as of 15 May 2021: Federal Communications Commission",
+    ),
     "canopy": SourceLicence(
         source="canopy",
         licence="CC-BY 4.0",
         attribution="Canopy height: Meta / World Resources Institute",
     ),
     "airnow": SourceLicence(
-        source="airnow", licence="public, attribution requested", attribution="AirNow (EPA)"
+        source="airnow",
+        licence="public, attribution requested",
+        attribution="Preliminary air quality data: EPA AirNow and the agencies that report to it",
     ),
-    "purpleair": SourceLicence(source="purpleair", licence="PurpleAir API terms"),
+    "purpleair": SourceLicence(
+        source="purpleair",
+        licence="PurpleAir API terms; not redistributed",
+        attribution="Sensor data: PurpleAir",
+    ),
     "gtfs": SourceLicence(source="gtfs", licence="per agency"),
     # Not a data source: solar position and clear-sky irradiance are computed, not
     # fetched. It appears in coverage because a plan must be able to say the UTC

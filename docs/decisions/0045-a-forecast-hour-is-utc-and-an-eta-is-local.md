@@ -164,3 +164,9 @@ the window gap, because it is the only moment at which the air-quality key may c
 without losing data. If that is ever done, widen both requests at the same time — a day
 either side, or the true local day in local hours — and this section is the note that says
 so.
+
+## Addendum, 2026-12-24: the evening gap is closed
+
+Each UTC day a plan touches is now fetched under its own key, so no recorded key changed
+(ADR 0075). Two statements above were wrong: Open-Meteo's air-quality API does answer for past
+dates, and so `bay-urban`'s evening could be recorded after all.

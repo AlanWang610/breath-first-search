@@ -609,62 +609,33 @@ def _resupply_section(plan: Plan) -> list[str]:
 
 
 def _sun_heat_section(plan: Plan) -> list[str]:
-    """Scope 9: sun and heat **by hour**, and daylight status.
-
-    There is no hourly series anywhere in a plan, so this buckets the *per-segment*
-    measurements by the clock hour of their ETA. **The hours come from the ETA vector and
-    the values from segments** - worth saying, because a reader would otherwise assume a
-    forecast timeseries.
-    """
-    from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+    """Scope 9: sun and heat **by hour**, and daylight status."""
+    from longrun.core.plan.by_hour import by_hour
 
     out = ["## Sun and heat by hour", ""]
-    heat = plan.result("heat_stress")
     sun = plan.result("sun_exposure")
     if not established(plan, "heat_stress") and not established(plan, "sun_exposure"):
         out += ["Not established: neither heat stress nor sun exposure ran.", ""]
         return out
 
-    by_segment = {s.id: s for s in plan.segments}
-    buckets: dict[int, dict[str, list[float]]] = {}
-    light = plan.result("lighting")
-    for result, keys in (
-        (heat, ("wbgt_c",)),
-        (sun, ("shaded_fraction",)),
-        (light, ("dark_fraction",)),
-    ):
-        if result is None:
-            continue
-        for measurement in result.measurements:
-            if measurement.segment_id == ROUTE_SUMMARY_ID:
-                continue
-            segment = by_segment.get(measurement.segment_id)
-            if segment is None or not plan.etas:
-                continue
-            hour = plan.etas[min(segment.start_idx, len(plan.etas) - 1)].hour
-            slot = buckets.setdefault(hour, {})
-            slot.setdefault("km", []).append(segment.cum_start_m / 1000.0)
-            for key in keys:
-                value = measurement.values.get(key)
-                if isinstance(value, int | float):
-                    slot.setdefault(key, []).append(float(value))
-
-    if buckets:
+    hours = by_hour(plan)
+    if hours:
         out += [
-            "| Hour | From km | Max WBGT | Mean shade | Daylight |",
-            "|---|---|---|---|---|",
+            "| Hour | Km | Air | Max WBGT | Shade | Sun |",
+            "|---|---|---|---|---|---|",
         ]
-        for hour in sorted(buckets):
-            slot = buckets[hour]
-            wbgt = max(slot.get("wbgt_c", []), default=None)
-            shade = slot.get("shaded_fraction", [])
-            dark = slot.get("dark_fraction", [])
-            out.append(
-                f"| {hour:02d}:00 | {min(slot.get('km', [0.0])):.1f} | "
-                f"{'-' if wbgt is None else f'{wbgt:.1f} C'} | "
-                f"{'-' if not shade else f'{sum(shade) / len(shade) * 100:.0f}%'} | "
-                f"{'-' if not dark else _daylight(sum(dark) / len(dark))} |"
+        for hour in hours:
+            dark = hour.dark_fraction is not None and hour.dark_fraction >= 0.5
+            energy = hour.energy_j_m2
+            cells = (
+                f"{hour.start:%H:%M}" + (" (dark)" if dark else ""),
+                f"{hour.from_km:.1f}-{hour.to_km:.1f}",
+                "-" if hour.temp_c is None else f"{hour.temp_c:.0f} C",
+                "-" if hour.max_wbgt_c is None else f"{hour.max_wbgt_c:.1f} C",
+                "-" if hour.shaded_fraction is None else f"{hour.shaded_fraction * 100:.0f}%",
+                "-" if energy is None else f"{energy / 1e6:.2f} MJ/m2",
             )
+            out.append("| " + " | ".join(cells) + " |")
         out.append("")
         if sun is not None:
             # Scope 9: exposure is reported neutrally, and scored only as the profile asks.
@@ -696,12 +667,6 @@ def _sun_heat_section(plan: Plan) -> list[str]:
             )
         out.append("")
     return out
-
-
-def _daylight(dark_fraction: float) -> str:
-    if dark_fraction <= 0:
-        return "day"
-    return "dark" if dark_fraction >= 1 else f"{dark_fraction:.0%} dark"
 
 
 def _start_time_section(plan: Plan) -> list[str]:

@@ -445,6 +445,12 @@ def matched_way_ids(route: Route, router: Any) -> tuple[Route, list[int | None]]
     matcher that returned nothing is a reason to use the fallback, not a reason to score a
     route with no tags at all.
     """
+    drawn = [point.way_id for point in route.points]
+    if all(way_id is not None for way_id in drawn):
+        # A line the router drew says which way it is on. Matching it again asks the graph to
+        # guess what it has just told us, and the guess was a different line: a drawn 88.2 km
+        # loop came back from `/match` as 89.7 km with a third of its points on no way.
+        return route, drawn
     try:
         matched, way_ids = router.map_match(route)
     except CacheMiss:

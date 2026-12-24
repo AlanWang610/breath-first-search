@@ -138,6 +138,14 @@ def _labels_stay_out_of_home(
 
 
 @pytest.fixture(autouse=True)
+def _no_staged_terrain(
+    _clear_longrun_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Hide the regions this machine has built (ADR 0089), so a test's ground is its own."""
+    monkeypatch.setenv("LONGRUN_TERRAIN_DIR", str(tmp_path / "no-terrain"))
+
+
+@pytest.fixture(autouse=True)
 def _profile_stays_out_of_home(
     _clear_longrun_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

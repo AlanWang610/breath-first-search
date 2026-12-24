@@ -25,18 +25,17 @@
 name: boston
 polygon: boston.geojson
 
-# Clipped from Geofabrik us-northeast-latest (1.8 GB):
-#
-#   uv run python deploy/graphhopper/scripts/clip_pbf.py \
-#       data/osm/us-northeast-latest.osm.pbf data/osm/boston.osm.pbf \
-#       --bbox -71.15,42.31,-71.02,42.40
+# Clipped to the polygon's box from Geofabrik's Massachusetts extract (313 MB), which the build
+# downloads and clips itself when `osm_extract` is not on disk (ADR 0088).
 osm_extract: ../../data/osm/boston.osm.pbf
+osm_sources:
+  - https://download.geofabrik.de/north-america/us/massachusetts-latest.osm.pbf
 
-# 0109 Connecticut Coastal covers the Boston Harbor drainages, and 0107 Merrimack reaches
-# the region's northern edge. Step 5's coverage report is where a wrong guess shows up.
+# 0109 Massachusetts-Rhode Island Coastal: the Charles, the Mystic and the harbour. The
+# Watershed Boundary Dataset puts the whole box in it; 0107 Merrimack, named here until
+# 2026-12-24, does not meet it.
 huc4:
   - "0109"
-  - "0107"
 
 # MBTA, which is the point of region 1. This is the first region with transit worth the
 # name - the Bay Area loads BART alone, Phoenix honestly reports zero stops, and the
@@ -55,6 +54,10 @@ gtfs:
     # provider of the Data", which is the attribution below. ADR 0066.
     redistribution: the licence grants use, reproduction and redistribution (ADR 0066)
     attribution: Schedule data provided by MassDOT
+  massport:  # Massport's Logan Express and airport shuttles
+    path: ../../data/gtfs/boston/massport.zip
+    url: https://data.trilliumtransit.com/gtfs/massport-ma-us/massport-ma-us.zip
+    licence_url: http://www.massport.com/media/1651/massportdatalicenseagreement.pdf
 
 # What the build found, 2026-09-13:
 #

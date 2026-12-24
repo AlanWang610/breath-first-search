@@ -56,31 +56,25 @@ each of them to remember is how three of the five came to read the wrong hour wh
 `sun_exposure` and `start_time_optimizer` were resolving an offset correctly for the solar
 half of the very same function.
 
-## The window this cannot cover (ADR 0045)
+## The hours a plan needs (ADR 0045, ADR 0075)
 
-`open_meteo_args` asks for one calendar day of **UTC** hours — 00:00 to 23:00 — so a route
-west of Greenwich gets forecast from local `24 + offset` o'clock on the *previous* day to
-`23 + offset` o'clock on this one. At UTC−7 that is local 17:00 yesterday to 16:00 today.
-**An evening ETA falls off the end and reads as absent**, which is what `bay-urban` now
-reports: it starts at 17:30.
-
-That is a known gap and it is not fixed here, because the fix is a wider request and a
-wider request is a different cache key. A new key orphans every committed cassette, and for
-air quality that is irreversible: `open_meteo_root` can fall back to
-`archive-api.open-meteo.com` for a past weather day, and `core.data.air` has **no archive
-endpoint at all**, so an AQ cassette for a past date can never be re-fetched. Reporting the
-gap honestly costs a golden its evening readings; papering over it costs every past-dated
-route its air quality permanently.
+`open_meteo_args` asks for one calendar day of **UTC** hours, so west of Greenwich the day a
+plan is dated runs out in its own afternoon: at UTC-7, local 17:00. `utc_days` names every UTC
+day the plan's hours touch and each is fetched under its own key, which leaves every key an
+older cassette holds as it was. A provider answers for a plan only if its hours reach from the
+first arrival to the last (`SiteForecast.covers`); NWS stops seven days out, and a plan for the
+weekend after next goes to Open-Meteo rather than reading as no weather at all.
 """
 
 from __future__ import annotations
 
 import os
 import re
+from bisect import bisect_right
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, fetch
 from longrun.core.models.context import BudgetExceeded
@@ -129,10 +123,12 @@ OPEN_METEO_FIELDS = (
     "precipitation_probability",
 )
 
-#: NWS policy requires a contact string. Without one this module does not call NWS at all —
-#: sending a default user agent against a policy that asks for a contact is how a project
-#: gets blocked, and `conftest._clear_longrun_env` deletes it so tests never try.
+#: NWS asks every client to identify its application and suggests a website or an email to
+#: reach it by. Unset, this project's own address is that contact, so NWS is the primary
+#: source scope 7.4 names on an install nobody configured; until ADR 0075 it was asked only
+#: where someone had set the variable. Set to blank, NWS is not asked.
 USER_AGENT_ENV_VAR = "LONGRUN_NWS_USER_AGENT"
+DEFAULT_USER_AGENT = "breath-first-search/0.1 (+https://github.com/AlanWang610/breath-first-search)"
 
 HTTP_TIMEOUT_S = 10.0
 
@@ -145,6 +141,10 @@ _UOM_SCALE: dict[str, float] = {
     "wmoUnit:m_s-1": 1.0,
     "wmoUnit:km_h-1": 1.0 / 3.6,
 }
+
+#: Open-Meteo states its units per response, and unasked its wind is in km/h. Read rather than
+#: asked for, because a unit in the request would change every recorded key.
+_OPEN_METEO_WIND_SCALE: dict[str, float] = {"km/h": 1.0 / 3.6, "m/s": 1.0}
 
 _DURATION = re.compile(r"^P(?:(?P<days>\d+)D)?(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?)?$")
 
@@ -209,6 +209,9 @@ class SiteForecast(BaseModel):
     provider_detail: str | None = None
     hours: list[HourlyPoint] = Field(default_factory=list)
     reason: str | None = None
+    #: `hours` in order and their stamps, kept because a sweep asks thousands of times.
+    _ordered: list[HourlyPoint] | None = PrivateAttr(default=None)
+    _stamps: list[datetime] = PrivateAttr(default_factory=list)
 
     def at(self, when: datetime) -> HourlyPoint | None:
         """The forecast at a **UTC instant**, interpolated between bracketing hours.
@@ -226,15 +229,24 @@ class SiteForecast(BaseModel):
         if not self.hours:
             return None
         when = as_naive_utc(when)
-        ordered = sorted(self.hours, key=lambda h: h.time)
-        if when < ordered[0].time or when > ordered[-1].time:
+        if self._ordered is None:
+            self._ordered = sorted(self.hours, key=lambda h: h.time)
+            self._stamps = [h.time for h in self._ordered]
+        if when < self._stamps[0] or when > self._stamps[-1]:
             return None
-        for earlier, later in zip(ordered[:-1], ordered[1:], strict=True):
-            if earlier.time <= when <= later.time:
-                span = (later.time - earlier.time).total_seconds()
-                weight = 0.0 if span <= 0 else (when - earlier.time).total_seconds() / span
-                return _blend(earlier, later, weight, when)
-        return ordered[-1]
+        after = bisect_right(self._stamps, when)
+        if after == len(self._ordered):
+            return self._ordered[-1]
+        earlier, later = self._ordered[after - 1], self._ordered[after]
+        span = (later.time - earlier.time).total_seconds()
+        return _blend(earlier, later, (when - earlier.time).total_seconds() / span, when)
+
+    def covers(self, window: tuple[datetime, datetime] | None) -> bool:
+        """Whether there is a temperature at both ends of a UTC window."""
+        if window is None:
+            return bool(self.hours)
+        ends = [self.at(when) for when in window]
+        return all(hour is not None and hour.temp_c is not None for hour in ends)
 
 
 class RouteForecast(BaseModel):
@@ -311,8 +323,7 @@ class RouteForecast(BaseModel):
         """One forecast per segment, at that segment's own arrival time.
 
         `etas` are naive local, as every ETA vector in this project is; `at_distance`
-        converts. A segment whose ETA falls outside the fetched window gets `None` — see
-        the module docstring on the window a UTC-hours request leaves uncovered.
+        converts. A segment whose ETA falls outside the fetched hours gets `None`.
         """
         out: list[HourlyPoint | None] = []
         for segment in segments:
@@ -506,6 +517,13 @@ def parse_open_meteo(payload: dict[str, Any]) -> list[HourlyPoint]:
         "cloud_cover_pct": hourly.get("cloud_cover") or [],
         "precip_probability_pct": hourly.get("precipitation_probability") or [],
     }
+    unit = (payload.get("hourly_units") or {}).get("wind_speed_10m", "km/h")
+    # A unit nobody here can read is no wind rather than a wrong one.
+    scale = _OPEN_METEO_WIND_SCALE.get(unit)
+    columns["wind_speed_ms"] = [
+        None if value is None or scale is None else float(value) * scale
+        for value in columns["wind_speed_ms"]
+    ]
     out: list[HourlyPoint] = []
     for i, stamp in enumerate(stamps):
         try:
@@ -524,9 +542,9 @@ def parse_open_meteo(payload: dict[str, Any]) -> list[HourlyPoint]:
 
 
 def user_agent(env: dict[str, str] | None = None) -> str | None:
-    """The NWS contact string, or None when nobody set one."""
+    """The NWS contact string: the caller's, else the project's, or None if set to blank."""
     source = os.environ if env is None else env
-    return source.get(USER_AGENT_ENV_VAR, "").strip() or None
+    return source.get(USER_AGENT_ENV_VAR, DEFAULT_USER_AGENT).strip() or None
 
 
 def nws_points_args(lat: float, lon: float) -> dict[str, float]:
@@ -539,19 +557,11 @@ def nws_grid_args(office: str, grid_x: int, grid_y: int) -> dict[str, Any]:
 
 
 def open_meteo_args(lat: float, lon: float, day: date) -> dict[str, Any]:
-    """Cache-key inputs for one site's hours.
+    """Cache-key inputs for one site's hours on one **UTC** calendar day.
 
-    **`timezone=UTC` with a single local calendar day is a known coverage gap, and it is
-    deliberately not fixed here** (ADR 0045). The request asks for `[day 00:00, day 23:00]`
-    in UTC, so a route at UTC−7 is covered from local 17:00 the previous day to local 17:00
-    — and an evening ETA falls off the end and is reported absent.
-
-    The fix would be a wider window, and a wider window is a different `args_hash`, which
-    is a different cache key, which orphans every committed cassette. `open_meteo_root`
-    could re-record the weather from the archive; `core.data.air` has no archive endpoint,
-    so a past-dated air-quality cassette re-fetches as nothing at all and is gone. Six of
-    the seven golden routes pin a date that is already in the past. Losing one route's
-    evening readings is recoverable; losing every past route's air quality is not.
+    One day per key, however long the plan: a run into the evening asks again for the next
+    UTC day (`utc_days`) rather than for a wider range, so a cassette recorded for one day
+    still answers for it (ADR 0045, ADR 0075).
     """
     return {
         "latitude": round(lat, COORD_PRECISION),
@@ -673,32 +683,46 @@ def _open_meteo_fetch(root: str, args: dict[str, Any]) -> Any:
         return _get_json(OPEN_METEO_ARCHIVE_ROOT, args, {"Accept": "application/json"})
 
 
-def _open_meteo_site(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteForecast:
-    args = open_meteo_args(site.lat, site.lon, day)
-    root = open_meteo_root(day, ctx.clock.now().date())
-    query = {**args, "hourly": ",".join(OPEN_METEO_FIELDS)}
-    payload = fetch(
-        ctx.cache,
-        "open_meteo.forecast",
-        args,
-        day,
-        _producer(ctx, lambda: _open_meteo_fetch(root, query)),
-    )
-    hours = parse_open_meteo(payload or {})
+def _open_meteo_site(site: ForecastSite, ctx: ScorerContext, days: Sequence[date]) -> SiteForecast:
+    hours: list[HourlyPoint] = []
+    failed: Exception | None = None
+    for day in days:
+        args = open_meteo_args(site.lat, site.lon, day)
+        root = open_meteo_root(day, ctx.clock.now().date())
+        query = {**args, "hourly": ",".join(OPEN_METEO_FIELDS)}
+
+        def call(root: str = root, query: dict[str, Any] = query) -> Any:
+            return _open_meteo_fetch(root, query)
+
+        try:
+            payload = fetch(ctx.cache, "open_meteo.forecast", args, day, _producer(ctx, call))
+        except BudgetExceeded:
+            raise
+        except Exception as exc:  # one day missing does not take the others with it
+            failed = exc
+            continue
+        hours.extend(parse_open_meteo(payload or {}))
     if not hours:
+        if failed is not None:
+            raise failed
         return SiteForecast(site=site, reason="Open-Meteo returned no hours")
     return SiteForecast(site=site, provider="open-meteo", provider_detail="open-meteo", hours=hours)
 
 
-def _describe(exc: Exception) -> str:
+def describe_failure(exc: Exception) -> str:
     """A short cause, fit for a coverage line in a plan sheet.
 
-    Deliberately without the cache key: two sites missing from the same cassette are one
-    fact for a reader, and including the args hash makes them two different strings that
-    cannot be deduplicated. The full key is still in the `CacheMiss` a caller can catch.
+    Deliberately without the cache key or the request URL: two sites missing from the same
+    cassette, or refused by the same service, are one fact for a reader, and a string with
+    each one's coordinates in it is two that cannot be deduplicated.
     """
     if isinstance(exc, CacheMiss):
         return "not in the cassette"
+    if isinstance(exc, BudgetExceeded):
+        return "external API budget exhausted"
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status is not None:
+        return f"HTTP {status} from {exc.response.url.host}"  # type: ignore[attr-defined]
     return f"{type(exc).__name__}: {exc}"
 
 
@@ -723,39 +747,37 @@ def route_offset(route: Route, ctx: ScorerContext) -> tuple[float | None, str | 
     return hours, how
 
 
+def utc_days(day: date, offset: float | None, *local: datetime) -> list[date]:
+    """The plan's own date, and every UTC date the given local times span."""
+    days = {day}
+    if local and offset is not None:
+        first, last = to_utc(min(local), offset).date(), to_utc(max(local), offset).date()
+        days.update(first + timedelta(days=n) for n in range((last - first).days + 1))
+    return sorted(days)
+
+
 def window_gap_entry(
     forecast: RouteForecast, readings: Sequence[HourlyPoint | None]
 ) -> CoverageEntry | None:
-    """The coverage line for "we fetched hours, and none of them was the hour you asked".
+    """The coverage line for "we fetched hours, and not for when you will be there".
 
-    Only produced when sites *answered* and every reading is still absent, because that is
-    the one case a reader would otherwise misread as a failed fetch. It is neither: the
-    cassette is intact and the request was the wrong shape — one local calendar day of UTC
-    hours, which at a negative offset ends before the evening it was asked about
-    (ADR 0045).
-
-    Silent before ADR 0045, and silently *wrong* rather than absent: the ETA was matched against
-    the UTC row of the same wall-clock number, so a 17:30 local run in San Francisco
-    reported the weather at 10:30 and nothing said so.
+    Only when sites *answered* and a reading is still absent, because that is the case a
+    reader would otherwise take for a failed fetch. A run planned beyond every provider's
+    horizon is the usual way to get here, and one that outlasts it is the partial case.
     """
-    if not forecast.answered or any(r is not None for r in readings):
+    missing = sum(1 for reading in readings if reading is None)
+    if not forecast.answered or not missing or forecast.utc_offset_hours is None:
         return None
     hours = [h.time for site in forecast.sites for h in site.hours]
-    if not hours or forecast.utc_offset_hours is None:
-        return None
-    offset = forecast.utc_offset_hours
-    first_local = min(hours) + timedelta(hours=offset)
-    last_local = max(hours) + timedelta(hours=offset)
+    offset = timedelta(hours=forecast.utc_offset_hours)
     return CoverageEntry(
-        source="open_meteo",
+        source="open_meteo" if forecast.providers.get("open-meteo") else "nws",
         kind="forecast",
         checked=False,
         reason=(
-            "hours were fetched but none covers this plan: the request asks for one local "
-            f"calendar day of UTC hours, which at UTC{offset:+.0f} reaches local "
-            f"{first_local:%Y-%m-%d %H:%M} to {last_local:%H:%M}. Widening it would change "
-            "the cache key and orphan every committed cassette, and air quality for a past "
-            "date can never be re-fetched (ADR 0045)"
+            f"hours were fetched but do not cover {missing} of {len(readings)} segments' "
+            f"arrival times: they run local {min(hours) + offset:%Y-%m-%d %H:%M} to "
+            f"{max(hours) + offset:%Y-%m-%d %H:%M}"
         ),
     )
 
@@ -765,10 +787,16 @@ def route_forecast(
     ctx: ScorerContext,
     day: date,
     *,
+    etas: Sequence[datetime] = (),
+    also: Sequence[datetime] = (),
     spacing_m: float = DEFAULT_SPACING_M,
     max_points: int = MAX_SAMPLE_POINTS,
 ) -> RouteForecast:
     """Hourly forecast at several points along the route (scope 7.4).
+
+    `etas` are the plan's local arrival times: they decide which UTC days are asked for and
+    whether a provider's hours reach far enough to be the answer. `also` widens the days and
+    not the test, so a start-time sweep reads the same provider as the plan it is about.
 
     NWS first, Open-Meteo second, and a site that gets neither says so rather than
     vanishing. A partial forecast — eighteen sites of twenty-one — is genuinely useful, so
@@ -784,6 +812,14 @@ def route_forecast(
     """
     sites = sample_points(route, spacing_m=spacing_m, max_points=max_points)
     offset, how = route_offset(route, ctx)
+    days = utc_days(day, offset, *etas, *also)
+    window = None
+    if etas and offset is not None:
+        window = (to_utc(min(etas), offset), to_utc(max(etas), offset))
+    providers: tuple[Callable[[ForecastSite], SiteForecast], ...] = (
+        lambda site: _nws_site(site, ctx, day),
+        lambda site: _open_meteo_site(site, ctx, days),
+    )
     results: list[SiteForecast] = []
     exhausted = False
 
@@ -796,9 +832,9 @@ def route_forecast(
 
         reasons: list[str] = []
         answered: SiteForecast | None = None
-        for attempt in (_nws_site, _open_meteo_site):
+        for attempt in providers:
             try:
-                candidate = attempt(site, ctx, day)
+                candidate = attempt(site)
             except BudgetExceeded:
                 # Not an error in the data: a resource decision. Every remaining site is
                 # marked, and the plan reports it rather than the scorer dying.
@@ -806,11 +842,15 @@ def route_forecast(
                 reasons.append("external API budget exhausted for this plan")
                 break
             except Exception as exc:  # network, HTTP status, cassette miss, bad payload
-                reasons.append(_describe(exc))
+                reasons.append(describe_failure(exc))
                 continue
-            if candidate.hours:
+            if candidate.covers(window):
                 answered = candidate
                 break
+            if candidate.hours:
+                # Hours, but not the plan's. Kept in case the next provider has none.
+                answered = answered or candidate
+                continue
             reasons.append(candidate.reason or "no hours returned")
 
         results.append(
@@ -836,6 +876,7 @@ __all__ = [
     "OPEN_METEO_ROOT",
     "NWS_ROOT",
     "STATIC_DAY",
+    "DEFAULT_USER_AGENT",
     "USER_AGENT_ENV_VAR",
     "ForecastSite",
     "HourlyPoint",
@@ -843,6 +884,7 @@ __all__ = [
     "SiteForecast",
     "OPEN_METEO_FIELDS",
     "as_naive_utc",
+    "describe_failure",
     "expand_intervals",
     "nws_grid_args",
     "nws_points_args",
@@ -854,6 +896,7 @@ __all__ = [
     "route_offset",
     "sample_points",
     "to_utc",
+    "utc_days",
     "user_agent",
     "window_gap_entry",
 ]

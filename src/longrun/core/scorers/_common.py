@@ -16,7 +16,7 @@ caller outside this package that needs a route frame wants `core.geo`, not this.
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
@@ -35,6 +35,9 @@ from longrun.core.models.geometry import Route, Segment
 from longrun.core.routing.lts import AADT_COLUMNS, aadt_of
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Sequence
+    from datetime import datetime
+
     from longrun.core.models.context import ScorerContext
 
 
@@ -57,6 +60,14 @@ UNKNOWN_WAY_CONFIDENCE = 0.3
 #: How close a computed crossing point must be to the line to be on it. The point came from
 #: intersecting the same line in degrees, so this absorbs a projection and nothing else.
 ON_LINE_M = 2.0
+
+#: How far a crossing may be from a node of the way it crosses and still be that node: the
+#: router rounds its line to six decimal places and the map to seven.
+SAME_NODE_M = 1.0
+
+#: Lines of one road or railway this close together along the route are crossed as one: the
+#: two carriageways of a divided road, the tracks of a yard throat.
+ONE_CROSSING_M = 40.0
 
 #: Running between two visits to one place before they are two (see `RouteFrame.passes`).
 PASS_GAP_M = 500.0
@@ -146,6 +157,7 @@ class RouteFrame:
         self._to_local = to_local
         self.line = LineString(list(zip(xs, ys, strict=True)))
         self.length_m = route.length_m
+        self._drawn = all(point.way_id is not None for point in route.points)
         self._scale = self.length_m / self.line.length if self.line.length > 0 else 1.0
         at = np.column_stack([xs, ys])
         self._from, self._step = at[:-1], np.diff(at, axis=0)
@@ -186,6 +198,26 @@ class RouteFrame:
             found.append((float(marks[best]), float(offsets[near[best]])))
         return found
 
+    def meets_at_a_node(self, geometry: Any, lon: float, lat: float) -> bool | None:
+        """Whether a way that crosses the line there joins it, or passes over or under it.
+
+        Two OSM ways that meet at grade share a node and two that do not have none in common,
+        whatever either is tagged - and a line the router drew is made of those ways, so its
+        crossings can be asked exactly. Of 135 crossings on a drawn 88 km loop every real one
+        was within 0.32 m of a node and every underpass was metres from one; seven of those
+        carried no bridge, tunnel or layer tag and were reported as walking across an
+        interstate (ADR 0090). None for a line nobody drew on the map: a GPS trace crosses a
+        road wherever it was standing, and only the tags can say.
+        """
+        if not self._drawn:
+            return None
+        here = self._to_local.transform(lon, lat)
+        nodes = np.concatenate(
+            [np.asarray(part.coords)[:, :2] for part in getattr(geometry, "geoms", [geometry])]
+        )
+        xs, ys = self._to_local.transform(nodes[:, 0], nodes[:, 1])
+        return bool(np.min(np.hypot(xs - here[0], ys - here[1])) <= SAME_NODE_M)
+
     def locate_path(self, coords: list[tuple[float, float]]) -> tuple[float, float]:
         """The same, for a whole (lon, lat) path rather than one point.
 
@@ -206,6 +238,15 @@ class RouteFrame:
         return self.line.project(near_route) * self._scale, offset_m
 
 
+def eta_at(route: Route, etas: Sequence[datetime], cum_m: float) -> datetime:
+    """When the runner reaches this distance along the route, at the nearest route point."""
+    points = route.points
+    after = bisect_left(points, cum_m, key=lambda p: p.cum_dist_m)
+    near = range(max(0, after - 1), min(len(points), after + 1))
+    index = min(near, key=lambda i: abs(points[i].cum_dist_m - cum_m))
+    return etas[min(index, len(etas) - 1)]
+
+
 def segment_at(segments: list[Segment], cum_m: float) -> Segment | None:
     """The segment containing a distance-along-route, or None when it falls outside."""
     if not segments:
@@ -219,6 +260,7 @@ def segment_at(segments: list[Segment], cum_m: float) -> Segment | None:
 
 __all__ = [
     "AADT_COLUMNS",
+    "ONE_CROSSING_M",
     "ON_LINE_M",
     "ROUTE_SUMMARY_ID",
     "UNKNOWN_WAY_CONFIDENCE",
@@ -226,6 +268,7 @@ __all__ = [
     "WAY_ID_COLUMN",
     "RouteFrame",
     "aadt_of",
+    "eta_at",
     "frame_tags",
     "frame_tags_by_way",
     "row_tags",

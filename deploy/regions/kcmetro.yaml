@@ -26,6 +26,9 @@ polygon: kcmetro.geojson
 #       data/osm/kansas-latest.osm.pbf data/osm/missouri-latest.osm.pbf \
 #       data/osm/kcmetro.osm.pbf --bbox -94.80,38.94,-94.40,39.22
 osm_extract: ../../data/osm/kcmetro.osm.pbf
+osm_sources:
+  - https://download.geofabrik.de/north-america/us/kansas-latest.osm.pbf
+  - https://download.geofabrik.de/north-america/us/missouri-latest.osm.pbf
 
 # 1030 Lower Missouri (the Blue River through Kansas City is HUC8 10300101), 1027 Kansas -
 # the Kansas River joins the Missouri at the state line, which is the confluence the region
