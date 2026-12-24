@@ -152,12 +152,16 @@ def test_the_missing_coverage_layer_reports_an_errand_and_not_an_account() -> No
     FCC page needs no credential, its CDN 403s every non-browser request, and that is the
     whole of the blocker. Pinned as a test for the reason it was wrong in the first place:
     a sentence living as a literal inside a list is a sentence nothing checks.
+
+    Since ADR 0076 the errand is no longer the difference between coverage and none: a plan
+    reads the FCC's 2021 map without it, and the line has to say that too.
     """
     from longrun.regions.build import FCC_ERRAND_REASON
 
     assert "account" not in FCC_ERRAND_REASON
-    assert "403" in FCC_ERRAND_REASON and "manual" in FCC_ERRAND_REASON
-    assert "load_fcc_bdc" in FCC_ERRAND_REASON, "the reason should name what to feed"
+    assert "browser download" in FCC_ERRAND_REASON and "deploy/README.md" in FCC_ERRAND_REASON
+    assert "`cell_coverage`" in FCC_ERRAND_REASON, "the reason should name what to feed"
+    assert "May 2021" in FCC_ERRAND_REASON
 
 
 # --- the manifest -----------------------------------------------------------

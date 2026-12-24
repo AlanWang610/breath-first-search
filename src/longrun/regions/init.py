@@ -21,10 +21,10 @@ source that can answer it:
 * **the port and heap** - the next free pair in `routers.yaml`, and a heap sized by the
   clipped extract.
 
-What none of them can answer is said rather than guessed: the FCC's current
-coverage files arrive by hand (a plan reads its 2021 map without them, ADR 0076), and a GTFS feed's licence is recorded as the
-catalog states it with **no `redistribution` line**, because ADR 0066 makes that a grant a
-person makes by name.
+What none of them can answer is said rather than guessed: the FCC's current coverage files
+arrive by hand (a plan reads its 2021 map without them, ADR 0076), and a GTFS feed's licence is
+recorded as the catalog states it with **no `redistribution` line**, because ADR 0066 makes
+that a grant a person makes by name.
 """
 
 from __future__ import annotations
