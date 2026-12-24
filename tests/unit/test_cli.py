@@ -6,6 +6,7 @@ runner for speed, plus one subprocess check that the installed entry point reall
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -740,3 +741,70 @@ def test_a_saved_fit_is_the_model_a_plan_asks_the_router_for(
     assert sent == [to_custom_model(fitted, profile), None]
     assert "drawn with fitted for runner-1 from 50 pairs" in fitted_run.output
     assert "was not used" in neutral_run.output
+
+
+# --- whose start time a plan is scored at ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("flag", "filed", "said", "scored"),
+    [
+        # Codex on #29: the default was the string "07:00", so asking for it looked like not
+        # asking, and whatever the file or the sentence said replaced it.
+        ("07:00", None, "08:00", "07:00"),
+        ("07:00", "08:00", None, "07:00"),
+        (None, "07:00", "08:00", "07:00"),
+        ("06:15", "08:00", "09:00", "06:15"),
+        (None, None, "08:00", "08:00"),
+        (None, "08:00", None, "08:00"),
+        (None, None, None, "07:00"),
+    ],
+)
+def test_a_start_time_somebody_gave_is_never_mistaken_for_the_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flag: str | None,
+    filed: str | None,
+    said: str | None,
+    scored: str,
+) -> None:
+    """The flag, then the request file, then the sentence, then 07:00."""
+    from types import SimpleNamespace
+
+    from longrun.cli import plan as plan_module
+
+    ends = {"from": "37.7955,-122.3937", "to": "37.7715,-122.4686"}
+    times: list[str] = []
+
+    class _Router:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def route(self, *args: Any, **kwargs: Any) -> Any:
+            return SimpleNamespace(length_m=1000.0, points=[])
+
+    monkeypatch.setattr(plan_module, "CachedRouter", _Router)
+    monkeypatch.setattr(
+        plan_module,
+        "score_route",
+        lambda *a, start_at, **k: times.append(f"{start_at:%H:%M}"),
+    )
+    monkeypatch.setattr(
+        plan_module, "_read_say", lambda *a, **k: {**ends, **({"start": said} if said else {})}
+    )
+
+    request = {"date": "2026-09-15"}
+    if filed:
+        request["start"] = filed
+    if said:
+        request["say"] = "a run"
+    else:
+        request.update(ends)
+    path = tmp_path / "request.yaml"
+    path.write_text(json.dumps(request), encoding="utf-8")
+    args = ["plan", str(path), "--rounds", "0", "--router", "http://router.invalid"]
+    args += ["--cache", str(tmp_path / "cache.sqlite")]
+    result = runner.invoke(app, [*args, *(["--start", flag] if flag else [])])
+
+    assert result.exit_code == 0, result.output
+    assert times == [scored]

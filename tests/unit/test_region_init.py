@@ -13,12 +13,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from shapely.geometry import box, mapping
 from typer.testing import CliRunner
 
 from longrun.cli.main import app
 from longrun.regions import init as derive
 from longrun.regions.build import RegionSpec
+from longrun.regions.routers import load_registry
 
 KC = (-94.80, 38.94, -94.40, 39.22)
 
@@ -171,6 +173,22 @@ def _derived(tmp: Path) -> derive.Derived:
     )
 
 
+def test_names_yaml_reads_as_something_else_stay_names(tmp_path: Path) -> None:
+    """Codex on #30: `on` passes the name check, and bare YAML loads it as `True`. A feed
+    keyed by an acronym such as `(511)` was the same bug as a number."""
+    derived = _derived(tmp_path)
+    for name in ("on", "no", "null", "true"):
+        derived.name = name
+        derived.feeds = [
+            derive.Feed(key=key, provider=key, url="https://example.org/f", mdb_id="1")
+            for key in ("511", "off")
+        ]
+        text = derive.render_spec(derived, polygon_file="p.geojson", on=date(2026, 12, 18))
+        loaded = yaml.safe_load(text)
+        assert loaded["name"] == name
+        assert list(loaded["gtfs"]) == ["511", "off"]
+
+
 def test_a_rendered_spec_loads_as_a_region_spec(tmp_path: Path) -> None:
     (tmp_path / "kcnew.geojson").write_text(
         json.dumps(
@@ -242,12 +260,18 @@ def test_region_init_writes_spec_polygon_router_entry_and_config(
     assert "north-america/us/kansas + north-america/us/missouri" in result.output
     spec = RegionSpec.load(Path("deploy/regions/kcnew.yaml"))
     assert spec.huc4 == ["1030"] and list(spec.gtfs) == ["johnson-county-transit"]
-    assert "kcnew:\n  port: 8995\n  xmx: 2g" in Path("deploy/regions/routers.yaml").read_text()
+    assert '"kcnew":\n  port: 8995\n  xmx: 2g' in Path("deploy/regions/routers.yaml").read_text()
     config = Path("deploy/graphhopper/config-kcnew-lts.yml").read_text()
     assert "data/graphhopper/kcnew-lts-gh" in config
 
     again = runner.invoke(app, ["region-init", str(polygon), "--name", "kcnew"])
     assert again.exit_code == 2 and "exists" in again.output
+
+    # A name YAML would read as a boolean: the registry must find it under its own name.
+    boolean = runner.invoke(app, ["region-init", str(polygon), "--name", "on"])
+    assert boolean.exit_code == 0, boolean.output
+    assert RegionSpec.load(Path("deploy/regions/on.yaml")).name == "on"
+    assert load_registry()["on"].port == 8997
 
 
 def test_region_init_refuses_a_name_that_is_not_one(tmp_path: Path) -> None:

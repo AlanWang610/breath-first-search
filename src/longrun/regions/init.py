@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -269,6 +270,12 @@ def _slug(text: str) -> str:
     return "-".join(words[:3])
 
 
+def quoted(text: str) -> str:
+    """`text` as a YAML string whatever it spells: bare `on` and `no` load as booleans, and
+    `511` as a number. A JSON string is a YAML one."""
+    return json.dumps(text)
+
+
 def render_spec(derived: Derived, *, polygon_file: str, on: date) -> str:
     """The region spec, with where each derived line came from beside it."""
     lines = [
@@ -277,7 +284,7 @@ def render_spec(derived: Derived, *, polygon_file: str, on: date) -> str:
         "# Every value below was derived from the polygon. Edit freely - a hand edit is how a",
         "# person overrules a derivation, and the build reads only this file.",
         "",
-        f"name: {derived.name}",
+        f"name: {quoted(derived.name)}",
         f"polygon: {polygon_file}",
         "",
     ]
@@ -311,7 +318,7 @@ def render_spec(derived: Derived, *, polygon_file: str, on: date) -> str:
         lines += ["gtfs:"]
         for feed in derived.feeds:
             lines += [
-                f"  {feed.key}:  # {feed.provider}, mdb-{feed.mdb_id}",
+                f"  {quoted(feed.key)}:  # {feed.provider}, mdb-{feed.mdb_id}",
                 f"    path: ../../data/gtfs/{derived.name}/{feed.key}.zip",
                 f"    url: {feed.url}",
             ]
@@ -345,6 +352,7 @@ __all__ = [
     "feeds_from_catalog",
     "heap_for",
     "next_port",
+    "quoted",
     "read_catalog",
     "render_spec",
     "wbd_params",

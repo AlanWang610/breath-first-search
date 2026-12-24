@@ -47,6 +47,9 @@ from longrun.core.routing.cached import CachedRouter
 from longrun.core.routing.custom_model import drawn_with, to_custom_model
 from longrun.runtime import PLAN_LATENCY_BUDGET_S
 
+#: The hour a plan is paced and scored at when nothing names one.
+DEFAULT_START = "07:00"
+
 
 def _point(text: str, label: str) -> LatLon:
     try:
@@ -65,7 +68,9 @@ def plan(
     end_point: str | None = typer.Option(None, "--to", help="Destination as lat,lon."),
     via: list[str] = typer.Option([], "--via", help="Intermediate point, repeatable."),
     date: datetime | None = typer.Option(None, "--date", formats=["%Y-%m-%d"], help="Run date."),
-    start: str = typer.Option("07:00", "--start", help="Start time, HH:MM."),
+    start: str | None = typer.Option(
+        None, "--start", help=f"Start time, HH:MM. Default: {DEFAULT_START}."
+    ),
     start_window: str | None = typer.Option(
         None,
         "--start-window",
@@ -132,7 +137,7 @@ def plan(
         end_point = end_point or asked.get("to")
         via = via or [str(v) for v in asked.get("via", [])]
         date = date or _as_datetime(asked.get("date"))
-        start = asked.get("start", start) if start == "07:00" else start
+        start = start or asked.get("start")
         target_km = target_km if target_km is not None else asked.get("target_km")
         utc_offset = utc_offset if utc_offset is not None else asked.get("utc_offset_hours")
         start_window = start_window or asked.get("start_window")
@@ -161,7 +166,7 @@ def plan(
         end_point = end_point or said.get("to")
         via = said.get("via", [])
         date = date or said.get("date")
-        start = said.get("start", start) if start == "07:00" else start
+        start = start or said.get("start")
         target_km = target_km if target_km is not None else said.get("target_km")
         avoid_name = avoid_name or said.get("avoid_names", [])
 
@@ -189,6 +194,9 @@ def plan(
         typer.echo("error: give --to, or --via points to loop through", err=True)
         raise typer.Exit(code=2)
 
+    # Filled in last, so a time somebody gave - `--start 07:00` included - is never mistaken
+    # for one nobody did and overridden by the request file or the sentence.
+    start = start or DEFAULT_START
     window = _window(start_window)
     areas = _avoid_areas(avoid_polygon)
     try:
