@@ -48,6 +48,10 @@ class ModelUnavailable(RuntimeError):
     """No model is configured, and the caller asked for one anyway."""
 
 
+class ModelFailed(RuntimeError):
+    """A configured model was asked and gave no answer. Not the same as answering "nothing"."""
+
+
 @dataclass(frozen=True)
 class ModelSettings:
     """What to call and whether it can be called at all."""
@@ -131,6 +135,7 @@ def ask(
     *,
     budget: Budget | None = None,
     site: Literal["plan", "extraction"] = "plan",
+    must: bool = False,
 ) -> Any | None:
     """Run one call at a fixed call site, or return `None`.
 
@@ -141,6 +146,8 @@ def ask(
     `site` says which pool pays (M22.2). Tier-4 extraction has its own, so a route through
     four uncovered parks cannot spend the calls the trade-off sentences need; the four plan
     sites share the other.
+
+    `must` raises `ModelFailed` instead, for a caller with nothing to say but the answer.
     """
     from longrun.core.models.context import BudgetExceeded
 
@@ -154,7 +161,9 @@ def ask(
             return None
     try:
         result = agent.run_sync(prompt)
-    except Exception:  # noqa: BLE001 - a model is an enrichment; it may not take a plan down
+    except Exception as exc:  # noqa: BLE001 - an enrichment may not take a plan down
+        if must:
+            raise ModelFailed(f"the model did not answer ({type(exc).__name__})") from exc
         return None
     if budget is not None:
         budget.model_tokens_used += _tokens(result)
@@ -191,6 +200,7 @@ __all__ = [
     "DEFAULT_MODEL",
     "KEY_ENV_VAR",
     "MODEL_ENV_VAR",
+    "ModelFailed",
     "ModelSettings",
     "ModelUnavailable",
     "ask",

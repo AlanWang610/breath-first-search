@@ -35,6 +35,8 @@ from longrun.core.preferences.standing import (
     standing_dir,
 )
 from longrun.core.preferences.store import load_defaults, load_profile, state_entry
+from longrun.core.routing.base import NoRouteError
+from longrun.core.routing.history_evidence import history_pairs
 from longrun.goldens import DEFAULT_GOLDENS_DIR, golden_args
 
 __all__ = ["plan_file"]
@@ -431,3 +433,61 @@ def test_a_floors_file_that_will_not_do_is_one_line_naming_it() -> None:
     args = golden_args(DEFAULT_GOLDENS_DIR / "synthetic-hazards", home)
     out = _longrun(*(arg for arg in args if arg != "--no-standing"), code=2)
     assert out.startswith("error: ") and "floors.yaml" in out and "Traceback" not in out
+
+
+def test_keep_takes_parts_of_an_entry_and_saves_all_or_none(plan_file: Path) -> None:
+    plan = Plan.model_validate_json(plan_file.read_text(encoding="utf-8"))
+
+    def ask(**overrides: Any) -> None:
+        request = plan.request.model_copy(update={"overrides": overrides})
+        text = plan.model_copy(update={"request": request}).model_dump_json()
+        plan_file.write_text(text, encoding="utf-8")
+
+    ask(**{"traffic_tolerance": 1, "sun.hot": -1, "sun.cool": 0.5, "sun.moon": 2})
+    assert "moon" in _longrun("profile", "keep", str(plan_file), code=2)
+    assert load_profile() == load_defaults()
+
+    ask(**{"traffic_tolerance": 1, "sun.hot": -1, "sun.cool": 0.5})
+    _longrun("profile", "keep", str(plan_file))
+    held = load_profile()
+    assert held.traffic_tolerance.value == 1
+    assert (held.sun.value.hot, held.sun.value.cool) == (-1.0, 0.5)
+
+
+def test_a_model_that_did_not_answer_is_not_a_sentence_with_nothing_in_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Down:
+        def run_sync(self, _prompt: str) -> Any:
+            raise ConnectionError("no route to host")
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-key")
+    monkeypatch.setattr(profile_updates, "build_agent", lambda *_, **__: _Down())
+    out = _longrun("profile", "say", "I like dirt", code=3)
+    assert "did not answer (ConnectionError)" in out and "nothing in that" not in out
+    assert "did not answer" in _tool("profile_say")("I like dirt")["reason"]
+
+
+class _NoLts:
+    """A graph built without `lts`, which refuses a request naming it as if there were no way."""
+
+    def __init__(self) -> None:
+        self.asked: list[bool] = []
+
+    def paths(self, body: dict[str, Any], waypoints: Any) -> Any:
+        self.asked.append("lts" in body["details"])
+        if self.asked[-1]:
+            raise NoRouteError(waypoints[0], waypoints[-1], detail="Cannot find the path details")
+        return _Alternatives().paths(body, waypoints)
+
+
+def test_history_evidence_works_on_a_graph_without_lts(archive: Path) -> None:
+    from longrun.cli.history import read_source
+    from longrun.core.pacing.history import match_runs, ways_run
+
+    runs, _ = match_runs(read_source(archive, quiet=True)[0], _Graph())
+    accepted = frozenset(ways_run(runs))
+    router = _NoLts()
+    pairs, notes = history_pairs(runs, accepted, router)
+    assert pairs and not any("no route" in note for note in notes)
+    assert router.asked.count(True) == 1, "a refusal is learned from once"

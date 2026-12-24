@@ -85,7 +85,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         ),
     )
     def profile_say(statement: str) -> dict[str, Any]:
-        from longrun.agent.model import settings_from_env
+        from longrun.agent.model import ModelFailed, settings_from_env
         from longrun.agent.profile_updates import apply, propose
         from longrun.core.preferences.store import ProfileError, describe_entry, load_profile
 
@@ -95,7 +95,10 @@ def register(server: Any, settings: ToolSettings) -> None:
                 "profile_say",
                 "no model is configured to read a sentence; profile_set takes the entry itself",
             )
-        update = propose(statement, held)
+        try:
+            update = propose(statement, held)
+        except ModelFailed as exc:
+            return unavailable("profile_say", f"{exc}; nothing was read")
         if update is None:
             return unavailable("profile_say", "nothing in that is a profile entry")
         try:

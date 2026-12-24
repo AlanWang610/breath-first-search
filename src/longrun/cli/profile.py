@@ -95,7 +95,7 @@ def say(
     profile_path: Path | None = _PROFILE,
 ) -> None:
     """Read a sentence into one change, show it, and save it if you say so."""
-    from longrun.agent.model import settings_from_env
+    from longrun.agent.model import ModelFailed, settings_from_env
     from longrun.agent.profile_updates import apply, propose
     from longrun.core.preferences.store import describe_entry, load_profile
 
@@ -109,7 +109,11 @@ def say(
         raise typer.Exit(code=3)
     with _refusals():
         held = load_profile(profile_path)
-        update = propose(statement, held)
+        try:
+            update = propose(statement, held)
+        except ModelFailed as exc:
+            typer.echo(f"error: {exc}; nothing was read and nothing changed", err=True)
+            raise typer.Exit(code=3) from exc
         if update is None:
             typer.echo("nothing in that is a preference this profile holds; nothing changed")
             return
@@ -141,18 +145,26 @@ def keep(
         typer.echo("that plan was made with your profile as it stands; nothing to keep")
         return
     with _refusals():
+        held = stated = load_profile(profile_path)
+        axes: list[str] = []
+        # All of them stated before any is saved, so one that is refused leaves the file alone.
         for key, given in plan.request.overrides.items():
+            axis, _, part = key.partition(".")
             whole = isinstance(given, dict) and "value" in given
             value = given["value"] if whole else given
             weight = given.get("weight") if whole else None
-            held = load_profile(profile_path)
-            _save(held, state_entry(held, key, value, weight, on=_today()), key, profile_path)
+            value = {part: value} if part else value
+            stated = state_entry(stated, axis, value, weight, on=_today())
+            axes.append(axis)
+        for axis in dict.fromkeys(axes):
+            _save(held, stated, axis, profile_path)
 
 
 @profile_app.command("floor")
 def floor(
     name: str = typer.Argument(..., help="wbgt_hard_c, lts_hard, dry_gap_hard_min, ..."),
     value: float = typer.Argument(..., help="The stricter limit."),
+    profile_path: Path | None = _BESIDE,
 ) -> None:
     """Raise a safety floor. One that would loosen it is refused."""
     from longrun.core.preferences.standing import raise_floor, standing_dir
@@ -164,7 +176,6 @@ def floor(
 
 @notes_app.command("add")
 def add(
-    profile_path: Path | None = _BESIDE,
     note: str = typer.Argument(..., help='What you know: "overgrown in summer".'),
     way: int | None = typer.Option(None, "--way", help="OSM way id."),
     at: str | None = typer.Option(None, "--at", help="A point as lat,lon, with --radius."),
@@ -174,6 +185,7 @@ def add(
     km: float | None = typer.Option(None, "--km", help="Where on --plan; its way is noted."),
     effect: str = typer.Option("avoid", "--effect", help="avoid, good, or note (words only)."),
     severity: float = typer.Option(0.5, "--severity", help="How much an avoid counts, 0 to 1."),
+    profile_path: Path | None = _BESIDE,
 ) -> None:
     """Write a note about a way or an area. Hostility reads it on every plan."""
     from longrun.core.preferences.standing import add_note, standing_dir
@@ -185,7 +197,6 @@ def add(
     where: dict[str, Any] = {"effect": effect, "severity": severity}
     if plan_path is not None and km is not None:
         where.update(_on_plan(plan_path, km * 1000.0))
-    profile_path: Path | None = _BESIDE,
     elif way is not None:
         where["way_id"] = way
     else:

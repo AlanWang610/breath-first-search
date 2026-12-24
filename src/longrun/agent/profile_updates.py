@@ -39,7 +39,11 @@ class ProposedUpdate(BaseModel):
 def propose(
     statement: str, profile: PreferenceProfile, *, budget: Budget | None = None
 ) -> ProposedUpdate | None:
-    """Read a statement, or return `None` - which is also what "nothing to change" is."""
+    """Read a statement, or return `None`: nothing in it is a preference, or no model is set.
+
+    Raises `ModelFailed` when a configured model did not answer, which says nothing about
+    what the runner said.
+    """
     from longrun.agent.model import ModelUnavailable
 
     try:
@@ -55,6 +59,7 @@ def propose(
         agent,
         f"Settable axes: {', '.join(SETTABLE)}.\nCurrent: {current}\n\nThey said: {statement}",
         budget=budget,
+        must=True,
     )
     if answer is None or answer.axis not in SETTABLE:
         # An axis outside the list is a proposal about something that is not a preference -

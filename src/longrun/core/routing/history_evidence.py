@@ -57,6 +57,7 @@ def history_pairs(
     """Pairs where the runner ran the more familiar line, and what was asked to find them."""
     pairs: list[PreferencePair] = []
     asked = unrouted = 0
+    details = MATCH_DETAILS
     seen: set[tuple[float, ...]] = set()
     for run in runs:
         if run.classes is None:
@@ -73,10 +74,8 @@ def history_pairs(
                 break
             asked += 1
             waypoints = [LatLon(lat=p.lat, lon=p.lon) for p in (a, b)]
-            body = route_body(waypoints, alternatives=3, details=MATCH_DETAILS)
-            try:
-                paths = router.paths(body, waypoints)
-            except NoRouteError:
+            paths, details = _asked(router, waypoints, details)
+            if paths is None:
                 unrouted += 1
                 continue
             name = f"{run.activity.activity_id}@{a.cum_dist_m / 1000:.0f}km"
@@ -94,6 +93,25 @@ def history_pairs(
     if unrouted:
         notes.append(f"{unrouted} stretch(es) had no route between their ends")
     return pairs, notes
+
+
+def _asked(
+    router: Any, waypoints: list[LatLon], details: tuple[str, ...]
+) -> tuple[list[dict[str, Any]] | None, tuple[str, ...]]:
+    """The router's lines, or `None`, and the details to ask the next stretch for.
+
+    A graph built without `lts` refuses a request that names it, in the words of a missing
+    route. So a refusal is asked again without it, and an answer then is a fact of the graph.
+    """
+    plain = tuple(detail for detail in details if detail != "lts")
+    for wanted in dict.fromkeys((details, plain)):
+        try:
+            return router.paths(route_body(waypoints, alternatives=3, details=wanted), waypoints), (
+                wanted
+            )
+        except NoRouteError:
+            continue
+    return None, details
 
 
 def _spans(run: MatchedRun, span_m: float) -> list[tuple[int, int]]:
