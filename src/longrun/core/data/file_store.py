@@ -86,6 +86,12 @@ class FileLayerStore:
         """Whether this fixture carries a layer at all (scope 3.6)."""
         return self._path(layer) is not None
 
+    def is_loaded(self, layer: str) -> bool:
+        """A file with features in it, or an empty one cut from a source that was loaded."""
+        if self.vintage(layer) is not None:
+            return True
+        return self.has_layer(layer) and not self._load(layer).empty
+
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._clip("ways", corridor_polygon(corridor))
 

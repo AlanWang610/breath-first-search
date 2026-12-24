@@ -63,6 +63,13 @@ class LayerStore(Protocol):
         """
         ...
 
+    def is_loaded(self, layer: str) -> bool:
+        """Whether anything was ever loaded into the layer here, wherever it lies.
+
+        `has_layer` is true of an empty table, and an empty corridor is true of a full one.
+        """
+        ...
+
     def vintage(self, layer: str) -> str | None:
         """Source vintage for the manifest's data-snapshot pins (scope 6.4)."""
         ...

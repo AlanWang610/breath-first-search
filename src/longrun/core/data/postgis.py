@@ -132,6 +132,13 @@ class PostGISLayerStore:
         table = self._tables.get(layer)
         return False if table is None else self._exists(table)
 
+    def is_loaded(self, layer: str) -> bool:
+        """Whether a loader recorded this layer for this region.
+
+        Not whether the table has rows, which may be another region's.
+        """
+        return self.has_layer(layer) and self.vintage(layer) is not None
+
     def _require_table(self, layer: str) -> str:
         table = self._tables.get(layer)
         if table is None:

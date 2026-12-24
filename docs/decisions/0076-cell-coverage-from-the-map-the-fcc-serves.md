@@ -41,7 +41,8 @@ with no tile where others have one has filed nothing there.
 
 **Two faults went with it.** A database whose coverage table was loaded for *another* region gave
 an empty answer, and every route here read as dark from end to end; an empty answer with nothing
-recorded as loaded now falls to the map. And the route summary gives the longest gap per carrier,
+recorded as loaded now falls to the map. (`LayerStore.is_loaded`; a file with
+features anywhere counts as loaded, so one that shows nothing on this road is the answer.) And the route summary gives the longest gap per carrier,
 because a runner carries one phone, not four.
 
 ## What would make us revisit

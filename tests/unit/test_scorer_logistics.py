@@ -83,6 +83,9 @@ class _Layers:
     def has_layer(self, layer: str) -> bool:
         return layer in self._frames
 
+    def is_loaded(self, layer: str) -> bool:
+        return self._vintage is not None
+
     def vintage(self, layer: str) -> str | None:
         return self._vintage
 
