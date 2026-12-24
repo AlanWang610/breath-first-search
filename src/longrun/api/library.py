@@ -143,7 +143,7 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
     @app.get("/api/plans/{plan_id}/export/{fmt}")
     async def export(
         plan_id: str, fmt: Literal["md", "html", "gpx", "fit", "tcx"], version: int | None = None
-    ) -> Response:
+    ) -> Any:
         """The plan as a file to keep: a sheet, or a course for a watch."""
         path = _stored_at(plan_id)
         try:
