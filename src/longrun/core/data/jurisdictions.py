@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from longrun.core.models.jurisdiction import (
     Jurisdiction,
@@ -39,7 +40,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.features import FeatureKind
-    from longrun.core.models.geometry import Route
+    from longrun.core.models.geometry import Corridor, Route
 
 #: TIGER levels, coarsest first. Order matters twice: `within` is built by walking it, and
 #: a coarse jurisdiction has to be resolved before a finer one can be told it sits inside.
@@ -394,10 +395,24 @@ class JurisdictionScan:
         return [j for j in self.jurisdictions if j.level == level]
 
 
+#: The last line scanned, per layer store - so per plan. Closures, trail status and access
+#: hours each ask about the line being scored, and the answer is a pure function of it.
+_SCANNED: WeakKeyDictionary[Any, tuple[Corridor, JurisdictionScan]] = WeakKeyDictionary()
+
+
 def route_jurisdictions(route: Route, ctx: ScorerContext) -> JurisdictionScan:
     """The store-backed wrapper. Never raises; a missing layer is a reason."""
     from longrun.core.geo.segments import corridor
 
+    box = corridor(route, buffer_m=PARK_BUFFER_M)
+    held = _SCANNED.get(ctx.layers)
+    if held is None or held[0] != box:
+        held = (box, _scan(route, box, ctx))
+        _SCANNED[ctx.layers] = held
+    return held[1]
+
+
+def _scan(route: Route, box: Corridor, ctx: ScorerContext) -> JurisdictionScan:
     boundaries = None
     parks = None
     reasons: list[str] = []
@@ -408,7 +423,7 @@ def route_jurisdictions(route: Route, ctx: ScorerContext) -> JurisdictionScan:
         reasons.append(f"no boundaries layer: {_describe(exc)}")
 
     try:
-        parks = ctx.layers.polygons_intersecting(corridor(route, buffer_m=PARK_BUFFER_M), "parks")
+        parks = ctx.layers.polygons_intersecting(box, "parks")
     except Exception as exc:  # noqa: BLE001
         reasons.append(f"no parks layer: {_describe(exc)}")
 

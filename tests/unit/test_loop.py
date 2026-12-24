@@ -906,3 +906,19 @@ def test_what_the_cache_now_holds_is_not_counted_against_the_next_round() -> Non
     manifest.record(ToolCall(tool="graphhopper.map_match", elapsed_s=3.0))
     manifest.record(ToolCall(tool="nws.gridpoints", elapsed_s=9.0, cached=True))
     assert _repeat_cost_s(40.0, manifest) == 20.0
+    assert _repeat_cost_s(40.0, manifest, held_s=5.0) == 15.0
+    assert _repeat_cost_s(40.0, manifest, held_s=19.0) == 10.0  # never nothing
+
+
+def test_a_round_is_priced_by_what_a_candidate_took_and_not_by_the_first_pass() -> None:
+    """88 km in Kansas City: 60 s for the first pass, 24 for a detour, and the loop stopped
+    after one round with 63 s of its 180 left (ADR 0090)."""
+    from longrun.agent.loop import _Search
+
+    search = _Search(pass_s=60.0, first_length_m=88_000.0)
+    search.saw_pass(24.0)
+    assert search.pass_s == 24.0
+    # From there on it is the slowest: a machine that got busier stays busy.
+    search.saw_pass(31.0)
+    search.saw_pass(20.0)
+    assert search.pass_s == 31.0

@@ -13,6 +13,7 @@ import geopandas as gpd
 import pytest
 from shapely.geometry import LineString, Point
 
+from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, LayerNotFound
 from longrun.core.data.frames import frame_tags, tagged_rows
 from longrun.core.data.live import RegionLayerStore
@@ -115,7 +116,9 @@ def test_a_fixture_is_read_as_it_stands(tmp_path: Path) -> None:
     assert reads_files(tmp_path)
 
     budget = Budget()
-    with _layers_for(_route(-94.6, -94.5), tmp_path, SnapshotPins(), False, budget) as (layers, _):
+    with _layers_for(
+        _route(-94.6, -94.5), tmp_path, SnapshotPins(), False, budget, SqliteCache()
+    ) as (layers, _):
         assert isinstance(layers, FileLayerStore)
     assert budget.degradation == []
 
@@ -123,7 +126,9 @@ def test_a_fixture_is_read_as_it_stands(tmp_path: Path) -> None:
 def test_a_plan_with_no_map_says_so(tmp_path: Path) -> None:
     """No database here (`conftest`), and the plan has to carry that rather than look clean."""
     budget = Budget()
-    with _layers_for(_route(-94.6, -94.5), tmp_path, SnapshotPins(), False, budget) as (layers, _):
+    with _layers_for(
+        _route(-94.6, -94.5), tmp_path, SnapshotPins(), False, budget, SqliteCache()
+    ) as (layers, _):
         assert isinstance(layers, FileLayerStore)
     assert len(budget.degradation) == 1 and "no map layers" in budget.degradation[0]
 

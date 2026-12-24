@@ -265,7 +265,7 @@ def plan_route(
     scored = _score(pad, request, ctx, start_at=start_at, router=matcher, manifest=manifest)
     first_line, first_locks = scored.route, list(request.locked)
     search = _Search(
-        pass_s=_repeat_cost_s(ctx.budget.elapsed_s - began, manifest),
+        pass_s=_repeat_cost_s(ctx.budget.elapsed_s - began, manifest, ctx.budget.held_s),
         first_length_m=scored.route.length_m,
     )
 
@@ -330,9 +330,7 @@ def plan_route(
                 span=stretch.widest,
                 sites=sites,
             )
-            # The slowest pass seen, not the first: a machine that has got busier is one the
-            # next round has to fit on.
-            search.pass_s = max(search.pass_s, (ctx.budget.elapsed_s - began) / len(proposals))
+            search.saw_pass((ctx.budget.elapsed_s - began) / len(proposals))
         else:
             assert pad.route is not None
             pad.attempts.append(
@@ -411,12 +409,25 @@ class _Search:
     """What the rounds have already spent and learned. Not persisted: it describes a search,
     and the scratchpad describes a plan."""
 
+    #: What scoring one more line costs. An estimate until a round has scored one.
     pass_s: float
     first_length_m: float
+    timed: bool = False
     tried: list[tuple[float, float]] = field(default_factory=list)
     misses: Counter[str] = field(default_factory=Counter)
     tries: int = 0
     start_choice: StartChoice | None = None
+
+    def saw_pass(self, seconds: float) -> None:
+        """Take a candidate's own time over the estimate, then the slowest seen.
+
+        The first pass reads every table and warps every raster, and an estimate from it is
+        two or three times what a detour costs: an 88 km loop stopped after one round with
+        63 s in hand. The slowest after that, because a machine that has got busier is one
+        the next round has to fit on.
+        """
+        self.pass_s = max(self.pass_s, seconds) if self.timed else seconds
+        self.timed = True
 
     def missed(self, scorer: str, *, scored_any: bool) -> None:
         self.tries += 1
@@ -440,19 +451,20 @@ class _Search:
 # --- the steps ---------------------------------------------------------------
 
 
-def _repeat_cost_s(first_pass_s: float, manifest: Manifest) -> float:
-    """What another pass will cost: the first, less the fetches the cache now answers.
+def _repeat_cost_s(first_pass_s: float, manifest: Manifest, held_s: float = 0.0) -> float:
+    """What another pass will cost: the first, less what this plan now holds.
 
     A forecast or a closure feed is fetched once a plan. Counting that against every later
     pass left a 10 km run in Portland with six hard crossings, 108 s in hand and no round
-    tried. A router call names a line, and the next line is new, so those stay in.
+    tried. A router call names a line, and the next line is new, so those stay in. `held_s` is
+    the same for the skylines, which belong to the ground and not to the line.
     """
     fetched = sum(
         call.elapsed_s
         for call in manifest.tool_calls
         if not call.cached and "." in call.tool and not call.tool.startswith("graphhopper.")
     )
-    return max(first_pass_s - fetched, first_pass_s / 4)
+    return max(first_pass_s - fetched - held_s, first_pass_s / 4)
 
 
 def _fresh(

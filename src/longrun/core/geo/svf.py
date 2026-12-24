@@ -132,6 +132,7 @@ def corridor_horizons(
     held = skylines.setdefault((config, cell_m, layers), {})
     fresh = [index for index, key in enumerate(keys) if key not in held]
     if fresh:
+        began = ctx.budget.elapsed_s
         wanted = route.model_copy(update={"points": [route.points[index] for index in fresh]})
         # No corridor either side: rays start from the route's own points, so the search
         # radius is all the ground a tile needs, and the 400 m the tiler adds by default is
@@ -154,6 +155,7 @@ def corridor_horizons(
             for spec, cast_here in zip(specs, pool.map(cast, specs), strict=True):
                 for index, skyline in zip(spec.point_indices, cast_here, strict=True):
                     held[keys[fresh[index]]] = skyline
+        ctx.budget.held_s += ctx.budget.elapsed_s - began
 
     contributions: list[LayerContribution] = []
     tiles: set[int] = set()

@@ -123,10 +123,34 @@ def _write_layer(frame: GeoDataFrame, path: Path) -> int:
         seen.add(lowered)
         keep.append(column)
     trimmed = frame[keep]
-    if path.exists():
-        path.unlink()
+    packed = path.with_name(f"{path.name}.zip")
+    # Both, or a layer that crossed the line since the last freeze would leave its old copy
+    # beside the new one, and the store reads the unzipped one first.
+    for stale in (path, packed):
+        stale.unlink(missing_ok=True)
     trimmed.to_file(path, driver="GPKG")
+    if path.stat().st_size > PACK_ABOVE_BYTES:
+        pack_layer(path)
     return len(trimmed)
+
+
+#: A frozen layer over this is committed zipped. Smaller ones are left as they are: `ogrinfo`
+#: and a database browser open a plain GeoPackage, and there is nothing to save.
+PACK_ABOVE_BYTES = 1024 * 1024
+
+
+def pack_layer(path: Path) -> Path:
+    """Replace a GeoPackage with a zip of it, the same bytes whenever it is packed."""
+    from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+    packed = path.with_name(f"{path.name}.zip")
+    # A fixed date, or packing one layer twice would be a change to commit.
+    member = ZipInfo(path.name, (1980, 1, 1, 0, 0, 0))
+    member.compress_type = ZIP_DEFLATED
+    with ZipFile(packed, "w") as archive:
+        archive.writestr(member, path.read_bytes(), compresslevel=9)
+    path.unlink()
+    return packed
 
 
 def _is_simple(column: Any) -> bool:

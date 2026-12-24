@@ -73,6 +73,7 @@ import re
 from bisect import bisect_right
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
+from weakref import WeakKeyDictionary
 
 import numpy as np
 from pydantic import BaseModel, Field, PrivateAttr
@@ -643,6 +644,10 @@ def _producer(ctx: ScorerContext, call: Callable[[], Any]) -> Callable[[], Any]:
     return run
 
 
+#: Gridpoints already parsed, per cache - so per plan.
+_PARSED: WeakKeyDictionary[Any, dict[tuple[Any, ...], list[HourlyPoint]]] = WeakKeyDictionary()
+
+
 def _nws_site(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteForecast:
     """Ask NWS for one site: `/points` for the grid cell, then the raw gridpoint."""
     agent = user_agent()
@@ -678,8 +683,14 @@ def _nws_site(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteForecast
             lambda: _get_json(f"{NWS_ROOT}/gridpoints/{office}/{grid_x},{grid_y}", None, headers),
         ),
     )
-    hours = parse_nws_gridpoint(payload or {})
-    if not hours:
+    # Five scorers ask for the forecast in every pass, and a gridpoint is a week of hours in
+    # a dozen fields.
+    parsed = _PARSED.setdefault(ctx.cache, {})
+    key = (office, grid_x, grid_y, day)
+    hours = parsed.get(key) or parse_nws_gridpoint(payload or {})
+    if hours:
+        parsed[key] = hours
+    else:
         return SiteForecast(site=site, reason="NWS gridpoint carried no usable hours")
     return SiteForecast(
         site=site, provider="nws", provider_detail=f"{office}/{grid_x},{grid_y}", hours=hours

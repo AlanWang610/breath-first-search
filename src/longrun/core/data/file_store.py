@@ -42,7 +42,9 @@ WGS84 = "EPSG:4326"
 #: compact and it is exactly what the database returned. GeoJSON exists for the *synthetic*
 #: goldens, whose entire value is that a reviewer can read every tag in a diff and check the
 #: expectation by hand; a GeoPackage is a binary blob and `.gitattributes` treats it as one.
-LAYER_SUFFIXES = (".gpkg", ".geojson")
+#: A zipped GeoPackage is the same file at a fifth of the size: a wide tag table is mostly
+#: nulls, SQLite stores each one, and GDAL reads it through the archive (ADR 0091).
+LAYER_SUFFIXES = (".gpkg", ".gpkg.zip", ".geojson")
 
 
 class LayerNotFound(FileNotFoundError):

@@ -489,3 +489,47 @@ def test_a_windowed_read_returns_a_transform_that_describes_its_array(tmp_path: 
         assert abs(offset_px - round(offset_px)) < 1e-9, (
             f"{axis} origin is {offset_px:.4f} pixels from the source origin, not a whole one"
         )
+
+
+# --- zipped layers (ADR 0091) -------------------------------------------------
+
+
+def test_a_large_layer_is_frozen_zipped_and_reads_back_the_same(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    from longrun.cli import freeze
+
+    ways = gpd.GeoDataFrame(
+        {"way_id": [1, 2], "highway": ["residential", None]},
+        geometry=[LineString([(-94.6, 39.0), (-94.6, 39.01)]), LineString([(0, 0), (1, 1)])],
+        crs="EPSG:4326",
+    )
+    path = tmp_path / "ways.gpkg"
+    assert freeze._write_layer(ways, path) == 2 and path.exists()
+    plain = FileLayerStore(tmp_path)._load("ways")
+
+    monkeypatch.setattr(freeze, "PACK_ABOVE_BYTES", 0)
+    freeze._write_layer(ways, path)
+    # One file, or the store would read whichever copy the last freeze left behind.
+    assert [p.name for p in tmp_path.iterdir()] == ["ways.gpkg.zip"]
+    store = FileLayerStore(tmp_path)
+    assert store.has_layer("ways")
+    zipped = store._load("ways")
+    assert zipped.equals(plain) and list(zipped.columns) == list(plain.columns)
+
+    monkeypatch.undo()
+    freeze._write_layer(ways, path)
+    assert [p.name for p in tmp_path.iterdir()] == ["ways.gpkg"]
+
+
+def test_packing_a_layer_twice_gives_the_same_bytes(tmp_path: Path) -> None:
+    from longrun.cli.freeze import pack_layer
+
+    packed = []
+    for _ in range(2):
+        (tmp_path / "nodes.gpkg").write_bytes(b"x" * 4000)
+        packed.append(pack_layer(tmp_path / "nodes.gpkg").read_bytes())
+    assert packed[0] == packed[1] and len(packed[0]) < 400

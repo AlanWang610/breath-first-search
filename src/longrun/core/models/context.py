@@ -113,6 +113,9 @@ class Budget:
     #: Written by whatever hit the ceiling - the adapter registry, since M17 - because the
     #: budget is the one object every such caller already holds.
     degradation: list[str] = field(default_factory=list)
+    #: Seconds spent on work this plan holds and will not do again - casting the skylines of
+    #: the ground it crosses. What is left is what scoring another line would cost.
+    held_s: float = 0.0
     #: Set when the budget is constructed, which is when the plan starts.
     started_at: float = field(default_factory=time.perf_counter, repr=False)
 
