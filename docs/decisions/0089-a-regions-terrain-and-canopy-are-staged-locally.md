@@ -78,9 +78,14 @@ snapshot it was frozen with and replays as before.
 
 ## Consequences
 
-* GraphHopper measures distance along the slope once a graph has heights, so its figure for a
-  route is longer than the flat one: 0.1% in the Ozarks, the hilliest region here.
-
+* GraphHopper measures length along the slope once a graph has heights: about 0.1% longer, 0.4% on
+  the worst Portland route. Where two streets were equal to a rounding, that can choose the other
+  one. Measured against the flat graphs: 131 of 150 random Kansas City routes and 97 of 100 in
+  Portland are the same line, and over 117 more in Kansas City a different line never cost more
+  than 0.09% extra.
+* `deploy/graphhopper/scripts/verify_slopes.py` reads the staged ground under both ends of every
+  stretch of the verify pairs. 330 of 330 match in the Ozarks, Kansas City and Portland, and a term
+  that avoids 6% steers every city pair.
 * Remote reads keep ADR 0007's rules, and now name every tile the route has a point in.
 * A staged region is refreshed yearly (ADR 0088). 3DEP is rewritten in place, so its vintage is
   the newest `Last-Modified` among its tiles.
