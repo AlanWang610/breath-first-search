@@ -181,9 +181,13 @@ def resupply_schedule(
     heat = _wbgt_by_minute(prior, segments, etas)
     gaps = {name: _gaps(sorted(marks), total_min, heat) for name, marks in open_at.items()}
     longest = {name: max(found, key=lambda g: g.minutes) for name, found in gaps.items()}
-    water_max = float(ctx.profile.water_gap_max_min.value)
+    # A profile may set a tolerance of none at all; there is nothing under that to set.
+    water_max = max(float(ctx.profile.water_gap_max_min.value), 0.0)
+    toilet_max = max(float(ctx.profile.toilet_gap_max_min.value), 0.0)
     # The gap nearest its own limit, which in the heat need not be the longest.
-    tightest = max(gaps["water"], key=lambda g: g.minutes / heat_scaled(water_max, g.wbgt))
+    tightest = max(
+        gaps["water"], key=lambda g: g.minutes / max(heat_scaled(water_max, g.wbgt), 1.0)
+    )
     confidence = UNKNOWN_HOURS_CONFIDENCE if unknown_hours else 1.0
 
     result = ScorerResult(name=name, waypoints=found_places)
@@ -227,7 +231,7 @@ def resupply_schedule(
         gaps["water"],
         gaps["toilet"],
         water_max=water_max,
-        toilet_max=float(ctx.profile.toilet_gap_max_min.value),
+        toilet_max=toilet_max,
     )
 
     record_coverage(

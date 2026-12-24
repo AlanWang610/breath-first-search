@@ -58,3 +58,50 @@ def test_every_dry_gap_is_flagged_where_it_starts() -> None:
 @pytest.mark.parametrize("wbgt", [None, 20.0])
 def test_unknown_heat_shortens_nothing(wbgt: float | None) -> None:
     assert not _flags([85.0, 170.0, 255.0], [wbgt] * 10)
+
+
+@pytest.mark.parametrize("tolerance", [0.0, -5.0])
+def test_a_runner_who_tolerates_no_dry_gap_is_told_of_every_one(
+    tmp_path: Any, tolerance: float
+) -> None:
+    """The hard floor went unevaluated: the scorer died dividing by the tolerance."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.data.file_store import FileLayerStore, FileRasterStore
+    from longrun.core.models.context import Budget, FrozenClock, ScorerContext
+    from longrun.core.models.coverage import CoverageManifest
+    from longrun.core.models.geometry import Route, RoutePoint
+    from longrun.core.models.profile import PreferenceProfile
+    from longrun.core.scorers.resupply_schedule import resupply_schedule
+
+    gpd.GeoDataFrame(
+        {"kind": ["drinking_water"], "amenity": ["drinking_water"]},
+        geometry=[Point(-94.6 + 8 * 0.01, 39.0)],
+        crs="EPSG:4326",
+    ).to_file(tmp_path / "amenities.geojson", driver="GeoJSON")
+    route = Route(
+        id="r",
+        points=[
+            RoutePoint(lat=39.0, lon=-94.6 + i * 0.01, cum_dist_m=i * 865.0) for i in range(11)
+        ],
+    )
+    segments = [s.model_copy(update={"cum_start_m": s.index * 865.0}) for s in SEGMENTS]
+    unset = PreferenceProfile()
+    entry = unset.water_gap_max_min.model_copy(update={"value": tolerance})
+    profile = unset.model_copy(update={"water_gap_max_min": entry})
+    ctx = ScorerContext(
+        layers=FileLayerStore(tmp_path),
+        rasters=FileRasterStore(tmp_path),
+        cache=SqliteCache(offline=True),
+        clock=FrozenClock(START),
+        coverage=CoverageManifest(),
+        profile=profile,
+        budget=Budget(),
+        utc_offset_hours=-5.0,
+    )
+    result = resupply_schedule(route, segments, ctx, ETAS, prior=_heat([10.0] * 10))
+    dry = [f for f in result.flags if f.reason_code.startswith("dry_gap")]
+    # Four hours to the one fountain and one after it: a floor broken, and a tolerance.
+    assert [f.kind for f in dry] == [FlagKind.HARD, FlagKind.SOFT]
