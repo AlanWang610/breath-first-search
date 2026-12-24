@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
+from longrun.core.export.sheet_html import render_html
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.dem import ElevationProfile
 from longrun.core.models.context import Budget
@@ -239,3 +240,41 @@ def test_a_scraped_record_carries_its_confidence() -> None:
     assert "(tier 4, confidence 0.5)" in str(entry)
     official = entry.model_copy(update={"tier": 1, "confidence": 1.0})
     assert str(official).endswith("(tier 1)")
+
+
+def _air(**values: float | str | None) -> ScorerResult:
+    return ScorerResult(
+        name="air_quality",
+        measurements=[
+            SegmentMeasurement(segment_id="s00000", values=dict(values)),
+            SegmentMeasurement(segment_id="route", values={"source": "AirNow forecast"}),
+        ],
+    )
+
+
+def test_both_sheets_have_the_hours_and_the_air_though_nothing_flags_it() -> None:
+    """Scope 9 asks the same contents of both formats. Air quality never flags, so the
+    flagged segments could not carry it."""
+    heat = ScorerResult(
+        name="heat_stress",
+        measurements=[
+            SegmentMeasurement(segment_id="s00000", values={"wbgt_c": 27.4, "temp_c": 31.0})
+        ],
+    )
+    air = _air(us_aqi=104.0, pm2_5_ug_m3=18.24, observed_pm2_5_ug_m3=22.0)
+    plan = _plan(results=[heat, air])
+    markdown, page = render_markdown(plan), render_html(plan)
+
+    said = (
+        "US AQI up to 104, from AirNow forecast; PM2.5 up to 18.2 ug/m3 expected; "
+        "22.0 ug/m3 at the nearest monitor when this was planned. Measured only"
+    )
+    assert said in markdown and said in page.split("<script")[0] + page.split("</script>")[-1]
+    row = next(line for line in markdown.splitlines() if "27.4 C" in line)
+    assert row.split(" | ")[2:4] == ["31 C", "27.4 C"]
+    assert "<th>Max WBGT</th>" in page and "<td>27.4 C</td>" in page
+
+
+def test_air_nobody_measured_is_said_to_be_not_established() -> None:
+    assert "Air quality: not established." in render_markdown(_plan())
+    assert "Air quality: not established." in render_markdown(_plan(results=[_air(us_aqi=None)]))
