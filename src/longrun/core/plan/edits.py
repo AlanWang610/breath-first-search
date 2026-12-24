@@ -246,6 +246,20 @@ def carrier(plan: Plan) -> Scratchpad:
     )
 
 
+def avoid_areas(pad: Scratchpad) -> list[dict[str, Any]]:
+    """The areas a line drawn now must stay out of: the policy's and the request's, once each."""
+    import json
+
+    areas: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for area in [*pad.policy.avoid_polygons, *pad.request.avoid_polygons]:
+        key = json.dumps(area, sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            areas.append(area)
+    return areas
+
+
 def redraw(
     pad: Scratchpad,
     router: Router,
@@ -273,20 +287,11 @@ def redraw(
     rather than leaving half of it drawn without them. Deduplicated on the serialised area
     so that a polygon already resolved into the policy is not sent twice.
     """
-    import json
-
     request = pad.request
     if request.start is None or request.end is None:
         raise NotAnEdit("a redraw needs a start and an end; this request has neither")
     waypoints: list[LatLon] = [request.start, *request.via, request.end]
-
-    areas: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for area in [*pad.policy.avoid_polygons, *request.avoid_polygons]:
-        key = json.dumps(area, sort_keys=True)
-        if key not in seen:
-            seen.add(key)
-            areas.append(area)
+    areas = avoid_areas(pad)
 
     drawn = router.route(
         waypoints,
@@ -300,6 +305,7 @@ def redraw(
 
 __all__ = [
     "NotAnEdit",
+    "avoid_areas",
     "carrier",
     "distance_along",
     "insert_via",
