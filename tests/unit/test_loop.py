@@ -861,3 +861,48 @@ def test_the_spot_check_sees_the_worst_segments_of_the_finished_line(
     assert len(seen) == len(set(seen)) == len({f.segment_id for f in plan.residual_flags})
     assert plan.observations[0].answer == "yes"
     assert not any("step 8 skipped" in note for note in plan.manifest.degradation)
+
+
+def test_one_detour_cut_from_two_pins_is_one_choice() -> None:
+    """A live 15 km loop was offered the same detour twice, its points a few metres apart."""
+    from longrun.agent.loop import _same_line
+
+    line = _route()
+    shifted = line.model_copy(
+        update={
+            "points": [
+                line.points[0],
+                *(
+                    p.model_copy(
+                        update={
+                            "lat": (p.lat + q.lat) / 2,
+                            "lon": (p.lon + q.lon) / 2,
+                            "cum_dist_m": (p.cum_dist_m + q.cum_dist_m) / 2,
+                        }
+                    )
+                    for p, q in zip(line.points[:-1], line.points[1:], strict=True)
+                ),
+                line.points[-1],
+            ]
+        }
+    )
+    assert _same_line(line, shifted)
+
+    middle = len(line.points) // 2
+    bent = [
+        p.model_copy(update={"lat": p.lat + 0.0005}) if abs(i - middle) < 4 else p
+        for i, p in enumerate(line.points)
+    ]
+    assert not _same_line(line, line.model_copy(update={"points": bent}))
+
+
+def test_what_the_cache_now_holds_is_not_counted_against_the_next_round() -> None:
+    from longrun.agent.loop import _repeat_cost_s
+    from longrun.core.models.plan import Manifest, ToolCall
+
+    manifest = Manifest()
+    manifest.record(ToolCall(tool="nws.points", elapsed_s=20.0))
+    manifest.record(ToolCall(tool="microclimate", elapsed_s=21.0))
+    manifest.record(ToolCall(tool="graphhopper.map_match", elapsed_s=3.0))
+    manifest.record(ToolCall(tool="nws.gridpoints", elapsed_s=9.0, cached=True))
+    assert _repeat_cost_s(40.0, manifest) == 20.0

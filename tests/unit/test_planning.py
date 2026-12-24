@@ -418,7 +418,7 @@ def test_a_start_at_a_transit_stop(engine: Any, tmp_path: Path) -> None:
     root = tmp_path / "empty"
     root.mkdir()
     frame = geopandas.GeoDataFrame(
-        {"stop_name": ["Embarcadero Station", "Embarcadero & Folsom"]},
+        {"name": ["Embarcadero Station", "Embarcadero & Folsom"]},
         geometry=[Point(-122.3970, 37.7929), Point(-122.3900, 37.7900)],
         crs="EPSG:4326",
     )
