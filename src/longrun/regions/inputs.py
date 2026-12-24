@@ -8,7 +8,7 @@ The spec already says where a feed comes from; `osm_sources` says it for the ext
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -101,6 +101,40 @@ def _newer(target: Path, sources: list[Path]) -> bool:
     return all(target.stat().st_mtime >= source.stat().st_mtime for source in sources)
 
 
+def fetch_feed(
+    name: str,
+    urls: Sequence[str],
+    path: Path,
+    *,
+    log: Log = print,
+    get: Callable[..., bool] = fetch,
+) -> str | None:
+    """One feed from the first of `urls` that answers with a GTFS zip, or why none did.
+
+    One line, whatever the server wrote: it goes into a build record and a spec's comments,
+    where the second line of an HTTP error once became a YAML key.
+    """
+    import httpx
+
+    from longrun.core.data.gtfs import FeedNotAZip, check_feed
+
+    incoming = path.with_name(f"~{path.name}")
+    refused: list[str] = []
+    for url in urls:
+        try:
+            get(url, incoming)
+            check_feed(incoming)
+        except (httpx.HTTPError, OSError, ValueError, FeedNotAZip) as exc:
+            incoming.unlink(missing_ok=True)
+            refused.append(" ".join(str(exc).split()) or type(exc).__name__)
+            continue
+        incoming.replace(path)
+        where = f" from the mirror, {url}" if refused else ""
+        log(f"  gtfs {name}: fetched{where}, {path.stat().st_size / 1e6:.1f} MB")
+        return None
+    return "; ".join(refused)
+
+
 def fetch_feeds(
     spec: RegionSpec,
     *,
@@ -113,25 +147,16 @@ def fetch_feeds(
     A feed that fails keeps the zip it had. One publisher's outage is not a reason to lose the
     others, and the caller reports the line.
     """
-    import httpx
-
-    from longrun.core.data.gtfs import FeedNotAZip, check_feed
-
     failed: list[str] = []
     for name, feed in sorted(spec.gtfs.items()):
-        if feed.url is None or (feed.path.exists() and not refresh):
+        urls = [url for url in (feed.url, feed.mirror_url) if url]
+        if not urls or (feed.path.exists() and not refresh):
             continue
-        incoming = feed.path.with_name(f"~{feed.path.name}")
-        try:
-            get(feed.url, incoming)
-            check_feed(incoming)
-            incoming.replace(feed.path)
-            log(f"  gtfs {name}: fetched, {feed.path.stat().st_size / 1e6:.1f} MB")
-        except (httpx.HTTPError, OSError, ValueError, FeedNotAZip) as exc:
-            incoming.unlink(missing_ok=True)
+        why = fetch_feed(name, urls, feed.path, log=log, get=get)
+        if why is not None:
             kept = "the older copy stays" if feed.path.exists() else "it is not loaded"
-            failed.append(f"gtfs {name} did not download ({exc}); {kept}")
+            failed.append(f"gtfs {name} did not download ({why}); {kept}")
     return failed
 
 
-__all__ = ["fetch", "fetch_extract", "fetch_feeds"]
+__all__ = ["fetch", "fetch_extract", "fetch_feed", "fetch_feeds"]

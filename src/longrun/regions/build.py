@@ -10,9 +10,8 @@ step 2 names, all load per region here — OSM, TIGER, NHD, PAD-US, GTFS, Overtu
 (buildings by ADR 0088, places by ADR 0078) and, since M31, **HPMS**, in its own step: ADR
 0012 found no unauthenticated endpoint in September, and `geo.dot.gov` has since published
 one per state (`regions/hpms.py`). And `cell_coverage`, which §13 does not list but §7.7
-needs, has had a loader since M13.4 and no file to feed it: the FCC download needs no
-credential and its CDN 403s every non-browser request, so the file is an errand and a region
-spec names it.
+needs, is read at plan time from the FCC's public LTE map of May 2021 (ADR 0076); the current
+file is a browser download, which a region spec may name and this build then loads.
 
 A build that quietly produced a region missing layers would be a build whose output nobody
 could reason about, so each absence is a named line with its own reason, and step 5's
@@ -68,9 +67,9 @@ WGS84 = 4326
 #: A constant rather than a literal because the wrong version of this sentence survived in
 #: one place precisely by being a literal in a list.
 FCC_ERRAND_REASON = (
-    "fcc_bdc (no file named in the spec's `cell_coverage`; the FCC download needs no "
-    "credential and its CDN 403s every non-browser request, so it is a manual step - "
-    "see core.data.national.load_fcc_bdc)"
+    "fcc_bdc (no file named in the spec's `cell_coverage`, so plans read the FCC's public LTE "
+    "map of May 2021 instead - ADR 0076; the current file is a browser download, see "
+    "deploy/README.md)"
 )
 
 #: Step names, in the order scope 13 lists them — with one inversion, recorded in ADR 0025.
@@ -983,7 +982,8 @@ def coverage_report(ctx: BuildContext) -> list[str]:
     lines: list[str] = []
     for layer, table in sorted(DEFAULT_LAYER_TABLES.items()):
         if not store.has_layer(layer):
-            lines.append(f"{layer}: ABSENT ({table} does not exist)")
+            why = "plans read the FCC's 2021 LTE map" if layer == "cell_coverage" else "no table"
+            lines.append(f"{layer}: ABSENT ({table}: {why})")
             continue
         with ctx.connection.cursor() as cursor:
             cursor.execute(

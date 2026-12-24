@@ -74,8 +74,9 @@ gtfs:
 #   - gtfs: Rider Express (mdb-mdb-1871): status inactive
 #   - gtfs: Sunset Empire Transportation District (mdb-tld-4211): its box is 30x the region's - an intercity operator, not loaded
 
-# FCC mobile coverage cannot be fetched (deploy/README.md); `cell_coverage` stays empty
-# until a person downloads it.
+# Cell coverage is the FCC's 2021 LTE map unless `cell_coverage` names a newer file
+# (deploy/README.md, ADR 0076).
+
 # Pairs `verify_lts_routing.py` checks the lts encoded value steers: each one's direct line
 # runs along or across an arterial a runner would rather not (US-26 Powell, MLK Jr Blvd).
 verify_pairs:

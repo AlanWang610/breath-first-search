@@ -102,6 +102,31 @@ def test_a_feed_that_fails_keeps_the_zip_it_had(tmp_path: Path) -> None:
     assert [p.name for p in tmp_path.glob("~*")] == []
 
 
+def test_a_dead_address_falls_back_to_the_catalogs_copy(tmp_path: Path) -> None:
+    """Columbia, Missouri's feed is active in the catalog and 404 at the city's own site."""
+    import httpx
+
+    asked: list[str] = []
+
+    def get(url: str, target: Path, **_: Any) -> bool:
+        asked.append(url)
+        if "city" in url:
+            raise httpx.HTTPError("404 Not Found\nFor more information check: https://x.invalid")
+        with zipfile.ZipFile(target, "w") as archive:
+            for member in ("stops.txt", "trips.txt", "stop_times.txt", "routes.txt"):
+                archive.writestr(member, "x\n")
+        return True
+
+    said: list[str] = []
+    here = tmp_path / "bus.zip"
+    urls = ["https://city.invalid/g.zip", "https://mirror.invalid/latest.zip"]
+    assert inputs.fetch_feed("bus", urls, here, log=said.append, get=get) is None
+    assert asked == urls and here.exists() and "from the mirror" in said[0]
+
+    why = inputs.fetch_feed("bus", urls[:1], tmp_path / "none.zip", log=said.append, get=get)
+    assert why is not None and "\n" not in why
+
+
 # --- age ---------------------------------------------------------------------
 
 

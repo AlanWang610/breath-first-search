@@ -975,6 +975,7 @@ def region_init(
     if fetch and extracts:
         from longrun.regions.clip import clip_extracts
         from longrun.regions.inputs import fetch as download
+        from longrun.regions.inputs import fetch_feed
 
         sources: list[Path] = []
         for extract in extracts:
@@ -990,12 +991,14 @@ def region_init(
             log=lambda line: typer.echo(f"  {line}"),
         ).size_mb
         for feed in feeds:
-            target = Path(f"data/gtfs/{name}/{feed.key}.zip")
-            try:
-                download(feed.url, target)
-                typer.echo(f"  gtfs {feed.key}: {target.stat().st_size / 1e6:.1f} MB")
-            except (httpx.HTTPError, OSError, ValueError) as exc:
-                notes.append(f"gtfs: {feed.key} did not download ({exc}); its entry stays")
+            why = fetch_feed(
+                feed.key,
+                [url for url in (feed.url, feed.mirror_url) if url],
+                Path(f"data/gtfs/{name}/{feed.key}.zip"),
+                log=typer.echo,
+            )
+            if why is not None:
+                notes.append(f"gtfs: {feed.key} did not download ({why}); its entry stays")
 
     port = derive.next_port(entry.port for key, entry in registry.items() if key != name)
     xmx = derive.heap_for(extract_mb)
