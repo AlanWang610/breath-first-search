@@ -12,6 +12,8 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime, timedelta
 from io import BytesIO
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -24,10 +26,21 @@ from longrun.core.export.course import (
     select_for_device,
     short_name,
 )
-from longrun.core.export.fit import COURSE_POINT_TYPE, FIT_EPOCH, crc16, fit_course
+from longrun.core.export.fit import (
+    COURSE_POINT_TYPE,
+    FIT_EPOCH,
+    TURN_POINT_TYPE,
+    crc16,
+    fit_course,
+)
+from longrun.core.export.formats import FORMATS, export_plan
+from longrun.core.export.markers import Interval, distance_markers, parse_interval
 from longrun.core.export.tcx import TCX_NAME_MAX, TCX_POINT_TYPES, tcx_course
 from longrun.core.geo.gpx import gpx_string
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
+from longrun.core.models.plan import Plan
+from longrun.core.models.request import PlanRequest
+from longrun.core.models.routing import Cue, CueSheet
 from longrun.core.models.waypoint import PlanWaypoint
 
 START = datetime(2026, 3, 15, 7, 0)
@@ -219,7 +232,7 @@ def test_every_course_point_type_is_one_fit_defines() -> None:
 
 def test_nothing_degrades_in_fit() -> None:
     """Every WaypointKind has a native member, so the generic fallback is a TCX rule only."""
-    assert set(COURSE_POINT_TYPE) == set(NAME_PREFIX)
+    assert set(COURSE_POINT_TYPE) == set(NAME_PREFIX) - {"turn"}
 
 
 def test_a_written_course_decodes_with_crc_checking_on() -> None:
@@ -321,3 +334,228 @@ def test_both_writers_refuse_a_plan_with_no_etas() -> None:
         fit_course(route, waypoints, etas=[])
     with pytest.raises(ExportError):
         tcx_course(route, waypoints, etas=[])
+
+
+# --- turns, on both courses (scope 7.8: "course points (turns, water, markers)") ----------
+
+
+def _cue(at: float, manoeuvre: str, street: str | None = None) -> Cue:
+    return Cue(
+        cum_dist_m=at,
+        manoeuvre=manoeuvre,
+        text=f"Turn {manoeuvre}" + (f" onto {street}" if street else ""),
+        street_name=street,
+    )
+
+
+CUES = [
+    _cue(0.0, "straight", "Start Street"),
+    _cue(1200.0, "left", "Oak St"),
+    _cue(3000.0, "slight right", "A Very Long Boulevard Name"),
+    _cue(5000.0, "u-turn"),
+    _cue(10_000.0, "arrive"),
+]
+
+
+def _course_points(data: bytes) -> list[tuple[str, str]]:
+    fitdecode = pytest.importorskip("fitdecode")
+    return [
+        (f.get_value("type"), f.get_value("name"))
+        for f in fitdecode.FitReader(BytesIO(data), check_crc=fitdecode.CrcCheck.RAISE)
+        if isinstance(f, fitdecode.FitDataMessage) and f.name == "course_point"
+    ]
+
+
+def test_a_fit_course_carries_the_turns_a_garmin_announces() -> None:
+    """Setting off and arriving are not turns; everything between keeps its direction."""
+    route = _route()
+    data, _ = fit_course(route, [], etas=_etas(route), cues=CUES)
+    assert _course_points(data) == [
+        ("left", "Oak St"),
+        ("slight_right", "SLIGHT R"),
+        ("u_turn", "U-TURN"),
+    ]
+
+
+def test_every_turn_type_is_one_fit_defines() -> None:
+    fitdecode = pytest.importorskip("fitdecode")
+    enum = fitdecode.profile.FIELD_TYPES["course_point"].enum
+    assert enum[TURN_POINT_TYPE["left"]] == "left"
+    assert enum[TURN_POINT_TYPE["sharp right"]] == "sharp_right"
+    assert enum[TURN_POINT_TYPE["keep left"]] == "left_fork"
+    assert enum[TURN_POINT_TYPE["u-turn"]] == "u_turn"
+
+
+def test_a_tcx_course_carries_the_turns_in_the_three_directions_it_has() -> None:
+    route = _route()
+    body, _ = tcx_course(route, [], etas=_etas(route), cues=CUES)
+    assert re.findall(r"<PointType>([^<]*)</PointType>", body) == ["Left", "Right", "Generic"]
+    assert "Turn slight right onto A Very Long Boulevard Name</Notes>" in body
+
+
+def test_the_cap_drops_turns_before_water_and_says_how_many() -> None:
+    route = _route()
+    water = [
+        PlanWaypoint(
+            position=LatLon(lat=37.7749, lon=-122.41),
+            kind="water",
+            label="tap",
+            cum_dist_m=i * 1000.0,
+            scorer="services_along",
+        )
+        for i in range(10)
+    ]
+    cues = [_cue(i * 40.0, "left") for i in range(250)]
+    data, notes = fit_course(route, water, etas=_etas(route), cues=cues)
+    kinds = Counter(kind for kind, _ in _course_points(data))
+    assert kinds == {"water": 10, "left": DEVICE_COURSE_POINT_MAX - 10}
+    assert "60 turn" in notes[0]
+
+
+# --- the clock ----------------------------------------------------------------------------
+
+
+def test_both_courses_store_the_instant_and_not_the_wall_clock() -> None:
+    """07:00 in San Francisco on 15 March is 14:00 UTC. A plan's ETAs are naive local, and
+    written straight out with a `Z` every arrival landed seven hours early on a watch."""
+    fitdecode = pytest.importorskip("fitdecode")
+    route = _route()
+    body, _ = tcx_course(route, [], etas=_etas(route))
+    assert "<Time>2026-03-15T14:00:00Z</Time>" in body
+
+    data, _ = fit_course(route, [], etas=_etas(route), utc_offset_hours=-8.0)
+    record = next(
+        f
+        for f in fitdecode.FitReader(BytesIO(data))
+        if isinstance(f, fitdecode.FitDataMessage) and f.name == "record"
+    )
+    assert record.get_value("timestamp").isoformat() == "2026-03-15T15:00:00+00:00", (
+        "a stated offset wins over the one looked up from the coordinate"
+    )
+
+
+def test_a_course_title_is_never_cut_inside_a_character() -> None:
+    fitdecode = pytest.importorskip("fitdecode")
+    route = _route().model_copy(update={"name": "Kanagawa 神奈川の海岸"})
+    data, _ = fit_course(route, [], etas=_etas(route))
+    course = next(
+        f
+        for f in fitdecode.FitReader(BytesIO(data))
+        if isinstance(f, fitdecode.FitDataMessage) and f.name == "course"
+    )
+    assert course.get_value("name") == "Kanagawa 神奈"
+
+
+# --- distance markers ---------------------------------------------------------------------
+
+
+def test_a_marker_is_where_the_distance_falls_and_not_at_the_next_point() -> None:
+    route = _route(points=11, spacing_m=1000.0)
+    etas = [START + timedelta(minutes=6 * i) for i in range(11)]
+    miles = distance_markers(route, etas, Interval(1, "mi"))
+
+    assert [m.label for m in miles] == ["1 mi", "2 mi", "3 mi", "4 mi", "5 mi", "6 mi"]
+    assert miles[0].cum_dist_m == pytest.approx(1609.344)
+    assert miles[0].position.lon == pytest.approx(-122.4194 + 1.609344 * 0.00114)
+    assert miles[0].eta == START + timedelta(minutes=6 * 1.609344)
+
+
+def test_no_marker_stands_on_the_finish() -> None:
+    route = _route()
+    assert [m.cum_dist_m for m in distance_markers(route, (), Interval(5))] == [5000.0]
+
+
+def test_an_interval_says_its_unit_or_is_refused() -> None:
+    assert parse_interval("5km") == Interval(5, "km")
+    assert parse_interval("0.5 MI") == Interval(0.5, "mi")
+    assert parse_interval("none") is None
+    for text in ("5", "0km", "km", "-1km"):
+        with pytest.raises(ValueError, match="not an interval"):
+            parse_interval(text)
+
+
+def test_a_marker_is_named_by_its_distance_on_the_watch() -> None:
+    """The third marker on a course with one every 5 km is at 15, not at `KM3`."""
+    route = _route(points=201)
+    markers = distance_markers(route, _etas(route), Interval(5))
+    data, _ = fit_course(route, markers, etas=_etas(route))
+    assert _course_points(data) == [("mile_marker", n) for n in ("5KM", "10KM", "15KM")]
+
+
+# --- one function for every door ----------------------------------------------------------
+
+
+def _plan() -> Plan:
+    route = _route()
+    return Plan(
+        id="p1",
+        request=PlanRequest(mode="repair", date=START.date(), start_time=START.time()),
+        route=route.model_copy(update={"name": "Bay / loop", "source": "generated"}),
+        etas=_etas(route),
+        waypoints=[_far_waypoint(route)],
+        cues=CueSheet(cues=CUES, checked=True),
+    )
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_a_plan_exports_in_every_format(fmt: str) -> None:
+    out = export_plan(_plan(), fmt)  # type: ignore[arg-type]
+    assert out.body
+    assert out.filename == f"Bay-loop.{fmt}", "a name a filesystem and a header both take"
+
+
+def test_the_exported_gpx_has_the_markers_and_the_map_credit() -> None:
+    text = export_plan(_plan(), "gpx").body.decode("utf-8")
+    assert "<name>5 km</name>" in text and "<type>marker</type>" in text
+    assert "<type>bailout</type>" in text
+    assert "OpenStreetMap contributors" in text, "scope 14, on a file that travels alone"
+    assert "5 km" not in export_plan(_plan(), "gpx", markers=None).body.decode("utf-8")
+
+
+def test_a_runners_own_line_carries_no_credit_for_a_map_nobody_read() -> None:
+    plan = _plan()
+    own = plan.model_copy(update={"route": plan.route.model_copy(update={"source": "imported"})})
+    assert "copyright" not in export_plan(own, "gpx").body.decode("utf-8")
+
+
+def test_a_course_with_no_turns_says_why() -> None:
+    plan = _plan().model_copy(update={"cues": CueSheet(reason="nobody asked")})
+    assert any("no turns: nobody asked" in note for note in export_plan(plan, "fit").notes)
+
+
+def _tool(name: str) -> Any:
+    pytest.importorskip("mcp.server.mcpserver", reason="the `tools` extra is not installed")
+    from longrun.tools.server import build_server
+
+    return next(t for t in build_server()._tool_manager.list_tools() if t.name == name)
+
+
+def test_the_command_and_the_tool_write_the_same_file(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+
+    stored = tmp_path / "plan.json"
+    stored.write_text(_plan().model_dump_json(), encoding="utf-8")
+    ran = CliRunner().invoke(
+        app, ["export", str(stored), "--tcx", "--markers", "1mi", "--out", str(tmp_path / "a.tcx")]
+    )
+    assert ran.exit_code == 0, ran.output
+    answer = _tool("export").fn(
+        plan_path=str(stored), format="tcx", destination=str(tmp_path / "b.tcx"), markers="1mi"
+    )
+    assert answer["checked"] is True
+    written = (tmp_path / "a.tcx").read_bytes()
+    assert written == (tmp_path / "b.tcx").read_bytes()
+    assert b"<Name>1MI</Name>" in written and b"<PointType>Left</PointType>" in written
+
+    refused = _tool("export").fn(plan_path=str(stored), format="kml", destination="x")
+    assert refused["checked"] is False and "kml" in refused["reason"]
+
+
+def test_the_marker_tool_has_the_plans_own_arrivals(tmp_path: Path) -> None:
+    stored = tmp_path / "plan.json"
+    stored.write_text(_plan().model_dump_json(), encoding="utf-8")
+    (marker,) = _tool("distance_markers").fn(path=str(stored), interval="5km")["markers"]
+    assert (marker["label"], marker["at_m"]) == ("5 km", 5000.0)
+    assert marker["eta"] == "2026-03-15T07:25:00"

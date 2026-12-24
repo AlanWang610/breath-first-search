@@ -318,3 +318,20 @@ def test_lock_touching_a_boundary_does_not_claim_the_neighbour() -> None:
     segments = segment_route(route, max_len_m=200.0)
     locked = locked_segment_ids(segments, [LockedRange(start_m=0.0, end_m=200.0)])
     assert locked == frozenset({segments[0].id})
+
+
+def test_a_paused_recording_is_read_to_its_end() -> None:
+    """GPX starts a new `trkseg` wherever a recording paused; the run did not end there."""
+    from io import StringIO
+
+    def segment(*lons: float) -> str:
+        points = "".join(f'<trkpt lat="37.0" lon="{lon}"/>' for lon in lons)
+        return f"<trkseg>{points}</trkseg>"
+
+    text = (
+        '<gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1"><trk>'
+        f"{segment(-122.0, -121.99)}{segment(-121.98, -121.97)}</trk>"
+        f"<trk>{segment(-100.0, -99.0)}</trk></gpx>"
+    )
+    route = gpx_read(StringIO(text))
+    assert [p.lon for p in route.points] == [-122.0, -121.99, -121.98, -121.97]

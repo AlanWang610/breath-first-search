@@ -58,11 +58,16 @@ def _points_from_gpx(gpx: gpxpy.gpx.GPX) -> list[tuple[float, float, float | Non
 
     A file exported as a *route* rather than a *track* is common from planning tools,
     and rejecting it would turn a normal import into a support question.
+
+    Every segment of the first track that has points, joined in order. GPX 1.1 starts a new
+    segment wherever reception was lost or a recording was paused, so one run is routinely
+    several, and reading the first alone turned a paused 40 km into however far the pause
+    was. A second *track* is another run, or another option, and is not joined on.
     """
     for track in gpx.tracks:
-        for segment in track.segments:
-            if segment.points:
-                return [(p.latitude, p.longitude, p.elevation) for p in segment.points]
+        points = [p for segment in track.segments for p in segment.points]
+        if points:
+            return [(p.latitude, p.longitude, p.elevation) for p in points]
     for route in gpx.routes:
         if route.points:
             return [(p.latitude, p.longitude, p.elevation) for p in route.points]
@@ -219,24 +224,38 @@ def _source_of(gpx: gpxpy.gpx.GPX) -> RouteSource:
     return "imported"
 
 
-def gpx_string(route: Route, waypoints: Sequence[GpxWaypoint] | None = None) -> str:
+def gpx_string(
+    route: Route,
+    waypoints: Sequence[GpxWaypoint] | None = None,
+    *,
+    copyright: str | None = None,
+) -> str:
     """The same GPX 1.1 `gpx_write` writes, as a string.
 
     Split out because GraphHopper's `/match` takes a GPX **body** rather than JSON, and
     routing a route through a temporary file to post it would be a second serialiser with
     a filesystem in the middle of it.
+
+    `copyright` is who the map data belongs to (scope 14). A file handed to somebody else
+    carries it; a `/match` body does not, and a recorded one must keep its bytes.
     """
-    return _build(route, waypoints).to_xml(version="1.1")
+    gpx = _build(route, waypoints)
+    if copyright:
+        gpx.copyright_author = copyright
+        gpx.copyright_license = "https://opendatacommons.org/licenses/odbl/1-0/"
+    return gpx.to_xml(version="1.1")
 
 
 def gpx_write(
     route: Route,
     destination: str | Path,
     waypoints: Sequence[GpxWaypoint] | None = None,
+    *,
+    copyright: str | None = None,
 ) -> Path:
     """Emit GPX 1.1 with the route as a track, plus typed waypoints (scope 9)."""
     path = Path(destination)
-    path.write_text(gpx_string(route, waypoints), encoding="utf-8")
+    path.write_text(gpx_string(route, waypoints, copyright=copyright), encoding="utf-8")
     return path
 
 
