@@ -119,7 +119,8 @@ def _finished(client: Any, response: Any) -> dict[str, Any]:
 
     assert response.status_code == 202, response.text
     job = response.json()["job_id"]
-    for _ in range(200):
+    until = time.monotonic() + 60  # a job is a thread, and a busy machine starts it late
+    while time.monotonic() < until:
         view: dict[str, Any] = client.get(f"/api/jobs/{job}").json()
         if view["status"] not in ("pending", "running"):
             return view
@@ -224,6 +225,29 @@ def test_attribution_names_what_was_read_and_not_what_was_not(client: Any) -> No
     assert any("OpenStreetMap" in source["text"] for source in body["sources"])
     assert not any("AirNow" in source["text"] for source in body["sources"])
     assert body["unrecorded"] == []
+
+
+def test_a_drawn_line_is_openstreetmaps_whatever_the_last_scoring_read(
+    client: Any, path: Path
+) -> None:
+    """A refresh that reaches no ways layer still holds a line off the OSM graph (scope 14)."""
+    from longrun.core.export.sheet_md import render_markdown
+
+    plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def credited(source: str) -> tuple[bool, bool]:
+        route = plan.route.model_copy(update={"source": source})
+        entries = [e for e in plan.coverage.entries if e.source not in ("ways", "way_matching")]
+        coverage = plan.coverage.model_copy(update={"entries": entries})
+        stored = plan.model_copy(update={"route": route, "coverage": coverage})
+        path.write_text(stored.model_dump_json(), encoding="utf-8")
+        listed = client.get("/api/plans/p1/attribution").json()["sources"]
+        page = any("OpenStreetMap" in each["text"] and each["share_alike"] for each in listed)
+        return page, "OpenStreetMap" in render_markdown(stored).split("## Attribution")[1]
+
+    assert credited("generated") == (True, True)
+    assert credited("edited") == (True, True)
+    assert credited("imported") == (False, False), "a runner's own GPX owes OSM nothing"
 
 
 def test_a_refresh_is_a_job_that_can_use_the_saved_profile(
@@ -429,3 +453,28 @@ def test_a_chat_client_can_do_all_of_scope_10_2(
     refused = tools["edit_plan"](str(path), operation="preference")
     assert stated["operation"] == "preference" and "saved to the profile" in refused["reason"]
     assert profile.read_bytes() == kept
+
+
+def test_a_lock_past_the_end_of_the_plan_is_refused(client: Any, path: Path) -> None:
+    before = path.read_bytes()
+    past = {"start_m": 100_000, "end_m": 200_000, "reason": "keep"}
+    view = _finished(client, client.post("/api/plans/p1/lock", json=past))
+    assert view["status"] == "failed", view
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("axis", "body"),
+    [
+        ("sun", '{"value": {"pivot_c": 500}}'),
+        ("grade", '{"value": {"max_climb_pct": 900}}'),
+        ("water_gap_max_min", '{"value": NaN}'),
+    ],
+)
+def test_the_server_holds_the_ranges_the_panel_shows(client: Any, axis: str, body: str) -> None:
+    before = client.get("/api/profile").json()
+    said = client.put(
+        f"/api/profile/{axis}", content=body, headers={"content-type": "application/json"}
+    )
+    assert 400 <= said.status_code < 500, said.text
+    assert client.get("/api/profile").json() == before

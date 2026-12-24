@@ -24,6 +24,7 @@ import typer
 
 from longrun.core.models.plan import Plan
 from longrun.core.plan.metrics import acceptance_metrics, metrics_with_router
+from longrun.core.plan.versions import store_plan
 
 
 def metrics(
@@ -67,7 +68,7 @@ def metrics(
 
     if write:
         updated = plan.model_copy(update={"metrics": measured.as_dict()})
-        plan_file.write_text(updated.model_dump_json(indent=2), encoding="utf-8")
+        store_plan(updated, plan_file)
         typer.echo(f"wrote {plan_file}")
 
 

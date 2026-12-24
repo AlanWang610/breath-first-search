@@ -5,6 +5,10 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+from typer.testing import CliRunner
+
+import longrun.cli
+from longrun.cli.main import app
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.plan import Plan
 from longrun.core.models.request import PlanRequest
@@ -62,3 +66,30 @@ def test_versions_are_not_mistaken_for_plans(tmp_path: Path) -> None:
 
     found = sorted(tmp_path.glob("*/plan.json")) + sorted(tmp_path.glob("*.json"))
     assert [p.relative_to(tmp_path).as_posix() for p in found] == ["a/plan.json", "b.json"]
+
+
+def test_repairing_into_a_directory_that_holds_a_plan_keeps_that_plan(tmp_path: Path) -> None:
+    gpx, out = tmp_path / "run.gpx", tmp_path / "out"
+    points = "".join(f'<trkpt lat="39.0" lon="{-94.6 + i * 0.001}"/>' for i in range(12))
+    gpx.write_text(
+        '<gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1">'
+        f"<trk><trkseg>{points}</trkseg></trk></gpx>",
+        encoding="utf-8",
+    )
+    plan = out / "plan.json"
+    store_plan(_plan(), plan)
+    before = plan.read_bytes()
+
+    said = ["repair", str(gpx), "--date", "2026-09-20", "--offline", "--out", str(out)]
+    said += ["--fixtures", str(tmp_path / "none"), "--cache", str(tmp_path / "cache.sqlite")]
+    result = CliRunner().invoke(app, said)
+
+    assert result.exit_code == 0, result.output
+    assert [v.path.read_bytes() for v in list_versions(plan) if not v.current] == [before]
+
+
+def test_no_command_that_plans_writes_over_a_stored_plan_by_itself() -> None:
+    """`plan --out` needs a router to run, so this reads it: `store_plan` or nothing."""
+    for module in ("edit", "metrics", "plan", "refresh", "repair"):
+        text = (Path(longrun.cli.__file__).parent / f"{module}.py").read_text(encoding="utf-8")
+        assert "model_dump_json" not in text, f"cli/{module}.py writes a plan past store_plan"

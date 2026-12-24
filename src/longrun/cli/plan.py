@@ -39,6 +39,7 @@ from longrun.core.models.context import Budget
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import PlanRequest, TimeWindow
+from longrun.core.plan.versions import store_plan
 from longrun.core.preferences.store import load_profile
 from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
@@ -511,7 +512,7 @@ def _iterate(
     )
     if out:
         (out / "sheet.md").write_text(sheet, encoding="utf-8")
-        (out / "plan.json").write_text(outcome.plan.model_dump_json(indent=2), encoding="utf-8")
+        store_plan(outcome.plan, out / "plan.json")
         # Generate mode writes its own outputs rather than going through
         # `repair.score_route`, so the GPX has to be wired here too. Found by the golden
         # suite: `loop-bayarea` is the only generate-mode route and it was the only one

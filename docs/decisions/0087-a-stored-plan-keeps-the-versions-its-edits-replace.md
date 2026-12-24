@@ -11,7 +11,8 @@ a reroute and a refresh each wrote over `plan.json`, and what the plan said befo
 
 **`core/plan/versions.py::store_plan` is how a stored plan is overwritten.** It copies the
 bytes it is about to replace to `plan.versions/0001.json` beside the plan, and then writes.
-The current plan stays at its own path, because every reader opens `plan.json` and none of
+`plan`, `repair` and `metrics --write` go through it as well, since `--out` may name a directory
+that already holds a plan. The current plan stays at its own path, because every reader opens `plan.json` and none of
 them should have to know that history exists.
 
 * **Bytes that would not change are not a version.** An unlock that released nothing leaves the
@@ -31,8 +32,16 @@ defects, all fixed there:
   never on the plan, so "avoid Ward Parkway" was forgotten the first time anything else was
   edited.
 * A redraw ignored locks. It now passes through a locked stretch, pinned every 250 m.
+* A lock is carried onto the new line by following it in order and direction. Looking for the
+  nearest point put a lock on the way home of an out-and-back on the way out, and dropped it.
 * After a splice every lock past the cut named the wrong ground, and the lock on the chosen
   stretch covered the length of the one it replaced.
+
+**An edited line keeps the ways the router matched.** A re-score used to have none, and snapped
+to whatever layer it could reach, so a refresh that changed nothing changed the traffic stress.
+`core/plan/ways.py` keeps the stored match where the line has not moved and asks the router
+again where it has. If the router cannot answer, the ground that did not move keeps its ways and
+the coverage says the rest has none.
 
 **Region status is read from the build manifest, not counted.** `regions/status.py` turns what
 `build-region` recorded into layers with rows, vintage and resolution, and adapters with

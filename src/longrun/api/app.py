@@ -907,6 +907,8 @@ def _finish(outcome: Any, plans: Path, report: Any) -> Any:
     The scratchpad is the return value because `jobs/` stores scratchpads, and a loop that
     failed has no plan to write - returning `None` there would make the runner's type a lie.
     """
+    from longrun.core.plan.versions import store_plan
+
     pad = outcome.scratchpad
     if outcome.plan is not None:
         # **Named by the plan, not by the job**, and that is a fix rather than a preference.
@@ -922,10 +924,7 @@ def _finish(outcome: Any, plans: Path, report: Any) -> Any:
         # `Plan.id` is `pad.plan_id` (`loop._finish` passes it), so this is stable across
         # every edit of the plan, which is what the old name was meant to be.
         directory = plans / outcome.plan.id
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "plan.json").write_text(
-            outcome.plan.model_dump_json(indent=2), encoding="utf-8"
-        )
+        store_plan(outcome.plan, directory / "plan.json")
         report(f"wrote {directory / 'plan.json'}", "complete")
     return pad
 
