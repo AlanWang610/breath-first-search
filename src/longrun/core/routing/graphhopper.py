@@ -30,11 +30,12 @@ than fails.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import CacheMiss
-from longrun.core.geo.gpx import DEFAULT_DEDUPE_M, cumulative_after_normalize
-from longrun.core.models.geometry import LatLon, Route, RouteSource
+from longrun.core.geo.gpx import DEFAULT_DEDUPE_M, cumulative_after_normalize, densify, normalize
+from longrun.core.models.geometry import LatLon, Route, RoutePoint, RouteSource
 from longrun.core.models.routing import NOT_REQUESTED, NOT_RETURNED, Cue, CueSheet
 from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavailable
 from longrun.core.routing.custom_model import (
@@ -215,6 +216,49 @@ def path_way_classes(path: dict[str, Any]) -> list[tuple[WayClass, float]]:
     return out
 
 
+#: Asked of every route and every match: which OSM way each edge is.
+WAY_ID_DETAIL = "osm_way_id"
+
+
+def _with_way_ids(
+    points: list[RoutePoint], path: dict[str, Any], raw: list[tuple[float, float, float | None]]
+) -> list[RoutePoint]:
+    """The decoded points, each knowing the OSM way the router drew it along.
+
+    GraphHopper's `[from, to, value]` ranges count the points **it** sent, and `normalize`
+    then drops some of those and `densify` adds others, so a range read against the decoded
+    points put every id some way along from where it belonged and left the end of the route
+    with none (ADR 0090). They meet at the one thing both have: distance along the line.
+
+    An edge runs from its first point up to its last, so a point where two ways meet is on
+    the one being entered, and the finish is on the one it ends.
+    """
+    edges: list[int | None] = [None] * (len(raw) - 1)
+    for entry in (path.get("details") or {}).get(WAY_ID_DETAIL) or []:
+        try:
+            start, end, value = int(entry[0]), int(entry[1]), entry[2]
+        except (TypeError, ValueError, IndexError):
+            continue
+        if value is not None:
+            for index in range(max(start, 0), min(end, len(edges))):
+                edges[index] = int(value)
+    if not any(edges):
+        return points
+    along = cumulative_after_normalize(raw)
+    # A centimetre of slack: `densify` measures the line again, and a vertex it leaves in
+    # place comes back a rounding error short of itself.
+    return [
+        p.model_copy(
+            update={
+                "way_id": edges[
+                    min(max(bisect_right(along, p.cum_dist_m + 0.01) - 1, 0), len(edges) - 1)
+                ]
+            }
+        )
+        for p in points
+    ]
+
+
 def path_to_summary(path: dict[str, Any], name: str) -> RouteSummary:
     """A routed path as metres per way class - what a preference pair stores (ADR 0020)."""
     return RouteSummary.from_ways(name, path_way_classes(path))
@@ -234,8 +278,6 @@ def path_to_route(path: dict[str, Any], route_id: str, source: RouteSource = "ge
     proportional fill would put segment boundaries in the wrong place on any path whose
     points are unevenly spaced, which is every path a router returns.
     """
-    from longrun.core.geo.gpx import densify, normalize
-
     coordinates = (path.get("points") or {}).get("coordinates") or []
     if len(coordinates) < 2:
         raise NoRouteError(
@@ -249,14 +291,17 @@ def path_to_route(path: dict[str, Any], route_id: str, source: RouteSource = "ge
     # nothing along a straight street, which is coarser than every per-point measurement in
     # the system assumes. Running `normalize` first means the deduplication sees the
     # router's own points rather than the ones interpolation just invented.
-    points = densify(normalize([(float(c[1]), float(c[0]), None) for c in coordinates]))
+    raw: list[tuple[float, float, float | None]] = [
+        (float(c[1]), float(c[0]), None) for c in coordinates
+    ]
+    points = densify(normalize(raw))
     if len(points) < 2:
         raise NoRouteError(
             LatLon(lat=float(coordinates[0][1]), lon=float(coordinates[0][0])),
             LatLon(lat=float(coordinates[-1][1]), lon=float(coordinates[-1][0])),
             detail="the router returned a path with no length",
         )
-    return Route(id=route_id, points=points, source=source)
+    return Route(id=route_id, points=_with_way_ids(points, path, raw), source=source)
 
 
 class GraphHopperRouter:
@@ -277,8 +322,10 @@ class GraphHopperRouter:
         avoid_polygons: list[dict[str, Any]] | None = None,
         custom_model: CostingModel | None = None,
     ) -> Route:
-        paths = self.paths(route_body(waypoints, profile, avoid_polygons, custom_model), waypoints)
-        return path_to_route(paths[0], route_id="generated")
+        body = route_body(
+            waypoints, profile, avoid_polygons, custom_model, details=(WAY_ID_DETAIL,)
+        )
+        return path_to_route(self.paths(body, waypoints)[0], route_id="generated")
 
     def route_cues(
         self,
@@ -288,7 +335,14 @@ class GraphHopperRouter:
         custom_model: CostingModel | None = None,
     ) -> tuple[Route, CueSheet]:
         """One request, two decoders - the route and its turns from the same path."""
-        body = route_body(waypoints, profile, avoid_polygons, custom_model, instructions=True)
+        body = route_body(
+            waypoints,
+            profile,
+            avoid_polygons,
+            custom_model,
+            instructions=True,
+            details=(WAY_ID_DETAIL,),
+        )
         paths = self.paths(body, waypoints)
         return path_to_route(paths[0], route_id="generated"), cue_sheet_of(paths[0])
 
@@ -382,6 +436,7 @@ class GraphHopperRouter:
             # this method would then swallow into an empty list - a detour that silently
             # never happens.
             alternatives=k if len(waypoints) == 2 else 0,
+            details=(WAY_ID_DETAIL,),
         )
         try:
             paths = self.paths(body, waypoints)
@@ -414,7 +469,7 @@ class GraphHopperRouter:
                 headers={"Content-Type": "application/gpx+xml"},
                 params={
                     "profile": FOOT_PROFILE,
-                    "details": "osm_way_id",
+                    "details": WAY_ID_DETAIL,
                     "points_encoded": "false",
                     "ch.disable": "true",
                 },
@@ -437,7 +492,7 @@ class GraphHopperRouter:
         # of the line it was given, snapped to the graph, and calling a matched user GPX
         # "generated" would file the runner's own route under the router's name.
         matched = path_to_route(paths[0], route_id=track.id, source=track.source)
-        return matched, _way_ids_per_point(paths[0], len(matched.points))
+        return matched, [point.way_id for point in matched.points]
 
     # --- transport ------------------------------------------------------
 
@@ -493,26 +548,6 @@ def _routing_error(response: Any, waypoints: Sequence[LatLon]) -> Exception:
     if response.status_code >= 500 or response.status_code in (408, 429):
         return RouterUnavailable(f"GraphHopper returned {response.status_code}: {detail}")
     return NoRouteError(waypoints[0], waypoints[-1], detail=detail)
-
-
-def _way_ids_per_point(path: dict[str, Any], point_count: int) -> list[int | None]:
-    """Expand GraphHopper's `[from, to, value]` detail ranges into one id per point.
-
-    The ranges are over *point indices* and are half-open at the end, which is the detail
-    that makes an off-by-one here invisible: a route would score with every way id shifted
-    one point along, and every tag-driven scorer would quietly describe the wrong way.
-    """
-    ids: list[int | None] = [None] * point_count
-    for entry in (path.get("details") or {}).get("osm_way_id") or []:
-        try:
-            start, end, value = int(entry[0]), int(entry[1]), entry[2]
-        except (TypeError, ValueError, IndexError):
-            continue
-        if value is None:
-            continue
-        for index in range(max(start, 0), min(end, point_count)):
-            ids[index] = int(value)
-    return ids
 
 
 __all__ = [

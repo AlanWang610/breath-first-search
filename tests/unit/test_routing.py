@@ -21,9 +21,9 @@ import pytest
 from longrun.core.geo.gpx import DEFAULT_MAX_SPACING_M, densify, haversine_m, normalize
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
+from longrun.core.routing.cached import route_args
 from longrun.core.routing.graphhopper import (
     _routing_error,
-    _way_ids_per_point,
     path_to_route,
     route_body,
     url_from_env,
@@ -180,23 +180,75 @@ def test_a_routing_error_keeps_the_hint_the_server_gave() -> None:
 # --- way id details ---------------------------------------------------------
 
 
-def test_detail_ranges_are_half_open_at_the_end() -> None:
+def _path(coordinates: list[list[float]], ranges: list[list[Any]] | None = None) -> dict:
+    details = {} if ranges is None else {"osm_way_id": ranges}
+    return {"points": {"coordinates": coordinates}, "details": details}
+
+
+#: 100 m north, a 0.2 m stub the router emits where two edges meet, then 100 m more.
+_NORTH = [[-94.5, 39.0], [-94.5, 39.0009], [-94.5, 39.0009018], [-94.5, 39.0018]]
+
+
+def test_a_drawn_point_is_on_the_way_it_was_drawn_along() -> None:
     """The off-by-one here is invisible: the route still scores, with every way id shifted
-    one point along, and every tag-driven scorer quietly describes the wrong way."""
-    ids = _way_ids_per_point({"details": {"osm_way_id": [[0, 2, 111], [2, 4, 222]]}}, 5)
-    assert ids == [111, 111, 222, 222, None]
+    along, and every tag-driven scorer quietly describes the wrong way.
+
+    The ranges count four points and the route has seven others: the stub's second point is
+    dropped as a duplicate and each 100 m edge gains its middle ones.
+    """
+    points = path_to_route(_path(_NORTH, [[0, 1, 111], [1, 2, 222], [2, 3, 333]]), "r").points
+
+    assert [round(p.cum_dist_m) for p in points] == [0, 33, 67, 100, 133, 167, 200]
+    assert [p.way_id for p in points] == [111, 111, 111, 333, 333, 333, 333]
 
 
-def test_a_detail_range_past_the_end_does_not_overflow() -> None:
-    assert _way_ids_per_point({"details": {"osm_way_id": [[0, 99, 111]]}}, 3) == [111, 111, 111]
+def test_the_finish_is_on_the_way_it_ends() -> None:
+    points = path_to_route(_path(_NORTH, [[0, 99, 111]]), "r").points
+    assert {p.way_id for p in points} == {111}
 
 
-def test_a_null_detail_value_is_not_a_way_id() -> None:
-    assert _way_ids_per_point({"details": {"osm_way_id": [[0, 2, None]]}}, 3) == [None] * 3
+def test_an_edge_with_no_id_says_so_and_leaves_its_neighbours_alone() -> None:
+    points = path_to_route(_path(_NORTH, [[0, 2, None], [2, 3, 333]]), "r").points
+    assert [p.way_id for p in points] == [None, None, None, 333, 333, 333, 333]
 
 
 def test_no_details_is_no_ids_rather_than_an_error() -> None:
-    assert _way_ids_per_point({}, 2) == [None, None]
+    assert {p.way_id for p in path_to_route(_path(_NORTH), "r").points} == {None}
+
+
+def test_a_plan_does_not_store_the_way_of_every_point() -> None:
+    route = path_to_route(_path(_NORTH, [[0, 3, 111]]), "r")
+    assert "way_id" not in route.model_dump_json()
+
+
+def test_a_drawn_line_is_not_matched_again() -> None:
+    """A match is a guess at what the router already said, and it was a different line."""
+    from longrun.core.plan.pipeline import matched_way_ids
+
+    class _Matcher:
+        asked = 0
+
+        def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+            self.asked += 1
+            return track, [7] * len(track.points)
+
+    matcher = _Matcher()
+    drawn = path_to_route(_path(_NORTH, [[0, 3, 111]]), "r")
+    assert matched_way_ids(drawn, matcher) == (drawn, [111] * len(drawn.points))
+    assert matcher.asked == 0
+
+    recorded_before = path_to_route(_path(_NORTH), "r")
+    assert matched_way_ids(recorded_before, matcher) == (recorded_before, [7] * 7)
+    assert matcher.asked == 1
+
+
+def test_asking_for_way_ids_does_not_rekey_a_recorded_route() -> None:
+    """And asking for any other detail still does (M23)."""
+    waypoints = [FERRY, DEYOUNG]
+    bare = route_args(route_body(waypoints), waypoints, "g")
+    assert route_args(route_body(waypoints, details=("osm_way_id",)), waypoints, "g") == bare
+    keyed = route_args(route_body(waypoints, details=("osm_way_id", "lts")), waypoints, "g")
+    assert keyed["details"] == ["lts"]
 
 
 # --- densify ----------------------------------------------------------------

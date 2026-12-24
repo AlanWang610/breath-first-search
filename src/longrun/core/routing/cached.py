@@ -52,6 +52,7 @@ from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavaila
 from longrun.core.routing.detour import detour_area, detour_waypoints, round_coordinates
 from longrun.core.routing.graphhopper import (
     FOOT_PROFILE,
+    WAY_ID_DETAIL,
     cue_sheet_of,
     path_to_route,
     route_body,
@@ -131,7 +132,9 @@ class CachedRouter:
         avoid_polygons: list[dict[str, Any]] | None = None,
         custom_model: CostingModel | None = None,
     ) -> Route:
-        body = route_body(waypoints, profile, avoid_polygons, custom_model)
+        body = route_body(
+            waypoints, profile, avoid_polygons, custom_model, details=(WAY_ID_DETAIL,)
+        )
         paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))
         return path_to_route(paths[0], route_id="generated")
 
@@ -148,7 +151,14 @@ class CachedRouter:
         instructions straight off the replayed payload and cues work offline with no special
         handling.
         """
-        body = route_body(waypoints, profile, avoid_polygons, custom_model, instructions=True)
+        body = route_body(
+            waypoints,
+            profile,
+            avoid_polygons,
+            custom_model,
+            instructions=True,
+            details=(WAY_ID_DETAIL,),
+        )
         paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))
         return path_to_route(paths[0], route_id="generated"), cue_sheet_of(paths[0])
 
@@ -209,6 +219,7 @@ class CachedRouter:
             avoid_polygons=areas or None,
             custom_model=custom_model,
             alternatives=k if len(waypoints) == 2 else 0,
+            details=(WAY_ID_DETAIL,),
         )
         try:
             paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))
@@ -238,7 +249,14 @@ class CachedRouter:
         if len(points) < 2:
             return track, [None] * len(track.points)
         replayed = path_to_route({"points": {"coordinates": points}}, route_id=track.id)
-        return replayed, list(payload.get("way_ids") or [None] * len(replayed.points))
+        way_ids = list(payload.get("way_ids") or [None] * len(replayed.points))
+        if len(way_ids) == len(replayed.points):
+            points = [
+                point.model_copy(update={"way_id": way_id})
+                for point, way_id in zip(replayed.points, way_ids, strict=True)
+            ]
+            replayed = replayed.model_copy(update={"points": points})
+        return replayed, way_ids
 
     # -- the one door ----------------------------------------------------------
 
@@ -321,8 +339,14 @@ def route_args(
     # gets an answer that carries them, and one recorded without them must never be served
     # to it - the summary would read every edge as unknown. Absent when not asked for, so
     # every cassette recorded before this field existed keeps its key.
-    if body.get("details"):
-        args["details"] = list(body["details"])
+    #
+    # Way ids are the one detail left out of the key. Every drawn line asks for them, so
+    # keying them would orphan every recorded route, and unlike the others an answer without
+    # them is not misread: its points say they do not know their way, and the pipeline asks
+    # the matcher, exactly as it did when those routes were recorded (ADR 0090).
+    details = [name for name in body.get("details") or [] if name != WAY_ID_DETAIL]
+    if details:
+        args["details"] = details
     return args
 
 

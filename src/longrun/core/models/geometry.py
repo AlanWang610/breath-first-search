@@ -46,6 +46,10 @@ class RoutePoint(BaseModel):
     lon: Longitude
     ele_m: float | None = None
     cum_dist_m: Meters = 0.0
+    #: The OSM way the router drew this point along, where a router drew it (ADR 0090). On the
+    #: point rather than beside the route, so a line that is cut, joined or given elevations
+    #: keeps it. Never written to a plan: `Segment.way_id` is what a plan says about ways.
+    way_id: int | None = Field(default=None, exclude=True, repr=False)
 
 
 class Route(BaseModel):
