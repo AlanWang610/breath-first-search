@@ -33,19 +33,21 @@ failure in a new costume:
   through them.
 - **Two sources are absent, for two different reasons**: FCC mobile coverage is a manual
   download nobody has made (`deploy/README.md`), and Overture buildings load per corridor
-  rather than per region (ADR 0009). HPMS was the third until M31 found a per-state
-  service that answers without a token; it loads at region build where the state has one,
-  91% matched on Kansas City's arterials (ADR 0012's amendment).
+  rather than per region (ADR 0009). Overture places do load per region (ADR 0078). HPMS was
+  the third until M31 found a per-state service that answers without a token; it loads at
+  region build where the state has one, 91% matched on Kansas City's arterials (ADR 0012's
+  amendment).
 - **The submit form is driven by hand.** `ui/` has a Vitest tier and a Playwright tier, both
   in CI (`ui/README.md`), but a real `POST /api/plans` needs GraphHopper, so the browser
   suite checks the body the form sends and stops there.
-- **Tier 4 reads one page, and only with a key.** Every plan asks the extractor that reads
+- **Tier 4 reads one reviewed page, and only with a key.** Every plan asks the extractor that reads
   `adapters/extraction/pages.yaml` (ADR 0062), but the list is new: one page adopted (the
   Nelson-Atkins' grounds hours) and fifteen refused - every National Park Service page is
   drawn by script. A reading needs `ANTHROPIC_API_KEY`; without one a recorded reading
   replays and nothing new is read. One golden, `kc-reading`, replays a recorded reading
-  of that one adopted page (ADR 0063); discovery (`longrun pages discover`, ADR 0064) has
-  not been run live.
+  of that one adopted page (ADR 0063). Where nobody has decided a page, a plan with a key may
+  make one search per kind and read what it finds as unverified (ADR 0080); that has not
+  been run live.
 
 ## Layout
 

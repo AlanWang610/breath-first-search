@@ -64,6 +64,9 @@ DEFAULT_LAYER_TABLES: dict[str, str] = {
     "railways": "osm.railways",
     "parks": "padus.units",
     "buildings": "overture.buildings",
+    # Shops, cafes and clinics beside OSM's amenities (ADR 0078). Optional: `services` reads
+    # OSM alone where no region build has loaded it.
+    "places": "overture.places",
     "flowlines": "nhd.flowlines",
     "boundaries": "tiger.boundaries",
     # Service *summaries* per stop, for the corridor question "is a stop here useful at
@@ -89,6 +92,10 @@ SURVEY_TABLE = "speed_survey.way_speed"
 #: The HPMS volume conflation `regions/lts` prefers to OSM's tag. Nothing writes it today
 #: (ADR 0012); when something does, the scorer reads it through the same join.
 AADT_TABLE = "osm.way_aadt"
+
+#: Layers that share a schema with another source's layer, and the source that is theirs. A
+#: vintage is recorded per schema and source, and buildings are not as old as places.
+LAYER_SOURCES = {"buildings": "overture_buildings", "places": "overture_places"}
 
 #: Column holding OSM tags as `jsonb`, expanded into flat columns on read. Absent on
 #: layers that have no tags (PAD-US units, TIGER boundaries), which is not an error.
@@ -265,14 +272,15 @@ class PostGISLayerStore:
             with self._conn.cursor() as cur:
                 cur.execute(
                     "SELECT vintage FROM meta.layer_vintage WHERE layer_schema = %s "
+                    "AND (%s::text IS NULL OR source = %s) "
                     "ORDER BY (region = '') ASC, loaded_at DESC LIMIT 1",
-                    (schema,),
+                    (schema, LAYER_SOURCES.get(layer), LAYER_SOURCES.get(layer)),
                 )
                 row = cur.fetchone()
             return None if row is None else str(row[0])
-        return self._region_vintage(schema)
+        return self._region_vintage(schema, LAYER_SOURCES.get(layer))
 
-    def _region_vintage(self, schema: str) -> str | None:
+    def _region_vintage(self, schema: str, only: str | None = None) -> str | None:
         """This region's vintage for a schema, or the national one, or `None` (M26.3).
 
         A region row wins over a national one, as before. What changed is that another
@@ -285,8 +293,9 @@ class PostGISLayerStore:
             cur.execute(
                 "SELECT region, source, vintage FROM meta.layer_vintage "
                 "WHERE layer_schema = %s AND region IN (%s, '') "
+                "AND (%s::text IS NULL OR source = %s) "
                 "ORDER BY (region = '') ASC, source ASC, loaded_at DESC",
-                (schema, self._region),
+                (schema, self._region, only, only),
             )
             rows = cur.fetchall()
         own = [str(vintage) for region, _source, vintage in rows if region == self._region]

@@ -459,6 +459,7 @@ def _getting_out(plan: Plan) -> str:
     disagree about when a train leaves.
     """
     from longrun.core.export.departures import bailout_rows, finish_board, unread
+    from longrun.core.models.transit import line_times
 
     board = finish_board(plan)
     rows = bailout_rows(plan)
@@ -474,15 +475,14 @@ def _getting_out(plan: Plan) -> str:
         if board.lines:
             items = "".join(
                 f"<li>{_e(line.route)} to {_e(line.headsign)}: "
-                f"{_e(', '.join(f'{t:%H:%M}' for t in line.next))}"
+                f"{_e(', '.join(line_times(line)))}"
                 f"{_e(f'; last tonight {line.last:%H:%M}') if line.last else ''}</li>"
                 for line in board.lines
             )
             parts.append(f"<ul>{items}</ul>")
         else:
             parts.append(f"<p>{_e(board.summary())}</p>")
-        if board.caveat:
-            parts.append(f'<p class="sub">{_e(board.caveat)}</p>')
+        parts += [f'<p class="sub">{_e(note)}</p>' for note in board.notes()]
     if rows:
         body = "".join(
             f"<tr><td>{row.km:.1f}</td>"

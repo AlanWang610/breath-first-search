@@ -69,6 +69,15 @@
       "vintage": "2026-09-10"
     },
     {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "urgent_care",
+      "reason": "no places layer: urgent care near the route not established",
+      "source": "places",
+      "tier": null,
+      "vintage": null
+    },
+    {
       "checked": true,
       "jurisdiction": null,
       "kind": "services",
@@ -447,7 +456,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "0824d6654b7199ec8a54a5217a3e3d25928076eb31d40ede21b396098aa2acb8",
+  "measurements_sha256": "0a48cd2dba22c505cf77feac2f14e0896be907f0cf222940d317bd997ff40d30",
   "pacing": {
     "duration_s": 1884.2,
     "finish": "2026-07-15T12:31:24"
@@ -2293,11 +2302,11 @@
       "measured_segments": 98,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 20.93,
+        "max_dry_gap_min": 22.668,
         "max_food_gap_min": 5.812,
         "max_toilet_gap_min": 20.273,
         "services_with_unreadable_hours": 0,
-        "suggested_carry_ml": 209.302,
+        "suggested_carry_ml": 226.677,
         "water_hard_threshold_min": 75.0,
         "water_soft_threshold_min": 45.0,
         "wbgt_used_c": 33.22
@@ -2305,7 +2314,7 @@
       "waypoints": {
         "food": 38,
         "toilet": 1,
-        "water": 13
+        "water": 4
       },
       "worst": []
     },
@@ -2338,15 +2347,16 @@
         "food_count": 38,
         "max_food_gap_m": 940.215,
         "max_toilet_gap_m": 3352.229,
-        "max_water_gap_m": 3461.536,
+        "max_water_gap_m": 3768.705,
         "parks_checked": true,
+        "parks_with_water_count": 3,
         "toilet_count": 1,
-        "water_count": 13
+        "water_count": 4
       },
       "waypoints": {
         "food": 38,
         "toilet": 1,
-        "water": 13
+        "water": 4
       },
       "worst": []
     },
@@ -2561,14 +2571,14 @@
       "food": 38,
       "hazard": 2,
       "toilet": 1,
-      "water": 13
+      "water": 4
     },
     "by_scorer": {
       "crew_points": 201,
       "hazards": 2,
-      "resupply_schedule": 52
+      "resupply_schedule": 43
     },
     "max_offset_m": 398.0,
-    "total": 255
+    "total": 246
   }
 }

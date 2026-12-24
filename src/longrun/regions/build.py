@@ -6,12 +6,13 @@ id, the downloads are content-addressed on disk, and a run that dies in step 2 p
 step 2 rather than re-fetching a hundred megabytes of TIGER to get there.
 
 **A step that cannot run is recorded, never skipped silently.** Of the seven sources scope 13
-step 2 names, all load per region here — OSM, TIGER, NHD, PAD-US, GTFS, Overture buildings
-(ADR 0088) and, since M31, **HPMS**, in its own step: ADR 0012 found no unauthenticated
-endpoint in September, and `geo.dot.gov` has since published one per state
-(`regions/hpms.py`). And `cell_coverage`, which §13 does not list but §7.7 needs, has had a
-loader since M13.4 and no file to feed it: the FCC download needs no credential and its CDN
-403s every non-browser request, so the file is an errand and a region spec names it.
+step 2 names, all load per region here — OSM, TIGER, NHD, PAD-US, GTFS, Overture
+(buildings by ADR 0088, places by ADR 0078) and, since M31, **HPMS**, in its own step: ADR
+0012 found no unauthenticated endpoint in September, and `geo.dot.gov` has since published
+one per state (`regions/hpms.py`). And `cell_coverage`, which §13 does not list but §7.7
+needs, has had a loader since M13.4 and no file to feed it: the FCC download needs no
+credential and its CDN 403s every non-browser request, so the file is an errand and a region
+spec names it.
 
 A build that quietly produced a region missing layers would be a build whose output nobody
 could reason about, so each absence is a named line with its own reason, and step 5's
@@ -449,6 +450,17 @@ def step_layers(ctx: BuildContext) -> StepRecord:
         )
     else:
         blocked.append(FCC_ERRAND_REASON)
+
+    from longrun.core.data.places import load_places
+
+    # Overture's shops, cafes and clinics, one bounding-box read over S3 (ADR 0078). A
+    # refusal is a named line like the rest: services still answer from OSM without it.
+    if ctx.wants("places"):
+        try:
+            counts["overture_places"] = load_places(ctx.connection, ctx.spec.name, box)
+        except Exception as exc:  # noqa: BLE001 - S3 down is one layer short, not no region
+            ctx.connection.rollback()
+            blocked.append(f"overture places ({type(exc).__name__}: could not be read)")
 
     # Named individually rather than as "some layers missing": a region missing buildings and
     # a region missing cell coverage support different plans, and the coverage report has to

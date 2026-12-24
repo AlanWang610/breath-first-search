@@ -32,11 +32,16 @@ if TYPE_CHECKING:  # pragma: no cover
 
 S3_ROOT = "s3://overturemaps-us-west-2/release"
 
-#: Where the bucket answers a plain listing, which is how a build finds a release.
-S3_LISTING = "https://overturemaps-us-west-2.s3.amazonaws.com/"
+#: Where the bucket answers a plain listing, which says which releases it still holds.
+LISTING_URL = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/"
 
 #: The `meta.layer_vintage` prefix. The release a region holds is recorded, not assumed.
 VINTAGE_PREFIX = "overture-"
+
+#: The release a query names when nobody gives it one. A load never uses it: Overture keeps
+#: about two releases, some sixty days, so a constant is a build that works for two months
+#: and a refresh that renews nothing. `latest_release` is what a region loads (ADR 0088).
+DEFAULT_RELEASE = "2026-12-16.0"
 
 #: Overture's buildings theme. `height` is metres above ground where present, and it is
 #: frequently absent — `dsm.building_height_m` is what decides what to do about that.
@@ -79,29 +84,48 @@ def releases_in(listing: str) -> list[str]:
     return sorted(re.findall(r"<Prefix>release/(\d{4}-\d{2}-\d{2}\.\d+)/</Prefix>", listing))
 
 
-def latest_release() -> str:
-    """The newest release Overture still publishes.
-
-    Looked up rather than pinned. The pin this replaces, `2026-08-19.0`, was gone from the
-    bucket by December: Overture keeps about two releases, so a constant is a region build
-    that works for sixty days. What scope 6.4 asks for is that a plan records its vintage,
-    and `load_buildings` writes the release it read into `meta.layer_vintage`.
-    """
+def available_releases(timeout_s: float = 60.0) -> list[str]:
+    """The releases the bucket holds now, oldest first."""
     import httpx
 
     response = httpx.get(
-        S3_LISTING,
+        LISTING_URL,
         params={"list-type": "2", "prefix": "release/", "delimiter": "/"},
-        timeout=60,
+        timeout=timeout_s,
     )
     response.raise_for_status()
-    found = releases_in(response.text)
-    if not found:
-        raise ValueError(f"no Overture release listed at {S3_LISTING}")
-    return found[-1]
+    return releases_in(response.text)
 
 
-def buildings_query(bbox: BBox, release: str) -> str:
+def resolve_release(wanted: str = DEFAULT_RELEASE, available: list[str] | None = None) -> str:
+    """`wanted` if it is still published, and otherwise the newest release that is."""
+    held = available_releases() if available is None else available
+    if not held:
+        raise RuntimeError("the Overture bucket lists no releases")
+    return wanted if wanted in held else held[-1]
+
+
+def latest_release() -> str:
+    """The newest release Overture publishes, which is the one a region loads.
+
+    What scope 6.4 asks for is that a plan records its vintage, and each loader writes the
+    release it read into `meta.layer_vintage`.
+    """
+    return resolve_release("")
+
+
+def connect() -> Any:
+    """A duckdb connection that can read Overture. Needs the `ingest` extra."""
+    import duckdb
+
+    connection = duckdb.connect()
+    connection.execute("INSTALL spatial; LOAD spatial;")
+    connection.execute("INSTALL httpfs; LOAD httpfs;")
+    connection.execute("SET s3_region='us-west-2';")
+    return connection
+
+
+def buildings_query(bbox: BBox, release: str = DEFAULT_RELEASE) -> str:
     """The duckdb SQL that pulls one corridor's buildings out of Overture.
 
     Filtered on the published `bbox` struct rather than on the geometry, because that is
@@ -119,17 +143,6 @@ def buildings_query(bbox: BBox, release: str) -> str:
     """
 
 
-def _open() -> Any:
-    """A duckdb connection that can read Overture's bucket."""
-    import duckdb
-
-    connection = duckdb.connect()
-    connection.execute("INSTALL spatial; LOAD spatial;")
-    connection.execute("INSTALL httpfs; LOAD httpfs;")
-    connection.execute("SET s3_region='us-west-2';")
-    return connection
-
-
 def fetch_buildings(bbox: BBox, release: str | None = None) -> Any:
     """A GeoDataFrame of building footprints with heights, in WGS84.
 
@@ -139,8 +152,9 @@ def fetch_buildings(bbox: BBox, release: str | None = None) -> Any:
     import geopandas as gpd
     from shapely import from_wkb
 
-    connection = _open()
-    rows = connection.execute(buildings_query(bbox, release or latest_release())).fetchall()
+    release = release or latest_release()
+    connection = connect()
+    rows = connection.execute(buildings_query(bbox, release)).fetchall()
     names = [c for c in COLUMNS if c != "geometry"]
 
     records = [dict(zip(names, row[: len(names)], strict=True)) for row in rows]
@@ -169,7 +183,7 @@ def load_buildings(
     """
     release = release or latest_release()
     table = f"{schema}.buildings"
-    source = _open()
+    source = connect()
     result = source.execute(buildings_query(bbox, release))
     with connection.cursor() as cursor:
         cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
@@ -242,13 +256,17 @@ __all__ = [
     "BUILDINGS_LICENCE",
     "BUILDINGS_PATH",
     "COLUMNS",
-    "S3_LISTING",
+    "DEFAULT_RELEASE",
+    "LISTING_URL",
     "S3_ROOT",
     "BuildingsLoad",
+    "available_releases",
     "buildings_query",
+    "connect",
     "fetch_buildings",
     "freeze_buildings",
     "latest_release",
     "load_buildings",
     "releases_in",
+    "resolve_release",
 ]

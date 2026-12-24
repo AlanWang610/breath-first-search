@@ -36,6 +36,7 @@ KIND_PRIORITY: tuple[WaypointKind, ...] = (
     "toilet",
     "bailout",
     "crew",
+    "medical",
     "food",
     "marker",
 )
@@ -51,6 +52,7 @@ NAME_PREFIX: dict[WaypointKind, str] = {
     "hazard": "HAZ",
     "gate": "GATE",
     "crew": "CREW",
+    "medical": "AID",
     "marker": "KM",
 }
 

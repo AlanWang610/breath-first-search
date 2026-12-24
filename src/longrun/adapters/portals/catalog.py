@@ -268,6 +268,12 @@ class CatalogEntry(BaseModel):
     #: `feed` reads the whole dataset once a day (a survey); `polygon` asks per corridor.
     scope: Literal["feed", "polygon"] = "polygon"
     complete: bool = True
+    #: The box (west, south, east, north) the dataset covers, where that is less than the
+    #: jurisdiction it claims (ADR 0077). `padus:USFS` is every national forest and a
+    #: Forest Service region publishes its own; `padus:CITY:37` is every city park in North
+    #: Carolina and Raleigh publishes Raleigh's. Outside it the row says so and asks
+    #: nothing, because "no closures" from a dataset about elsewhere is a false all-clear.
+    extent: tuple[float, float, float, float] | None = None
     facet: str | None = None
     confidence: float | None = Field(default=None, gt=0.5, le=1.0)
     licence: Licence
@@ -296,6 +302,10 @@ class CatalogEntry(BaseModel):
             ZoneInfo(self.zone)
         except Exception as exc:  # noqa: BLE001 - any failure is the same complaint
             raise ValueError(f"unknown zone {self.zone!r}") from exc
+        if self.extent is not None:
+            west, south, east, north = self.extent
+            if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+                raise ValueError(f"extent {self.extent} is not a west, south, east, north box")
         for slot, allowed in _SLOTS.items():
             mapping = getattr(self, slot)
             if mapping is not None and mapping.kind not in allowed:

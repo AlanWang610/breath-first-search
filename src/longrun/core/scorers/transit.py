@@ -70,6 +70,8 @@ SEVERITY_BY_CODE: dict[str, float] = {
     "finish_unserved": 0.7,
     "finish_after_last_departure": 0.8,
     "start_unserved": 0.3,
+    # The agency's own notice, in force when the runner gets there (ADR 0079).
+    "finish_no_service_alert": 0.7,
 }
 
 #: Day-type column prefix per `datetime.weekday()`.
@@ -202,7 +204,9 @@ def record_departures(result: ScorerResult, kind: str) -> None:
             )
         )
         return
-    caveats = sorted({b.caveat for b in boards if b.caveat})
+    caveats = sorted(
+        {b.caveat for b in boards if b.caveat} | {b.live_reason for b in boards if b.live_reason}
+    )
     result.coverage.append(
         CoverageEntry(
             source=TIMETABLE_SOURCE,
@@ -261,6 +265,15 @@ def transit(
             board = departure_board(ctx, stop, when, distance, point.lat, point.lon)
             if board is not None:
                 result.departures.append(board)
+                stopped = [a for a in board.alerts if a.effect == "no service"]
+                if stopped and within:
+                    result.flags.append(
+                        _flag(
+                            "finish_no_service_alert",
+                            f"{_describe(stop)}, {distance:.0f} m from the finish: "
+                            f"{stopped[0].header}",
+                        )
+                    )
 
         if label == "finish" and within and served is False:
             result.flags.append(

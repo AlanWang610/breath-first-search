@@ -65,8 +65,9 @@ intermediate format and a directory of GeoPackages would do the same job with le
 install. That is worth re-asking after M3, when there is a second region to build and a
 real measurement of what the build costs.
 
-## Amended 2026-12-24 (ADR 0088)
+## Amended 2026-12-24 (ADR 0078, ADR 0088)
 
-Overture buildings load into PostGIS per region too (`overture.buildings`), so the one layer that
-went straight to a GeoPackage no longer does for a region build. The corridor command remains for
-freezing a fixture.
+Both Overture layers load into PostGIS per region: places (`overture.places`, the few kinds this
+project keeps) and buildings (`overture.buildings`), so the one layer that went straight to a
+GeoPackage no longer does for a region build. The corridor command remains for freezing a fixture.
+The release is looked up, because Overture had deleted the one pinned here.

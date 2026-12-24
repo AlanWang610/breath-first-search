@@ -113,6 +113,23 @@ def stale_reason(entry: CatalogEntry, updated: date | None, day: date) -> str | 
     return None
 
 
+def outside_reason(entry: CatalogEntry, polygon: Any) -> str | None:
+    """Why a dataset has nothing to say about this corridor, or `None` when it may.
+
+    Only for a row that states an `extent`. A corridor that pokes out of the box is asked
+    about: the part inside is real, and such a row is never `complete`.
+    """
+    if entry.extent is None:
+        return None
+    box = snap_bbox(getattr(polygon, "bounds", None))
+    if box is None:
+        return None
+    west, south, east, north = entry.extent
+    if box[0] <= east and box[2] >= west and box[1] <= north and box[3] >= south:
+        return None
+    return f"{entry.name} covers only part of this agency's ground, and not this corridor"
+
+
 def fetch_portal(
     entry: CatalogEntry, polygon: Any, day: date, ctx: AdapterContext
 ) -> AdapterResult:
@@ -120,6 +137,10 @@ def fetch_portal(
     from longrun.adapters.base import AdapterResult, describe
     from longrun.adapters.portals.catalog import to_features
     from longrun.core.data.cache import CacheMiss, fetch
+
+    outside = outside_reason(entry, polygon)
+    if outside is not None:
+        return AdapterResult(reason=outside, source_url=entry.page)
 
     client = platform(entry.platform)
     week = week_of(day)
@@ -201,6 +222,7 @@ __all__ = [
     "SNAP_DEG",
     "fetch_portal",
     "meta_args",
+    "outside_reason",
     "platform",
     "portal_args",
     "snap_bbox",

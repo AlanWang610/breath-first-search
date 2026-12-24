@@ -45,6 +45,10 @@ gtfs:
     # grant "non-exclusive, limited and revocable rights to use, reproduce, and redistribute
     # BART Data"; ADR 0066 quotes them and records the grant this line stands for.
     redistribution: the licence grants use, reproduction and redistribution (ADR 0066)
+    # Keyless GTFS-realtime (ADR 0079), asked only for a run in the next two hours, and for
+    # alerts up to two weeks ahead.
+    realtime_trips: https://api.bart.gov/gtfsrt/tripupdate.aspx
+    realtime_alerts: https://api.bart.gov/gtfsrt/alerts.aspx
   caltrain:
     path: ../../data/gtfs/caltrain.zip
     url: https://data.trilliumtransit.com/gtfs/caltrain-ca-us/caltrain-ca-us.zip

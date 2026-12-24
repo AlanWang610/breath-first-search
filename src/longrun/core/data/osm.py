@@ -96,6 +96,10 @@ AMENITY_KINDS: dict[str, frozenset[str]] = {
             "fast_food",
             "restaurant",
             "marketplace",
+            # Urgent care (scope 7.5, ADR 0078). Kept whole: `services.category_of` reads
+            # `emergency` and `urgent_care` off them, and refuses one that says neither.
+            "hospital",
+            "clinic",
             # Parking is not resupply, and it shares this layer because it shares the
             # question asked of it: a point feature near the route. `crew_points` reads it
             # (scope 7.7); `services.category_of` classifies it as nothing and ignores it.

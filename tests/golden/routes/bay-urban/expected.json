@@ -69,6 +69,15 @@
       "vintage": "2026-09-04"
     },
     {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "urgent_care",
+      "reason": "no places layer: urgent care near the route not established",
+      "source": "places",
+      "tier": null,
+      "vintage": null
+    },
+    {
       "checked": true,
       "jurisdiction": null,
       "kind": "services",
@@ -573,7 +582,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "ef5d608440c566251599059813628b2f5c717c0aaf1e6807541f5085b05f8d01",
+  "measurements_sha256": "42d9a37193d5880d37cf6a28ae34a9b276d3bceb7c78b93e66b487b54e1bf27c",
   "pacing": {
     "duration_s": 765.6,
     "finish": "2026-09-12T17:42:45"
@@ -1203,7 +1212,7 @@
       "waypoints": {
         "food": 34,
         "toilet": 15,
-        "water": 11
+        "water": 9
       },
       "worst": []
     },
@@ -1260,13 +1269,14 @@
         "max_toilet_gap_m": 828.581,
         "max_water_gap_m": 713.718,
         "parks_checked": true,
+        "parks_with_water_count": 6,
         "toilet_count": 15,
-        "water_count": 11
+        "water_count": 9
       },
       "waypoints": {
         "food": 39,
         "toilet": 15,
-        "water": 11
+        "water": 9
       },
       "worst": []
     },
@@ -1502,16 +1512,16 @@
       "food": 39,
       "hazard": 2,
       "toilet": 15,
-      "water": 11
+      "water": 9
     },
     "by_scorer": {
       "bailouts": 1,
       "crew_points": 28,
       "hazards": 2,
-      "resupply_schedule": 60,
+      "resupply_schedule": 58,
       "services_along": 5
     },
     "max_offset_m": 423.1,
-    "total": 96
+    "total": 94
   }
 }

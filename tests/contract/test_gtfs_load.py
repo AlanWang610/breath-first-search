@@ -191,7 +191,15 @@ def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_p
         conn,
         REGION,
         {"four": path},
-        sources={"four": FeedSource(path=path, licence="A licence", redistribution="granted")},
+        sources={
+            "four": FeedSource(
+                path=path,
+                licence="A licence",
+                redistribution="granted",
+                realtime_trips="https://agency.example/trips.pb",
+                realtime_alerts="https://agency.example/alerts.pb",
+            )
+        },
         schema=SCHEMA,
     )
 
@@ -199,6 +207,8 @@ def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_p
     assert sorted(taken.stops) == ["four:P1", "four:P2"], "a platform brings its sibling"
     assert taken.feeds["four"].redistribution == "granted"
     assert taken.exceptions == [("four:SAT", date(2026, 9, 19), False)]
+    # What a live feed names a departure by (ADR 0079).
+    assert sorted(taken.trips) == ["T1", "T2"] and taken.routes == {"four:R1": "1"}
 
     write_slice(taken, tmp_path / SLICE_FILE)
     assert read_slice(tmp_path / SLICE_FILE).feeds == taken.feeds

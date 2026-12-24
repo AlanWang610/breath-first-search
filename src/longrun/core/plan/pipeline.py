@@ -118,6 +118,8 @@ def score_once(
     """
     outer = ctx.coverage
     ctx.coverage = CoverageManifest()
+    if router is not None:
+        ctx.router = router
     external_before = len(getattr(ctx.cache, "calls", ()))
     try:
         scored = _score_pass(
@@ -265,7 +267,11 @@ def _score_pass(
         # The same hole one field over (M22.2): `model_calls_used` was on the manifest and
         # the sheet printed it, and nothing wrote it. Tier-4 readings happen inside scoring,
         # so this is where a plan learns what it spent on them; both pools are counted.
-        manifest.model_calls_used = ctx.budget.model_calls_used + ctx.budget.extraction_calls_used
+        manifest.model_calls_used = (
+            ctx.budget.model_calls_used
+            + ctx.budget.extraction_calls_used
+            + ctx.budget.search_calls_used
+        )
         manifest.model_tokens_used = ctx.budget.model_tokens_used
         for note in ctx.budget.degradation:
             if note not in manifest.degradation:

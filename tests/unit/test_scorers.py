@@ -48,7 +48,7 @@ from longrun.core.scorers._common import ROUTE_SUMMARY_ID, UNKNOWN_WAY_CONFIDENC
 from longrun.core.scorers.crossings import classify, crossings, grade_separated
 from longrun.core.scorers.hostility import segment_hostility, severity_for_level
 from longrun.core.scorers.legality import legality, violation_of
-from longrun.core.scorers.services import max_gap_m, services_along
+from longrun.core.scorers.services import category_of, find_services, max_gap_m, services_along
 from longrun.core.scorers.stop_density import stop_density, window_density
 from longrun.core.scorers.surface import (
     UNKNOWN_SURFACE_CONFIDENCE,
@@ -1111,7 +1111,7 @@ def test_an_absent_park_layer_degrades_one_value_not_the_scorer(tmp_path: Path) 
     assert _summary(result)["parks_checked"] is False
     assert _values(result, segments[0].id)["in_park"] is None
     assert _confidence(result, segments[0].id) < 1.0
-    assert [e.kind for e in result.coverage if not e.checked] == ["park_boundaries"]
+    assert [e.kind for e in result.coverage if not e.checked] == ["urgent_care", "park_boundaries"]
     assert [e.kind for e in result.coverage if e.checked] == ["services"]
 
 
@@ -1124,6 +1124,142 @@ def test_services_along_never_flags(
     root, route, segments = services_corridor
 
     assert services_along(route, segments, _ctx(root)).flags == []
+
+
+def _places(root: Path, rows: list[tuple[dict[str, Any], Point]]) -> None:
+    _write(root / "places.gpkg", [r for r, _ in rows], [g for _, g in rows])
+
+
+@pytest.mark.parametrize(
+    ("tags", "category"),
+    [
+        ({"kind": "drinking_water"}, "water"),
+        ({"kind": "drinking_water", "drinking_water": "no"}, None),
+        ({"kind": "fountain"}, None),
+        ({"kind": "fountain", "drinking_water": "no"}, None),
+        ({"kind": "fountain", "drinking_water": "yes"}, "water"),
+        ({"kind": "water_tap"}, None),
+        ({"kind": "water_tap", "drinking_water": "yes"}, "water"),
+        ({"kind": "drinking_fountain"}, "water"),
+        ({"kind": "toilets", "drinking_water": "no"}, "toilet"),
+        ({"kind": "hospital"}, None),
+        ({"kind": "hospital", "emergency": "yes"}, "medical"),
+        ({"kind": "clinic", "name": "Eastside Dermatology"}, None),
+        ({"kind": "clinic", "name": "Eastside Urgent Care"}, "medical"),
+        ({"kind": "urgent_care"}, "medical"),
+        ({"kind": "parking"}, None),
+    ],
+)
+def test_what_counts_as_a_service(tags: dict[str, Any], category: str | None) -> None:
+    """An ornamental basin is not water and a dermatologist is not urgent care (ADR 0078)."""
+    assert category_of(tags) == category
+
+
+def test_a_basin_nobody_may_drink_from_does_not_shorten_the_dry_gap(tmp_path: Path) -> None:
+    route = _route(41)
+    segments = _segments(route, [1] * 41, max_len_m=250.0)
+    _write_points(
+        tmp_path,
+        [{"kind": "fountain", "drinking_water": "no"}, {"kind": "fountain"}],
+        [Point(LON, _lat(route, 10)), Point(LON, _lat(route, 20))],
+    )
+    summary = _summary(services_along(route, segments, _ctx(tmp_path)))
+    assert summary["water_count"] == 0
+    assert summary["max_water_gap_m"] == pytest.approx(route.length_m)
+
+
+def test_overture_adds_what_osm_lacks_and_repeats_nothing(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    """Merged by category and distance, with a shared name believed further; OSM's copy is
+    the one kept because only it can carry opening hours."""
+    root, route, segments = services_corridor
+    _write_points(
+        root,
+        [{"kind": "cafe", "name": "Corner Cafe", "opening_hours": "24/7"}],
+        [Point(LON, _lat(route, 5))],
+    )
+    near = Point(LON + 0.0003, _lat(route, 5))  # 26 m off OSM's cafe, under another name
+    named = Point(LON + 0.0012, _lat(route, 5))  # 106 m, under the same one
+    _places(
+        root,
+        [
+            ({"place_id": "a", "kind": "cafe", "name": "The Corner Café"}, near),
+            ({"place_id": "b", "kind": "cafe", "name": "corner cafe"}, named),
+            (
+                {"place_id": "c", "kind": "convenience", "name": "Fuel Stop"},
+                Point(LON, _lat(route, 30)),
+            ),
+        ],
+    )
+    found = find_services(route, _ctx(root))
+    assert [(s.label, s.layer) for s in found] == [
+        ("Corner Cafe", "amenities"),
+        ("Fuel Stop", "places"),
+    ]
+    result = services_along(route, segments, _ctx(root))
+    assert _summary(result)["food_count"] == 2
+    assert [e.source for e in result.coverage if e.kind == "services"] == ["nodes", "places"]
+
+
+def test_urgent_care_is_looked_for_further_out_than_water(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    root, route, segments = services_corridor
+    _places(
+        root,
+        [
+            (
+                {"place_id": "a", "kind": "urgent_care", "name": "QuickCare"},
+                Point(LON + 0.012, _lat(route, 20)),
+            ),
+            (
+                {"place_id": "b", "kind": "emergency_department", "name": "County ER"},
+                Point(LON + 0.1, _lat(route, 20)),
+            ),
+        ],
+    )
+    result = services_along(route, segments, _ctx(root))
+    summary = _summary(result)
+    assert summary["medical_count"] == 1
+    assert 1_000 < summary["nearest_medical_m"] < 1_100
+    (place,) = [w for w in result.waypoints if w.kind == "medical"]
+    assert place.label == "QuickCare" and "urgent care, 10" in (place.detail or "")
+    assert "urgent_care" not in [e.kind for e in result.coverage]
+
+
+def test_no_urgent_care_is_said_only_by_a_layer_that_could_hold_one(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    root, route, segments = services_corridor
+    bare = services_along(route, segments, _ctx(root))
+    assert "medical_count" not in _summary(bare)
+    assert [e.reason for e in bare.coverage if e.kind == "urgent_care"] == [
+        "no places layer: urgent care near the route not established"
+    ]
+    _places(root, [({"place_id": "c", "kind": "cafe", "name": "Cafe"}, Point(LON, _lat(route, 3)))])
+    summary = _summary(services_along(route, segments, _ctx(root)))
+    assert summary["medical_count"] == 0 and summary["nearest_medical_m"] is None
+
+
+def test_a_park_with_water_in_it_is_named(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    """Scope 7.5's "parks with fountains": the park polygon and the tap, joined."""
+    root, route, segments = services_corridor
+    _write_points(root, [{"kind": "drinking_water"}], [Point(LON, _lat(route, 15))])
+    result = services_along(route, segments, _ctx(root))
+    assert _summary(result)["parks_with_water_count"] == 1
+    assert [w.detail for w in result.waypoints] == ["in Test Park"]
+
+
+def test_the_types_asked_for_are_the_types_answered(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    root, route, segments = services_corridor
+    result = services_along(route, segments, _ctx(root), types={"water"})
+    assert {w.kind for w in result.waypoints} == {"water"}
+    assert "toilet_count" not in _summary(result) and _summary(result)["water_count"] == 2
 
 
 # --- cross-scorer invariants ------------------------------------------------
@@ -1233,7 +1369,9 @@ def test_every_scorer_reports_what_it_consulted(
 
     for result in _run_all(root, route, segments):
         assert result.coverage
-        assert all(entry.checked for entry in result.coverage)
+        # The corridor has no Overture places, and `services_along` says so (ADR 0078).
+        unchecked = [entry.kind for entry in result.coverage if not entry.checked]
+        assert unchecked == (["urgent_care"] if result.name == "services_along" else [])
 
 
 def test_worst_orders_hard_safety_flags_first(

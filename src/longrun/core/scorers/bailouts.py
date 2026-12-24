@@ -9,9 +9,14 @@ measurements and a flag only where both fail:
 * **metres to the nearest transit stop that is in service at that segment's ETA** —
   service tested per day type against what `core.data.gtfs` precomputed, so a Sunday
   afternoon run is not told about a commuter-peak station;
-* **metres to the nearest road a car could reach you on** — a drivable OSM way, which is
-  the honest proxy for "a rideshare can stop here". It is a proxy and the scorer says so:
-  OSM cannot tell us whether a driver will accept the fare.
+* **metres to the nearest place a car could plausibly pick you up** — a public street is
+  `likely`; a car-park aisle, an unnamed service road, a dirt road or a trunk road is
+  `possible`; a motorway, a driveway and a gated road are not pickup points at all, however
+  close. OSM cannot tell us whether a driver will accept the fare, and `likely` claims only
+  that one could stop.
+
+A segment whose only way out is a `possible` pickup is flagged `pickup_doubtful`: it has an
+exit, and the runner should know what kind before relying on it.
 
 **A segment with neither is the finding.** On a 20 km run it rarely matters; on a 100 km
 run, a 9 km stretch with no exit is precisely the thing a plan should surface before
@@ -25,7 +30,7 @@ on the route — which is the failure ADR 0002 described.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.segments import corridor
@@ -87,7 +92,39 @@ DRIVABLE_CLASSES = frozenset(
     }
 )
 
-SEVERITY_BY_CODE: dict[str, float] = {"no_bailout_in_reach": 0.6}
+SEVERITY_BY_CODE: dict[str, float] = {"no_bailout_in_reach": 0.6, "pickup_doubtful": 0.2}
+
+#: Streets a driver can find by name and stop on.
+LIKELY_CLASSES = frozenset(
+    {
+        "primary",
+        "secondary",
+        "tertiary",
+        "unclassified",
+        "residential",
+        "living_street",
+        "primary_link",
+        "secondary_link",
+        "tertiary_link",
+    }
+)
+
+#: Nobody may stop on one, or walk to it.
+NO_STOPPING_CLASSES = frozenset({"motorway", "motorway_link"})
+
+#: `service=*` values that lead to one building or are not for the public.
+PRIVATE_SERVICE = frozenset({"driveway", "drive-through", "emergency_access"})
+
+#: `access` or `motor_vehicle` values that keep a driver without a permit out.
+PERMIT_ONLY = frozenset({"permit", "agricultural", "forestry", "delivery"})
+
+UNPAVED = frozenset(
+    {"unpaved", "dirt", "earth", "ground", "grass", "gravel", "fine_gravel", "mud", "sand"}
+)
+
+#: How far off the route a pickup has to be before it earns a marker. Nearer than this the
+#: runner is standing beside it.
+PICKUP_MARKER_M = 100.0
 
 #: Confidence for a segment measured with only one of the two sources.
 ONE_SOURCE_CONFIDENCE = 0.6
@@ -100,6 +137,24 @@ def is_drivable(tags: dict[str, Any]) -> bool:
     if str(tags.get("access", "")).strip().lower() in ("private", "no"):
         return False
     return str(tags.get("highway", "")).strip().lower() in DRIVABLE_CLASSES
+
+
+def pickup_plausibility(tags: dict[str, Any]) -> str | None:
+    """`likely`, `possible`, or None where a car could not or may not stop for a runner."""
+
+    def value(key: str) -> str:
+        return str(tags.get(key, "")).strip().lower()
+
+    highway = value("highway")
+    if not is_drivable(tags) or highway in NO_STOPPING_CLASSES:
+        return None
+    if value("service") in PRIVATE_SERVICE:
+        return None
+    if PERMIT_ONLY & {value("access"), value("motor_vehicle")}:
+        return None
+    if highway in LIKELY_CLASSES and value("surface") not in UNPAVED:
+        return "likely"
+    return "possible"
 
 
 def _served_stops(route: Route, ctx: ScorerContext) -> Any | None:
@@ -118,12 +173,18 @@ def _served_stops(route: Route, ctx: ScorerContext) -> Any | None:
 
 
 def _drivable_ways(route: Route, ctx: ScorerContext) -> Any | None:
+    """The ways a car can use, each with a `pickup` column saying how good a pickup it is."""
     try:
         frame = ctx.layers.ways_in_corridor(corridor(route, buffer_m=SEARCH_BUFFER_M))
     except (LayerNotFound, FileNotFoundError):
         return None
-    keep = [index for index, row in frame.iterrows() if is_drivable(row_tags(row))]
-    return frame.loc[keep]
+    tags = [row_tags(row) for _, row in frame.iterrows()]
+    drivable = [is_drivable(t) for t in tags]
+    kept = frame[drivable].copy()
+    kept["pickup"] = [
+        pickup_plausibility(t) or "" for t, keep in zip(tags, drivable, strict=True) if keep
+    ]
+    return kept
 
 
 def bailouts(
@@ -148,9 +209,15 @@ def bailouts(
     result = ScorerResult(name=name)
 
     road_tree: STRtree | None = None
+    pickups: list[_Pickups] = []
     if ways is not None and len(ways) > 0:
-        geometries = list(ways.to_crs(crs.to_epsg()).geometry)
-        road_tree = STRtree(geometries) if geometries else None
+        local = ways.to_crs(crs.to_epsg())
+        road_tree = STRtree(list(local.geometry))
+        for plausibility in ("likely", "possible"):
+            rows = local[local["pickup"] == plausibility]
+            if len(rows) > 0:
+                names = [row_tags(row).get("name") for _, row in rows.iterrows()]
+                pickups.append(_Pickups(plausibility, STRtree(list(rows.geometry)), names))
 
     # Stops are tested for service at the segment's own ETA, so the set is rebuilt per
     # segment rather than once: a 90 km run finishing after the last train has a different
@@ -173,7 +240,9 @@ def bailouts(
 
     worst_m = 0.0
     flagged = 0
+    doubtful = 0
     unknown_service = 0
+    markers: list[tuple[PlanWaypoint, _Pickup]] = []
 
     for index, segment in enumerate(segments):
         midpoint = _midpoint(route, segment, to_local)
@@ -183,7 +252,10 @@ def bailouts(
         unknown_service += 1 if unreadable else 0
         road_m = _nearest_road(road_tree, midpoint)
 
-        candidates = [d for d in (stop_m, road_m) if d is not None]
+        pickup = _best_pickup(pickups, midpoint)
+        pickup_m = None if pickup is None else pickup.distance_m
+
+        candidates = [d for d in (stop_m, pickup_m) if d is not None]
         nearest = min(candidates) if candidates else None
         sources = sum(1 for source in (stops, ways) if source is not None)
 
@@ -207,22 +279,47 @@ def bailouts(
                 )
             )
 
+        stop_in_reach = stop_m is not None and stop_m <= BAILOUT_REACH_M
+        if pickup is not None and pickup.distance_m <= BAILOUT_REACH_M and not stop_in_reach:
+            if pickup.plausibility == "possible":
+                doubtful += 1
+                result.flags.append(
+                    Flag(
+                        scorer=name,
+                        segment_id=segment.id,
+                        kind=FlagKind.SOFT,
+                        tier=Tier.COMFORT,
+                        severity=SEVERITY_BY_CODE["pickup_doubtful"],
+                        reason_code="pickup_doubtful",
+                        detail=(
+                            f"the only exit within {BAILOUT_REACH_M / 1000:.0f} km at "
+                            f"{segment.cum_start_m / 1000:.1f} km is {pickup.label}, where a "
+                            f"driver may not be able to reach you"
+                        ),
+                    )
+                )
+            if pickup.distance_m >= PICKUP_MARKER_M:
+                _mark_pickup(markers, pickup, segment, eta, crs)
+
         result.measurements.append(
             SegmentMeasurement(
                 segment_id=segment.id,
                 values={
                     "transit_stop_m": None if stop_m is None else round(stop_m, 1),
                     "drivable_road_m": None if road_m is None else round(road_m, 1),
+                    "pickup_m": None if pickup_m is None else round(pickup_m, 1),
+                    "pickup_plausibility": None if pickup is None else pickup.plausibility,
                     "nearest_exit_m": None if nearest is None else round(nearest, 1),
                 },
                 confidence=1.0 if sources == 2 else ONE_SOURCE_CONFIDENCE,
             )
         )
 
-        # A waypoint only where the exit is a *served transit stop*, and deliberately not
-        # for the road case. The nearest drivable road for a city segment is the unnamed
+        # A waypoint where the exit is a *served transit stop*, and deliberately not for
+        # every road. The nearest drivable road for a city segment is the unnamed
         # street the runner is already standing on, forty metres away: on `loop-bayarea`
-        # that is 126 markers of no information, and a course nobody can read. Where there
+        # that is 126 markers of no information, and a course nobody can read. A pickup that
+        # is a walk away, on a stretch no stop serves, is marked by `_mark_pickup`. Where there
         # is no exit at all, nothing is emitted either - the `no_bailout_in_reach` flag
         # already says so, and a marker at a place you cannot leave from would be a lie.
         if stop_at is not None and stop_m is not None and stop_m <= BAILOUT_REACH_M:
@@ -254,12 +351,14 @@ def bailouts(
                     )
                 )
 
+    result.waypoints.extend(waypoint for waypoint, _ in markers)
     result.measurements.append(
         SegmentMeasurement(
             segment_id=ROUTE_SUMMARY_ID,
             values={
                 "reach_m": BAILOUT_REACH_M,
                 "segments_out_of_reach": flagged,
+                "segments_pickup_doubtful": doubtful,
                 "worst_exit_m": round(worst_m, 1),
                 "transit_checked": stops is not None,
                 "roads_checked": ways is not None,
@@ -376,6 +475,86 @@ def _nearest_served_stop(
     return best, at, winner, unreadable
 
 
+class _Pickups(NamedTuple):
+    """Every way of one plausibility, projected and indexed, with its name if it has one."""
+
+    plausibility: str
+    tree: Any
+    names: list[Any]
+
+
+class _Pickup(NamedTuple):
+    distance_m: float
+    plausibility: str
+    #: The road's name, or what it is called when it has none.
+    label: str
+    way: Any
+    #: The point on the road nearest the segment, projected.
+    at: Any
+
+
+def _best_pickup(pickups: list[_Pickups], where: Any) -> _Pickup | None:
+    """The nearest likely pickup in reach, else the nearest of any kind.
+
+    A street 600 m off is a better answer than a car-park aisle 200 m off: the first is an
+    address, and both are a walk a runner in trouble can make.
+    """
+    from shapely.ops import nearest_points
+
+    found: list[_Pickup] = []
+    for group in pickups:
+        index = int(group.tree.nearest(where))
+        way = group.tree.geometries[index]
+        name = group.names[index]
+        unnamed = "an unnamed street" if group.plausibility == "likely" else "an unnamed road"
+        found.append(
+            _Pickup(
+                distance_m=float(way.distance(where)),
+                plausibility=group.plausibility,
+                label=str(name) if name else unnamed,
+                way=way,
+                at=nearest_points(way, where)[0],
+            )
+        )
+        if group.plausibility == "likely" and found[-1].distance_m <= BAILOUT_REACH_M:
+            return found[-1]
+    return min(found, key=lambda p: p.distance_m) if found else None
+
+
+def _mark_pickup(
+    markers: list[tuple[PlanWaypoint, _Pickup]],
+    pickup: _Pickup,
+    segment: Segment,
+    eta: datetime | None,
+    crs: Any,
+) -> None:
+    """One marker per stretch that would leave by the same road, at its nearest approach."""
+    from longrun.core.geo.projections import transformer_from
+
+    if markers:
+        _, last = markers[-1]
+        if last.way is pickup.way or (last.label == pickup.label and "unnamed" not in last.label):
+            if last.distance_m <= pickup.distance_m:
+                return
+            markers.pop()
+    lon, lat = transformer_from(crs).transform(pickup.at.x, pickup.at.y)
+    markers.append(
+        (
+            PlanWaypoint(
+                position=LatLon(lat=lat, lon=lon),
+                kind="bailout",
+                label=pickup.label,
+                cum_dist_m=segment.cum_start_m,
+                scorer=name,
+                offset_m=round(pickup.distance_m, 1),
+                eta=eta,
+                detail=f"{pickup.plausibility} car pickup; no transit in reach",
+            ),
+            pickup,
+        )
+    )
+
+
 def _nearest_road(tree: Any, where: Any) -> float | None:
     if tree is None:
         return None
@@ -396,5 +575,6 @@ __all__ = [
     "bailouts",
     "is_drivable",
     "name",
+    "pickup_plausibility",
     "score",
 ]

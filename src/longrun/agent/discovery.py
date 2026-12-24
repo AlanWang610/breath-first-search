@@ -9,8 +9,9 @@ tree, and a person adopts or refuses it (`longrun pages adopt` / `refuse`, M22.1
 
 Four rules, each a decision rather than a default:
 
-* **Never at plan time.** A plan has three minutes and a budget of model calls; a search is
-  neither, and its answer needs a person anyway. Discovery is a command somebody runs.
+* **A command somebody runs.** A plan may also search (`plan_searcher`, ADR 0080), within a
+  much smaller allowance, and what it finds is read once and marked unverified: only a
+  person, reviewing what this command wrote, makes a page a row.
 * **Its own budget**, never a plan's: one model call per target, a ceiling on targets, and a
   ceiling on searches per call (`MAX_SEARCHES_PER_TARGET`).
 * **A URL must have been in the search results.** The model's answer is checked against
@@ -29,11 +30,14 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
+from longrun.adapters.extraction.model import SearchedPages
 from longrun.agent import prompts
-from longrun.agent.model import ModelSettings, settings_from_env, usage_of
+from longrun.agent.model import BOUNDED_TIMEOUT_S, ModelSettings, settings_from_env, usage_of
 
 if TYPE_CHECKING:  # pragma: no cover
+    from longrun.adapters.base import AdapterContext
     from longrun.adapters.extraction.pages import Extent
+    from longrun.adapters.extraction.seam import ExtractionRequest
     from longrun.core.models.context import Budget
 
 #: The cache tool a search's answer is kept under - the user's cache only.
@@ -247,7 +251,9 @@ def _limits() -> Any:
     return UsageLimits(request_limit=REQUEST_LIMIT)
 
 
-def search_agent(settings: ModelSettings | None = None) -> Any:
+def search_agent(
+    settings: ModelSettings | None = None, *, timeout_s: float = BOUNDED_TIMEOUT_S
+) -> Any:
     """The agent a target is searched with: the model, web search, and a prompted output.
 
     `PromptedOutput` rather than a tool output: pydantic-ai forces `tool_choice` for a tool
@@ -263,7 +269,7 @@ def search_agent(settings: ModelSettings | None = None) -> Any:
     return Agent(
         # No SDK retries and a 180-second timeout, so the worst case printed before a run is
         # the worst case at the wire (M22).
-        bounded_model(settings),
+        bounded_model(settings, timeout_s),
         output_type=PromptedOutput(Found),
         instructions=prompts.DISCOVERY,
         capabilities=[WebSearch(max_uses=MAX_SEARCHES_PER_TARGET)],
@@ -368,6 +374,121 @@ def cached_discover(
     return found
 
 
+#: How long one plan-time search request may take, and how much of the plan's clock must be
+#: left to start one: `REQUEST_LIMIT` requests at the timeout, and a reading after them.
+PLAN_SEARCH_TIMEOUT_S = 35.0
+PLAN_SEARCH_NEEDS_S = 100.0
+
+
+class PlanSearcher:
+    """Scope 7.10's "generic tier-4 search-and-extract", the search half (ADR 0080).
+
+    Finds one page for a jurisdiction with no adapter and no decided row, for this plan only.
+    One search covers every kind, so a park asked about its trails and then its hours is
+    searched once; one search per kind may be *started*, so the first scorer to ask cannot
+    spend them all. A miss is a sentence, never "nothing closed".
+    """
+
+    def __init__(self, agent: Any, *, model: str) -> None:
+        self._agent = agent
+        self._model = model
+        self._found: dict[str, SearchedPages] = {}
+        self._started: set[str] = set()
+
+    def __call__(self, request: ExtractionRequest, ctx: AdapterContext) -> SearchedPages:
+        jid = request.jurisdiction.id
+        if jid not in self._found:
+            refusal = self._refusal(request.kind, ctx.budget)
+            if refusal is not None:
+                return SearchedPages(reason=refusal, tried=False)
+            self._started.add(request.kind)
+            self._found[jid] = self._search(request, ctx)
+        return self._found[jid]
+
+    def _refusal(self, kind: str, budget: Budget) -> str | None:
+        remaining = budget.remaining_s
+        if kind in self._started or budget.search_calls_used >= budget.search_calls_max:
+            return f"not searched for: this plan has made its one search for {kind}"
+        if remaining is not None and remaining < PLAN_SEARCH_NEEDS_S:
+            return "not searched for: too little of the plan's time was left"
+        return None
+
+    def _search(self, request: ExtractionRequest, ctx: AdapterContext) -> SearchedPages:
+        from longrun.adapters.extraction.model import TIER_FOUR_KINDS, SearchedPage
+        from longrun.core.models.context import Budget
+
+        extent = _search_box(request.polygon)
+        if extent is None:
+            return SearchedPages(reason="not searched for: the corridor has no extent")
+        ctx.budget.spend_search_call()
+        # `discover` charges a budget of its own, so the plan's twelve model calls are left
+        # for the plan's sentences; the tokens are the plan's either way.
+        own = Budget(model_calls_max=1)
+        found = cached_discover(
+            Target(
+                jurisdiction=request.jurisdiction.id,
+                name=request.jurisdiction.name,
+                kinds=list(TIER_FOUR_KINDS),
+                extent={"bbox": extent},
+            ),
+            self._agent,
+            own,
+            ctx.cache,
+            model=self._model,
+            today=request.day,
+        )
+        ctx.budget.model_tokens_used += own.model_tokens_used
+        zone = _zone_at(extent)
+        pages = tuple(
+            SearchedPage(url=c.url, publisher=c.publisher, zone=zone, kinds=tuple(c.kinds))
+            for c in found.candidates
+            if c.url.startswith("https://")
+        )
+        if pages and zone is not None:
+            return SearchedPages(pages=pages)
+        return SearchedPages(
+            reason=f"searched the web and found no page to read: {found.reason or 'none proposed'}"
+        )
+
+
+def plan_searcher(settings: ModelSettings | None = None) -> PlanSearcher | None:
+    """The search a plan may make, or `None` with no key: scope 7.10's fallback is off then."""
+    settings = settings or settings_from_env()
+    if not settings.available:
+        return None
+    return PlanSearcher(
+        search_agent(settings, timeout_s=PLAN_SEARCH_TIMEOUT_S), model=settings.name
+    )
+
+
+def _search_box(polygon: Any) -> list[float] | None:
+    """The corridor's box, out to a tenth of a degree, so the candidates of one plan and the
+    plans of one day ask the same question."""
+    from math import ceil, floor
+
+    from longrun.adapters.extraction.pages import _bounds
+
+    bounds = _bounds(polygon)
+    if bounds is None:
+        return None
+    west, south, east, north = bounds
+    return [
+        floor(west * 10) / 10,
+        floor(south * 10) / 10,
+        ceil(east * 10) / 10,
+        ceil(north * 10) / 10,
+    ]
+
+
+def _zone_at(box: list[float]) -> str | None:
+    """The IANA zone a found page's dates are read in: the ground's, as nobody read the page
+    to say otherwise."""
+    import tzfpy
+
+    west, south, east, north = box
+    return tzfpy.get_tz((west + east) / 2, (south + north) / 2) or None
+
+
 def extent_dict(extent: Extent) -> dict[str, Any]:
     """An `Extent` as the plain mapping a target and a row both carry."""
     return extent.model_dump(exclude_none=True, mode="json")
@@ -377,14 +498,18 @@ __all__ = [
     "DISCOVERY_TOOL",
     "MANAGER_CLASSES",
     "MAX_SEARCHES_PER_TARGET",
+    "PLAN_SEARCH_NEEDS_S",
+    "PLAN_SEARCH_TIMEOUT_S",
     "REQUEST_LIMIT",
     "Candidate",
     "Discovery",
     "Found",
+    "PlanSearcher",
     "Target",
     "cached_discover",
     "discover",
     "extent_dict",
+    "plan_searcher",
     "prompt_for",
     "search_agent",
     "searched_urls",

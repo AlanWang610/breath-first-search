@@ -18,6 +18,7 @@ from longrun.adapters.base import AdapterContext
 from longrun.adapters.extraction.pages import Extent, PageLicence, PageRow
 from longrun.adapters.extraction.seam import ExtractionRequest
 from longrun.adapters.extraction.text import (
+    MAX_PDF_PAGES,
     MAX_TEXT_CHARS,
     PAGE_TOOL,
     PageRefused,
@@ -94,11 +95,73 @@ def test_a_page_with_no_main_column_is_read_whole_minus_the_chrome() -> None:
     assert "Things to do" not in text and "do not read me" not in text
 
 
-def test_a_pdf_is_refused_by_its_type_or_its_first_bytes() -> None:
-    with pytest.raises(PageRefused, match="PDF"):
-        page_text(b"anything", "application/pdf")
-    with pytest.raises(PageRefused, match="PDF"):
-        page_text(b"%PDF-1.7 ...", "application/octet-stream")
+def _pdf(lines: list[str], pages: int = 1, password: str | None = None) -> bytes:
+    """A real PDF with a text layer, built here so no agency's document is committed."""
+    import io
+
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    for _ in range(pages):
+        page = writer.add_blank_page(612, 792)
+        page[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+        )
+        stream = DecodedStreamObject()
+        drawn = " ".join(f"({line}) Tj T*" for line in lines)
+        stream.set_data(f"BT /F1 10 Tf 12 TL 40 740 Td {drawn} ET".encode())
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    if password is not None:
+        writer.encrypt(user_password=password, algorithm="RC4-128")
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+NOTICE = [
+    "Notice of temporary closure",
+    "River Trail is closed from Mill Street to the footbridge from May 4 to May 18",
+    "while the retaining wall is rebuilt. Use the signed detour on Mill Street.",
+    "Questions about this work can be sent to the invented parks department.",
+]
+
+
+@pytest.mark.parametrize("content_type", ["application/pdf", "application/octet-stream"])
+def test_a_pdf_is_read_by_its_type_or_its_first_bytes(content_type: str) -> None:
+    text = page_text(_pdf(NOTICE), content_type)
+    assert text.splitlines() == NOTICE
+
+
+def test_a_pdf_with_no_text_layer_is_a_scan_and_not_an_empty_notice() -> None:
+    with pytest.raises(PageRefused, match="it is a scan"):
+        page_text(_pdf([]), "application/pdf")
+
+
+def test_a_pdf_that_is_locked_damaged_or_a_book_is_refused_by_name() -> None:
+    with pytest.raises(PageRefused, match="needs a password"):
+        page_text(_pdf(NOTICE, password="secret"), "application/pdf")
+    with pytest.raises(PageRefused, match="could not be read"):
+        page_text(b"%PDF-1.7 ...", "application/pdf")
+    with pytest.raises(PageRefused, match="PDF of 61 pages"):
+        page_text(_pdf(NOTICE, pages=MAX_PDF_PAGES + 1), "application/pdf")
+
+
+def test_a_pdf_locked_with_an_empty_password_is_open() -> None:
+    assert page_text(_pdf(NOTICE, password=""), "application/pdf").startswith("Notice of")
+
+
+def test_a_pdf_past_the_text_ceiling_is_refused_rather_than_cut() -> None:
+    long = ["closed trail notice " * 5] * 60
+    with pytest.raises(PageRefused, match="refused rather than cut"):
+        page_text(_pdf(long, pages=20), "application/pdf")
 
 
 def test_a_page_past_the_ceiling_is_refused_rather_than_cut() -> None:

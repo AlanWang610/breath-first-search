@@ -1,14 +1,17 @@
-"""A page as text, read with the standard library, refused rather than cut (M22.9).
+"""A page as text, refused rather than cut (M22.9).
 
 ADR 0035 listed the pieces a page needed before a model could read it: a fetch through
-`cache.fetch` under its own tool name, and HTML to text. This is both, and it adds no
-dependency: `html.parser` reads the HTML, dropping what is not prose (scripts, styles,
-navigation, headers and footers) and preferring the page's `<main>` when it has one.
+`cache.fetch` under its own tool name, and HTML or PDF to text. This is both. `html.parser`
+reads the HTML, dropping what is not prose (scripts, styles, navigation, headers and footers)
+and preferring the page's `<main>` when it has one. `pypdf` reads a PDF's text layer, page by
+page (scope 7.6: "agency pages and PDFs"; ADR 0062, addendum); it is in the `agent` extra,
+beside the model that would read the result.
 
-**Refused, never cut.** A page past the ceiling, a PDF, and a page whose text is drawn by
-script are each a named reason rather than whatever text happened to come back. A page cut
-short reads as "nothing closed" - the false negative `massdot.py` names - and an empty
-script-rendered shell reads the same way, so neither is allowed to become a reading.
+**Refused, never cut.** A page past the ceiling, a scanned or locked PDF, and a page whose
+text is drawn by script are each a named reason rather than whatever text happened to come
+back. A page cut short reads as "nothing closed" - the false negative `massdot.py` names -
+and an empty script-rendered shell reads the same way, so neither is allowed to become a
+reading.
 
 The text goes into the user's own cache under `extraction.page` and never into a golden
 cassette (ADR 0063): a county's page carries its own terms, and what a golden may hold is
@@ -23,6 +26,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.adapters.base import AdapterContext
+    from longrun.adapters.extraction.model import SearchedPage
     from longrun.adapters.extraction.pages import PageRow
     from longrun.adapters.extraction.seam import ExtractionRequest
 
@@ -40,6 +44,10 @@ MAX_TEXT_CHARS = 60_000
 #: Less than this is a page whose content arrives by script, and an empty shell reads as
 #: "nothing closed".
 MIN_TEXT_CHARS = 200
+
+#: The most PDF pages read. A closure notice is a page or two and a district's weekly list
+#: under twenty; past this it is a plan or a report, and reading it costs seconds.
+MAX_PDF_PAGES = 60
 
 #: Elements whose text is not the page's content.
 _SKIPPED = frozenset(
@@ -124,35 +132,75 @@ def decode(body: bytes, charset: str | None = None) -> str:
         return body.decode("utf-8", errors="replace")
 
 
+def pdf_to_text(body: bytes) -> str:
+    """A PDF's text layer, or `PageRefused`: locked, damaged, too long, or no reader here.
+
+    Stops at the first page that takes it past the ceiling, so a document built to expand
+    costs one page and not all of them; `page_text` then refuses it.
+    """
+    import io
+
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        raise PageRefused("the page is a PDF, and reading one needs the `agent` extra") from None
+
+    try:
+        reader = PdfReader(io.BytesIO(body))
+        # Many public notices are encrypted with an empty password; only a real one locks it.
+        if reader.is_encrypted and not reader.decrypt(""):
+            raise PageRefused("the page is a PDF that needs a password")
+        pages = len(reader.pages)
+        if pages > MAX_PDF_PAGES:
+            raise PageRefused(f"the page is a PDF of {pages} pages, past {MAX_PDF_PAGES}")
+        parts: list[str] = []
+        length = 0
+        for page in reader.pages:
+            parts.append(page.extract_text())
+            length += len(parts[-1])
+            if length > 2 * MAX_TEXT_CHARS:
+                break
+    except PageRefused:
+        raise
+    except Exception as exc:  # noqa: BLE001 - whatever a damaged file raises is one reason
+        raise PageRefused(f"the page is a PDF that could not be read ({type(exc).__name__})") from (
+            exc
+        )
+    return _tidy(["\n".join(parts)])
+
+
 def page_text(body: bytes, content_type: str) -> str:
     """A fetched body as the text a model may read, or `PageRefused` naming why not."""
     media, _, params = content_type.partition(";")
     media = media.strip().lower()
-    if media == "application/pdf" or body[:5] == b"%PDF-":
-        raise PageRefused("the page is a PDF, which tier 4 does not read")
-    if media and media not in ("text/html", "application/xhtml+xml", "text/plain"):
-        raise PageRefused(f"the page is {media}, not HTML")
+    is_pdf = media == "application/pdf" or body[:5] == b"%PDF-"
+    if not is_pdf and media and media not in ("text/html", "application/xhtml+xml", "text/plain"):
+        raise PageRefused(f"the page is {media}, not HTML or PDF")
     charset = None
     for param in params.split(";"):
         name, _, value = param.partition("=")
         if name.strip().lower() == "charset":
             charset = value.strip().strip('"') or None
-    raw = decode(body, charset)
-    text = _tidy([raw]) if media == "text/plain" else html_to_text(raw)
+    if is_pdf:
+        text = pdf_to_text(body)
+    else:
+        raw = decode(body, charset)
+        text = _tidy([raw]) if media == "text/plain" else html_to_text(raw)
     if len(text) > MAX_TEXT_CHARS:
         raise PageRefused(
             f"the page's text runs to {len(text):,} characters, past {MAX_TEXT_CHARS:,}; "
             f"refused rather than cut"
         )
     if len(text) < MIN_TEXT_CHARS:
-        raise PageRefused(
-            f"the page has {len(text)} characters of text; its content is drawn by script"
-        )
+        why = "it is a scan of one" if is_pdf else "its content is drawn by script"
+        raise PageRefused(f"the page has {len(text)} characters of text; {why}")
     return text
 
 
-def fetch_page_text(row: PageRow, request: ExtractionRequest, ctx: AdapterContext) -> str:
-    """An adopted page's text, through the cache under `extraction.page` (M22.9).
+def fetch_page_text(
+    row: PageRow | SearchedPage, request: ExtractionRequest, ctx: AdapterContext
+) -> str:
+    """A page's text, through the cache under `extraction.page` (M22.9).
 
     The one way tier 4 reaches the network for a page: streamed and capped by
     `http.get_bytes`, on the plan's clock, one API call from the plan's budget, and cached
@@ -174,6 +222,7 @@ def fetch_page_text(row: PageRow, request: ExtractionRequest, ctx: AdapterContex
 
 __all__ = [
     "MAX_PAGE_BYTES",
+    "MAX_PDF_PAGES",
     "MAX_TEXT_CHARS",
     "MIN_TEXT_CHARS",
     "PAGE_TOOL",
@@ -182,4 +231,5 @@ __all__ = [
     "fetch_page_text",
     "html_to_text",
     "page_text",
+    "pdf_to_text",
 ]

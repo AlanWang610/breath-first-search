@@ -46,6 +46,13 @@ LICENCES: dict[str, SourceLicence] = {
         attribution="Overture Maps Foundation",
         share_alike=True,
     ),
+    # The places theme carries no ODbL data (ADR 0078): each row names its own source, and the
+    # three licences in it are permissive, so a plan that read only places owes no share-alike.
+    "places": SourceLicence(
+        source="places",
+        licence="CDLA-Permissive 2.0, Apache 2.0 (Foursquare), CC0 (AllThePlaces)",
+        attribution="Places: Overture Maps Foundation",
+    ),
     "hpms": SourceLicence(source="hpms", licence="US public domain"),
     # M4's adapter sources. Scope 14's table has no row for WZDx, any 511 system or any
     # open-data portal, which ADR 0006 established is an omission in the scope rather than a
@@ -228,6 +235,22 @@ LICENCES: dict[str, SourceLicence] = {
         licence="public domain, per the Caltrans conditions of use",
         attribution="Lane closures: California Department of Transportation (Caltrans) LCS",
     ),
+    # Read live and never recorded: neither service publishes terms (looked for 2026-12-24).
+    "state511_midrive": SourceLicence(
+        source="state511_midrive",
+        licence="no licence or terms published with the service",
+        attribution="Road closures: Michigan Department of Transportation, Mi Drive",
+    ),
+    "state511_nmroads": SourceLicence(
+        source="state511_nmroads",
+        licence="no licence or terms published with the service",
+        attribution="Road closures: New Mexico Department of Transportation, NMRoads",
+    ),
+    "portal_okdot": SourceLicence(
+        source="portal_okdot",
+        licence="no licence declared by the layer",
+        attribution="Road closures: Oklahoma Department of Transportation",
+    ),
     "portal": SourceLicence(
         source="portal",
         licence="per publishing jurisdiction",
@@ -297,6 +320,38 @@ LICENCES: dict[str, SourceLicence] = {
         source="portal_louisville",
         licence="no licence declared by the layer; Louisville Metro terms of use",
         attribution="Right-of-way permits: Louisville Metro Public Works",
+    ),
+    # Park and forest agencies (ADR 0077), read from each layer's own item page 2026-12-24.
+    "portal_usfs": SourceLicence(
+        source="portal_usfs",
+        licence="US Government work; the Forest Service disclaims warranty and legal standing",
+        attribution="Forest closure orders: USDA Forest Service",
+    ),
+    "portal_tn_state_parks": SourceLicence(
+        source="portal_tn_state_parks",
+        licence="no licence declared by the layer",
+        attribution="Trail closures: Tennessee Department of Environment and Conservation",
+    ),
+    "portal_ny_state_parks": SourceLicence(
+        source="portal_ny_state_parks",
+        licence="no licence declared by the layer",
+        attribution="Trail closures: New York State Office of Parks, Recreation and Historic "
+        "Preservation",
+    ),
+    "portal_raleigh_parks": SourceLicence(
+        source="portal_raleigh_parks",
+        licence="no licence declared by the layer; City of Raleigh terms of use",
+        attribution="Greenway closures: City of Raleigh Parks, Recreation and Cultural Resources",
+    ),
+    "portal_denver_parks": SourceLicence(
+        source="portal_denver_parks",
+        licence="no licence declared by the layer",
+        attribution="Trail closures: Denver Parks and Recreation",
+    ),
+    "portal_king_county_parks": SourceLicence(
+        source="portal_king_county_parks",
+        licence="King County GIS terms of use",
+        attribution="Park alerts: King County Parks and Recreation",
     ),
     "nps": SourceLicence(
         source="nps",
