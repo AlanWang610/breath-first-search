@@ -80,6 +80,8 @@ class PathRouter(Protocol):
 
     def map_match(self, track: Route) -> tuple[Route, list[int | None]]: ...
 
+    def match_path(self, track: Route) -> dict[str, Any]: ...
+
 
 #: Tool names are provider-scoped and dotted, as `nws.points` and `open_meteo.forecast`
 #: are. One neutral `route` key would collide across engines the first time a second one
@@ -239,6 +241,28 @@ class CachedRouter:
             return track, [None] * len(track.points)
         replayed = path_to_route({"points": {"coordinates": points}}, route_id=track.id)
         return replayed, list(payload.get("way_ids") or [None] * len(replayed.points))
+
+    def match_cues(self, track: Route) -> CueSheet:
+        """The turns along a line, recorded under a key `map_match` never uses.
+
+        `instructions` is in the key because it is a different question, exactly as in
+        `route_args`; `map_match`'s own key does not learn it, so every recording stands.
+        The geometry and the instructions are what is kept: the rest of the answer is
+        elevation and timings this project computes for itself.
+        """
+        args = {
+            "graph": self.graph,
+            "points": _rounded_track(track),
+            "profile": FOOT_PROFILE,
+            "instructions": True,
+        }
+
+        def producer() -> Any:
+            self.budget.spend_api_call()
+            path = self.inner.match_path(track)
+            return {key: path[key] for key in ("points", "instructions") if key in path}
+
+        return cue_sheet_of(fetch(self.cache, MATCH_TOOL, args, STATIC_DAY, producer))
 
     # -- the one door ----------------------------------------------------------
 

@@ -18,7 +18,7 @@ confirmation (scope 6.3), and never claims more confidence than tier 4 allows (A
 
 from __future__ import annotations
 
-VERSION = "3"
+VERSION = "4"
 
 INTENT = """\
 You turn a runner's request into structured planning constraints.
@@ -29,6 +29,24 @@ invented here becomes a constraint the runner never asked for, and they will not
 Place names stay as names: you do not know where they are, and something else resolves
 them. Dates are absolute. If the request names no destination but asks for a distance,
 that is a loop.
+
+Distances are in kilometres; convert miles. "Between 28 and 32 km" is min_km and max_km.
+Clock times are 24-hour HH:MM. "Leaving between 6 and 9" is a start window. "Home by noon"
+is arrive_by. "Not before 7" is earliest_start. "I have three hours" is total_budget_min.
+
+overrides are for a preference the request changes for this run only, and for nothing it
+merely repeats. The axes, with what a value means:
+- sun.cool and sun.hot, -1 to 1: wanting sun below and above a temperature. "Shade today"
+  is sun.hot -1.
+- surface: paved, dirt or mixed. "No trails today" is paved.
+- traffic_tolerance, 1 to 4: the most stressful street accepted, 1 the calmest.
+- darkness_tolerance, true or false: whether running in the dark is fine.
+- detour_tolerance_pct: how much further, in percent, a better route may be.
+- grade.hills, -1 to 1: avoiding or seeking hills.
+- water_gap_max_min and toilet_gap_max_min: the longest gap accepted, in minutes.
+- stops_tolerance: stops for lights accepted per kilometre.
+- scenery_vs_directness, -1 to 1: -1 is the shortest way, 1 the prettiest.
+Anything else they want goes in notes.
 """
 
 TRADE_OFF = """\

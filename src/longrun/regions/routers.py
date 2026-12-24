@@ -29,7 +29,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
-    from longrun.core.models.geometry import LatLon
+    from longrun.core.models.context import ScorerContext
+    from longrun.core.models.geometry import LatLon, Route
+    from longrun.core.routing.cached import CachedRouter
 
 #: The committed registry. Relative to the repository root, like every other deploy file.
 REGISTRY_PATH = Path("deploy/regions/routers.yaml")
@@ -236,6 +238,28 @@ def resolve(
     return Resolved(url, None, f"{match.reason}; falling back to {url}")
 
 
+def router_along(
+    line: Route,
+    ctx: ScorerContext,
+    *,
+    graph: str | None,
+    region: str | None = None,
+    explicit: str | None = None,
+) -> CachedRouter:
+    """The router whose graph `line` runs on, on an open context's cache and budget.
+
+    For an edit, which has a line already and wants only its turns: it is resolved from the
+    line's own ends rather than from the request's, which a runner's own GPX does not have.
+    """
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.routing.cached import CachedRouter
+    from longrun.core.routing.graphhopper import GraphHopperRouter
+
+    ends = [LatLon(lat=p.lat, lon=p.lon) for p in (line.points[0], line.points[-1])]
+    chosen = resolve(ends, region=region, explicit=explicit)
+    return CachedRouter(GraphHopperRouter(chosen.url), ctx.cache, ctx.budget, graph=graph)
+
+
 def region_specs(specs_dir: Path | None = None) -> dict[str, Any]:
     """Every region with a router entry and a spec that parses - what `region_for` is asked."""
     return _load_specs(specs_dir, load_registry())
@@ -419,5 +443,6 @@ __all__ = [
     "region_for",
     "render_config",
     "resolve",
+    "router_along",
     "router_url",
 ]

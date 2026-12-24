@@ -43,6 +43,7 @@ from longrun.core.models.plan import Observation, Plan
 from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.arbitrate import arbitrate, rank_flags, score_candidate
 from longrun.core.plan.attempts import attempt, carried
+from longrun.core.plan.cues import cues_for
 from longrun.core.plan.edits import distance_along, rejoin
 from longrun.core.plan.pipeline import build_plan, record_spend, score_once
 from longrun.core.plan.scratchpad import Scratchpad
@@ -252,7 +253,8 @@ def plan_route(
     request = pad.request
 
     manifest = pad.manifest
-    if sites.spot_check is None:
+    if sites.spot_check is None and max_rounds > 0:
+        # A line scored once and never improved does not claim steps 6 to 8 at all.
         _note_imagery(manifest)
     matcher = None if keep_line else router
 
@@ -349,7 +351,7 @@ def plan_route(
     observations = _spot_check(pad, ctx, sites, manifest)
     record_spend(manifest, ctx.budget)
     pad.status = "complete"
-    plan = _finish(pad, request, scored, manifest)
+    plan = _finish(pad, request, scored, manifest, router)
     plan = plan.model_copy(
         update={"start_choice": search.start_choice, "observations": observations}
     )
@@ -473,15 +475,28 @@ def apply_each_override(
     One at a time, so a refused floor does not take the shade weight beside it down too.
     """
     from longrun.core.preferences.floors import FloorViolation
-    from longrun.core.preferences.store import ProfileError, apply_overrides
+    from longrun.core.preferences.store import apply_overrides
 
     applied: list[str] = []
     refused: list[str] = []
     for key in sorted(overrides):
+        value = overrides[key]
+        axis, dot, part = key.partition(".")
+        entry = getattr(profile, axis, None)
+        if dot and entry is not None and hasattr(entry.value, "model_dump"):
+            # `sun.hot` changes one part of an entry; the rest of it is the profile's.
+            value = {**entry.value.model_dump(), part: value}
+            if part not in type(entry.value).model_fields:
+                refused.append(f"per-run override refused: {axis!r} has no part {part!r}")
+                continue
         try:
-            profile = apply_overrides(profile, {key: overrides[key]})
-        except (ProfileError, FloorViolation) as exc:
-            refused.append(f"per-run override refused: {exc}")
+            profile = apply_overrides(profile, {axis if dot else key: value})
+        except (ValueError, FloorViolation) as exc:
+            # A value of the wrong type is a pydantic report several lines long; its first
+            # complaint is the one a sheet has room for.
+            errors = getattr(exc, "errors", None)
+            said = f"{key}: {errors()[0]['msg']}" if errors else str(exc)
+            refused.append(f"per-run override refused: {said}")
         else:
             applied.append(key)
     if applied:
@@ -1127,7 +1142,13 @@ def _spot_check(
         return []
 
 
-def _finish(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute, manifest: Manifest) -> Plan:
+def _finish(
+    pad: Scratchpad,
+    request: PlanRequest,
+    scored: ScoredRoute,
+    manifest: Manifest,
+    router: Router | None = None,
+) -> Plan:
     plan = build_plan(
         scored,
         request,
@@ -1135,6 +1156,7 @@ def _finish(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute, manifest
         coverage=pad.coverage,
         manifest=manifest,
         plan_id=pad.plan_id,
+        cues=cues_for(scored.route, router),
     )
     return plan.model_copy(
         update={

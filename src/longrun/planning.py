@@ -172,7 +172,7 @@ def build_request(
             avoid_names=[str(name) for name in given.get("avoid_names", [])],
             avoid_polygons=list(given.get("avoid_polygons", [])),
             locked=[_lock(each) for each in given.get("locked", [])],
-            overrides=_nested(given.get("overrides", {})),
+            overrides=_overrides(given.get("overrides", {})),
         )
     except ValueError as exc:
         raise BadRequest(_first_message(exc)) from exc
@@ -370,13 +370,25 @@ def _lock(value: Any) -> LockedRange:
     return LockedRange(start_m=float(match[1]), end_m=float(match[2]), reason="asked for")
 
 
-def _nested(overrides: Mapping[str, Any]) -> dict[str, Any]:
-    """`{"sun.hot": -1}` beside `{"traffic_tolerance": 3}`, as `apply_overrides` takes them.
+def _overrides(given: Mapping[str, Any]) -> dict[str, Any]:
+    """`{"traffic_tolerance": 1, "sun.hot": -1}`: preferences for this run only (scope 6.3).
 
-    A dotted key is one part of an entry whose value has parts. The rest of that entry is
-    the profile's, and only the loop holds the profile, so it is merged there.
+    A dotted key is one part of an entry whose value has parts, and the loop fills in the
+    rest from the profile. An unknown name is refused here, where a typo can still be
+    corrected; a value below a safety floor is refused by the loop and noted on the sheet.
     """
-    return {str(k): _scalar(v) for k, v in overrides.items()}
+    from longrun.core.models.profile import PreferenceProfile
+
+    # The other three are not preferences a runner states for a day: the file's version, and
+    # two things fitted from data.
+    known = set(PreferenceProfile.model_fields) - {"version", "pacing", "routing"}
+    out = {str(k).strip(): _scalar(v) for k, v in given.items()}
+    unknown = sorted(k for k in out if k.partition(".")[0] not in known)
+    if unknown:
+        raise BadRequest(
+            f"no preference named {', '.join(unknown)}; known: {', '.join(sorted(known))}"
+        )
+    return out
 
 
 def _scalar(value: Any) -> Any:
@@ -786,6 +798,21 @@ def read_say(
         out["loop"] = True
         report("  a loop: it ends where it starts")
 
+    for key, value, label in _stated(intent, report):
+        out[key] = value
+        report(f"  {label}: {_said(value)}")
+    if intent.notes:
+        report(f"  not acted on: {intent.notes}")
+    return out
+
+
+def _stated(intent: Any, report: Report) -> list[tuple[str, Any, str]]:
+    """What the sentence said beyond its places, less anything that cannot be read.
+
+    A time that cannot be read is no time at all: better a default start the sheet states
+    than a plan refused over a model's typo.
+    """
+    out = []
     for key, value, label in (
         ("date", intent.date, "date"),
         ("start", intent.start_time, "start"),
@@ -799,10 +826,19 @@ def read_say(
     ):
         if value in (None, [], {}):
             continue
-        out[key] = value
-        report(f"  {label}: {_said(value)}")
-    if intent.notes:
-        report(f"  not acted on: {intent.notes}")
+        try:
+            if key == "start":
+                _clock(value, key)
+            elif key == "start_window":
+                _window(value)
+            elif key in ("earliest_start", "arrive_by"):
+                _moment(value, date_type(2000, 1, 1), key)
+            elif key == "overrides":
+                _overrides(value)
+        except BadRequest as exc:
+            report(f"  not acted on: {exc}")
+            continue
+        out.append((key, value, label))
     return out
 
 

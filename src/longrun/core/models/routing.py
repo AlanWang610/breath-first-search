@@ -64,7 +64,7 @@ NEUTRAL_POLICY = RoutingPolicy()
 __all__ = ["NEUTRAL_POLICY", "RoutingPolicy"]
 
 
-#: Why a plan holds no cue sheet. Four facts, four sentences, and never collapsed into "no
+#: Why a plan holds no cue sheet. Different facts, different sentences, and never collapsed into "no
 #: cues": a runner told "no turns" about a route with forty of them has been misinformed,
 #: and each cause needs a different thing done about it.
 NO_ROUTER = (
@@ -72,11 +72,11 @@ NO_ROUTER = (
     "from geometry - a bearing detector would invent street names and turn a measurement "
     "into a guess"
 )
-NOT_REQUESTED = "turn instructions were not requested; re-run with --cue-sheet"
+NOT_REQUESTED = "turn instructions were not requested when this plan was made"
 NOT_RETURNED = "the router was asked for turn instructions and returned none"
 REROUTED = (
-    "the loop rerouted after the cues were drawn, so the turns on record describe a line "
-    "this plan no longer holds"
+    "the line was changed after the cues were drawn, and no router was there to read the "
+    "turns of the new one"
 )
 
 
