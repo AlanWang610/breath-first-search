@@ -187,3 +187,42 @@ def test_the_committed_configs_say_which_ones_only_the_wrapper_can_build() -> No
         assert declares_lts(Path(f"deploy/graphhopper/config-{region}-lts.yml")), region
     assert not declares_lts(Path("deploy/graphhopper/config-bayarea.yml"))
     assert not declares_lts(Path("deploy/graphhopper/config-bayarea-fallback.yml"))
+
+
+# --- the build's own import (ADR 0088) ---------------------------------------
+
+
+def _fake_import(code: int, seen: list[list[str]]) -> Any:
+    def run(argv: list[str], log: Path) -> int:
+        seen.append(argv)
+        graph = Path("data/graphhopper/kcmetro-lts-gh")
+        assert not graph.exists(), "GraphHopper would load an old graph rather than rebuild it"
+        graph.mkdir(parents=True)
+        if code == 0:
+            (graph / "properties").write_text("new", encoding="utf-8")
+        return code
+
+    return run
+
+
+def test_a_built_graph_records_what_it_is_of(tree: Path) -> None:
+    from longrun.regions.graphhopper import build_graph, graph_identity
+
+    entry = RouterEntry("kcmetro", port=8993, xmx="2g")
+    seen: list[list[str]] = []
+    graph = build_graph(entry, "2026+lts1", java=Path("java"), run=_fake_import(0, seen))
+    assert graph_identity(graph) == "2026+lts1"
+    assert WRAPPER_MAIN in seen[0] and "-Xmx2g" in seen[0]
+    build_graph(entry, "2027+lts1", java=Path("java"), run=_fake_import(0, seen))
+    assert graph_identity(graph) == "2027+lts1"
+    assert not graph.with_name("kcmetro-lts-gh.previous").exists()
+
+
+def test_an_import_that_fails_leaves_the_graph_there_was(tree: Path) -> None:
+    from longrun.regions.graphhopper import build_graph, graph_identity
+
+    entry = RouterEntry("kcmetro", port=8993, xmx="2g")
+    graph = build_graph(entry, "old", java=Path("java"), run=_fake_import(0, []))
+    with pytest.raises(LaunchError, match="exited 1"):
+        build_graph(entry, "new", java=Path("java"), run=_fake_import(1, []))
+    assert graph_identity(graph) == "old"

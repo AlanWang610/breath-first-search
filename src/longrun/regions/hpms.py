@@ -434,13 +434,15 @@ def cached_sections(
     *,
     root: Path,
     get: Callable[[str, dict[str, str]], dict[str, Any]],
+    refresh: bool = False,
 ) -> list[Section]:
-    """`fetch_sections` through a file under `data/national/hpms`, so a rebuild reads disk."""
+    """`fetch_sections` through a file under `data/national/hpms`, so a rebuild reads disk
+    and a refresh does not."""
     from shapely.geometry import mapping
 
     key = hashlib.sha256(json.dumps([state, year, bounds]).encode()).hexdigest()[:16]
     target = root / f"{state}_{year}_{key}.geojson"
-    if target.exists():
+    if target.exists() and not refresh:
         return sections_from_geojson(json.loads(target.read_text(encoding="utf-8")), year=year)
     found = fetch_sections(state, year, bounds, get)
     target.parent.mkdir(parents=True, exist_ok=True)

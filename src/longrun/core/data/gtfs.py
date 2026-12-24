@@ -1069,6 +1069,36 @@ def timetable_slice(connection: Any, stop_keys: Any, *, schema: str = "gtfs") ->
     )
 
 
+class FeedIdTaken(ValueError):
+    """Two regions gave one feed id to two different feeds."""
+
+
+def _refuse_a_taken_id(
+    connection: Any, region: str, record: FeedRecord, *, schema: str = "gtfs"
+) -> None:
+    """Stop before one agency's stops and timetable replace another's (ADR 0088).
+
+    The id keys every GTFS table, so `rtd` in Denver and `rtd` in Stockton are one feed to the
+    database, and whichever loaded last would answer in both cities. The same feed in two
+    regions that share it is not that: its URL is the same.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass(%s)", (f"{schema}.feeds",))
+        found = cursor.fetchone()
+        if not found or found[0] is None:
+            return
+        cursor.execute(
+            f"SELECT region, source_url FROM {schema}.feeds WHERE feed = %s", (record.feed,)
+        )
+        held = cursor.fetchone()
+    if held is None or held[0] == region or held[1] == record.source_url:
+        return
+    raise FeedIdTaken(
+        f"feed id {record.feed!r} is {held[0]}'s, from {held[1] or 'no stated URL'}; "
+        f"give {region}'s feed from {record.source_url or 'no stated URL'} another id"
+    )
+
+
 def load_gtfs(
     connection: Any,
     region: str,
@@ -1102,6 +1132,7 @@ def load_gtfs(
     counts: dict[str, int] = {}
     for feed, path in feeds.items():
         record = describe_feed(path, feed, declared.get(feed))
+        _refuse_a_taken_id(connection, region, record, schema=schema)
         frame = summaries_to_frame(summarise_feed(path, feed), feed)
         counts[feed] = load_frame(
             connection,
@@ -1140,6 +1171,7 @@ __all__ = [
     "FEEDS_COLUMNS",
     "GTFS_STOPS",
     "ROUTE_MODES",
+    "FeedIdTaken",
     "FeedNotAZip",
     "FeedRecord",
     "FeedSource",

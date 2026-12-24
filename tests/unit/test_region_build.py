@@ -346,3 +346,51 @@ def test_the_manifest_is_written_after_every_step(
     # Each step sees exactly its predecessors already on disk, so a build interrupted
     # after step n resumes at step n+1 rather than at the beginning.
     assert seen == list(range(len(STEPS)))
+
+
+# --- refresh (ADR 0088) ------------------------------------------------------
+
+
+def test_a_refresh_re_runs_what_reads_the_source_and_nothing_else(
+    tmp_path: Path, steps: dict
+) -> None:
+    _run(tmp_path)
+    steps["order"].clear()
+    _run(tmp_path, refresh=["gtfs"])
+    assert steps["order"] == ["layers", "coverage_report"]
+    steps["order"].clear()
+    _run(tmp_path, refresh=["osm"])
+    assert steps["order"] == [
+        "osm_graph",
+        "layers",
+        "speed_surveys",
+        "hpms",
+        "way_lts",
+        "graph",
+        "coverage_report",
+    ]
+
+
+def test_the_graph_can_be_left_out(tmp_path: Path, steps: dict) -> None:
+    manifest = _run(tmp_path, skip=("graph",))
+    assert "graph" not in steps["order"]
+    assert not manifest.complete, "a region with no graph has not finished building"
+
+
+def test_a_refresh_loads_only_its_own_sources_over_a_finished_layers_step(tmp_path: Path) -> None:
+    def ctx(layers: str | None, refresh: set[str]) -> BuildContext:
+        manifest = BuildManifest(region="r")
+        if layers:
+            manifest.record("layers", StepRecord(status=layers))
+        return BuildContext(
+            spec=RegionSpec.load(_spec_dir(tmp_path)),
+            connection=None,
+            manifest=manifest,
+            manifest_path=tmp_path / "b.json",
+            refresh=frozenset(refresh),
+        )
+
+    assert ctx("done", set()).wants("nhd")
+    assert ctx("done", {"gtfs"}).wants("gtfs") and not ctx("done", {"gtfs"}).wants("nhd")
+    # Half a layers step is not a base to renew one source over.
+    assert ctx("failed", {"gtfs"}).wants("nhd") and ctx(None, {"gtfs"}).wants("nhd")

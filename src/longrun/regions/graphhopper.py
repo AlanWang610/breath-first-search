@@ -27,6 +27,7 @@ the stored graph, so the stock jar serves an LTS graph unmodified.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from dataclasses import dataclass
@@ -35,7 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from longrun.regions.routers import RouterEntry
 
@@ -148,7 +149,7 @@ def import_launch(
     _require(wrapper, f"build the wrapper: `mvn -f {WRAPPER_POM} package`")
     graph = graph_location(config)
     pbf = _datareader_file(config)
-    _require(pbf, "run `build-region`, then `deploy/graphhopper/scripts/add_lts_tags.py`")
+    _require(pbf, "run `build-region`, whose graph step writes it (or `add_lts_tags.py` by hand)")
 
     stale: Path | None = None
     if graph.exists():
@@ -199,6 +200,68 @@ def serve_launch(
     heap = xmx or entry.xmx
     argv = [str(java), f"-Xmx{heap}", f"-Xms{heap}", "-jar", str(jar), "server", str(config)]
     return Launch(argv=argv, config=config, graph=graph)
+
+
+#: Written into a graph by `build_graph`, so a build can tell what the graph on disk is of.
+IDENTITY = "longrun-graph.json"
+
+
+def graph_identity(graph: Path) -> str | None:
+    """What `build_graph` recorded, or None for a graph nothing recorded."""
+    try:
+        return str(json.loads((graph / IDENTITY).read_text(encoding="utf-8"))["graph"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def require_importer(jar: Path = JAR, wrapper: Path = WRAPPER) -> Path:
+    """The JDK, if everything an import needs besides the extract is here."""
+    java = java_executable()
+    _require(jar, _jar_hint())
+    _require(wrapper, f"build the wrapper: `mvn -f {WRAPPER_POM} package`")
+    return java
+
+
+def build_graph(
+    entry: RouterEntry,
+    identity: str,
+    *,
+    java: Path,
+    run: Callable[[list[str], Path], int] | None = None,
+) -> Path:
+    """Import a region's graph and record what it is of; the old graph stays until it works.
+
+    The old one is moved aside rather than deleted, because an import that dies half way would
+    otherwise leave a region with no router. A server already running holds its graph in memory
+    and keeps answering from the old one until it is restarted, which the caller says.
+    """
+    launch, stale = import_launch(entry, java=java, force=True)
+    aside = launch.graph.with_name(f"{launch.graph.name}.previous")
+    if stale is not None:
+        shutil.rmtree(aside, ignore_errors=True)
+        stale.replace(aside)
+    log = launch.graph.with_name(f"{entry.region}-import.log")
+    code = (run or _run_logged)(launch.argv, log)
+    if code or not (launch.graph / "properties").exists():
+        shutil.rmtree(launch.graph, ignore_errors=True)
+        if stale is not None:
+            aside.replace(launch.graph)
+        raise LaunchError(f"the import exited {code}; see {log}. The graph before it stays")
+    (launch.graph / IDENTITY).write_text(
+        json.dumps({"graph": identity, "region": entry.region}) + "\n", encoding="utf-8"
+    )
+    shutil.rmtree(aside, ignore_errors=True)
+    return launch.graph
+
+
+def _run_logged(argv: list[str], log: Path) -> int:
+    import subprocess
+
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("wb") as out:
+        return subprocess.run(  # noqa: S603 - argv we built
+            argv, check=False, stdout=out, stderr=subprocess.STDOUT
+        ).returncode
 
 
 def fetch_jar(target: Path = JAR, url: str = JAR_URL) -> str:

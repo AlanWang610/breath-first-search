@@ -23,7 +23,12 @@ from typing import Any
 
 import pytest
 
-from longrun.core.routing.lts import LTS_VERSION, lts_from_tags, survey_speed_of
+from longrun.core.routing.lts import (
+    AADT_CONFLATED_COLUMN,
+    LTS_VERSION,
+    lts_from_tags,
+    survey_speed_of,
+)
 from longrun.regions.lts import (
     SCHEMA,
     SURVEY_TABLE,
@@ -51,6 +56,24 @@ def conn() -> Iterator[Any]:
         yield connection
 
 
+class _Uncommitted:
+    """A connection whose `commit` does nothing, for running a loader over live tables.
+
+    `compute` commits, and scores every region's ways rather than one region's. Run plainly
+    against the shared database, a test of it rewrote 216,825 rows - to the values they had,
+    which was luck of the change under test and not the test's doing.
+    """
+
+    def __init__(self, connection: Any) -> None:
+        self._connection = connection
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
+
+    def commit(self) -> None:
+        return None
+
+
 @pytest.fixture(scope="module")
 def polygon() -> str:
     from longrun.regions.build import RegionSpec
@@ -71,14 +94,23 @@ def scored(conn: Any, polygon: str) -> list[tuple[int, int, float, list[str], di
         # column's name (M18) - `None` on every way of a region with no survey, which is
         # every region until a speed-survey adapter exists.
         cur.execute(
-            f"SELECT l.way_id, l.lts, l.confidence, l.reasons, w.tags, l.operating_speed_kph "
+            f"SELECT l.way_id, l.lts, l.confidence, l.reasons, w.tags, l.operating_speed_kph, "
+            "CASE WHEN l.aadt_source = 'conflated' THEN l.aadt END "
             f"FROM {SCHEMA}.{TABLE} l JOIN osm.ways w USING (way_id) "
             "WHERE ST_Intersects(w.geom, ST_GeomFromText(%s, 4326))",
             (polygon,),
         )
         rows = [
-            (way_id, lts, confidence, reasons, with_survey(tags, speed, "survey"))
-            for way_id, lts, confidence, reasons, tags, speed in cur.fetchall()
+            (
+                way_id,
+                lts,
+                confidence,
+                reasons,
+                # And the conflated volume under its plan-time name, since M31 loaded HPMS.
+                with_survey(tags, speed, "survey")
+                | ({} if aadt is None else {AADT_CONFLATED_COLUMN: aadt}),
+            )
+            for way_id, lts, confidence, reasons, tags, speed, aadt in cur.fetchall()
         ]
     if not rows:
         pytest.skip("no scored ways in the Ozarks; run build-region first")
@@ -132,8 +164,11 @@ def test_a_second_run_scores_nothing(conn: Any, polygon: str) -> None:
     The extract vintage is read back and handed straight in again, so this rewrites the region's
     vintage row with the value it already had. Passing a literal here instead would leave the
     region pinned to whatever the test typed — which is what the first draft of this test did.
+    Rolled back whatever it finds.
     """
     from longrun.regions import lts as lts_table
+
+    conn.rollback()
 
     with conn.cursor() as cur:
         cur.execute(
@@ -143,13 +178,16 @@ def test_a_second_run_scores_nothing(conn: Any, polygon: str) -> None:
         row = cur.fetchone()
     assert row is not None, f"no vintage row under {SCHEMA}; run build-region first"
 
-    report = lts_table.compute(
-        conn,
-        region="ozarks",
-        extract_vintage=row[0].split("+lts")[0],
-        region_wkt=polygon,
-        log=lambda _: None,
-    )
+    try:
+        report = lts_table.compute(
+            _Uncommitted(conn),
+            region="ozarks",
+            extract_vintage=row[0].split("+lts")[0],
+            region_wkt=polygon,
+            log=lambda _: None,
+        )
+    finally:
+        conn.rollback()
     assert report.scored == 0, "a way already carrying a row at this version was re-scored"
     assert report.vintage == row[0], "the round trip changed the region's vintage"
 
@@ -177,8 +215,10 @@ def test_the_lts_vintage_does_not_become_the_vintage_of_ways(conn: Any) -> None:
         )
         row = cur.fetchone()
     assert row is not None, f"no vintage row under {SCHEMA}"
-    assert row[0].endswith(f"+lts{LTS_VERSION}")
-    assert row[0] == composite_vintage(row[0].split("+lts")[0])
+    # `+aadt<...>` follows since M31, when HPMS answered for Missouri.
+    extract, _, rest = row[0].partition(f"+lts{LTS_VERSION}")
+    volumes = rest.removeprefix("+aadt") or None
+    assert row[0] == composite_vintage(extract, aadt=volumes)
 
 
 def test_the_lookup_the_importer_uses_covers_the_scored_ways(
@@ -229,3 +269,43 @@ def test_a_surveyed_way_reads_the_same_level_through_the_plan_time_store(
             assert lts_for_way(row_tags(way)).level == stored[int(way["way_id"])]
             checked += 1
     assert checked, "no surveyed way inside a box drawn round surveyed ways"
+
+
+def test_a_street_whose_tags_changed_is_scored_again(conn: Any, polygon: str) -> None:
+    """ADR 0088. A weekly refresh upserts a street with its new speed limit, and the
+    incremental rule skipped it: it already had a row at this rules version. The level, and the
+    graph built from it, stayed the old street's. Rolled back, so nothing here is kept."""
+    from longrun.regions.lts import TAGS_MD5, _rows, create_statements
+
+    def pending() -> list[int]:
+        return [
+            row[0]
+            for row in _rows(
+                conn, polygon_wkt=polygon, force=False, version=LTS_VERSION, with_aadt=False
+            )
+        ]
+
+    conn.rollback()
+    try:
+        for statement in create_statements():
+            conn.execute(statement)
+        conn.execute(
+            f"UPDATE {SCHEMA}.{TABLE} l SET tags_md5 = {TAGS_MD5} FROM osm.ways w "
+            "WHERE w.way_id = l.way_id AND ST_Intersects(w.geom, ST_GeomFromText(%s, 4326))",
+            (polygon,),
+        )
+        before = pending()
+        found = conn.execute(
+            f"SELECT w.way_id FROM osm.ways w JOIN {SCHEMA}.{TABLE} l USING (way_id) "
+            "WHERE ST_Within(w.geom, ST_GeomFromText(%s, 4326)) ORDER BY 1 LIMIT 1",
+            (polygon,),
+        ).fetchone()
+        assert found is not None
+        conn.execute(
+            'UPDATE osm.ways SET tags = tags || \'{"maxspeed": "55 mph"}\'::jsonb '
+            "WHERE way_id = %s",
+            (found[0],),
+        )
+        assert set(pending()) - set(before) == {found[0]}
+    finally:
+        conn.rollback()

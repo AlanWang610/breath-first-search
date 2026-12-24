@@ -44,6 +44,9 @@ if TYPE_CHECKING:  # pragma: no cover
 WGS84 = 4326
 
 SCHEMA = "osm_lts"
+
+#: A way's tags as one value. `jsonb` orders its keys, so equal tags have equal text.
+TAGS_MD5 = "md5(w.tags::text)"
 TABLE = "way_lts"
 
 #: The optional AADT conflation, left-joined when it exists. Written by `regions/hpms.py`
@@ -91,6 +94,10 @@ def create_statements(schema: str = SCHEMA) -> list[str]:
         # table built before M18 gains them in place.
         f"ALTER TABLE {schema}.{TABLE} ADD COLUMN IF NOT EXISTS operating_speed_kph real",
         f"ALTER TABLE {schema}.{TABLE} ADD COLUMN IF NOT EXISTS speed_source text",
+        # ADR 0088: the tags a level was computed from, so a refresh that brings a way back
+        # with another speed limit rescores it. Without it the incremental rule kept the old
+        # level for as long as the rules version stood, and the graph steered on it.
+        f"ALTER TABLE {schema}.{TABLE} ADD COLUMN IF NOT EXISTS tags_md5 text",
     ]
 
 
@@ -182,6 +189,18 @@ def aadt_vintage(connection: Any, region: str) -> str | None:
             "SELECT vintage FROM meta.layer_vintage WHERE layer_schema = 'hpms' AND region = %s "
             "ORDER BY loaded_at DESC LIMIT 1",
             (region,),
+        )
+        found = cursor.fetchone()
+    return None if found is None else str(found[0])
+
+
+def recorded_vintage(connection: Any, region: str) -> str | None:
+    """The identity `compute` recorded for a region: what a graph built from it is a graph of."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT vintage FROM meta.layer_vintage WHERE layer_schema = %s AND region = %s "
+            "ORDER BY loaded_at DESC LIMIT 1",
+            (SCHEMA, region),
         )
         found = cursor.fetchone()
     return None if found is None else str(found[0])
@@ -282,7 +301,7 @@ def _rows(
     version: int,
     with_aadt: bool,
     with_speed: bool = False,
-) -> Iterator[tuple[int, dict[str, Any], float | None, float | None, str | None]]:
+) -> Iterator[tuple[int, dict[str, Any], float | None, float | None, str | None, str]]:
     """Ways to score, streamed through a server-side cursor.
 
     Incremental by default: a way already carrying a row at this `lts_version` is skipped, so
@@ -315,7 +334,9 @@ def _rows(
         # same holds for a conflated volume (M31): scored before HPMS arrived, or under a
         # volume since withdrawn, it is rescored. A way whose volume came from its own OSM
         # tag and has no conflated one is left alone - nothing about its input changed.
-        stale = ["l.way_id IS NULL"]
+        # So is one whose tags are not the tags it was scored from (ADR 0088). A row from
+        # before that was recorded has none, and is scored once more.
+        stale = ["l.way_id IS NULL", f"l.tags_md5 IS DISTINCT FROM {TAGS_MD5}"]
         if with_speed:
             stale.append("l.operating_speed_kph IS DISTINCT FROM s.speed_85_kph")
         if with_aadt:
@@ -323,6 +344,7 @@ def _rows(
             stale.append("(a.aadt IS NULL AND l.aadt_source = 'conflated')")
         where.append("(" + " OR ".join(stale) + ")")
 
+    select.append(f", {TAGS_MD5} AS tags_md5")
     if polygon_wkt is not None:
         where.append(f"ST_Intersects(w.geom, ST_GeomFromText(%s, {WGS84}))")
         params.append(polygon_wkt)
@@ -392,7 +414,7 @@ def compute(
         writer.execute(
             f"CREATE TEMP TABLE {staging} (way_id bigint, lts smallint, confidence real, "
             "reasons text[], aadt real, aadt_source text, lts_version text, "
-            "operating_speed_kph real, speed_source text)"
+            "operating_speed_kph real, speed_source text, tags_md5 text)"
         )
 
         buffer: list[tuple[Any, ...]] = []
@@ -402,17 +424,28 @@ def compute(
                 return
             statement = (
                 f"COPY pg_temp.{staging} (way_id, lts, confidence, reasons, aadt, "
-                "aadt_source, lts_version, operating_speed_kph, speed_source) FROM STDIN"
+                "aadt_source, lts_version, operating_speed_kph, speed_source, tags_md5) FROM STDIN"
             )
             with writer.copy(statement) as copy:
                 copy.set_types(
-                    ["bigint", "smallint", "real", "text[]", "real", "text", "text", "real", "text"]
+                    [
+                        "bigint",
+                        "smallint",
+                        "real",
+                        "text[]",
+                        "real",
+                        "text",
+                        "text",
+                        "real",
+                        "text",
+                        "text",
+                    ]
                 )
                 for row in buffer:
                     copy.write_row(row)
             buffer.clear()
 
-        for way_id, tags, conflated, speed, speed_source in _rows(
+        for way_id, tags, conflated, speed, speed_source, tags_md5 in _rows(
             connection,
             polygon_wkt=None,
             force=force,
@@ -441,6 +474,7 @@ def compute(
                     f"{version}",
                     row.operating_speed_kph,
                     row.speed_source,
+                    tags_md5,
                 )
             )
             if len(buffer) >= BATCH_ROWS:
@@ -451,16 +485,16 @@ def compute(
         if report.scored:
             writer.execute(
                 f"INSERT INTO {SCHEMA}.{TABLE} (way_id, lts, confidence, reasons, aadt, "
-                "aadt_source, lts_version, operating_speed_kph, speed_source) "
+                "aadt_source, lts_version, operating_speed_kph, speed_source, tags_md5) "
                 "SELECT DISTINCT ON (way_id) way_id, lts, confidence, reasons, aadt, "
-                "aadt_source, lts_version, operating_speed_kph, speed_source "
+                "aadt_source, lts_version, operating_speed_kph, speed_source, tags_md5 "
                 f"FROM pg_temp.{staging} ORDER BY way_id "
                 "ON CONFLICT (way_id) DO UPDATE SET lts = EXCLUDED.lts, "
                 "confidence = EXCLUDED.confidence, reasons = EXCLUDED.reasons, "
                 "aadt = EXCLUDED.aadt, aadt_source = EXCLUDED.aadt_source, "
                 "lts_version = EXCLUDED.lts_version, "
                 "operating_speed_kph = EXCLUDED.operating_speed_kph, "
-                "speed_source = EXCLUDED.speed_source"
+                "speed_source = EXCLUDED.speed_source, tags_md5 = EXCLUDED.tags_md5"
             )
         writer.execute(f"DROP TABLE IF EXISTS pg_temp.{staging}")
 

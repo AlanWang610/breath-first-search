@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Callable
     from pathlib import Path
 
     from geopandas import GeoDataFrame
@@ -235,12 +236,15 @@ STALL_TIMEOUT_S = 45.0
 DOWNLOAD_ATTEMPTS = 3
 
 
-def download(url: str, into: Path, *, timeout_s: float = STALL_TIMEOUT_S) -> Path:
+def download(
+    url: str, into: Path, *, timeout_s: float = STALL_TIMEOUT_S, refresh: bool = False
+) -> Path:
     """Fetch a file to `into/<basename>`, or return it if it is already there.
 
     Content-addressed, so an existing file is the answer rather than a cache to validate:
-    the bytes at a TIGER URL for a published year do not change. Delete the file to force a
-    re-fetch; that is the deliberate act, and re-running a build is not.
+    the bytes at a TIGER URL for a published year do not change. `refresh` fetches again and
+    replaces the file only once the new one is whole; that is the deliberate act, and
+    re-running a build is not.
 
     A stalled attempt is retried with a `Range` request from where it stopped, so the
     retry costs the remainder rather than the whole file. Federal endpoints are not fast
@@ -250,10 +254,13 @@ def download(url: str, into: Path, *, timeout_s: float = STALL_TIMEOUT_S) -> Pat
 
     into.mkdir(parents=True, exist_ok=True)
     destination = into / url.rsplit("/", 1)[-1]
-    if destination.exists() and destination.stat().st_size > 0:
+    if not refresh and destination.exists() and destination.stat().st_size > 0:
         return destination
 
     partial = destination.with_suffix(destination.suffix + ".part")
+    if refresh:
+        # Bytes of an older version are not the start of the newer one.
+        partial.unlink(missing_ok=True)
     timeout = httpx.Timeout(timeout_s, connect=min(timeout_s, 30.0))
     last: Exception | None = None
 
@@ -642,6 +649,7 @@ def load_tiger(
     *,
     into: Path | None = None,
     levels: list[str] | None = None,
+    year: str = TIGER_YEAR,
 ) -> dict[str, int]:
     """Load state, county and place boundaries into `tiger.boundaries`.
 
@@ -659,17 +667,38 @@ def load_tiger(
         kind, scope = TIGER_LEVELS[level]
         scopes = [scope] if scope is not None else states
         for one in scopes:
-            url = TIGER.url(year=TIGER_YEAR, kind=kind, scope=one, lower=level)
+            url = TIGER.url(year=year, kind=kind, scope=one, lower=level)
             frame = read_zipped_vector(download(url, directory))
             written = load_frame(
                 connection,
                 normalise_tiger(frame, level),
                 TIGER,
                 region=region,
+                vintage=f"tiger-{year}",
                 source_url=url,
             )
             counts[f"{level}:{one}"] = written
     return counts
+
+
+def newest_tiger_year(this_year: int, published: Callable[[str], bool] | None = None) -> str:
+    """The newest TIGER/Line year the Census has published, for a refresh.
+
+    A build uses `TIGER_YEAR`, so two builds a month apart load one vintage. `published` says
+    whether a URL is there.
+    """
+
+    def there(url: str) -> bool:
+        import httpx
+
+        return httpx.head(url, timeout=60, follow_redirects=True).status_code == 200
+
+    ask = published or there
+    kind, scope = TIGER_LEVELS["state"]
+    for year in range(this_year, int(TIGER_YEAR), -1):
+        if ask(TIGER.url(year=str(year), kind=kind, scope=scope or "us", lower="state")):
+            return str(year)
+    return TIGER_YEAR
 
 
 def nhd_vintage(path: Path) -> str:
@@ -700,6 +729,7 @@ def load_nhd(
     *,
     into: Path | None = None,
     bounds: tuple[float, float, float, float] | None = None,
+    refresh: bool = False,
 ) -> dict[str, int]:
     """Load flowlines for each HUC4 watershed a region touches into `nhd.flowlines`.
 
@@ -718,7 +748,7 @@ def load_nhd(
 
     for huc4 in huc4s:
         url = NHD.url(huc4=huc4)
-        archive = download(url, directory)
+        archive = download(url, directory, refresh=refresh)
         frame = read_zipped_vector(archive, layer=NHD_FLOWLINE_LAYER, **clip)
         counts[huc4] = load_frame(
             connection,
@@ -829,6 +859,7 @@ __all__ = [
     "load_frame",
     "load_nhd",
     "load_tiger",
+    "newest_tiger_year",
     "nhd_vintage",
     "normalise_fcc_bdc",
     "normalise_nhd",

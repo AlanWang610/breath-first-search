@@ -230,7 +230,8 @@ def load_gtfs(
 
 def build_region(
     spec_path: Path = typer.Argument(
-        ..., help="Region spec YAML, e.g. deploy/regions/bayarea.yaml."
+        ...,
+        help="Region spec YAML, e.g. deploy/regions/bayarea.yaml, or a polygon as GeoJSON.",
     ),
     dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
     manifest: Path | None = typer.Option(
@@ -240,18 +241,42 @@ def build_region(
     only: str | None = typer.Option(
         None, "--only", help="Comma-separated step names to run, e.g. layers,coverage_report."
     ),
+    refresh: str | None = typer.Option(
+        None,
+        "--refresh",
+        help=(
+            "Fetch sources again and re-run what reads them: `stale` for every one past its "
+            "refresh cadence, `all`, or names, e.g. osm,gtfs."
+        ),
+    ),
+    graph: bool = typer.Option(
+        True, "--graph/--no-graph", help="Build the routing graph too. Needs a JDK."
+    ),
+    name: str | None = typer.Option(
+        None, "--name", help="With a GeoJSON polygon: the region's name. Defaults to the file's."
+    ),
 ) -> None:
     """Build a region: the five idempotent steps of scope 13.
 
     Resumable. A run that dies in step 2 picks up in step 2 rather than re-fetching a
     hundred megabytes of TIGER to get there, and a step whose input does not exist is
     recorded as `blocked` with the reason rather than skipped silently.
+
+    Given a polygon rather than a spec (scope 10.1), the spec, router entry and graph config are
+    derived from it first, as `region-init` does, and an existing region of that name is built
+    from its own spec only if the polygon is the same.
     """
+    from longrun.regions import freshness
     from longrun.regions.build import RegionSpec
     from longrun.regions.build import build_region as run
 
     if not spec_path.exists():
         typer.echo(f"error: no such region spec: {spec_path}", err=True)
+        raise typer.Exit(code=2)
+    if spec_path.suffix.lower() in (".geojson", ".json"):
+        spec_path = _spec_for_polygon(spec_path, name)
+    elif name is not None:
+        typer.echo("error: --name goes with a GeoJSON polygon; a spec has its own name", err=True)
         raise typer.Exit(code=2)
 
     try:
@@ -265,7 +290,28 @@ def build_region(
     typer.echo(f"building region {spec.name!r} from {spec_path}")
 
     with _connect(dsn) as connection:
-        report = run(spec, connection, target, force=force, only=steps, log=typer.echo)
+        renew: list[str] | None = None
+        if refresh is not None:
+            asked = [s.strip() for s in refresh.split(",") if s.strip()]
+            try:
+                renew = freshness.resolve(asked, freshness.ages(connection, spec))
+            except ValueError as exc:
+                typer.echo(f"error: {exc}", err=True)
+                raise typer.Exit(code=2) from exc
+            if not renew:
+                typer.echo("nothing to refresh: every source is within its cadence")
+                return
+            typer.echo(f"refreshing {', '.join(renew)}")
+        report = run(
+            spec,
+            connection,
+            target,
+            force=force,
+            only=steps,
+            skip=() if graph else ("graph",),
+            refresh=renew,
+            log=typer.echo,
+        )
 
     typer.echo(f"manifest: {target}")
     failed = [name for name, record in report.steps.items() if record.status == "failed"]
@@ -274,6 +320,66 @@ def build_region(
         raise typer.Exit(code=1)
     if not report.complete:
         typer.echo("incomplete: some steps have not run")
+
+
+def _spec_for_polygon(polygon: Path, name: str | None) -> Path:
+    """The spec for a polygon given to `build-region`, written by `region-init` if there is none."""
+    import re
+
+    from longrun.regions.build import RegionSpec
+
+    region = name or re.sub(r"[^a-z0-9]+", "-", polygon.stem.lower()).strip("-")
+    spec_path = Path(f"deploy/regions/{region}.yaml")
+    if spec_path.exists():
+        import geopandas as gpd
+
+        given = gpd.read_file(polygon).to_crs(4326).union_all()
+        if not RegionSpec.load(spec_path).shape().equals(given):
+            typer.echo(
+                f"error: region {region!r} exists with another polygon; give this one a --name, "
+                f"or edit {spec_path}",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        return spec_path
+    region_init(polygon, name=region, fetch=True, refresh=False, force=False)
+    return spec_path
+
+
+def region_status(
+    region: str | None = typer.Argument(None, help="One region. Every spec without it."),
+    dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
+) -> None:
+    """How old each region's sources are, against scope 5's refresh cadence. Changes nothing.
+
+    Exits 1 when any source is past its cadence, so a scheduled job can act on it.
+    """
+    from longrun.regions.build import RegionSpec
+    from longrun.regions.freshness import ages
+
+    folder = Path("deploy/regions")
+    paths = (
+        [folder / f"{region}.yaml"]
+        if region
+        else sorted(p for p in folder.glob("*.yaml") if p.name != "routers.yaml")
+    )
+    stale = False
+    with _connect(dsn) as connection:
+        for path in paths:
+            if not path.exists():
+                typer.echo(f"error: no such region spec: {path}", err=True)
+                raise typer.Exit(code=2)
+            spec = RegionSpec.load(path)
+            known = ages(connection, spec)
+            typer.echo(f"{spec.name}:" + ("" if known else " nothing loaded"))
+            for age in known:
+                typer.echo(f"  {age.line()}")
+            late = [age.source for age in known if age.stale]
+            if late:
+                stale = True
+                typer.echo(f"  renew: uv run longrun build-region {path} --refresh stale")
+    if stale:
+        raise typer.Exit(code=1)
 
 
 def region_config(
@@ -757,38 +863,13 @@ def router_serve(
     _run_jvm(launch.argv)
 
 
-def _download(url: str, target: Path, *, md5_url: str | None = None) -> Path:
-    """Stream `url` to `target` through a `.part` file, checking an md5 when one is published."""
-    import hashlib
-
-    import httpx
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    want = None
-    if md5_url:
-        published = httpx.get(md5_url, timeout=60, follow_redirects=True)
-        published.raise_for_status()
-        want = published.text.split()[0].strip().lower()
-    partial = target.with_name(target.name + ".part")
-    digest = hashlib.md5()  # noqa: S324 - the publisher's checksum, not security
-    with httpx.stream("GET", url, timeout=600, follow_redirects=True) as response:
-        response.raise_for_status()
-        with partial.open("wb") as out:
-            for chunk in response.iter_bytes():
-                digest.update(chunk)
-                out.write(chunk)
-    if want is not None and digest.hexdigest() != want:
-        partial.unlink(missing_ok=True)
-        raise ValueError(f"{url}: md5 {digest.hexdigest()} does not match the published {want}")
-    partial.replace(target)
-    return target
-
-
 def _national(url: str, name: str, refresh: bool) -> Path:
     """A national index cached under data/national, fetched once unless --refresh."""
+    from longrun.regions.inputs import fetch
+
     target = Path("data/national") / name
     if refresh or not target.exists():
-        _download(url, target)
+        fetch(url, target)
     return target
 
 
@@ -871,13 +952,14 @@ def region_init(
     extract_mb: float | None = None
     if fetch and extracts:
         from longrun.regions.clip import clip_extracts
+        from longrun.regions.inputs import fetch as download
 
         sources: list[Path] = []
         for extract in extracts:
             source = Path("data/osm") / extract.filename
             if not source.exists():
                 typer.echo(f"  downloading {extract.url}")
-                _download(extract.url, source, md5_url=extract.md5_url)
+                download(extract.url, source, md5_url=extract.md5_url)
             sources.append(source)
         extract_mb = clip_extracts(
             sources,
@@ -888,7 +970,7 @@ def region_init(
         for feed in feeds:
             target = Path(f"data/gtfs/{name}/{feed.key}.zip")
             try:
-                _download(feed.url, target)
+                download(feed.url, target)
                 typer.echo(f"  gtfs {feed.key}: {target.stat().st_size / 1e6:.1f} MB")
             except (httpx.HTTPError, OSError, ValueError) as exc:
                 notes.append(f"gtfs: {feed.key} did not download ({exc}); its entry stays")
@@ -925,12 +1007,7 @@ def region_init(
     for note in notes:
         typer.echo(f"  left out: {note}")
     typer.echo(
-        "next:\n"
-        f"  uv run longrun build-region {spec_path}\n"
-        f"  uv run python deploy/graphhopper/scripts/add_lts_tags.py "
-        f"data/osm/{name}.osm.pbf data/osm/{name}-lts.osm.pbf\n"
-        f"  uv run longrun router-import {name}\n"
-        f"  uv run longrun router-serve {name}"
+        f"next:\n  uv run longrun build-region {spec_path}\n  uv run longrun router-serve {name}"
     )
 
 
@@ -944,6 +1021,7 @@ def register(app: typer.Typer) -> None:
     app.command("load-nhd")(load_nhd)
     app.command("load-gtfs")(load_gtfs)
     app.command("build-region")(build_region)
+    app.command("region-status")(region_status)
     app.command("region-config")(region_config)
     app.command("promote-adapter")(promote_adapter)
     app.command("adapter-coverage")(adapter_coverage)

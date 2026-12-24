@@ -197,7 +197,7 @@ def main() -> int:
     where = args.region or "bayarea (default pairs)"
     print(f"carrier encoded value: {args.ev}   region: {where}   server: {url}")
     args.url = url
-    failures = 0
+    failures = inconclusive = 0
     for label, start, end in pairs:
         print(f"\n=== {label} ===")
         paths = {}
@@ -231,11 +231,27 @@ def main() -> int:
             f"| detour vs neutral: {100 * (avoid_total / neutral_total - 1):+.1f}%  "
             f"| avoid/seek way overlap: {100 * overlap:.1f}%"
         )
-        if hi_avoid >= hi_seek:
+        unknown = share(avoid_by, avoid_total, 0) + share(seek_by, seek_total, 0)
+        if hi_avoid == hi_seek == 0 and not unknown:
+            # Asked to prefer stressful roads, the router found none between these points. That
+            # says nothing about steering either way. A graph with no levels at all lands here
+            # too and is not excused: its ways read 0, "unknown".
+            print("  -- nothing to steer: no road here is lts>=3, even when asked for")
+            inconclusive += 1
+        elif hi_avoid >= hi_seek:
             print(f"  !! NO SEPARATION -- {args.ev} is not steering this pair")
             failures += 1
 
-    summary = f"FAILURES: {failures}" if failures else f"OK: {args.ev} steers every pair"
+    steered = len(pairs) - failures - inconclusive
+    if not failures and not steered:
+        print(f"\nFAILURES: no pair could show {args.ev} steering; choose others")
+        return 1
+    rest = f" ({inconclusive} had nothing to steer around)" if inconclusive else ""
+    summary = (
+        f"FAILURES: {failures}{rest}"
+        if failures
+        else f"OK: {args.ev} steers {steered} pair(s){rest}"
+    )
     print(f"\n{summary}")
     return 1 if failures else 0
 
