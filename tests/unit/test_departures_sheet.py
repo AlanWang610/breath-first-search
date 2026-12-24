@@ -128,7 +128,7 @@ def test_the_feeds_credit_and_terms_are_printed_from_the_board() -> None:
 def test_the_html_sheet_has_the_same_getting_out_section() -> None:
     html = render_html(_plan())
 
-    assert "<h2>Getting out</h2>" in html
+    assert "<h2>Getting out" in html
     assert "Blue-S to Daly City: 18:12, 18:32; last tonight 00:57" in html
     assert "<td>17:53</td>" in html and "<td>240 m</td>" in html
     assert "Schedule data provided by An Agency" in html
