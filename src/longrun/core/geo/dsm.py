@@ -82,6 +82,9 @@ MAX_TILE_CELLS = 16_000_000
 
 #: Layer names, in the store, for the three sources.
 DEM_LAYER = "dem"
+#: One-metre 3DEP where it was flown, painted over the ten-metre ground. Not a source of its
+#: own in `DSM_CONFIDENCE`: it is the same ground, seen better.
+LIDAR_LAYER = "lidar"
 CANOPY_LAYER = "canopy"
 BUILDINGS_LAYER = "buildings"
 
@@ -443,6 +446,37 @@ def _raster_contribution(
     )
 
 
+def _over_lidar(
+    ctx: ScorerContext,
+    bbox: BBox,
+    spec: TileSpec,
+    ground: NDArray[np.float32],
+    coarse: LayerContribution,
+) -> tuple[NDArray[np.float32], LayerContribution]:
+    """The ground with lidar over it wherever lidar was flown, still reported as the DEM.
+
+    Both are bare-earth heights in NAVD88 out of the same programme, so painting one over the
+    other adds no step at the seam. The reported resolution is the lidar's only when it is
+    most of the tile.
+    """
+    from rasterio.enums import Resampling
+
+    fine, contribution = _raster_contribution(ctx, LIDAR_LAYER, bbox, spec, Resampling.bilinear)
+    if fine is None or contribution.valid_fraction == 0.0:
+        return ground, coarse
+    merged = np.where(np.isfinite(fine), fine, ground)
+    return merged, LayerContribution(
+        layer=DEM_LAYER,
+        available=True,
+        valid_fraction=float(np.isfinite(merged).mean()),
+        native_res_m=(
+            contribution.native_res_m
+            if contribution.valid_fraction > 0.5 or not coarse.available
+            else coarse.native_res_m
+        ),
+    )
+
+
 def build_tile(
     spec: TileSpec,
     route: Route,
@@ -462,9 +496,11 @@ def build_tile(
     if DEM_LAYER in layers:
         # Bilinear for terrain: it is smooth, and 10 m to 1 m is pure upsampling.
         warped, contribution = _raster_contribution(ctx, DEM_LAYER, bbox, spec, Resampling.bilinear)
-        contributions.append(contribution)
         if warped is not None:
             ground = warped
+        if ctx.rasters.has_layer(LIDAR_LAYER):
+            ground, contribution = _over_lidar(ctx, bbox, spec, ground, contribution)
+        contributions.append(contribution)
     valid = np.isfinite(ground)
 
     above = np.zeros(spec.shape, dtype=np.float32)
@@ -660,6 +696,7 @@ __all__ = [
     "DEM_LAYER",
     "DSM_CONFIDENCE",
     "FLOOR_HEIGHT_M",
+    "LIDAR_LAYER",
     "MAX_TILE_CELLS",
     "DsmCoverage",
     "DsmTile",

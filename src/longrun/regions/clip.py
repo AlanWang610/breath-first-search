@@ -94,6 +94,7 @@ def clip_pbf(
     header = osmium.io.Header()
     header.add_box(osmium.osm.Box(minlon, minlat, maxlon, maxlat))
     header.set("generator", "longrun regions.clip (pyosmium)")
+    _stamp(header, [infile])
 
     t0 = time.monotonic()
     counts = {"n": 0, "w": 0, "r": 0}
@@ -144,6 +145,7 @@ def merge_pbf(
     header = osmium.io.Header()
     header.add_box(osmium.osm.Box(*bbox))
     header.set("generator", "longrun regions.clip (pyosmium, merged)")
+    _stamp(header, parts)
     if outfile.exists():
         outfile.unlink()
     writer = osmium.SimpleWriter(str(outfile), header=header, overwrite=True)
@@ -191,6 +193,33 @@ def clip_extracts(
     finally:
         for part in parts:
             part.unlink(missing_ok=True)
+
+
+#: Where a planet extract says how current it is. `core.data.osm.extract_vintage` reads it.
+TIMESTAMP = "osmosis_replication_timestamp"
+
+
+def timestamp_of(path: Path) -> str:
+    """The date the extract's own header carries, or an empty string."""
+    import osmium
+
+    reader = osmium.io.Reader(str(path))
+    try:
+        return str(reader.header().get(TIMESTAMP, "") or "")
+    finally:
+        reader.close()
+
+
+def _stamp(header: object, sources: Sequence[Path]) -> None:
+    """Carry the extract's date into what is written from it (scope 6.4).
+
+    A clip without one is dated by its file's mtime, which says when somebody ran the clip
+    and not how old the map is. Several sources take the oldest: the merge is only as
+    current as that. One with no date leaves the whole undated rather than guessed at.
+    """
+    stamps = [timestamp_of(source) for source in sources]
+    if stamps and all(stamps):
+        header.set(TIMESTAMP, min(stamps))  # type: ignore[attr-defined]
 
 
 class _Copy:

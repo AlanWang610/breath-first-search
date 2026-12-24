@@ -1,0 +1,319 @@
+"""A region's staged rasters: made whole, found by route, read before the network (ADR 0089).
+
+The published rasters are stood in for by small GeoTIFFs with the same shape of problem: canopy
+in strips in Web Mercator over two tiles, one-metre ground in UTM with an unflown hole.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from longrun.core.data.file_store import FileRasterStore
+from longrun.core.data.rasters import staged_terrain, three_dep_urls
+from longrun.core.models.context import Budget
+from longrun.core.models.geometry import BBox, Route, RoutePoint
+from longrun.core.models.plan import SnapshotPins
+from longrun.core.models.profile import PreferenceProfile
+from longrun.regions import terrain
+from longrun.runtime import open_context
+
+LAT, LON = 42.35, -71.08
+BOX = (LON - 0.004, LAT - 0.004, LON + 0.004, LAT + 0.004)
+
+
+def _route(*points: tuple[float, float]) -> Route:
+    return Route(
+        id="r",
+        points=[
+            RoutePoint(lat=lat, lon=lon, cum_dist_m=100.0 * i)
+            for i, (lat, lon) in enumerate(points)
+        ],
+    )
+
+
+def _write(path: Path, array: Any, transform: Any, crs: str, nodata: float | None = None) -> str:
+    import rasterio
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=array.shape[0],
+        width=array.shape[1],
+        count=1,
+        dtype=array.dtype,
+        crs=crs,
+        transform=transform,
+        nodata=nodata,
+    ) as out:
+        out.write(array, 1)
+    return str(path)
+
+
+def _degrees(path: Path, value: float, box: tuple[float, float, float, float] = BOX) -> str:
+    from rasterio.transform import from_bounds
+
+    return _write(
+        path,
+        np.full((80, 80), value, dtype="float32"),
+        from_bounds(*box, 80, 80),
+        "EPSG:4326",
+        -9999.0,
+    )
+
+
+def _stage(root: Path, region: str, bounds: tuple[float, ...], **files: str) -> None:
+    folder = root / region
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "index.json").write_text(
+        json.dumps(
+            {
+                "region": region,
+                "bounds": list(bounds),
+                "layers": {
+                    name: {
+                        "files": [Path(f).name],
+                        "resolution_m": 10.0,
+                        "vintage": f"{name}@{region}",
+                    }
+                    for name, f in files.items()
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+# --- staging ----------------------------------------------------------------
+
+
+def test_tiles_for_names_every_degree_and_none_it_only_touches() -> None:
+    assert terrain.tiles_for((-122.75, 37.2, -121.7, 38.2)) == [
+        "n38w122",
+        "n38w123",
+        "n39w122",
+        "n39w123",
+    ]
+    assert terrain.tiles_for((-123.0, 37.0, -122.0, 38.0)) == ["n38w123"]
+
+
+@pytest.mark.parametrize("above", [0, 6, 7])
+def test_canopy_is_staged_across_two_tiles_and_keeps_the_tallest_pixel(
+    tmp_path: Path, above: int
+) -> None:
+    """The first Boston build wrote a canopy of nothing but zeros, and looked finished.
+
+    The row a box starts at in a published tile had the wrong sign, so every band was empty.
+    `above` is how many source rows lie north of the box: zero hid the bug.
+    """
+    import rasterio
+    from rasterio.transform import from_origin
+    from rasterio.warp import transform_bounds
+
+    west, south, east, north = transform_bounds("EPSG:4326", "EPSG:3857", *BOX)
+    cell = 2.0
+    left, top = west - 4 * cell, north + above * cell
+    rows = 2 * (int((top - south) / cell / 2) + 4)
+    columns = 2 * (int((east - left) / cell / 4) + 1)
+    rng = np.random.default_rng(1)
+    whole = rng.integers(1, 40, size=(rows, 2 * columns), dtype="uint8")
+    urls = [
+        _write(
+            tmp_path / "a.tif", whole[:, :columns], from_origin(left, top, cell, cell), "EPSG:3857"
+        ),
+        _write(
+            tmp_path / "b.tif",
+            whole[:, columns:],
+            from_origin(left + columns * cell, top, cell, cell),
+            "EPSG:3857",
+        ),
+    ]
+    out = terrain.stage_canopy(BOX, urls, tmp_path / "canopy.tif")
+    with rasterio.open(out) as staged:
+        got = staged.read(1)
+        assert staged.res == (4.0, 4.0)
+        row0 = round((top - staged.transform.f) / 4.0)
+        column0 = round((staged.transform.c - left) / 4.0)
+    halved = whole.reshape(rows // 2, 2, columns, 2).max(axis=(1, 3))
+    want = halved[row0:, column0:][: got.shape[0], : got.shape[1]]
+    assert (got[: want.shape[0], : want.shape[1]] == want).all()
+    assert got[: want.shape[0], : want.shape[1]].min() > 0
+
+
+def test_lidar_is_painted_oldest_first_and_holes_stay_unknown(tmp_path: Path) -> None:
+    import rasterio
+    from rasterio.transform import from_origin
+    from rasterio.warp import transform_bounds
+
+    west, _, _, north = transform_bounds("EPSG:4326", "EPSG:26919", *BOX)
+    left, top = float(round(west)), float(round(north))
+    old = np.full((200, 200), 10.0, dtype="float32")
+    new = np.full((200, 200), 20.0, dtype="float32")
+    new[:, 100:] = -999999.0
+    origin = from_origin(left, top, 1.0, 1.0)
+    tiles = terrain.lidar_tiles(
+        {
+            "items": [
+                {
+                    "downloadURL": _write(
+                        tmp_path / "new.tif", new, origin, "EPSG:26919", -999999.0
+                    ),
+                    "publicationDate": "2024-01-01",
+                },
+                {
+                    "downloadURL": _write(
+                        tmp_path / "old.tif", old, origin, "EPSG:26919", -999999.0
+                    ),
+                    "publicationDate": "2015-01-01",
+                },
+                {"downloadURL": "https://example.invalid/report.zip"},
+            ]
+        }
+    )
+    assert [t.published for t in tiles] == ["2015-01-01", "2024-01-01"]
+    out = terrain.stage_lidar(BOX, tiles, tmp_path)
+    assert list(out) == ["26919"]
+    with rasterio.open(out["26919"]) as staged:
+        ground = staged.read(1, masked=True)
+        assert staged.res == (2.0, 2.0)
+    assert float(ground[20, 20]) == 20.0  # the newer survey
+    assert float(ground[20, 80]) == 10.0  # where the newer one did not fly
+    assert ground.mask[-1, -1]  # and nobody flew here
+
+
+# --- finding and reading ----------------------------------------------------
+
+
+def test_a_staged_region_answers_for_a_route_wholly_inside_it(tmp_path: Path) -> None:
+    _stage(tmp_path, "city", BOX, dem=_degrees(tmp_path / "city" / "dem.tif", 5.0))
+    wide = (BOX[0] - 1, BOX[1] - 1, BOX[2] + 1, BOX[3] + 1)
+    _stage(tmp_path, "state", wide, dem=_degrees(tmp_path / "state" / "dem.tif", 6.0))
+    (tmp_path / "broken").mkdir()
+    (tmp_path / "broken" / "index.json").write_text("{", encoding="utf-8")
+
+    inside = staged_terrain(_route((LAT, LON), (LAT + 0.001, LON)), tmp_path)
+    assert inside is not None and inside.region == "city"  # the smaller box
+    leaving = staged_terrain(_route((LAT, LON), (LAT + 0.5, LON)), tmp_path)
+    assert leaving is not None and leaving.region == "state"
+    assert staged_terrain(_route((LAT, LON), (10.0, 10.0)), tmp_path) is None
+
+
+def test_a_staged_file_that_is_gone_is_not_offered(tmp_path: Path) -> None:
+    _stage(tmp_path, "city", BOX, dem="dem.tif")
+    found = staged_terrain(_route((LAT, LON), (LAT + 0.001, LON)), tmp_path)
+    assert found is not None and found.files == {}
+
+
+def test_staged_reads_are_not_charged_and_a_root_file_wins(tmp_path: Path) -> None:
+    staged = Path(_degrees(tmp_path / "staged" / "dem.tif", 5.0))
+    budget = Budget(raster_windows_max=0)
+    store = FileRasterStore(
+        tmp_path / "root",
+        remote={"dem": "https://example.invalid/dem.tif"},
+        budget=budget,
+        staged={"dem": [staged]},
+    )
+    box = BBox(min_lon=LON - 0.001, min_lat=LAT - 0.001, max_lon=LON + 0.001, max_lat=LAT + 0.001)
+    window = store.read_window_meta("dem", box)
+    assert window is not None and float(window.array.max()) == 5.0
+    assert store.has_layer("dem") and not store.has_layer("canopy")
+    _degrees(tmp_path / "root" / "dem.tif", 1.0)
+    window = store.read_window_meta("dem", box)
+    assert window is not None and float(window.array.max()) == 1.0
+
+
+def test_files_side_by_side_answer_as_one(tmp_path: Path) -> None:
+    """San Francisco to San Jose crosses a 3DEP tile edge, and half of it had no elevation."""
+    west = (BOX[0], BOX[1], LON, BOX[3])
+    east = (LON, BOX[1], BOX[2], BOX[3])
+    store = FileRasterStore(
+        tmp_path / "root",
+        staged={
+            "dem": [
+                Path(_degrees(tmp_path / "w.tif", 1.0, west)),
+                Path(_degrees(tmp_path / "e.tif", 2.0, east)),
+            ]
+        },
+    )
+    window = store.read_window_meta(
+        "dem",
+        BBox(min_lon=LON - 0.002, min_lat=LAT - 0.001, max_lon=LON + 0.002, max_lat=LAT + 0.001),
+    )
+    assert window is not None
+    row = window.array[window.array.shape[0] // 2]
+    assert row[1] == 1.0 and row[-2] == 2.0 and np.isfinite(row[1:-1]).all()
+
+
+def test_the_network_map_names_every_tile_the_route_is_in() -> None:
+    urls = three_dep_urls(_route((37.77, -122.4), (37.33, -121.9)))
+    assert [u.rsplit("/", 2)[1] for u in urls] == ["n38w122", "n38w123"]
+
+
+# --- through a context ------------------------------------------------------
+
+
+def _open(tmp_path: Path, pins: SnapshotPins, **kwargs: Any) -> Any:
+    return open_context(
+        route=_route((LAT, LON), (LAT + 0.001, LON)),
+        root=tmp_path / "root",
+        snapshot=pins,
+        start_at=datetime(2026, 7, 1, 7),
+        profile=PreferenceProfile(),
+        **kwargs,
+    )
+
+
+def test_a_plan_reads_the_staged_region_and_pins_what_it_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    regions = tmp_path / "terrain"
+    monkeypatch.setenv("LONGRUN_TERRAIN_DIR", str(regions))
+    _stage(
+        regions,
+        "city",
+        BOX,
+        dem=_degrees(regions / "city" / "dem.tif", 5.0),
+        canopy=_degrees(regions / "city" / "canopy.tif", 9.0),
+    )
+    pins = SnapshotPins()
+    with _open(tmp_path, pins) as ctx:
+        assert ctx.rasters.has_layer("canopy")
+    assert (pins.dem_resolution_m, pins.canopy_version) == (10.0, "canopy@city")
+    assert pins.layer_vintages == {"dem": "dem@city", "canopy": "canopy@city"}
+
+    offline = SnapshotPins()
+    with _open(tmp_path, offline, offline=True) as ctx:
+        assert not ctx.rasters.has_layer("canopy")
+    assert offline == SnapshotPins()
+
+
+def test_lidar_is_painted_over_the_ten_metre_ground(tmp_path: Path) -> None:
+    from longrun.core.geo.dsm import build_tile, tile_specs
+
+    half = (BOX[0], BOX[1], LON, BOX[3])
+    wide = (LON - 0.05, LAT - 0.05, LON + 0.05, LAT + 0.05)
+    route = _route((LAT, LON - 0.0005), (LAT, LON + 0.0005))
+    with _open(tmp_path, SnapshotPins()) as ctx:
+        ctx.rasters = FileRasterStore(
+            tmp_path,
+            staged={
+                "dem": [Path(_degrees(tmp_path / "s" / "dem.tif", 5.0, wide))],
+                "lidar": [Path(_degrees(tmp_path / "s" / "lidar.tif", 7.0, half))],
+            },
+        )
+        spec = tile_specs(route)[0]
+        tile = build_tile(spec, route, ctx)
+        ctx.rasters = FileRasterStore(tmp_path, staged={"dem": ctx.rasters.staged["dem"]})
+        coarse = build_tile(spec, route, ctx)
+    values = tile.surface[np.isfinite(tile.surface)]
+    assert set(np.unique(np.round(values)).tolist()) == {5.0, 7.0}
+    assert (tile.valid == coarse.valid).all()  # a hole in the lidar is not a hole in the ground
+    # One ground, seen better: not a fourth source `DSM_CONFIDENCE` has no row for.
+    assert [c.layer for c in tile.contributions] == ["dem", "canopy", "buildings"]

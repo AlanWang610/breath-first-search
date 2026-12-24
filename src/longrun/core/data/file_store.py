@@ -28,6 +28,8 @@ from longrun.core.geo.segments import corridor_polygon
 from longrun.core.models.geometry import BBox, Corridor, Route
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Mapping, Sequence
+
     from geopandas import GeoDataFrame
 
     from longrun.core.models.context import Budget
@@ -139,17 +141,26 @@ class FileRasterStore:
     def __init__(
         self,
         root: Path | str,
-        remote: dict[str, str] | None = None,
+        remote: Mapping[str, str | Sequence[str]] | None = None,
         offline: bool = False,
         budget: Budget | None = None,
+        staged: Mapping[str, Sequence[Path]] | None = None,
     ) -> None:
         self.root = Path(root)
+        #: A region's own rasters (ADR 0089): read after `root` and before the network, and
+        #: never charged, because the budget meters what leaves the machine.
+        self.staged = {name: tuple(paths) for name, paths in (staged or {}).items()}
         self.remote = remote or {}
         self.offline = offline
         self.budget = budget
 
     def _source(self, layer: str) -> str:
-        """A local file if there is one, else a remote COG - unless offline forbids it.
+        return self._sources(layer)[0]
+
+    def _sources(self, layer: str) -> list[str]:
+        """A local file if there is one, else a staged one, else remote COGs.
+
+        Offline forbids the last.
 
         A GDAL `/vsicurl/` read does not pass through `core.data.cache`: it does not spend
         the API budget, it is not recorded in a cassette, and `LONGRUN_OFFLINE` cannot see
@@ -159,16 +170,20 @@ class FileRasterStore:
         """
         local = self.root / f"{layer}.tif"
         if local.exists():
-            return str(local)
+            return [str(local)]
+        if self.staged.get(layer):
+            return [str(path) for path in self.staged[layer]]
         if layer in self.remote:
             if self.offline:
                 raise LayerNotFound(
                     f"remote raster {layer!r} refused in offline mode: a /vsicurl/ read "
                     "is not served from any cassette"
                 )
+            value = self.remote[layer]
+            urls = [value] if isinstance(value, str) else list(value)
             if self.budget is not None:
-                self.budget.spend_raster_window()
-            return f"/vsicurl/{self.remote[layer]}"
+                self.budget.spend_raster_window(len(urls))
+            return [f"/vsicurl/{url}" for url in urls]
         raise LayerNotFound(f"no raster {layer!r} under {self.root} or in remote map")
 
     def has_layer(self, layer: str) -> bool:
@@ -180,7 +195,7 @@ class FileRasterStore:
         """
         if (self.root / f"{layer}.tif").exists():
             return True
-        return layer in self.remote
+        return bool(self.staged.get(layer)) or layer in self.remote
 
     def read_window(self, layer: str, bbox: BBox) -> tuple[Any, Any] | None:
         """An (array, affine transform) window, or None where there is no coverage."""
@@ -199,34 +214,19 @@ class FileRasterStore:
         Mercator, so every source this store exists to read except the 10 m DEM would have
         been quietly empty.
         """
-        import rasterio
         from rasterio.errors import RasterioIOError
-        from rasterio.warp import transform_bounds
-        from rasterio.windows import from_bounds
 
         try:
-            with rasterio.open(self._source(layer)) as src:
-                bounds = (bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat)
-                if src.crs is not None and src.crs.to_string() != WGS84:
-                    bounds = transform_bounds(WGS84, src.crs, *bounds)
-                # Snapped to whole source pixels before reading. `src.read` rounds a
-                # fractional window anyway, but `window_transform` does not - it returns the
-                # fractional origin, so the transform then claims the returned pixels sit up
-                # to half a cell from where they are. Everything downstream inverts that
-                # transform to find a coordinate's cell, so the lie propagates into every
-                # elevation sample. Snapping makes the transform describe the array.
-                window = from_bounds(*bounds, transform=src.transform)
-                window = window.round_offsets(op="floor").round_lengths(op="ceil")
-                array = src.read(1, window=window, boundless=True, fill_value=src.nodata)
-                return RasterWindow(
-                    array=array,
-                    transform=src.window_transform(window),
-                    crs=src.crs,
-                    nodata=None if src.nodata is None else float(src.nodata),
-                    res_m=_resolution_m(src),
-                )
-        except (LayerNotFound, RasterioIOError):
+            sources = self._sources(layer)
+        except LayerNotFound:
             return None
+        windows: list[RasterWindow] = []
+        for source in sources:
+            try:
+                windows.append(_window(source, bbox, clip=len(sources) > 1))
+            except (RasterioIOError, _OutsideRaster):
+                continue
+        return _mosaic(windows)
 
     def resolution_m(self, layer: str) -> float | None:
         """Ground resolution in **metres**, recorded in the manifest (1 m vs 10 m 3DEP)."""
@@ -237,6 +237,96 @@ class FileRasterStore:
                 return _resolution_m(src)
         except Exception:
             return None
+
+
+class _OutsideRaster(Exception):
+    """One of several files, and the box misses it."""
+
+
+def _window(source: str, bbox: BBox, *, clip: bool) -> RasterWindow:
+    """One file's window. `clip` refuses a box the file does not meet at all."""
+    import rasterio
+    from rasterio.warp import transform_bounds
+    from rasterio.windows import from_bounds
+
+    with rasterio.open(source) as src:
+        bounds = (bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat)
+        if src.crs is not None and src.crs.to_string() != WGS84:
+            bounds = transform_bounds(WGS84, src.crs, *bounds)
+        held = src.bounds
+        if clip and not (
+            bounds[0] < held.right
+            and bounds[2] > held.left
+            and bounds[1] < held.top
+            and bounds[3] > held.bottom
+        ):
+            raise _OutsideRaster(source)
+        # Snapped to whole source pixels before reading. `src.read` rounds a
+        # fractional window anyway, but `window_transform` does not - it returns the
+        # fractional origin, so the transform then claims the returned pixels sit up
+        # to half a cell from where they are. Everything downstream inverts that
+        # transform to find a coordinate's cell, so the lie propagates into every
+        # elevation sample. Snapping makes the transform describe the array.
+        window = from_bounds(*bounds, transform=src.transform)
+        window = window.round_offsets(op="floor").round_lengths(op="ceil")
+        array = src.read(1, window=window, boundless=True, fill_value=src.nodata)
+        return RasterWindow(
+            array=array,
+            transform=src.window_transform(window),
+            crs=src.crs,
+            nodata=None if src.nodata is None else float(src.nodata),
+            res_m=_resolution_m(src),
+        )
+
+
+def _mosaic(windows: list[RasterWindow]) -> RasterWindow | None:
+    """Several files' answers for one box as one window.
+
+    The file that covers most of the box is the grid, and the others fill what it lacks:
+    neighbouring 3DEP tiles share a grid and lidar zones do not, so both go through a warp.
+    """
+    import numpy as np
+
+    if len(windows) < 2:
+        return windows[0] if windows else None
+
+    def flown(window: RasterWindow) -> Any:
+        array = np.asarray(window.array, dtype=np.float32)
+        known = np.isfinite(array)
+        return known if window.nodata is None else known & (array != np.float32(window.nodata))
+
+    from rasterio.enums import Resampling
+    from rasterio.warp import reproject
+
+    ordered = sorted(windows, key=lambda w: float(flown(w).mean()), reverse=True)
+    base = ordered[0]
+    merged = np.where(flown(base), np.asarray(base.array, dtype=np.float32), np.float32(np.nan))
+    for other in ordered[1:]:
+        if np.isfinite(merged).all():
+            break
+        # `dst_nodata` NaN, so what the other file lacks too stays unknown.
+        warped = np.full(merged.shape, np.nan, dtype=np.float32)
+        reproject(
+            source=np.where(
+                flown(other), np.asarray(other.array, dtype=np.float32), np.float32(np.nan)
+            ),
+            destination=warped,
+            src_transform=other.transform,
+            src_crs=other.crs,
+            src_nodata=float("nan"),
+            dst_transform=base.transform,
+            dst_crs=base.crs,
+            dst_nodata=float("nan"),
+            resampling=Resampling.nearest,
+        )
+        merged = np.where(np.isfinite(merged), merged, warped)
+    return RasterWindow(
+        array=merged,
+        transform=base.transform,
+        crs=base.crs,
+        nodata=float("nan"),
+        res_m=base.res_m,
+    )
 
 
 def _resolution_m(src: Any) -> float | None:

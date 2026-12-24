@@ -11,6 +11,9 @@ polygon: pdxvan.geojson
 #   https://download.geofabrik.de/north-america/us/washington/washington-latest.osm.pbf
 #   bbox -122.76,45.48,-122.6,45.66
 osm_extract: ../../data/osm/pdxvan.osm.pbf
+osm_sources:
+  - https://download.geofabrik.de/north-america/us/oregon-latest.osm.pbf
+  - https://download.geofabrik.de/north-america/us/washington-latest.osm.pbf
 
 # From the USGS Watershed Boundary Dataset, four-digit basins the box meets:
 huc4:

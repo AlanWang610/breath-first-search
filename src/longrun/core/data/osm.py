@@ -245,6 +245,8 @@ class LoadReport:
 
     vintage: str
     counts: dict[str, int] = field(default_factory=dict)
+    #: Rows OSM no longer has, removed from the extract's box.
+    removed: int = 0
     elapsed_s: float = 0.0
 
     @property
@@ -275,6 +277,21 @@ def extract_vintage(path: Path) -> str:
         reader.close()
 
     return datetime.fromtimestamp(path.stat().st_mtime, UTC).date().isoformat()
+
+
+def extract_box(path: Path) -> tuple[float, float, float, float] | None:
+    """The west, south, east, north box a clipped extract says it is whole inside."""
+    import osmium
+
+    reader = osmium.io.Reader(str(path))
+    try:
+        box = reader.header().box()
+        if not box.valid():
+            return None
+        low, high = box.bottom_left, box.top_right
+        return (low.lon, low.lat, high.lon, high.lat)
+    finally:
+        reader.close()
 
 
 def read_ways(path: Path) -> Iterator[OsmRow]:
@@ -420,6 +437,7 @@ class _Sink:
         self._staging = f"stage_{table}"
         self._buffer: list[OsmRow] = []
         self.written = 0
+        self.removed = 0
 
         key = TABLE_KEY[table]
         columns = TABLE_COLUMNS[table]
@@ -459,8 +477,15 @@ class _Sink:
         self.written += len(self._buffer)
         self._buffer.clear()
 
-    def commit(self) -> int:
-        """Upsert everything staged into the live table and drop the staging table."""
+    def commit(self, box: tuple[float, float, float, float] | None = None) -> int:
+        """Upsert everything staged into the live table and drop the staging table.
+
+        `box` is where the extract is complete. A row with a vertex inside it that the
+        extract does not carry has been deleted from OSM since the last load, and goes: an
+        upsert alone keeps every demolished street, and a weekly refresh would only ever
+        add. A vertex inside, not merely a line across, because that is the rule the clip
+        keeps ways by.
+        """
         self.flush()
         if self.written:
             updates = ", ".join(
@@ -476,6 +501,16 @@ class _Sink:
                 f"ORDER BY {self._key} "
                 f"ON CONFLICT ({self._key}) DO UPDATE SET {updates}"
             )
+            if box is not None:
+                self._cursor.execute(
+                    f"WITH box AS (SELECT ST_MakeEnvelope(%s, %s, %s, %s, {WGS84}) AS g) "
+                    f"DELETE FROM {self._schema}.{self._table} t USING box "
+                    "WHERE t.geom && box.g AND ST_Intersects(ST_Points(t.geom), box.g) "
+                    f"AND NOT EXISTS (SELECT 1 FROM pg_temp.{self._staging} s "
+                    f"WHERE s.{self._key} = t.{self._key})",
+                    box,
+                )
+                self.removed = self._cursor.rowcount
         self._cursor.execute(f"DROP TABLE IF EXISTS pg_temp.{self._staging}")
         return self.written
 
@@ -504,6 +539,7 @@ def load_extract(
     """
     started = time.perf_counter()
     vintage = extract_vintage(path)
+    box = extract_box(path)
     report = LoadReport(vintage=vintage)
 
     with connection.cursor() as cursor:
@@ -518,7 +554,8 @@ def load_extract(
             for row in reader(path):
                 sinks[row.table].add(row)
             for table, sink in sinks.items():
-                report.counts[table] = report.counts.get(table, 0) + sink.commit()
+                report.counts[table] = report.counts.get(table, 0) + sink.commit(box)
+                report.removed += sink.removed
 
         cursor.execute(
             "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage, source_url) "
@@ -544,6 +581,7 @@ __all__ = [
     "OsmRow",
     "amenity_kind",
     "create_statements",
+    "extract_box",
     "extract_vintage",
     "is_railway_line",
     "load_extract",
