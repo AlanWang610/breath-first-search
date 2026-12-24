@@ -922,3 +922,59 @@ def test_a_round_is_priced_by_what_a_candidate_took_and_not_by_the_first_pass() 
     search.saw_pass(31.0)
     search.saw_pass(20.0)
     assert search.pass_s == 31.0
+
+
+def test_the_write_up_is_kept_out_of_what_a_round_may_spend() -> None:
+    from longrun.agent.loop import WRITE_UP_S, _Search
+    from longrun.core.models.context import Budget
+
+    search = _Search(pass_s=10.0, first_length_m=20_000.0)
+    budget = Budget(latency_budget_s=WRITE_UP_S + 20.0)
+    assert search.passes_left(budget) == 1
+    budget.latency_budget_s = WRITE_UP_S + 5.0
+    assert search.passes_left(budget) == 0
+
+
+def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sheet of a 24 km plan said "stopped scoring after 0 of 21" about a detour it had
+    thrown away, under a line every scorer had finished (ADR 0090)."""
+    from types import SimpleNamespace
+
+    from longrun.agent import loop
+    from longrun.core.models.context import Budget
+    from longrun.core.models.plan import Manifest
+
+    measured = SimpleNamespace(name="crossings", measurements=[1], flags=[])
+    empty = SimpleNamespace(name="crossings", measurements=[], flags=[])
+    standing = SimpleNamespace(results=[measured])
+    budget = Budget(latency_budget_s=loop.WRITE_UP_S - 1.0)
+    manifest = Manifest(degradation=["kept from before"])
+    seen: list[float] = []
+
+    def score_once(*args: Any, **kwargs: Any) -> Any:
+        seen.append(budget.time_left_s)
+        kwargs["manifest"].degradation.append("stopped scoring after 0 of 21")
+        return SimpleNamespace(results=[empty])
+
+    monkeypatch.setattr(loop, "score_once", score_once)
+    monkeypatch.setattr(loop, "_with_locks", lambda request, pad: request)
+    got = loop._score_detour(
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(route=None),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(budget=budget),  # type: ignore[arg-type]
+        start_at=datetime(2026, 9, 12, 7),
+        router=None,
+        manifest=manifest,
+        standing=standing,  # type: ignore[arg-type]
+    )
+
+    assert got is None and seen == [0.0]
+    assert manifest.degradation == ["kept from before"]
+    assert budget.degradation == [
+        "the last detour tried was set aside: the plan ran out before it was scored"
+    ]
+    # The plan's own clock is whole again for the write-up.
+    assert budget.reserve_s == 0.0 and budget.time_left_s > 0.0

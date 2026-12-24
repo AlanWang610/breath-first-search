@@ -116,6 +116,14 @@ class Budget:
     #: Seconds spent on work this plan holds and will not do again - casting the skylines of
     #: the ground it crosses. What is left is what scoring another line would cost.
     held_s: float = 0.0
+    #: Seconds kept back for writing the plan up while a detour is being scored: running out
+    #: then loses a detour, and running out later loses the deadline (ADR 0090).
+    reserve_s: float = 0.0
+    #: Where this plan has already asked each provider, so a line that moves 200 m does not
+    #: ask again for the weather 200 m away. `forecast.sites_for` owns it.
+    asked_at: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
+    #: How often each provider has failed to answer at all, and the last reason.
+    silences: dict[str, tuple[int, str]] = field(default_factory=dict)
     #: Set when the budget is constructed, which is when the plan starts.
     started_at: float = field(default_factory=time.perf_counter, repr=False)
 
@@ -129,7 +137,7 @@ class Budget:
         """Seconds before the deadline, never negative; infinite when there is none."""
         if self.latency_budget_s is None:
             return math.inf
-        return max(0.0, self.latency_budget_s - self.elapsed_s)
+        return max(0.0, self.latency_budget_s - self.reserve_s - self.elapsed_s)
 
     def note(self, line: str) -> None:
         """Record a ceiling's effect once, however many passes run into it."""
@@ -191,7 +199,9 @@ class Budget:
     @property
     def remaining_s(self) -> float | None:
         """What is left of the plan's clock, or `None` when it has none."""
-        return None if self.latency_budget_s is None else self.latency_budget_s - self.elapsed_s
+        if self.latency_budget_s is None:
+            return None
+        return self.latency_budget_s - self.reserve_s - self.elapsed_s
 
     def check_deadline(self) -> None:
         """Raise once the plan has outrun scope 6.4's latency target.
@@ -199,7 +209,7 @@ class Budget:
         Raised rather than degraded in place, for the reason `BudgetExceeded` gives: the
         caller picks the rung of the ladder to drop to, and records the choice.
         """
-        if self.latency_budget_s is not None and self.elapsed_s > self.latency_budget_s:
+        if (left := self.remaining_s) is not None and left < 0:
             raise DeadlineExceeded(
                 f"{DEADLINE_REASON} ({self.latency_budget_s:.0f} s); {self.elapsed_s:.0f} s elapsed"
             )

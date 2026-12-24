@@ -21,6 +21,7 @@ and both ask for every UTC day the plan touches (`forecast.utc_days`, ADR 0075).
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
@@ -31,9 +32,10 @@ from longrun.core.data.forecast import (
     MAX_SAMPLE_POINTS,
     ForecastSite,
     as_naive_utc,
+    ask,
     describe_failure,
     route_offset,
-    sample_points,
+    sites_for,
     to_utc,
     utc_days,
 )
@@ -208,7 +210,11 @@ def _site_hours(site: ForecastSite, ctx: ScorerContext, days: Sequence[date]) ->
             return _get(args)
 
         try:
-            payload = fetch(ctx.cache, "open_meteo.air_quality", args, day, producer)
+            payload = ask(
+                ctx,
+                "open_meteo.air_quality",
+                partial(fetch, ctx.cache, "open_meteo.air_quality", args, day, producer),
+            )
         except BudgetExceeded:
             raise
         except Exception as exc:  # one day missing does not take the others with it
@@ -237,7 +243,7 @@ def route_air_quality(
     results: list[AirSite] = []
     exhausted = False
 
-    for site in sample_points(route, spacing_m=spacing_m, max_points=max_points):
+    for site in sites_for(route, ctx, "air", spacing_m=spacing_m, max_points=max_points):
         if not exhausted:
             try:
                 results.append(_site_hours(site, ctx, days))
