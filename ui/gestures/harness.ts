@@ -174,7 +174,8 @@ export class App {
     const fraction = Math.min(1, Math.max(0, metres / total));
     await this.page.mouse.move(box.x + fraction * box.width, box.y + box.height / 2);
 
-    const marker = this.page.locator(".maplibregl-marker").first();
+    // An alternative's label is a marker too (ADR 0085); the pin is the one that is not.
+    const marker = this.page.locator(".maplibregl-marker:not(.option-label)").first();
     await expect(marker, "scrubbing the timeline should put a marker on the map").toBeVisible();
     const markerBox = await marker.boundingBox();
     if (!markerBox) throw new Error("the cursor marker has no box");

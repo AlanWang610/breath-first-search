@@ -220,8 +220,9 @@ input[type="checkbox"], input[type="radio"] { width: auto; margin: 0; }
 .options > li { border-left: 3px dashed var(--muted); padding: 0.2rem 0 0.3rem 0.5rem; margin-bottom: 0.35rem; }
 .options > li.active { border-left-color: #63d2b4; }
 
-/* MapLibre's popup is white by default, and its text is this page's near-white. */
-.maplibregl-popup-content { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+/* MapLibre's popup is white by default, and its text is this page's near-white. It takes no
+   pointer: it opens beside the cursor, and a press meant for the line under it would land on it. */
+.maplibregl-popup-content { pointer-events: none; background: var(--panel); color: var(--text); border: 1px solid var(--line); }
 .maplibregl-popup-tip { display: none; }
 .reason { display: flex; align-items: baseline; gap: 0.4rem; }
 .reason + .reason { margin-top: 0.25rem; }
@@ -287,6 +288,9 @@ input[type="checkbox"], input[type="radio"] { width: auto; margin: 0; }
   .panels { order: 3; }
   .strip { grid-template-columns: 5.6rem minmax(0, 1fr); }
   .lane-labels { font-size: 0.68rem; }
+  /* A letter until it is picked: on a map this narrow the deltas would cover the lines, and
+     the card under the map has them all. */
+  .option-label:not(.active) span { display: none; }
   /* What a fingertip can hit. */
   button:not(.link):not(.option-label), select, input:not([type="checkbox"]):not([type="radio"]) { min-height: 2.5rem; }
   .layer-row label { min-height: 2rem; }

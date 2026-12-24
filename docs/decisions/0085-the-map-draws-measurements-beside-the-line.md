@@ -23,7 +23,9 @@ kind is a letter in a disc, so colour is never the only cue. Crew points and foo
 where they collide; water, toilets, bailouts, hazards and gates never do. Food starts off.
 
 **Alternatives are dashed and are not a tier's colour.** An option somebody asked for has a
-label carrying its length and per-tier deltas, which is a real button. A line the planner
+label, which is a real button, carrying its length and the first tier that moved - tiers are
+compared in order, so that is the one that decides - and every tier's delta in its card and
+hover. A line the planner
 passed over is drawn grey and gets its label once picked: every round's lines labelled at
 once would bury the route.
 
