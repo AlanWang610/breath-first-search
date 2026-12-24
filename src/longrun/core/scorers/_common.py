@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 from shapely.geometry import LineString, Point
 from shapely.ops import nearest_points
 
@@ -121,6 +122,8 @@ class RouteFrame:
         xs, ys = to_local.transform([p.lon for p in route.points], [p.lat for p in route.points])
         self._to_local = to_local
         self.line = LineString(list(zip(xs, ys, strict=True)))
+        corners = np.column_stack([xs, ys])
+        self._starts, self._ends = corners[:-1], corners[1:]
         self.length_m = route.length_m
         self._scale = self.length_m / self.line.length if self.line.length > 0 else 1.0
 
@@ -129,6 +132,29 @@ class RouteFrame:
         x, y = self._to_local.transform(lon, lat)
         point = Point(x, y)
         return self.line.project(point) * self._scale, self.line.distance(point)
+
+    def passes(self, lon: float, lat: float, within_m: float) -> list[tuple[float, float]]:
+        """`locate`, once for every time the route comes within `within_m` of the point.
+
+        An out-and-back or a lap meets the same signal again, and `locate` can only say where
+        it met it first. A visit is an unbroken stretch inside the distance, so turning round
+        beside a signal is one.
+        """
+        x, y = self._to_local.transform(lon, lat)
+        here = np.array([x, y])
+        steps = self._ends - self._starts
+        lengths = np.hypot(steps[:, 0], steps[:, 1])
+        along = ((here - self._starts) * steps).sum(axis=1) / np.maximum(lengths**2, 1e-12)
+        along = np.clip(along, 0.0, 1.0)
+        gaps = np.hypot(*(self._starts + steps * along[:, None] - here).T)
+        at = np.concatenate([[0.0], np.cumsum(lengths)[:-1]]) + along * lengths
+
+        found: list[tuple[float, float]] = []
+        near = np.flatnonzero(gaps <= within_m)
+        for visit in np.split(near, np.flatnonzero(np.diff(near) > 1) + 1) if len(near) else []:
+            closest = visit[np.argmin(gaps[visit])]
+            found.append((float(at[closest]) * self._scale, float(gaps[closest])))
+        return found
 
     def locate_path(self, coords: list[tuple[float, float]]) -> tuple[float, float]:
         """The same, for a whole (lon, lat) path rather than one point.

@@ -805,6 +805,7 @@ def _read_gpx(data: bytes, activity_id: str) -> Activity | None:
         activity_id=activity_id,
         points=points,
         sport=_sport(next((t.type for t in parsed.tracks if t.type), None)),
+        name=next((t.name for t in parsed.tracks if t.name), None) or parsed.name,
     )
 
 
@@ -853,7 +854,13 @@ def _read_tcx(data: bytes, activity_id: str) -> Activity | None:
         )
     if not points:
         return None
-    return Activity(activity_id=activity_id, points=points, sport=_sport(activity.get("Sport")))
+    # TCX has no title. What a person typed about the run is its notes.
+    return Activity(
+        activity_id=activity_id,
+        points=points,
+        sport=_sport(activity.get("Sport")),
+        name=activity.findtext("{*}Notes") or None,
+    )
 
 
 def _sport(value: Any) -> str | None:

@@ -19,6 +19,7 @@ from shapely.geometry import Point
 from tests.unit.test_scorers import _close_caches, _ctx, _route, _segments, _write_points
 from tests.unit.test_strava_export import gpx_track
 
+from longrun.core.geo.gpx import normalize
 from longrun.core.models.geometry import Route
 from longrun.core.models.profile import PreferenceEntry
 from longrun.core.pacing.curves import PacingCurves, RunHabits
@@ -33,6 +34,8 @@ from longrun.core.pacing.history import (
 from longrun.core.pacing.on_route import GATE_WAIT_S, SIGNAL_WAIT_S, pace_route, stop_waits
 from longrun.core.preferences.store import load_defaults
 from longrun.core.routing.tuning import WayClass
+from longrun.core.scorers._common import RouteFrame
+from longrun.core.scorers.stop_density import stops_on_route
 
 __all__ = ["_close_caches"]
 
@@ -303,3 +306,39 @@ def test_a_runner_who_stands_longer_than_the_lights_gets_their_own_figure(tmp_pa
 
     assert vector.stopped_time_s == pytest.approx(60.0 * route.length_m / 1000.0)
     assert any("your history" in c for c in vector.caveats)
+
+
+def test_a_signal_is_waited_at_each_time_it_is_passed(tmp_path: Path) -> None:
+    out = _route(31)
+    there = [(p.lat, p.lon, None) for p in out.points]
+    back = out.model_copy(update={"points": normalize([*there, *there[-2::-1]])})
+    at = out.points[10]
+    _write_points(tmp_path, [{"kind": "traffic_signals"}], [Point(at.lon, at.lat)])
+    ctx = _ctx(tmp_path)
+
+    vector = pace_route(back, _segments(back, [1] * 61), ctx, START, None)
+    assert vector.stopped_time_s == pytest.approx(2 * SIGNAL_WAIT_S)
+    met = [at_m for at_m, _ in stops_on_route(back, ctx, RouteFrame(back))]
+    assert met == pytest.approx([at.cum_dist_m, back.length_m - at.cum_dist_m], abs=0.5)
+    # Turning round beside it is one visit.
+    end = out.points[-1]
+    assert len(RouteFrame(back).passes(end.lon, end.lat, 15.0)) == 1
+    assert RouteFrame(back).passes(end.lon + 1.0, end.lat, 15.0) == []
+
+
+def test_the_runner_can_read_which_waits_are_assumed(tmp_path: Path) -> None:
+    route = _route(31)
+    at = route.points[15]
+    _write_points(tmp_path, [{"kind": "traffic_signals"}], [Point(at.lon, at.lat)])
+    said = pace_route(route, _segments(route, [1] * 31), _ctx(tmp_path), START, None).caveats[-1]
+    assert "assumed 20 s a signal (a 90 s cycle) and 10 s a gate" in said
+
+
+def test_a_title_in_a_gpx_or_the_notes_of_a_tcx_can_read_like_a_race() -> None:
+    titled = gpx_track().replace(b"<trk>", b"<trk><name>City marathon</name>", 1)
+    gpx = read_activity("1.gpx", titled)
+    assert gpx is not None and gpx.name == "City marathon"
+    noted = TCX.replace("</Activity>", "<Notes>10k race</Notes></Activity>", 1)
+    activity = read_activity("2.tcx", noted.encode())
+    assert activity is not None and activity.name == "10k race"
+    assert any("reads like a race" in reason for reason in derive([activity]).reasons)

@@ -68,7 +68,7 @@ def is_gate(tags: dict[str, Any]) -> bool:
 
 
 def stops_on_route(route: Route, ctx: ScorerContext, frame: RouteFrame) -> list[tuple[float, str]]:
-    """`(cum_dist_m, "signal" | "gate")` for every stop actually on the line."""
+    """`(cum_dist_m, "signal" | "gate")` for every time the line meets a stop."""
     points = ctx.layers.points_in_corridor(corridor(route), list(STOP_KINDS), layer=NODES_LAYER)
     stops: list[tuple[float, str]] = []
     for _, row in points.iterrows():
@@ -82,9 +82,7 @@ def stops_on_route(route: Route, ctx: ScorerContext, frame: RouteFrame) -> list[
             kind = "gate"
         else:
             continue
-        cum_m, offset_m = frame.locate(geometry.x, geometry.y)
-        if offset_m <= ON_ROUTE_M:
-            stops.append((cum_m, kind))
+        stops.extend((at_m, kind) for at_m, _ in frame.passes(geometry.x, geometry.y, ON_ROUTE_M))
     return stops
 
 

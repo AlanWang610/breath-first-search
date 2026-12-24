@@ -45,8 +45,10 @@ Every golden's ETAs moved later, by 30 s at `bay-urban` and by 7.5 minutes over 
 arterials past 27 signals and gates. Dry gaps, daylight and heat are read at the ETA, so
 they moved with them.
 
-The 20 s is the Highway Capacity Manual's delay for one assumed cycle (90 s, 30 s of walk). It
-stands in for every city's timing plan, which no source here carries.
+The 20 s is the Highway Capacity Manual's pedestrian delay (2000, eq. 18-5) for one cycle: 90 s with
+30 s of effective green, which is 26 s of walk and 4 s more (FHWA-HRT-04-091 §7.1.6). The formula has
+a source. The 90 s cycle and the 10 s at a gate are assumptions, and each sheet says so. A signal is
+charged every time the line meets it, so a lap waits at its lights on every lap.
 
 **What would change this.** A graph with elevation, which would let hills route. Recorded signal
 waits from enough histories to replace the 20 s.

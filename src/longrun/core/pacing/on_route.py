@@ -20,11 +20,12 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Route, Segment
 
 #: Expected wait at a signal, averaged over arriving on green and on red. The Highway
-#: Capacity Manual's pedestrian delay is (C - g)^2 / 2C: 20 s for a 90 s cycle with 30 s of
-#: walk. A stand-in for the city's timing plan, which no source here carries.
+#: Capacity Manual's pedestrian delay (2000, eq. 18-5) is (C - g)^2 / 2C: 20 s for a 90 s
+#: cycle with 30 s of effective green, which is the walk interval and 4 s more. The formula
+#: is theirs and the cycle is assumed: no source here carries a city's timing plan.
 SIGNAL_WAIT_S = 20.0
 
-#: Opening and closing a gate, or looking both ways at a level crossing.
+#: Opening and closing a gate, or looking both ways at a level crossing. Assumed; no source.
 GATE_WAIT_S = 10.0
 
 #: A signal node this close to the one before it is the same junction. OSM maps a head per
@@ -92,7 +93,10 @@ def _standing(seconds: float, junctions: int, mapped: bool, by_habit: bool) -> s
     elif junctions == 0 and mapped:
         return "ETAs include no time standing: there are no signals or gates on the line."
     elif mapped:
-        source = f"{junctions} signal(s) and gate(s) on the line"
+        source = (
+            f"{junctions} signal(s) and gate(s) on the line, at an assumed {SIGNAL_WAIT_S:.0f} s "
+            f"a signal (a 90 s cycle) and {GATE_WAIT_S:.0f} s a gate"
+        )
     else:
         return "ETAs include no time standing: no signals or gates are mapped here."
     standing = f"{seconds:.0f} s" if seconds < 90.0 else f"{seconds / 60.0:.0f} min"

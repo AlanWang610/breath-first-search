@@ -459,14 +459,14 @@
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
       "No recorded effort to compare against 5 km; projected times are a guess.",
-      "ETAs include 8 min standing, from 27 signal(s) and gate(s) on the line."
+      "ETAs include 8 min standing, from 27 signal(s) and gate(s) on the line, at an assumed 20 s a signal (a 90 s cycle) and 10 s a gate."
     ],
     "pacing_provenance": "population",
     "rounds": null,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "3ddedbd59f9c28bace65676e59f9f8cc3ffa6d2cf39dddff829862f6253e1cd4",
+  "measurements_sha256": "f95aa8841963a8fcf733f0c5b0db40be0c3e7f1b1ae7e4136ad3d77b22e27637",
   "pacing": {
     "duration_s": 2334.2,
     "finish": "2026-07-15T12:38:54"
@@ -2429,9 +2429,9 @@
       "measured_segments": 98,
       "summary": {
         "gates": 14,
-        "signals": 77,
-        "stops": 91,
-        "stops_per_km": 17.542,
+        "signals": 79,
+        "stops": 93,
+        "stops_per_km": 17.927,
         "stops_tolerance": 3.0
       },
       "waypoints": {},
