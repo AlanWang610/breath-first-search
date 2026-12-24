@@ -85,6 +85,7 @@ adopted:
     ref: {kind: field, field: applicationnumber}
     label: {kind: field, field: streetname}
     where: "streetclosure in ('Full','Partial','Sidewalk','Intermitte') AND applicationstatus = 'Open' AND currentmilestone in ('Inspection','Permit Active')"
+    points_only: true
     licence: {id: SEE_TERMS_OF_USE, read_on: 2026-10-28, from: "https://data.cityofchicago.org/api/views/pubx-yq2d.json"}
     survey: {read_on: 2026-10-28, rows: 2173, updated: 2026-10-26, max_staleness_days: 14}
     note: >-
@@ -348,6 +349,7 @@ adopted:
     end: {kind: field, field: TO_DATE, format: epoch_ms_date}
     detail: {kind: template, template: "{WORK_TYPE} at {STREET_ADDRESS} ({APPLICANT_NAME})"}
     ref: {kind: field, field: PERMIT_NO}
+    points_only: true
     licence: {id: null, read_on: 2026-10-28, from: "https://services1.arcgis.com/79kfd2K6fskCAkyg/arcgis/rest/services/Louisville_KY_ROW_Construction_Permits_new/FeatureServer/0?f=json"}
     survey: {read_on: 2026-10-28, rows: 286, updated: 2026-10-25, max_staleness_days: 14}
 
@@ -368,6 +370,7 @@ adopted:
     ref: {kind: field, field: OBJECTID}
     label: {kind: field, field: ROADWAY}
     where: "STATUS = 'CLOSED'"
+    points_only: true
     licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/ff96fc208cbc40afbe696435c53df011?f=json"}
     survey: {read_on: 2026-12-24, rows: 4, updated: 2026-12-22, max_staleness_days: 90}
 
@@ -527,6 +530,216 @@ adopted:
     complete: false
     licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/3c8c1f10565848b2a46df5ad675338ab?f=json"}
     survey: {read_on: 2026-12-24, rows: 121, updated: 2026-12-23, max_staleness_days: 30}
+
+  # Intermountain Region (Utah, Nevada, southern Idaho, western Wyoming), republished daily.
+  # Its closure types also hold orders about hay, alcohol, dogs, campfires and vehicles, so
+  # the filter keeps an order called a closure, or one worded as being in or upon a place,
+  # and drops the ones whose words are about something a runner on foot is not doing.
+  - name: portal.arcgis.usfs-r4-forest-orders
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R04_Forest_Orders_PUBLIC_VIEW/FeatureServer/0
+    source: portal_usfs
+    zone: America/Denver
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    start: {kind: field, field: startdate, format: epoch_ms_date}
+    end: {kind: field, field: enddate, format: epoch_ms_date}
+    detail: {kind: template, template: "{ordername} ({ordertype}), order {ordernum}, {forestname}"}
+    ref: {kind: field, field: ordernum}
+    label: {kind: field, field: ordername}
+    where: "rescinddate IS NULL AND (ordertype LIKE '%Closure' OR ordertype LIKE '%Closure %') AND (ordername LIKE '%Closure%' OR description LIKE '%in or upon%' OR description LIKE '%in/upon%' OR description LIKE '%oing into or be%') AND ordername NOT LIKE '%Camp%Restriction%' AND ordername NOT LIKE 'Camping%' AND ordername NOT LIKE '%Campfire%' AND ordername NOT LIKE '%Over-Snow%' AND ordername NOT LIKE 'Seasonal %' AND ordername NOT LIKE 'Pet %' AND ordername NOT LIKE '%Occupancy and Use Closure%' AND (description IS NULL OR (description NOT LIKE '%Possess or use a vehicle%' AND description NOT LIKE '%Swimming%' AND description NOT LIKE '%with a trailer%'))"
+    extent: [-120.8, 35.7, -108.3, 45.7]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/dd11d4a03d0445dcab464c3cb4cd8408?f=json"}
+    survey: {read_on: 2026-12-24, rows: 232, updated: 2026-12-17, max_staleness_days: 30}
+
+  # Northern Region has no region-wide layer; two of its forests keep their own. Trails closed
+  # by order around the Bob Marshall Wilderness, and what the Kootenai's floods washed out.
+  # (The Bob Marshall's area closures are not read: every one had expired and is marked as
+  # not for the public.)
+  - name: portal.arcgis.usfs-bob-marshall-trail-closures
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R01_BMWC_CurrentTrailClosure_VIEW/FeatureServer/0
+    source: portal_usfs
+    zone: America/Denver
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "Trail {ID} {NAME} closed, {Field_Season} season. {Comments}"}
+    ref: {kind: field, field: ID}
+    label: {kind: field, field: NAME}
+    where: "Trail_Status = 'Closed'"
+    extent: [-114.2, 46.8, -112.1, 48.6]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/7dc2e932e23f4e75ab625fb8edb2b04f?f=json"}
+    survey: {read_on: 2026-12-24, rows: 6, updated: 2026-11-04, max_staleness_days: 240}
+
+  - name: portal.arcgis.usfs-kootenai-inaccessible-routes
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R01_-_KNF_Inaccessible_Roads_and_Trails_View/FeatureServer/2
+    source: portal_usfs
+    zone: America/Denver
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: hazard}
+    detail: {kind: template, template: "{ID}: inaccessible. {Comments}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: ID}
+    where: "Status LIKE 'Inaccessible%'"
+    extent: [-116.2, 47.6, -114.6, 49.1]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/c1d9383bd3b04e0ba5285115da7528a1?f=json"}
+    survey: {read_on: 2026-12-24, rows: 420, updated: 2026-12-14, max_staleness_days: 180}
+
+  - name: portal.arcgis.usfs-kootenai-washouts
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R01_-_KNF_Inaccessible_Roads_and_Trails_View/FeatureServer/1
+    source: portal_usfs
+    zone: America/Denver
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: hazard}
+    detail: {kind: template, template: "{ID_Name}: {Type}, inaccessible. {Comments}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: ID_Name}
+    where: "Status LIKE 'Inaccessible%'"
+    extent: [-116.2, 47.6, -114.6, 49.1]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/c1d9383bd3b04e0ba5285115da7528a1?f=json"}
+    survey: {read_on: 2026-12-24, rows: 23, updated: 2026-12-14, max_staleness_days: 180}
+
+  # Mt. Baker-Snoqualmie, east of Seattle: the state of each road and trail, kept every few
+  # days. `Closed` only. Snow and Limited are conditions, and Unknown is no answer.
+  - name: portal.arcgis.usfs-mt-baker-snoqualmie-trails
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/TrailConditionsMBS/FeatureServer/0
+    source: portal_usfs
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "Trail {TRAIL_NO} {TRAIL_NAME} closed. {Notes}"}
+    ref: {kind: field, field: TRAIL_NO}
+    label: {kind: field, field: TRAIL_NAME}
+    where: "Condition = 'Closed' AND ShowOnMap = 'Yes'"
+    extent: [-122.3, 46.7, -120.9, 49.1]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/aa7469573d1c4a6280adffca67cf53fa?f=json"}
+    survey: {read_on: 2026-12-24, rows: 388, updated: 2026-12-22, max_staleness_days: 120}
+
+  - name: portal.arcgis.usfs-mt-baker-snoqualmie-roads
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/RoadConditions/FeatureServer/0
+    source: portal_usfs
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "Forest road {RoadNumber} {NAME} closed. {Notes}"}
+    ref: {kind: field, field: RTE_NO}
+    label: {kind: field, field: NAME}
+    where: "Condition = 'Closed' AND ShowOnMap = 'Yes'"
+    extent: [-122.3, 46.7, -120.9, 49.1]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/66d59f48dd904e0d9331f4e599003617?f=json"}
+    survey: {read_on: 2026-12-24, rows: 703, updated: 2026-12-22, max_staleness_days: 120}
+
+  # Eastern Region, by forest. Superior: closed trails, roads and portages, and the areas shut
+  # by the 2026 fires. The dates are prose, so they are quoted. Its two "Altert" rows are past
+  # and are left out, as is its points layer: campsites, and gates open to people on foot.
+  - name: portal.arcgis.usfs-superior-closure-routes
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R09_SNF_Public_Info_Closures_and_Alerts/FeatureServer/1
+    source: portal_usfs
+    zone: America/Chicago
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "{NAME}. {OtherInfo}. {COMMENTS} Order {ForestClosureOrderNumber}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: NAME}
+    where: "Closure_Type IS NULL OR Closure_Type = 'Closure Order'"
+    extent: [-93.1, 47.1, -89.4, 48.5]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/7c45b78e765c43fe900deeb9857f9cef?f=json"}
+    survey: {read_on: 2026-12-24, rows: 39, updated: 2026-11-13, max_staleness_days: 180}
+
+  - name: portal.arcgis.usfs-superior-closure-areas
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R09_SNF_PublicAffairs_Closure_Poly/FeatureServer/0
+    source: portal_usfs
+    zone: America/Chicago
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "{Name}, order {ClosureNumber}. {Details}"}
+    label: {kind: field, field: Name}
+    extent: [-93.1, 47.1, -89.4, 48.5]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/f3cc5986d3794fa8b27efa6d6412ff91?f=json"}
+    survey: {read_on: 2026-12-24, rows: 3, updated: 2026-09-30, max_staleness_days: 180}
+
+  # Chequamegon-Nicolet: only what is closed now, not the finished and proposed projects.
+  - name: portal.arcgis.usfs-chequamegon-nicolet-closures
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R09_CNNF_ClosurePoints_PublicView/FeatureServer/0
+    source: portal_usfs
+    zone: America/Chicago
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "{ClosureName}, {RoadTrail_ID}: {ClosureDescription} {ProposedDates}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: ClosureName}
+    where: "ProjectStatus = 'Active'"
+    extent: [-91.6, 44.9, -88.0, 46.9]
+    complete: false
+    points_only: true
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/22f514828cfc465fae8031a1d451627c?f=json"}
+    survey: {read_on: 2026-12-24, rows: 88, updated: 2026-12-22, max_staleness_days: 120}
+
+  # Bureau of Land Management, Colorado: areas closed to everybody for part of each year, most
+  # for wintering elk and deer. The rest of the layer closes ground to vehicles or bicycles.
+  # The server gives no edit date, and these are rules in land-use plans.
+  - name: portal.arcgis.blm-co-seasonal-closures
+    jurisdiction: padus:BLM
+    kind: trail_status
+    platform: arcgis
+    domain: gis.blm.gov
+    dataset: /coarcgis/rest/services/recreation/BLM_CO_Seasonal_Closures/FeatureServer/0
+    source: portal_blm_co
+    zone: America/Denver
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    season: {kind: field, field: SEAS_REST_DATE}
+    detail: {kind: template, template: "{MGMT_AREA}: {AREA_DESIG}, {SEAS_REST_DATE}. {SEAS_CLOS_REASON}. {COMMENTS}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: MGMT_AREA}
+    where: "AREA_DESIG = 'Closed to all uses'"
+    extent: [-109.1, 36.9, -102.0, 41.1]
+    complete: false
+    dated_by: survey
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/5d99c11fe061481a89281a27b8101dd1?f=json"}
+    survey: {read_on: 2026-12-24, rows: 94, updated: 2026-12-24, max_staleness_days: 400}
 
   # Tennessee State Parks' closed trail segments. No dates: the layer holds what is closed
   # now. PAD-US files the parks under OTHS (Department of Environment and Conservation).

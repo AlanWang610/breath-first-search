@@ -346,6 +346,11 @@ LICENCES: dict[str, SourceLicence] = {
         licence="US Government work; the Forest Service disclaims warranty and legal standing",
         attribution="Forest closure orders: USDA Forest Service",
     ),
+    "portal_blm_co": SourceLicence(
+        source="portal_blm_co",
+        licence="US Government work; provided as is, with no warranty",
+        attribution="Seasonal closures: Bureau of Land Management, Colorado",
+    ),
     "portal_tn_state_parks": SourceLicence(
         source="portal_tn_state_parks",
         licence="no licence declared by the layer",
