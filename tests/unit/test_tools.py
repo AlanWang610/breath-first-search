@@ -31,9 +31,9 @@ def tools() -> dict[str, Any]:
 #: Scope 7's own names, read off the tool tables, that this build cannot answer. They are
 #: registered anyway and say why. `imagery_tile` left this set with ADR 0023, `cue_sheet` in
 #: M10 by being built, `pin_waypoint` in M11 by giving a stored request an owner to be edited
-#: through, and `transit_at` in M26 by reading a frozen timetable (ADR 0065); `render`
-#: follows when the SVG renderer lands.
-ABSENT = {"place_notes", "render"}
+#: through, and `transit_at` in M26 by reading a frozen timetable (ADR 0065); `render` in
+#: M34 (ADR 0082).
+ABSENT = {"place_notes"}
 
 
 def test_every_scorer_is_reachable_as_a_tool(tools: dict[str, Any]) -> None:
@@ -247,17 +247,6 @@ def test_imagery_tile_refuses_a_map_provider_rather_than_serving_it(
 
     assert answer["checked"] is False
     assert "not aerial imagery" in answer["reason"]
-
-
-def test_the_render_tool_is_now_blocked_on_work_not_on_a_decision() -> None:
-    """The decision `render` waited on was made in ADR 0023. Leaving it labelled `decision`
-    would be the stale-label defect M7.4 fixed, recreated one commit later."""
-    from longrun.tools.server import build_server
-
-    server = build_server()
-    render = next(t for t in server._tool_manager.list_tools() if t.name == "render")
-
-    assert render.fn()["blocked_on"] == "work"
 
 
 # --- route, drawn with the runner's vector (M24) ---------------------------------------

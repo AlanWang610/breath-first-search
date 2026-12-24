@@ -26,6 +26,13 @@ concluded (2026-09-14, against the live service):
 At z16 a pixel is about 1.9 m on the ground at this latitude: enough to tell a trail from a
 road or a path through a park, not enough to see a sidewalk. Scope 12 already says imagery
 "is unreliable for fine features; used only as a capped spot-check", and this is why.
+
+**USGS also serves NAIP itself, at the half metre it was flown at** (M34, ADR 0083), from an
+image service that draws any box asked of it: `usgs-naip`. A sidewalk, a crosswalk and a
+centre line are all visible in it. It is not the default, because it is drawn on request
+and not cached by USGS: ten to thirty seconds an image when it was measured on 2026-12-24,
+against well under one for the tiles above. And it never answers 404 - outside the country
+it draws a transparent square and says 200, which `blank_is_absent` is for.
 """
 
 from __future__ import annotations
@@ -44,7 +51,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache
     from longrun.core.models.context import Budget
 
-#: Which provider. `usgs-imagery` (default), `usgs-topo`, `none`, or `custom`.
+#: Which provider. `usgs-imagery` (default), `usgs-topo`, `usgs-naip`, `none`, or `custom`.
 PROVIDER_ENV_VAR = "LONGRUN_TILE_PROVIDER"
 #: For `custom` only: an https template containing `{z}`, `{x}` and `{y}`.
 URL_ENV_VAR = "LONGRUN_TILE_URL"
@@ -81,11 +88,16 @@ class TileProvider:
     kind: TileKind
     maxzoom: int
     tile_size: int = 256
+    #: A wholly transparent image means "nothing here", from a service that has no 404.
+    blank_is_absent: bool = False
 
     def url(self, z: int, x: int, y: int) -> str:
         # `replace` rather than `format`: a custom template may carry braces or a query
         # string that `str.format` would choke on or mangle.
-        return self.template.replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y))
+        filled = self.template.replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y))
+        # MapLibre's own token for a service that is asked for a box, so one template serves
+        # the page and this.
+        return filled.replace("{bbox-epsg-3857}", ",".join(f"{v:.3f}" for v in _bbox(z, x, y)))
 
     def as_maplibre(self) -> dict[str, Any]:
         """The raster source MapLibre wants, and the shape `GET /api/basemap` returns."""
@@ -122,7 +134,24 @@ USGS_TOPO = TileProvider(
     maxzoom=16,
 )
 
-PROVIDERS: dict[str, TileProvider] = {p.id: p for p in (USGS_IMAGERY, USGS_TOPO)}
+#: NAIP at its own resolution. What the spot-check looks at (ADR 0083). Zoom 18 at 512 pixels
+#: is a quarter of a metre a pixel, finer than any year was flown, so nothing is lost.
+USGS_NAIP = TileProvider(
+    id="usgs-naip",
+    template=(
+        "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/"
+        "exportImage?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=512,512"
+        "&format=jpgpng&f=image"
+    ),
+    attribution="USDA NAIP via USGS The National Map",
+    licence="US public domain",
+    source="usgs_national_map",
+    kind="imagery",
+    maxzoom=18,
+    blank_is_absent=True,
+)
+
+PROVIDERS: dict[str, TileProvider] = {p.id: p for p in (USGS_IMAGERY, USGS_TOPO, USGS_NAIP)}
 DEFAULT_PROVIDER = USGS_IMAGERY.id
 
 
@@ -187,6 +216,33 @@ def tile_for(lat: float, lon: float, zoom: int) -> tuple[int, int]:
     x = int((lon + 180.0) / 360.0 * n)
     y = int((1.0 - math.asinh(math.tan(math.radians(clamped))) / math.pi) / 2.0 * n)
     return min(max(x, 0), n - 1), min(max(y, 0), n - 1)
+
+
+#: Half the width of the Web Mercator square, in its own metres.
+_MERCATOR_M = 20037508.342789244
+
+
+def _bbox(z: int, x: int, y: int) -> tuple[float, float, float, float]:
+    """One tile's box in EPSG:3857: west, south, east, north."""
+    size = 2 * _MERCATOR_M / 2**z
+    west, north = -_MERCATOR_M + x * size, _MERCATOR_M - y * size
+    return west, north - size, west + size, north
+
+
+def pixel_of(lat: float, lon: float, zoom: int) -> tuple[float, float]:
+    """A point in the pixels of the whole world drawn at `zoom`, 256 to a tile, y down."""
+    side = 256.0 * 2**zoom
+    clamped = max(-MAX_LATITUDE, min(MAX_LATITUDE, lat))
+    y = (1.0 - math.asinh(math.tan(math.radians(clamped))) / math.pi) / 2.0
+    return (lon + 180.0) / 360.0 * side, y * side
+
+
+def _is_blank(content: bytes) -> bool:
+    """Whether an image is transparent everywhere."""
+    from rasterio.io import MemoryFile
+
+    with MemoryFile(content) as held, held.open() as image:
+        return image.count == 4 and not image.read(4).any()
 
 
 def tile_args(provider: TileProvider, z: int, x: int, y: int) -> dict[str, Any]:
@@ -261,6 +317,8 @@ def fetch_tile(
         media_type = response.headers.get("content-type", "").split(";")[0].strip()
         if not media_type.startswith("image/"):
             raise ValueError(f"expected an image from {provider.id}, got {media_type or 'nothing'}")
+        if provider.blank_is_absent and _is_blank(response.content):
+            return {"status": 404}
         return {
             "status": 200,
             "media_type": media_type,
@@ -295,11 +353,13 @@ __all__ = [
     "TILE_TOOL",
     "URL_ENV_VAR",
     "USGS_IMAGERY",
+    "USGS_NAIP",
     "USGS_TOPO",
     "Tile",
     "TileConfigError",
     "TileProvider",
     "fetch_tile",
+    "pixel_of",
     "provider_from_env",
     "tile_args",
     "tile_for",

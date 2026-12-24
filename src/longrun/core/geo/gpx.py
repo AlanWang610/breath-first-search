@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, cast
+from typing import IO, TYPE_CHECKING, Any, cast
 
 import gpxpy
 import gpxpy.gpx
@@ -180,6 +180,34 @@ def cumulative_after_normalize(
     return out
 
 
+def _parse(source: str | Path | IO[str]) -> gpxpy.gpx.GPX:
+    try:
+        if isinstance(source, str | Path):
+            with Path(source).open(encoding="utf-8") as fh:
+                return gpxpy.parse(fh)
+        return gpxpy.parse(source)
+    except Exception as exc:  # gpxpy raises several unrelated types
+        raise GpxError(f"could not parse GPX: {exc}") from exc
+
+
+def gpx_places(source: str | Path | IO[str]) -> list[dict[str, Any]]:
+    """The waypoints a GPX file carries, as they are written in it (scope 7.9).
+
+    Not `PlanWaypoint`s: a file from anywhere calls its fountain whatever it likes, and
+    `type` is free text in GPX 1.1. What it says is reported and not translated.
+    """
+    return [
+        {
+            "lat": w.latitude,
+            "lon": w.longitude,
+            "label": w.name,
+            "kind": w.type or w.symbol,
+            "detail": w.description or w.comment,
+        }
+        for w in _parse(source).waypoints
+    ]
+
+
 def gpx_read(
     source: str | Path | IO[str],
     route_id: str = "route",
@@ -190,15 +218,7 @@ def gpx_read(
     Raises `GpxError` rather than letting an XML exception escape, because a malformed
     upload is an ordinary user event and the CLI has to report it as one.
     """
-    try:
-        if isinstance(source, str | Path):
-            with Path(source).open(encoding="utf-8") as fh:
-                gpx = gpxpy.parse(fh)
-        else:
-            gpx = gpxpy.parse(source)
-    except Exception as exc:  # gpxpy raises several unrelated types
-        raise GpxError(f"could not parse GPX: {exc}") from exc
-
+    gpx = _parse(source)
     points = normalize(_points_from_gpx(gpx), dedupe_m=dedupe_m)
     if len(points) < 2:
         raise GpxError("GPX contains no track or route with at least two points")

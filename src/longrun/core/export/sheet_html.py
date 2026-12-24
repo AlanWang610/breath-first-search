@@ -192,7 +192,7 @@ def _route_svg(plan: Plan) -> str:
     scale = math.cos(math.radians(lat0))
     xs = [p.lon * scale for p in points]
     ys = [-p.lat for p in points]
-    options = _options(plan)
+    options = passed_over(plan)
     # The lines passed over are part of the picture, so they are part of its extent.
     all_x = xs + [lon * scale for o in options for lon, _ in o["points"]]
     all_y = ys + [-lat for o in options for _, lat in o["points"]]
@@ -211,7 +211,7 @@ def _route_svg(plan: Plan) -> str:
     def place(i: int) -> tuple[float, float]:
         return at(xs[i], ys[i])
 
-    worst = _worst_by_segment(plan)
+    worst = worst_by_segment(plan)
     line = " ".join(f"{x:.1f},{y:.1f}" for x, y in (place(i) for i in range(len(points))))
     parts = [
         f'<svg id="route-svg" viewBox="0 0 {MAP_WIDTH} {MAP_HEIGHT}" width="{MAP_WIDTH}" '
@@ -265,7 +265,7 @@ def _route_svg(plan: Plan) -> str:
     return "".join(parts)
 
 
-def _worst_by_segment(plan: Plan) -> dict[str, Flag]:
+def worst_by_segment(plan: Plan) -> dict[str, Flag]:
     """One flag per segment on the map: the most serious.
 
     Tier first, then severity, so a segment with a safety flag never draws in a comfort
@@ -282,7 +282,7 @@ def _worst_by_segment(plan: Plan) -> dict[str, Flag]:
     return worst
 
 
-def _options(plan: Plan) -> list[dict[str, Any]]:
+def passed_over(plan: Plan) -> list[dict[str, Any]]:
     """Every line the loop passed over, named as "What was tried" names it."""
     return [
         {
@@ -301,7 +301,7 @@ def _options(plan: Plan) -> list[dict[str, Any]]:
 
 def _map_data(plan: Plan) -> str:
     """What `assets/sheet.js` draws, as JSON that cannot end the element it sits in."""
-    worst = _worst_by_segment(plan)
+    worst = worst_by_segment(plan)
     named = {f.segment_id for r in plan.results for f in r.worst(WORST_N)}
     data = {
         "route": [[round(p.lon, 6), round(p.lat, 6)] for p in plan.route.points],
@@ -318,7 +318,7 @@ def _map_data(plan: Plan) -> str:
             for s in plan.segments
             if s.id in worst and s.end_idx > s.start_idx
         ],
-        "options": _options(plan),
+        "options": passed_over(plan),
         "places": [
             {
                 "at": [w.position.lon, w.position.lat],
@@ -726,4 +726,13 @@ def _trade_offs_table(plan: Plan) -> str:
     )
 
 
-__all__ = ["TIER_COLOUR", "WORST_N", "html_of", "render_html"]
+__all__ = [
+    "OPTION_COLOUR",
+    "PLACE_COLOUR",
+    "TIER_COLOUR",
+    "WORST_N",
+    "html_of",
+    "passed_over",
+    "render_html",
+    "worst_by_segment",
+]
