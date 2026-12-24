@@ -12,6 +12,7 @@ import typer
 from longrun import __version__
 from longrun.cli import (
     api,
+    diff,
     edit,
     export,
     freeze,
@@ -62,6 +63,7 @@ export.register(app)
 region.register(app)
 plan.register(app)
 edit.register(app)
+diff.register(app)
 serve.register(app)
 history.register(app)
 metrics.register(app)
