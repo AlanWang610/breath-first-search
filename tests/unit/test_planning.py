@@ -232,8 +232,8 @@ def test_the_limits_and_the_overrides_reach_the_plan_and_not_the_profile(
 
     assert load_profile().detour_tolerance_pct.value == 10
     manifest = plan.manifest
-    assert (manifest.api_calls_max, manifest.imagery_tiles_max) == (200, 10)
-    assert manifest.latency_budget_s == 180 and manifest.elapsed_s is not None
+    assert (manifest.caps["api_calls"], manifest.caps["imagery_tiles"]) == (200, 10)
+    assert manifest.caps["seconds"] == 180 and manifest.elapsed_s is not None
 
 
 def test_a_window_is_settled_on_an_hour_the_sheet_explains(engine: Any, tmp_path: Path) -> None:

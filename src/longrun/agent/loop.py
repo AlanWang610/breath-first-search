@@ -59,8 +59,8 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.plan import Manifest, SnapshotPins, StartChoice
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.models.request import PlanRequest
-    from longrun.core.plan.arbitrate import Candidate, RankedFlag
     from longrun.core.models.routing import CueSheet
+    from longrun.core.plan.arbitrate import Candidate, RankedFlag
     from longrun.core.plan.pipeline import ScoredRoute
     from longrun.core.routing.base import CostingModel, Router
     from longrun.core.routing.custom_model import DrawnWith
