@@ -1,0 +1,285 @@
+/**
+ * What the timeline, the overlays, the slider, the alternatives and the form read or send
+ * (scope 10.3). One file because they share one small plan, and every case here is a value a
+ * wrong answer of would look right on the screen.
+ */
+import { describe, expect, it } from "vitest";
+import { TIER, type FoundAlternatives, type Plan, type ScorerResult } from "../api";
+import { askedOptions, compareTiers, deltaText, passedOver, signed } from "./alternatives";
+import { countPlaces, hostilityColour, overlayColours, placeText, sunColour, UNKNOWN_COLOUR } from "./layers";
+import { refusalText, requestBody, type RequestForm } from "./request";
+import { currentRow, noSweepReason, outcomes, startRows, winner } from "./sweep";
+import {
+  distanceTicks,
+  etaAt,
+  etaTicks,
+  lightRuns,
+  linePath,
+  readingsAt,
+  samples,
+  stepPath,
+  tableMarks,
+} from "./timeline";
+
+function scored(name: string, rows: Record<string, Record<string, unknown>>): ScorerResult {
+  return {
+    name,
+    flags: [],
+    measurements: Object.entries(rows).map(([segment_id, values]) => ({ segment_id, values })),
+  };
+}
+
+/** Four 100 m segments, five points, one of them every ten minutes from 07:55. */
+function plan(results: ScorerResult[], over: Partial<Plan> = {}): Plan {
+  return {
+    id: "p",
+    status: "complete",
+    route: {
+      id: "r",
+      points: [0, 1, 2, 3, 4].map((i) => ({ lat: 37 + i / 1000, lon: -122, ele_m: 10 * i, cum_dist_m: i * 100 })),
+    },
+    segments: [0, 1, 2, 3].map((i) => ({
+      id: `s0000${i}`,
+      index: i,
+      start_idx: i,
+      end_idx: i + 1,
+      cum_start_m: i * 100,
+      length_m: 100,
+      way_id: null,
+    })),
+    results,
+    etas: [
+      "2026-07-01T07:55:00",
+      "2026-07-01T08:05:00",
+      "2026-07-01T08:15:00",
+      "2026-07-01T08:25:00",
+      "2026-07-01T08:35:00",
+    ],
+    ...over,
+  } as Plan;
+}
+
+const same = (value: number) => value;
+
+describe("the timeline's series", () => {
+  it("keeps a missing value null and breaks the line on it", () => {
+    const series = samples(
+      plan([scored("heat_stress", { s00000: { wbgt_c: 20 }, s00001: { wbgt_c: null }, s00003: { wbgt_c: 22 } })]),
+      "heat_stress",
+      "wbgt_c",
+    );
+    expect(series.map((each) => each.value)).toEqual([20, null, null, 22]);
+    // Two moves: a single path through the gap would draw a reading nobody took.
+    expect(linePath(series, same, same).match(/M/g)).toHaveLength(2);
+    expect(stepPath(series, same, same, 0).match(/Z/g)).toHaveLength(2);
+  });
+
+  it("reads an ETA as wall clock and ticks at a round step", () => {
+    const p = plan([]);
+    expect(etaAt(p, 140)).toBe("2026-07-01T08:05:00");
+    expect(etaTicks(p).map((tick) => tick.label)).toEqual([
+      "08:00", "08:10", "08:20", "08:30",
+    ]);
+    expect(etaAt(plan([], { etas: [] }), 140)).toBeNull();
+    expect(etaTicks(plan([], { etas: [] }))).toEqual([]);
+  });
+
+  it("joins neighbouring segments in the same light and keeps the unknown apart", () => {
+    const p = plan([
+      scored("lighting", {
+        s00000: { dark_fraction: 1, sun_elevation_deg: -9, lit: false },
+        s00001: { dark_fraction: 1, sun_elevation_deg: -8, lit: false },
+        s00002: { dark_fraction: 0, sun_elevation_deg: -2, lit: false },
+      }),
+    ]);
+    expect(lightRuns(p)).toEqual([
+      { startM: 0, endM: 200, light: "dark, unlit" },
+      { startM: 200, endM: 300, light: "twilight" },
+      { startM: 300, endM: 400, light: null },
+    ]);
+  });
+
+  it("tells no open water ahead from nobody having looked", () => {
+    const looked = plan([scored("resupply_schedule", { s00000: { minutes_to_open_water: null } })]);
+    const water = (p: Plan) => readingsAt(p, 50).find((each) => each.label === "Open water")?.value;
+    expect(water(looked)).toBe("none ahead");
+    expect(water(plan([]))).toBe("not measured");
+  });
+
+  it("names every reading at a distance, the end of the route included", () => {
+    const readings = readingsAt(plan([scored("sun_exposure", { s00003: { shaded_fraction: 0.25 } })]), 400);
+    expect(readings.find((each) => each.label === "Shade")?.value).toBe("25%");
+    expect(readings.find((each) => each.label === "ETA")?.value).toBe("08:35");
+    expect(readings.find((each) => each.label === "WBGT")?.value).toBe("not measured");
+  });
+
+  it("marks distances at a step that fits", () => {
+    expect(distanceTicks(3950)).toEqual([0, 500, 1000, 1500, 2000, 2500, 3000, 3500]);
+    expect(tableMarks(2500)).toEqual([0, 1000, 2000, 2500]);
+  });
+});
+
+describe("the overlays and places", () => {
+  it("never paints an unmeasured segment as the low end of a ramp", () => {
+    const p = plan([scored("segment_hostility", { s00000: { lts: 4 }, s00001: { lts: null } })]);
+    const colours = overlayColours(p, "hostility");
+    expect(colours).toEqual([hostilityColour(4), UNKNOWN_COLOUR, UNKNOWN_COLOUR, UNKNOWN_COLOUR]);
+    expect(overlayColours(p, "sun")).toBeNull();
+  });
+
+  it("gets brighter with the share in the sun, not the share in shade", () => {
+    expect(sunColour(0)).not.toBe(sunColour(1));
+    expect(sunColour(0)).toBe("#ffd24a");
+    expect(sunColour(null)).toBe(UNKNOWN_COLOUR);
+  });
+
+  it("counts places by kind and says when you pass one", () => {
+    const place = {
+      position: { lat: 37, lon: -122 },
+      kind: "water",
+      label: "Fountain",
+      cum_dist_m: 1240,
+      scorer: "resupply_schedule",
+      offset_m: 45,
+      eta: "2026-07-01T08:05:00",
+    };
+    expect(countPlaces(plan([], { waypoints: [place, place] })).get("water")).toBe(2);
+    expect(countPlaces(plan([])).size).toBe(0);
+    expect(placeText(place)).toBe("Water: Fountain at 1.2 km · about 08:05 · 45 m off the route");
+  });
+});
+
+describe("alternatives", () => {
+  const found: FoundAlternatives = {
+    start_m: 100,
+    end_m: 300,
+    notes: [],
+    options: [
+      {
+        option: "B",
+        start_m: 100,
+        end_m: 300,
+        points: [[37, -122], [37.1, -122]],
+        length_delta_m: 420,
+        tiers: [
+          { tier: 0, hard: -1, severity: -0.8 },
+          { tier: 1, hard: 0, severity: 0 },
+          { tier: 2, hard: 0, severity: 0.25 },
+        ],
+        changes: [],
+        better: true,
+      },
+    ],
+  };
+
+  it("labels an option with its length and each tier that moved", () => {
+    expect(deltaText(askedOptions(found)[0])).toBe("+0.42 km · safety −1 hard, −0.80 · comfort +0.25");
+    expect(deltaText({ lengthDeltaM: -3, tiers: [] })).toBe("±0.00 km · scores the same");
+    expect(signed(-0.001, 2)).toBe("±0.00");
+  });
+
+  it("compares by tier, so comfort never outweighs safety", () => {
+    expect(compareTiers([{ tier: 2, hard: -5, severity: -9 }, { tier: 0, hard: 0, severity: 0.1 }])).toBeGreaterThan(0);
+  });
+
+  it("draws a passed-over line only while its stretch is still on the route", () => {
+    const attempt = {
+      round: 1,
+      segment_id: "s00001",
+      start_m: 100,
+      end_m: 200,
+      options: [
+        {
+          option: "C",
+          points: [[37, -122], [37.1, -122]] as [number, number][],
+          length_delta_m: 10,
+          score_deltas: [{ scorer: "crossings", tier: TIER.SAFETY, hard: 1, soft: 0, severity: 0.9 }],
+        },
+      ],
+    };
+    const options = passedOver(plan([], { attempts: [attempt, { ...attempt, start_m: null }] }));
+    expect(options).toHaveLength(1);
+    expect(options[0].changes).toEqual(["crossings: +1 hard, ±0 soft"]);
+    expect(options[0].better).toBe(false);
+    expect(passedOver(plan([]))).toEqual([]);
+  });
+});
+
+describe("the start-time slider", () => {
+  const row = (peak: number) => ({
+    start: "07:30",
+    finish: "08:10",
+    peak_wbgt_c: peak,
+    sunlit_fraction: 0.4,
+    dark_minutes: 0,
+    water_open: null,
+    finish_served: true,
+  });
+  const swept = plan([
+    scored("start_time_optimizer", {
+      route: { coolest_start: "07:30", shadiest_start: null },
+      "start@07:30": row(18),
+      "start@08:00": row(21),
+    }),
+  ]);
+
+  it("reads the rows and finds the hour the plan was scored at", () => {
+    const rows = startRows(swept);
+    expect(rows.map((each) => each.start)).toEqual(["07:30", "08:00"]);
+    expect(currentRow(swept, rows)).toBe(0);
+    expect(winner(swept, "coolest_start")).toBe("07:30");
+    expect(winner(swept, "shadiest_start")).toBeNull();
+  });
+
+  it("says an outcome was not measured rather than printing a zero", () => {
+    const said = outcomes(startRows(swept)[0]);
+    expect(said.find((each) => each.label === "Water and food open")?.value).toBe("not measured");
+    expect(said.find((each) => each.label === "In the dark")?.value).toBe("0 min");
+  });
+
+  it("gives the scorer's own reason when there is no sweep", () => {
+    const none = plan([
+      { name: "start_time_optimizer", flags: [], coverage: [{ source: "weather", kind: "source", checked: false, reason: "no forecast" }] },
+    ]);
+    expect(noSweepReason(none)).toBe("no forecast");
+    expect(noSweepReason(plan([]))).toContain("no start-time sweep");
+  });
+});
+
+describe("the plan form's request", () => {
+  const blank: RequestForm = {
+    start: "a", end: "b", loop: false, via: "", avoidNames: "", date: "2026-09-15",
+    leave: "at", startTime: "08:00", windowFrom: "06:00", windowTo: "09:00", distance: "",
+    tolerance: "", arriveBy: "", earliestStart: "", totalTime: "", vector: "neutral",
+  };
+
+  it("sends nothing for a field left blank", () => {
+    expect(requestBody(blank)).toEqual({
+      start: "a", end: "b", date: "2026-09-15", start_time: "08:00", neutral: true, avoid_high_stress: false,
+    });
+  });
+
+  it("sends a start time or a window, never both", () => {
+    const body = requestBody({ ...blank, leave: "between" });
+    expect(body.start_window).toEqual({ earliest: "06:00", latest: "09:00" });
+    expect(body).not.toHaveProperty("start_time");
+  });
+
+  it("closes a loop by leaving the end out, and splits places on lines, not commas", () => {
+    const body = requestBody({ ...blank, loop: true, via: "37.1,-122.2\n\n Ferry Building ", distance: "28-32", tolerance: "5" });
+    expect(body).not.toHaveProperty("end");
+    expect(body.loop).toBe(true);
+    expect(body.via).toEqual(["37.1,-122.2", "Ferry Building"]);
+    expect(body.target_km).toBe("28-32");
+    expect(body.tolerance_pct).toBe(5);
+    expect(requestBody({ ...blank, distance: "30" }).target_km).toBe(30);
+  });
+
+  it("shows a validation refusal as the sentence in it", () => {
+    expect(refusalText([{ loc: ["body", "start_window"], msg: "Value error, ends before it begins" }])).toBe(
+      "start_window: ends before it begins",
+    );
+    expect(refusalText("no such plan")).toBe("no such plan");
+    expect(refusalText(undefined)).toBeNull();
+  });
+});

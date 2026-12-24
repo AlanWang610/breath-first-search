@@ -212,6 +212,13 @@ def score_alternatives(
         found.notes.append(f"nothing to compare against: {cut_short}")
         return found
     baseline = _candidate(as_is)
+    # Scored now with less than the plan was scored with, two lines come out equal because
+    # neither was looked at, and "scores the same" would be the wrong half of the truth.
+    if lost := _sources(stored) - _sources(as_is):
+        found.notes.append(
+            f"compared without {', '.join(sorted(lost))}, which the plan was scored with: "
+            "a difference only they would show is not in these numbers"
+        )
 
     for index, line in enumerate(lines):
         option = chr(ord("B") + index)
@@ -250,6 +257,10 @@ def _pass(
         ).plan
     stopped = [n for n in scored.manifest.degradation if n.startswith("stopped scoring")]
     return scored, stopped[0] if stopped else None
+
+
+def _sources(plan: Plan) -> set[str]:
+    return {entry.source for entry in plan.coverage.checked()}
 
 
 def _candidate(plan: Plan) -> Candidate:

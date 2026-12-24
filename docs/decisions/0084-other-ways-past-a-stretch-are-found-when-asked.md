@@ -1,0 +1,62 @@
+# 0084 — Other ways past a stretch are found when asked, and only what an edit touched is re-scored
+
+Status: **accepted**, scope §10.3, 2026-12-24.
+
+## Context
+
+Scope §10.3 asks for "click a flagged segment → choose an alternative (auto-locks)" and for
+"each action re-runs only the affected scorers". Until now the first meant drawing the
+alternative by hand, and the second was half true: every edit that re-scored at all re-ran
+everything that reads the clock, whether or not the clock or the line had moved, and a new
+start hour had no endpoint at all.
+
+## Decision
+
+**Alternatives are a search somebody asks for, not something a plan carries.**
+`core.plan.alternatives` cuts the line at the pins either side of the stretch, asks the router
+for up to five ways between them, splices each into the whole route and scores it there. The
+result is options with a length delta and, per tier, a hard-flag delta and a severity delta -
+always *option minus the line as it stands*. `better` is `score_candidate`'s own order, the
+one arbitration uses (scope §8.4), so the page never ranks anything itself.
+
+Scored inside the whole route rather than as a fragment, because heat, water gaps and
+daylight at kilometre 20 depend on what came before: a detour that adds six minutes moves
+every ETA after it, and a fragment's score would not say so.
+
+**They are kept beside the plan, never on it** (`plans/alternatives/{id}.json`). A verdict is
+about a plan's exact bytes (ADR 0048), and looking at options is not an edit, so it must not
+make a judged plan an unjudged one. The file carries a digest of the line it was found for;
+once an edit moves the line the server answers `found: null` with the reason. What the loop
+itself tried and passed over is a different thing, is part of how the plan came about, and
+does live on the plan (`Plan.attempts`).
+
+**The capability is in core, then a tool, a command and an endpoint**, in that order:
+`plan_alternatives` (MCP), `longrun edit alternatives` (writes `alternative-B.gpx` and prints
+the `edit choose` that takes it), `POST /api/plans/{id}/alternatives`.
+
+**`affected_scorers` answers "what did this edit touch?"** by comparing before with after:
+
+| what moved | what runs again |
+|---|---|
+| nothing (a lock, a via, an area) | nothing: the stored plan comes back as it was |
+| the hour or the date | what reads the clock (`rescore_set`), the rest carried |
+| the line | everything: every scorer reads the ground |
+
+The third row is not a shortcut. Measurements for untouched ground could be carried across a
+moved line (ADR 0032 does it for `rescore`), but every scorer that reads arrival times is
+wrong downstream of a detour, and those that do not are cheap next to the ones that do.
+"Moved" is a tolerance of two metres, not equality: a line re-read from GPX is not
+bit-identical and is not a different line.
+
+`POST /api/plans/{id}/start` takes an hour and not a date. The slider sweeps one day, and
+another date is another forecast - `longrun refresh --date` says what that costs.
+
+## Consequences
+
+- One search is a router call and up to five whole-route scorings. On kcmetro, on a loaded
+  machine, 3.5 km with three options took under two minutes with a cold cache.
+- A plan with a start *window* lost its fixed start time on being re-scored: writing both
+  produced a stored plan the schema then refused to load. `rescore_plan` now writes one.
+- The router honours "several ways" only between two points, which the two pins are. A
+  stretch with a via inside it can therefore be offered a line that drops the via; the via
+  is still in the request and a re-route puts it back.

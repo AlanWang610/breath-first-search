@@ -35,12 +35,27 @@
  * thrown away the pan they set it from. Fitted once per plan **id** now, with a button for
  * when they want it back. A camera the user moved is state, and a re-render is not a
  * reason to discard state.
+ *
+ * **What else it draws, and in what order** (ADR 0085). Bottom to top: the basemap, the two
+ * overlays as bands either side of the line, the route, the selection, other ways past a
+ * stretch as dashed lines, places as icons. The overlays sit *beside* the line because the
+ * line's own colour is its worst flag's tier, and painting over that would trade one safety
+ * reading for another. Places are canvas images on a symbol layer, not DOM markers and not
+ * text: this style has no glyphs (`BLANK_STYLE` says why), and a hundred crew points as DOM
+ * nodes would each take the clicks meant for the route under them.
+ *
+ * **Dragging the line adds a via.** Only a press that lands on the route starts one, so
+ * everywhere else a drag still pans; the press is remembered as a distance, because which
+ * pass of an out-and-back was grabbed cannot be told from the point it was dropped on. On
+ * a touch screen the line has to be held first, since the same finger pans the map.
  */
 import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { Plan } from "../api";
 import { FLAG_KIND } from "../api";
+import { deltaText, type Option } from "../lib/alternatives";
+import { overlayColours, overlayText, placeText, PLACE_KINDS, type Overlay } from "../lib/layers";
 import { attachBasemap } from "./basemap";
 import {
   elevationRuns,
@@ -89,12 +104,39 @@ export interface Selection {
   endM: number;
 }
 
+const UNFLAGGED = "#7f8c96";
+/** Not one of the tiers' colours: an alternative is an offer, not a warning. */
+const OPTION_COLOUR = "#63d2b4";
+const OPTION_MUTED = "#8b98a5";
+const OVERLAY_LAYERS: { overlay: Overlay; offset: number }[] = [
+  { overlay: "hostility", offset: -9 },
+  { overlay: "sun", offset: 9 },
+];
+/** How far a press on the line has to travel before it is a drag and not a click. */
+const DRAG_PX = 5;
+/** How long a finger rests on the line before moving it means the line and not the map. */
+const HOLD_MS = 350;
+
+type Collection = Parameters<maplibregl.GeoJSONSource["setData"]>[0];
+
 function segmentFeatures(plan: Plan) {
   const flags = flagsBySegment(plan);
   return plan.segments.map((segment) => {
-    const worst = flags.get(segment.id)?.[0];
+    const own = flags.get(segment.id) ?? [];
+    const worst = own[0];
     const { startM, endM } = segmentRange(segment);
     const points = plan.route.points.slice(segment.start_idx, segment.end_idx + 1);
+    // Prose, because the hover is where somebody finds out *why* a segment is coloured. A
+    // reason code alone tells a developer something and a runner nothing. Every flag on the
+    // segment and not only the worst, each with its own tier's colour: the worst paints the
+    // line, and a second reason to avoid it is not less true for being outranked.
+    const reasons = own.map((flag, index) => ({
+      colour: tierColour(flag.tier),
+      text: `${index === 0 ? `${segment.id}: ` : ""}${flag.scorer} ${kindName(flag.kind)} (${tierName(
+        flag.tier,
+      )}) — ${flag.detail ?? flag.reason_code}`,
+    }));
+    if (reasons.length === 0) reasons.push({ colour: UNFLAGGED, text: `${segment.id}: nothing flagged` });
     return {
       type: "Feature" as const,
       properties: {
@@ -105,15 +147,11 @@ function segmentFeatures(plan: Plan) {
         start_m: startM,
         end_m: endM,
         flagged: worst ? 1 : 0,
-        colour: worst ? tierColour(worst.tier) : "#7f8c96",
+        colour: worst ? tierColour(worst.tier) : UNFLAGGED,
         width: worst ? (worst.kind === FLAG_KIND.HARD ? 7 : 5) : 3,
-        // Prose, because the hover is where somebody finds out *why* a segment is
-        // coloured. A reason code alone tells a developer something and a runner nothing.
-        reason: worst
-          ? `${segment.id}: ${worst.scorer} ${kindName(worst.kind)} (${tierName(worst.tier)}) — ${
-              worst.detail ?? worst.reason_code
-            }`
-          : `${segment.id}: nothing flagged`,
+        // A string: MapLibre hands a nested property back as JSON whatever it was given.
+        reasons: JSON.stringify(reasons),
+        measured: overlayText(plan, segment.id),
       },
       geometry: {
         type: "LineString" as const,
@@ -166,22 +204,155 @@ function draftFeature(mode: DrawMode, vertices: Vertex[]) {
   };
 }
 
+function collection(features: unknown[]): Collection {
+  return { type: "FeatureCollection", features } as Collection;
+}
+
+function overlayFeatures(plan: Plan): Collection {
+  return collection(
+    OVERLAY_LAYERS.flatMap(({ overlay }) => {
+      const colours = overlayColours(plan, overlay);
+      if (!colours) return [];
+      return plan.segments.map((segment, index) => ({
+        type: "Feature",
+        properties: { overlay, colour: colours[index] },
+        geometry: {
+          type: "LineString",
+          coordinates: plan.route.points
+            .slice(segment.start_idx, segment.end_idx + 1)
+            .map((p) => [p.lon, p.lat]),
+        },
+      }));
+    }),
+  );
+}
+
+/** Places, and the vias the request holds: both are points somebody put on this map. */
+function placeFeatures(plan: Plan, shown: Set<string>): Collection {
+  const places = (plan.waypoints ?? [])
+    .filter((place) => shown.has(place.kind))
+    .map((place) => ({
+      type: "Feature",
+      properties: { kind: place.kind, text: placeText(place) },
+      geometry: { type: "Point", coordinates: [place.position.lon, place.position.lat] },
+    }));
+  const vias = (plan.request?.via ?? []).map((via, index) => ({
+    type: "Feature",
+    properties: { kind: "via", text: `Via ${index + 1}: the route has to pass through here` },
+    geometry: { type: "Point", coordinates: [via.lon, via.lat] },
+  }));
+  return collection([...places, ...vias]);
+}
+
+function optionFeatures(options: Option[], activeKey: string | null): Collection {
+  return collection(
+    options.map((option) => ({
+      type: "Feature",
+      properties: {
+        key: option.key,
+        active: option.key === activeKey ? 1 : 0,
+        asked: option.source === "asked" ? 1 : 0,
+        text: `${option.label}, ${option.source}: ${deltaText(option)}`,
+      },
+      geometry: { type: "LineString", coordinates: option.points.map(([lat, lon]) => [lon, lat]) },
+    })),
+  );
+}
+
+/**
+ * One place kind's icon, drawn rather than fetched.
+ *
+ * A letter in a disc with a dark ring, so kinds differ by shape of the mark and not only by
+ * colour, and nothing here needs a font server or a sprite that an offline page cannot get.
+ */
+function placeIcon(glyph: string, filled: boolean): ImageData | null {
+  const size = 44;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const pen = canvas.getContext("2d");
+  if (!pen) return null;
+  pen.beginPath();
+  pen.arc(size / 2, size / 2, size / 2 - 3, 0, Math.PI * 2);
+  pen.fillStyle = filled ? "#f2f6f9" : "#1f2731";
+  pen.fill();
+  pen.lineWidth = 3;
+  pen.strokeStyle = filled ? "#0d1117" : "#f2f6f9";
+  pen.stroke();
+  pen.fillStyle = filled ? "#0d1117" : "#f2f6f9";
+  pen.font = `700 ${glyph.length > 1 ? 17 : 24}px system-ui, sans-serif`;
+  pen.textAlign = "center";
+  pen.textBaseline = "middle";
+  pen.fillText(glyph, size / 2, size / 2 + 1);
+  return pen.getImageData(0, 0, size, size);
+}
+
+/** The hover: each line of text beside its tier's colour, then anything else under it. */
+function popupBody(features: maplibregl.MapGeoJSONFeature[]): HTMLElement | null {
+  const body = document.createElement("div");
+  const line = (text: string, colour?: string) => {
+    const row = document.createElement("div");
+    row.className = "reason";
+    if (colour) {
+      const swatch = document.createElement("span");
+      swatch.className = "reason-tier";
+      swatch.style.background = colour;
+      row.append(swatch);
+    }
+    row.append(text);
+    body.append(row);
+  };
+  const of = (layer: (id: string) => boolean) => features.find((each) => layer(each.layer.id));
+  const segment = of((id) => id === "segments");
+  const option = of((id) => id === "options-hit");
+  const place = of((id) => id.startsWith("places"));
+  if (segment) {
+    const reasons = JSON.parse(String(segment.properties.reasons)) as { colour: string; text: string }[];
+    for (const { text, colour } of reasons) line(text, colour);
+    if (segment.properties.measured) line(String(segment.properties.measured));
+  }
+  if (option) line(String(option.properties.text), OPTION_COLOUR);
+  if (place) line(String(place.properties.text));
+  return body.childElementCount > 0 ? body : null;
+}
+
+/** Where an option's label goes: part-way along, staggered so parallel lines' labels differ. */
+function labelPoint(option: Option, index: number): [number, number] {
+  const share = [0.5, 0.35, 0.65, 0.25, 0.75][index % 5];
+  return option.points[Math.floor((option.points.length - 1) * share)];
+}
+
 export function MapView({
   plan,
   drawMode,
   vertices,
   selection,
   cursorM,
+  overlays,
+  places,
+  options,
+  activeOption,
+  canEdit,
   onPickSegment,
   onVertex,
+  onPickOption,
+  onDragVia,
 }: {
   plan: Plan | null;
   drawMode: DrawMode;
   vertices: Vertex[];
   selection: Selection | null;
   cursorM: number | null;
-  onPickSegment: (segment: { id: string; startM: number; endM: number }) => void;
+  overlays: Set<Overlay>;
+  places: Set<string>;
+  options: Option[];
+  activeOption: string | null;
+  /** False while a job runs: a drag dropped then would be an edit to a plan about to change. */
+  canEdit: boolean;
+  /** `extend` is Shift: grow the selection to take this segment in. */
+  onPickSegment: (segment: { id: string; startM: number; endM: number }, extend: boolean) => void;
   onVertex: (vertex: Vertex) => void;
+  onPickOption: (key: string) => void;
+  onDragVia: (vertex: Vertex, atM: number) => void;
 }) {
   const container = useRef<HTMLDivElement | null>(null);
   const map = useRef<maplibregl.Map | null>(null);
@@ -189,12 +360,17 @@ export function MapView({
   const cursor = useRef<maplibregl.Marker | null>(null);
   const fittedFor = useRef<string | null>(null);
   const [basemapNote, setBasemapNote] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  // Set once the sources exist, so an effect that fills one does not have to guess whether
+  // the draw effect has run yet - on a first plan it has not until the style has loaded.
+  const [ready, setReady] = useState(false);
 
   // What the once-registered handlers read. Refreshed after *every* render — no dependency
   // list — because the whole point is that a handler never holds a stale plan.
-  const latest = useRef({ plan, drawMode, onPickSegment, onVertex });
+  const now = { plan, drawMode, canEdit, onPickSegment, onVertex, onPickOption, onDragVia };
+  const latest = useRef(now);
   useEffect(() => {
-    latest.current = { plan, drawMode, onPickSegment, onVertex };
+    latest.current = now;
   });
 
   useEffect(() => {
@@ -208,7 +384,7 @@ export function MapView({
     });
     map.current = instance;
     instance.addControl(new maplibregl.NavigationControl(), "top-right");
-    popup.current = new maplibregl.Popup({ closeButton: false, closeOnMove: true });
+    popup.current = new maplibregl.Popup({ closeButton: false, closeOnMove: true, maxWidth: "320px" });
 
     // Map-level rather than layer-scoped, and one handler rather than two. A layer click
     // and a map click both fire for the same press, so a draw mode registered separately
@@ -221,42 +397,176 @@ export function MapView({
         return;
       }
       if (!instance.getLayer("segments")) return;
-      const hit = instance.queryRenderedFeatures(event.point, { layers: ["segments"] })[0];
-      if (!hit) return;
+      const hits = instance.queryRenderedFeatures(event.point, { layers: ["segments", "options-hit"] });
+      // The route wins where the two cross: an option also has a label and a card to press.
+      const hit = hits.find((each) => each.layer.id === "segments");
+      if (!hit) {
+        if (hits[0]) current.onPickOption(String(hits[0].properties.key));
+        return;
+      }
       const properties = hit.properties ?? {};
-      current.onPickSegment({
-        id: String(properties.id ?? ""),
-        startM: Number(properties.start_m ?? 0),
-        endM: Number(properties.end_m ?? 0),
-      });
+      current.onPickSegment(
+        {
+          id: String(properties.id ?? ""),
+          startM: Number(properties.start_m ?? 0),
+          endM: Number(properties.end_m ?? 0),
+        },
+        event.originalEvent.shiftKey,
+      );
+    };
+
+    // A drag that began on the line. `atM` is the grabbed point's own distance along the
+    // route, and the two neighbours are only there to draw the band being pulled.
+    let grab: { atM: number; x: number; y: number; moved: boolean; ends: number[][] } | null = null;
+    let hold: number | null = null;
+
+    const grabbed = (point: maplibregl.Point) => {
+      const current = latest.current;
+      if (current.drawMode !== null || !current.canEdit || !current.plan) return null;
+      if (!instance.getLayer("segments")) return null;
+      const hit = instance.queryRenderedFeatures(point, { layers: ["segments"] })[0];
+      if (!hit) return null;
+      const [from, to] = [Number(hit.properties.start_m), Number(hit.properties.end_m)];
+      let best: { atM: number; gap: number } | null = null;
+      for (const each of current.plan.route.points) {
+        if (each.cum_dist_m < from || each.cum_dist_m > to) continue;
+        const at = instance.project([each.lon, each.lat]);
+        const gap = Math.hypot(at.x - point.x, at.y - point.y);
+        if (best === null || gap < best.gap) best = { atM: each.cum_dist_m, gap };
+      }
+      if (best === null) return null;
+      const { atM } = best;
+      const ends = [atM - 250, atM + 250]
+        .map((metres) => pointAtDistance(current.plan!.route.points, metres))
+        .flatMap((each) => (each ? [[each.lon, each.lat]] : []));
+      return { atM, x: point.x, y: point.y, moved: false, ends };
+    };
+
+    const drawGrab = (at: maplibregl.LngLat | null) => {
+      const source = instance.getSource("grab") as maplibregl.GeoJSONSource | undefined;
+      if (!source) return;
+      if (!grab || !at) {
+        source.setData(emptyCollection());
+        return;
+      }
+      const here = [at.lng, at.lat];
+      const feature = (geometry: unknown) => ({ type: "Feature", properties: {}, geometry });
+      source.setData(
+        collection([
+          feature({ type: "LineString", coordinates: [grab.ends[0], here, grab.ends[1]] }),
+          feature({ type: "Point", coordinates: here }),
+        ]),
+      );
+    };
+
+    const letGo = () => {
+      if (hold !== null) window.clearTimeout(hold);
+      hold = null;
+      grab = null;
+      drawGrab(null);
+      setDragging(false);
+      instance.dragPan.enable();
+    };
+
+    const pull = (event: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
+      if (!grab) return;
+      if (!grab.moved && Math.hypot(event.point.x - grab.x, event.point.y - grab.y) < DRAG_PX) return;
+      grab.moved = true;
+      setDragging(true);
+      popup.current?.remove();
+      instance.getCanvas().style.cursor = "grabbing";
+      drawGrab(event.lngLat);
+    };
+
+    const drop = (event: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
+      const done = grab;
+      letGo();
+      if (!done?.moved) return;
+      latest.current.onDragVia({ lng: event.lngLat.lng, lat: event.lngLat.lat }, done.atM);
+    };
+
+    const onDown = (event: maplibregl.MapMouseEvent) => {
+      // Shift and Ctrl are MapLibre's own box-zoom and rotate, and Shift-click extends.
+      const { button, shiftKey, ctrlKey } = event.originalEvent;
+      if (button !== 0 || shiftKey || ctrlKey) return;
+      grab = grabbed(event.point);
+      // Stops the pan this press would have begun, and nothing else: a press that never
+      // moves is still a click, which is how a segment is selected.
+      if (grab) event.preventDefault();
+    };
+
+    const onTouchStart = (event: maplibregl.MapTouchEvent) => {
+      letGo();
+      if (event.points.length !== 1) return;
+      const held = grabbed(event.point);
+      if (!held) return;
+      hold = window.setTimeout(() => {
+        hold = null;
+        grab = held;
+        setDragging(true);
+        instance.dragPan.disable();
+      }, HOLD_MS);
+    };
+
+    const onTouchMove = (event: maplibregl.MapTouchEvent) => {
+      // Moved before the hold was up: it is a pan, and MapLibre is already doing it.
+      if (hold !== null) window.clearTimeout(hold);
+      hold = null;
+      pull(event);
+    };
+
+    // The window's rather than the canvas's: letting go outside the map, or pressing Escape
+    // while the focus is anywhere, has to end the drag too.
+    const onWindowUp = (event: MouseEvent) => {
+      if (grab && !instance.getCanvasContainer().contains(event.target as Node)) letGo();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && grab) letGo();
     };
 
     const onMove = (event: maplibregl.MapMouseEvent) => {
+      if (grab) {
+        pull(event);
+        return;
+      }
       if (latest.current.drawMode !== null || !instance.getLayer("segments")) {
         instance.getCanvas().style.cursor = latest.current.drawMode ? "crosshair" : "";
         popup.current?.remove();
         return;
       }
-      const hit = instance.queryRenderedFeatures(event.point, { layers: ["segments"] })[0];
-      if (!hit) {
+      // An option's label says its own numbers; a popup over it would hide them.
+      if ((event.originalEvent.target as Element).closest(".option-label")) {
+        popup.current?.remove();
+        return;
+      }
+      const hits = instance.queryRenderedFeatures(event.point, {
+        layers: ["segments", "options-hit", "places-crowded", "places"],
+      });
+      const body = popupBody(hits);
+      if (!body) {
         instance.getCanvas().style.cursor = "";
         popup.current?.remove();
         return;
       }
       instance.getCanvas().style.cursor = "pointer";
-      popup.current
-        ?.setLngLat(event.lngLat)
-        .setText(String(hit.properties?.reason ?? ""))
-        .addTo(instance);
+      popup.current?.setLngLat(event.lngLat).setDOMContent(body).addTo(instance);
     };
 
     instance.on("click", onClick);
     instance.on("mousemove", onMove);
+    instance.on("mousedown", onDown);
+    instance.on("mouseup", drop);
+    instance.on("touchstart", onTouchStart);
+    instance.on("touchmove", onTouchMove);
+    instance.on("touchend", drop);
+    instance.on("touchcancel", letGo);
+    window.addEventListener("mouseup", onWindowUp);
+    window.addEventListener("keydown", onKey);
 
     instance.once("load", () => {
       attachBasemap(instance, {
         // Underneath the route if the route is already drawn, at the bottom otherwise.
-        beneath: () => (instance.getLayer("segments") ? "segments" : undefined),
+        beneath: () => (instance.getLayer("areas") ? "areas" : undefined),
         note: setBasemapNote,
         stillCurrent: () => map.current === instance,
       });
@@ -268,6 +578,15 @@ export function MapView({
       // M12 means two vias for one click.
       instance.off("click", onClick);
       instance.off("mousemove", onMove);
+      instance.off("mousedown", onDown);
+      instance.off("mouseup", drop);
+      instance.off("touchstart", onTouchStart);
+      instance.off("touchmove", onTouchMove);
+      instance.off("touchend", drop);
+      instance.off("touchcancel", letGo);
+      window.removeEventListener("mouseup", onWindowUp);
+      window.removeEventListener("keydown", onKey);
+      if (hold !== null) window.clearTimeout(hold);
       popup.current?.remove();
       cursor.current?.remove();
       map.current?.remove();
@@ -285,6 +604,27 @@ export function MapView({
       if (existing) {
         existing.setData(data);
       } else {
+        // Bottom to top, and the order is the module docstring's.
+        const line = { "line-cap": "round", "line-join": "round" } as const;
+        for (const source of ["areas", "overlays", "options", "places", "grab"]) {
+          instance.addSource(source, { type: "geojson", data: emptyCollection() });
+        }
+        instance.addLayer({
+          id: "areas",
+          type: "fill",
+          source: "areas",
+          paint: { "fill-color": "#d1495b", "fill-opacity": 0.12, "fill-outline-color": "#d1495b" },
+        });
+        for (const { overlay, offset } of OVERLAY_LAYERS) {
+          instance.addLayer({
+            id: `overlay-${overlay}`,
+            type: "line",
+            source: "overlays",
+            filter: ["==", ["get", "overlay"], overlay],
+            layout: { "line-join": "round", visibility: "none" },
+            paint: { "line-color": ["get", "colour"], "line-width": 6, "line-offset": offset },
+          });
+        }
         instance.addSource("segments", { type: "geojson", data });
         instance.addLayer({
           id: "segments",
@@ -301,6 +641,70 @@ export function MapView({
           layout: { "line-cap": "round", "line-join": "round" },
           paint: { "line-color": "#f2f6f9", "line-width": 3, "line-dasharray": [1, 1.4] },
         });
+        instance.addLayer({
+          id: "options",
+          type: "line",
+          source: "options",
+          layout: { "line-join": "round" },
+          paint: {
+            "line-color": [
+              "case",
+              ["any", ["==", ["get", "active"], 1], ["==", ["get", "asked"], 1]],
+              OPTION_COLOUR,
+              OPTION_MUTED,
+            ],
+            "line-width": ["case", ["==", ["get", "active"], 1], 5, 3],
+            "line-dasharray": [2, 1.6],
+          },
+        });
+        // A dash is mostly gaps, and a pointer over a gap is still over the line.
+        instance.addLayer({
+          id: "options-hit",
+          type: "line",
+          source: "options",
+          layout: line,
+          paint: { "line-color": "#000000", "line-opacity": 0, "line-width": 14 },
+        });
+        for (const { kind, glyph } of [...PLACE_KINDS, { kind: "via", glyph: "V" }]) {
+          const image = placeIcon(glyph, kind === "water" || kind === "toilet" || kind === "via");
+          if (image) instance.addImage(`place-${kind}`, image, { pixelRatio: 2 });
+        }
+        // Two layers because `icon-allow-overlap` is one value per layer. A crew point every
+        // parking lot is a crowd, and thinning it by zoom loses nothing; a tap hidden under
+        // another icon is a tap the runner is not told about.
+        const crowded = ["in", ["get", "kind"], ["literal", ["crew", "food"]]];
+        instance.addLayer({
+          id: "places-crowded",
+          type: "symbol",
+          source: "places",
+          filter: crowded as maplibregl.FilterSpecification,
+          layout: { "icon-image": ["concat", "place-", ["get", "kind"]], "icon-size": 0.8 },
+        });
+        instance.addLayer({
+          id: "places",
+          type: "symbol",
+          source: "places",
+          filter: ["!", crowded] as maplibregl.FilterSpecification,
+          layout: { "icon-image": ["concat", "place-", ["get", "kind"]], "icon-allow-overlap": true },
+        });
+        instance.addLayer({
+          id: "grab-line",
+          type: "line",
+          source: "grab",
+          paint: { "line-color": "#f2f6f9", "line-width": 2, "line-dasharray": [1, 1.4] },
+        });
+        instance.addLayer({
+          id: "grab-point",
+          type: "circle",
+          source: "grab",
+          filter: ["==", ["geometry-type"], "Point"],
+          paint: {
+            "circle-radius": 8,
+            "circle-color": "#f2f6f9",
+            "circle-stroke-color": "#0d1117",
+            "circle-stroke-width": 2,
+          },
+        });
         instance.addSource("draft", { type: "geojson", data: emptyCollection() });
         instance.addLayer({
           id: "draft-fill",
@@ -315,6 +719,7 @@ export function MapView({
           source: "draft",
           paint: { "line-color": "#d1495b", "line-width": 2 },
         });
+        setReady(true);
       }
 
       // Once per plan **id**, never per plan object. See the module docstring: a write
@@ -345,6 +750,52 @@ export function MapView({
     if (!instance || !source) return;
     source.setData(draftFeature(drawMode, vertices));
   }, [drawMode, vertices]);
+
+  const fill = (source: string, data: Collection) =>
+    (map.current?.getSource(source) as maplibregl.GeoJSONSource | undefined)?.setData(data);
+
+  useEffect(() => {
+    if (!ready || !plan) return;
+    fill("overlays", overlayFeatures(plan));
+    fill("areas", collection(plan.request?.avoid_polygons ?? []));
+  }, [plan, ready]);
+
+  useEffect(() => {
+    if (ready && plan) fill("places", placeFeatures(plan, places));
+  }, [plan, places, ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    for (const { overlay } of OVERLAY_LAYERS) {
+      const shown = overlays.has(overlay) ? "visible" : "none";
+      map.current?.setLayoutProperty(`overlay-${overlay}`, "visibility", shown);
+    }
+  }, [overlays, ready]);
+
+  // Labels are real buttons in DOM markers: the style has no fonts to draw text with, and a
+  // button is what makes an option reachable without a pointer.
+  useEffect(() => {
+    const instance = map.current;
+    if (!ready || !instance) return;
+    fill("options", optionFeatures(options, activeOption));
+    const labels = options.flatMap((option, index) => {
+      if (option.source === "passed over" && option.key !== activeOption) return [];
+      const element = document.createElement("button");
+      element.type = "button";
+      element.className = option.key === activeOption ? "option-label active" : "option-label";
+      element.textContent = `${option.label} ${deltaText(option)}`;
+      // Named here because MapLibre calls any marker without a name "Map marker".
+      element.setAttribute("aria-label", element.textContent);
+      element.setAttribute("aria-pressed", String(option.key === activeOption));
+      element.addEventListener("click", (event) => {
+        event.stopPropagation();
+        latest.current.onPickOption(option.key);
+      });
+      const [lat, lon] = labelPoint(option, index);
+      return [new maplibregl.Marker({ element, anchor: index % 2 === 0 ? "bottom" : "top" }).setLngLat([lon, lat]).addTo(instance)];
+    });
+    return () => labels.forEach((label) => label.remove());
+  }, [options, activeOption, ready]);
 
   // M12.7: the timeline's cursor, as a place on the map. Nearest sampled point, which is
   // `edits.distance_along`'s rule — interpolating would be the UI drawing geometry the
@@ -389,6 +840,9 @@ export function MapView({
           {drawMode === "alternative" &&
             `Click along the line you want instead (${vertices.length}).`}
         </div>
+      )}
+      {dragging && (
+        <div className="map-mode">Let go where the route should pass through. Esc puts it back.</div>
       )}
       {basemapNote && <div className="map-note">{basemapNote}</div>}
       {gaps > 0 && (

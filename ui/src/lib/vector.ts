@@ -90,7 +90,7 @@ export function drawnWithLine(plan: Pick<Plan, "manifest">): string {
   );
 }
 
-/** The `POST /api/plans` body this form asks for. */
+/** The part of the `POST /api/plans` body every request has; `lib/request` adds the rest. */
 export function planBody(form: PlanForm): PlanBody {
   return {
     start: form.start,

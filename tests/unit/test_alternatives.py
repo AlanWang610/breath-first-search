@@ -194,6 +194,27 @@ def test_a_delta_is_against_the_stored_line_scored_the_same_way(
     assert not any("ghost" in change for option in found.options for change in option.changes)
 
 
+def test_a_comparison_made_with_less_than_the_plan_had_says_so(
+    stored: Plan, tmp_path: Path
+) -> None:
+    """A server with no layers flags nothing on either line, and "scores the same" alone would
+    read as a measurement."""
+    from longrun.core.models.coverage import CoverageEntry
+
+    seen = CoverageEntry(source="a_layer_this_store_lacks", kind="layer", checked=True)
+    coverage = CoverageManifest(entries=[*stored.coverage.entries, seen])
+
+    @contextmanager
+    def context(_line: Route) -> Iterator[ScorerContext]:
+        yield _ctx(tmp_path)
+
+    lines = propose(stored, 900.0, 1100.0, _Parallels())  # type: ignore[arg-type]
+    assert not score_alternatives(stored, 900.0, 1100.0, lines, context).notes
+    fuller = stored.model_copy(update={"coverage": coverage})
+    (note,) = score_alternatives(fuller, 900.0, 1100.0, lines, context).notes
+    assert note.startswith("compared without a_layer_this_store_lacks")
+
+
 def test_a_pass_that_ran_out_of_time_is_named_and_not_compared(
     stored: Plan, tmp_path: Path
 ) -> None:

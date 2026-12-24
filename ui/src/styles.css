@@ -59,7 +59,6 @@ body {
   padding: 0.3rem 0.7rem; border-radius: 4px; border: 1px solid var(--safety);
   background: rgba(13, 17, 23, 0.9); font-size: 0.82rem; pointer-events: none;
 }
-.timeline svg { cursor: crosshair; }
 
 .panel {
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
@@ -75,11 +74,9 @@ body {
 .timeline header { display: flex; justify-content: space-between; align-items: baseline; }
 .timeline h2 { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.06em;
   margin: 0 0 0.4rem; color: var(--muted); font-weight: 600; }
-.timeline svg { width: 100%; height: 120px; background: var(--panel);
-  border: 1px solid var(--line); border-radius: 8px; }
 
 label { display: block; margin-bottom: 0.5rem; color: var(--muted); font-size: 0.85rem; }
-input {
+input, select, textarea {
   width: 100%; margin-top: 0.2rem; padding: 0.4rem 0.5rem; background: var(--bg);
   color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit;
 }
@@ -128,10 +125,6 @@ ul, ol { margin: 0; padding-left: 1.1rem; }
    pushing the page sideways. */
 .panel { overflow-x: auto; }
 
-@media (max-width: 860px) {
-  .layout { grid-template-columns: 1fr; }
-  .side { border-right: none; border-bottom: 1px solid var(--line); }
-}
 
 /* The Judge panel (ADR 0048). */
 .judge textarea, .judge input:not([type]), .judge input[inputmode] { width: 100%; box-sizing: border-box; }
@@ -161,3 +154,95 @@ ul, ol { margin: 0; padding-left: 1.1rem; }
 .shares th { text-align: right; color: var(--muted); font-weight: 500; }
 .shares td:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .pair-map { height: calc(100vh - 3rem); }
+
+/* Checkboxes and radios are the size of a box, not of a text field. */
+input[type="checkbox"], input[type="radio"] { width: auto; margin: 0; }
+.plan-form .choice, .edit-panel .choice { display: flex; align-items: center; gap: 0.35rem; }
+.pair, .stretch { display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.5rem; }
+.pair label, .stretch label { min-width: 0; }
+.stretch { grid-template-columns: 1fr 1fr auto; align-items: end; }
+.stretch button { margin-bottom: 0.5rem; }
+.more { margin-bottom: 0.75rem; }
+.more summary, details > summary { cursor: pointer; color: var(--muted); }
+.more[open] summary { margin-bottom: 0.5rem; }
+.edit-panel .row { margin-bottom: 0.5rem; }
+.edit-panel p { margin: 0 0 0.5rem; }
+
+/* Why the selected stretch is flagged, in its tier's colour beside the words (scope 10.3). */
+.reasons { list-style: none; padding: 0; margin: 0 0 0.6rem; font-size: 0.82rem; }
+.reasons li { border-left: 3px solid var(--line); padding: 0.05rem 0 0.05rem 0.5rem; margin-bottom: 0.25rem; }
+.options { list-style: none; padding: 0; margin: 0 0 0.6rem; }
+.options > li { border-left: 3px dashed var(--muted); padding: 0.2rem 0 0.3rem 0.5rem; margin-bottom: 0.35rem; }
+.options > li.active { border-left-color: #63d2b4; }
+
+/* MapLibre's popup is white by default, and its text is this page's near-white. */
+.maplibregl-popup-content { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+.maplibregl-popup-tip { display: none; }
+.reason { display: flex; align-items: baseline; gap: 0.4rem; }
+.reason + .reason { margin-top: 0.25rem; }
+.reason-tier { flex: none; width: 0.6rem; height: 0.6rem; border-radius: 2px; }
+.option-label {
+  padding: 0.1rem 0.45rem; border: 1px dashed #63d2b4; background: rgba(13, 17, 23, 0.92);
+  font-size: 0.75rem; max-width: 16rem;
+}
+.option-label.active { border-style: solid; }
+
+/* The layer row: the key and the switches together. */
+.layers { padding: 0.5rem 0.75rem 0; font-size: 0.82rem; }
+.layer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 1rem; margin-bottom: 0.25rem; }
+.layer-row label { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0; font-size: inherit; }
+.key, .step { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--muted); }
+.key i, .step i, .lane-labels i { display: inline-block; width: 0.8rem; height: 0.35rem; border-radius: 2px; }
+.glyph {
+  display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.25rem; padding: 0 0.15rem;
+  border: 1px solid var(--muted); border-radius: 999px; font-size: 0.65rem; color: var(--text);
+}
+
+/* The strip: one lane per series, labels in HTML beside a chart that stretches. */
+.strip { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 0.5rem; }
+.lane-labels { position: relative; font-size: 0.72rem; line-height: 1.2; color: var(--muted); }
+.lane-labels > div { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; overflow: hidden; }
+.lane-labels strong { color: var(--text); font-weight: 600; font-size: 0.78rem; }
+.lane-labels span { display: flex; align-items: center; gap: 0.3rem; }
+/* `pan-y`: a finger moving along the strip scrubs, one moving down it scrolls the page. */
+.lanes svg { display: block; width: 100%; cursor: crosshair; touch-action: pan-y; user-select: none; }
+.chosen { fill: #f2f6f9; fill-opacity: 0.12; stroke: #f2f6f9; stroke-opacity: 0.6; vector-effect: non-scaling-stroke; }
+.axis { position: relative; height: 1.1rem; font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.axis span { position: absolute; transform: translateX(-50%); }
+.axis span:first-of-type { transform: none; }
+.axis b { position: absolute; right: calc(100% + 0.5rem); font-weight: 500; }
+.readout { display: flex; flex-wrap: wrap; gap: 0.15rem 1.1rem; margin: 0 0 0.6rem; font-size: 0.8rem; }
+.readout dt { color: var(--muted); font-size: 0.7rem; }
+.readout dd { margin: 0; font-variant-numeric: tabular-nums; min-width: 4.2rem; }
+.scroll { overflow-x: auto; }
+.scroll th { text-align: left; color: var(--muted); font-weight: 500; padding-right: 0.75rem; }
+.scroll td, .scroll td:last-child { text-align: left; padding-right: 0.75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.start-slider { padding: 0 0.75rem 0.75rem; }
+.start-slider header { display: flex; justify-content: space-between; align-items: baseline; }
+.start-slider h2 { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.06em;
+  margin: 0 0 0.4rem; color: var(--muted); font-weight: 600; }
+.slide { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.35rem; }
+.slide input { flex: 1; min-width: 0; margin: 0; padding: 0; accent-color: var(--text); }
+.slide .hour { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+
+/* MapLibre's attribution box is white, and the licence in it has to be readable. */
+.maplibregl-ctrl-attrib, .maplibregl-ctrl-attrib a { color: #1f2731; }
+
+/* A phone: the map and what lies under it, then the edits, then the forms, then the long
+   lists - and one scroll for the lot rather than a page inside a page. */
+@media (max-width: 860px) {
+  .app { height: auto; min-height: 100vh; }
+  .top { flex-wrap: wrap; gap: 0.25rem 1rem; }
+  .tabs { margin-left: 0; }
+  .layout { display: flex; flex-direction: column; }
+  .main, .side { display: contents; }
+  .side > * { order: 2; margin: 0 0.75rem 0.75rem; }
+  .side > .edit-panel { order: 1; }
+  .panels { order: 3; }
+  .strip { grid-template-columns: 5.6rem minmax(0, 1fr); }
+  .lane-labels { font-size: 0.68rem; }
+  /* What a fingertip can hit. */
+  button:not(.link):not(.option-label), select, input:not([type="checkbox"]):not([type="radio"]) { min-height: 2.5rem; }
+  .layer-row label { min-height: 2rem; }
+}
