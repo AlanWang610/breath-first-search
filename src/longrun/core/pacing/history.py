@@ -145,6 +145,8 @@ class History:
     #: Metres run by surface, over the matched activities. Empty with no router, or one that
     #: does not report surfaces.
     surface_m: dict[str, float] = field(default_factory=dict)
+    #: The steepest kilometre climbed and descended on at least two runs, in percent.
+    steepest_km_pct: tuple[float, float] = (0.0, 0.0)
     activities_read: int = 0
     races_excluded: int = 0
     reasons: list[str] = field(default_factory=list)
@@ -268,6 +270,7 @@ def derive(
             grade_elevation=elevation if measured else None,
             fatigue_drift_pct_per_10km=_drift(usable, stride_m=stride_m),
         ),
+        steepest_km_pct=(_steepest_km(usable, 1.0), _steepest_km(usable, -1.0)),
         activities_read=len(activities),
         races_excluded=raced,
         reasons=reasons,
@@ -460,6 +463,29 @@ def _descent_factor(samples: dict[str, list[float]], flat_ms: float, min_samples
     return round(min(max(median(ratios), 0.5), 2.0), 3)
 
 
+def _steepest_km(activities: Sequence[Activity], sign: float) -> float:
+    """The steepest kilometre, up or down, that two different runs both reached.
+
+    The second-steepest run's own steepest: one run is one altimeter having a bad day, or
+    one hill somebody walked and never went back to. Rounded down, because it is a limit.
+    """
+    best: list[float] = []
+    for activity in activities:
+        points = [p for p in _trimmed(activity.points) if p.ele_m is not None]
+        steepest = 0.0
+        end = 0
+        for start in points:
+            while end < len(points) and points[end].cum_dist_m - start.cum_dist_m < 1000.0:
+                end += 1
+            if end == len(points):
+                break
+            rise = (points[end].ele_m or 0.0) - (start.ele_m or 0.0)
+            run = points[end].cum_dist_m - start.cum_dist_m
+            steepest = max(steepest, sign * rise / run * 100.0)
+        best.append(steepest)
+    return float(int(sorted(best)[-2])) if len(best) > 1 else 0.0
+
+
 def _habits(
     activities: Sequence[Activity], samples: dict[str, list[float]], min_samples: int
 ) -> RunHabits:
@@ -599,7 +625,7 @@ def surface_metres(runs: Sequence[MatchedRun]) -> dict[str, float]:
         points = run.route.points
         for index in range(1, len(points)):
             span = points[index].cum_dist_m - points[index - 1].cum_dist_m
-            metres["unpaved" if run.classes[index].unpaved else "paved"] += span
+            metres["unpaved" if run.classes[index - 1].unpaved else "paved"] += span
     return metres if any(metres.values()) else {}
 
 

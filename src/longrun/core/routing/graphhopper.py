@@ -67,6 +67,9 @@ CAR_PROFILE = "car"
 #: counts exactly what a custom model's terms can match (ADR 0020, amended in M23).
 SUMMARY_DETAILS: tuple[str, ...] = ("lts", "surface", "road_class")
 
+#: The same and which way each edge is, for lines that are matched against a history.
+MATCH_DETAILS: tuple[str, ...] = ("osm_way_id", *SUMMARY_DETAILS)
+
 
 def url_from_env(env: dict[str, str] | None = None) -> str:
     import os
@@ -452,9 +455,14 @@ class GraphHopperRouter:
         """`map_match`, plus what each point's edge is made of (scope 6.2's surfaces).
 
         One request for both, because a history is hundreds of activities. Not on the
-        `Router` protocol: only `ingest-history` asks, and it asks for it by name.
+        `Router` protocol: only `ingest-history` and `tune --history` ask, by name.
+
+        Asked again without `lts` when the first answer is nothing: a graph built without
+        the LTS importer refuses the detail, and its way ids and surfaces are still good.
         """
         path = self._match(track, ("osm_way_id", *summary_details(has_lts=has_lts)))
+        if path is None and has_lts:
+            path = self._match(track, ("osm_way_id", *summary_details(has_lts=False)))
         if path is None:
             raise RouterUnavailable("the server did not match this track")
         matched = path_to_route(path, route_id=track.id, source=track.source)
@@ -554,6 +562,11 @@ def _routing_error(response: Any, waypoints: Sequence[LatLon]) -> Exception:
     if response.status_code >= 500 or response.status_code in (408, 429):
         return RouterUnavailable(f"GraphHopper returned {response.status_code}: {detail}")
     return NoRouteError(waypoints[0], waypoints[-1], detail=detail)
+
+
+def path_way_ids(path: dict[str, Any]) -> list[int | None]:
+    """The OSM way of each of a path's own points, where `osm_way_id` was asked for."""
+    return _way_ids_per_point(path, len((path.get("points") or {}).get("coordinates") or []))
 
 
 def _way_ids_per_point(path: dict[str, Any], point_count: int) -> list[int | None]:

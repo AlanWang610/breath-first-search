@@ -106,7 +106,15 @@ def tune(
         help="Re-draw each pair once with the fit and report (ADR 0020's check); --save runs it.",
     ),
     router_url: str | None = typer.Option(
-        None, "--router", help="GraphHopper URL for the re-route check; default by region."
+        None,
+        "--router",
+        help="GraphHopper URL for the re-route check (default by region) and --history.",
+    ),
+    history: Path | None = typer.Option(
+        None,
+        "--history",
+        help="Run history (as ingest-history takes it), as evidence beside the pairs. Needs "
+        "--router. Used for this fit and stored nowhere.",
     ),
     as_json: bool = typer.Option(False, "--json", help="Print the result as JSON."),
 ) -> None:
@@ -149,13 +157,14 @@ def tune(
         # "for the runner it was fitted for" (ADR 0021) cannot use it.
         pairs = [pair for pair in pairs if pair.labeler == labeler]
     profile = load_profile(profile_path)
-    result = fit(pairs, profile=profile)
-    real = [pair for pair in pairs if pair.source != "synthetic"]
-    evidence = evidence_by_parameter(real)
+    ran = _history_evidence(history, router_url, quiet=as_json) if history is not None else []
+    result = fit([*pairs, *ran], profile=profile)
+    real = [pair for pair in pairs if pair.source not in ("synthetic", "history")]
+    evidence = evidence_by_parameter([*real, *ran])
     # `--save` needs the held-out line whether or not `--holdout` asked for it: gate 5.
     folds = holdout if holdout > 0 else (5 if save else 0)
     held = (
-        holdout_agreement(real, folds=folds, profile=profile)
+        holdout_agreement(real, folds=folds, profile=profile, evidence=ran)
         if folds > 0 and len(real) >= 2
         else None
     )
@@ -235,7 +244,7 @@ def tune(
         typer.echo(str(result))
         for caveat in result.caveats:
             typer.echo(f"  {caveat}")
-        if real:
+        if real or ran:
             # A parameter no pair ever separated two lines on has a fitted value that is the
             # grid's tie-break talking, not the runner.
             typer.echo(
@@ -261,6 +270,28 @@ def tune(
             typer.echo(f"  not saved: {problem}", err=True)
     if problems:
         raise typer.Exit(code=1)
+
+
+def _history_evidence(source: Path, router_url: str | None, *, quiet: bool) -> list[Any]:
+    """The accepted-road set as pairs held in memory for this one fit (ADR 0073)."""
+    from longrun.cli.history import read_source
+    from longrun.core.pacing.history import is_running, match_runs, ways_run
+    from longrun.core.routing.graphhopper import GraphHopperRouter
+    from longrun.core.routing.history_evidence import history_pairs
+
+    if router_url is None or not source.exists():
+        missing = "--router" if router_url is None else f"{source}, which does not exist"
+        typer.echo(f"error: --history needs {missing}", err=True)
+        raise typer.Exit(code=2)
+    activities, _ = read_source(source, quiet=quiet)
+    router = GraphHopperRouter(router_url)
+    runs, problems = match_runs([a for a in activities if is_running(a) and not a.is_race], router)
+    pairs, notes = history_pairs(runs, frozenset(ways_run(runs)), router)
+    if not quiet:
+        for note in [*problems, *notes]:
+            typer.echo(f"  history: {note}")
+        typer.echo("  history: evidence for this fit only; none of it is stored as a preference")
+    return pairs
 
 
 def _reroute(pairs: list[Any], params: Any, profile: Any, router_url: str | None) -> RerouteReport:
