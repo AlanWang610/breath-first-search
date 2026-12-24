@@ -168,3 +168,25 @@ def test_two_layers_in_one_schema_are_dated_apart(conn: Any) -> None:
         )
     store = PostGISLayerStore(conn, region=HERE)
     assert (store.vintage("buildings"), store.vintage("places")) == ("b1", "p1")
+
+
+def test_a_plan_is_pinned_to_the_ground_its_graph_was_built_over(conn: Any) -> None:
+    """A route drawn with a hills term is a function of it, and the pin is the route's cache key."""
+    from longrun.core.data.live import pin_region
+    from longrun.core.models.plan import SnapshotPins
+    from longrun.regions.build import record_elevation
+
+    def pinned() -> str | None:
+        return pin_region(SnapshotPins(), conn, HERE).graph_identity
+
+    conn.execute(
+        "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage) "
+        "VALUES ('osm_lts', 'lts', %s, '2026+lts1')",
+        (HERE,),
+    )
+    assert pinned() == "2026+lts1", "a graph from before elevation keys as it always did"
+    for ground in ("3dep-13@2025-01-01", "3dep-13@2026-01-01"):
+        record_elevation(conn, HERE, ground)
+        assert pinned() == f"2026+lts1+{ground}"
+    record_elevation(conn, HERE, None)
+    assert pinned() == "2026+lts1"

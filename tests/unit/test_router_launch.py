@@ -189,6 +189,88 @@ def test_the_committed_configs_say_which_ones_only_the_wrapper_can_build() -> No
     assert not declares_lts(Path("deploy/graphhopper/config-bayarea-fallback.yml"))
 
 
+# --- elevation (ADR 0089) ----------------------------------------------------
+
+
+def _with_elevation(tree: Path) -> Path:
+    config = tree / "deploy/graphhopper/config-kcmetro-lts.yml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text + "  graph.elevation.provider: hgt\n", encoding="utf-8")
+    return config
+
+
+def test_a_graph_with_elevation_is_not_imported_without_the_ground(tree: Path) -> None:
+    """GraphHopper's own answer to a missing height is to download another model of the earth."""
+    _with_elevation(tree)
+    with pytest.raises(LaunchError, match="no ground was given"):
+        import_launch(_entry(), java=Path("java"))
+    launch, _ = import_launch(_entry(), java=Path("java"), ground=Path("g.grid"))
+    assert launch.argv[2] == "-Dlongrun.ground=g.grid", "a JVM property goes before the class"
+
+
+def test_a_build_hands_the_import_its_ground_and_takes_it_away_after(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.regions import terrain
+    from longrun.regions.graphhopper import build_graph, graph_elevation, graph_identity, grid_path
+
+    _with_elevation(tree)
+
+    def write_grid(source: Path, target: Path) -> Path:
+        target.write_bytes(b"grid")
+        return target
+
+    monkeypatch.setattr(terrain, "write_grid", write_grid)
+    imported = _fake_import(0, [])
+
+    def run(argv: list[str], log: Path) -> int:
+        assert f"-Dlongrun.ground={grid_path('kcmetro')}" in argv
+        assert grid_path("kcmetro").read_bytes() == b"grid"
+        return int(imported(argv, log))
+
+    graph = build_graph(
+        _entry(), "2026+lts1", java=Path("java"), ground=(Path("dem.tif"), "3dep-13@x"), run=run
+    )
+    assert graph_identity(graph) == "2026+lts1" and graph_elevation(graph) == "3dep-13@x"
+    assert not grid_path("kcmetro").exists()
+
+
+def test_router_import_brings_the_ground_under_the_extract(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.cli import region as cli
+    from longrun.regions import terrain
+    from longrun.regions.graphhopper import grid_path
+
+    _with_elevation(tree)
+    monkeypatch.setattr(cli, "_extract_ground", lambda region: Path("dem.tif"))
+    monkeypatch.setattr(terrain, "write_grid", lambda dem, grid: grid.write_bytes(b"g") and grid)
+    seen: list[bool] = []
+
+    def fake_run(argv: list[str], check: bool) -> Any:
+        seen.append(grid_path("kcmetro").exists() and f"{grid_path('kcmetro')}" in argv[2])
+        return type("Done", (), {"returncode": 0})()
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    done = runner.invoke(app, ["router-import", "kcmetro"])
+    assert done.exit_code == 0, done.output
+    assert seen == [True] and not grid_path("kcmetro").exists()
+
+
+@pytest.mark.skipif(
+    not Path("deploy/graphhopper/config-kcmetro-lts.yml").exists(), reason="no deploy tree"
+)
+def test_every_region_is_built_with_elevation_and_the_slopes_a_hills_term_reads() -> None:
+    from longrun.regions.graphhopper import _setting, wants_ground
+    from longrun.regions.routers import load_registry
+
+    for entry in load_registry().values():
+        values = _setting(entry.config_path, "graph.encoded_values") or ""
+        assert {"average_slope", "max_slope"} <= {v.strip() for v in values.split(",")}
+        assert wants_ground(entry.config_path), entry.region
+    assert not wants_ground(Path("deploy/graphhopper/config-bayarea-fallback.yml"))
+
+
 # --- the build's own import (ADR 0088) ---------------------------------------
 
 

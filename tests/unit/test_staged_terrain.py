@@ -104,6 +104,66 @@ def test_tiles_for_names_every_degree_and_none_it_only_touches() -> None:
     assert terrain.tiles_for((-123.0, 37.0, -122.0, 38.0)) == ["n38w123"]
 
 
+def test_a_degree_of_open_ocean_has_no_tile_and_a_failure_is_not_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Bay Area's extract runs over the Farallones, where USGS publishes no ground."""
+    import httpx
+
+    codes = {"n38w124": 404, "n38w123": 200, "n37w124": 503}
+    monkeypatch.setattr(
+        httpx,
+        "head",
+        lambda url, timeout: httpx.Response(next(c for t, c in codes.items() if t in url)),
+    )
+    monkeypatch.setattr(terrain, "tiles_for", lambda bounds: list(codes))
+    assert terrain.published_tiles((0, 0, 0, 0)) == ["n38w123", "n37w124"]
+
+
+def test_the_ground_for_the_graph_reaches_as_far_as_the_extract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The staged DEM where it covers the extract, else a wider one, fetched once."""
+    west, south, east, north = BOX
+    _stage(tmp_path, "r", BOX, dem=_degrees(tmp_path / "r" / "dem.tif", 5.0))
+    inside = (west + 0.001, south + 0.001, east - 0.001, north - 0.001)
+    assert terrain.graph_ground("r", inside, root=tmp_path) == (tmp_path / "r/dem.tif", "dem@r")
+
+    wide = (west - 0.01, south, east, north)
+    fetched: list[Any] = []
+
+    def stage_dem(bounds: Any, tiles: Any, target: Path) -> Path:
+        fetched.append(bounds)
+        return Path(_degrees(target, 6.0, bounds))
+
+    monkeypatch.setattr(terrain, "published_tiles", lambda bounds: ["n43w072"])
+    monkeypatch.setattr(terrain, "stage_dem", stage_dem)
+    monkeypatch.setattr(terrain, "_dated", lambda urls, name: f"{name}@2026-03-23")
+    for _ in range(2):
+        assert terrain.graph_ground("r", wide, root=tmp_path) == (
+            tmp_path / "r/dem-graph.tif",
+            "3dep-13@2026-03-23",
+        )
+    assert fetched == [wide]
+
+
+def test_the_grid_the_importer_maps_is_the_dem_with_its_holes_named(tmp_path: Path) -> None:
+    """The layout `GroundGrid.java` reads: its header, then rows from the north."""
+    import struct
+
+    from rasterio.transform import from_origin
+
+    ground = np.arange(12, dtype="float32").reshape(3, 4)
+    ground[1, 2] = -9999.0
+    dem = _write(tmp_path / "d.tif", ground, from_origin(-71, 42, 0.25, 0.5), "EPSG:4326", -9999.0)
+    raw = terrain.write_grid(Path(dem), tmp_path / "g.grid").read_bytes()
+    header = struct.unpack_from(terrain.GRID_HEADER, raw)
+    assert struct.calcsize(terrain.GRID_HEADER) == 48
+    assert header == (b"LRGRID01", 4, 3, -71.0, 42.0, 0.25, 0.5)
+    cells = np.frombuffer(raw, "<f4", offset=48).reshape(3, 4)
+    assert np.isnan(cells[1, 2]) and cells[0, 3] == 3 and cells[2, 0] == 8
+
+
 @pytest.mark.parametrize("above", [0, 6, 7])
 def test_canopy_is_staged_across_two_tiles_and_keeps_the_tallest_pixel(
     tmp_path: Path, above: int

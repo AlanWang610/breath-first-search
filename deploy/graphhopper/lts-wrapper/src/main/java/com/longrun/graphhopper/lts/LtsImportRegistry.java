@@ -1,13 +1,18 @@
 package com.longrun.graphhopper.lts;
 
+import com.graphhopper.routing.ev.AverageSlope;
+import com.graphhopper.routing.ev.DecimalEncodedValue;
 import com.graphhopper.routing.ev.DefaultImportRegistry;
+import com.graphhopper.routing.ev.EncodedValueLookup;
 import com.graphhopper.routing.ev.ImportRegistry;
 import com.graphhopper.routing.ev.ImportUnit;
 import com.graphhopper.routing.ev.IntEncodedValueImpl;
+import com.graphhopper.routing.ev.MaxSlope;
 
 /**
  * An {@link ImportRegistry} that knows one extra encoded value, {@code lts}, and delegates
- * every other name to {@link DefaultImportRegistry}.
+ * every other name to {@link DefaultImportRegistry}. Given the region's ground it also fills
+ * GraphHopper's own slope encoded values from it ({@link GroundSlopeParser}).
  *
  * <p>Two things make this work without forking GraphHopper:
  *
@@ -32,14 +37,15 @@ public final class LtsImportRegistry implements ImportRegistry {
     public static final int MAX_LTS = 4;
     private static final int BITS = 3;
 
-    private final ImportRegistry delegate;
+    /** The unit GraphHopper's slope encoded values name as the parser that fills them. */
+    private static final String SLOPES = "slope_calculator";
 
-    public LtsImportRegistry() {
-        this(new DefaultImportRegistry());
-    }
+    private final ImportRegistry delegate = new DefaultImportRegistry();
+    private final GroundGrid ground;
 
-    public LtsImportRegistry(ImportRegistry delegate) {
-        this.delegate = delegate;
+    /** {@code ground} is null for a config without elevation. */
+    public LtsImportRegistry(GroundGrid ground) {
+        this.ground = ground;
     }
 
     @Override
@@ -50,6 +56,17 @@ public final class LtsImportRegistry implements ImportRegistry {
                     props -> new IntEncodedValueImpl(KEY, BITS, false),
                     (lookup, props) -> new OSMLtsParser(lookup.getIntEncodedValue(KEY)));
         }
+        if (SLOPES.equals(name) && ground != null) {
+            return ImportUnit.create(
+                    SLOPES,
+                    null,
+                    (lookup, props) -> new GroundSlopeParser(
+                            ground, slope(lookup, MaxSlope.KEY), slope(lookup, AverageSlope.KEY)));
+        }
         return delegate.createImportUnit(name);
+    }
+
+    private static DecimalEncodedValue slope(EncodedValueLookup lookup, String key) {
+        return lookup.hasEncodedValue(key) ? lookup.getDecimalEncodedValue(key) : null;
     }
 }

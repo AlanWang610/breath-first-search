@@ -23,6 +23,11 @@ The rules the scripts enforced are kept, because each one was paid for:
 
 Only the build needs the wrapper (ADR 0001): `load()` rebuilds the encoding manager from
 the stored graph, so the stock jar serves an LTS graph unmodified.
+
+A graph with elevation is built from the region's own staged 3DEP ground (ADR 0089), written to a
+flat file for the length of the import. A config that asks for heights and is given no ground is
+refused here and again in the wrapper, because GraphHopper's own answer is to download another
+model of the earth and use that.
 """
 
 from __future__ import annotations
@@ -30,13 +35,14 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
     from longrun.regions.routers import RouterEntry
 
@@ -120,6 +126,11 @@ def declares_lts(config: Path) -> bool:
     return "lts" in {v.strip() for v in values.replace("\n", ",").split(",")}
 
 
+def wants_ground(config: Path) -> bool:
+    """Whether the config's graph has elevation, which the import then needs the ground for."""
+    return (_setting(config, "graph.elevation.provider") or "noop").lower() != "noop"
+
+
 def _require(path: Path, how: str) -> None:
     if not path.exists():
         raise LaunchError(f"missing {path}: {how}")
@@ -138,8 +149,12 @@ def import_launch(
     jar: Path = JAR,
     wrapper: Path = WRAPPER,
     config: Path | None = None,
+    ground: Path | None = None,
 ) -> tuple[Launch, Path | None]:
     """The import invocation, and the stale graph `force` will remove first (if any).
+
+    `ground` is the grid `terrain.write_grid` makes, for a config whose graph has elevation; it
+    is only named here, so the caller may write it after everything else has been checked.
 
     Removal is returned rather than done, so a caller decides when the destructive half
     happens - after every other input has been checked, never before. `config` overrides
@@ -165,9 +180,12 @@ def import_launch(
             )
         stale = graph
 
+    if wants_ground(config) and ground is None:
+        raise LaunchError(f"{config} builds a graph with elevation, and no ground was given")
     argv = [
         str(java),
         f"-Xmx{xmx or entry.xmx}",
+        *([f"-Dlongrun.ground={ground}"] if ground is not None else []),
         "-cp",
         os.pathsep.join([str(wrapper), str(jar)]),
         WRAPPER_MAIN,
@@ -242,10 +260,38 @@ IDENTITY = "longrun-graph.json"
 
 def graph_identity(graph: Path) -> str | None:
     """What `build_graph` recorded, or None for a graph nothing recorded."""
+    return _recorded(graph, "graph")
+
+
+def graph_elevation(graph: Path) -> str | None:
+    """The vintage of the ground a graph's slopes came from, or None for one without."""
+    return _recorded(graph, "elevation")
+
+
+def _recorded(graph: Path, key: str) -> str | None:
     try:
-        return str(json.loads((graph / IDENTITY).read_text(encoding="utf-8"))["graph"])
+        found = json.loads((graph / IDENTITY).read_text(encoding="utf-8"))[key]
     except (OSError, ValueError, KeyError, TypeError):
         return None
+    return None if found is None else str(found)
+
+
+def grid_path(region: str) -> Path:
+    """Where a region's ground lies flat while its graph is imported."""
+    return Path("data/graphhopper") / f"{region}-ground.grid"
+
+
+@contextmanager
+def ground_grid(region: str, dem: Path) -> Iterator[Path]:
+    """A region's ground as the file the importer maps, for as long as the import runs."""
+    from longrun.regions.terrain import write_grid
+
+    target = grid_path(region)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        yield write_grid(dem, target)
+    finally:
+        target.unlink(missing_ok=True)
 
 
 def require_importer(jar: Path = JAR, wrapper: Path = WRAPPER) -> Path:
@@ -261,28 +307,46 @@ def build_graph(
     identity: str,
     *,
     java: Path,
+    ground: tuple[Path, str] | None = None,
     run: Callable[[list[str], Path], int] | None = None,
 ) -> Path:
     """Import a region's graph and record what it is of; the old graph stays until it works.
+
+    `ground` is the DEM under the extract and its vintage, from `terrain.graph_ground`.
 
     The old one is moved aside rather than deleted, because an import that dies half way would
     otherwise leave a region with no router. A server already running holds its graph in memory
     and keeps answering from the old one until it is restarted, which the caller says.
     """
-    launch, stale = import_launch(entry, java=java, force=True)
+    if ground is not None:
+        with ground_grid(entry.region, ground[0]) as grid:
+            return _import(entry, identity, java, grid, ground[1], run or _run_logged)
+    return _import(entry, identity, java, None, None, run or _run_logged)
+
+
+def _import(
+    entry: RouterEntry,
+    identity: str,
+    java: Path,
+    grid: Path | None,
+    elevation: str | None,
+    run: Callable[[list[str], Path], int],
+) -> Path:
+    launch, stale = import_launch(entry, java=java, force=True, ground=grid)
     aside = launch.graph.with_name(f"{launch.graph.name}.previous")
     if stale is not None:
         shutil.rmtree(aside, ignore_errors=True)
         stale.replace(aside)
     log = launch.graph.with_name(f"{entry.region}-import.log")
-    code = (run or _run_logged)(launch.argv, log)
+    code = run(launch.argv, log)
     if code or not (launch.graph / "properties").exists():
         shutil.rmtree(launch.graph, ignore_errors=True)
         if stale is not None:
             aside.replace(launch.graph)
         raise LaunchError(f"the import exited {code}; see {log}. The graph before it stays")
     (launch.graph / IDENTITY).write_text(
-        json.dumps({"graph": identity, "region": entry.region}) + "\n", encoding="utf-8"
+        json.dumps({"graph": identity, "elevation": elevation, "region": entry.region}) + "\n",
+        encoding="utf-8",
     )
     shutil.rmtree(aside, ignore_errors=True)
     return launch.graph

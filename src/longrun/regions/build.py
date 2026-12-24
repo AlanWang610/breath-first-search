@@ -793,6 +793,28 @@ def keyless_coverage(
     return out
 
 
+def record_elevation(connection: Any, region: str, vintage: str | None) -> None:
+    """The ground a region's graph has its slopes from, where `pin_region` finds it.
+
+    A route drawn with a hills term depends on it, so it is part of what a recorded route is
+    keyed on, and a graph rebuilt over newer ground does not answer with the old one's routes.
+    """
+    from longrun.core.data.postgis import GRAPH_SCHEMA
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "DELETE FROM meta.layer_vintage WHERE layer_schema = %s AND region = %s",
+            (GRAPH_SCHEMA, region),
+        )
+        if vintage is not None:
+            cursor.execute(
+                "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage) "
+                "VALUES (%s, 'elevation', %s, %s)",
+                (GRAPH_SCHEMA, region, vintage),
+            )
+    connection.commit()
+
+
 def step_graph(ctx: BuildContext) -> StepRecord:
     """§13 step 1's last clause: the routing graph, built from the levels `way_lts` wrote.
 
@@ -801,16 +823,20 @@ def step_graph(ctx: BuildContext) -> StepRecord:
     nothing recorded - built by hand, before ADR 0088 - is kept too unless the build is forced or
     refreshed: it may be serving, and what it is of cannot be told from here.
     """
+    from longrun.core.data.rasters import terrain_root
     from longrun.regions import lts as lts_table
     from longrun.regions import routers
     from longrun.regions.graphhopper import (
         LaunchError,
         build_graph,
+        graph_elevation,
         graph_identity,
         graph_location,
         require_importer,
+        wants_ground,
     )
     from longrun.regions.tags import tag_extract
+    from longrun.regions.terrain import graph_ground
 
     entry = routers.load_registry().get(ctx.spec.name)
     if entry is None:
@@ -827,9 +853,19 @@ def step_graph(ctx: BuildContext) -> StepRecord:
             detail=f"no {entry.config_path}; run `longrun region-config` for this region",
         )
     graph = graph_location(entry.config_path)
+    ground = None
+    if wants_ground(entry.config_path):
+        ground = graph_ground(
+            ctx.spec.name,
+            ctx.spec.osm_bbox or ctx.spec.bounds(),
+            root=terrain_root(),
+            force=ctx.force or "terrain" in ctx.refresh,
+            log=ctx.log,
+        )
+    elevation = ground[1] if ground else None
     held = graph_identity(graph)
     if graph.exists() and not ctx.force:
-        if held == identity:
+        if held == identity and graph_elevation(graph) == elevation:
             return StepRecord(status="done", detail=f"{graph} is already built from {identity}")
         if held is None and not ctx.refresh:
             return StepRecord(
@@ -841,15 +877,17 @@ def step_graph(ctx: BuildContext) -> StepRecord:
         tagged = tag_extract(
             extract, Path(entry.pbf), lts_table.lookup(ctx.connection), log=ctx.log
         )
-        build_graph(entry, identity, java=java)
+        build_graph(entry, identity, java=java, ground=ground)
     except LaunchError as exc:
         return StepRecord(status="blocked", detail=str(exc))
+    record_elevation(ctx.connection, ctx.spec.name, elevation)
     size_mb = sum(f.stat().st_size for f in graph.rglob("*") if f.is_file()) / 1e6
     return StepRecord(
         status="done",
         detail=(
-            f"{graph}, {size_mb:.0f} MB, from {identity}. Serve it, or restart its server to "
-            f"read it: `longrun router-serve {ctx.spec.name}`"
+            f"{graph}, {size_mb:.0f} MB, from {identity}"
+            f"{f' over {elevation}' if elevation else ', without elevation'}. "
+            f"Serve it, or restart its server to read it: `longrun router-serve {ctx.spec.name}`"
         ),
         counts={
             "graph_mb": round(size_mb),
