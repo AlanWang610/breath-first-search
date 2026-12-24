@@ -339,6 +339,25 @@ def pixels_of(data: bytes) -> Any:
     return out
 
 
+def mark_tile(
+    data: bytes, tile: tuple[int, int, int], line: Sequence[tuple[float, float]]
+) -> bytes:
+    """One tile as a PNG with `line` marked by a rail either side, the ground left visible."""
+    zoom, column, row = tile
+    ground = pixels_of(data)
+    height, width = ground.shape[:2]
+    canvas = ground.repeat(2, axis=0).repeat(2, axis=1)
+    at = []
+    for lat, lon in line:
+        x, y = pixel_of(lat, lon, zoom)
+        at.append(((x / 256 - column) * width * 2, (y / 256 - row) * height * 2))
+    rails = Stroke(line, _LINE, 1.5, rails=True)
+    lines = _visible(canvas, at)
+    for casing in (True, False):
+        _stroke(canvas, lines, rails, casing=casing)
+    return _png(canvas.reshape(height, 2, width, 2, 3).mean(axis=(1, 3)))
+
+
 # --- drawing ----------------------------------------------------------------
 
 
@@ -493,6 +512,7 @@ __all__ = [
     "Rendered",
     "Stroke",
     "draw",
+    "mark_tile",
     "pixels_of",
     "render_route",
     "sheet_segments",

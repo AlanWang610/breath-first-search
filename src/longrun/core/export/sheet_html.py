@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.tiles import USGS_TOPO
 from longrun.core.export.attribution import render as render_attribution
+from longrun.core.export.attribution import sources_of
 from longrun.core.export.sheet_md import sections, title_of
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
@@ -680,7 +681,7 @@ def render_html(plan: Plan, pacing_caveats: list[str] | None = None) -> str:
 
 {html_of(words["manifest"])}
 
-<footer>{_e(render_attribution([e.source for e in plan.coverage.checked()]))}{_credits(plan)}
+<footer>{_e(render_attribution(sources_of(plan)))}{_credits(plan)}
 Map drawn by MapLibre GL JS (BSD 3-Clause), carried in this file.</footer>
 </main>
 {_scripts(plan)}</body></html>

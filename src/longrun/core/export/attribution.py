@@ -453,6 +453,12 @@ def unattributed(sources: list[str]) -> list[str]:
     return sorted({s for s in sources if licence_for(s) is None})
 
 
+def sources_of(plan: Plan) -> list[str]:
+    """Every source a plan drew on: the ones it checked, and the photos a model was shown."""
+    looked = ["usgs_national_map"] if plan.observations else []
+    return [entry.source for entry in plan.coverage.checked()] + looked
+
+
 def credits(plan: Plan) -> str:
     """Who the map data in an exported course belongs to, on one line (scope 14).
 

@@ -30,6 +30,7 @@ never chooses (ADR 0019): it writes the sentence, and the arithmetic picks.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -47,8 +48,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from longrun.core.models.context import Budget, ScorerContext
     from longrun.core.models.geometry import Route, Segment
-    from longrun.core.models.measurement import Flag
-    from longrun.core.models.plan import Manifest, SnapshotPins
+    from longrun.core.models.measurement import Flag, ScorerResult
+    from longrun.core.models.plan import Manifest, Observation, SnapshotPins
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.models.request import PlanRequest
     from longrun.core.models.routing import CueSheet
@@ -95,6 +96,13 @@ class UpdateProposer(Protocol):
     def propose(self, statement: str, profile: PreferenceProfile) -> dict[str, Any] | None: ...
 
 
+#: Step 8's vision spot check: the line, the flagged segments worst first, the results and the
+#: context whose budget holds the tile cap. It observes and never scores.
+SpotCheck = Callable[
+    ["Route", "list[Segment]", "list[ScorerResult]", "ScorerContext"], "list[Observation]"
+]
+
+
 @dataclass(frozen=True)
 class CallSites:
     """The fixed points at which a model may be called (scope 4.1).
@@ -106,6 +114,8 @@ class CallSites:
     intent: IntentParser | None = None
     describe: Describer | None = None
     propose_update: UpdateProposer | None = None
+    #: Scope 8.1 step 8. `None` is "nothing looks at imagery", which the manifest says.
+    spot_check: SpotCheck | None = None
 
 
 #: What every golden route and every test runs with.
@@ -124,9 +134,10 @@ def call_sites_from_env(budget: Budget | None = None) -> CallSites:
     if not settings_from_env().available:
         return NO_MODEL
 
+    from longrun.agent.spot_check import spot_checker
     from longrun.agent.tradeoffs import describer
 
-    return CallSites(describe=describer(budget))
+    return CallSites(describe=describer(budget), spot_check=spot_checker())
 
 
 @dataclass(frozen=True)
@@ -172,7 +183,8 @@ def plan_route(
         return LoopOutcome(scratchpad=pad)
 
     manifest = pad.manifest
-    _note_imagery(manifest)
+    if sites.spot_check is None:
+        _note_imagery(manifest)
 
     scored = _score(pad, request, ctx, start_at=start_at, router=router, manifest=manifest)
 
@@ -224,8 +236,10 @@ def plan_route(
     pad.status = "complete"
     # Last, because only now is this the line the runner gets.
     cues = cues_for(scored.route, router)
+    observations = _spot_check(pad, ctx, sites, manifest)
     record_spend(manifest, ctx.budget)
     plan = _finish(pad, request, scored, manifest, cues)
+    plan = plan.model_copy(update={"observations": observations})
     return LoopOutcome(scratchpad=pad, plan=plan, scored=scored)
 
 
@@ -345,11 +359,9 @@ def _note_imagery(manifest: Manifest) -> None:
     nothing, which is scope 3.6's whole subject.
 
     The note names the blocker that is actually binding. It used to say "no imagery provider
-    is configured", which stopped being true when ADR 0023 configured one - and `imagery_tile`
-    now fetches a tile. What step 8 still lacks is something to *look* at the tile: scope
-    8.1 calls it a vision spot-check, and none of the four model call sites is a vision one.
-    That blocker holds whichever provider is set, including none, so the note cannot go
-    stale the next time the provider changes.
+    is configured", which stopped being true when ADR 0023 configured one, and then that no
+    call site looked at a tile, which stopped being true in M34 (ADR 0083). What is missing
+    now is the model: this is only reached when nothing in this process can look at one.
     """
     note = "step 8 skipped: no vision call site looks at imagery"
     if note not in manifest.degradation:
@@ -541,6 +553,25 @@ def _adopted(winner: str | None, field: list[Candidate]) -> str | None:
     return winner
 
 
+def _spot_check(
+    pad: Scratchpad, ctx: ScorerContext, sites: CallSites, manifest: Manifest
+) -> list[Observation]:
+    """Scope 8.1 step 8, on the line the rounds ended with. It may fail and never stop a plan."""
+    if sites.spot_check is None or pad.route is None:
+        return []
+    by_id = {segment.id: segment for segment in pad.segments}
+    worst: dict[str, Segment] = {}
+    for item in rank_flags(pad.results, pad.segments, _total(pad)):
+        if (segment := by_id.get(item.flag.segment_id)) is not None:
+            worst.setdefault(segment.id, segment)
+    try:
+        # Every one of them: which are worth a photo, and how many, is the checker's to say.
+        return list(sites.spot_check(pad.route, list(worst.values()), pad.results, ctx))
+    except Exception as exc:  # noqa: BLE001 - an optional look; the plan is not optional
+        manifest.degradation.append(f"step 8 stopped: {exc}")
+        return []
+
+
 def _finish(
     pad: Scratchpad,
     request: PlanRequest,
@@ -578,6 +609,7 @@ __all__ = [
     "MAX_ROUNDS",
     "NO_MODEL",
     "CallSites",
+    "SpotCheck",
     "Describer",
     "IntentParser",
     "IntentUnavailable",

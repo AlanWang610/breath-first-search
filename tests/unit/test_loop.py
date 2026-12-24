@@ -23,13 +23,14 @@ from typing import Any
 import pytest
 
 from longrun.agent import loop
-from longrun.agent.loop import NO_MODEL, plan_route
+from longrun.agent.loop import NO_MODEL, CallSites, plan_route
 from longrun.core.data.cache import SqliteCache
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+from longrun.core.models.plan import Observation, Plan
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.pipeline import ScoredRoute
 from longrun.core.plan.scratchpad import Scratchpad
@@ -216,7 +217,7 @@ def test_a_plan_says_which_vector_drew_it_on_both_sheets(tmp_path: Path, improvi
     assert "- Drawn with: fitted for runner-1 from 50 pairs: lts3=0.25" in render_markdown(
         outcome.plan
     )
-    assert "Drawn with fitted for runner-1 from 50 pairs: lts3=0.25." in render_html(outcome.plan)
+    assert "Drawn with: fitted for runner-1 from 50 pairs: lts3=0.25" in render_html(outcome.plan)
 
 
 def test_a_plan_nobody_said_was_drawn_says_nothing_about_a_vector(
@@ -600,9 +601,59 @@ def test_the_model_writes_the_comparison_and_not_the_choice(tmp_path: Path, tied
 
 
 def test_the_imagery_step_is_reported_rather_than_skipped(tmp_path: Path, improving: None) -> None:
-    """Scope 8.1 step 8 is a vision spot-check and there is no vision call site, whatever
-    tile provider is configured. A step that is not run and not mentioned is
-    indistinguishable from one that found nothing."""
+    """With no model there is no vision call site, whatever tile provider is configured. A
+    step that is not run and not mentioned is indistinguishable from one that found nothing."""
     outcome = plan_route(_request(), _ctx(tmp_path), start_at=START, route=_route())
 
     assert any("step 8" in note for note in outcome.scratchpad.manifest.degradation)
+
+
+def test_the_spot_check_sees_the_flagged_segments_of_the_finished_line(
+    tmp_path: Path, improving: None
+) -> None:
+    """ADR 0083: it looks after the rounds are done, and what it says is stored and moves
+    nothing."""
+    seen: list[str] = []
+
+    def look(route: Any, segments: Any, results: Any, ctx: Any) -> list[Observation]:
+        seen.extend(s.id for s in segments)
+        return [
+            Observation(
+                segment_id=segments[0].id,
+                question="Is there a sidewalk?",
+                answer="Yes.",
+                confidence=0.4,
+                provider="stub",
+                reason="sidewalk not tagged",
+            )
+        ]
+
+    def run(sites: CallSites) -> Plan:
+        plan = plan_route(
+            _request(), _ctx(tmp_path), start_at=START, route=_route(), sites=sites
+        ).plan
+        assert plan is not None
+        return plan
+
+    looked, blind = run(CallSites(spot_check=look)), run(CallSites())
+    assert seen and looked.observations[0].segment_id == seen[0]
+    assert set(seen) == {f.segment_id for f in looked.residual_flags}
+    assert looked.residual_flags == blind.residual_flags
+    assert not any("step 8 skipped" in note for note in looked.manifest.degradation)
+
+
+def test_a_spot_check_that_breaks_costs_the_look_and_not_the_plan(
+    tmp_path: Path, improving: None
+) -> None:
+    def broken(*_: Any) -> list[Observation]:
+        raise RuntimeError("no eyes")
+
+    plan = plan_route(
+        _request(),
+        _ctx(tmp_path),
+        start_at=START,
+        route=_route(),
+        sites=CallSites(spot_check=broken),
+    ).plan
+    assert plan is not None and plan.observations == []
+    assert "step 8 stopped: no eyes" in plan.manifest.degradation

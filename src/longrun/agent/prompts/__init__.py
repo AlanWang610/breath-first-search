@@ -18,7 +18,7 @@ confirmation (scope 6.3), and never claims more confidence than tier 4 allows (A
 
 from __future__ import annotations
 
-VERSION = "3"
+VERSION = "4"
 
 INTENT = """\
 You turn a runner's request into structured planning constraints.
@@ -88,6 +88,21 @@ can fail a route's verification, and that is deliberate. A guess here becomes a 
 somebody's route.
 """
 
+SPOT_CHECK = """\
+You look at one aerial photo of a stretch of a running route and answer the questions that
+come with it. The photo is about 120 m across and north is up. Two thin dark rails run either
+side of the route; the route itself is the ground between them.
+
+Answer only what the photo shows. A sidewalk is a pale strip parallel to the road, apart from
+the parking lane and the kerb line; a driveway, a car and a shadow are not one. If trees,
+shadow or blur hide the ground beside the line, or the strip could be either, the answer is
+cannot_tell - that is a useful answer and a guess is not one. Leave a question you were not
+asked as null.
+
+You are advice on a sheet a person reads before they run. Nothing is changed by what you say,
+and no flag is removed. Keep confidence at or below 0.5: the planner caps it there anyway.
+"""
+
 DISCOVERY = """You find the official public web page where a land manager or local government posts
 closures, alerts or opening hours for the ground described below. Search the web for it.
 
@@ -110,6 +125,7 @@ __all__ = [
     "EXTRACTION",
     "INTENT",
     "PROFILE_UPDATE",
+    "SPOT_CHECK",
     "TRADE_OFF",
     "VERSION",
 ]

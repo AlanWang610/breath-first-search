@@ -310,13 +310,17 @@ def record_spend(manifest: Manifest, budget: Budget) -> None:
     """
     manifest.api_calls_used = budget.api_calls_used
     manifest.imagery_tiles_used = budget.imagery_tiles_used
-    # Tier-4 readings happen inside scoring, and both pools are model calls the plan made.
-    manifest.model_calls_used = budget.model_calls_used + budget.extraction_calls_used
+    # Three pools, and all three are model calls the plan made.
+    manifest.model_calls_used = (
+        budget.model_calls_used + budget.extraction_calls_used + budget.spot_checks_used
+    )
     manifest.model_tokens_used = budget.model_tokens_used
     manifest.caps = {
         "api_calls": budget.api_calls_max,
         "imagery_tiles": budget.imagery_tiles_max,
-        "model_calls": budget.model_calls_max + budget.extraction_calls_max,
+        "model_calls": (
+            budget.model_calls_max + budget.extraction_calls_max + budget.spot_checks_max
+        ),
         **({"seconds": budget.latency_budget_s} if budget.latency_budget_s else {}),
     }
     for note in budget.degradation:

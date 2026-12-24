@@ -99,6 +99,10 @@ class Budget:
     #: against a 180-second plan: the first plan in an area pays, later ones replay.
     extraction_calls_max: int = 6
     extraction_calls_used: int = 0
+    #: Aerial photos a model may be shown for one plan (scope 7.9's "~10", ADR 0083). Its own
+    #: pool for `extraction_calls_max`'s reason, and the same ten as the tiles it looks at.
+    spot_checks_max: int = 10
+    spot_checks_used: int = 0
     api_calls_used: int = 0
     imagery_tiles_used: int = 0
     raster_windows_used: int = 0
@@ -159,6 +163,13 @@ class Budget:
                 f"tier-4 extraction budget exhausted ({self.extraction_calls_max} readings)"
             )
         self.extraction_calls_used += 1
+        self.model_tokens_used += max(0, tokens)
+
+    def spend_spot_check(self, tokens: int = 0) -> None:
+        """Charge one look at an aerial photo, from its own pool (ADR 0083)."""
+        if self.spot_checks_used >= self.spot_checks_max:
+            raise BudgetExceeded(f"spot-check budget exhausted ({self.spot_checks_max} photos)")
+        self.spot_checks_used += 1
         self.model_tokens_used += max(0, tokens)
 
     def check_deadline(self) -> None:
