@@ -415,3 +415,15 @@ def test_the_services_command_says_where_things_are_and_what_was_not_checked() -
     assert "km  water" in result.output and "toilet" not in result.output
     assert "longest stretch without water" in result.output
     assert "not checked: no places layer" in result.output
+
+
+def test_the_services_command_with_no_layers_says_so_and_does_not_crash(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+
+    result = CliRunner().invoke(
+        app, ["services", str(KC / "route.gpx"), "--fixtures", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.exception
+    assert "not checked: no amenities layer: services not established" in result.output
