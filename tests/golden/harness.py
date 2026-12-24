@@ -14,13 +14,16 @@ network being up.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from unittest import mock
 
 from typer.testing import CliRunner
 
 from longrun.cli.main import app
+from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan
 from longrun.core.plan.scratchpad import Scratchpad
 from longrun.goldens import UNREACHABLE_ROUTER, golden_args, load_request
@@ -30,6 +33,14 @@ ROUTES_DIR = Path(__file__).parent / "routes"
 # `UNREACHABLE_ROUTER` and `load_request` are re-exported: they moved to `longrun.goldens`
 # in M23.2, when `longrun label show` became a second runner of these directories.
 __all__ = ["UNREACHABLE_ROUTER", "load_request"]
+
+#: How long one golden may run, in place of the 180 s a real plan gets (scope 6.4).
+#:
+#: A golden says what the scorers say, not how fast the machine is. At 180 s a slow Windows
+#: runner skipped the last scorers of a plan and failed the comparison: nine goldens on #33,
+#: and one on #34 at 182 s. Still a limit, so a loop that never ends fails by name well
+#: inside CI's 30 minutes. How fast a plan is has its own tests (`test_raycast_budget.py`).
+GOLDEN_LATENCY_BUDGET_S = 900.0
 
 #: Every file a golden route directory must carry. `route.gpx` is the geometry,
 #: `request.yaml` the pinned request, `profile.yaml` the preferences in force,
@@ -108,6 +119,23 @@ def route_names() -> list[str]:
     return sorted(d.name for d in ROUTES_DIR.iterdir() if (d / "request.yaml").exists())
 
 
+@contextmanager
+def patient_deadline() -> Iterator[None]:
+    """Hold plans to `GOLDEN_LATENCY_BUDGET_S` while this is open.
+
+    At `check_deadline` because every deadline is asked there, whichever command built the
+    budget, and from here so that nothing a user can set turns the real limit off.
+    """
+    real = Budget.check_deadline
+
+    def check(self: Budget) -> None:
+        if self.elapsed_s > GOLDEN_LATENCY_BUDGET_S:
+            real(self)
+
+    with mock.patch.object(Budget, "check_deadline", check):
+        yield
+
+
 def run(directory: Path, out_dir: Path) -> GoldenRun:
     """Invoke the CLI over a route directory and read back what it wrote.
 
@@ -126,7 +154,8 @@ def run(directory: Path, out_dir: Path) -> GoldenRun:
     quietly reaching a GraphHopper somebody happens to be running.
     """
     args = golden_args(directory, out_dir)
-    result = CliRunner().invoke(app, args, env={"LONGRUN_OFFLINE": "1"})
+    with patient_deadline():
+        result = CliRunner().invoke(app, args, env={"LONGRUN_OFFLINE": "1"})
     if result.exit_code != 0:
         raise GoldenError(
             f"`longrun {args[0]}` exited {result.exit_code} on {directory.name}:\n"
