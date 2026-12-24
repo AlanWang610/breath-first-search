@@ -30,27 +30,43 @@ class NetworkAccessError(RuntimeError):
 
 @pytest.fixture(autouse=True)
 def _block_network(request: pytest.FixtureRequest) -> Iterator[None]:
-    """Fail non-`network` tests that open an off-host socket."""
+    """Fail non-`network` tests that open an off-host socket.
+
+    Refused by name before DNS is asked, as well as by address: one host has several addresses
+    and hands them out in turn, so a sheet that quotes the refusal would differ between runs.
+    """
     if request.node.get_closest_marker("network"):
         yield
         return
 
     real_connect = socket.socket.connect
+    real_getaddrinfo = socket.getaddrinfo
+
+    def refuse(host: object) -> NetworkAccessError:
+        return NetworkAccessError(
+            f"blocked connection to {host!r}: mark the test `network`, or serve it "
+            f"from the cache in offline mode"
+        )
 
     def guarded(self: socket.socket, address, *args, **kwargs):  # type: ignore[no-untyped-def]
         host = address[0] if isinstance(address, tuple) else address
         if str(host) not in _ALLOWED_HOSTS:
-            raise NetworkAccessError(
-                f"blocked connection to {host!r}: mark the test `network`, or serve it "
-                f"from the cache in offline mode"
-            )
+            raise refuse(host)
         return real_connect(self, address, *args, **kwargs)
 
+    def guarded_getaddrinfo(host, *args, **kwargs):  # type: ignore[no-untyped-def]
+        name = host.decode() if isinstance(host, bytes) else host
+        if name and name not in _ALLOWED_HOSTS:
+            raise refuse(name)
+        return real_getaddrinfo(host, *args, **kwargs)
+
     socket.socket.connect = guarded  # type: ignore[method-assign]
+    socket.getaddrinfo = guarded_getaddrinfo
     try:
         yield
     finally:
         socket.socket.connect = real_connect  # type: ignore[method-assign]
+        socket.getaddrinfo = real_getaddrinfo
 
 
 @pytest.fixture(autouse=True)
