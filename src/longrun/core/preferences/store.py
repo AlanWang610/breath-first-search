@@ -17,14 +17,17 @@ remember to re-check.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import ValidationError
 
-from longrun.core.models.profile import PreferenceEntry, PreferenceProfile
+from longrun.core.models.profile import PreferenceEntry, PreferenceProfile, Provenance
 from longrun.core.preferences.floors import check_traffic_tolerance, check_water_gap
 
 DEFAULTS_PATH = Path(__file__).with_name("defaults.yaml")
@@ -145,6 +148,69 @@ def save_entry(
     staging.write_text(text, encoding="utf-8", newline="")
     staging.replace(target)
     return target
+
+
+#: A surface preference said out loud and given no strength. The shipped entry's 0.1 belongs
+#: to `mixed`, which flags nothing; carried onto "I like dirt" it would weigh a tenth of it.
+STATED_SURFACE_WEIGHT = 0.5
+
+#: What each plain number may be when somebody states it. The model accepts any float, so a
+#: file kept by hand still loads; a value typed at a prompt is worth refusing with a reason.
+_STATED_RANGE: dict[str, tuple[float, float]] = {
+    "water_gap_max_min": (1.0, float("inf")),
+    "toilet_gap_max_min": (1.0, float("inf")),
+    "carry_capacity_ml": (0.0, float("inf")),
+    "traffic_tolerance": (1.0, float("inf")),
+    "detour_tolerance_pct": (0.0, 100.0),
+    "stops_tolerance": (0.0, float("inf")),
+    "scenery_vs_directness": (-1.0, 1.0),
+}
+
+
+def state_entry(
+    profile: PreferenceProfile,
+    key: str,
+    value: Any,
+    weight: float | None = None,
+    on: date | None = None,
+) -> PreferenceProfile:
+    """The profile with one axis set to what the runner said, as `stated`. Writes nothing.
+
+    `value` may name part of an axis that has parts - `{"hot": -1}` leaves `cool` and
+    `pivot_c` as they were - because that is how people say things. The result has been
+    validated and has passed the safety floors; `save_entry` is what puts it on disk, once
+    the runner has confirmed it.
+
+    Raises `ProfileError` for a key or a value that is not one, `FloorViolation` for one that
+    would loosen a safety floor.
+    """
+    if key not in PreferenceProfile.model_fields or key == "version":
+        raise ProfileError(f"unknown preference {key!r}")
+    current: PreferenceEntry[Any] = getattr(profile, key)
+    if isinstance(value, dict) and hasattr(current.value, "model_dump"):
+        unknown = set(value) - set(type(current.value).model_fields)
+        if unknown:
+            raise ProfileError(f"{key} has no part called {', '.join(sorted(unknown))}")
+        value = {**current.value.model_dump(), **value}
+    if weight is None:
+        weight = current.weight
+        if key == "surface" and current.provenance < Provenance.STATED:
+            weight = 0.1 if value == "mixed" else STATED_SURFACE_WEIGHT
+
+    entry = {"value": value, "weight": weight, "provenance": Provenance.STATED, "updated": on}
+    try:
+        stated = PreferenceProfile.model_validate({**profile.model_dump(), key: entry})
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first["loc"][2:])
+        raise ProfileError(f"{key}{'.' + where if where else ''}: {first['msg']}") from exc
+
+    low, high = _STATED_RANGE.get(key, (float("-inf"), float("inf")))
+    number = getattr(stated, key).value
+    if key in _STATED_RANGE and not (math.isfinite(number) and low <= number <= high):
+        limit = f"at least {low:g}" if high == float("inf") else f"between {low:g} and {high:g}"
+        raise ProfileError(f"{key} must be {limit}, not {number:g}")
+    return _check_floors(stated)
 
 
 def apply_overrides(profile: PreferenceProfile, overrides: dict[str, Any]) -> PreferenceProfile:
