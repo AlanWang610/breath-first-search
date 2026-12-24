@@ -190,8 +190,12 @@ def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteAlert
     headers = {"User-Agent": agent, "Accept": "application/geo+json"}
     args = alert_args(site.lat, site.lon, day)
 
+    # Its own service, not `NWS_ROOT`: a gridpoint that answers 500 says nothing about whether
+    # a flood warning is in force. A host that hangs costs one more timeout, no more.
+    service = f"{NWS_ROOT}/alerts"
+
     def produce() -> Any:
-        return ask(ctx, NWS_ROOT, lambda: _get_json(f"{NWS_ROOT}/alerts", args, headers))
+        return ask(ctx, service, lambda: _get_json(service, args, headers))
 
     try:
         payload = fetch(ctx.cache, "nws.alerts", args, day, produce)
