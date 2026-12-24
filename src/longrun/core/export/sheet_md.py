@@ -300,11 +300,10 @@ def _manifest_section(plan: Plan) -> list[str]:
 
 
 def _attribution_section(plan: Plan) -> list[str]:
-    sources = [entry.source for entry in plan.coverage.checked()]
     from longrun.core.export.departures import feed_credits
 
     credits = "".join(f"\n- {line}" for line in feed_credits(plan))
-    return ["## Attribution", "", attribution.render(sources) + credits, ""]
+    return ["## Attribution", "", attribution.render(attribution.sources_of(plan)) + credits, ""]
 
 
 def _cue_section(plan: Plan) -> list[str]:

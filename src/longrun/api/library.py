@@ -316,12 +316,11 @@ def _export(path: Path, fmt: Any, version: int | None) -> Any:
 
 def _attribution(path: Path) -> dict[str, Any]:
     from longrun.agent.edits import load_plan
-    from longrun.core.export.attribution import attributions_for, unattributed
+    from longrun.core.export.attribution import attributions_for, sources_of, unattributed
     from longrun.core.export.departures import feed_credits
 
     plan = load_plan(path)
-    # What was read and not what was asked for, which is what the printed sheet credits.
-    sources = [entry.source for entry in plan.coverage.checked()]
+    sources = sources_of(plan)
     owed = attributions_for(sources)
     return {
         "sources": [
