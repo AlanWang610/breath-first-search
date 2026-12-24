@@ -16,7 +16,7 @@ caller outside this package that needs a route frame wants `core.geo`, not this.
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
@@ -35,6 +35,9 @@ from longrun.core.models.geometry import Route, Segment
 from longrun.core.routing.lts import AADT_COLUMNS, aadt_of
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Sequence
+    from datetime import datetime
+
     from longrun.core.models.context import ScorerContext
 
 
@@ -235,6 +238,15 @@ class RouteFrame:
         return self.line.project(near_route) * self._scale, offset_m
 
 
+def eta_at(route: Route, etas: Sequence[datetime], cum_m: float) -> datetime:
+    """When the runner reaches this distance along the route, at the nearest route point."""
+    points = route.points
+    after = bisect_left(points, cum_m, key=lambda p: p.cum_dist_m)
+    near = range(max(0, after - 1), min(len(points), after + 1))
+    index = min(near, key=lambda i: abs(points[i].cum_dist_m - cum_m))
+    return etas[min(index, len(etas) - 1)]
+
+
 def segment_at(segments: list[Segment], cum_m: float) -> Segment | None:
     """The segment containing a distance-along-route, or None when it falls outside."""
     if not segments:
@@ -256,6 +268,7 @@ __all__ = [
     "WAY_ID_COLUMN",
     "RouteFrame",
     "aadt_of",
+    "eta_at",
     "frame_tags",
     "frame_tags_by_way",
     "row_tags",

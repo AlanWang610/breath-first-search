@@ -45,13 +45,16 @@ jurisdiction has not been cleared. `kc-stateline` skips it with four of nine una
 route whose jurisdictions were all answered by a real feed, so it is the only one that
 exercises the passing branch.
 
-**The three zeros are three different facts and the sheet keeps them apart.** `crossings: 0`
+**The zeros are different facts and the sheet keeps them apart.** `crossings: 0`
 and `stop_density.stops: 0` are measurements — `nodes` was frozen, read, and holds 7 features
 here, none of them a crossing or a stop. `transit.stops_in_corridor: 0` is also a measurement:
 `transit_stops.gpkg` exists and is empty because there is no agency in Shannon County.
-`cell_coverage` is neither — it is `NOT CHECKED`, and its reason names the errand: *"the FCC
-mobile coverage download is a manual step and no region build has loaded one"*. Scope §3.6
-asks for that distinction and this is the only route where all three appear at once.
+AirNow's two lines are neither — both are `NOT CHECKED`, because no reporting area or monitor is
+within reach of Shannon County, and Open-Meteo's model answers alone.
+
+**`cell_coverage` is one carrier deep.** `dark_fraction` is 0 because AT&T filed all of it; a
+runner on Verizon has no mapped signal from end to end and one on T-Mobile loses 8.1 km
+(ADR 0076). That is what `longest_gap_by_carrier` is for.
 
 **47.3% unpaved is a first.** Every other real golden reports `unpaved_fraction: 0.0`; only
 hand-written `synthetic-hazards` has any, because somebody typed the tag. So the unpaved

@@ -1,19 +1,19 @@
-"""AQI and PM2.5 along the corridor at arrival time (scope 7.4).
+"""AQI forecast and current PM2.5 along the corridor (scope 7.4).
 
-Measurement only. Scope §8.3's threshold table has no air-quality row, so nothing here
-flags: what an AQI of 130 *means* for a given runner is not something this project has been
-told, and inventing a threshold would be attaching a sign to a measurement — the one thing
-scope §3.2 forbids a scorer to do.
+Measurement only. Scope 8.3's threshold table has no air-quality row, so nothing here flags:
+what an AQI of 130 *means* for a given runner is not something this project has been told, and
+inventing a threshold would be attaching a sign to a measurement - the one thing scope 3.2
+forbids a scorer to do.
 
-The source is Open-Meteo rather than the AirNow the scope names, per ADR 0006, and the
-coverage entry says so on every plan. That is not a footnote: AirNow reports what monitors
-measured and Open-Meteo publishes a model, and a reader deciding whether to run on a smoky
-day should know which they are looking at.
+Two questions, answered separately because they are about different times (ADR 0075):
 
-The ETAs below are naive local and `RouteAirQuality.at_distance` converts them to the naive
-UTC instants the series is stored on (ADR 0045). It did not until ADR 0045, so every plan read
-the AQI of the wrong hour — the same bug as `microclimate`'s, from the same `timezone=UTC`
-request, and fixed in the same one place rather than twice.
+* **The AQI to expect.** `us_aqi` is the local agency's own forecast for the date where AirNow
+  carries a number for it, else Open-Meteo's model at the arrival hour. `aqi_source` says
+  which, and `modelled_us_aqi` is always the model's: a day's forecast has no hours in it, and
+  the model does.
+* **The PM2.5 now.** `observed_pm2_5_ug_m3` is the nearest AirNow monitor's latest hour, and
+  `sensor_pm2_5_ug_m3` the nearest PurpleAir sensor's where the user has a key. Neither is a
+  forecast, and `observed_at_utc` says when it was.
 """
 
 from __future__ import annotations
@@ -21,6 +21,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from longrun.core.data.air import route_air_quality
+from longrun.core.data.airnow import AREA_RADIUS_M, AirNow, as_utc_label, route_airnow
+from longrun.core.data.purpleair import PurpleAir, route_purpleair
+from longrun.core.geo.gpx import haversine_m
+from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 from longrun.core.scorers.base import unavailable
@@ -33,6 +37,13 @@ if TYPE_CHECKING:  # pragma: no cover
 
 name = "air_quality"
 
+AIRNOW = "AirNow forecast"
+MODEL = "Open-Meteo (CAMS model)"
+
+#: A forecast for a metro area is not a reading beside the road, and a model less so.
+AIRNOW_CONFIDENCE = 0.8
+MODEL_CONFIDENCE = 0.6
+
 
 def air_quality(
     route: Route,
@@ -44,26 +55,58 @@ def air_quality(
     if not etas:
         return unavailable(name, "no ETA vector: air quality is only defined at a time")
 
-    air = route_air_quality(route, ctx, etas[0].date())
+    day = etas[0].date()
+    air = route_air_quality(route, ctx, day, etas=etas)
+    airnow = route_airnow(route, ctx, day, air.utc_offset_hours)
+    purpleair = route_purpleair(route, ctx, day)
+
     result = ScorerResult(name=name)
-    aqi_values: list[float] = []
+    expected: list[float] = []
+    observed: list[float] = []
+    sources: set[str] = set()
+    areas: set[str] = set()
 
     for segment in segments:
         when = etas[segment.start_idx] if segment.start_idx < len(etas) else etas[0]
+        middle = route.points[(segment.start_idx + segment.end_idx) // 2]
         centre = segment.cum_start_m + segment.length_m / 2.0
         reading = air.at_distance(centre, when)
-        if reading is not None and reading.us_aqi is not None:
-            aqi_values.append(reading.us_aqi)
+        modelled = None if reading is None else reading.us_aqi
+
+        area = airnow.area_near(middle.lat, middle.lon)
+        monitor = airnow.monitor_near(middle.lat, middle.lon)
+        sensor = purpleair.near(middle.lat, middle.lon)
+
+        aqi, source, confidence = modelled, MODEL, MODEL_CONFIDENCE
+        if area is not None:
+            areas.add(area.area)
+            if area.aqi is not None:
+                aqi, source, confidence = area.aqi, AIRNOW, AIRNOW_CONFIDENCE
+        if aqi is not None:
+            expected.append(aqi)
+            sources.add(source)
+        if monitor is not None:
+            observed.append(monitor.pm2_5)
 
         result.measurements.append(
             SegmentMeasurement(
                 segment_id=segment.id,
                 values={
-                    "us_aqi": None if reading is None else reading.us_aqi,
+                    "us_aqi": aqi,
+                    "aqi_source": None if aqi is None else source,
+                    "aqi_category": None if area is None else area.category,
+                    "modelled_us_aqi": modelled,
                     "pm2_5_ug_m3": None if reading is None else reading.pm2_5,
                     "pm10_ug_m3": None if reading is None else reading.pm10,
+                    "observed_pm2_5_ug_m3": None if monitor is None else monitor.pm2_5,
+                    "monitor_km": None
+                    if monitor is None
+                    else round(
+                        haversine_m(middle.lat, middle.lon, monitor.lat, monitor.lon) / 1000, 1
+                    ),
+                    "sensor_pm2_5_ug_m3": None if sensor is None else sensor.pm2_5,
                 },
-                confidence=1.0 if reading is not None else 0.0,
+                confidence=confidence if aqi is not None else 0.0,
             )
         )
 
@@ -71,17 +114,59 @@ def air_quality(
         SegmentMeasurement(
             segment_id=ROUTE_SUMMARY_ID,
             values={
-                "max_us_aqi": max(aqi_values) if aqi_values else None,
-                "mean_us_aqi": (sum(aqi_values) / len(aqi_values)) if aqi_values else None,
+                "max_us_aqi": max(expected) if expected else None,
+                "mean_us_aqi": (sum(expected) / len(expected)) if expected else None,
+                "max_observed_pm2_5_ug_m3": max(observed) if observed else None,
+                "observed_at_utc": airnow.observed_at.isoformat()
+                if observed and airnow.observed_at
+                else None,
+                "reporting_area": "; ".join(sorted(areas)) or None,
                 "sites": len(air.sites),
                 "sites_answered": sum(1 for s in air.sites if s.hours),
-                "source": "open-meteo (CAMS model)",
+                "source": " and ".join(sorted(sources)) or None,
             },
-            confidence=1.0 if air.answered else 0.0,
+            confidence=1.0 if expected else 0.0,
         )
     )
     result.coverage.extend(air.coverage())
+    result.coverage.extend(_airnow_coverage(airnow, areas, bool(observed)))
+    result.coverage.append(_purpleair_coverage(purpleair))
     return result
+
+
+def _airnow_coverage(airnow: AirNow, areas: set[str], observed: bool) -> list[CoverageEntry]:
+    """Two lines: the forecast and the monitors fail separately, and mean separate things."""
+    agencies = sorted({a.agency for a in airnow.areas if a.area in areas and a.agency})
+    credit = f"; data from {', '.join(agencies)}" if agencies else ""
+    far = f"no reporting area within {AREA_RADIUS_M / 1000:.0f} km has a forecast for this date"
+    forecast = CoverageEntry(
+        source="airnow",
+        kind="aqi_forecast",
+        checked=bool(areas),
+        reason=f"forecast for {'; '.join(sorted(areas))}{credit}"
+        if areas
+        else airnow.forecast_reason or far,
+    )
+    when = "" if airnow.observed_at is None else f" at {as_utc_label(airnow.observed_at)}"
+    monitors = CoverageEntry(
+        source="airnow",
+        kind="pm2_5_observed",
+        checked=observed,
+        reason=f"nearest monitor{when}; preliminary, not a forecast"
+        if observed
+        else airnow.observed_reason or "no PM2.5 monitor within reach of the route",
+    )
+    return [forecast, monitors]
+
+
+def _purpleair_coverage(purpleair: PurpleAir) -> CoverageEntry:
+    return CoverageEntry(
+        source="purpleair",
+        kind="pm2_5_observed",
+        checked=bool(purpleair.sensors),
+        reason=purpleair.reason
+        or f"{len(purpleair.sensors)} sensor(s) by the route, with EPA's correction",
+    )
 
 
 score = air_quality

@@ -377,3 +377,33 @@ def test_transit_at_with_no_timetable_is_a_reason_and_not_a_gap(tmp_path: Any) -
     assert answer["checked"] is False
     assert "no timetable is frozen" in answer["reason"]
     assert "blocked_on" not in answer
+
+
+#: Scope 7.4 and 7.7's rows, asked over a golden's fixtures with its cassette and no network.
+ENVIRONMENT = {
+    "heat_stress": ("max_wbgt_c", "nws|open_meteo"),
+    "air_quality": ("max_observed_pm2_5_ug_m3", "airnow"),
+    "cell_coverage": ("longest_gap_by_carrier", "fcc_lte"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(ENVIRONMENT))
+def test_the_environment_tools_answer_from_their_named_sources(name: str) -> None:
+    """ADR 0074-0076 through the door an agent uses, not only through `longrun repair`."""
+    from pathlib import Path
+
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    golden = Path(__file__).resolve().parents[1] / "golden" / "routes" / "synthetic-hazards"
+    settings = ToolSettings(
+        root=golden / "fixtures", cache_path=golden / "cache.sqlite", offline=True
+    )
+    server = build_server(settings)
+    tool = next(t for t in server._tool_manager.list_tools() if t.name == name)
+    answer = tool.fn(gpx_path=str(golden / "route.gpx"), date="2026-09-12", start="07:00")
+
+    measured, source = ENVIRONMENT[name]
+    summary = next(m["values"] for m in answer["measurements"] if m["segment_id"] == "route")
+    assert summary[measured] is not None
+    assert {c["source"] for c in answer["coverage"] if c["checked"]} & set(source.split("|"))

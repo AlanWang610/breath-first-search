@@ -53,3 +53,8 @@ client's cache keys are provider-scoped.
 PurpleAir is a different proposition: §14 records that its data is not redistributable
 under a per-user key, so it cannot be recorded into a committed cassette, and a golden
 route could never replay it.
+
+## Addendum, 2026-12-24: AirNow needs no key
+
+Its API does; the same data is published as files that do not. AirNow is now asked first and
+Open-Meteo's model stands beside it (ADR 0075). PurpleAir is asked where a user has set their key.

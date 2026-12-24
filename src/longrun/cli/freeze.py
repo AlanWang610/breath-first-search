@@ -20,14 +20,16 @@ a fixture that agreed with nothing.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
 
 from longrun.core.data.air import route_air_quality
+from longrun.core.data.airnow import route_airnow
 from longrun.core.data.cache import SqliteCache
+from longrun.core.data.fcc_lte import route_lte
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore, _resolution_m
 from longrun.core.data.forecast import DEFAULT_SPACING_M, route_forecast
 from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, PostGISLayerStore, dsn_from_env
@@ -517,11 +519,17 @@ def freeze_cassette(
             profile=PreferenceProfile(),
             budget=Budget(),
         )
-        forecast = route_forecast(route, ctx, date.date(), spacing_m=spacing_m)
+        # The whole local day, whatever hour the plan starts: west of Greenwich its evening
+        # is the next UTC day, which is a key of its own (ADR 0075).
+        whole_day = [date, date + timedelta(hours=23)]
+        forecast = route_forecast(route, ctx, date.date(), also=whole_day, spacing_m=spacing_m)
         # Air quality is a second endpoint on its own grid, so it is a second set of keys.
         # Recorded here rather than in a separate command because a golden needs both, and
-        # a cassette that carries one and not the other is a route that half-scores.
-        air = route_air_quality(route, ctx, date.date())
+        # a cassette that carries one and not the other is a route that half-scores. PurpleAir
+        # is left out on purpose: its terms forbid passing its data on, and a cassette does.
+        air = route_air_quality(route, ctx, date.date(), etas=whole_day)
+        airnow = route_airnow(route, ctx, date.date(), air.utc_offset_hours)
+        lte = route_lte(route, ctx)
         adapters = (
             _record_adapters(route, ctx, date, readings=with_extraction) if with_adapters else None
         )
@@ -532,6 +540,11 @@ def freeze_cassette(
         state = site.provider if site.hours else f"none ({site.reason})"
         typer.echo(f"  site {site.site.index} at {site.site.cum_dist_m / 1000:.1f} km: {state}")
     typer.echo(f"  air quality: {sum(1 for s in air.sites if s.hours)} of {len(air.sites)} site(s)")
+    typer.echo(
+        f"  airnow: {len(airnow.areas)} area(s) near, {len(airnow.monitors)} PM2.5 monitor(s)"
+        + "".join(f"; {r}" for r in (airnow.forecast_reason, airnow.observed_reason) if r)
+    )
+    typer.echo(f"  lte map: {'; '.join(lte.reasons) or 'read for every carrier'}")
     for line in [*(adapters or []), *(routes or [])]:
         typer.echo(f"  {line}")
     typer.echo(f"wrote {out}: {recorded} key(s), {ctx.budget.api_calls_used} API call(s)")

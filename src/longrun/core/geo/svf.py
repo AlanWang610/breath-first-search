@@ -150,8 +150,8 @@ def corridor_horizons(
         # interpreter lock. A tile lives only as long as its own cast, so what is resident is
         # one tile per thread whatever the route's length (ADR 0003).
         with ThreadPoolExecutor(max_workers=TILE_THREADS) as pool:
-            for spec, skylines in zip(specs, pool.map(cast, specs), strict=True):
-                for index, skyline in zip(spec.point_indices, skylines, strict=True):
+            for spec, cast_here in zip(specs, pool.map(cast, specs), strict=True):
+                for index, skyline in zip(spec.point_indices, cast_here, strict=True):
                     held[keys[fresh[index]]] = skyline
 
     contributions: list[LayerContribution] = []

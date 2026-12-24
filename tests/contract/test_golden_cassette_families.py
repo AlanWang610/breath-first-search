@@ -27,6 +27,8 @@ GOLDENS = Path(__file__).resolve().parents[1] / "golden" / "routes"
 ALLOWED = (
     "open_meteo.",  # forecasts and air quality, CC-BY 4.0 (ADR 0006)
     "nws.",  # the National Weather Service's forecast: US federal, public domain
+    "airnow.",  # the agencies' public AQI rows near the route, credited as preliminary (ADR 0075)
+    "fcc_lte.",  # tiles of the FCC's own 2021 LTE map: US federal, public domain (ADR 0076)
     "graphhopper.",  # routes this project's own router drew from ODbL data
     "adapter.wzdx.",  # CC0 feeds, checked by `test_payload_licences` (ADR 0038)
     "adapter.state511.caltrans",  # the user's named exception (ADR 0059)
@@ -41,6 +43,7 @@ ALLOWED = (
 FORBIDDEN = (
     PAGE_TOOL,  # a page's text carries its publisher's terms
     "discovery.",  # search results are somebody else's index
+    "purpleair.",  # its terms forbid passing the data on (ADR 0075)
 )
 
 

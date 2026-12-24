@@ -6,27 +6,28 @@ no canopy — at **midday on 15 July**. Scope §11's test region 2, and the rout
 revisiting the WBGT formulation.
 
 Where the other two goldens divide the labour between *arithmetically right* and *survives
-real data*, this one answers a **decision**: the ADR chose a temperature-and-humidity-only
-WBGT over Liljegren and said Phoenix in July was the case that would show whether that was
-tolerable. It is:
+real data*, this one stands behind a **decision**. ADR 0004 chose a WBGT from temperature and
+humidity alone and named this case as its test; ADR 0074 replaced it with Liljegren's, which
+knows the sun and the wind, and this is still where hard heat flags have to appear:
 
 | | |
 |---|---|
 | segments above the 30 °C hard floor | **97 of 97** |
-| max WBGT | 31.06 °C at 36 °C / 30% RH |
+| max WBGT | 33.7 °C (the old approximation said 33.2) |
 | shaded fraction | **0.000** |
 | mean sky view factor | 0.999 |
 | peak irradiance | 978 W/m² |
-| confidence on every heat measurement | 0.604 |
 
-Read the last two rows together with the first. The flag detail says *"WBGT 31.0 C at
-36 C / 30% RH, 100% sunlit — a humidity-only WBGT understates this"*, and it is right to:
-978 W/m² of direct sun on an unshaded arterial is precisely the load the formula omits. The
-plan flags the route **and** says its own number is a lower bound. That pairing is the
-whole of what ADR 0004 decided.
+Both formulas clear the floor because the approximation *assumes* strong sun and a light
+wind, which is what this road has. They part company where that is not so - see
+`kc-stateline`, whose 63 soft heat flags at eight on a September morning went away when the
+low sun was measured.
+
+**The air is the other finding.** AirNow's forecast for the day was AQI 154, *Unhealthy*, for
+ozone; Open-Meteo's model, which this golden used to report, says 50 (ADR 0075).
 
 15 July was a **moderate** July day here, not a peak one. The month's hottest hour was
-46.3 °C at 16% RH — 36.6 °C WBGT — so this route clears the floor with the weather nearer
+46.3 °C at 16% RH, so this route clears the floor with the weather nearer
 its median than its extreme, which is what "hard flags in ordinary conditions" means.
 
 ## What is real, and what is missing
