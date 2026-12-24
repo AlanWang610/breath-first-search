@@ -30,6 +30,7 @@ from longrun.core.routing.custom_model import (
 )
 from longrun.core.routing.graphhopper import (
     SUMMARY_DETAILS,
+    WAY_ID_DETAIL,
     path_to_summary,
     path_way_classes,
     route_body,
@@ -197,7 +198,7 @@ def test_summaries_are_recorded_charged_once_and_replayed(tmp_path: Path) -> Non
         again = router.route_summaries([A, B], alternatives=2, name="neutral")
 
     assert len(engine.bodies) == 1 and budget.api_calls_used == 1
-    assert engine.bodies[0]["details"] == list(SUMMARY_DETAILS)
+    assert engine.bodies[0]["details"] == [*SUMMARY_DETAILS, WAY_ID_DETAIL]
     assert engine.bodies[0]["alternative_route.max_paths"] == 2
     assert [s for _, s in first] == [s for _, s in again]
 

@@ -32,7 +32,10 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from math import isfinite
 from typing import TYPE_CHECKING, Any
+
+from shapely.geometry import shape
 
 from longrun.adapters.base import (
     ENTRY_POINT_GROUP,
@@ -690,7 +693,18 @@ def _clipped(result: AdapterResult, polygon: Any) -> AdapterResult:
 
 
 def _extent(geometry: dict[str, Any]) -> tuple[float, float, float, float] | None:
-    """(west, south, east, north) of a GeoJSON geometry, or `None` if it has no points."""
+    """(west, south, east, north) of a GeoJSON geometry, or `None` if it has no points.
+
+    Asked of shapely first: a state's road closures are sixty thousand coordinates, and
+    walking them here for every scoring pass cost as much as the closures scorer did. The
+    walk is for what shapely will not build, which a feed's geometry sometimes is.
+    """
+    try:
+        bounds = shape(geometry).bounds
+    except Exception:  # noqa: BLE001 - whatever is wrong with it, the walk reads what it can
+        bounds = ()
+    if len(bounds) == 4 and all(isfinite(v) for v in bounds):
+        return bounds
     xs: list[float] = []
     ys: list[float] = []
 

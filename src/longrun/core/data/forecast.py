@@ -74,6 +74,7 @@ from bisect import bisect_right
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
+import numpy as np
 from pydantic import BaseModel, Field, PrivateAttr
 
 from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, fetch
@@ -312,6 +313,51 @@ class RouteForecast(BaseModel):
         if site is None or self.utc_offset_hours is None:
             return None
         return site.at(to_utc(when, self.utc_offset_hours))
+
+    def along(
+        self, field: str, cum_dist_m: Sequence[float], etas: Sequence[datetime]
+    ) -> np.ndarray:
+        """`at_distance(...).field` at every place and its ETA at once, NaN where it is None.
+
+        The start-time sweep asks this of every route point at every candidate hour, and one
+        reading at a time that was a sixth of what scoring a detour costs (ADR 0090). The
+        arithmetic is `_blend`'s, for a field that is mixed and not taken from the nearer
+        hour.
+        """
+        out = np.full(len(cum_dist_m), np.nan)
+        sites = [s for s in self.sites if s.hours]
+        if not sites or self.utc_offset_hours is None or not len(cum_dist_m):
+            return out
+        when = np.array(
+            [to_utc(eta, self.utc_offset_hours) for eta in etas], dtype="datetime64[us]"
+        )
+        away = np.abs(
+            np.asarray(cum_dist_m, dtype=float)[:, None] - [s.site.cum_dist_m for s in sites]
+        )
+        nearest = np.argmin(away, axis=1)
+        for index in np.unique(nearest):
+            hours = sorted(sites[index].hours, key=lambda h: h.time)
+            stamps = np.array([h.time for h in hours], dtype="datetime64[us]")
+            values = np.array(
+                [np.nan if (v := getattr(h, field)) is None else v for h in hours], dtype=float
+            )
+            mine = nearest == index
+            asked = when[mine]
+            after = np.searchsorted(stamps, asked, side="right")
+            inside = (after > 0) & (asked <= stamps[-1])
+            later = np.minimum(after, len(hours) - 1)
+            earlier = np.maximum(after - 1, 0)
+            a, b = values[earlier], values[later]
+            span = (stamps[later] - stamps[earlier]).astype(float) / 1e6
+            weight = np.divide(
+                (asked - stamps[earlier]).astype(float) / 1e6,
+                span,
+                out=np.zeros(len(asked)),
+                where=span > 0,
+            )
+            mixed = np.where(np.isnan(a), b, np.where(np.isnan(b), a, a + (b - a) * weight))
+            out[mine] = np.where(inside, mixed, np.nan)
+        return out
 
     def gap_to_nearest_m(self, cum_dist_m: float) -> float | None:
         site = self.nearest(cum_dist_m)
