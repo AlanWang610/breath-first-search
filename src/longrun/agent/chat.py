@@ -861,11 +861,11 @@ def _length(points: Sequence[tuple[float, float]]) -> float:
 def _place(text: str, path: Path, settings: ToolSettings) -> LatLon:
     """A via as `lat,lon`, or a name looked up the way a sentence's places are."""
     from longrun.agent.edits import load_plan
-    from longrun.agent.sentence import resolve_name
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
+    from longrun.core.data.geocode import geocode, to_latlon
+    from longrun.core.geo.gpx import haversine_m
     from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon
-    from longrun.regions.routers import region_specs
 
     if match := re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*", text):
         return LatLon(lat=float(match.group(1)), lon=float(match.group(2)))
@@ -878,18 +878,23 @@ def _place(text: str, path: Path, settings: ToolSettings) -> LatLon:
     with SqliteCache(
         settings.cache_path or cache_path_from_env(), offline=settings.offline
     ) as cache:
-        found = resolve_name(text, Lookups(cache), region_specs())
-    if found.point is None:
-        raise CannotDo(f"{text!r} could not be found: {found.note or 'no match'}")
-    # Nominatim's best "Union Station" may be in another city; a via that far off would draw
-    # a line across the state rather than fail.
-    from longrun.core.geo.gpx import haversine_m
-
+        found = geocode(text, Lookups(cache))
+    if not found.places:
+        raise CannotDo(f"{text!r} could not be found: {found.reason or 'no match'}.")
+    # The nearest of the matches, because there is a Union Station in every other city. A via
+    # that is still far off would draw a line across the state rather than fail.
     route = load_plan(path).route
-    away = min(haversine_m(found.point.lat, found.point.lon, p.lat, p.lon) for p in route.points)
-    if away > max(route.length_m, 5000.0):
-        raise CannotDo(f"the {text!r} that was found is {away / 1000:.0f} km from this route")
-    return found.point
+
+    def away(at: LatLon) -> float:
+        return min(haversine_m(at.lat, at.lon, p.lat, p.lon) for p in route.points)
+
+    nearest = min((to_latlon(place) for place in found.places), key=away)
+    if away(nearest) > max(route.length_m, 5000.0):
+        raise CannotDo(
+            f"The nearest {text!r} that was found is {away(nearest) / 1000:,.0f} km from "
+            "this route."
+        )
+    return nearest
 
 
 # --- small things -------------------------------------------------------------------
