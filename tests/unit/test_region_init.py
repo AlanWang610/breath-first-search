@@ -8,6 +8,7 @@ so nothing here reaches the network.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -201,6 +202,20 @@ def test_names_yaml_reads_as_something_else_stay_names(tmp_path: Path) -> None:
         loaded = yaml.safe_load(text)
         assert loaded["name"] == name
         assert list(loaded["gtfs"]) == ["511", "off"]
+
+
+def test_a_two_line_note_stays_inside_its_comment(tmp_path: Path) -> None:
+    """An HTTP error's second line became a top-level key of a real spec (ADR 0088)."""
+    derived = _derived(tmp_path)
+    mirror = "https://files.example.org/9/latest.zip"
+    derived.feeds = [replace(derived.feeds[0], mirror_url=mirror)]
+    plain = yaml.safe_load(derive.render_spec(derived, polygon_file="p", on=date(2026, 12, 24)))
+    derived.notes.append(
+        "gtfs: x did not download (404\nFor more information check: https://e.org)"
+    )
+    text = derive.render_spec(derived, polygon_file="p", on=date(2026, 12, 24))
+    assert yaml.safe_load(text) == plain
+    assert plain["gtfs"]["kcata"]["mirror_url"].endswith("latest.zip")
 
 
 def test_a_rendered_spec_loads_as_a_region_spec(tmp_path: Path) -> None:

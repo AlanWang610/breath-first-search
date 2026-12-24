@@ -579,6 +579,9 @@ class FeedSource(BaseModel):
     path: Path
     #: Where the zip was downloaded from, credential-free.
     url: str | None = None
+    #: The Mobility Database's own copy, read when the agency's address does not answer. It
+    #: can be older; the feed's calendar is what says whether it still covers a date.
+    mirror_url: str | None = None
     #: The terms the agency publishes its feed under, by name.
     licence: str | None = None
     licence_url: str | None = None

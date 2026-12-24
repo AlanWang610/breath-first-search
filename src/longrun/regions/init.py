@@ -98,6 +98,8 @@ class Feed:
     url: str
     mdb_id: str
     licence_url: str | None = None
+    #: The catalog's own copy of the zip, for when the agency's address is dead.
+    mirror_url: str | None = None
 
 
 @dataclass
@@ -243,6 +245,7 @@ def feeds_from_catalog(
                 url=str(row["urls.direct_download"]),
                 mdb_id=str(row.get("id")),
                 licence_url=(row.get("urls.license") or "").strip() or None,
+                mirror_url=(row.get("urls.latest") or "").strip() or None,
             )
         )
     return kept, dropped
@@ -332,13 +335,15 @@ def render_spec(derived: Derived, *, polygon_file: str, on: date) -> str:
                 f"    path: ../../data/gtfs/{derived.name}/{feed.key}.zip",
                 f"    url: {feed.url}",
             ]
+            if feed.mirror_url:
+                lines += [f"    mirror_url: {feed.mirror_url}"]
             if feed.licence_url:
                 lines += [f"    licence_url: {feed.licence_url}"]
     else:
         lines += ["gtfs: {}"]
     if derived.notes:
         lines += ["", "# Left out, and why:"]
-        lines += [f"#   - {note}" for note in derived.notes]
+        lines += [f"#   - {' '.join(note.split())}" for note in derived.notes]
     lines += [
         "",
         "# Cell coverage is the FCC's 2021 LTE map unless `cell_coverage` names a newer file",
