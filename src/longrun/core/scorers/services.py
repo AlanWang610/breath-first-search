@@ -363,7 +363,8 @@ def services_along(
     """Distance to the next water, toilet and food, and the nearest urgent care (scope 7.5).
 
     `etas` is accepted for contract conformance and unused: opening hours are
-    `resupply_schedule`'s problem, and nothing measured here changes with the hour.
+    `resupply_schedule`'s problem, and nothing measured here changes with the hour. It can
+    with the day: a city's own list is fetched on the clock's date, and a refresh asks again.
 
     `types` narrows the answer to some of `SERVICE_CATEGORIES` - scope 7.5's own argument,
     for a caller asking one question of the tool. A plan asks about all of them.
