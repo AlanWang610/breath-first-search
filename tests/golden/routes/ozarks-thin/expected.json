@@ -197,6 +197,15 @@
     {
       "checked": true,
       "jurisdiction": null,
+      "kind": "bridge_wind",
+      "reason": "wind at the ETA read on 1 bridge(s) of 100 m or more",
+      "source": "forecast",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
       "kind": "rail_crossings",
       "reason": null,
       "source": "railways",
@@ -387,7 +396,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "crew_drive_time",
-      "reason": "no router in repair mode: distances between meet points are along the route, not driving times",
+      "reason": "no drive between these meet points is recorded, and this plan is offline",
       "source": "router",
       "tier": null,
       "vintage": null
@@ -465,7 +474,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "4e044bdd0fe33fb79f5df9cd2d03c182c77e5c15f50468c655d27ebfc4ff4803",
+  "measurements_sha256": "48613149f7adaf0d8106d063e60709748f43e62fbff5def3138745f2958cc5b3",
   "pacing": {
     "duration_s": 3979.4,
     "finish": "2026-09-26T08:36:19"
@@ -590,6 +599,30 @@
       "segment_id": "s00052",
       "severity": 0.4,
       "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "pickup_doubtful",
+      "scorer": "bailouts",
+      "segment_id": "s00040",
+      "severity": 0.2,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "pickup_doubtful",
+      "scorer": "bailouts",
+      "segment_id": "s00041",
+      "severity": 0.2,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "pickup_doubtful",
+      "scorer": "bailouts",
+      "segment_id": "s00042",
+      "severity": 0.2,
+      "tier": "comfort"
     }
   ],
   "route": {
@@ -634,7 +667,7 @@
     "bailouts": {
       "flags": {
         "hard": 0,
-        "soft": 0
+        "soft": 3
       },
       "mean_confidence": 1.0,
       "measured_segments": 55,
@@ -642,11 +675,36 @@
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 0,
+        "segments_pickup_doubtful": 3,
         "transit_checked": true,
-        "worst_exit_m": 1119.6
+        "worst_exit_m": 1936.6
       },
-      "waypoints": {},
-      "worst": []
+      "waypoints": {
+        "bailout": 6
+      },
+      "worst": [
+        {
+          "kind": "soft",
+          "reason_code": "pickup_doubtful",
+          "segment_id": "s00040",
+          "severity": 0.2,
+          "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "pickup_doubtful",
+          "segment_id": "s00041",
+          "severity": 0.2,
+          "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "pickup_doubtful",
+          "segment_id": "s00042",
+          "severity": 0.2,
+          "tier": "comfort"
+        }
+      ]
     },
     "cell_coverage": {
       "flags": {
@@ -720,7 +778,7 @@
       "summary": {
         "hazards": 13,
         "possible_water_crossing": 13,
-        "sources_checked": 5,
+        "sources_checked": 6,
         "sources_missing": 1
       },
       "waypoints": {
@@ -1089,18 +1147,20 @@
   ],
   "waypoints": {
     "by_kind": {
+      "bailout": 6,
       "crew": 15,
       "food": 3,
       "hazard": 13,
       "toilet": 3
     },
     "by_scorer": {
+      "bailouts": 6,
       "crew_points": 15,
       "hazards": 13,
       "resupply_schedule": 5,
       "services_along": 1
     },
-    "max_offset_m": 369.8,
-    "total": 34
+    "max_offset_m": 522.9,
+    "total": 40
   }
 }

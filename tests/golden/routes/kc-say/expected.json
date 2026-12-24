@@ -488,7 +488,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "crew_drive_time",
-      "reason": "no router in repair mode: distances between meet points are along the route, not driving times",
+      "reason": "no drive between these meet points is recorded, and this plan is offline",
       "source": "router",
       "tier": null,
       "vintage": null
@@ -581,7 +581,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "b4f809d5dbddc5f9ddc1c62b5bb0e5f374000c23bf3f024df53f031656ab5fbc",
+  "measurements_sha256": "a56323dc0d1fad6c87b26893b28f551ed22994958977f7d611da23c8928f50f6",
   "pacing": {
     "duration_s": 1547.0,
     "finish": "2026-12-19T08:25:47"
@@ -1302,8 +1302,9 @@
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 0,
+        "segments_pickup_doubtful": 0,
         "transit_checked": true,
-        "worst_exit_m": 48.0
+        "worst_exit_m": 49.0
       },
       "waypoints": {},
       "worst": []

@@ -618,7 +618,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "b1597a65bdca339977a8a93ce3aae4fba7c0d09a1ae24a0ca39acf8dc73109e5",
+  "measurements_sha256": "879277bc971f31ed1d02fe17f72e7dece8036631b1ba93698d53b72d31590396",
   "pacing": {
     "duration_s": 1130.3,
     "finish": "2026-12-05T08:18:50"
@@ -715,8 +715,9 @@
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 0,
+        "segments_pickup_doubtful": 0,
         "transit_checked": true,
-        "worst_exit_m": 45.2
+        "worst_exit_m": 59.0
       },
       "waypoints": {},
       "worst": []

@@ -353,7 +353,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "crew_drive_time",
-      "reason": "no router in repair mode: distances between meet points are along the route, not driving times",
+      "reason": "no drive between these meet points is recorded, and this plan is offline",
       "source": "router",
       "tier": null,
       "vintage": null
@@ -438,7 +438,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "898782c29146a8772e3561b6a5dd043b246656445fcd0b61a2317a092e8005ce",
+  "measurements_sha256": "2cf6c6a78edd32223991bf7cc24a5aa1ee02e229af41a27914cf1039c751550f",
   "pacing": {
     "duration_s": 2864.0,
     "finish": "2026-09-15T08:47:44"
@@ -581,11 +581,12 @@
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 8,
+        "segments_pickup_doubtful": 0,
         "transit_checked": true,
         "worst_exit_m": 3586.2
       },
       "waypoints": {
-        "bailout": 5
+        "bailout": 6
       },
       "worst": [
         {
@@ -1028,19 +1029,19 @@
   ],
   "waypoints": {
     "by_kind": {
-      "bailout": 5,
+      "bailout": 6,
       "crew": 109,
       "food": 252,
       "toilet": 11,
       "water": 4
     },
     "by_scorer": {
-      "bailouts": 5,
+      "bailouts": 6,
       "crew_points": 109,
       "resupply_schedule": 210,
       "services_along": 57
     },
     "max_offset_m": 422.4,
-    "total": 381
+    "total": 382
   }
 }
