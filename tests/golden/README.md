@@ -82,3 +82,8 @@ Floats are rounded at serialization and never compared as raw f64.
 `expected.json` is the record of what the scorers used to say. Diffs in it are **reviewed,
 never blanket-regenerated**. `--update-golden` exists to write a change you have already
 decided is correct, not to make a failure go away.
+
+**A golden is not a speed test.** The harness gives each run 900 s where a real plan gets
+180 s (`harness.GOLDEN_LATENCY_BUDGET_S`), because a slow CI machine that hits the limit
+skips the last scorers and the diff looks like a changed score. If a digest shows "plan
+latency budget exhausted", the run was slow and nothing about the scoring has been learned.
