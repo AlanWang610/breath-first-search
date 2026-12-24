@@ -652,12 +652,20 @@ def _logistics_section(plan: Plan) -> list[str]:
                 shown.append(meet)
                 last = float(at)
 
+    # Between *consecutive* meet points, so a thinned table could not add its rows up: the
+    # drive is shown only when every point is.
+    driven = len(shown) == len(meets) and any("drive_min" in m.values for m in meets)
+
+    def _drive(values: Any) -> str:
+        minutes = values.get("drive_min")
+        return " - |" if minutes is None else f" {float(minutes):.0f} min |"
+
     out += [
         f"**{len(meets)} meet point(s)**"
         + (f", {len(shown)} shown:" if len(shown) < len(meets) else ":"),
         "",
-        "| km | Runner ETA | Off route | To a road | Name |",
-        "|---|---|---|---|---|",
+        f"| km | Runner ETA |{' Drive |' if driven else ''} Off route | To a road | Name |",
+        f"|---|---|{'---|' if driven else ''}---|---|---|",
     ]
     for meet in shown:
         values = meet.values
@@ -669,10 +677,13 @@ def _logistics_section(plan: Plan) -> list[str]:
         at = values.get("cum_dist_m")
         km = f"{float(at) / 1000:.1f}" if isinstance(at, int | float) else "-"
         out.append(
-            f"| {km} | {values.get('runner_eta') or '-'} | {_metres('offset_m')} | "
+            f"| {km} | {values.get('runner_eta') or '-'} |{_drive(values) if driven else ''}"
+            f" {_metres('offset_m')} | "
             f"{_metres('road_m')} | {values.get('name') or '-'} |"
         )
     if len(shown) < len(meets):
         out += ["", f"The other {len(meets) - len(shown)} are in `plan.json`."]
+    if driven:
+        out += ["", "Drive is from the meet point before, with no traffic."]
     out.append("")
     return out

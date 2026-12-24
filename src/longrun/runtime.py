@@ -16,11 +16,12 @@ made that sixteen.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import SqliteCache, cache_path_from_env
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
@@ -29,6 +30,9 @@ from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import TimeWindow
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.routing.cached import CachedRouter
 
 #: Scope 6.4: "target end-to-end latency <= ~3 min". Enforced from M5.2 rather than only
 #: measured by two `slow` tests - scope 8.1 runs up to five rounds of rerouting and
@@ -107,8 +111,26 @@ def open_context(
             # board it is asked for says `no_timetable` rather than nothing at all.
             # The live half asks nothing unless the run is near and its feed publishes
             # (ADR 0079).
+            router=_named_router(cache, budget, snapshot, offline),
             timetable=FileTimetable(root, live=live_transit(cache, budget, offline=offline)),
         )
+
+
+def _named_router(
+    cache: Any, budget: Budget, snapshot: SnapshotPins, offline: bool
+) -> CachedRouter | None:
+    """The router the environment names, for the drive times of a line no router drew.
+
+    Only one named outright. Guessing a region's default port would make a plan's crew table
+    depend on what else is running on the machine.
+    """
+    from longrun.core.routing.cached import CachedRouter
+    from longrun.core.routing.graphhopper import URL_ENV_VAR, GraphHopperRouter
+
+    url = os.environ.get(URL_ENV_VAR, "").strip()
+    if offline or not url:
+        return None
+    return CachedRouter(GraphHopperRouter(url), cache, budget, graph=snapshot.graph_identity)
 
 
 def live_transit(cache: Any, budget: Budget | None = None, *, offline: bool = False) -> Any:

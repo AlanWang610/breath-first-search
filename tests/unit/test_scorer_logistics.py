@@ -528,3 +528,83 @@ def test_a_gap_is_measured_across_segment_boundaries() -> None:
     gaps = [f for f in result.flags if f.reason_code == "no_signal_gap"]
     assert len(gaps) == 1, [f.detail for f in gaps]
     assert _summary(result)["longest_gap_m"] > cells.GAP_FLAG_M
+
+
+# --- drive times between meet points (scope 7.7) ----------------------------
+
+
+class _Drives:
+    """A router that knows the car profile, and one car park it cannot reach."""
+
+    def __init__(self, unreachable: float | None = None, error: Exception | None = None) -> None:
+        self.unreachable, self.error, self.asked = unreachable, error, []
+
+    def drive_legs(self, waypoints: list[Any]) -> list[Any]:
+        from longrun.core.routing.base import NoRouteError
+        from longrun.core.routing.graphhopper import DriveLeg
+
+        self.asked.append(len(waypoints))
+        if self.error is not None:
+            raise self.error
+        if any(self.unreachable == p.lon for p in waypoints):
+            raise NoRouteError(waypoints[0], waypoints[-1], detail="no connection")
+        return [DriveLeg(seconds=240.0, metres=1800.0)] * (len(waypoints) - 1)
+
+
+def _three_car_parks() -> tuple[_Layers, list[float]]:
+    route = _route()
+    points = [route.points[i] for i in (0, len(route.points) // 2, -1)]
+    parks = [{"kind": "parking", "tags": {"amenity": "parking"}} for _ in points]
+    frame = _frame(parks, [Point(p.lon, p.lat) for p in points])
+    return _Layers(amenities=frame), [p.lon for p in points]
+
+
+def _crew_with(router: Any) -> Any:
+    layers, _ = _three_car_parks()
+    route, ctx = _route(), _ctx(layers)
+    ctx.router = router
+    return crew.crew_points(route, _segments(route), ctx, _etas(route))
+
+
+def _meets(result: Any) -> list[dict[str, Any]]:
+    return [m.values for m in result.measurements if m.segment_id.startswith(crew.MEET_PREFIX)]
+
+
+def _drive_coverage(result: Any) -> Any:
+    return next(c for c in result.coverage if c.kind == "crew_drive_time")
+
+
+def test_a_router_gives_the_drive_from_the_meet_point_before() -> None:
+    router = _Drives()
+    result = _crew_with(router)
+    first, second, third = _meets(result)
+    assert "drive_min" not in first, "nothing to drive from"
+    assert (
+        (second["drive_min"], second["drive_m"])
+        == (4.0, 1800.0)
+        == (
+            third["drive_min"],
+            third["drive_m"],
+        )
+    )
+    assert router.asked == [3], "one request for the whole tour"
+    assert "4 min drive from the last meet point" in result.waypoints[1].detail
+    assert _drive_coverage(result).checked
+
+
+def test_one_unreachable_car_park_costs_its_own_drives_and_no_others() -> None:
+    _, lons = _three_car_parks()
+    result = _crew_with(_Drives(unreachable=lons[2]))
+    _, second, third = _meets(result)
+    assert second["drive_min"] == 4.0 and "drive_min" not in third
+    entry = _drive_coverage(result)
+    assert not entry.checked and "1 of 2 gaps" in entry.reason
+
+
+def test_a_router_that_is_down_and_no_router_are_different_reasons() -> None:
+    from longrun.core.routing.base import RouterUnavailable
+
+    down = _drive_coverage(_crew_with(_Drives(error=RouterUnavailable("no GraphHopper here"))))
+    assert not down.checked and "no GraphHopper here" in down.reason
+    none = _drive_coverage(_crew_with(None))
+    assert not none.checked and "no router in repair mode" in none.reason

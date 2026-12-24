@@ -15,7 +15,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache, FeatureSource, LayerStore, RasterStore, Timetable
@@ -233,3 +233,6 @@ class ScorerContext:
     #: ADR 0065). `None` rather than an empty timetable, for the reason `features` gives:
     #: "nothing was configured" and "a timetable that runs nothing here" are different claims.
     timetable: Timetable | None = None
+    #: The router a plan was drawn with, for `crew_points`' drive times (scope 7.7). `None` in
+    #: repair mode unless `LONGRUN_GRAPHHOPPER_URL` names one: a supplied line needs none.
+    router: Any = None

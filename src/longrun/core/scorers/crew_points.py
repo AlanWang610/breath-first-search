@@ -8,15 +8,15 @@ from data a region build holds:
   a car can actually get to it. Both halves are checked: `amenity=parking` on an island
   with no road to it is not a meet point, and OSM has plenty of those.
 * **When.** The runner's ETA there, straight off the pacing model.
-* **Drive time from the previous point.** This needs a router, and repair mode has none —
-  scope 6.1 lets the user supply the geometry precisely so that no router is required.
+* **Drive time from the previous point**, on GraphHopper's `car` profile, when the plan has
+  a router. It is a free-flow time - the graph knows speed limits and not traffic - and the
+  sheet says so.
 
-So drive time is reported as **unknown**, in the coverage manifest, with the reason. That
-is `routing/null.py`'s rule applied to a scorer: a `NullRouter` degrades the plan to
-flag-but-don't-fix rather than pretending, and a crew table with a made-up drive time is
-worse than one that says the drive was not computed. Straight-line distance between
-consecutive points is reported instead, clearly labelled as such, because it is a real
-lower bound and a crew chief can read a map.
+Repair mode need not have a router: scope 6.1 lets the user supply the geometry precisely so
+that none is required. Then the drive is reported as **unknown**, in the coverage manifest,
+with the reason, because a crew table with a made-up drive time is worse than one that says
+the drive was not computed. The distance along the route since the last point is there
+either way.
 
 **Only for supported runs**, so nothing here flags. A route with no parking near it is not
 a defect — most are — and turning that into a flag would put a soft finding on every
@@ -34,12 +34,14 @@ from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
 from longrun.core.models.waypoint import PlanWaypoint
+from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, WAYS_LAYER, RouteFrame, row_tags
 from longrun.core.scorers.bailouts import is_drivable
 from longrun.core.scorers.base import record_coverage, unavailable
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
+    from longrun.core.routing.graphhopper import DriveLeg
 
 name = "crew_points"
 
@@ -63,6 +65,10 @@ ROAD_REACH_M = 150.0
 #: work: a city start has three car parks that all project to 0.0 km along the route, and
 #: `meet@0.0km` three times is two measurements lost. The distance is in the values.
 MEET_PREFIX = "meet#"
+
+#: Legs asked for one at a time after the whole tour fails, which one unreachable car park is
+#: enough to make it do. Each is a request, so a city's two hundred are not all asked.
+MAX_SINGLE_LEGS = 20
 
 #: Confidence for a meet point whose road access could not be checked.
 NO_ROADS_CONFIDENCE = 0.5
@@ -148,8 +154,10 @@ def crew_points(
     # A city start has several car parks projecting to 0.0 km along the route; distance
     # alone cannot tell them apart, and the order has to be the same on every run.
     found.sort(key=lambda item: (item["cum_dist_m"], item["offset_m"], item["name"]))
+    legs, no_drive = _drive_legs(ctx, found)
     previous: float | None = None
     for index, item in enumerate(found):
+        leg = legs[index - 1] if index and legs else None
         gap = None if previous is None else round(item["cum_dist_m"] - previous, 1)
         previous = item["cum_dist_m"]
         result.measurements.append(
@@ -165,9 +173,18 @@ def crew_points(
                     # waypoint needs.
                     "runner_eta": None if item["eta"] is None else item["eta"].strftime("%H:%M"),
                     # Along-route metres from the previous meet point. **Not** a drive
-                    # time and not a road distance: no router is available in repair mode,
-                    # and this is the lower bound a crew chief can read off a map.
+                    # time and not a road distance.
                     "since_previous_m": gap,
+                    # Only when a router answered: a null on every plan with none would say
+                    # nothing the coverage entry does not, and move every recorded hash.
+                    **(
+                        {}
+                        if leg is None
+                        else {
+                            "drive_min": round(leg.seconds / 60.0, 1),
+                            "drive_m": round(leg.metres, 1),
+                        }
+                    ),
                 },
                 confidence=1.0 if roads is not None else NO_ROADS_CONFIDENCE,
             )
@@ -181,9 +198,7 @@ def crew_points(
                 scorer=name,
                 offset_m=item["offset_m"],
                 eta=item["eta"],
-                detail=None
-                if item["road_m"] is None
-                else f"{item['road_m']:.0f} m from a drivable road",
+                detail=_detail(item["road_m"], leg),
             )
         )
 
@@ -222,21 +237,59 @@ def crew_points(
             kind="crew_road_access",
             vintage=ctx.layers.vintage(WAYS_LAYER),
         )
-    # Stated on every run, not only when a router is missing, because a router that could
-    # answer this does not exist yet in any mode - scope 6.1's repair path has none by
-    # design, and `routing/null.py` is what stands in for one.
-    result.coverage.append(
-        CoverageEntry(
-            source="router",
-            kind="crew_drive_time",
-            checked=False,
-            reason=(
-                "no router in repair mode: distances between meet points are along the "
-                "route, not driving times"
-            ),
+    if no_drive is None:
+        record_coverage(result, source="router", kind="crew_drive_time")
+    else:
+        result.coverage.append(
+            CoverageEntry(source="router", kind="crew_drive_time", checked=False, reason=no_drive)
         )
-    )
     return result
+
+
+def _drive_legs(
+    ctx: ScorerContext, found: list[dict[str, Any]]
+) -> tuple[list[DriveLeg | None], str | None]:
+    """The drive to each meet point from the one before, and why it is missing if it is."""
+    from longrun.core.data.cache import CacheMiss
+    from longrun.core.models.context import BudgetExceeded
+
+    ask = getattr(ctx.router, "drive_legs", None)
+    if ask is None:
+        return [], (
+            "no router in repair mode: distances between meet points are along the "
+            "route, not driving times"
+        )
+    stops = [LatLon(lat=item["lat"], lon=item["lon"]) for item in found]
+    if len(stops) < 2:
+        return [], None
+    legs: list[DriveLeg | None]
+    try:
+        legs = list(ask(stops))
+        if len(legs) == len(stops) - 1:
+            return legs, None
+        return [], "the router's answer has no time for each drive between meet points"
+    except NoRouteError:
+        pass
+    except CacheMiss:
+        return [], "no drive between these meet points is recorded, and this plan is offline"
+    except (RoutingError, BudgetExceeded) as exc:
+        return [], f"drives between meet points not computed: {exc}"
+    legs = []
+    for start, end in zip(stops[:-1], stops[1:], strict=True):
+        try:
+            answer = ask([start, end]) if len(legs) < MAX_SINGLE_LEGS else []
+        except (CacheMiss, RoutingError, BudgetExceeded):
+            answer = []
+        legs.append(answer[0] if answer else None)
+    known = sum(1 for leg in legs if leg is not None)
+    return legs, f"a drive was found for {known} of {len(legs)} gaps between meet points"
+
+
+def _detail(road_m: float | None, leg: DriveLeg | None) -> str | None:
+    said = [] if road_m is None else [f"{road_m:.0f} m from a drivable road"]
+    if leg is not None:
+        said.append(f"{leg.seconds / 60.0:.0f} min drive from the last meet point")
+    return "; ".join(said) or None
 
 
 def _drivable(route: Route, ctx: ScorerContext, crs: Any) -> Any | None:
