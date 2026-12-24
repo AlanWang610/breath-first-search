@@ -51,6 +51,16 @@ class RunHabits(BaseModel):
     stopped_s_per_km: float | None = Field(default=None, ge=0)
 
 
+def start_or_usual(asked: str | None, curves: PacingCurves, default: str) -> tuple[str, str]:
+    """The start time a plan uses, and a line saying so when nobody named one (scope 6.2)."""
+    if asked:
+        return asked, ""
+    usual = curves.habits.typical_start
+    if usual is None:
+        return default, ""
+    return usual, f"no start time given: {usual}, when your history says you usually start"
+
+
 class PacingCurves(BaseModel):
     """Everything the pacing model needs about a particular runner."""
 

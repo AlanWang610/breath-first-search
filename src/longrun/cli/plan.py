@@ -40,6 +40,7 @@ from longrun.core.models.context import Budget
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import PlanRequest, TimeWindow
+from longrun.core.pacing.curves import start_or_usual
 from longrun.core.preferences.store import load_profile
 from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
@@ -69,7 +70,7 @@ def plan(
     via: list[str] = typer.Option([], "--via", help="Intermediate point, repeatable."),
     date: datetime | None = typer.Option(None, "--date", formats=["%Y-%m-%d"], help="Run date."),
     start: str | None = typer.Option(
-        None, "--start", help=f"Start time, HH:MM. Default: {DEFAULT_START}."
+        None, "--start", help=f"Start time, HH:MM. Default: your usual start, or {DEFAULT_START}."
     ),
     start_window: str | None = typer.Option(
         None,
@@ -196,7 +197,9 @@ def plan(
 
     # Filled in last, so a time somebody gave - `--start 07:00` included - is never mistaken
     # for one nobody did and overridden by the request file or the sentence.
-    start = start or DEFAULT_START
+    start, usual = start_or_usual(start, load_profile(profile_path).pacing.value, DEFAULT_START)
+    if usual and start_window is None:
+        typer.echo(usual)
     window = _window(start_window)
     areas = _avoid_areas(avoid_polygon)
     try:

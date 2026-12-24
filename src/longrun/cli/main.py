@@ -20,6 +20,7 @@ from longrun.cli import (
     metrics,
     pages,
     plan,
+    profile,
     refresh,
     region,
     repair,
@@ -64,6 +65,7 @@ plan.register(app)
 edit.register(app)
 serve.register(app)
 history.register(app)
+profile.register(app)
 metrics.register(app)
 tune.register(app)
 label.register(app)

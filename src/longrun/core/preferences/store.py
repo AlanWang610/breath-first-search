@@ -213,6 +213,20 @@ def state_entry(
     return _check_floors(stated)
 
 
+def describe_entry(entry: PreferenceEntry[Any]) -> str:
+    """One entry on one line: its value, its strength where it has one, and who said so."""
+    value = entry.value
+    if hasattr(value, "model_dump"):
+        value = ", ".join(f"{key} {part:g}" for key, part in value.model_dump().items())
+    elif isinstance(value, float):
+        value = f"{value:g}"
+    elif isinstance(value, bool):
+        value = "yes" if value else "no"
+    weight = f", weight {entry.weight:+g}" if entry.weight else ""
+    when = f" {entry.updated:%Y-%m-%d}" if entry.updated else ""
+    return f"{value}{weight} ({entry.provenance.name.lower()}{when})"
+
+
 def apply_overrides(profile: PreferenceProfile, overrides: dict[str, Any]) -> PreferenceProfile:
     """Return a profile with per-run overrides applied. Never writes to disk.
 
