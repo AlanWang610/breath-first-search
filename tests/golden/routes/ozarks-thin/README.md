@@ -21,20 +21,20 @@ longest in the suite, and the water gap is the whole of it.
 
 ```
 route length_m           10395.3    the longest golden; next is loop-bayarea at 7893.5
-segments                      54    34 of them matched to a way by the router
-surface unknown_m         5334.9    51.3% of the route has no surface tag at all
-surface unpaved_m         4918.6    47.3%; every other *real* golden reports 0.0 unpaved
-surface paved_m            141.8     1.4%
-legality unknown_m        4524.9    43.5% is ways the access rules cannot read
-hostility scored_m        5870.4    of 10395.3 - the LTS table scores 56% of this route
+segments                      54    all of them matched to a way by the router
+surface unknown_m         1023.1     9.8% of the route has no surface tag at all
+surface unpaved_m         9214.1    88.6%; every other *real* golden reports 0.0 unpaved
+surface paved_m            158.2     1.5%
+legality unknown_m           0.0    every way on the line answers the access rules
+hostility scored_m       10395.3    the LTS table scores the whole route
 services water_count           0    and max_water_gap_m is 10395.294: the entire route
 services food_count            3    toilet_count 3, both clustered at the two ends
 transit stops_in_corridor      0    stop_density stops 0, signals 0, gates 0
 crossings                      0    no crossing node of any kind in 10 km
-hazards                       13    possible_water_crossing, all 13 from NHD flowlines
+hazards                       11    possible_water_crossing, all 11 from NHD flowlines
 closures jurisdictions         5    5 answered, 0 unanswered, all tier 1, 0 closures found
 check 6 no_active_closures passed   every other golden in the suite SKIPS this check
-sun_exposure svf           0.966    shaded_fraction 0.092, terrain only
+sun_exposure svf           0.966    shaded_fraction 0.089, terrain only
 cell_coverage segments         0    ABSENT, naming the download rather than a key
 ```
 
@@ -53,12 +53,17 @@ here, none of them a crossing or a stop. `transit.stops_in_corridor: 0` is also 
 mobile coverage download is a manual step and no region build has loaded one"*. Scope §3.6
 asks for that distinction and this is the only route where all three appear at once.
 
-**47.3% unpaved is a first.** Every other real golden reports `unpaved_fraction: 0.0`; only
+**88.6% unpaved is a first.** Every other real golden reports `unpaved_fraction: 0.0`; only
 hand-written `synthetic-hazards` has any, because somebody typed the tag. So the unpaved
-branch and the confidence it costs had been pinned end to end by nothing. The 51.3% that is
+branch and the confidence it costs had been pinned end to end by nothing. The 9.8% that is
 *unknown* is the other half of the same fact and scope §12's rule in the wild — a missing
-`surface` tag is unknown, not absent, which is why the scorer reports mean confidence 0.682
+`surface` tag is unknown, not absent, which is why the scorer reports mean confidence 0.935
 rather than a clean answer about a road nobody has surveyed.
+
+**Until ADR 0071 this page said 51.3% unknown surface, 43.5% unreadable access and 34 of 54
+segments matched.** That was not thin data. The recorded match was right and its way ids were
+joined to the wrong points, with none at all on the last 126 of 292, so the route was scored
+partly on other roads' tags and partly on nothing.
 
 ## §11's prediction about this region did not hold
 
@@ -81,7 +86,7 @@ Riverways' pages - their alerts and hours are drawn by script from the same NPS 
 for `padus:NPS` and `padus:OTHF`, and `padus:NGO:29` says no page covers it yet. Three
 jurisdictions, three different reasons, none of them "no closures here".
 
-What §11 got right: no GTFS (0 stops), sparse tagging (51.3% unknown surface, zero drinking
+What §11 got right: no GTFS (0 stops), sparse tagging (9.8% unknown surface, zero drinking
 water in 10 km), and PAD-US resolving to NPS. `USFS` is in the region — the build found 8
 units — but not in this corridor, so this route pins NPS and not USFS. Cell gaps are the one
 prediction nothing here can test: there is no cell-coverage layer for any region, so the

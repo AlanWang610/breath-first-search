@@ -71,6 +71,24 @@
     {
       "checked": true,
       "jurisdiction": null,
+      "kind": "elevation",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-04"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
       "kind": "services",
       "reason": null,
       "source": "nodes",
@@ -566,17 +584,18 @@
     "locked": [],
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
-      "No recorded effort to compare against 2 km; projected times are a guess."
+      "No recorded effort to compare against 2 km; projected times are a guess.",
+      "ETAs include 0 min standing, from 2 signal(s) and gate(s) on the line."
     ],
     "pacing_provenance": "population",
     "rounds": null,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "ef5d608440c566251599059813628b2f5c717c0aaf1e6807541f5085b05f8d01",
+  "measurements_sha256": "8dbe7c98407b67a9ace3ab77fb32127895fffea361d187c0c9a80704c7e8f090",
   "pacing": {
-    "duration_s": 765.6,
-    "finish": "2026-09-12T17:42:45"
+    "duration_s": 795.6,
+    "finish": "2026-09-12T17:43:15"
   },
   "residual_flags": [
     {
@@ -1038,6 +1057,24 @@
       "waypoints": {},
       "worst": []
     },
+    "grade": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 52,
+      "summary": {
+        "hills": 0.0,
+        "hilly_m": 873.779,
+        "max_climb_pct": 10.0,
+        "max_descent_pct": 10.0,
+        "sustained_climbs": 0,
+        "sustained_descents": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "hazards": {
       "flags": {
         "hard": 0,
@@ -1191,11 +1228,12 @@
       "measured_segments": 52,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 4.26,
+        "max_dry_gap_min": 4.593,
         "max_food_gap_min": 3.455,
-        "max_toilet_gap_min": 5.453,
+        "max_toilet_gap_min": 5.62,
+        "refills_needed": 0,
         "services_with_unreadable_hours": 0,
-        "suggested_carry_ml": 42.599,
+        "suggested_carry_ml": 45.932,
         "water_hard_threshold_min": 150.0,
         "water_soft_threshold_min": 90.0,
         "wbgt_used_c": null
@@ -1205,6 +1243,20 @@
         "toilet": 15,
         "water": 11
       },
+      "worst": []
+    },
+    "scenery": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 0.885,
+      "measured_segments": 52,
+      "summary": {
+        "off_street_fraction": 0.493,
+        "scenery_vs_directness": 0.0
+      },
+      "waypoints": {},
       "worst": []
     },
     "segment_hostility": {
@@ -1372,6 +1424,7 @@
         "paved_fraction": 0.301,
         "paved_m": 609.359,
         "surface_preference": "mixed",
+        "surface_weight": 0.1,
         "unknown_fraction": 0.699,
         "unknown_m": 1417.278,
         "unpaved_fraction": 0.0,
@@ -1399,7 +1452,7 @@
       "departures": {
         "boards": 1,
         "next_in_min": [
-          2.6
+          2.1
         ],
         "read": 1,
         "reasons": {

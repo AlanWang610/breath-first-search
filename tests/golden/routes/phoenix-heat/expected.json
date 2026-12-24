@@ -71,6 +71,24 @@
     {
       "checked": true,
       "jurisdiction": null,
+      "kind": "elevation",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-10"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
       "kind": "services",
       "reason": null,
       "source": "nodes",
@@ -440,17 +458,18 @@
     "locked": [],
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
-      "No recorded effort to compare against 5 km; projected times are a guess."
+      "No recorded effort to compare against 5 km; projected times are a guess.",
+      "ETAs include 8 min standing, from 27 signal(s) and gate(s) on the line."
     ],
     "pacing_provenance": "population",
     "rounds": null,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "0824d6654b7199ec8a54a5217a3e3d25928076eb31d40ede21b396098aa2acb8",
+  "measurements_sha256": "3ddedbd59f9c28bace65676e59f9f8cc3ffa6d2cf39dddff829862f6253e1cd4",
   "pacing": {
-    "duration_s": 1884.2,
-    "finish": "2026-07-15T12:31:24"
+    "duration_s": 2334.2,
+    "finish": "2026-07-15T12:38:54"
   },
   "residual_flags": [
     {
@@ -2140,6 +2159,24 @@
       "waypoints": {},
       "worst": []
     },
+    "grade": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 98,
+      "summary": {
+        "hills": 0.0,
+        "hilly_m": 0.0,
+        "max_climb_pct": 10.0,
+        "max_descent_pct": 10.0,
+        "sustained_climbs": 0,
+        "sustained_descents": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "hazards": {
       "flags": {
         "hard": 0,
@@ -2183,8 +2220,8 @@
       "summary": {
         "formula": "ACSM/BoM approximation: temperature and humidity only",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 33.22,
-        "mean_wbgt_c": 33.177,
+        "max_wbgt_c": 33.236,
+        "mean_wbgt_c": 33.189,
         "segments_above_soft": 97,
         "soft_threshold_c": 26.0
       },
@@ -2272,7 +2309,7 @@
       "mean_confidence": 1.0,
       "measured_segments": 98,
       "summary": {
-        "max_temp_c": 39.317,
+        "max_temp_c": 39.417,
         "min_temp_c": 39.0,
         "providers": "open-meteo:3",
         "sites": 3,
@@ -2293,20 +2330,35 @@
       "measured_segments": 98,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 20.93,
-        "max_food_gap_min": 5.812,
-        "max_toilet_gap_min": 20.273,
+        "max_dry_gap_min": 24.93,
+        "max_food_gap_min": 7.145,
+        "max_toilet_gap_min": 24.273,
+        "refills_needed": 0,
         "services_with_unreadable_hours": 0,
-        "suggested_carry_ml": 209.302,
+        "suggested_carry_ml": 249.302,
         "water_hard_threshold_min": 75.0,
         "water_soft_threshold_min": 45.0,
-        "wbgt_used_c": 33.22
+        "wbgt_used_c": 33.236
       },
       "waypoints": {
         "food": 38,
         "toilet": 1,
         "water": 13
       },
+      "worst": []
+    },
+    "scenery": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 98,
+      "summary": {
+        "off_street_fraction": 0.009,
+        "scenery_vs_directness": 0.0
+      },
+      "waypoints": {},
       "worst": []
     },
     "segment_hostility": {
@@ -2430,7 +2482,7 @@
       "measured_segments": 98,
       "summary": {
         "mean_sky_view_factor": 0.999,
-        "peak_irradiance_w_m2": 975.466,
+        "peak_irradiance_w_m2": 975.649,
         "raycast_rung": "full",
         "shaded_fraction": 0.0,
         "surface": "shade measured from dem; buildings and canopy unavailable",
@@ -2452,6 +2504,7 @@
         "paved_fraction": 0.824,
         "paved_m": 4274.198,
         "surface_preference": "mixed",
+        "surface_weight": 0.1,
         "unknown_fraction": 0.176,
         "unknown_m": 913.476,
         "unpaved_fraction": 0.0,

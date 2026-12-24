@@ -71,6 +71,24 @@
     {
       "checked": true,
       "jurisdiction": null,
+      "kind": "elevation",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-11"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
       "kind": "services",
       "reason": null,
       "source": "nodes",
@@ -584,17 +602,18 @@
     "locked": [],
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
-      "No recorded effort to compare against 3 km; projected times are a guess."
+      "No recorded effort to compare against 3 km; projected times are a guess.",
+      "ETAs include 1 min standing, from 3 signal(s) and gate(s) on the line."
     ],
     "pacing_provenance": "population",
     "rounds": null,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "209b4f7ce1cccdf0bd7d57a4cf084ff390df66fbe03070c274e9272184928c9b",
+  "measurements_sha256": "392089c2705c744c0c87cb8110ece758c651be86e3c830972ba16c83516452ed",
   "pacing": {
-    "duration_s": 1130.3,
-    "finish": "2026-09-15T08:18:50"
+    "duration_s": 1170.3,
+    "finish": "2026-09-15T08:19:30"
   },
   "residual_flags": [
     {
@@ -666,7 +685,7 @@
       "reason_code": "wbgt_above_soft_threshold",
       "scorer": "heat_stress",
       "segment_id": "s00057",
-      "severity": 0.393,
+      "severity": 0.392,
       "tier": "physiological"
     },
     {
@@ -674,7 +693,7 @@
       "reason_code": "wbgt_above_soft_threshold",
       "scorer": "heat_stress",
       "segment_id": "s00056",
-      "severity": 0.393,
+      "severity": 0.392,
       "tier": "physiological"
     },
     {
@@ -682,7 +701,7 @@
       "reason_code": "wbgt_above_soft_threshold",
       "scorer": "heat_stress",
       "segment_id": "s00055",
-      "severity": 0.393,
+      "severity": 0.392,
       "tier": "physiological"
     },
     {
@@ -778,7 +797,7 @@
       "reason_code": "wbgt_above_soft_threshold",
       "scorer": "heat_stress",
       "segment_id": "s00043",
-      "severity": 0.394,
+      "severity": 0.393,
       "tier": "physiological"
     },
     {
@@ -786,7 +805,7 @@
       "reason_code": "wbgt_above_soft_threshold",
       "scorer": "heat_stress",
       "segment_id": "s00042",
-      "severity": 0.394,
+      "severity": 0.393,
       "tier": "physiological"
     },
     {
@@ -898,7 +917,7 @@
       "reason_code": "wbgt_above_soft_threshold",
       "scorer": "heat_stress",
       "segment_id": "s00028",
-      "severity": 0.395,
+      "severity": 0.394,
       "tier": "physiological"
     },
     {
@@ -906,7 +925,7 @@
       "reason_code": "wbgt_above_soft_threshold",
       "scorer": "heat_stress",
       "segment_id": "s00027",
-      "severity": 0.342,
+      "severity": 0.341,
       "tier": "physiological"
     },
     {
@@ -977,14 +996,6 @@
       "kind": "soft",
       "reason_code": "wbgt_above_soft_threshold",
       "scorer": "heat_stress",
-      "segment_id": "s00021",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
       "segment_id": "s00003",
       "severity": 0.343,
       "tier": "physiological"
@@ -995,6 +1006,14 @@
       "scorer": "heat_stress",
       "segment_id": "s00004",
       "severity": 0.343,
+      "tier": "physiological"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "wbgt_above_soft_threshold",
+      "scorer": "heat_stress",
+      "segment_id": "s00021",
+      "severity": 0.342,
       "tier": "physiological"
     },
     {
@@ -1282,6 +1301,24 @@
         }
       ]
     },
+    "grade": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 64,
+      "summary": {
+        "hills": 0.0,
+        "hilly_m": 1770.426,
+        "max_climb_pct": 10.0,
+        "max_descent_pct": 10.0,
+        "sustained_climbs": 0,
+        "sustained_descents": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "hazards": {
       "flags": {
         "hard": 0,
@@ -1318,7 +1355,7 @@
           "kind": "soft",
           "reason_code": "wbgt_above_soft_threshold",
           "segment_id": "s00028",
-          "severity": 0.395,
+          "severity": 0.394,
           "tier": "physiological"
         },
         {
@@ -1404,7 +1441,7 @@
       "mean_confidence": 1.0,
       "measured_segments": 64,
       "summary": {
-        "max_temp_c": 26.762,
+        "max_temp_c": 26.764,
         "min_temp_c": 26.5,
         "providers": "open-meteo:2",
         "sites": 2,
@@ -1425,19 +1462,34 @@
       "measured_segments": 64,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 8.061,
+        "max_dry_gap_min": 8.395,
         "max_food_gap_min": 5.88,
-        "max_toilet_gap_min": 18.839,
+        "max_toilet_gap_min": 19.505,
+        "refills_needed": 0,
         "services_with_unreadable_hours": 0,
-        "suggested_carry_ml": 80.613,
-        "water_hard_threshold_min": 120.407,
-        "water_soft_threshold_min": 72.244,
+        "suggested_carry_ml": 83.946,
+        "water_hard_threshold_min": 120.414,
+        "water_soft_threshold_min": 72.248,
         "wbgt_used_c": 27.578
       },
       "waypoints": {
         "food": 26,
         "water": 9
       },
+      "worst": []
+    },
+    "scenery": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 0.876,
+      "measured_segments": 64,
+      "summary": {
+        "off_street_fraction": 0.018,
+        "scenery_vs_directness": 0.0
+      },
+      "waypoints": {},
       "worst": []
     },
     "segment_hostility": {
@@ -1532,7 +1584,7 @@
       "measured_segments": 64,
       "summary": {
         "mean_sky_view_factor": 0.996,
-        "peak_irradiance_w_m2": 40.044,
+        "peak_irradiance_w_m2": 40.591,
         "raycast_rung": "full",
         "shaded_fraction": 0.0,
         "surface": "shade measured from dem; buildings and canopy unavailable",
@@ -1554,6 +1606,7 @@
         "paved_fraction": 0.216,
         "paved_m": 690.898,
         "surface_preference": "mixed",
+        "surface_weight": 0.1,
         "unknown_fraction": 0.784,
         "unknown_m": 2504.506,
         "unpaved_fraction": 0.0,

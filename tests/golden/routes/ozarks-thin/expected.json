@@ -9,7 +9,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "osm_tags",
-      "reason": "166 of 292 points matched by the router",
+      "reason": "292 of 292 points matched by the router",
       "source": "way_matching",
       "tier": null,
       "vintage": null
@@ -63,6 +63,24 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "osm_surface",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "elevation",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
       "reason": null,
       "source": "ways",
       "tier": null,
@@ -449,17 +467,18 @@
     "locked": [],
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
-      "No recorded effort to compare against 10 km; projected times are a guess."
+      "No recorded effort to compare against 10 km; projected times are a guess.",
+      "ETAs include 0 min standing, from 0 signal(s) and gate(s) on the line."
     ],
     "pacing_provenance": "population",
     "rounds": null,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "4e044bdd0fe33fb79f5df9cd2d03c182c77e5c15f50468c655d27ebfc4ff4803",
+  "measurements_sha256": "b00427f38d4b6b5f10c0e4d93627a814b5724dd878e323da97659940dc501e23",
   "pacing": {
-    "duration_s": 3979.4,
-    "finish": "2026-09-26T08:36:19"
+    "duration_s": 4244.1,
+    "finish": "2026-09-26T08:40:44"
   },
   "residual_flags": [
     {
@@ -474,7 +493,7 @@
       "kind": "soft",
       "reason_code": "lts_3",
       "scorer": "segment_hostility",
-      "segment_id": "s00033",
+      "segment_id": "s00053",
       "severity": 0.667,
       "tier": "comfort"
     },
@@ -482,7 +501,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00005",
+      "segment_id": "s00006",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -490,7 +509,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00007",
+      "segment_id": "s00014",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -498,7 +517,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00016",
+      "segment_id": "s00015",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -506,7 +525,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00017",
+      "segment_id": "s00024",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -514,7 +533,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00027",
+      "segment_id": "s00025",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -522,7 +541,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00028",
+      "segment_id": "s00026",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -538,7 +557,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00035",
+      "segment_id": "s00038",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -546,7 +565,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00043",
+      "segment_id": "s00041",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -562,23 +581,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00048",
-      "severity": 0.4,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "possible_water_crossing",
-      "scorer": "hazards",
-      "segment_id": "s00049",
-      "severity": 0.4,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "possible_water_crossing",
-      "scorer": "hazards",
-      "segment_id": "s00052",
+      "segment_id": "s00045",
       "severity": 0.4,
       "tier": "comfort"
     }
@@ -587,7 +590,7 @@
     "length_m": 10395.3,
     "point_count": 292,
     "segment_count": 54,
-    "segments_matched_to_a_way": 34
+    "segments_matched_to_a_way": 54
   },
   "scorers": {
     "access_hours": {
@@ -614,7 +617,7 @@
       "measured_segments": 55,
       "summary": {
         "max_us_aqi": 30.0,
-        "mean_us_aqi": 29.519,
+        "mean_us_aqi": 29.463,
         "sites": 3,
         "sites_answered": 3,
         "source": "open-meteo (CAMS model)"
@@ -634,7 +637,7 @@
         "roads_checked": true,
         "segments_out_of_reach": 0,
         "transit_checked": true,
-        "worst_exit_m": 1119.6
+        "worst_exit_m": 1123.8
       },
       "waypoints": {},
       "worst": []
@@ -701,55 +704,73 @@
       "waypoints": {},
       "worst": []
     },
+    "grade": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 55,
+      "summary": {
+        "hills": 0.0,
+        "hilly_m": 6004.187,
+        "max_climb_pct": 10.0,
+        "max_descent_pct": 10.0,
+        "sustained_climbs": 0,
+        "sustained_descents": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "hazards": {
       "flags": {
         "hard": 0,
-        "soft": 13
+        "soft": 11
       },
-      "mean_confidence": 0.882,
+      "mean_confidence": 0.9,
       "measured_segments": 55,
       "summary": {
-        "hazards": 13,
-        "possible_water_crossing": 13,
+        "hazards": 11,
+        "possible_water_crossing": 11,
         "sources_checked": 5,
         "sources_missing": 1
       },
       "waypoints": {
-        "hazard": 13
+        "hazard": 11
       },
       "worst": [
         {
           "kind": "soft",
           "reason_code": "possible_water_crossing",
-          "segment_id": "s00005",
+          "segment_id": "s00006",
           "severity": 0.4,
           "tier": "comfort"
         },
         {
           "kind": "soft",
           "reason_code": "possible_water_crossing",
-          "segment_id": "s00007",
+          "segment_id": "s00014",
           "severity": 0.4,
           "tier": "comfort"
         },
         {
           "kind": "soft",
           "reason_code": "possible_water_crossing",
-          "segment_id": "s00016",
+          "segment_id": "s00015",
           "severity": 0.4,
           "tier": "comfort"
         },
         {
           "kind": "soft",
           "reason_code": "possible_water_crossing",
-          "segment_id": "s00017",
+          "segment_id": "s00024",
           "severity": 0.4,
           "tier": "comfort"
         },
         {
           "kind": "soft",
           "reason_code": "possible_water_crossing",
-          "segment_id": "s00027",
+          "segment_id": "s00025",
           "severity": 0.4,
           "tier": "comfort"
         }
@@ -760,13 +781,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.651,
+      "mean_confidence": 0.629,
       "measured_segments": 55,
       "summary": {
         "formula": "ACSM/BoM approximation: temperature and humidity only",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 20.345,
-        "mean_wbgt_c": 19.832,
+        "max_wbgt_c": 20.431,
+        "mean_wbgt_c": 19.918,
         "segments_above_soft": 0,
         "soft_threshold_c": 26.0
       },
@@ -778,13 +799,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.745,
+      "mean_confidence": 1.0,
       "measured_segments": 55,
       "summary": {
         "length_m": 10395.294,
         "prohibited_m": 0.0,
         "prohibited_segments": 0,
-        "unknown_m": 4524.907
+        "unknown_m": 0.0
       },
       "waypoints": {},
       "worst": []
@@ -818,7 +839,7 @@
       "mean_confidence": 1.0,
       "measured_segments": 55,
       "summary": {
-        "max_temp_c": 18.342,
+        "max_temp_c": 18.483,
         "min_temp_c": 17.1,
         "providers": "open-meteo:4",
         "sites": 4,
@@ -839,14 +860,15 @@
       "measured_segments": 55,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 66.323,
-        "max_food_gap_min": 66.323,
-        "max_toilet_gap_min": 62.726,
+        "max_dry_gap_min": 70.736,
+        "max_food_gap_min": 70.736,
+        "max_toilet_gap_min": 67.025,
+        "refills_needed": null,
         "services_with_unreadable_hours": 0,
-        "suggested_carry_ml": 663.233,
+        "suggested_carry_ml": 707.358,
         "water_hard_threshold_min": 150.0,
         "water_soft_threshold_min": 90.0,
-        "wbgt_used_c": 20.345
+        "wbgt_used_c": 20.431
       },
       "waypoints": {
         "food": 2,
@@ -854,18 +876,32 @@
       },
       "worst": []
     },
+    "scenery": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 55,
+      "summary": {
+        "off_street_fraction": 0.708,
+        "scenery_vs_directness": 0.0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "segment_hostility": {
       "flags": {
         "hard": 1,
         "soft": 1
       },
-      "mean_confidence": 0.647,
+      "mean_confidence": 0.869,
       "measured_segments": 55,
       "summary": {
-        "fraction_lts3_plus": 0.033,
+        "fraction_lts3_plus": 0.021,
         "length_m": 10395.294,
         "lts4_count": 1,
-        "scored_m": 5870.388,
+        "scored_m": 10395.294,
         "traffic_tolerance": 2
       },
       "waypoints": {},
@@ -880,7 +916,7 @@
         {
           "kind": "soft",
           "reason_code": "lts_3",
-          "segment_id": "s00033",
+          "segment_id": "s00053",
           "severity": 0.667,
           "tier": "comfort"
         }
@@ -953,9 +989,9 @@
       "measured_segments": 55,
       "summary": {
         "mean_sky_view_factor": 0.966,
-        "peak_irradiance_w_m2": 61.089,
+        "peak_irradiance_w_m2": 64.838,
         "raycast_rung": "full",
-        "shaded_fraction": 0.092,
+        "shaded_fraction": 0.089,
         "surface": "shade measured from dem; buildings and canopy unavailable",
         "utc_offset_guessed": false,
         "utc_offset_hours": -5.0,
@@ -969,16 +1005,17 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.682,
+      "mean_confidence": 0.935,
       "measured_segments": 55,
       "summary": {
-        "paved_fraction": 0.014,
-        "paved_m": 141.786,
+        "paved_fraction": 0.015,
+        "paved_m": 158.156,
         "surface_preference": "mixed",
-        "unknown_fraction": 0.513,
-        "unknown_m": 5334.945,
-        "unpaved_fraction": 0.473,
-        "unpaved_m": 4918.563
+        "surface_weight": 0.1,
+        "unknown_fraction": 0.098,
+        "unknown_m": 1023.067,
+        "unpaved_fraction": 0.886,
+        "unpaved_m": 9214.072
       },
       "waypoints": {},
       "worst": []
@@ -1082,16 +1119,16 @@
     "by_kind": {
       "crew": 15,
       "food": 3,
-      "hazard": 13,
+      "hazard": 11,
       "toilet": 3
     },
     "by_scorer": {
       "crew_points": 15,
-      "hazards": 13,
+      "hazards": 11,
       "resupply_schedule": 5,
       "services_along": 1
     },
     "max_offset_m": 369.8,
-    "total": 34
+    "total": 32
   }
 }

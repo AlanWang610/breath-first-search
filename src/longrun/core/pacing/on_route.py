@@ -27,20 +27,23 @@ SIGNAL_WAIT_S = 20.0
 #: Opening and closing a gate, or looking both ways at a level crossing.
 GATE_WAIT_S = 10.0
 
-#: Signal nodes closer together than this along the line are one junction. OSM maps a head
-#: per approach, and charging each would make one light four.
+#: A signal node this close to the one before it is the same junction. OSM maps a head per
+#: approach, and charging each would make one light four. Node to node rather than from the
+#: first: the heads of one wide arterial junction in Phoenix span 49 m.
 ONE_JUNCTION_M = 40.0
 
 
 def stop_waits(stops: Sequence[tuple[float, str]]) -> list[tuple[float, float]]:
     """`(distance, seconds)` per junction or gate, from `(distance, kind)` per mapped node."""
     waits: list[tuple[float, float]] = []
+    previous_m = 0.0
     for at_m, kind in sorted(stops):
         seconds = SIGNAL_WAIT_S if kind == "signal" else GATE_WAIT_S
-        if waits and at_m - waits[-1][0] < ONE_JUNCTION_M:
+        if waits and at_m - previous_m < ONE_JUNCTION_M:
             waits[-1] = (waits[-1][0], max(waits[-1][1], seconds))
         else:
             waits.append((at_m, seconds))
+        previous_m = at_m
     return waits
 
 
@@ -63,9 +66,9 @@ def pace_route(
     curves = ctx.profile.pacing.value
     try:
         waits = stop_waits(stops_on_route(route, ctx, RouteFrame(route)))
-        unknown = ""
+        mapped = True
     except (LayerNotFound, FileNotFoundError):
-        waits, unknown = [], "; signals and gates are not mapped here"
+        waits, mapped = [], False
     placed = sum(seconds for _, seconds in waits)
     habit = (curves.habits.stopped_s_per_km or 0.0) * route.length_m / 1000.0
     vector = pacing_model(
@@ -77,12 +80,20 @@ def pace_route(
         stop_allowance_s=max(0.0, habit - placed),
         stops=waits,
     )
-    minutes = vector.stopped_time_s / 60.0
-    source = f"{len(waits)} signal(s) and gate(s) on the line"
-    if habit > placed:
-        source = "how long your history says you stand per kilometre"
-    vector.caveats.append(f"ETAs include {minutes:.0f} min standing, from {source}{unknown}.")
+    vector.caveats.append(_standing(vector.stopped_time_s, len(waits), mapped, habit > placed))
     return vector
+
+
+def _standing(seconds: float, junctions: int, mapped: bool, by_habit: bool) -> str:
+    """What the ETAs say about time spent not moving, and what they could not know."""
+    unknown = "" if mapped else " No signals or gates are mapped here."
+    if by_habit:
+        source = "how long your history says you stand per kilometre"
+    elif mapped:
+        source = f"{junctions} signal(s) and gate(s) on the line"
+    else:
+        return "ETAs include no time standing: no signals or gates are mapped here."
+    return f"ETAs include {seconds / 60.0:.0f} min standing, from {source}.{unknown}"
 
 
 def _unpaved_points(

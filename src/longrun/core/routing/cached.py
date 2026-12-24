@@ -87,6 +87,12 @@ class PathRouter(Protocol):
 ROUTE_TOOL = "graphhopper.route"
 MATCH_TOOL = "graphhopper.map_match"
 
+#: How a matched point was given its way id, and part of a match's key. What is stored is the
+#: decoded answer, so a decoding error is stored with it: answers from before ids were joined
+#: by distance carry another edge's way at most points (ADR 0071), and a key without this
+#: would go on serving them.
+WAY_IDS_BY = "distance"
+
 
 def _rounded(waypoints: list[LatLon]) -> list[list[float]]:
     """Coordinates as they go into a cache key.
@@ -223,7 +229,12 @@ class CachedRouter:
         sensitive to whitespace and to float formatting - two things that have nothing to
         do with the question being asked.
         """
-        args = {"graph": self.graph, "points": _rounded_track(track), "profile": FOOT_PROFILE}
+        args = {
+            "graph": self.graph,
+            "points": _rounded_track(track),
+            "profile": FOOT_PROFILE,
+            "ids": WAY_IDS_BY,
+        }
 
         def producer() -> Any:
             self.budget.spend_api_call()

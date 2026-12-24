@@ -271,6 +271,9 @@ def test_signal_heads_at_one_junction_are_one_wait() -> None:
         (500.0, SIGNAL_WAIT_S),
         (900.0, GATE_WAIT_S),
     ]
+    # One wide junction in phoenix-heat, 49 m from its first head to its last.
+    wide = [(211.0, "signal"), (241.0, "signal"), (260.0, "signal")]
+    assert stop_waits(wide) == [(211.0, SIGNAL_WAIT_S)]
 
 
 def test_a_stop_delays_what_comes_after_it_and_nothing_before(tmp_path: Path) -> None:
@@ -288,7 +291,9 @@ def test_a_stop_delays_what_comes_after_it_and_nothing_before(tmp_path: Path) ->
     assert vector.etas[10] == moving.etas[10]
     assert (vector.etas[20] - moving.etas[20]).total_seconds() == pytest.approx(SIGNAL_WAIT_S)
     assert any("standing" in c and "1 signal" in c for c in vector.caveats)
-    assert any("not mapped here" in c for c in moving.caveats)
+    assert (
+        "ETAs include no time standing: no signals or gates are mapped here." in moving.caveats
+    )
 
 
 def test_a_runner_who_stands_longer_than_the_lights_gets_their_own_figure(tmp_path: Path) -> None:
