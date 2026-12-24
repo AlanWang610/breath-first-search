@@ -97,15 +97,12 @@ THROUGH_M = 150.0
 #: Extra rounds a failing verification may ask for (scope 8.1 step 9).
 MAX_VERIFY_ROUNDS = 2
 
-#: The shape of a spot check's reach: scope 6.4 caps a plan at ten tiles.
-SPOT_CHECK_SEGMENTS = 10
-
 #: Scorers whose flags no detour around the flagged stretch can clear: they are about the
-#: clock, the whole line, or a thing that is *not* there. Their flags still count when two
-#: lines are compared; they only never choose what to reroute.
+#: clock, the whole line, or signal and tables no street nearby has more of. Their flags still
+#: count when two lines are compared; they only never choose what to reroute. `bailouts` is
+#: not among them: a street over may pass an exit, and `loop-bayarea` pins one that does.
 NOT_A_DETOURS_BUSINESS = frozenset(
     {
-        "bailouts",
         "cell_coverage",
         "crew_points",
         "resupply_schedule",
@@ -1135,11 +1132,7 @@ def _spot_check(
         if (segment := by_id.get(item.flag.segment_id)) is not None:
             worst.setdefault(segment.id, segment)
     try:
-        return list(
-            sites.spot_check(
-                pad.route, list(worst.values())[:SPOT_CHECK_SEGMENTS], pad.results, ctx
-            )
-        )
+        return list(sites.spot_check(pad.route, list(worst.values()), pad.results, ctx))
     except Exception as exc:  # noqa: BLE001 - an optional look; the plan is not optional
         manifest.degradation.append(f"step 8 stopped: {exc}")
         return []

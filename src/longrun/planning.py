@@ -339,6 +339,8 @@ def _window(value: Any) -> TimeWindow | None:
     """
     if value is None or isinstance(value, TimeWindow):
         return value
+    if value == "":
+        return None
     if isinstance(value, Mapping):
         earliest, latest = value.get("earliest"), value.get("latest")
     else:

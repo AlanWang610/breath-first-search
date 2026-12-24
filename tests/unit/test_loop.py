@@ -856,6 +856,8 @@ def test_the_spot_check_sees_the_worst_segments_of_the_finished_line(
         sites=CallSites(spot_check=look),
     ).plan
 
-    assert plan is not None and 0 < len(seen) <= 10
+    # Every flagged one, worst first: the looker knows which are worth a tile, and holds the cap.
+    assert plan is not None
+    assert len(seen) == len(set(seen)) == len({f.segment_id for f in plan.residual_flags})
     assert plan.observations[0].answer == "yes"
     assert not any("step 8 skipped" in note for note in plan.manifest.degradation)
