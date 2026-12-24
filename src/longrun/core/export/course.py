@@ -15,10 +15,17 @@ right in the other:
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Literal
 
 from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.routing import Cue
 from longrun.core.models.waypoint import PlanWaypoint, WaypointKind
+
+#: A course point is a waypoint or a turn. `turn` is not a `WaypointKind`: a turn is not a
+#: place somebody found beside the line, and the GPX does not carry one.
+CourseKind = WaypointKind | Literal["turn"]
 
 #: Course points a device will accept before it starts dropping them. Garmin's documented
 #: limit varies by model and this is the commonly safe floor; it is applied in the writers
@@ -28,11 +35,14 @@ DEVICE_COURSE_POINT_MAX = 200
 #: Which kinds survive when there are more waypoints than a device will take. Hazards and
 #: gates are never dropped: one is a safety finding and the other is a locked gate, and both
 #: are things a runner needs at the moment they reach them.
-NEVER_DROP: frozenset[WaypointKind] = frozenset({"hazard", "gate"})
+NEVER_DROP: frozenset[CourseKind] = frozenset({"hazard", "gate"})
 
 #: Order of sacrifice for the rest. Water before food because you can finish a run hungry.
-KIND_PRIORITY: tuple[WaypointKind, ...] = (
+#: Turns come after water because the line itself stays on the watch when a turn alert goes,
+#: and nothing else on the course says where the water was.
+KIND_PRIORITY: tuple[CourseKind, ...] = (
     "water",
+    "turn",
     "toilet",
     "bailout",
     "crew",
@@ -43,7 +53,8 @@ KIND_PRIORITY: tuple[WaypointKind, ...] = (
 #: Short prefixes for a course point's name. Keyed on *kind* rather than on the target
 #: format's type, which is what lets a kind that degrades to a generic type keep its identity
 #: in the name - see `tcx.py`.
-NAME_PREFIX: dict[WaypointKind, str] = {
+NAME_PREFIX: dict[CourseKind, str] = {
+    "turn": "TURN",
     "water": "H2O",
     "toilet": "WC",
     "food": "FOOD",
@@ -57,6 +68,81 @@ NAME_PREFIX: dict[WaypointKind, str] = {
 
 class ExportError(ValueError):
     """A course could not be written from this plan, and why."""
+
+
+@dataclass(frozen=True)
+class CoursePoint:
+    """One entry on a course: a waypoint, or a turn from the cue sheet (scope 7.8)."""
+
+    kind: CourseKind
+    cum_dist_m: float
+    label: str
+    detail: str | None = None
+    #: Which way, for a turn - `Cue.manoeuvre`'s word, never a router's number.
+    manoeuvre: str | None = None
+
+    def name(self, ordinal: int, limit: int) -> str:
+        """What the watch shows, within `limit` characters."""
+        if self.kind == "turn":
+            # The street when it fits, since "Main St" is a better alert than "TURN14".
+            words = [self.detail or "", SHORT_TURN.get(self.manoeuvre or "", "")]
+            return next((w for w in words if 0 < len(w) <= limit), short_name("turn", ordinal))
+        if self.kind == "marker" and self.label[:1].isdigit():
+            # Its own distance, not its place in the list: the third marker on a course with
+            # one every 5 km is at 15.
+            return self.label.replace(" ", "").upper()[:limit]
+        return short_name(self.kind, ordinal, limit)
+
+
+#: A turn in ten characters or fewer.
+SHORT_TURN: dict[str, str] = {
+    "u-turn": "U-TURN",
+    "left u-turn": "U-TURN L",
+    "right u-turn": "U-TURN R",
+    "keep left": "KEEP L",
+    "keep right": "KEEP R",
+    "sharp left": "SHARP L",
+    "sharp right": "SHARP R",
+    "slight left": "SLIGHT L",
+    "slight right": "SLIGHT R",
+    "left": "LEFT",
+    "right": "RIGHT",
+    "straight": "STRAIGHT",
+    "roundabout": "ROUNDABOUT",
+}
+
+#: Cues that ask the runner for nothing at that point. The arrival is the end of the course,
+#: which a watch announces by itself.
+_NOT_A_TURN = frozenset({"straight", "arrive", "arrive at via point"})
+
+
+def course_points(waypoints: Sequence[PlanWaypoint], cues: Sequence[Cue] = ()) -> list[CoursePoint]:
+    """Everything a course should announce, in the order it is reached."""
+    points = [CoursePoint(w.kind, w.cum_dist_m, w.label, w.detail) for w in waypoints]
+    points += [
+        CoursePoint("turn", c.cum_dist_m, c.text or c.manoeuvre, c.street_name, c.manoeuvre)
+        for c in cues
+        if c.manoeuvre not in _NOT_A_TURN
+    ]
+    return sorted(points, key=lambda p: (p.cum_dist_m, p.kind, p.label))
+
+
+def in_utc(
+    route: Route, etas: Sequence[datetime], utc_offset_hours: float | None = None
+) -> list[datetime]:
+    """The ETAs as real instants. Both course formats store UTC.
+
+    A plan's ETAs are naive local time. Writing one straight out with a `Z` put a 07:00 start
+    in California on the watch as midnight, and every arrival with it.
+    """
+    from longrun.core.geo.solar import utc_offset_for
+
+    if not etas or etas[0].tzinfo is not None:
+        return [eta.astimezone(UTC) for eta in etas]
+    start = route.points[0]
+    offset, _ = utc_offset_for(start.lat, start.lon, etas[0], utc_offset_hours)
+    zone = timezone(timedelta(hours=offset))
+    return [eta.replace(tzinfo=zone).astimezone(UTC) for eta in etas]
 
 
 def at_distance(
@@ -78,7 +164,7 @@ def at_distance(
     return LatLon(lat=point.lat, lon=point.lon), arrival, point.cum_dist_m
 
 
-def short_name(kind: WaypointKind, ordinal: int, limit: int = 10) -> str:
+def short_name(kind: CourseKind, ordinal: int, limit: int = 10) -> str:
     """A course point's name: `H2O3`, `WC2`, `BAIL12`.
 
     Short because TCX caps `CoursePoint/Name` at ten characters and a longer value fails XSD
@@ -92,11 +178,11 @@ def short_name(kind: WaypointKind, ordinal: int, limit: int = 10) -> str:
     return name[:limit]
 
 
-def select_for_device(
-    waypoints: Sequence[PlanWaypoint],
+def select_for_device[Point: (PlanWaypoint, CoursePoint)](
+    waypoints: Sequence[Point],
     route_length_m: float,
     limit: int = DEVICE_COURSE_POINT_MAX,
-) -> tuple[list[PlanWaypoint], list[str]]:
+) -> tuple[list[Point], list[str]]:
     """At most `limit` course points, chosen so the survivors span the whole route.
 
     Thinning by along-route spacing rather than truncating the tail. Truncation is the
@@ -108,7 +194,7 @@ def select_for_device(
     if len(ordered) <= limit:
         return list(ordered), []
 
-    kept: list[PlanWaypoint] = [w for w in ordered if w.kind in NEVER_DROP]
+    kept: list[Point] = [w for w in ordered if w.kind in NEVER_DROP]
     budget = limit - len(kept)
     dropped: dict[str, int] = {}
 
@@ -122,7 +208,7 @@ def select_for_device(
         # A share of the remaining budget, then thinned by spacing within it.
         share = max(1, min(len(of_kind), budget))
         spacing = route_length_m / share if share else route_length_m
-        picked: list[PlanWaypoint] = []
+        picked: list[Point] = []
         last = -spacing
         for waypoint in of_kind:
             if len(picked) >= share:
@@ -148,7 +234,7 @@ def select_for_device(
         detail = ", ".join(f"{count} {kind}" for kind, count in sorted(dropped.items()))
         notes.append(
             f"{sum(dropped.values())} course point(s) dropped for the {limit}-point device "
-            f"limit: {detail}. The GPX and plan.json keep all {len(ordered)}."
+            f"limit: {detail}. The plan sheet keeps all {len(ordered)}."
         )
     return kept, notes
 
@@ -177,8 +263,12 @@ __all__ = [
     "KIND_PRIORITY",
     "NAME_PREFIX",
     "NEVER_DROP",
+    "CourseKind",
+    "CoursePoint",
     "ExportError",
     "at_distance",
+    "course_points",
+    "in_utc",
     "require_etas",
     "select_for_device",
     "short_name",

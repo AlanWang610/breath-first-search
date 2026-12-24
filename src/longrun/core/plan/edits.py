@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.geo.gpx import haversine_m, normalize
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.request import LockedRange, LockSource
+from longrun.core.routing.base import NoRouteError
 
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import date as date_type
@@ -212,6 +213,22 @@ def splice(route: Route, start_m: float, end_m: float, replacement: Route) -> Ro
     )
 
 
+def rejoin(route: Route, start_index: int, end_index: int, replacement: Route) -> Route:
+    """The line with everything between two of its points replaced (scope 8.1 step 6).
+
+    `splice` by index rather than by metres, and either cut may be an end of the line: a
+    flagged first kilometre is rerouted from the start itself. Outside the cut every point
+    is the one that was there. Elevation is left off throughout, because a scoring pass
+    reads the whole line's from the terrain model.
+    """
+    points = [
+        *route.points[: start_index + 1],
+        *replacement.points,
+        *route.points[end_index:],
+    ]
+    return route.model_copy(update={"points": normalize([(p.lat, p.lon, p.ele_m) for p in points])})
+
+
 def carrier(plan: Plan) -> Scratchpad:
     """A scratchpad to redraw a stored plan through, carrying the vector its line was drawn with.
 
@@ -255,7 +272,8 @@ def redraw(
     """The request's current waypoints, drawn again. Scope 10.3's add-a-via and avoid-polygon.
 
     The waypoint list is built exactly as `agent.loop` builds it -
-    `[request.start, *request.via, request.end]` - because a redraw that used a different
+    `[request.start, *request.via, request.end]`, with the points it chose for the length
+    threaded in along the line - because a redraw that used a different
     list would produce a line the loop would not reproduce on its next round, and the two
     would then disagree about what the plan is.
 
@@ -278,7 +296,10 @@ def redraw(
     request = pad.request
     if request.start is None or request.end is None:
         raise NotAnEdit("a redraw needs a start and an end; this request has neither")
-    waypoints: list[LatLon] = [request.start, *request.via, request.end]
+    through: list[LatLon] = list(request.via)
+    for point in request.shape_via:
+        # What keeps a 30 km loop 30 km long when it is drawn again (ADR 0068).
+        through, _ = insert_via(through, point, pad.route)
 
     areas: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -288,11 +309,22 @@ def redraw(
             seen.add(key)
             areas.append(area)
 
-    drawn = router.route(
-        waypoints,
-        avoid_polygons=areas or None,
-        custom_model=custom_model if custom_model is not None else pad.policy.custom_model,
-    )
+    costing = custom_model if custom_model is not None else pad.policy.custom_model
+
+    def draw(via: list[LatLon]) -> Route:
+        assert request.start is not None and request.end is not None
+        return router.route(
+            [request.start, *via, request.end], avoid_polygons=areas or None, custom_model=costing
+        )
+
+    try:
+        drawn = draw(through)
+    except NoRouteError:
+        if not request.shape_via:
+            raise
+        # A shaping point is the planner's own, so one the runner has just closed off gives
+        # way. Their points never do.
+        drawn = draw(list(request.via))
     return drawn.model_copy(
         update={"id": pad.route.id if pad.route else drawn.id, "source": "edited"}
     )
@@ -305,6 +337,7 @@ __all__ = [
     "insert_via",
     "lock_range",
     "redraw",
+    "rejoin",
     "scored_at",
     "splice",
     "unlock_range",

@@ -251,20 +251,19 @@ def test_the_offline_env_var_reaches_the_command(
     Golden and contract runs rely on the environment variable alone, so a flag-only
     implementation would leave them quietly able to reach the network.
 
-    Spies on `longrun.runtime` rather than on the command: since M5.1 the composition root
-    opens the cache, because the agent loop scores several candidates against one of them.
-    The command still resolves the flag against the environment, which is what this asserts.
+    The command opens the one cache its plan uses (M34) and resolves the flag against the
+    environment first, which is what this asserts.
     """
-    from longrun import runtime as runtime_mod
+    from longrun.cli import repair as command
 
     seen: list[bool] = []
-    real = runtime_mod.SqliteCache
+    real = command.SqliteCache
 
     def spy(*args: object, offline: bool = False, **kwargs: object) -> object:
         seen.append(offline)
         return real(*args, offline=offline, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(runtime_mod, "SqliteCache", spy)
+    monkeypatch.setattr(command, "SqliteCache", spy)
     monkeypatch.setenv("LONGRUN_OFFLINE", "1")
     runner.invoke(app, ["repair", str(route_file), "--date", "2026-03-15", "--start", "07:30"])
     assert seen == [True]
@@ -738,7 +737,11 @@ def test_a_saved_fit_is_the_model_a_plan_asks_the_router_for(
     neutral_run = runner.invoke(app, [*args, "--neutral"])
 
     assert (fitted_run.exit_code, neutral_run.exit_code) == (4, 4)
-    assert sent == [to_custom_model(fitted, profile), None]
+    # More than one request each: a refused route is asked about again, pair by pair, to say
+    # where the gap is. Every one of them carries the vector the run was asked for.
+    asked_fitted = to_custom_model(fitted, profile)
+    assert sent[0] == asked_fitted and sent[-1] is None
+    assert all(model in (asked_fitted, None) for model in sent)
     assert "drawn with fitted for runner-1 from 50 pairs" in fitted_run.output
     assert "was not used" in neutral_run.output
 
@@ -769,28 +772,19 @@ def test_a_start_time_somebody_gave_is_never_mistaken_for_the_default(
     scored: str,
 ) -> None:
     """The flag, then the request file, then the sentence, then 07:00."""
-    from types import SimpleNamespace
-
     from longrun.cli import plan as plan_module
+    from longrun.planning import BadRequest
 
     ends = {"from": "37.7955,-122.3937", "to": "37.7715,-122.4686"}
     times: list[str] = []
 
-    class _Router:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            pass
+    def heard(asked: Any, *args: Any, **kwargs: Any) -> Any:
+        times.append(f"{asked.start_at:%H:%M}")
+        raise BadRequest("far enough")
 
-        def route(self, *args: Any, **kwargs: Any) -> Any:
-            return SimpleNamespace(length_m=1000.0, points=[])
-
-    monkeypatch.setattr(plan_module, "CachedRouter", _Router)
+    monkeypatch.setattr(plan_module, "run_plan", heard)
     monkeypatch.setattr(
-        plan_module,
-        "score_route",
-        lambda *a, start_at, **k: times.append(f"{start_at:%H:%M}"),
-    )
-    monkeypatch.setattr(
-        plan_module, "_read_say", lambda *a, **k: {**ends, **({"start": said} if said else {})}
+        plan_module, "read_say", lambda *a, **k: {**ends, **({"start": said} if said else {})}
     )
 
     request = {"date": "2026-09-15"}
@@ -806,5 +800,5 @@ def test_a_start_time_somebody_gave_is_never_mistaken_for_the_default(
     args += ["--cache", str(tmp_path / "cache.sqlite")]
     result = runner.invoke(app, [*args, *(["--start", flag] if flag else [])])
 
-    assert result.exit_code == 0, result.output
+    assert "far enough" in result.output, result.output
     assert times == [scored]

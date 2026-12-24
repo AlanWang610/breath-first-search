@@ -69,6 +69,21 @@ def check_2_on_network(route: Route, snapped_distances_m: list[float] | None) ->
     return _result(2, "on_network", offenders)
 
 
+def gap_indices(route: Route) -> list[int]:
+    """The point after each gap check 3 fails on."""
+    return [
+        i
+        for i in range(1, len(route.points))
+        if haversine_m(
+            route.points[i - 1].lat,
+            route.points[i - 1].lon,
+            route.points[i].lat,
+            route.points[i].lon,
+        )
+        > MAX_POINT_GAP_M
+    ]
+
+
 def check_3_no_gaps(route: Route) -> CheckResult:
     """No inter-point gap greater than 100 m."""
     offenders = []

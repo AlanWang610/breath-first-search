@@ -1,0 +1,496 @@
+"""`longrun.planning`: what may be asked for, and that every door reaches the same planner.
+
+The engine here is a stand-in for GraphHopper at `paths`, the one method the cached router
+calls, so everything above the socket is the real code: the cache, the shaping, the loop, the
+scorers and the writers. It draws straight lines between the points it is given and a bowed
+one when it is told to keep out of an area.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Iterator
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from longrun.cli.main import app
+from longrun.core.geo.gpx import gpx_write, haversine_m, normalize
+from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.plan import Plan
+from longrun.core.models.request import PlanRequest
+from longrun.core.routing.base import NoRouteError
+from longrun.planning import BadRequest, best_stop, build_request, parse_overrides
+
+DAY = "2026-03-15"
+FERRY, PARK = "37.7955,-122.3937", "37.7825,-122.4200"
+runner = CliRunner()
+
+
+def _ask(**fields: Any) -> Any:
+    ends = {"from": FERRY, "to": PARK, "date": DAY}
+    return build_request({**ends, **{k: v for k, v in fields.items()}})
+
+
+# --- reading a request -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("said", "km", "pct"),
+    [
+        ("30", 30.0, 10.0),
+        (30, 30.0, 10.0),
+        ("28-32", 30.0, 6.667),
+        ("28-32 km", 30.0, 6.667),
+        ("20mi", 32.187, 10.0),
+    ],
+)
+def test_a_distance_is_a_number_or_a_range(said: Any, km: float, pct: float) -> None:
+    request = _ask(target_km=said).request
+    assert request.target_distance_km == pytest.approx(km, abs=0.01)
+    assert request.distance_tolerance_pct == pytest.approx(pct, abs=0.01)
+
+
+def test_the_three_time_limits_reach_the_request() -> None:
+    limits = _ask(
+        start="06:00", arrive_by="11:30", earliest_start="05:45", total_budget="5:15"
+    ).request.time_constraints
+    assert limits.arrive_by == datetime(2026, 3, 15, 11, 30)
+    assert limits.earliest_start == datetime(2026, 3, 15, 5, 45)
+    assert limits.total_budget == timedelta(hours=5, minutes=15)
+
+
+def test_an_arrival_earlier_than_the_start_is_the_next_morning() -> None:
+    limits = _ask(start="20:00", arrive_by="02:00").request.time_constraints
+    assert limits.arrive_by == datetime(2026, 3, 16, 2, 0)
+
+
+def test_only_an_arrive_by_time_means_find_me_a_start() -> None:
+    asked = _ask(arrive_by="11:00")
+    assert asked.request.start_time is None
+    assert asked.request.start_window.latest == time(11)
+    assert any("no start given" in note for note in asked.notes)
+
+
+def test_an_earliest_start_moves_the_default_and_never_a_time_somebody_gave() -> None:
+    assert _ask(earliest_start="09:00").start_at == datetime(2026, 3, 15, 9)
+    assert _ask(earliest_start="09:00", start="08:00").start_at == datetime(2026, 3, 15, 8)
+
+
+def test_a_window_is_a_string_or_a_mapping() -> None:
+    for said in ("06:00-09:30", {"earliest": "06:00", "latest": "09:30"}):
+        window = _ask(start_window=said).request.start_window
+        assert (window.earliest, window.latest) == (time(6), time(9, 30))
+
+
+def test_a_loop_needs_a_length_or_somewhere_to_go() -> None:
+    with pytest.raises(BadRequest, match="target distance"):
+        build_request({"from": FERRY, "loop": True, "date": DAY})
+    loop = build_request({"from": FERRY, "loop": True, "date": DAY, "target_km": 12}).request
+    assert loop.loop and loop.start == loop.end
+
+
+@pytest.mark.parametrize(
+    ("fields", "says"),
+    [
+        ({"target_km": "far"}, "target_km"),
+        ({"target_km": "32-28"}, "backwards"),
+        ({"start": "half seven"}, "HH:MM"),
+        ({"start_window": "09:00"}, "HH:MM-HH:MM"),
+        ({"start_window": "09:00-06:00"}, "before it begins"),
+        ({"arrive_by": "2026-03-15T11:00+01:00"}, "local time"),
+        ({"total_budget": "ages"}, "total_budget"),
+        ({"overrides": {"shade_please": 1}}, "no preference named shade_please"),
+        ({"overrides": {"routing": 1}}, "no preference named routing"),
+        ({"loop": True}, "ends where it starts"),
+        ({"pace": 5}, "unknown field"),
+    ],
+)
+def test_what_cannot_be_read_is_refused_by_name(fields: dict[str, Any], says: str) -> None:
+    with pytest.raises(BadRequest, match=says):
+        _ask(**fields)
+
+
+def test_an_override_reads_its_value_as_yaml() -> None:
+    assert parse_overrides(["sun.hot=-1", "darkness_tolerance=true", "surface=dirt"]) == {
+        "sun.hot": -1,
+        "darkness_tolerance": True,
+        "surface": "dirt",
+    }
+
+
+def test_a_stop_is_its_whole_name_before_a_part_of_one() -> None:
+    here, there = LatLon(lat=37.1, lon=-122.0), LatLon(lat=37.9, lon=-122.0)
+    stops = [("San Jose Diridon Station", here), ("Diridon", there), ("Diridon Annex", here)]
+    assert best_stop("diridon", stops) == ("Diridon", there)
+    # Two that fit equally: the one near where the run already goes.
+    pair = [("Civic Center A", there), ("Civic Center B", here)]
+    assert best_stop("civic center", pair, near=[here]) == ("Civic Center B", here)
+    assert best_stop("nowhere", stops) is None
+
+
+# --- through each door -------------------------------------------------------------
+
+
+class Engine:
+    """Straight lines between the points asked for, a block wide of any area to avoid."""
+
+    asked: list[dict[str, Any]] = []
+    #: Pairs further apart than this have no route, which is how a river behaves.
+    longest_hop_m = math.inf
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    def paths(self, body: dict[str, Any], waypoints: list[LatLon]) -> list[dict[str, Any]]:
+        Engine.asked.append(body)
+        areas = (body.get("custom_model") or {}).get("areas")
+        coords: list[list[float]] = []
+        total = 0.0
+        for a, b in zip(waypoints[:-1], waypoints[1:], strict=True):
+            hop = haversine_m(a.lat, a.lon, b.lat, b.lon)
+            if hop > Engine.longest_hop_m:
+                raise NoRouteError(a, b, detail="Connection between locations not found")
+            total += hop
+            steps = max(2, int(hop // 50))
+            for i in range(steps + 1):
+                f = i / steps
+                bow = 0.0006 * math.sin(math.pi * f) if areas else 0.0
+                coords.append([a.lon + (b.lon - a.lon) * f, a.lat + (b.lat - a.lat) * f + bow])
+        path = {
+            "points": {"type": "LineString", "coordinates": coords},
+            "points_encoded": False,
+            "distance": total,
+            "time": int(total * 360),
+            "details": {},
+        }
+        return [path]
+
+    def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+        return track, [None] * len(track.points)
+
+    def match_path(self, track: Route) -> dict[str, Any]:
+        return {"points": {"coordinates": [[p.lon, p.lat] for p in track.points]}}
+
+
+@pytest.fixture
+def engine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[type[Engine]]:
+    monkeypatch.setattr("longrun.core.routing.graphhopper.GraphHopperRouter", Engine)
+    monkeypatch.setattr("longrun.planning._answers", lambda url: True)
+    monkeypatch.setattr(Engine, "asked", [])
+    monkeypatch.setattr(Engine, "longest_hop_m", math.inf)
+    monkeypatch.setenv("LONGRUN_FIXTURES", str(tmp_path / "empty"))
+    monkeypatch.setenv("LONGRUN_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("LONGRUN_GRAPHHOPPER_URL", "http://router.invalid")
+    yield Engine
+
+
+def _plan(tmp_path: Path, *args: str, code: int = 0) -> tuple[Plan | None, str]:
+    out = tmp_path / "out"
+    fixed = ["--date", DAY, "--fixtures", str(tmp_path / "empty"), "--out", str(out)]
+    result = runner.invoke(app, ["plan", *args, *fixed, "--utc-offset", "-7"])
+    assert result.exit_code == code, result.output
+    if code:
+        return None, result.output
+    return Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8")), result.output
+
+
+def test_a_loop_of_a_length_from_one_point(engine: Any, tmp_path: Path) -> None:
+    """Scope 6.1's "30 km loop from X", which was a check that reported the shortfall."""
+    plan, _ = _plan(tmp_path, "--from", FERRY, "--loop", "--target-km", "5", "--rounds", "0")
+    assert plan is not None
+    assert plan.route.length_m == pytest.approx(5_000, rel=0.1)
+    assert plan.request.loop and plan.request.shape_via and plan.request.via == []
+    assert plan.verify is not None
+    seven = next(c for c in plan.verify.results if c.number == 7)
+    assert seven.status == "passed", seven
+
+
+def test_a_point_to_point_run_is_drawn_out_to_its_target(engine: Any, tmp_path: Path) -> None:
+    plan, _ = _plan(tmp_path, "--from", FERRY, "--to", PARK, "--target-km", "4-4.5")
+    assert plan is not None
+    assert 4_000 <= plan.route.length_m <= 4_500
+
+
+def test_the_limits_and_the_overrides_reach_the_plan_and_not_the_profile(
+    engine: Any, tmp_path: Path
+) -> None:
+    plan, _ = _plan(
+        tmp_path,
+        *("--from", FERRY, "--to", PARK, "--start", "08:00", "--rounds", "0"),
+        *("--arrive-by", "08:10", "--total-budget", "0:15", "--set", "detour_tolerance_pct=25"),
+    )
+    assert plan is not None
+    codes = {f.reason_code for f in plan.residual_flags if f.scorer == "time_constraints"}
+    assert codes == {"arrives_late", "over_time_budget"}
+    assert plan.profile.detour_tolerance_pct.value == 25
+    from longrun.core.preferences.store import load_profile
+
+    assert load_profile().detour_tolerance_pct.value == 10
+    manifest = plan.manifest
+    assert (manifest.caps["api_calls"], manifest.caps["imagery_tiles"]) == (200, 10)
+    assert manifest.caps["seconds"] == 180 and manifest.elapsed_s is not None
+
+
+def test_a_window_is_settled_on_an_hour_the_sheet_explains(engine: Any, tmp_path: Path) -> None:
+    """05:00 in March is dark in San Francisco, and until M34 a window was scored at it."""
+    plan, said = _plan(
+        tmp_path,
+        *("--from", FERRY, "--to", PARK, "--start-window", "05:00-10:00", "--rounds", "0"),
+    )
+    assert plan is not None and plan.start_choice is not None
+    assert plan.etas[0] == plan.start_choice.start > datetime(2026, 3, 15, 6)
+    assert f"start {plan.start_choice.start:%H:%M}" in said
+    sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    assert plan.start_choice.reason in sheet
+
+
+def test_no_route_names_the_two_points_that_do_not_join(engine: Any, tmp_path: Path) -> None:
+    Engine.longest_hop_m = 5_000.0
+    _, said = _plan(
+        tmp_path,
+        *("--from", FERRY, "--via", "37.7900,-122.4000", "--to", "37.7000,-122.4686"),
+        code=4,
+    )
+    assert "via point 1 could not be joined to the finish" in said
+
+
+def test_an_avoided_area_holds_on_the_opening_line(engine: Any, tmp_path: Path) -> None:
+    ring = [[-122.43, 37.78], [-122.425, 37.78], [-122.425, 37.785], [-122.43, 37.78]]
+    area = tmp_path / "keep-out.json"
+    area.write_text(json.dumps({"type": "Polygon", "coordinates": [ring]}), encoding="utf-8")
+    _plan(tmp_path, "--from", FERRY, "--to", PARK, "--avoid-polygon", str(area), "--rounds", "0")
+    assert "avoid_0" in json.dumps(Engine.asked[0]["custom_model"]["areas"])
+
+
+def _gpx(tmp_path: Path) -> Path:
+    raw = [(37.7749, -122.4194 + i * 0.0005, None) for i in range(121)]
+    path = tmp_path / "mine.gpx"
+    gpx_write(Route(id="mine", points=normalize(raw)), path)
+    return path
+
+
+def _flag_the_middle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every scorer as it is, and one more complaint about the street `_gpx` runs along."""
+    from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+    from longrun.core.plan import pipeline
+
+    real = pipeline.run_scorers
+
+    def flagged(route: Any, segments: Any, *args: Any, **kwargs: Any) -> Any:
+        results = real(route, segments, *args, **kwargs)
+        on_it = [
+            s
+            for s in segments
+            if 2000 < s.cum_start_m < 2500
+            and all(abs(p.lat - 37.7749) < 1e-6 for p in route.points[s.start_idx : s.end_idx + 1])
+        ]
+        flags = [
+            Flag(
+                scorer="street",
+                segment_id=s.id,
+                kind=FlagKind.HARD,
+                tier=Tier.SAFETY,
+                severity=1.0,
+                reason_code="bad_street",
+            )
+            for s in on_it
+        ]
+        return [*results, ScorerResult(name="street", flags=flags)]
+
+    monkeypatch.setattr(pipeline, "run_scorers", flagged)
+
+
+def test_repair_improves_the_flagged_stretch_and_nothing_else(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scope 6.1: "same scoring and improvement loop, applied to a user-supplied GPX". It
+    scored the line once and stopped."""
+    _flag_the_middle(monkeypatch)
+    gpx, out = _gpx(tmp_path), tmp_path / "out"
+    base = ["repair", str(gpx), "--date", DAY, "--fixtures", str(tmp_path / "empty")]
+    result = runner.invoke(app, [*base, "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+
+    assert [a.outcome for a in plan.attempts] == ["rerouted"]
+    assert not [f for f in plan.residual_flags if f.scorer == "street"]
+    mine = {
+        (round(p.lat, 6), round(p.lon, 6))
+        for p in Plan.model_validate_json((out / "plan.json").read_text("utf-8")).route.points
+    }
+    ends = [(37.7749, round(-122.4194 + i * 0.0005, 6)) for i in (0, 1, 2, 110, 120)]
+    assert all(end in mine for end in ends), "the runner's own points outside the detour stay"
+
+    for keep in (["--score-only"], ["--lock", "1500-3500"]):
+        kept = tmp_path / keep[0].strip("-")
+        result = runner.invoke(app, [*base, *keep, "--out", str(kept)])
+        assert result.exit_code == 0, result.output
+        again = Plan.model_validate_json((kept / "plan.json").read_text(encoding="utf-8"))
+        assert len(again.route.points) == 121, f"{keep} moved the line"
+
+
+def test_a_lock_set_on_a_stored_plan_holds_when_it_is_repaired_again(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scope 7.8's `lock_segment` and `import_route`, through the MCP door and the CLI's."""
+    from longrun.tools.server import build_server
+
+    _flag_the_middle(monkeypatch)
+    tools = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}
+    first = tools["repair"](
+        gpx_path=str(_gpx(tmp_path)), date=DAY, out_dir=str(tmp_path / "a"), score_only=True
+    )
+    assert first["checked"], first
+    tools["lock_segment"](first["plan_path"], 1500.0, 3500.0, reason="my favourite street")
+    tools["pin_waypoint"](first["plan_path"], 37.7749, -122.4094)
+
+    again = tools["repair"](gpx_path=first["plan_path"], out_dir=str(tmp_path / "b"))
+    plan = Plan.model_validate_json(Path(again["plan_path"]).read_text(encoding="utf-8"))
+    assert again["rounds"] == 0 and len(plan.route.points) == 121
+    assert [lock.reason for lock in plan.request.locked] == ["my favourite street"]
+    assert len(plan.request.via) == 1
+
+
+def test_a_repair_nobody_can_reroute_says_so_on_the_sheet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("longrun.planning._answers", lambda url: False)
+    out = tmp_path / "out"
+    result = runner.invoke(
+        app,
+        ["repair", str(_gpx(tmp_path)), "--date", DAY, "--out", str(out)]
+        + ["--fixtures", str(tmp_path / "empty")],
+    )
+    assert result.exit_code == 0, result.output
+    assert "scored as given, not improved" in (out / "sheet.md").read_text(encoding="utf-8")
+
+
+def test_the_mcp_plan_tool_makes_a_plan(engine: Any, tmp_path: Path) -> None:
+    from longrun.tools.server import build_server
+
+    tools = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}
+    made = tools["plan"](
+        start=FERRY, date=DAY, out_dir=str(tmp_path / "p"), loop=True, target_km="5", rounds=0
+    )
+    assert made["checked"], made
+    assert made["length_m"] == pytest.approx(5_000, rel=0.1)
+    refused = tools["plan"](start=FERRY, date=DAY, out_dir=str(tmp_path / "q"))
+    assert refused["checked"] is False and "give an end" in refused["reason"]
+
+
+def test_the_api_takes_the_same_request(engine: Any, tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    from longrun.api.app import PlanSubmission, _run_plan
+
+    submission = PlanSubmission(
+        start=FERRY,
+        loop=True,
+        target_km="4.5-5.5",
+        date=date(2026, 3, 15),
+        start_window="05:00-10:00",
+        arrive_by="11:30",
+        total_budget_min=240,
+        overrides={"sun.hot": -1},
+        rounds=0,
+    )
+    _run_plan(submission, tmp_path / "plans", lambda *message: None)
+    (stored,) = (tmp_path / "plans").glob("*/plan.json")
+    plan = Plan.model_validate_json(stored.read_text(encoding="utf-8"))
+    assert plan.start_choice is not None
+    assert plan.request.time_constraints.total_budget == timedelta(hours=4)
+    assert (plan.profile.sun.value.hot, plan.profile.sun.value.pivot_c) == (-1, 22.0)
+
+    with pytest.raises(ValidationError, match="target distance"):
+        PlanSubmission(start=FERRY, loop=True, date=date(2026, 3, 15))
+
+
+def test_a_start_at_a_transit_stop(engine: Any, tmp_path: Path) -> None:
+    """Scope 6.1: "start/end can be a transit stop"."""
+    import geopandas
+    from shapely.geometry import Point
+
+    root = tmp_path / "empty"
+    root.mkdir()
+    frame = geopandas.GeoDataFrame(
+        {"stop_name": ["Embarcadero Station", "Embarcadero & Folsom"]},
+        geometry=[Point(-122.3970, 37.7929), Point(-122.3900, 37.7900)],
+        crs="EPSG:4326",
+    )
+    frame.to_file(root / "transit_stops.gpkg", driver="GPKG")
+
+    plan, said = _plan(
+        tmp_path, "--from", "stop:embarcadero station", "--to", PARK, "--rounds", "0"
+    )
+    assert plan is not None and "Embarcadero Station" in said
+    assert plan.request.start == LatLon(lat=37.7929, lon=-122.3970)
+
+
+def test_a_sentence_carries_its_limits_and_its_overrides(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.agent.intent import Intent
+    from longrun.agent.sentence import INTENT_TOOL, Resolved, intent_args
+    from longrun.core.data.cache import SqliteCache, args_hash
+
+    text = "A 5 to 6 km loop from the Ferry Building, home by 11, in the shade"
+    read = Intent.model_validate(
+        {
+            "start_name": "Ferry Building",
+            "loop": True,
+            "date": DAY,
+            "min_km": 5,
+            "max_km": 6,
+            "arrive_by": "11:00",
+            "start_time": "half seven",
+            "overrides": [{"axis": "sun.hot", "value": -1}],
+        }
+    )
+    store = tmp_path / "said.sqlite"
+    today = date(2026, 3, 14)
+    with SqliteCache(store) as cache:
+        cache.put(
+            INTENT_TOOL,
+            args_hash(intent_args(text, today)),
+            today.isoformat(),
+            {"intent": read.model_dump(mode="json"), "model": "m", "prompt_version": "4"},
+        )
+    monkeypatch.setattr(
+        "longrun.agent.sentence.resolve_name",
+        lambda name, *a: Resolved(name=name, point=LatLon(lat=37.7955, lon=-122.3937), place=name),
+    )
+    out = tmp_path / "out"
+    result = runner.invoke(
+        app,
+        ["plan", "--say", text, "--today", "2026-03-14", "--cache", str(store), "--rounds", "0"]
+        + ["--fixtures", str(tmp_path / "empty"), "--out", str(out)],
+    )
+    assert result.exit_code == 0, result.output
+    assert "not acted on: could not read start 'half seven'" in result.output
+    plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    assert 5_000 <= plan.route.length_m <= 6_000
+    assert plan.request.time_constraints.arrive_by == datetime(2026, 3, 15, 11)
+    assert plan.start_choice is not None and plan.etas[-1] <= datetime(2026, 3, 15, 11)
+    assert plan.profile.sun.value.hot == -1
+
+
+def test_a_stored_request_stands_until_something_replaces_it() -> None:
+    stored = PlanRequest(
+        mode="repair",
+        date=date(2026, 3, 15),
+        start_time=time(8),
+        target_distance_km=20,
+        avoid_names=["Main Street"],
+    )
+    line = Route(id="r", points=normalize([(37.0, -122.0, None), (37.01, -122.0, None)]))
+    kept = build_request({}, route=line, stored=stored).request
+    assert (kept.date, kept.start_time, kept.target_distance_km) == (stored.date, time(8), 20)
+    moved = build_request(
+        {"start": "09:00", "avoid_names": ["Broadway"]}, route=line, stored=stored
+    ).request
+    assert moved.start_time == time(9) and moved.avoid_names == ["Main Street", "Broadway"]

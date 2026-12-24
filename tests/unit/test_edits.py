@@ -220,7 +220,7 @@ def test_a_via_can_be_placed_at_a_distance_the_caller_names() -> None:
 def test_a_start_window_is_read_off_the_command_line() -> None:
     from datetime import time
 
-    from longrun.cli.plan import _window
+    from longrun.planning import _window
 
     assert _window("05:30-09:00") == TimeWindow(earliest=time(5, 30), latest=time(9))
 
@@ -229,22 +229,20 @@ def test_no_start_window_is_not_an_all_day_one() -> None:
     """ "I have not fixed an hour" and "any hour" are different requests, and a scorer that
     could not tell them apart would sweep forty-eight candidates for a runner who simply
     named a time."""
-    from longrun.cli.plan import _window
+    from longrun.planning import _window
 
     assert _window(None) is None
     assert _window("") is None
 
 
-def test_an_unreadable_start_window_exits_rather_than_being_ignored() -> None:
+def test_an_unreadable_start_window_is_refused_rather_than_being_ignored() -> None:
     """The failure of ignoring it is silent: the plan is scored at the default hour and the
     sweep answers a question about a window nobody gave."""
-    import typer
+    from longrun.planning import BadRequest, _window
 
-    from longrun.cli.plan import _window
-
-    with pytest.raises(typer.Exit):
+    with pytest.raises(BadRequest):
         _window("half past five until nine")
-    with pytest.raises(typer.Exit):
+    with pytest.raises(BadRequest):
         _window("09:00-05:00")
 
 
@@ -262,3 +260,48 @@ def test_a_request_may_not_carry_a_start_time_and_a_window_at_once() -> None:
             start_time=time(7),
             start_window=TimeWindow(earliest=time(5), latest=time(9)),
         )
+
+
+# --- M34: a line shaped to a distance keeps its length when it is drawn again ------------
+
+
+def test_a_redraw_passes_the_points_that_gave_the_line_its_length() -> None:
+    from typing import Any
+
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.plan.edits import redraw
+    from longrun.core.routing.base import NoRouteError
+
+    pad = _pad()
+    line = _straight_route(80)
+    pad.route = line
+    ends = (line.points[0], line.points[-1])
+    shape, theirs = line.points[20], line.points[60]
+    pad.request = pad.request.model_copy(
+        update={
+            "start": LatLon(lat=ends[0].lat, lon=ends[0].lon),
+            "end": LatLon(lat=ends[1].lat, lon=ends[1].lon),
+            "via": [LatLon(lat=theirs.lat, lon=theirs.lon)],
+            "shape_via": [LatLon(lat=shape.lat, lon=shape.lon)],
+        }
+    )
+
+    class Asked:
+        def __init__(self, closed: bool) -> None:
+            self.calls: list[list[LatLon]] = []
+            self.closed = closed
+
+        def route(self, points: list[LatLon], **_: Any) -> Route:
+            self.calls.append(points)
+            if self.closed and len(points) == 4:
+                raise NoRouteError(points[0], points[1])
+            return line
+
+    drawn = Asked(closed=False)
+    redraw(pad, drawn)  # type: ignore[arg-type]
+    assert [p.lat for p in drawn.calls[0]] == [ends[0].lat, shape.lat, theirs.lat, ends[1].lat]
+
+    # The runner closed the street a shaping point is on: ours gives way, theirs does not.
+    closed = Asked(closed=True)
+    redraw(pad, closed)  # type: ignore[arg-type]
+    assert [p.lat for p in closed.calls[-1]] == [ends[0].lat, theirs.lat, ends[1].lat]

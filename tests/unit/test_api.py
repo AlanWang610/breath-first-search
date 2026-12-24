@@ -261,6 +261,16 @@ def test_a_submission_takes_the_same_fields_the_cli_does(client: Any) -> None:
         # has its own test in `test_cli.py`.
         "avoid_names",
         "avoid_polygons",
+        # M34, with `longrun plan`'s flags of the same names in the same commit;
+        # `overrides` is `--set`, and `total_budget_min` is `--total-budget` as a number.
+        "loop",
+        "start_window",
+        "earliest_start",
+        "arrive_by",
+        "total_budget",
+        "total_budget_min",
+        "tolerance_pct",
+        "overrides",
     }
 
 

@@ -83,7 +83,7 @@ def gpx_verify(
     claiming clearance it has not earned.
     """
     scorer_results = results or []
-    return VerifyReport(
+    report = VerifyReport(
         results=[
             checks.check_1_valid_gpx(route),
             checks.check_2_on_network(route, snapped_distances_m),
@@ -104,3 +104,32 @@ def gpx_verify(
             checks.check_10_locks_intact(route, request.locked, original),
         ]
     )
+    return _located(report, route, segments or [], snapped_distances_m)
+
+
+#: Checks whose offenders are already segment ids, because a scorer's hard flags are.
+_NAMES_SEGMENTS = frozenset({5, 6, 8})
+
+
+def _located(
+    report: VerifyReport,
+    route: Route,
+    segments: list[Segment],
+    snapped_distances_m: list[float] | None,
+) -> VerifyReport:
+    """`report` with each failure's segments named, so step 9 has something to reroute."""
+    known = {segment.id for segment in segments}
+    points: dict[int, list[int]] = {
+        2: [i for i, d in enumerate(snapped_distances_m or []) if d > checks.MAX_SNAP_DISTANCE_M],
+        3: checks.gap_indices(route),
+    }
+    out = []
+    for check in report.results:
+        ids: list[str] = []
+        if check.status == "failed" and check.number in _NAMES_SEGMENTS:
+            ids = [offender for offender in check.offenders if offender in known]
+        elif check.status == "failed" and check.number in points:
+            wanted = points[check.number]
+            ids = [s.id for s in segments if any(s.start_idx <= i <= s.end_idx for i in wanted)]
+        out.append(check.model_copy(update={"segment_ids": ids}) if ids else check)
+    return VerifyReport(results=out)

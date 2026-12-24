@@ -1,6 +1,6 @@
 """Scope 1's first sentence: a request in words becomes a plan's endpoints (M28).
 
-`intent.parse` and `to_request` existed from M5, and the `IntentParser` call site was
+`intent.parse` existed from M5, and the `IntentParser` call site was
 declared on `CallSites` - but `call_sites_from_env` never filled it and no surface took a
 sentence, so the one thing §1 says this project does had never been done. This is the
 missing half: a sentence is read once, recorded, and its place names resolved, before any

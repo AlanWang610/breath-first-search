@@ -1,0 +1,945 @@
+"""One plan, start to finish, for every surface that can ask for one (scope 3.9, 6.1).
+
+`longrun plan`, `longrun repair`, the MCP `plan` and `repair` tools and `POST /api/plans`
+each opened a cache, chose a router, built a costing model and ran the loop in a sequence of
+their own. "Deliberately the same sequence" is what the API's copy said, and by M34 it had
+neither the region's router nor a start window. So the sequence lives here once, and a
+surface only turns its own input into `fields` and its own output into files or JSON.
+
+Beside `runtime.py` and above `core/` for the same reason: this reads the environment, the
+region registry and the clock on the wall, none of which `core/` may.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import date as date_type
+from datetime import datetime, timedelta
+from datetime import time as time_type
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.plan import SnapshotPins
+from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.agent.loop import CallSites, LoopOutcome
+    from longrun.core.data.base import Cache
+    from longrun.core.models.context import Budget
+    from longrun.core.models.profile import PreferenceProfile
+    from longrun.core.routing.custom_model import DrawnWith
+
+#: The hour a plan is paced and scored at when nothing names one.
+DEFAULT_START = "07:00"
+
+#: The earliest start considered when only an arrive-by time was given.
+EARLIEST_SWEPT = time_type(4, 0)
+
+KM_PER_MILE = 1.609344
+
+Report = Callable[[str], None]
+
+#: Every key `build_request` reads. A surface that offers one offers it under this name, and
+#: anything else is refused by name rather than ignored.
+FIELDS = frozenset(
+    {
+        "from",
+        "to",
+        "via",
+        "loop",
+        "date",
+        "start",
+        "start_window",
+        "arrive_by",
+        "earliest_start",
+        "total_budget",
+        "target_km",
+        "tolerance_pct",
+        "avoid_names",
+        "avoid_polygons",
+        "overrides",
+        "locked",
+        "utc_offset_hours",
+    }
+)
+
+
+class BadRequest(ValueError):
+    """Something asked for cannot be read or cannot be true. Exit 2, or a 422."""
+
+
+@dataclass(frozen=True)
+class Asked:
+    """A request ready to run, the hour to pace it at, and what to tell the runner."""
+
+    request: PlanRequest
+    start_at: datetime
+    notes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Where:
+    """Where a plan reads its data and sends its routing: a property of the machine."""
+
+    root: Path = Path("data")
+    offline: bool = False
+    remote_rasters: bool = False
+    router_url: str | None = None
+    region: str | None = None
+    snapshot: SnapshotPins = field(default_factory=SnapshotPins)
+
+
+# --- reading what was asked -----------------------------------------------------
+
+
+def build_request(
+    fields: Mapping[str, Any],
+    *,
+    place: Callable[[str], LatLon] | None = None,
+    route: Route | None = None,
+    stored: PlanRequest | None = None,
+) -> Asked:
+    """`PlanRequest` from a surface's fields. `route` makes it repair mode.
+
+    `stored` is the request behind a plan being improved again: what it locked, pinned,
+    avoided and limited still holds, and a field given now replaces or adds to it.
+
+    Empty values are absent ones: a form posts `""` and a request file writes `null`, and
+    neither is an answer.
+    """
+    given = {k: v for k, v in fields.items() if v not in (None, "", [], {})}
+    if stored is not None:
+        given = _standing(stored, given)
+    unknown = sorted(set(given) - FIELDS)
+    if unknown:
+        raise BadRequest(f"unknown field(s): {', '.join(unknown)}")
+    where = place or read_point
+    notes: list[str] = []
+
+    day = _day(given.get("date"))
+    window = _window(given.get("start_window"))
+    start_text = given.get("start")
+    if window is not None and start_text is not None:
+        notes.append(f"a start window was given, so the start time {start_text} is not used")
+        start_text = None
+
+    earliest = _moment(given.get("earliest_start"), day, "earliest_start")
+    arrive_by = _moment(given.get("arrive_by"), day, "arrive_by")
+    start_at = None if start_text is None else datetime.combine(day, _clock(start_text, "start"))
+    if arrive_by is not None and _is_clock_only(given["arrive_by"]):
+        reference = start_at or (datetime.combine(day, window.earliest) if window else None)
+        if reference is not None and arrive_by <= reference:
+            # "Start at 20:00, arrive by 02:00" is a night run, not a contradiction.
+            arrive_by += timedelta(days=1)
+
+    if start_at is None and window is None and arrive_by is not None:
+        window = _window_before(arrive_by, earliest, day)
+        notes.append(
+            f"no start given: sweeping {window.earliest:%H:%M}-{window.latest:%H:%M} for one "
+            f"that arrives by {arrive_by:%H:%M}"
+        )
+    elif window is not None and earliest is not None and earliest.date() == day:
+        if window.latest < earliest.time():
+            raise BadRequest("the start window ends before the earliest start")
+        window = TimeWindow(earliest=max(window.earliest, earliest.time()), latest=window.latest)
+    if start_at is None and window is None:
+        start_at = datetime.combine(day, _clock(DEFAULT_START, "start"))
+        if earliest is not None and earliest > start_at:
+            start_at = earliest
+            notes.append(f"starting at the earliest start, {earliest:%H:%M}")
+
+    target_km, tolerance_pct = _distance(given.get("target_km"), given.get("tolerance_pct"))
+    points = _points(given, where) if route is None else _Points()
+
+    try:
+        request = PlanRequest(
+            mode="generate" if route is None else "repair",
+            date=day,
+            start=points.start,
+            end=points.end,
+            via=points.via,
+            loop=points.loop,
+            # One or the other, never both: a runner who gave a window has not fixed an hour.
+            start_time=start_at.time() if start_at is not None else None,
+            start_window=window,
+            target_distance_km=target_km,
+            distance_tolerance_pct=tolerance_pct,
+            utc_offset_hours=given.get("utc_offset_hours"),
+            time_constraints=TimeConstraints(
+                arrive_by=arrive_by,
+                earliest_start=earliest,
+                total_budget=_duration(given.get("total_budget")),
+            ),
+            avoid_names=[str(name) for name in given.get("avoid_names", [])],
+            avoid_polygons=list(given.get("avoid_polygons", [])),
+            locked=[_lock(each) for each in given.get("locked", [])],
+            overrides=_overrides(given.get("overrides", {})),
+        )
+    except ValueError as exc:
+        raise BadRequest(_first_message(exc)) from exc
+    if stored is not None:
+        request = request.model_copy(
+            update={
+                key: getattr(stored, key) for key in ("start", "end", "via", "shape_via", "loop")
+            }
+        )
+    if points.loop and not points.via and target_km is None:
+        raise BadRequest("a loop from one point needs a target distance, or points to pass")
+
+    if window is not None:
+        start_at = datetime.combine(day, window.earliest)
+    assert start_at is not None
+    return Asked(request, start_at, notes)
+
+
+def _standing(stored: PlanRequest, given: Mapping[str, Any]) -> dict[str, Any]:
+    """`given` over what a stored request already asked for, under the same names."""
+    limits = stored.time_constraints
+    out: dict[str, Any] = {
+        "date": stored.date,
+        "utc_offset_hours": stored.utc_offset_hours,
+        "target_km": stored.target_distance_km,
+        "tolerance_pct": stored.distance_tolerance_pct,
+        "total_budget": limits.total_budget,
+        "overrides": stored.overrides,
+    }
+    if "date" not in given:
+        # Absolute times belong to the day they were given for.
+        out |= {"arrive_by": limits.arrive_by, "earliest_start": limits.earliest_start}
+    if not {"start", "start_window"} & set(given):
+        out |= {"start": stored.start_time, "start_window": stored.start_window}
+    out = {k: v for k, v in out.items() if v not in (None, {})} | dict(given)
+    out["overrides"] = {**stored.overrides, **given.get("overrides", {})}
+    for key, held in (
+        ("locked", stored.locked),
+        ("avoid_names", stored.avoid_names),
+        ("avoid_polygons", stored.avoid_polygons),
+    ):
+        out[key] = [*held, *given.get(key, [])]
+    return {k: v for k, v in out.items() if v not in ([], {})}
+
+
+def read_line(path: Path) -> tuple[Route, PlanRequest | None]:
+    """A line to improve: a GPX, or a stored `plan.json` with the request behind it.
+
+    A lock set on a stored plan (`edit lock`, `lock_segment`) had nothing to protect it from:
+    no command ever ran the loop on that plan again. `repair plan.json` is that command.
+    """
+    from longrun.core.geo.gpx import GpxError, gpx_read
+    from longrun.core.models.plan import Plan
+
+    if path.suffix.lower() != ".json":
+        try:
+            return gpx_read(path, route_id=path.stem), None
+        except GpxError as exc:
+            raise BadRequest(str(exc)) from exc
+    try:
+        plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise BadRequest(f"{path} is not a stored plan: {exc}") from exc
+    return plan.route, plan.request
+
+
+def read_point(text: str) -> LatLon:
+    """`lat,lon`, and nothing else: what a surface with no geocoder can read."""
+    lat, comma, lon = str(text).partition(",")
+    try:
+        if not comma:
+            raise ValueError
+        return LatLon(lat=float(lat), lon=float(lon))
+    except ValueError as exc:
+        raise BadRequest(f"could not read {text!r}; expected lat,lon") from exc
+
+
+@dataclass
+class _Points:
+    start: LatLon | None = None
+    end: LatLon | None = None
+    via: list[LatLon] = field(default_factory=list)
+    loop: bool = False
+
+
+def _points(given: Mapping[str, Any], place: Callable[[str], LatLon]) -> _Points:
+    if "from" not in given:
+        raise BadRequest("give a start: --from, or a `from` key")
+    start = place(str(given["from"]))
+    via = [place(str(text)) for text in given.get("via", [])]
+    end = place(str(given["to"])) if "to" in given else None
+    loop = bool(given.get("loop"))
+    if loop and end is not None and end != start:
+        raise BadRequest("a loop ends where it starts; give a loop or an end, not both")
+    if end is None:
+        if not loop and not via:
+            raise BadRequest("give an end (--to), points to loop through (--via), or --loop")
+        # Points to pass and no destination is a loop back to the start, which is the
+        # commonest long-run shape and the one a `--to` would be an odd way to express.
+        end = start
+    return _Points(start, end, via, loop=end == start)
+
+
+def _day(value: Any) -> date_type:
+    if value is None:
+        raise BadRequest("give a date: --date, or a `date` key")
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date_type):
+        return value
+    try:
+        return date_type.fromisoformat(str(value).strip())
+    except ValueError as exc:
+        raise BadRequest(f"could not read the date {value!r}; expected YYYY-MM-DD") from exc
+
+
+def _clock(value: Any, label: str) -> time_type:
+    if isinstance(value, time_type):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 24 * 60:
+        # YAML 1.1 reads an unquoted `17:30` as the base-60 integer 1050.
+        return time_type(value // 60, value % 60)
+    match = re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*", str(value))
+    try:
+        if match is None:
+            raise ValueError
+        return time_type(int(match[1]), int(match[2] or 0))
+    except ValueError as exc:
+        raise BadRequest(f"could not read {label} {value!r}; expected HH:MM") from exc
+
+
+def _is_clock_only(value: Any) -> bool:
+    return not isinstance(value, datetime) and len(str(value).strip()) < 10
+
+
+def _moment(value: Any, day: date_type, label: str) -> datetime | None:
+    """`HH:MM` on the run's day, or a full local date and time."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None)
+    if _is_clock_only(value):
+        return datetime.combine(day, _clock(value, label))
+    try:
+        moment = datetime.fromisoformat(str(value).strip())
+    except ValueError as exc:
+        raise BadRequest(
+            f"could not read {label} {value!r}; expected HH:MM or YYYY-MM-DDTHH:MM"
+        ) from exc
+    if moment.tzinfo is not None:
+        raise BadRequest(f"{label} is local time where the run is; leave off the UTC offset")
+    return moment
+
+
+def _window(value: Any) -> TimeWindow | None:
+    """`HH:MM-HH:MM`, or a mapping of `earliest` and `latest`.
+
+    None when nobody gave one, rather than a whole day: "I have not fixed an hour" and "any
+    hour" are different requests.
+    """
+    if value is None or isinstance(value, TimeWindow):
+        return value
+    if value == "":
+        return None
+    if isinstance(value, Mapping):
+        earliest, latest = value.get("earliest"), value.get("latest")
+    else:
+        earliest, _, latest = str(value).partition("-")
+    if not earliest or not latest:
+        raise BadRequest(f"could not read start_window {value!r}; expected HH:MM-HH:MM")
+    try:
+        return TimeWindow(
+            earliest=_clock(earliest, "start_window"), latest=_clock(latest, "start_window")
+        )
+    except BadRequest:
+        raise
+    except ValueError as exc:
+        raise BadRequest(_first_message(exc)) from exc
+
+
+def _window_before(arrive_by: datetime, earliest: datetime | None, day: date_type) -> TimeWindow:
+    """The hours worth sweeping when a runner said only when they must be back."""
+    latest = arrive_by.time() if arrive_by.date() == day else time_type(23, 30)
+    if earliest is not None and earliest.date() == day:
+        first = earliest.time()
+    else:
+        first = EARLIEST_SWEPT if latest > EARLIEST_SWEPT else time_type(0, 0)
+    if arrive_by.date() < day or latest <= first:
+        raise BadRequest("there is no start on that day that arrives by then")
+    return TimeWindow(earliest=first, latest=latest)
+
+
+def _duration(value: Any) -> timedelta | None:
+    """`5:30`, `5h30m`, `330m`, or a number of minutes."""
+    if value is None or isinstance(value, timedelta):
+        return value
+    text = str(value).strip().lower()
+    match = re.fullmatch(r"(\d+):(\d{2})", text)
+    if match:
+        found = timedelta(hours=int(match[1]), minutes=int(match[2]))
+    elif re.fullmatch(r"\d+(\.\d+)?", text):
+        found = timedelta(minutes=float(text))
+    else:
+        match = re.fullmatch(r"(?:(\d+(?:\.\d+)?)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?", text)
+        if match is None or not (match[1] or match[2]):
+            raise BadRequest(f"could not read total_budget {value!r}; expected H:MM")
+        found = timedelta(hours=float(match[1] or 0), minutes=int(match[2] or 0))
+    if found <= timedelta(0):
+        raise BadRequest("total_budget must be more than nothing")
+    return found
+
+
+def _distance(value: Any, tolerance: Any) -> tuple[float | None, float]:
+    """`(km, tolerance %)` from a number, `30km`, `20mi`, or a range like `28-32`.
+
+    A range is its middle and half its width, which is what a target with a tolerance is.
+    """
+    default = PlanRequest.model_fields["distance_tolerance_pct"].default
+    try:
+        pct = default if tolerance is None else float(tolerance)
+    except ValueError as exc:
+        raise BadRequest(f"could not read tolerance_pct {tolerance!r}") from exc
+    if value is None:
+        return None, pct
+    number = r"(\d+(?:\.\d+)?)"
+    match = re.fullmatch(
+        rf"\s*{number}\s*(?:-\s*{number}\s*)?(km|k|mi|miles?)?\s*", str(value).lower()
+    )
+    if match is None:
+        raise BadRequest(f"could not read target_km {value!r}; expected 30, 28-32 or 20mi")
+    scale = KM_PER_MILE if (match[3] or "").startswith("mi") else 1.0
+    low = float(match[1]) * scale
+    if match[2] is None:
+        return low, pct
+    high = float(match[2]) * scale
+    if high < low or low <= 0:
+        raise BadRequest(f"the distance range {value!r} runs backwards or starts at nothing")
+    middle = (low + high) / 2
+    return round(middle, 3), round((high - low) / 2 / middle * 100.0, 3)
+
+
+def _lock(value: Any) -> LockedRange:
+    """`3000-4500` in metres along the line, or a mapping."""
+    if isinstance(value, LockedRange):
+        return value
+    if isinstance(value, Mapping):
+        return LockedRange.model_validate(dict(value))
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*", str(value))
+    if match is None:
+        raise BadRequest(f"could not read the lock {value!r}; expected START-END in metres")
+    return LockedRange(start_m=float(match[1]), end_m=float(match[2]), reason="asked for")
+
+
+def _overrides(given: Mapping[str, Any]) -> dict[str, Any]:
+    """`{"traffic_tolerance": 1, "sun.hot": -1}`: preferences for this run only (scope 6.3).
+
+    A dotted key is one part of an entry whose value has parts, and the loop fills in the
+    rest from the profile. An unknown name is refused here, where a typo can still be
+    corrected; a value below a safety floor is refused by the loop and noted on the sheet.
+    """
+    from longrun.core.models.profile import PreferenceProfile
+
+    # The other three are not preferences a runner states for a day: the file's version, and
+    # two things fitted from data.
+    known = set(PreferenceProfile.model_fields) - {"version", "pacing", "routing"}
+    out = {str(k).strip(): _scalar(v) for k, v in given.items()}
+    unknown = sorted(k for k in out if k.partition(".")[0] not in known)
+    if unknown:
+        raise BadRequest(
+            f"no preference named {', '.join(unknown)}; known: {', '.join(sorted(known))}"
+        )
+    return out
+
+
+def _scalar(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    import yaml
+
+    try:
+        return yaml.safe_load(value)
+    except yaml.YAMLError as exc:
+        raise BadRequest(f"could not read the override value {value!r}") from exc
+
+
+def parse_overrides(pairs: Sequence[str]) -> dict[str, Any]:
+    """`--set key=value`, repeated."""
+    out: dict[str, Any] = {}
+    for pair in pairs:
+        key, equals, value = pair.partition("=")
+        if not equals or not key.strip():
+            raise BadRequest(f"could not read --set {pair!r}; expected key=value")
+        out[key.strip()] = _scalar(value.strip())
+    return out
+
+
+def _first_message(exc: Exception) -> str:
+    """Pydantic's first complaint in its own words, without the report around it."""
+    errors = getattr(exc, "errors", None)
+    if errors is None:
+        return str(exc)
+    first = errors()[0]
+    where = ".".join(str(part) for part in first.get("loc", ()))
+    text = str(first.get("msg", exc)).removeprefix("Value error, ")
+    return f"{where}: {text}" if where else text
+
+
+# --- places ------------------------------------------------------------------------
+
+
+class Places:
+    """Turns what a runner typed into a point: `lat,lon`, `stop:NAME`, or a place's name.
+
+    Scope 6.1 lets a run start or end at a transit stop. A stop is looked for in the loaded
+    feeds and not geocoded, because "Diridon" to a geocoder is an avenue.
+    """
+
+    def __init__(self, where: Where, cache: Cache, budget: Budget, report: Report) -> None:
+        self.where, self.cache, self.budget, self.report = where, cache, budget, report
+        self._known: list[LatLon] = []
+
+    def __call__(self, text: str) -> LatLon:
+        if re.fullmatch(r"\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*", text):
+            point = read_point(text)
+        elif text.lower().startswith("stop:"):
+            point = self._stop(text.partition(":")[2].strip())
+        else:
+            point = self._named(text)
+        self._known.append(point)
+        return point
+
+    def _named(self, name: str) -> LatLon:
+        from longrun.agent.sentence import resolve_name
+        from longrun.regions.routers import region_specs
+
+        found = resolve_name(name, self, region_specs())
+        if found.point is None:
+            raise BadRequest(
+                f"could not place {name!r}: {found.note}. Give lat,lon, stop:NAME, or another name"
+            )
+        caveat = f" - {found.note}" if found.note else ""
+        self.report(
+            f"{name!r} -> {found.point.lat:.5f},{found.point.lon:.5f} ({found.place}){caveat}"
+        )
+        return found.point
+
+    def _stop(self, name: str) -> LatLon:
+        for route in self._search_areas():
+            stops = self._stops_near(route)
+            match = best_stop(name, stops, self._known)
+            if match is not None:
+                full, point = match
+                self.report(f"stop {name!r} -> {full} ({point.lat:.5f},{point.lon:.5f})")
+                return point
+        raise BadRequest(f"no transit stop named {name!r} in the loaded feeds")
+
+    def _search_areas(self) -> list[tuple[Any, Route]]:
+        """Each region a stop could be in, as its outline and a line inside it to open."""
+        from longrun.regions.routers import region_for, region_specs
+
+        specs = region_specs()
+        names = [self.where.region] if self.where.region else []
+        if not names and self._known:
+            names = region_for(self._known, specs).candidates
+        areas = []
+        for name in names or sorted(specs):
+            if name in specs:
+                shape = specs[name].shape()
+                middle = shape.representative_point()
+                areas.append((shape, sketch([LatLon(lat=middle.y, lon=middle.x)])))
+        return areas
+
+    def _stops_near(self, area: tuple[Any, Route]) -> list[tuple[str, LatLon]]:
+        from longrun.core.data.file_store import LayerNotFound
+        from longrun.core.models.geometry import BBox, Corridor
+        from longrun.core.preferences.store import load_defaults
+        from longrun.core.scorers.transit import STOPS_LAYER
+        from longrun.runtime import open_context
+
+        shape, route = area
+        west, south, east, north = shape.bounds
+        window = Corridor(
+            route_id=route.id,
+            buffer_m=0.0,
+            bbox=BBox(min_lat=south, min_lon=west, max_lat=north, max_lon=east),
+        )
+        with open_context(
+            route=route,
+            root=self.where.root,
+            snapshot=self.where.snapshot,
+            start_at=datetime(2000, 1, 1),
+            profile=load_defaults(),
+            offline=self.where.offline,
+            cache=self.cache,  # type: ignore[arg-type]
+            budget=self.budget,
+        ) as ctx:
+            try:
+                frame = ctx.layers.points_in_corridor(window, [], layer=STOPS_LAYER)
+            except (LayerNotFound, FileNotFoundError):
+                return []
+        if "stop_name" not in frame.columns:
+            return []
+        return [
+            (str(row.stop_name), LatLon(lat=row.geometry.y, lon=row.geometry.x))
+            for row in frame.itertuples()
+            if row.stop_name
+        ]
+
+
+def best_stop(
+    name: str, stops: Sequence[tuple[str, LatLon]], near: Sequence[LatLon] = ()
+) -> tuple[str, LatLon] | None:
+    """The stop a name most likely means: the whole name, then its start, then any part.
+
+    A tie goes to the one nearest the points already placed, and after that to the first by
+    name, so the same words always give the same stop.
+    """
+    from longrun.core.geo.gpx import haversine_m
+
+    wanted = " ".join(name.lower().split())
+
+    def fit(full: str) -> int | None:
+        have = " ".join(full.lower().split())
+        if have == wanted:
+            return 0
+        if have.startswith(wanted):
+            return 1
+        return 2 if wanted in have else None
+
+    def away(point: LatLon) -> float:
+        return min((haversine_m(point.lat, point.lon, p.lat, p.lon) for p in near), default=0.0)
+
+    ranked = sorted(
+        (rank, away(point), full, point.lat, point.lon)
+        for full, point in stops
+        if (rank := fit(full)) is not None
+    )
+    if not ranked or not wanted:
+        return None
+    _, _, full, lat, lon = ranked[0]
+    return full, LatLon(lat=lat, lon=lon)
+
+
+def sketch(points: Sequence[LatLon]) -> Route:
+    """A line through some points, to open a context around before the real one is drawn.
+
+    Never scored. It says which part of the world the plan is in, and nothing else.
+    """
+    from longrun.core.geo.gpx import normalize
+
+    raw: list[tuple[float, float, float | None]] = [(p.lat, p.lon, None) for p in points]
+    line = normalize(raw)
+    if len(line) < 2:
+        line = normalize([raw[0], (raw[0][0] + 0.001, raw[0][1], None)])
+    return Route(id="sketch", points=line)
+
+
+# --- running it --------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Ran:
+    """A finished run: the loop's outcome, and how to score another line the same way."""
+
+    outcome: LoopOutcome
+    drawn_with: DrawnWith | None = None
+    alternatives: list[LoopOutcome] = field(default_factory=list)
+
+
+def run_plan(
+    asked: Asked,
+    where: Where,
+    *,
+    cache: Any,
+    budget: Budget,
+    profile: PreferenceProfile,
+    route: Route | None = None,
+    rounds: int | None = None,
+    neutral: bool = False,
+    avoid_high_stress: bool = False,
+    alternatives: int = 0,
+    sites: CallSites | None = None,
+    report: Report = lambda line: None,
+) -> Ran:
+    """Draw (or take) a line, run scope 8.1 on it, and return what came of it.
+
+    Raises what stopped a plan from existing: `RouterUnavailable`, `NoRouteError` naming the
+    pair, or `CacheMiss`. Anything short of that is a plan with a note on it.
+    """
+    from longrun.agent.loop import (
+        MAX_ROUNDS,
+        apply_each_override,
+        call_sites_from_env,
+        plan_route,
+    )
+    from longrun.core.routing.custom_model import drawn_with, to_custom_model
+    from longrun.runtime import open_context, pin_snapshot
+
+    request = asked.request
+    rounds = MAX_ROUNDS if rounds is None else rounds
+    for note in asked.notes:
+        report(note)
+    asked_points = [p for p in (request.start, *request.via, request.end) if p is not None]
+    line = route if route is not None else sketch(asked_points)
+    placed = [LatLon(lat=p.lat, lon=p.lon) for p in line.points[::50]] if route else asked_points
+
+    where = replace(where, snapshot=where.snapshot.model_copy(deep=True))
+    wants_router = route is None or rounds > 0
+    chosen, unrouted = (
+        _router_for(where, placed, required=route is None) if wants_router else (None, None)
+    )
+    if unrouted is not None:
+        # On the sheet and not only on the terminal: a line nobody tried to improve and one
+        # that could not be improved are different plans.
+        budget.note(f"scored as given, not improved: {unrouted}")
+        report(budget.degradation[-1])
+    if chosen is not None and chosen.region and where.snapshot.region is None:
+        where.snapshot.region = chosen.region
+    where.snapshot = pin_snapshot(where.snapshot, placed, where.root, offline=where.offline)
+
+    # The model is a function of the profile, so it is built from the profile this run uses:
+    # an override that changed the scores and not the costing would draw one runner's line
+    # and judge it as another's.
+    effective, _ = apply_each_override(profile, request.overrides)
+    drawn = drawn_with(effective, neutral=neutral, avoid_high_stress=avoid_high_stress)
+    model = to_custom_model(drawn.params, effective) or None
+
+    router: Any = None
+    if chosen is not None:
+        from longrun.core.routing import cached, graphhopper
+
+        router = cached.CachedRouter(
+            graphhopper.GraphHopperRouter(chosen.url),
+            cache,
+            budget,
+            # A route is a function of the graph it was drawn on, and scope 13 rebuilds
+            # that. Two graphs must not share a cache key.
+            graph=where.snapshot.graph_identity,
+        )
+        if route is None:
+            report(f"routing {len(asked_points)} point(s) through {chosen.note}")
+            report(f"drawn with {drawn.text}")
+        else:
+            report(f"improving through {chosen.note}")
+
+    with open_context(
+        route=line,
+        root=where.root,
+        snapshot=where.snapshot,
+        start_at=asked.start_at,
+        profile=profile,
+        offline=where.offline,
+        remote_rasters=where.remote_rasters,
+        utc_offset=request.utc_offset_hours,
+        start_window=request.start_window,
+        cache=cache,
+        budget=budget,
+    ) as ctx:
+        shared: dict[str, Any] = {
+            "start_at": asked.start_at,
+            "router": router,
+            "profile": profile,
+            "custom_model": model,
+            "drawn_with": drawn if route is None else None,
+            "sites": sites if sites is not None else call_sites_from_env(budget),
+        }
+        outcome = plan_route(
+            request,
+            ctx,
+            route=route,
+            snapshot=where.snapshot,
+            max_rounds=rounds,
+            keep_line=route is not None,
+            **shared,
+        )
+        if outcome.error is not None:
+            raise outcome.error
+        if outcome.plan is None:  # pragma: no cover - a failed loop says why
+            raise RuntimeError("no plan was produced")
+        report(f"routed {outcome.plan.route.length_m / 1000:.2f} km")
+
+        others: list[LoopOutcome] = []
+        if alternatives > 0 and router is not None:
+            # `max_paths` is a total, not an extra: GraphHopper returns the primary path
+            # first, so asking for one more and skipping it is what makes them alternatives.
+            lines = router.alternatives(
+                outcome.plan.route,
+                None,
+                k=alternatives + 1,
+                avoid_polygons=outcome.scratchpad.policy.areas,
+                custom_model=model,
+            )[1:]
+            for candidate in lines[:alternatives]:
+                others.append(
+                    plan_route(
+                        request,
+                        ctx,
+                        route=candidate,
+                        snapshot=where.snapshot,
+                        max_rounds=0,
+                        **shared,
+                    )
+                )
+    return Ran(outcome, drawn, others)
+
+
+@dataclass(frozen=True)
+class _Chosen:
+    url: str
+    region: str | None
+    note: str
+
+
+def _router_for(
+    where: Where, points: list[LatLon], *, required: bool
+) -> tuple[_Chosen | None, str | None]:
+    """The router to use, or why a repair has none that covers its line.
+
+    Generate mode falls back to the default router with a note, as it has since M9. A repair
+    does not: its line exists already, and a detour from another city's graph is worse than
+    none. It says so and scores the line as given, which is what repair did before M34.
+    """
+    import os
+
+    from longrun.regions.routers import resolve
+
+    chosen = resolve(points, region=where.region, explicit=where.router_url)
+    found = _Chosen(chosen.url, chosen.region, chosen.note)
+    if required:
+        return found, None
+    configured = where.router_url or os.environ.get("LONGRUN_GRAPHHOPPER_URL", "").strip()
+    if chosen.region is None and not configured:
+        return None, chosen.note.partition(";")[0]
+    if where.offline:
+        # Offline a router is only its recordings, and those are named with it.
+        return (found, None) if where.router_url else (None, "offline, and no router was named")
+    if not _answers(chosen.url):
+        return None, f"no router answers at {chosen.url}"
+    return found, None
+
+
+def _answers(url: str) -> bool:
+    import httpx
+
+    try:
+        return httpx.get(f"{url}/health", timeout=3.0).status_code < 500
+    except httpx.HTTPError:
+        return False
+
+
+# --- a sentence --------------------------------------------------------------------
+
+
+def read_say(
+    text: str, *, today: date_type, cache: Cache, budget: Budget, report: Report
+) -> dict[str, Any]:
+    """Scope 8.1 step 1: a sentence becomes `build_request`'s fields.
+
+    Everything understood is reported before anything is routed, because a misread sentence
+    produces a confident plan for the wrong run, and the runner is the only one who can see
+    that it was misread. Anything the sentence said that no field holds is reported as not
+    acted on, never dropped silently.
+    """
+    from longrun.agent.sentence import read_sentence
+
+    reading = read_sentence(text, today=today, cache=cache, budget=budget)
+    if reading.intent is None:
+        raise BadRequest(f"could not read the sentence: {reading.reason}")
+    intent = reading.intent
+    report(f"read ({'recorded reading' if reading.recorded else 'model'}): {text!r}")
+
+    out: dict[str, Any] = {}
+    for label, resolved in (("from", reading.start), ("to", reading.end)):
+        if resolved is None:
+            continue
+        report(f"  {label}: {resolved.name!r} -> " + _describe(resolved))
+        if resolved.point is not None:
+            out[label] = f"{resolved.point.lat:.6f},{resolved.point.lon:.6f}"
+    for resolved in reading.via:
+        report(f"  via: {resolved.name!r} -> " + _describe(resolved))
+        if resolved.point is not None:
+            out.setdefault("via", []).append(f"{resolved.point.lat:.6f},{resolved.point.lon:.6f}")
+    if reading.unresolved:
+        names = ", ".join(repr(r.name) for r in reading.unresolved)
+        raise BadRequest(f"could not place {names}; say it differently or give --from/--to")
+    if intent.loop and "to" not in out and "from" in out:
+        out["loop"] = True
+        report("  a loop: it ends where it starts")
+
+    for key, value, label in _stated(intent, report):
+        out[key] = value
+        report(f"  {label}: {_said(value)}")
+    if intent.notes:
+        report(f"  not acted on: {intent.notes}")
+    return out
+
+
+def _stated(intent: Any, report: Report) -> list[tuple[str, Any, str]]:
+    """What the sentence said beyond its places, less anything that cannot be read.
+
+    A time that cannot be read is no time at all: better a default start the sheet states
+    than a plan refused over a model's typo.
+    """
+    out = []
+    for key, value, label in (
+        ("date", intent.date, "date"),
+        ("start", intent.start_time, "start"),
+        ("start_window", intent.start_window, "start window"),
+        ("earliest_start", intent.earliest_start, "earliest start"),
+        ("arrive_by", intent.arrive_by, "arrive by"),
+        ("total_budget", intent.total_budget_min, "time budget (min)"),
+        ("target_km", intent.distance, "target (km)"),
+        ("avoid_names", list(intent.avoid), "avoid"),
+        ("overrides", intent.override_values, "for this run only"),
+    ):
+        if value in (None, [], {}):
+            continue
+        try:
+            if key == "start":
+                _clock(value, key)
+            elif key == "start_window":
+                _window(value)
+            elif key in ("earliest_start", "arrive_by"):
+                _moment(value, date_type(2000, 1, 1), key)
+            elif key == "overrides" and isinstance(value, dict):
+                _overrides(value)
+        except BadRequest as exc:
+            report(f"  not acted on: {exc}")
+            continue
+        out.append((key, value, label))
+    return out
+
+
+def _said(value: Any) -> str:
+    if isinstance(value, list):
+        return ", ".join(str(v) for v in value)
+    if isinstance(value, dict):
+        return ", ".join(f"{k} = {v}" for k, v in value.items())
+    return str(value)
+
+
+def _describe(resolved: Any) -> str:
+    if resolved.point is None:
+        return f"not placed ({resolved.note})"
+    where = f"{resolved.point.lat:.5f},{resolved.point.lon:.5f}"
+    named = f" ({resolved.place})" if resolved.place else ""
+    caveat = f" - {resolved.note}" if resolved.note else ""
+    return where + named + caveat
+
+
+__all__ = [
+    "DEFAULT_START",
+    "Asked",
+    "BadRequest",
+    "Places",
+    "Ran",
+    "Where",
+    "best_stop",
+    "build_request",
+    "parse_overrides",
+    "read_line",
+    "read_point",
+    "read_say",
+    "run_plan",
+    "sketch",
+]

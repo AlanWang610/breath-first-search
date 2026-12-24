@@ -49,6 +49,10 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Route
 
 
+#: The share of a line's skylines that must be held at full resolution for the rest to be
+#: cast at it too, however little time is left.
+MOSTLY_CAST = 0.75
+
 #: Tiles built at once.
 TILE_THREADS = 6
 
@@ -72,6 +76,32 @@ class CorridorHorizons:
         return self.svf < threshold
 
 
+#: The share of the plan's time that must be left for each rung of `LADDER` but the last.
+RUNG_NEEDS = (0.5, 0.3, 0.15)
+
+
+def rung_for(ctx: ScorerContext) -> RaycastSettings:
+    """How finely to cast, given the time this plan has left (scope 6.4, 7.4).
+
+    "Ray-cast resolution degrades before the time budget is exceeded, not after". The rungs
+    were built for that and nothing descended them. Full resolution is the answer whenever
+    more than half the time remains, which is every first pass; a drop is named once in the
+    budget's degradation, so the sheet says the shade was read coarser and why.
+    """
+    budget = ctx.budget
+    if not budget.latency_budget_s:
+        return LADDER[0]
+    left = budget.time_left_s / budget.latency_budget_s
+    index = sum(1 for need in RUNG_NEEDS if left <= need)
+    config = LADDER[index]
+    if index:
+        budget.note(
+            f"shade ray-cast at {config.rung} resolution ({config.azimuths} azimuths, "
+            f"{config.max_radius_m:.0f} m): over half the plan's time was used"
+        )
+    return config
+
+
 def corridor_horizons(
     route: Route,
     ctx: ScorerContext,
@@ -87,13 +117,18 @@ def corridor_horizons(
     less shade than there may be, and report having done so. A caller that treats
     `support` as decoration turns "we could not tell" back into "there is nothing there".
     """
-    config = settings or LADDER[0]
+    keys = [(point.lon, point.lat) for point in route.points]
+    skylines = _HELD.setdefault(ctx.rasters, {})
+    # A line whose skylines are mostly cast already is cheapest at full resolution, and a
+    # coarser rung would cast every one of them again.
+    full = skylines.get((LADDER[0], cell_m, layers), {})
+    known_already = sum(1 for key in keys if key in full) > MOSTLY_CAST * len(keys)
+    config = settings or (LADDER[0] if known_already else rung_for(ctx))
     count = len(route.points)
     horizons = np.zeros((count, config.azimuths), dtype=np.float64)
     support = np.zeros(count, dtype=np.float64)
 
-    held = _HELD.setdefault(ctx.rasters, {}).setdefault((config, cell_m, layers), {})
-    keys = [(point.lon, point.lat) for point in route.points]
+    held = skylines.setdefault((config, cell_m, layers), {})
     fresh = [index for index, key in enumerate(keys) if key not in held]
     if fresh:
         wanted = route.model_copy(update={"points": [route.points[index] for index in fresh]})
@@ -155,4 +190,4 @@ _HELD: WeakKeyDictionary[
 ] = WeakKeyDictionary()
 
 
-__all__ = ["CorridorHorizons", "corridor_horizons"]
+__all__ = ["CorridorHorizons", "corridor_horizons", "rung_for"]

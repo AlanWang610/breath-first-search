@@ -300,7 +300,20 @@ def reroute_command(
             raise typer.Exit(code=3) from exc
 
     typer.echo(f"redrew {plan.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
-    _rescore(plan, line, plan_path, date, start, only, fixtures, cache_path, offline, out)
+    _rescore(
+        plan,
+        line,
+        plan_path,
+        date,
+        start,
+        only,
+        fixtures,
+        cache_path,
+        offline,
+        out,
+        region=region,
+        router_url=router_url,
+    )
 
 
 def _rescore(
@@ -314,6 +327,9 @@ def _rescore(
     cache_path: Path | None,
     offline: bool,
     out: Path | None,
+    *,
+    region: str | None = None,
+    router_url: str | None = None,
 ) -> None:
     """Score the edited line against the stored plan, and say what the carry cost.
 
@@ -322,6 +338,8 @@ def _rescore(
     this line now", not "what will it be in March", and silently moving the date would
     change every time-dependent answer under cover of a geometry change.
     """
+    from longrun.regions.routers import router_along
+
     start_at = _start_at(stored, date, start)
     wanted = _wanted(only)
     if wanted is not None and only is not None:
@@ -340,7 +358,16 @@ def _rescore(
         utc_offset=stored.request.utc_offset_hours,
         start_window=stored.request.start_window,
     ) as ctx:
-        rescored = rescore_plan(stored, ctx, start_at=start_at, route=line, only=wanted)
+        router = router_along(
+            line,
+            ctx,
+            graph=stored.manifest.snapshot.graph_identity,
+            region=region,
+            explicit=router_url,
+        )
+        rescored = rescore_plan(
+            stored, ctx, start_at=start_at, route=line, only=wanted, router=router
+        )
 
     for report in rescored.delta.lines():
         typer.echo(report)

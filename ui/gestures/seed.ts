@@ -134,6 +134,7 @@ export default async function globalSetup(): Promise<void> {
         "run",
         "longrun",
         "repair",
+        "--score-only",
         path.join(directory, "route.gpx"),
         ...pinned,
         "--fixtures",

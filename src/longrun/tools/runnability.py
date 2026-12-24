@@ -8,9 +8,10 @@ that found nothing.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
-from longrun.tools.base import ToolSettings, register_scorers, unavailable
+from longrun.tools.base import ToolSettings, read_route, register_scorers, unavailable
 
 #: Scope 7 tool name -> the scorer that answers it.
 TOOLS = {
@@ -27,35 +28,47 @@ def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(
         name="cue_sheet",
         description=(
-            "Scope 7.2: the turn list for a route drawn between these points, with turn "
-            "count and ambiguity flags."
+            "Scope 7.2: the turn list along a GPX or a stored plan, or for a route drawn "
+            "between points, with turn count and ambiguity flags."
         ),
     )
-    def cue_sheet(points: list[list[float]], profile: str = "foot") -> dict[str, Any]:
-        """`points` are [lat, lon], the order everything outside the router uses.
+    def cue_sheet(
+        path: str | None = None,
+        points: list[list[float]] | None = None,
+        profile: str = "foot",
+    ) -> dict[str, Any]:
+        """`path` is scope 7.2's `cue_sheet(gpx)`; `points` are [lat, lon] to route between.
 
-        **Scope 7.2 spells this `cue_sheet(gpx)` and this takes points instead.** A GPX track
-        has no turns in it, and there are exactly two ways to give one turns. Re-routing
-        between its endpoints draws a *different line* and describes that - the dishonesty
-        this tool was blocked on, wearing a different hat. Map-matching it does work:
-        measured on 2026-09-18 against GraphHopper 11, `POST /match?instructions=true`
-        returns instructions, which would also make the frame shift structurally zero. That
-        is the follow-up, and it needs `CachedRouter.map_match`'s key to learn the flag by
-        elision exactly as `route_args` now does.
+        A GPX has no turns in it, so its line is matched to the graph and the turns are the
+        matched line's. A stored plan answers from the cue sheet it holds. Until M34 only
+        `points` was taken, and re-routing a GPX between its ends would have described a
+        different line.
         """
         from longrun.core.models.geometry import LatLon
+        from longrun.core.models.plan import Plan
+        from longrun.core.plan.cues import cues_for
         from longrun.core.routing.base import NoRouteError, RouterUnavailable
         from longrun.core.routing.graphhopper import GraphHopperRouter
 
-        waypoints = [LatLon(lat=float(p[0]), lon=float(p[1])) for p in points]
-        try:
-            route, sheet = GraphHopperRouter(settings.router_url).route_cues(
-                waypoints, profile=profile
-            )
-        except (RouterUnavailable, NoRouteError) as exc:
-            # No `blocked_on`: the tool exists now, so this is a fact about the call rather
-            # than a gap in the build.
-            return unavailable("cue_sheet", f"{type(exc).__name__}: {exc}")
+        if (path is None) == (points is None):
+            return unavailable("cue_sheet", "give either `path` or `points`")
+        router = GraphHopperRouter(settings.router_url)
+        if path is not None and path.lower().endswith(".json"):
+            plan = Plan.model_validate_json(Path(path).read_text(encoding="utf-8"))
+            route, sheet = plan.route, plan.cues
+            if not sheet.checked:
+                sheet = cues_for(route, router)
+        elif path is not None:
+            route = read_route(path)
+            sheet = cues_for(route, router)
+        else:
+            waypoints = [LatLon(lat=float(p[0]), lon=float(p[1])) for p in points or []]
+            try:
+                route, sheet = router.route_cues(waypoints, profile=profile)
+            except (RouterUnavailable, NoRouteError) as exc:
+                # No `blocked_on`: the tool exists now, so this is a fact about the call
+                # rather than a gap in the build.
+                return unavailable("cue_sheet", f"{type(exc).__name__}: {exc}")
 
         return {
             "name": "cue_sheet",

@@ -28,6 +28,9 @@ class CheckResult(BaseModel):
     status: CheckStatus
     offenders: list[str] = Field(default_factory=list)
     detail: str | None = None
+    #: The segments a failure is about, for scope 8.1 step 9 to reroute. Empty for a failure
+    #: that is about the whole route - its length, its clock.
+    segment_ids: list[str] = Field(default_factory=list)
 
     @property
     def passed(self) -> bool:

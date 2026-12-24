@@ -36,8 +36,8 @@ asks *"when, within the hours I can actually leave"*, and the answer must not re
 them — a recommendation to start at 05:30 is worth nothing to somebody who said they cannot
 leave before seven.
 
-Nothing here flags. The optimizer measures alternatives; choosing among them is
-arbitration's business and, ultimately, the runner's.
+Nothing here flags. The optimizer measures alternatives; `core/plan/start_time.py` chooses
+among them when the runner gave a window (ADR 0069), and nobody does when they named an hour.
 """
 
 from __future__ import annotations
@@ -156,7 +156,11 @@ def start_time_optimizer(
         return unavailable(name, "no ETA vector: a start-time sweep needs a pacing model")
 
     horizons = corridor_horizons(route, ctx)
-    if not horizons.coverage.answered:
+    # Without a surface model the sun column is empty and the other four are not: heat,
+    # darkness, opening hours and the last train do not depend on a skyline. Returning no
+    # table at all left a runner with a window and no DEM the hour at the start of it.
+    skyline = horizons if horizons.coverage.answered else None
+    if skyline is None and ctx.start_window is None:
         return unavailable(
             name, f"no surface model: {horizons.coverage.describe()}", kind="surface_model"
         )
@@ -171,7 +175,13 @@ def start_time_optimizer(
     result = ScorerResult(name=name)
     rows: list[dict[str, Any]] = []
     for start in candidate_starts(etas[0], window=ctx.start_window):
-        rows.append(_evaluate(route, _shift(etas, start), horizons, offset, forecast, water, stops))
+        row = _evaluate(route, _shift(etas, start), skyline, offset, forecast, water, stops)
+        if ctx.start_window is not None:
+            # Which side of the runner's sun pivot this hour falls on. Only with a window,
+            # because only then is an hour chosen - and `_summary_values` gives the reason a
+            # key may not be added to every plan.
+            row["mean_temp_c"] = _mean_temp(route, _shift(etas, start), forecast)
+        rows.append(row)
 
     # One measurement per candidate rather than a table nested inside one. `values` holds
     # scalars by design - that is what keeps the plan sheet renderable and the golden
@@ -289,7 +299,11 @@ def _evaluate(
     lat, lon = route.points[0].lat, route.points[0].lon
     position = solar_positions(etas, lat, lon, offset)
     sky = clear_sky(etas, lat, lon, offset)
-    lit = is_sunlit(horizons.horizons, position.azimuth, position.elevation)
+    lit = (
+        None
+        if horizons is None
+        else is_sunlit(horizons.horizons, position.azimuth, position.elevation)
+    )
 
     dark = position.elevation < DARK_ELEVATION_RAD
     minutes = (etas[-1] - etas[0]).total_seconds() / 60.0
@@ -321,13 +335,23 @@ def _evaluate(
     return {
         "start": etas[0].strftime("%H:%M"),
         "finish": etas[-1].strftime("%H:%M"),
-        "sunlit_fraction": round(float(np.mean(lit)), 3),
+        "sunlit_fraction": None if lit is None else round(float(np.mean(lit)), 3),
         "mean_clear_sky_w_m2": round(float(np.mean(ghi)), 1),
         "dark_minutes": round(float(np.mean(dark)) * minutes, 1),
         "peak_wbgt_c": None if peak_wbgt is None else round(peak_wbgt, 2),
         "water_open": open_now,
         "finish_served": finish_served,
     }
+
+
+def _mean_temp(route: Route, etas: list[datetime], forecast: Any) -> float | None:
+    temps = [
+        reading.temp_c
+        for point, when in zip(route.points, etas, strict=True)
+        if (reading := forecast.at_distance(point.cum_dist_m, when)) is not None
+        and reading.temp_c is not None
+    ]
+    return round(sum(temps) / len(temps), 1) if temps else None
 
 
 def _eta_at(route: Route, etas: list[datetime], cum_m: float) -> datetime:
@@ -350,8 +374,9 @@ def _best(rows: list[dict[str, Any]]) -> dict[str, str]:
     warm = [r for r in rows if r["peak_wbgt_c"] is not None]
     if warm:
         out["coolest"] = min(warm, key=lambda r: r["peak_wbgt_c"])["start"]
-    if rows:
-        out["shadiest"] = min(rows, key=lambda r: r["sunlit_fraction"])["start"]
+    shaded = [r for r in rows if r["sunlit_fraction"] is not None]
+    if shaded:
+        out["shadiest"] = min(shaded, key=lambda r: r["sunlit_fraction"])["start"]
     return out
 
 

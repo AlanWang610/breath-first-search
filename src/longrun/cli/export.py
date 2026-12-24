@@ -1,7 +1,7 @@
 """`longrun export` — a stored plan into a shareable format (scope 9, 10.1).
 
-Scope §10.1 names `longrun export plan.json --fit`. This is that command with `--html` and
-`--md`; FIT and TCX are deliberately out of M2 and will slot in beside them.
+Scope §10.1 names `longrun export plan.json --fit`. The formats and what goes in each are
+`core/export/formats.py`'s, which the MCP `export` tool and the API call too.
 
 It reads a **stored plan** rather than rescoring. That is what makes it useful — the DEM,
 the fixtures and the forecast cassette a plan was scored against may all be gone, and
@@ -17,8 +17,8 @@ from pathlib import Path
 
 import typer
 
-from longrun.core.export.sheet_html import render_html
-from longrun.core.export.sheet_md import render_markdown
+from longrun.core.export.formats import ExportFormat, export_plan
+from longrun.core.export.markers import DEFAULT_INTERVAL, Interval, parse_interval
 from longrun.core.models.plan import Plan
 
 
@@ -30,6 +30,11 @@ def export(
     gpx: bool = typer.Option(False, "--gpx", help="GPX 1.1 track with waypoints."),
     fit: bool = typer.Option(False, "--fit", help="Garmin FIT course file."),
     tcx: bool = typer.Option(False, "--tcx", help="TCX course file."),
+    markers: str = typer.Option(
+        "5km",
+        "--markers",
+        help="Distance markers in a GPX, FIT or TCX: 5km, 1mi, ... or none.",
+    ),
 ) -> None:
     """Render a stored plan as a plan sheet, or write it as a course."""
     chosen = [
@@ -48,22 +53,25 @@ def export(
         raise typer.Exit(code=2)
 
     try:
+        interval = parse_interval(markers)
+    except ValueError as exc:
+        typer.echo(f"error: --markers {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+    try:
         plan = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         typer.echo(f"error: could not read {plan_path}: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
-    if gpx or fit or tcx:
-        _write_course(plan, out, gpx=gpx, fit=fit)
+    course: ExportFormat | None = "gpx" if gpx else "fit" if fit else "tcx" if tcx else None
+    if course:
+        _write_course(plan, out, course, interval)
         return
 
-    if html:
-        text = render_html(plan)
-    else:
-        # Markdown is the default because it is the format the golden tests read and the
-        # one that survives being pasted into a message.
-        text = render_markdown(plan, elevation=plan.elevation, verify=plan.verify)
-
+    # Markdown is the default because it is the format the golden tests read and the one that
+    # survives being pasted into a message.
+    text = export_plan(plan, "html" if html else "md").body.decode("utf-8")
     if out is None:
         typer.echo(text)
         return
@@ -72,7 +80,9 @@ def export(
     typer.echo(f"wrote {out} ({len(text.encode('utf-8')) / 1024:.0f} kB)")
 
 
-def _write_course(plan: Plan, out: Path | None, *, gpx: bool, fit: bool) -> None:
+def _write_course(
+    plan: Plan, out: Path | None, fmt: ExportFormat, markers: Interval | None = DEFAULT_INTERVAL
+) -> None:
     """Write a course file. Notes go to stderr, so the text formats stay pipeable.
 
     `--out` is required for all three. FIT is binary and cannot use the stdout path at all;
@@ -80,42 +90,22 @@ def _write_course(plan: Plan, out: Path | None, *, gpx: bool, fit: bool) -> None
     you read in a terminal, and one rule is easier to remember than two.
     """
     from longrun.core.export.course import ExportError
-    from longrun.core.export.fit import fit_write
-    from longrun.core.export.tcx import tcx_write
-    from longrun.core.geo.gpx import gpx_write
 
     if out is None:
         typer.echo("error: a course needs --out; it is a file, not terminal output", err=True)
         raise typer.Exit(code=2)
-
     try:
-        if gpx:
-            # The GPX keeps each waypoint's TRUE position; the course formats put a point
-            # on the line. `core/export/course.py` says why.
-            written = gpx_write(
-                plan.route,
-                out,
-                waypoints=[(w.position, w.label, w.kind, w.detail) for w in plan.waypoints],
-            )
-            notes: list[str] = []
-        elif fit:
-            written, notes = fit_write(plan.route, plan.waypoints, out, etas=plan.etas)
-            # A FIT course point has a short name and a type, and nowhere to put a timetable.
-            if any(result.departures for result in plan.results):
-                notes.append(
-                    "note: departures are not carried on a FIT course point; "
-                    "the GPX and the plan sheet have them"
-                )
-        else:
-            written, notes = tcx_write(plan.route, plan.waypoints, out, etas=plan.etas)
+        written = export_plan(plan, fmt, markers=markers)
     except ExportError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
-    for note in notes:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(written.body)
+    for note in written.notes:
         typer.echo(note, err=True)
-    size = written.stat().st_size
-    typer.echo(f"wrote {written} ({size / 1024:.0f} kB, {len(plan.waypoints)} waypoint(s))")
+    size = len(written.body)
+    typer.echo(f"wrote {out} ({size / 1024:.0f} kB, {len(plan.waypoints)} waypoint(s))")
 
 
 def summary(

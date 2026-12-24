@@ -46,6 +46,11 @@ class TimeConstraints(BaseModel):
     earliest_start: datetime | None = None
     total_budget: timedelta | None = None
 
+    @property
+    def any(self) -> bool:
+        """Whether the runner gave any limit at all; none is not a limit that was met."""
+        return any((self.arrive_by, self.earliest_start, self.total_budget))
+
 
 class LockedRange(BaseModel):
     """A stretch the loop may not reroute (scope 6.4).
@@ -93,6 +98,10 @@ class PlanRequest(BaseModel):
     start: LatLon | None = None
     end: LatLon | None = None
     via: list[LatLon] = Field(default_factory=list)
+    #: Points the *planner* chose so the line comes out near `target_distance_km` (ADR 0068),
+    #: in the order they are run. Never the runner's: a detour may leave one behind, where a
+    #: point in `via` may not be. Stored so a redraw of the plan keeps its length.
+    shape_via: list[LatLon] = Field(default_factory=list)
     loop: bool = False
     start_time: time | None = None
     #: Hours from UTC at the route's location. Pinned rather than looked up: there is no
@@ -109,6 +118,9 @@ class PlanRequest(BaseModel):
 
     @model_validator(mode="after")
     def _check_mode(self) -> PlanRequest:
+        if self.loop and self.end is None:
+            # A loop ends where it starts, so naming the end is optional.
+            self.end = self.start
         if self.mode == "generate" and (self.start is None or self.end is None):
             raise ValueError("generate mode needs a start and an end")
         if self.start_time and self.start_window:

@@ -12,6 +12,7 @@ golden route non-reproducible, so `core/` contains no concrete system clock at a
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -115,6 +116,18 @@ class Budget:
     def elapsed_s(self) -> float:
         """How long this plan has been running. A duration, never a date."""
         return time.perf_counter() - self.started_at
+
+    @property
+    def time_left_s(self) -> float:
+        """Seconds before the deadline, never negative; infinite when there is none."""
+        if self.latency_budget_s is None:
+            return math.inf
+        return max(0.0, self.latency_budget_s - self.elapsed_s)
+
+    def note(self, line: str) -> None:
+        """Record a ceiling's effect once, however many passes run into it."""
+        if line not in self.degradation:
+            self.degradation.append(line)
 
     def spend_api_call(self, n: int = 1) -> None:
         if self.api_calls_used + n > self.api_calls_max:
