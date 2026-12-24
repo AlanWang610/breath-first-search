@@ -46,6 +46,8 @@ class NoRouteError(RoutingError):
         end: LatLon,
         nearest_connected_m: float | None = None,
         detail: str | None = None,
+        bounds: tuple[float, float, float, float] | None = None,
+        point: int | None = None,
     ) -> None:
         where = f"({start.lat:.5f},{start.lon:.5f}) -> ({end.lat:.5f},{end.lon:.5f})"
         near = (
@@ -58,6 +60,10 @@ class NoRouteError(RoutingError):
         self.end = end
         self.nearest_connected_m = nearest_connected_m
         self.detail = detail
+        #: West, south, east and north of the graph, when a point was off the edge of it.
+        self.bounds = bounds
+        #: Which of the points asked for no path comes near, counted from 0.
+        self.point = point
 
 
 @runtime_checkable
