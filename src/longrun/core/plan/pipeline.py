@@ -271,6 +271,7 @@ def _score_pass(
             ctx.budget.model_calls_used
             + ctx.budget.extraction_calls_used
             + ctx.budget.search_calls_used
+            + ctx.budget.searched_readings_used
         )
         manifest.model_tokens_used = ctx.budget.model_tokens_used
         for note in ctx.budget.degradation:

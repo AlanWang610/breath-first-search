@@ -297,7 +297,7 @@ class AdapterRegistry:
         considered = list(jurisdictions) if cap is None else list(jurisdictions)[:cap]
         dropped = [] if cap is None else list(jurisdictions)[cap:]
 
-        ladders = {j.id: self._ladders(kind, j) for j in considered}
+        ladders = {j.id: self._ladders(kind, j, polygon) for j in considered}
         # Clipped here, after the memo, because a feed-scoped answer is shared by every
         # corridor the plan asks about and each corridor is owed only its own records.
         results = {
@@ -333,7 +333,9 @@ class AdapterRegistry:
 
     # --- the ladder ----------------------------------------------------------
 
-    def _ladders(self, kind: FeatureKind, jurisdiction: Jurisdiction) -> list[list[Adapter]]:
+    def _ladders(
+        self, kind: FeatureKind, jurisdiction: Jurisdiction, polygon: Any = None
+    ) -> list[list[Adapter]]:
         """Every ladder this jurisdiction has: one per (claimed id, facet), best tier first.
 
         **Per claimant, not per jurisdiction** (ADR 0047). Kansas City's ids are the city,
@@ -343,10 +345,17 @@ class AdapterRegistry:
         would never be asked. Arizona is the case that already exists: `wzdx.azdot` claims
         the state and `wzdx.maricopa` the county, with disjoint data sources, and both are
         asked.
+
+        An adapter that says it does not reach this corridor is not on a ladder at all. A
+        dozen national-forest layers claim `padus:USFS`, each for its own forest, and asking
+        the eleven that are elsewhere would spend this plan's fetches on sentences.
         """
         by_ladder: dict[tuple[str, str], list[Adapter]] = {}
         for claimed in jurisdiction.ids:
             for adapter in self._claims.get((kind, claimed), []):
+                reaches = getattr(adapter, "reaches", None)
+                if reaches is not None and not reaches(polygon):
+                    continue
                 ladder = by_ladder.setdefault((claimed, facet_of(adapter)), [])
                 if all(a.name != adapter.name for a in ladder):
                     ladder.append(adapter)
@@ -530,7 +539,7 @@ class AdapterRegistry:
                 count=count,
                 vintage="; ".join(dict.fromkeys(r.vintage for _, r in answered if r.vintage))
                 or None,
-                reason=render_attempts(attempts, checked=True),
+                reason=_noted([r for _, r in answered], render_attempts(attempts, checked=True)),
                 attempts=attempts,
             ),
             [],
@@ -623,7 +632,7 @@ class AdapterRegistry:
                 # What a partly readable page lost travels with the answer (M22.1), the way
                 # a ladder's vintage does: "3 records, 1 dropped" is not "3 records".
                 vintage=result.vintage if result.answered else None,
-                reason=render_attempts(attempts, checked=result.answered),
+                reason=_noted([result], render_attempts(attempts, checked=result.answered)),
                 confidence=(
                     round(sum(confidences) / len(confidences), EXTRACTION_CONFIDENCE_DP)
                     if confidences
@@ -735,6 +744,13 @@ def _distinct(features: list[Feature]) -> list[Feature]:
             seen.add(key)
             out.append(feature)
     return out
+
+
+def _noted(answered: list[AdapterResult], reason: str | None) -> str | None:
+    """What an answer's sources say about themselves, then what did not answer. The sheet
+    prints a coverage entry's `reason` and not its `vintage`, so a caveat goes here."""
+    notes = list(dict.fromkeys(r.note for r in answered if r.answered and r.note))
+    return ". ".join([*notes, *([reason] if reason else [])]) or None
 
 
 def _ceiling_reason() -> str:

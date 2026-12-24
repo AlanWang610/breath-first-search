@@ -103,6 +103,10 @@ class Budget:
     #: and three because that is one per tier-4 kind: a search is ten to forty seconds.
     search_calls_max: int = 3
     search_calls_used: int = 0
+    #: Pages found by those searches that a plan may read, apart from the pool above so that
+    #: pages nobody reviewed cannot use up the readings of the ones a person adopted.
+    searched_readings_max: int = 3
+    searched_readings_used: int = 0
     api_calls_used: int = 0
     imagery_tiles_used: int = 0
     raster_windows_used: int = 0
