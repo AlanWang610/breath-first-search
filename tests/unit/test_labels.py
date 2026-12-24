@@ -101,11 +101,13 @@ def test_the_digest_reading_matches_what_the_golden_records() -> None:
     bound on it into one that silently never runs."""
     phoenix = measured_from_digest(_digest("phoenix-heat"))
     boston = measured_from_digest(_digest("boston-winter"))
+    stateline = measured_from_digest(_digest("kc-stateline"))
 
     assert phoenix["hard_flags"] == 97
     assert phoenix["fraction_lts3_plus"] == 0.0
-    assert boston["fraction_lts3_plus"] == 0.023
-    assert boston["scored_fraction"] == round(1894.241 / 2457.049, 3)
+    assert boston["fraction_lts3_plus"] == 0.002
+    assert boston["scored_fraction"] == 1.0
+    assert stateline["scored_fraction"] == round(2418.143 / 3195.404, 3)
     assert boston["length_m"] == 2457.0
     # No golden plan has a detour ratio: `repair` never routes, and a golden's router is
     # a port nothing listens on.

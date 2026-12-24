@@ -89,6 +89,8 @@ def _standing(seconds: float, junctions: int, mapped: bool, by_habit: bool) -> s
     unknown = "" if mapped else " No signals or gates are mapped here."
     if by_habit:
         source = "how long your history says you stand per kilometre"
+    elif junctions == 0 and mapped:
+        return "ETAs include no time standing: there are no signals or gates on the line."
     elif mapped:
         source = f"{junctions} signal(s) and gate(s) on the line"
     else:
