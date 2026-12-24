@@ -193,7 +193,9 @@ def test_repair_is_deterministic_apart_from_the_plan_id(route_file: Path, tmp_pa
     """
     import re
 
-    timings = re.compile(r"[\d.]+ s( total)?")
+    # The slowest-scorers line goes whole: which three they are is a stopwatch reading too.
+    timings = re.compile(r"Slowest: .*|[\d.]+ s( total)?")
+    plan_id = re.compile(r"plan `[0-9a-f]{12}`")
     sheets = []
     for i in range(2):
         out = tmp_path / f"out{i}"
@@ -211,7 +213,8 @@ def test_repair_is_deterministic_apart_from_the_plan_id(route_file: Path, tmp_pa
             ],
         )
         text = (out / "sheet.md").read_text(encoding="utf-8")
-        sheets.append(timings.sub("<elapsed>", text.split("\n", 1)[1]))
+        assert plan_id.search(text), "the sheet no longer names its plan"
+        sheets.append(timings.sub("<elapsed>", plan_id.sub("plan <id>", text)))
     assert sheets[0] == sheets[1]
 
 

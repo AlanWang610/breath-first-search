@@ -438,7 +438,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "6874631e5847cc6b1dbcd289a9e8623883cc6e221335727638173b16db710caf",
+  "measurements_sha256": "5aac4509674da63377dddd01071afdfb6a32ec0fb85abe4a05ae7822c6515b46",
   "pacing": {
     "duration_s": 888.6,
     "finish": "2026-01-15T17:14:48"
@@ -540,8 +540,9 @@
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 0,
+        "segments_pickup_doubtful": 0,
         "transit_checked": true,
-        "worst_exit_m": 34.3
+        "worst_exit_m": 194.0
       },
       "waypoints": {
         "bailout": 9
@@ -795,11 +796,11 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.486,
+      "mean_confidence": 0.5,
       "measured_segments": 27,
       "summary": {
         "energy_j_m2": 0.0,
-        "mean_sky_view_factor": 0.999,
+        "mean_sky_view_factor": 0.998,
         "peak_irradiance_w_m2": 0.0,
         "raycast_rung": "full",
         "shaded_fraction": 1.0,

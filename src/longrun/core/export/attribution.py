@@ -509,6 +509,9 @@ DERIVED_SOURCES: dict[str, str] = {
     "canopy_raster": "canopy",
     # M26.9: departure boards are read from the agency's GTFS, under the agency's terms.
     "transit_timetable": "gtfs",
+    # A drive time is an answer from the routing graph, which is OpenStreetMap's (ADR 0091:
+    # the first golden long enough to have crew points a drive apart found this missing).
+    "router": "osm",
 }
 
 

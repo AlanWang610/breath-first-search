@@ -69,6 +69,15 @@
       "vintage": "2026-09-11"
     },
     {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "urgent_care",
+      "reason": "no places layer: urgent care near the route not established",
+      "source": "places",
+      "tier": null,
+      "vintage": null
+    },
+    {
       "checked": true,
       "jurisdiction": null,
       "kind": "services",
@@ -162,8 +171,35 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "air_quality",
-      "reason": "2 of 2 sites, modelled (CAMS) rather than measured; AirNow needs a key this install does not have",
+      "reason": "2 of 2 sites, modelled (CAMS) rather than measured",
       "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "aqi_forecast",
+      "reason": "forecast for Kansas City, MO; data from Mid-America Regional Council",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "nearest monitor at 2026-09-16 03:00 UTC; preliminary, not a forecast",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
+      "source": "purpleair",
       "tier": null,
       "vintage": null
     },
@@ -225,7 +261,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "warnings",
-      "reason": "LONGRUN_NWS_USER_AGENT is not set; NWS requires a contact string",
+      "reason": "not in the cassette",
       "source": "nws_alerts",
       "tier": null,
       "vintage": null
@@ -402,11 +438,20 @@
       "vintage": null
     },
     {
-      "checked": false,
+      "checked": true,
       "jurisdiction": null,
       "kind": "cell_coverage",
-      "reason": "no cell coverage layer: the FCC mobile coverage download is a manual step and no region build has loaded one",
-      "source": "cell_coverage",
+      "reason": null,
+      "source": "fcc_lte",
+      "tier": null,
+      "vintage": "fcc-lte-voice-2021-05-15"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "self_report",
+      "reason": "coverage is filed by carriers, not measured; a gap is evidence and coverage is a claim. This is the FCC's LTE voice map of 15 May 2021, so a gap may have closed since, and it stops at the shore, so a long bridge reads as one; the current data is a browser download (deploy/README.md)",
+      "source": "fcc_lte",
       "tier": null,
       "vintage": null
     }
@@ -429,7 +474,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "503014c87fc188a5e26d07644d660c410cd6f7178b9c36ac1fde95d9b8608dd1",
+  "measurements_sha256": "9d7738112040a2e91c4779b0cb348d9546472c384854d2c1436daa281345c6fa",
   "pacing": {
     "duration_s": 1130.3,
     "finish": "2026-09-15T08:18:50"
@@ -458,510 +503,6 @@
       "segment_id": "s00043",
       "severity": 1.0,
       "tier": "safety"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00062",
-      "severity": 0.392,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00061",
-      "severity": 0.392,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00060",
-      "severity": 0.392,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00059",
-      "severity": 0.392,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00058",
-      "severity": 0.392,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00057",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00056",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00055",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00054",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00053",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00052",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00051",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00050",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00049",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00048",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00047",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00046",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00045",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00044",
-      "severity": 0.393,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00043",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00042",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00041",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00040",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00039",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00038",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00037",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00036",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00035",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00034",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00033",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00032",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00031",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00030",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00029",
-      "severity": 0.394,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00028",
-      "severity": 0.395,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00027",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00026",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00025",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00024",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00023",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00022",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00000",
-      "severity": 0.344,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00001",
-      "severity": 0.344,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00002",
-      "severity": 0.344,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00021",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00003",
-      "severity": 0.343,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00004",
-      "severity": 0.343,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00005",
-      "severity": 0.343,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00006",
-      "severity": 0.343,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00007",
-      "severity": 0.343,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00008",
-      "severity": 0.343,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00009",
-      "severity": 0.343,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00010",
-      "severity": 0.343,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00011",
-      "severity": 0.343,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00012",
-      "severity": 0.343,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00013",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00014",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00015",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00016",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00017",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00018",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00019",
-      "severity": 0.342,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "wbgt_above_soft_threshold",
-      "scorer": "heat_stress",
-      "segment_id": "s00020",
-      "severity": 0.342,
-      "tier": "physiological"
     },
     {
       "kind": "soft",
@@ -1007,14 +548,17 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 1.0,
+      "mean_confidence": 0.803,
       "measured_segments": 64,
       "summary": {
-        "max_us_aqi": 34.0,
-        "mean_us_aqi": 33.111,
+        "max_observed_pm2_5_ug_m3": 0.7,
+        "max_us_aqi": 49.0,
+        "mean_us_aqi": 49.0,
+        "observed_at_utc": "2026-09-16T03:00:00",
+        "reporting_area": "Kansas City, MO",
         "sites": 2,
         "sites_answered": 2,
-        "source": "open-meteo (CAMS model)"
+        "source": "AirNow forecast"
       },
       "waypoints": {},
       "worst": []
@@ -1030,8 +574,9 @@
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 0,
+        "segments_pickup_doubtful": 0,
         "transit_checked": true,
-        "worst_exit_m": 45.2
+        "worst_exit_m": 59.0
       },
       "waypoints": {},
       "worst": []
@@ -1041,9 +586,15 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": null,
-      "measured_segments": 0,
-      "summary": null,
+      "mean_confidence": 0.5,
+      "measured_segments": 64,
+      "summary": {
+        "carriers": "AT&T, T-Mobile, Verizon",
+        "dark_fraction": 0.0,
+        "gap_threshold_m": 3000.0,
+        "longest_gap_by_carrier": "AT&T 0.0 km; T-Mobile 0.0 km; UScellular 3.2 km; Verizon 0.0 km",
+        "longest_gap_m": 0.0
+      },
       "waypoints": {},
       "worst": []
     },
@@ -1138,56 +689,20 @@
     "heat_stress": {
       "flags": {
         "hard": 0,
-        "soft": 63
+        "soft": 0
       },
       "mean_confidence": 0.606,
       "measured_segments": 64,
       "summary": {
-        "formula": "ACSM/BoM approximation: temperature and humidity only",
+        "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 27.578,
-        "mean_wbgt_c": 27.483,
-        "segments_above_soft": 63,
+        "max_wbgt_c": 23.001,
+        "mean_wbgt_c": 22.854,
+        "segments_above_soft": 0,
         "soft_threshold_c": 26.0
       },
       "waypoints": {},
-      "worst": [
-        {
-          "kind": "soft",
-          "reason_code": "wbgt_above_soft_threshold",
-          "segment_id": "s00028",
-          "severity": 0.395,
-          "tier": "physiological"
-        },
-        {
-          "kind": "soft",
-          "reason_code": "wbgt_above_soft_threshold",
-          "segment_id": "s00029",
-          "severity": 0.394,
-          "tier": "physiological"
-        },
-        {
-          "kind": "soft",
-          "reason_code": "wbgt_above_soft_threshold",
-          "segment_id": "s00030",
-          "severity": 0.394,
-          "tier": "physiological"
-        },
-        {
-          "kind": "soft",
-          "reason_code": "wbgt_above_soft_threshold",
-          "segment_id": "s00031",
-          "severity": 0.394,
-          "tier": "physiological"
-        },
-        {
-          "kind": "soft",
-          "reason_code": "wbgt_above_soft_threshold",
-          "segment_id": "s00032",
-          "severity": 0.394,
-          "tier": "physiological"
-        }
-      ]
+      "worst": []
     },
     "legality": {
       "flags": {
@@ -1263,18 +778,18 @@
       "measured_segments": 64,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 8.061,
+        "max_dry_gap_min": 10.169,
         "max_food_gap_min": 5.88,
         "max_toilet_gap_min": 18.839,
         "services_with_unreadable_hours": 0,
-        "suggested_carry_ml": 80.613,
-        "water_hard_threshold_min": 120.407,
-        "water_soft_threshold_min": 72.244,
-        "wbgt_used_c": 27.578
+        "suggested_carry_ml": 101.689,
+        "water_hard_threshold_min": 150.0,
+        "water_soft_threshold_min": 90.0,
+        "wbgt_used_c": 22.937
       },
       "waypoints": {
         "food": 26,
-        "water": 9
+        "water": 1
       },
       "worst": []
     },
@@ -1315,14 +830,15 @@
         "food_count": 33,
         "max_food_gap_m": 899.005,
         "max_toilet_gap_m": 3195.404,
-        "max_water_gap_m": 1329.429,
+        "max_water_gap_m": 1670.311,
         "parks_checked": true,
+        "parks_with_water_count": 3,
         "toilet_count": 0,
-        "water_count": 9
+        "water_count": 1
       },
       "waypoints": {
         "food": 33,
-        "water": 9
+        "water": 1
       },
       "worst": []
     },
@@ -1366,9 +882,10 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.495,
+      "mean_confidence": 0.5,
       "measured_segments": 64,
       "summary": {
+        "energy_j_m2": 36640.111,
         "mean_sky_view_factor": 0.996,
         "peak_irradiance_w_m2": 40.044,
         "raycast_rung": "full",
@@ -1499,14 +1016,14 @@
     "by_kind": {
       "crew": 112,
       "food": 33,
-      "water": 9
+      "water": 1
     },
     "by_scorer": {
       "crew_points": 112,
-      "resupply_schedule": 35,
+      "resupply_schedule": 27,
       "services_along": 7
     },
     "max_offset_m": 386.6,
-    "total": 154
+    "total": 146
   }
 }

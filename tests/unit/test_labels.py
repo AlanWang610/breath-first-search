@@ -102,7 +102,7 @@ def test_the_digest_reading_matches_what_the_golden_records() -> None:
     phoenix = measured_from_digest(_digest("phoenix-heat"))
     boston = measured_from_digest(_digest("boston-winter"))
 
-    assert phoenix["hard_flags"] == 97
+    assert phoenix["hard_flags"] == 95
     assert phoenix["fraction_lts3_plus"] == 0.0
     assert boston["fraction_lts3_plus"] == 0.023
     assert boston["scored_fraction"] == round(1894.241 / 2457.049, 3)

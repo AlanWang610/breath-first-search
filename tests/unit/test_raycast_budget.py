@@ -17,9 +17,11 @@ here would fail on a busy laptop and get deleted.
 
 **The marker is per test, not per module, since M13.3.** The whole file was `slow` and the
 plan that scheduled that milestone called all five "slow CPU-budget assertions". Four are:
-they read `time.perf_counter()`, and a wall clock on a shared CI runner measures the
-runner's neighbours as much as this code — a ratio between two of them (`fine_s /
-coarse_s`) more so, not less. Those stay out, and **not because they are expensive**: the
+they read a clock, and a wall clock on a shared CI runner measures the runner's
+neighbours as much as this code — a ratio between two of them (`fine_s / coarse_s`) more
+so, not less. They have read the thread's own CPU time since ADR 0090, because twenty other
+processes on the development machine made the same code look seven times slower than itself;
+a shared cache still moves it, so those stay out, and **not because they are expensive**: the
 five together are 2.0 s, of which 0.8 s is the assertions. Cost was never the reason and
 saying it was would put a wrong reason in front of the next person to look.
 
@@ -87,10 +89,10 @@ def test_a_hundred_kilometre_route_ray_casts_inside_the_budget() -> None:
         MARGIN_M / FINEST_CELL_M, (TILE_M + MARGIN_M) / FINEST_CELL_M, points_per_tile
     )
 
-    start = time.perf_counter()
+    start = time.thread_time()
     for _ in range(tiles):
         horizon_profile(tile, FINEST_CELL_M, sample_rows, sample_cols, LADDER[0])
-    elapsed = time.perf_counter() - start
+    elapsed = time.thread_time() - start
 
     assert elapsed < BUDGET_S, (
         f"{tiles} tiles took {elapsed:.2f}s against a {BUDGET_S}s allowance; "
@@ -124,9 +126,9 @@ def test_the_cost_does_not_depend_on_the_resolution_of_the_surface() -> None:
         cols = np.linspace(MARGIN_M / cell, (TILE_M + MARGIN_M) / cell, points)
         best = float("inf")
         for _ in range(3):
-            start = time.perf_counter()
+            start = time.thread_time()
             horizon_profile(surface, cell, np.full(points, rows / 2.0), cols, LADDER[0])
-            best = min(best, time.perf_counter() - start)
+            best = min(best, time.thread_time() - start)
         return best
 
     fine_s = run(fine, 1.0, rows_f)
@@ -165,9 +167,9 @@ def test_a_hundred_kilometre_plan_leaves_room_for_five_reroute_rounds() -> None:
         MARGIN_M / FINEST_CELL_M, (TILE_M + MARGIN_M) / FINEST_CELL_M, points_per_tile
     )
 
-    start = time.perf_counter()
+    start = time.thread_time()
     horizon_profile(tile, FINEST_CELL_M, sample_rows, sample_cols, LADDER[0])
-    per_tile = time.perf_counter() - start
+    per_tile = time.thread_time() - start
 
     tiles_in_100km = int(LONGEST_ROUTE_M / TILE_M)
     one_pass = per_tile * tiles_in_100km
@@ -194,9 +196,9 @@ def test_the_cost_is_linear_in_route_length_not_worse() -> None:
         )
         best = float("inf")
         for _ in range(3):
-            start = time.perf_counter()
+            start = time.thread_time()
             horizon_profile(tile, FINEST_CELL_M, sample_rows, sample_cols, LADDER[0])
-            best = min(best, time.perf_counter() - start)
+            best = min(best, time.thread_time() - start)
         return best
 
     ratio = cost(80) / max(cost(20), 1e-9)

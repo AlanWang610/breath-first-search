@@ -80,7 +80,7 @@ def golden_args(directory: Path, out_dir: Path) -> list[str]:
     """The `longrun` argv that runs one golden into `out_dir`.
 
     `repair` for a directory that supplies its own geometry, and `plan` - the scope 8.1
-    loop - for one whose `request.yaml` carries `from` and `to`, or `say`: a sentence, read
+    loop - for one whose `request.yaml` carries `from`, or `say`: a sentence, read
     by the recording in its cassette (M28), with `today` pinned because "tomorrow" is only a
     date once something says what today is.
     """
@@ -107,8 +107,9 @@ def golden_args(directory: Path, out_dir: Path) -> list[str]:
             "plan",
             "--from",
             str(request["from"]),
-            "--to",
-            str(request["to"]),
+            *(("--to", str(request["to"])) if request.get("to") else ()),
+            *(arg for point in request.get("via") or () for arg in ("--via", str(point))),
+            *(("--loop",) if request.get("loop") else ()),
             *pinned,
             "--rounds",
             str(request.get("rounds", 5)),
@@ -130,7 +131,7 @@ def golden_args(directory: Path, out_dir: Path) -> list[str]:
     if routed:
         args += ["--router", UNREACHABLE_ROUTER]
     args += ["--out", str(out_dir)]
-    if not routed and request.get("target_km") is not None:
+    if request.get("target_km") is not None:
         args += ["--target-km", str(request["target_km"])]
     if request.get("utc_offset_hours") is not None:
         args += ["--utc-offset", str(request["utc_offset_hours"])]
