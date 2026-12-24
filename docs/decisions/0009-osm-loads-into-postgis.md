@@ -64,3 +64,9 @@ a live query and every read is served from a frozen fixture — then the databas
 intermediate format and a directory of GeoPackages would do the same job with less to
 install. That is worth re-asking after M3, when there is a second region to build and a
 real measurement of what the build costs.
+
+## Addendum, 2026-12-24
+
+Overture *places* load per region (ADR 0078): the kinds this project keeps are small. The
+buildings half of this decision stands, except that its release is now resolved, because
+Overture had deleted the one pinned here.

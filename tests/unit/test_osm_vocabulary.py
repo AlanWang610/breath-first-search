@@ -52,12 +52,14 @@ def test_every_kind_a_scorer_asks_for_is_a_kind_the_loader_keeps() -> None:
 
     Two vocabularies are deliberately *not* in the loader and are excluded here rather than
     silently passing: `services.SERVICE_CATEGORIES` includes the bare words `water`,
-    `toilet` and `food`, which are category names it also matches against, not OSM tag
+    `toilet`, `food` and `medical`, which are category names it also matches against, not OSM tag
     values. No OSM object is tagged `amenity=food`.
     """
     categories = set(SERVICE_CATEGORIES)
     asked_of_nodes = set(SIGNAL_KINDS) | set(STOP_KINDS)
-    asked_of_amenities = set(all_kinds()) - categories
+    # Overture's two words for a facility OSM calls a hospital or a clinic (ADR 0078).
+    overtures_own = {"urgent_care", "emergency_department"}
+    asked_of_amenities = set(all_kinds(SERVICE_CATEGORIES)) - categories - overtures_own
 
     # `barrier` is a kind `stop_density` asks for as a catch-all; the loader stores the
     # specific barrier value instead, which is strictly more information.

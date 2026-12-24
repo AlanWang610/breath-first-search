@@ -63,6 +63,9 @@ DEFAULT_LAYER_TABLES: dict[str, str] = {
     "railways": "osm.railways",
     "parks": "padus.units",
     "buildings": "overture.buildings",
+    # Shops, cafes and clinics beside OSM's amenities (ADR 0078). Optional: `services` reads
+    # OSM alone where no region build has loaded it.
+    "places": "overture.places",
     "flowlines": "nhd.flowlines",
     "boundaries": "tiger.boundaries",
     # Service *summaries* per stop, for the corridor question "is a stop here useful at

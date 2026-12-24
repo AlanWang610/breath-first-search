@@ -44,6 +44,13 @@ LICENCES: dict[str, SourceLicence] = {
         attribution="Overture Maps Foundation",
         share_alike=True,
     ),
+    # The places theme carries no ODbL data (ADR 0078): each row names its own source, and the
+    # three licences in it are permissive, so a plan that read only places owes no share-alike.
+    "places": SourceLicence(
+        source="places",
+        licence="CDLA-Permissive 2.0, Apache 2.0 (Foursquare), CC0 (AllThePlaces)",
+        attribution="Places: Overture Maps Foundation",
+    ),
     "hpms": SourceLicence(source="hpms", licence="US public domain"),
     # M4's adapter sources. Scope 14's table has no row for WZDx, any 511 system or any
     # open-data portal, which ADR 0006 established is an omission in the scope rather than a

@@ -47,7 +47,7 @@ if TYPE_CHECKING:  # pragma: no cover
 #: else goes through `polygons_intersecting`, which in `PostGISLayerStore` is the same
 #: `ST_Intersects` against the same corridor polygon — the three method names on the
 #: protocol describe what a *scorer* is asking, not three different predicates.
-POINT_LAYERS = frozenset({"nodes", "amenities", "transit_stops"})
+POINT_LAYERS = frozenset({"nodes", "amenities", "places", "transit_stops"})
 
 #: The layers a fixture carries. Fewer than `DEFAULT_LAYER_TABLES` on purpose: freezing a
 #: layer no scorer reads inflates the corridor extract for nothing, and the cap on
@@ -62,6 +62,7 @@ DEFAULT_LAYERS: tuple[str, ...] = (
     "ways",
     "nodes",
     "amenities",
+    "places",
     "parks",
     "railways",
     "flowlines",
@@ -614,7 +615,9 @@ def _record_adapters(route: Any, ctx: Any, when: datetime, *, readings: bool = F
     # when this returns. A reading - the facts read, never the page - enters the cassette
     # only when the recording asks for it by name (`--with-extraction`, M22.15); otherwise
     # it goes to the scratch cache too.
-    kept_out = (PAGE_TOOL,) if readings else (PAGE_TOOL, READ_TOOL)
+    # A live transit feed is never recorded: replayed on another day it is a train that has
+    # long left (ADR 0079).
+    kept_out = (PAGE_TOOL, "gtfs_rt.") + (() if readings else (READ_TOOL,))
     cache = RoutedCache(ctx.cache, SqliteCache(), kept_out)
     registry = build_registry(cache, ctx.budget, offline=False, extractor=plan_extractor())
     polygon = corridor_polygon(corridor(route))

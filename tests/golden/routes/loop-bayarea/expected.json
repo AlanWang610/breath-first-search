@@ -71,6 +71,15 @@
       "vintage": "2026-09-04"
     },
     {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "urgent_care",
+      "reason": "no places layer: urgent care near the route not established",
+      "source": "places",
+      "tier": null,
+      "vintage": null
+    },
+    {
       "checked": true,
       "jurisdiction": null,
       "kind": "services",
@@ -429,7 +438,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "58c431893dfb21769dc977442be3f5b0e6d8f31a9765893c3d016700497fb5e0",
+  "measurements_sha256": "898782c29146a8772e3561b6a5dd043b246656445fcd0b61a2317a092e8005ce",
   "pacing": {
     "duration_s": 2864.0,
     "finish": "2026-09-15T08:47:44"
@@ -777,11 +786,11 @@
       "measured_segments": 126,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 39.923,
+        "max_dry_gap_min": 46.159,
         "max_food_gap_min": 28.78,
         "max_toilet_gap_min": 36.545,
         "services_with_unreadable_hours": 1,
-        "suggested_carry_ml": 399.234,
+        "suggested_carry_ml": 461.587,
         "water_hard_threshold_min": 150.0,
         "water_soft_threshold_min": 90.0,
         "wbgt_used_c": 18.43
@@ -789,7 +798,7 @@
       "waypoints": {
         "food": 195,
         "toilet": 11,
-        "water": 6
+        "water": 4
       },
       "worst": []
     },
@@ -822,15 +831,15 @@
         "food_count": 252,
         "max_food_gap_m": 4835.446,
         "max_toilet_gap_m": 6123.631,
-        "max_water_gap_m": 6687.497,
+        "max_water_gap_m": 7640.987,
         "parks_checked": false,
         "toilet_count": 11,
-        "water_count": 6
+        "water_count": 4
       },
       "waypoints": {
         "food": 252,
         "toilet": 11,
-        "water": 6
+        "water": 4
       },
       "worst": []
     },
@@ -1023,15 +1032,15 @@
       "crew": 109,
       "food": 252,
       "toilet": 11,
-      "water": 6
+      "water": 4
     },
     "by_scorer": {
       "bailouts": 5,
       "crew_points": 109,
-      "resupply_schedule": 212,
+      "resupply_schedule": 210,
       "services_along": 57
     },
     "max_offset_m": 422.4,
-    "total": 383
+    "total": 381
   }
 }

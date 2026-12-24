@@ -9,10 +9,11 @@ step 2 rather than re-fetching a hundred megabytes of TIGER to get there.
 step 2 names, six load per region here — OSM, TIGER, NHD, PAD-US, GTFS and, since M31,
 **HPMS**, in its own step: ADR 0012 found no unauthenticated endpoint in September, and
 `geo.dot.gov` has since published one per state (`regions/hpms.py`).
-**Overture** has a loader and a corridor-shaped one, by ADR 0009, so a region build is the
-wrong unit for it. And `cell_coverage`, which §13 does not list but §7.7 needs, has had a
-loader since M13.4 and no file to feed it: the FCC download needs no credential and its CDN
-403s every non-browser request, so the file is an errand and a region spec names it.
+**Overture** is two: its places load here (ADR 0078), and its buildings have a
+corridor-shaped loader, by ADR 0009, so a region build is the wrong unit for them. And
+`cell_coverage`, which §13 does not list but §7.7 needs, has had a loader since M13.4 and no
+file to feed it: the FCC download needs no credential and its CDN 403s every non-browser
+request, so the file is an errand and a region spec names it.
 
 A build that quietly produced a region missing layers would be a build whose output nobody
 could reason about, so each absence is a named line with its own reason, and step 5's
@@ -388,11 +389,26 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     else:
         blocked.append(FCC_ERRAND_REASON)
 
+    from longrun.core.data.places import load_places
+
+    # Overture's shops, cafes and clinics, one bounding-box read over S3 (ADR 0078). A
+    # refusal is a named line like the rest: services still answer from OSM without it.
+    try:
+        counts["overture_places"] = load_places(
+            ctx.connection,
+            ctx.spec.name,
+            BBox(min_lon=west, min_lat=south, max_lon=east, max_lat=north),
+        )
+    except Exception as exc:  # noqa: BLE001 - S3 down is one layer short, not no region
+        ctx.connection.rollback()
+        blocked.append(f"overture places ({type(exc).__name__}: could not be read)")
+
     # Named individually rather than as "some layers missing": a region missing HPMS and a
     # region missing cell coverage support different plans, and the coverage report has to
-    # say which. `overture` is the odd one - it has a loader, but a corridor one (ADR 0009).
-    # HPMS left this list in M31: it is conflated in the `hpms` step, which reports itself.
-    blocked.append("overture (loads per corridor, not per region - ADR 0009)")
+    # say which. The buildings are the odd ones - they have a loader, but a corridor one
+    # (ADR 0009). HPMS left this list in M31: it is conflated in the `hpms` step, which
+    # reports itself.
+    blocked.append("overture buildings (load per corridor, not per region - ADR 0009)")
     assert TIGER  # the spec is what the loaders write against; keep the import honest
     return StepRecord(
         status="done" if counts else "blocked",

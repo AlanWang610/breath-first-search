@@ -61,7 +61,7 @@ from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 from longrun.core.scorers._hours import is_open, sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.heat import wbgt_c
-from longrun.core.scorers.services import DEFAULT_BUFFER_M, all_kinds, category_of
+from longrun.core.scorers.services import find_services
 from longrun.core.scorers.transit import STOPS_LAYER, in_service
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -357,29 +357,14 @@ def _best(rows: list[dict[str, Any]]) -> dict[str, str]:
 
 def _water_points(route: Route, ctx: ScorerContext) -> list[tuple[float, str | None]] | None:
     """Water and food points along the route as (distance, opening hours)."""
-    from longrun.core.scorers._common import RouteFrame
-
     try:
-        frame = ctx.layers.points_in_corridor(
-            corridor(route, buffer_m=DEFAULT_BUFFER_M), all_kinds()
-        )
+        services = find_services(route, ctx)
     except (LayerNotFound, FileNotFoundError):
         return None
-
-    positions = RouteFrame(route)
     out: list[tuple[float, str | None]] = []
-    for _, row in frame.iterrows():
-        geometry = row.geometry
-        if geometry is None or geometry.is_empty:
-            continue
-        tags = {k: v for k, v in row.items() if k != "geometry"}
-        if category_of(tags) is None:
-            continue
-        cum_m, offset_m = positions.locate(geometry.x, geometry.y)
-        if offset_m > DEFAULT_BUFFER_M:
-            continue
-        hours = tags.get("opening_hours")
-        out.append((cum_m, None if hours is None else str(hours)))
+    for service in services:
+        hours = service.tags.get("opening_hours")
+        out.append((service.cum_m, None if hours is None else str(hours)))
     return out
 
 
