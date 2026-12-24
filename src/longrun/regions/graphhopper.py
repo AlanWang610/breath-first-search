@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -58,11 +58,13 @@ class LaunchError(RuntimeError):
 
 @dataclass(frozen=True)
 class Launch:
-    """One JVM invocation, decided but not started."""
+    """One invocation, decided but not started."""
 
     argv: list[str]
     config: Path
     graph: Path
+    #: What it needs in its environment beyond the caller's.
+    env: dict[str, str] = field(default_factory=dict)
 
 
 def java_executable(env: Mapping[str, str] | None = None) -> Path:
@@ -200,6 +202,38 @@ def serve_launch(
     heap = xmx or entry.xmx
     argv = [str(java), f"-Xmx{heap}", f"-Xms{heap}", "-jar", str(jar), "server", str(config)]
     return Launch(argv=argv, config=config, graph=graph)
+
+
+#: One region's router in a container (scope 4.4).
+COMPOSE = Path("deploy/docker-compose.router.yml")
+
+
+def container_launch(
+    entry: RouterEntry,
+    *,
+    xmx: str | None = None,
+    jar: Path = JAR,
+    config: Path | None = None,
+) -> Launch:
+    """The same serve in a container, one Compose project per region (scope 4.4).
+
+    Decided by `serve_launch`, so it refuses what that refuses, and only the wrapping differs.
+    A graph is never imported here: a container has no wrapper to import one with.
+    """
+    direct = serve_launch(entry, java=Path("java"), xmx=xmx, jar=jar, config=config)
+    if not direct.graph.exists():
+        raise LaunchError(f"no graph at {direct.graph}: a container serves one and builds none")
+    _require(COMPOSE, "run from the repository root")
+    env = {
+        "LONGRUN_ROUTER_HEAP": xmx or entry.xmx,
+        "LONGRUN_ROUTER_JAR": jar.as_posix(),
+        "LONGRUN_ROUTER_CONFIG": direct.config.as_posix(),
+    }
+    if hasattr(os, "getuid"):
+        env["LONGRUN_ROUTER_USER"] = f"{os.getuid()}:{os.getgid()}"
+    project = f"longrun-router-{entry.region}"
+    argv = ["docker", "compose", "-p", project, "-f", str(COMPOSE), "up", "--detach"]
+    return Launch(argv=argv, config=direct.config, graph=direct.graph, env=env)
 
 
 #: Written into a graph by `build_graph`, so a build can tell what the graph on disk is of.

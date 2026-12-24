@@ -1,0 +1,33 @@
+# One region's GraphHopper in a container (scope 4.4: "GraphHopper in Docker per region").
+#
+#   uv run longrun router-serve boston --docker      # fills in the region, config and heap
+#   docker compose -p longrun-router-boston -f deploy/docker-compose.router.yml down
+#
+# The same stock jar, config and graph `router-serve` runs directly, so either way answers on
+# the region's registry port with the same routes. The graph is still built on the host: the
+# import needs the LTS wrapper and a JDK (ADR 0001), and serving needs neither.
+#
+# One Compose project per region, because one GraphHopper process holds one graph (ADR 0026).
+#
+# Host networking, because the generated configs bind `localhost`, which inside a bridged
+# container is the container. It also keeps the router off the network, as the PostGIS port is.
+# Linux has it; Docker Desktop needs it switched on in Settings > Resources > Network.
+
+services:
+  router:
+    image: eclipse-temurin:21-jre
+    network_mode: host
+    user: "${LONGRUN_ROUTER_USER:-1000:1000}"
+    working_dir: /longrun
+    command:
+      - java
+      - "-Xmx${LONGRUN_ROUTER_HEAP:?run `longrun router-serve REGION --docker`}"
+      - "-Xms${LONGRUN_ROUTER_HEAP}"
+      - "-jar"
+      - "${LONGRUN_ROUTER_JAR:?run `longrun router-serve REGION --docker`}"
+      - server
+      - "${LONGRUN_ROUTER_CONFIG:?run `longrun router-serve REGION --docker`}"
+    volumes:
+      - ./graphhopper:/longrun/deploy/graphhopper:ro
+      - ../data/graphhopper:/longrun/data/graphhopper
+    restart: unless-stopped

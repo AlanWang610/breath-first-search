@@ -28,17 +28,6 @@ import math
 import urllib.error
 import urllib.request
 
-#: The Bay Area pairs decision 0001 measured, kept as the default so the ADR's own numbers stay
-#: reproducible with no arguments. Every other region brings its own: `verify_pairs` in the
-#: region spec, because "does the LTS term move a route here" is a question about the city.
-#: Four Bay Area streets asked of the Ozarks would answer nothing at all.
-PAIRS = [
-    ("SF: Ferry Building -> de Young", (-122.3937, 37.7955), (-122.4686, 37.7715)),
-    ("Peninsula: Stanford -> Mountain View", (-122.1430, 37.4419), (-122.0808, 37.3894)),
-    ("East Bay: Lake Merritt -> UC Berkeley", (-122.2585, 37.8020), (-122.2585, 37.8719)),
-    ("South Bay: San Jose State -> Santana Row", (-121.8811, 37.3352), (-121.9482, 37.3210)),
-]
-
 
 def pairs_for_region(region: str) -> list[tuple[str, tuple[float, float], tuple[float, float]]]:
     """`verify_pairs` out of `deploy/regions/<region>.yaml`, as (label, (lon, lat), (lon, lat)).
@@ -175,7 +164,7 @@ def main() -> int:
     ap.add_argument("--url", default=None, help="GraphHopper base URL. Default: the region's.")
     ap.add_argument(
         "--region",
-        default=None,
+        default="bayarea",
         help="Region to verify. Its `verify_pairs` and its port come from the registry.",
     )
     ap.add_argument(
@@ -186,7 +175,7 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    pairs = pairs_for_region(args.region) if args.region else PAIRS
+    pairs = pairs_for_region(args.region)
     url = args.url
     if url is None:
         from longrun.regions.routers import router_url
@@ -194,8 +183,7 @@ def main() -> int:
         url = router_url(args.region)
 
     carrier = CARRIERS[args.ev]
-    where = args.region or "bayarea (default pairs)"
-    print(f"carrier encoded value: {args.ev}   region: {where}   server: {url}")
+    print(f"carrier encoded value: {args.ev}   region: {args.region}   server: {url}")
     args.url = url
     failures = inconclusive = 0
     for label, start, end in pairs:

@@ -841,16 +841,28 @@ def router_serve(
     config: Path | None = typer.Option(
         None, "--config", help="Another config for this region, e.g. ADR 0001's fallback."
     ),
+    docker: bool = typer.Option(
+        False, "--docker", help="Serve it in a container of its own, detached (scope 4.4)."
+    ),
 ) -> None:
     """Serve a region's graph with the stock jar on its registry port (ADR 0026).
 
     Replaces run.ps1. Refuses a missing graph rather than letting the stock jar import one.
     """
-    from longrun.regions.graphhopper import LaunchError, java_executable, serve_launch
+    from longrun.regions.graphhopper import (
+        LaunchError,
+        container_launch,
+        java_executable,
+        serve_launch,
+    )
 
     entry = _router_entry(region)
     try:
-        launch = serve_launch(entry, java=java_executable(), xmx=xmx, config=config)
+        launch = (
+            container_launch(entry, xmx=xmx, config=config)
+            if docker
+            else serve_launch(entry, java=java_executable(), xmx=xmx, config=config)
+        )
     except LaunchError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
@@ -860,6 +872,16 @@ def router_serve(
         else f"the port {launch.config} names"
     )
     typer.echo(f"region:    {entry.region}\nconfig:    {launch.config}\nlistening: {where}")
+    if docker:
+        import os
+        import subprocess
+
+        try:
+            done = subprocess.run(launch.argv, check=False, env={**os.environ, **launch.env})
+        except FileNotFoundError as exc:
+            typer.echo("error: no `docker` on PATH", err=True)
+            raise typer.Exit(code=2) from exc
+        raise typer.Exit(code=done.returncode)
     _run_jvm(launch.argv)
 
 

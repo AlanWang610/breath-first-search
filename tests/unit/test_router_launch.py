@@ -226,3 +226,41 @@ def test_an_import_that_fails_leaves_the_graph_there_was(tree: Path) -> None:
     with pytest.raises(LaunchError, match="exited 1"):
         build_graph(entry, "new", java=Path("java"), run=_fake_import(1, []))
     assert graph_identity(graph) == "old"
+
+
+def test_a_region_is_served_in_its_own_container(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scope 4.4. The same jar, config and heap as the direct serve, one project per region."""
+    ran: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(argv: list[str], check: bool, env: dict[str, str]) -> Any:
+        ran.append((argv, env))
+        return type("Done", (), {"returncode": 0})()
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    refused = runner.invoke(app, ["router-serve", "kcmetro", "--docker"])
+    assert refused.exit_code == 2 and not ran, "a container cannot import a missing graph"
+
+    (tree / "data/graphhopper/kcmetro-lts-gh").mkdir(parents=True)
+    (tree / graphhopper.COMPOSE).write_text("services: {}\n", encoding="utf-8")
+    result = runner.invoke(app, ["router-serve", "kcmetro", "--docker"])
+    assert result.exit_code == 0, result.output
+    [(argv, env)] = ran
+    assert argv[:4] == ["docker", "compose", "-p", "longrun-router-kcmetro"]
+    assert env["LONGRUN_ROUTER_HEAP"] == "2g"
+    assert env["LONGRUN_ROUTER_JAR"] == graphhopper.JAR.as_posix()
+    assert env["LONGRUN_ROUTER_CONFIG"] == "deploy/graphhopper/config-kcmetro-lts.yml"
+
+
+def test_the_compose_file_asks_for_exactly_what_the_launch_supplies() -> None:
+    import re
+
+    compose = Path(__file__).parents[2] / graphhopper.COMPOSE
+    wanted = set(re.findall(r"\$\{(\w+)", compose.read_text(encoding="utf-8")))
+    assert wanted == {
+        "LONGRUN_ROUTER_HEAP",
+        "LONGRUN_ROUTER_JAR",
+        "LONGRUN_ROUTER_CONFIG",
+        "LONGRUN_ROUTER_USER",
+    }

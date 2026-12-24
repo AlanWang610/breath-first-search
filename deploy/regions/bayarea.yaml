@@ -115,3 +115,19 @@ gtfs:
     path: ../../data/gtfs/bayarea/mountain-view-community.zip
     url: https://gtfs.mvcommunityshuttle.com/gtfs.zip
     licence_url: https://opendatacommons.org/licenses/by/summary/
+
+# Endpoint pairs for `verify_lts_routing.py`, which defaults to this region: the four ADR 0001
+# measured, so its numbers can be asked for again.
+verify_pairs:
+  - name: "SF: Ferry Building -> de Young"
+    from: [37.7955, -122.3937]
+    to: [37.7715, -122.4686]
+  - name: "Peninsula: Stanford -> Mountain View"
+    from: [37.4419, -122.1430]
+    to: [37.3894, -122.0808]
+  - name: "East Bay: Lake Merritt -> UC Berkeley"
+    from: [37.8020, -122.2585]
+    to: [37.8719, -122.2585]
+  - name: "South Bay: San Jose State -> Santana Row"
+    from: [37.3352, -121.8811]
+    to: [37.3210, -121.9482]
