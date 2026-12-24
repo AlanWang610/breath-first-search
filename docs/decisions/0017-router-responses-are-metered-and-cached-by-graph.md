@@ -90,8 +90,14 @@ drops near-duplicates and fills gaps over 50 m, so point *n* of one is not point
 other. On a live 18.5 km Kansas City match, 821 of 863 points carried another edge's way and the
 last 124 carried none. Every tag-driven scorer on a generated route read those ids.
 
-- Ids are joined to points by distance along the line (`graphhopper._way_ids_on`).
-- The match key carries `"ids": "distance"`. A runner's cache asks again; nothing old is served.
+- Ids are joined to points by where each server point landed on the decoded line
+  (`normalize.cumulative_after_normalize`, `graphhopper._edges_under`). A first correction joined
+  them by distance along the raw line. That drifts by the length of every dropped point, so it
+  put the odd boundary one point early or late.
+- The match key carries `"ids": "vertex"`. A runner's cache asks again; nothing old is served,
+  whether from before the first correction (no `ids`) or between the two (`"distance"`).
+- **Checked against geometry, not against itself.** 20 live routes on each of two graphs (Kansas
+  City, Portland): of 7,826 segment midpoints, none lies off the way its id names.
 - **The four goldens that hold matches were repaired from their own recordings.** A stored answer
   keeps the server's points (six decimals, where a filled point has more) and its ids in order,
   which is everything the join needs. In five of eight rows the edges and ids count equal. In the

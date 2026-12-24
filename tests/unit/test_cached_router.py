@@ -107,7 +107,8 @@ def test_a_match_from_before_ids_stayed_on_their_ground_is_asked_again(cache: An
     before = {"graph": "g1", "points": _rounded_track(track), "profile": FOOT_PROFILE}
     points = [[p.lon, p.lat] for p in track.points]
     stale = {"points": points, "way_ids": [99] * len(points)}
-    cache.put(MATCH_TOOL, args_hash(before), STATIC_DAY, stale)
+    for args in (before, {**before, "ids": "distance"}):
+        cache.put(MATCH_TOOL, args_hash(args), STATIC_DAY, stale)
     router = CachedRouter(FakeEngine(), cache, Budget(), graph="g1")
 
     _, way_ids = router.map_match(track)

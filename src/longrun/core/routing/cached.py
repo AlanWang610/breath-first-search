@@ -88,10 +88,13 @@ ROUTE_TOOL = "graphhopper.route"
 MATCH_TOOL = "graphhopper.map_match"
 
 #: How a matched point was given its way id, and part of a match's key. What is stored is the
-#: decoded answer, so a decoding error is stored with it: answers from before ids were joined
-#: by distance carry another edge's way at most points (ADR 0017), and a key without this
-#: would go on serving them.
-WAY_IDS_BY = "distance"
+#: decoded answer, so a decoding error is stored with it, and a key without this would go on
+#: serving it (ADR 0017). Unnamed: ids by index, another edge's way at most points.
+#: "distance": joined along a scaled line, wrong at one point in a hundred, at the boundaries.
+WAY_IDS_BY = "vertex"
+
+#: What a graph can be asked about: a fact of the graph, recorded under its identity.
+INFO_TOOL = "graphhopper.info"
 
 
 def _rounded(waypoints: list[LatLon]) -> list[list[float]]:

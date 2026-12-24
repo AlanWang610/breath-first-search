@@ -30,6 +30,7 @@ than fails.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import CacheMiss
@@ -218,41 +219,25 @@ def path_way_classes(path: dict[str, Any]) -> list[tuple[WayClass, float]]:
     return out
 
 
-def _raw_distances(path: dict[str, Any]) -> list[float]:
-    """Distance along a path at each of the server's own points."""
-    from longrun.core.geo.gpx import haversine_m
-
-    total = 0.0
-    out = [0.0]
-    coordinates = (path.get("points") or {}).get("coordinates") or []
-    for (lon_a, lat_a, *_), (lon_b, lat_b, *_) in zip(coordinates, coordinates[1:], strict=False):
-        total += haversine_m(float(lat_a), float(lon_a), float(lat_b), float(lon_b))
-        out.append(total)
-    return out
-
-
 def _edges_under(path: dict[str, Any], route: Route) -> list[int]:
     """The index of the server's own edge under each point of the route decoded from it.
 
     `path_to_route` drops near-duplicate points and fills long gaps, so point *n* of the
-    route is not point *n* of the path - and every `details` range indexes the path. The two
-    are joined by distance along the line, scaled because dropped points shorten it a little.
-    The last point belongs to the last edge.
+    route is not point *n* of the path - and every `details` range indexes the path.
+    `cumulative_after_normalize` says where each of the server's points landed on the
+    decoded line. Where several landed on one place, the last of them starts the edge that
+    leaves it. The last point belongs to the last edge.
     """
-    raw = _raw_distances(path)
-    scale = raw[-1] / route.length_m if route.length_m > 0 else 1.0
-    out: list[int] = []
-    edge = 0
-    for point in route.points:
-        while edge < len(raw) - 2 and raw[edge + 1] <= point.cum_dist_m * scale + 0.5:
-            edge += 1
-        out.append(edge)
-    return out
+    coordinates = (path.get("points") or {}).get("coordinates") or []
+    landed = cumulative_after_normalize([(float(c[1]), float(c[0]), None) for c in coordinates])
+    last = max(len(landed) - 2, 0)
+    # 5 cm: `densify` re-adds the distances, and a point is at least a metre from the next.
+    return [min(bisect_right(landed, p.cum_dist_m + 0.05) - 1, last) for p in route.points]
 
 
 def _way_ids_on(path: dict[str, Any], route: Route) -> list[int | None]:
     """The OSM way under each point of a decoded route."""
-    ids = _way_ids_per_point(path, len(_raw_distances(path)))
+    ids = path_way_ids(path)
     return [ids[edge] for edge in _edges_under(path, route)]
 
 

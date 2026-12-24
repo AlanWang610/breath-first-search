@@ -260,3 +260,24 @@ def test_a_way_id_stays_on_its_own_ground_when_the_line_is_densified() -> None:
     assert len(ids) == len(route.points)
     for point, way in zip(route.points, ids, strict=True):
         assert way == (1 if point.lat < 39.0089 else 2), point
+
+
+def test_a_dropped_point_moves_no_boundary() -> None:
+    """Review #11: the dropped points were spread over the line by one scale factor, so where
+    they bunched, the next boundary came up short and its point kept the way before it."""
+    from longrun.core.routing.graphhopper import _way_ids_on, path_to_route
+
+    metre = 1 / 111_195  # of latitude
+    # Twelve points 0.9 m apart at one end, then three blocks, the middle one a crossing.
+    north = [0.0] + [100.0 + 0.9 * i for i in range(12)] + [160.0, 172.0, 260.0]
+    path = {
+        "points": {"coordinates": [[-94.0, 39.0 + y * metre] for y in north]},
+        "details": {"osm_way_id": [[0, 12, 1], [12, 13, 2], [13, 14, 3], [14, 15, 4]]},
+    }
+    route = path_to_route(path, route_id="r")
+    ids = _way_ids_on(path, route)
+
+    assert len(ids) == len(route.points)
+    for (a, b), way in zip(zip(route.points, route.points[1:], strict=False), ids, strict=False):
+        middle = ((a.lat + b.lat) / 2 - 39.0) / metre
+        assert way == (1 if middle < 109.9 else 2 if middle < 160 else 3 if middle < 172 else 4)
