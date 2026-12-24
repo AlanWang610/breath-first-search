@@ -628,3 +628,73 @@ class TestTheArchiveFallback:
         with pytest.raises(RuntimeError):
             module._open_meteo_fetch(module.OPEN_METEO_ARCHIVE_ROOT, self.QUERY)
         assert calls == [module.OPEN_METEO_ARCHIVE_ROOT]
+
+
+def _open_meteo_answer() -> dict[str, Any]:
+    return {
+        "hourly_units": {"wind_speed_10m": "km/h"},
+        "hourly": {
+            "time": [f"{DAY.isoformat()}T{h:02d}:00" for h in range(24)],
+            "temperature_2m": [20.0] * 24,
+        },
+    }
+
+
+@pytest.mark.parametrize("failure", ["timeout", 503])
+def test_an_nws_that_hangs_or_breaks_is_asked_once_a_plan(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch, failure: str | int
+) -> None:
+    """Ten seconds a question, over every site and five scorers, was the plan's whole clock."""
+    import httpx
+
+    from longrun.core.data.alerts import route_alerts
+
+    asked: list[str] = []
+
+    def get(url: str, **_: Any) -> httpx.Response:
+        request = httpx.Request("GET", url)
+        if request.url.host != "api.weather.gov":
+            return httpx.Response(200, json=_open_meteo_answer(), request=request)
+        asked.append(url)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("The read operation timed out", request=request)
+        return httpx.Response(int(failure), request=request)
+
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.delenv(USER_AGENT_ENV_VAR, raising=False)
+    route = _route(points=30, step_m=1000.0)
+    with SqliteCache() as cache:
+        ctx = _ctx(tmp_path, cache)
+        forecasts = [route_forecast(route, ctx, DAY) for _ in range(3)]
+        alerts = route_alerts(route, ctx, DAY)
+
+        assert len(asked) == 1
+        assert len(forecasts[0].sites) > 2
+        for forecast in forecasts:
+            assert forecast.providers == {"open-meteo": len(forecast.sites)}
+        assert not alerts.answered and len(alerts.reasons) == 1
+
+        # The next plan has a budget of its own and asks for itself.
+        route_forecast(route, _ctx(tmp_path, cache), DAY)
+        assert len(asked) == 2
+
+
+def test_an_nws_that_refuses_one_point_is_still_asked_about_the_next(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    asked: list[str] = []
+
+    def get(url: str, **_: Any) -> httpx.Response:
+        request = httpx.Request("GET", url)
+        if request.url.host != "api.weather.gov":
+            return httpx.Response(200, json=_open_meteo_answer(), request=request)
+        asked.append(url)
+        return httpx.Response(404, request=request)
+
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.delenv(USER_AGENT_ENV_VAR, raising=False)
+    with SqliteCache() as cache:
+        forecast = route_forecast(_route(points=30, step_m=1000.0), _ctx(tmp_path, cache), DAY)
+    assert len(asked) == len(forecast.sites) > 2

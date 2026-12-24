@@ -583,6 +583,31 @@ def _get_json(url: str, params: dict[str, Any] | None, headers: dict[str, str]) 
     return response.json()
 
 
+class ServiceDown(RuntimeError):
+    """A service that already hung or broke during this plan, and was not asked again."""
+
+
+def ask[T](ctx: ScorerContext, service: str, call: Callable[[], T]) -> T:
+    """One external call, unless this service has already failed the plan (ADR 0075).
+
+    A timeout, a refused connection or a 5xx is the service's state and not the question's, so
+    the next question would meet it too. Ten seconds each across a long route's sites and five
+    scorers is the whole latency budget, and what goes unscored at the end of it is hazards and
+    closures. A 4xx is about the question and stops nothing.
+    """
+    import httpx
+
+    if service in ctx.budget.down:
+        raise ServiceDown(ctx.budget.down[service])
+    ctx.budget.spend_api_call()
+    try:
+        return call()
+    except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+        if not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code >= 500:
+            ctx.budget.down[service] = describe_failure(exc)
+        raise
+
+
 def _producer(ctx: ScorerContext, call: Callable[[], Any]) -> Callable[[], Any]:
     """Wrap a real HTTP call so the budget is spent on it — and only on it.
 
@@ -612,8 +637,10 @@ def _nws_site(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteForecast
         "nws.points",
         nws_points_args(site.lat, site.lon),
         STATIC_DAY,
-        _producer(
-            ctx, lambda: _get_json(f"{NWS_ROOT}/points/{site.lat},{site.lon}", None, headers)
+        lambda: ask(
+            ctx,
+            NWS_ROOT,
+            lambda: _get_json(f"{NWS_ROOT}/points/{site.lat},{site.lon}", None, headers),
         ),
     )
     properties = (grid or {}).get("properties") or {}
@@ -627,8 +654,9 @@ def _nws_site(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteForecast
         "nws.gridpoints",
         nws_grid_args(office, grid_x, grid_y),
         day,
-        _producer(
+        lambda: ask(
             ctx,
+            NWS_ROOT,
             lambda: _get_json(f"{NWS_ROOT}/gridpoints/{office}/{grid_x},{grid_y}", None, headers),
         ),
     )
@@ -720,6 +748,8 @@ def describe_failure(exc: Exception) -> str:
         return "not in the cassette"
     if isinstance(exc, BudgetExceeded):
         return "external API budget exhausted"
+    if isinstance(exc, ServiceDown):
+        return str(exc)
     status = getattr(getattr(exc, "response", None), "status_code", None)
     if status is not None:
         return f"HTTP {status} from {exc.response.url.host}"  # type: ignore[attr-defined]
@@ -881,9 +911,11 @@ __all__ = [
     "ForecastSite",
     "HourlyPoint",
     "RouteForecast",
+    "ServiceDown",
     "SiteForecast",
     "OPEN_METEO_FIELDS",
     "as_naive_utc",
+    "ask",
     "describe_failure",
     "expand_intervals",
     "nws_grid_args",

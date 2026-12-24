@@ -23,12 +23,14 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.cache import COORD_PRECISION, CacheMiss, fetch
+from longrun.core.data.cache import COORD_PRECISION, fetch
 from longrun.core.data.forecast import (
     HTTP_TIMEOUT_S,
     NWS_ROOT,
     USER_AGENT_ENV_VAR,
     ForecastSite,
+    ask,
+    describe_failure,
     sample_points,
     user_agent,
 )
@@ -172,11 +174,9 @@ def _describe(exc: Exception) -> str:
     `CacheMiss` names its args hash, which makes two identical failures read as two
     different ones in a coverage manifest and puts a hash into a golden expectation.
     """
-    if isinstance(exc, CacheMiss):
-        return "not in the cassette"
     if isinstance(exc, BudgetExceeded):
         return "API call budget exhausted"
-    return f"{type(exc).__name__}"
+    return describe_failure(exc)
 
 
 def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteAlerts:
@@ -191,8 +191,7 @@ def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteAlert
     args = alert_args(site.lat, site.lon, day)
 
     def produce() -> Any:
-        ctx.budget.spend_api_call()
-        return _get_json(f"{NWS_ROOT}/alerts", args, headers)
+        return ask(ctx, NWS_ROOT, lambda: _get_json(f"{NWS_ROOT}/alerts", args, headers))
 
     try:
         payload = fetch(ctx.cache, "nws.alerts", args, day, produce)

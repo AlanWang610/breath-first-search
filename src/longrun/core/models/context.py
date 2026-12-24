@@ -108,6 +108,10 @@ class Budget:
     #: Written by whatever hit the ceiling - the adapter registry, since M17 - because the
     #: budget is the one object every such caller already holds.
     degradation: list[str] = field(default_factory=list)
+    #: Services that hung or broke during this plan, and how. Asked once and not again
+    #: (`core.data.forecast.ask`): a failure is not cached, so every scorer that wanted the
+    #: service would otherwise wait out its timeout again, and the plan's clock with it.
+    down: dict[str, str] = field(default_factory=dict)
     #: Set when the budget is constructed, which is when the plan starts.
     started_at: float = field(default_factory=time.perf_counter, repr=False)
 
