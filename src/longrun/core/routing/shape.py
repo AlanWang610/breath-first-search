@@ -96,7 +96,8 @@ def shape_to_distance(
             return Shaped(
                 base,
                 note=f"the shortest line found through these points is "
-                f"{base.length_m / 1000:.1f} km, longer than the {target_m / 1000:.1f} km asked for",
+                f"{base.length_m / 1000:.1f} km, longer than the "
+                f"{target_m / 1000:.1f} km asked for",
             )
 
     base_m = base.length_m if base is not None else 0.0

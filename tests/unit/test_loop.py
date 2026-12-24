@@ -25,6 +25,7 @@ import pytest
 from longrun.agent import loop
 from longrun.agent.loop import NO_MODEL, plan_route
 from longrun.core.data.cache import SqliteCache
+from longrun.core.geo.gpx import normalize
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
@@ -37,12 +38,15 @@ from longrun.core.preferences.store import load_defaults
 
 START = datetime(2026, 3, 15, 7, 30)
 
+#: The latitude `_route` runs along.
+STREET = 37.7749
 
-def _route(route_id: str = "r", n: int = 101) -> Route:
+
+def _route(route_id: str = "r", n: int = 251) -> Route:
     return Route(
         id=route_id,
         points=[
-            RoutePoint(lat=37.7749, lon=-122.4194 + i * 0.001139, cum_dist_m=i * 100.0)
+            RoutePoint(lat=STREET, lon=-122.4194 + i * 0.001139, cum_dist_m=i * 100.0)
             for i in range(n)
         ],
     )
@@ -67,26 +71,47 @@ def _request() -> PlanRequest:
 
 
 class StubRouter:
-    """Offers one detour per request, and counts how many it was asked for."""
+    """Joins the two ends it is given by a line a block to the north, as a grid would.
+
+    The loop cuts the line at two pins and asks for a path between them, so a stub that
+    handed back a whole route of its own was answering a question nobody asked any more.
+    """
 
     name = "stub"
 
-    def __init__(self, *, offers: int = 1, same: bool = False) -> None:
+    def __init__(self, *, same: bool = False, block: float = 0.0005) -> None:
         self.asked = 0
-        self.offers = offers
         self.same = same
+        self.block = block
 
-    def route(self, waypoints: Any, *a: Any, **k: Any) -> Route:  # pragma: no cover
+    def route(self, waypoints: Any, *a: Any, **k: Any) -> Route:
         return _route()
 
     def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
         self.asked += 1
         if self.same:
             return [gpx.model_copy(update={"id": f"same-{self.asked}"})]
-        return [_route(f"alt-{self.asked}-{i}") for i in range(self.offers)]
+        ends = {0, len(gpx.points) - 1}
+        return [
+            Route(
+                id=f"alt-{self.asked}",
+                points=normalize(
+                    [
+                        (p.lat if i in ends else p.lat + self.block, p.lon, None)
+                        for i, p in enumerate(gpx.points)
+                    ]
+                ),
+            )
+        ]
 
     def map_match(self, track: Route) -> tuple[Route, list[int | None]]:  # pragma: no cover
         return track, [None] * len(track.points)
+
+
+def _on_the_street(route: Route, segment: Any) -> bool:
+    """Whether a segment still runs along the line `_route` drew."""
+    points = route.points[segment.start_idx : segment.end_idx + 1]
+    return all(abs(p.lat - STREET) < 1e-9 for p in points)
 
 
 def _scored(route: Route, flags: list[Flag]) -> ScoredRoute:
@@ -113,26 +138,15 @@ def _flag(segment_id: str, severity: float = 0.8) -> Flag:
 
 @pytest.fixture
 def improving(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every round offers a route with one fewer flag than the one before it.
+    """The street is flagged for its whole length, and the next street over is not.
 
-    Three earlier versions of this fixture were wrong in instructive ways, and each
-    correction was the loop being right rather than the loop being broken. Flagging one
-    segment stopped after a single round, because locking that span left nothing to fix.
-    Flagging every segment *identically* stopped immediately, because a candidate that
-    scores the same as the original is not an improvement and the loop refuses to adopt
-    it. Only a genuinely improving sequence makes the five-round cap observable, which is
-    the point: a loop that iterates on no improvement is the bug, not the fixture.
+    So every detour is an improvement and there is always another segment to fix, which is
+    what makes the five-round cap observable.
     """
-
-    def improvements(route: Route) -> int:
-        # `StubRouter` names its answers `alt-<ask>-<index>`, and the ask count rises with
-        # the round - so this is "one better than last time".
-        return int(route.id.split("-")[1]) if route.id.startswith("alt-") else 0
 
     def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
         segments = segment_route(route, max_len_m=1000.0)
-        keep = max(1, len(segments) - improvements(route))
-        return _scored(route, [_flag(segment.id) for segment in segments[:keep]])
+        return _scored(route, [_flag(s.id) for s in segments if _on_the_street(route, s)])
 
     monkeypatch.setattr(loop, "score_once", fake)
 
@@ -140,8 +154,8 @@ def improving(monkeypatch: pytest.MonkeyPatch) -> None:
 class RecordingRouter(StubRouter):
     """A stub that keeps the keyword arguments every call was made with."""
 
-    def __init__(self, *, offers: int = 1) -> None:
-        super().__init__(offers=offers)
+    def __init__(self) -> None:
+        super().__init__()
         self.routed: list[dict[str, Any]] = []
         self.detoured: list[dict[str, Any]] = []
 
@@ -390,19 +404,6 @@ def test_no_router_is_flag_but_do_not_fix(tmp_path: Path, improving: None) -> No
 # --- what was tried ------------------------------------------------------------
 
 
-class BendingRouter(StubRouter):
-    """Leaves the line 200 m either side of the flagged span, ~110 m to the north."""
-
-    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
-        self.asked += 1
-        start, end = around
-        points = [
-            p.model_copy(update={"lat": 37.7759}) if start - 200 < p.cum_dist_m < end + 200 else p
-            for p in gpx.points
-        ]
-        return [Route(id=f"alt-{self.asked}-0", points=points)]
-
-
 def test_a_reroute_records_the_line_it_left(tmp_path: Path, improving: None) -> None:
     """Scope 9: the alternatives, and what was tried beside each flagged segment."""
     outcome = plan_route(
@@ -410,24 +411,29 @@ def test_a_reroute_records_the_line_it_left(tmp_path: Path, improving: None) -> 
         _ctx(tmp_path),
         start_at=START,
         route=_route(),
-        router=BendingRouter(),
+        router=StubRouter(),
         max_rounds=1,
     )
 
     assert outcome.plan is not None
     (tried,) = outcome.plan.attempts
-    assert (tried.round, tried.outcome, tried.kept) == (1, "rerouted", "alternative 1")
+    # Two were scored: the flagged segment alone, and the run of its flagged neighbours. The
+    # longer one leaves less of the street, so it is the one that was kept.
+    assert (tried.round, tried.outcome, tried.kept) == (1, "rerouted", "alternative 2")
     assert (tried.scorer, tried.reason_code) == ("segment_hostility", "lts_high")
-    (left,) = tried.options
-    assert (left.option, left.label) == ("B", "original")
-    assert all(lat == 37.7749 for lat, _ in left.points), "the street it left, not the new one"
+    assert [(o.option, o.label) for o in tried.options] == [
+        ("B", "original"),
+        ("C", "alternative 1"),
+    ]
+    left = tried.options[0]
+    assert all(lat == STREET for lat, _ in left.points), "the street it left, not the new one"
     assert len(left.points) < len(outcome.plan.route.points), "the stretch, not the route"
-    assert [(d.scorer, d.soft) for d in left.score_deltas] == [("segment_hostility", 1)]
+    assert left.score_deltas[0].scorer == "segment_hostility" and left.score_deltas[0].soft > 0
 
 
 def test_an_attempt_says_where_it_is_on_the_final_line(tmp_path: Path, improving: None) -> None:
     outcome = plan_route(
-        _request(), _ctx(tmp_path), start_at=START, route=_route(), router=BendingRouter()
+        _request(), _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
     )
     assert outcome.plan is not None
     assert [a.round for a in outcome.plan.attempts] == [1, 2, 3, 4, 5]
@@ -462,12 +468,13 @@ def test_a_router_that_offers_the_same_line_is_recorded_as_no_alternative(tmp_pa
 
 
 def _tie(original: float, alternative: float) -> Any:
-    """Every flag on the original route at one severity and on any other at another."""
+    """One flag, at one severity on the street and at another once the line has moved."""
 
     def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
         segments = segment_route(route, max_len_m=1000.0)
-        severity = original if route.id == "r" else alternative
-        return _scored(route, [_flag(segment.id, severity) for segment in segments])
+        moved = any(abs(p.lat - STREET) > 1e-9 for p in route.points)
+        severity = alternative if moved else original
+        return _scored(route, [_flag(segments[5].id, severity)])
 
     return fake
 
@@ -606,3 +613,249 @@ def test_the_imagery_step_is_reported_rather_than_skipped(tmp_path: Path, improv
     outcome = plan_route(_request(), _ctx(tmp_path), start_at=START, route=_route())
 
     assert any("step 8" in note for note in outcome.scratchpad.manifest.degradation)
+
+
+# --- what a round may not touch, and where it goes next ------------------------
+
+
+def test_the_loop_moves_on_from_a_segment_it_cannot_fix(tmp_path: Path) -> None:
+    """Scope 8.1 step 6 says "for each". The loop stopped at the first stretch with no
+    better line, so one unfixable flag hid every fixable one behind it."""
+
+    class Stuck(StubRouter):
+        def alternatives(self, gpx: Route, *a: Any, **kw: Any) -> list[Route]:
+            """Nothing for the far end of the street; a block north everywhere else."""
+            if gpx.points[-1].lon > _route().points[-20].lon:
+                self.asked += 1
+                return []
+            return super().alternatives(gpx, *a, **kw)
+
+    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
+        segments = segment_route(route, max_len_m=1000.0)
+        # Position weighting puts the last kilometre first (scope 8.3).
+        flags = [_flag(segments[i].id) for i in (5, -1) if _on_the_street(route, segments[i])]
+        return _scored(route, flags)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(loop, "score_once", fake)
+        outcome = plan_route(
+            _request(), _ctx(tmp_path), start_at=START, route=_route(), router=Stuck()
+        )
+
+    assert outcome.scratchpad.round == 1
+    assert [a.outcome for a in outcome.scratchpad.attempts] == ["no_alternative", "rerouted"]
+
+
+def test_a_detour_keeps_the_points_the_runner_asked_to_pass(
+    tmp_path: Path, improving: None
+) -> None:
+    """The detour was asked for as start, pin, pin, finish - so a request's via points, and
+    every reroute before this one, were simply not in the question."""
+    from longrun.core.models.geometry import LatLon
+
+    street = _route()
+    via = [LatLon(lat=street.points[i].lat, lon=street.points[i].lon) for i in (42, 133)]
+    request = _request().model_copy(update={"via": via})
+
+    outcome = plan_route(request, _ctx(tmp_path), start_at=START, route=street, router=StubRouter())
+
+    assert outcome.scratchpad.round >= 2
+    line = outcome.scratchpad.route
+    assert line is not None
+    passed = {(p.lat, p.lon) for p in line.points}
+    assert all((v.lat, v.lon) in passed for v in via)
+
+
+def test_a_lock_follows_the_ground_it_was_set_on(tmp_path: Path, improving: None) -> None:
+    """A lock is metres along the line, and a detour before it moves every metre after it."""
+    from longrun.core.models.request import LockedRange
+
+    street = _route()
+    request = _request().model_copy(
+        update={"locked": [LockedRange(start_m=12_000.0, end_m=13_000.0, reason="mine")]}
+    )
+    held = {(p.lat, p.lon) for p in street.points if 12_000.0 <= p.cum_dist_m <= 13_000.0}
+
+    # Two blocks over, so a detour adds enough length to tell the frames apart.
+    outcome = plan_route(
+        request, _ctx(tmp_path), start_at=START, route=street, router=StubRouter(block=0.0006)
+    )
+
+    assert outcome.plan is not None and outcome.scratchpad.round >= 3
+    line = outcome.plan.route
+    (mine,) = outcome.plan.request.locked
+    assert mine.start_m > 12_030.0, "detours before the lock moved it"
+    inside = {(p.lat, p.lon) for p in line.points if mine.start_m - 1 <= p.cum_dist_m <= mine.end_m}
+    # The stub's line is on `normalize`'s distances and `_route`'s are nominal, so the two
+    # frames differ by a few metres over 12 km; the ground is what has to match.
+    assert len(held & inside) >= len(held) - 1
+
+
+def test_an_override_changes_what_the_scorers_read(tmp_path: Path) -> None:
+    """It reached the scratchpad, and the scorers read the context: the sheet said the
+    override applied while every number on it came from the stored profile."""
+    seen: list[int] = []
+
+    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
+        seen.append(ctx.profile.traffic_tolerance.value)
+        return _scored(route, [])
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(loop, "score_once", fake)
+        plan_route(
+            _request().model_copy(update={"overrides": {"traffic_tolerance": 1}}),
+            _ctx(tmp_path),
+            start_at=START,
+            route=_route(),
+        )
+    assert seen == [1]
+
+
+def test_one_refused_override_does_not_take_the_others_with_it(
+    tmp_path: Path, improving: None
+) -> None:
+    request = _request().model_copy(
+        update={"overrides": {"traffic_tolerance": 4, "darkness_tolerance": True}}
+    )
+    pad = plan_route(request, _ctx(tmp_path), start_at=START, route=_route()).scratchpad
+
+    assert pad.profile.traffic_tolerance.value == 2
+    assert pad.profile.darkness_tolerance.value is True
+
+
+def test_a_soft_flag_is_not_worth_a_detour_past_the_runners_tolerance(
+    tmp_path: Path, improving: None
+) -> None:
+    """`detour_tolerance_pct` was read when tuning a vector and never when planning."""
+    far = StubRouter(block=0.02)
+    outcome = plan_route(_request(), _ctx(tmp_path), start_at=START, route=_route(), router=far)
+
+    assert far.asked > 0
+    assert outcome.scratchpad.round == 0, "4 km further to leave a street that is only disliked"
+
+
+def test_a_round_that_would_outrun_the_clock_is_not_started(
+    tmp_path: Path, improving: None
+) -> None:
+    """Scope 6.4: degrade before the budget is exceeded, not after."""
+    ctx = _ctx(tmp_path)
+    ctx.budget = Budget(latency_budget_s=0.000001)
+    router = StubRouter()
+
+    outcome = plan_route(_request(), ctx, start_at=START, route=_route(), router=router)
+
+    assert outcome.plan is not None and router.asked == 0
+    assert any("stopped improving" in note for note in outcome.plan.manifest.degradation)
+
+
+# --- step 7: the hour ------------------------------------------------------------
+
+
+def test_a_window_is_settled_on_its_best_hour(tmp_path: Path) -> None:
+    """Scope 8.1 step 7. The sweep printed a table, and the plan was scored at the window's
+    first hour whatever the table said."""
+    from datetime import time, timedelta
+
+    from longrun.core.models.measurement import SegmentMeasurement
+    from longrun.core.models.request import TimeWindow
+
+    hours = {"05:00": (90.0, 20.0), "06:00": (30.0, 21.0), "07:00": (0.0, 22.0), "10:00": (0.0, 31)}
+
+    def fake(route: Route, request: Any, ctx: Any, *, start_at: datetime, **kw: Any) -> ScoredRoute:
+        scored = _scored(route, [])
+        sweep = ScorerResult(
+            name="start_time_optimizer",
+            measurements=[
+                SegmentMeasurement(
+                    segment_id=f"start@{at}",
+                    values={"start": at, "dark_minutes": dark, "peak_wbgt_c": wbgt},
+                )
+                for at, (dark, wbgt) in hours.items()
+            ],
+        )
+        etas = [start_at + timedelta(minutes=i) for i in range(len(route.points))]
+        return ScoredRoute(route, scored.segments, [sweep], etas)
+
+    request = PlanRequest(
+        mode="repair",
+        date=START.date(),
+        start_window=TimeWindow(earliest=time(5), latest=time(10)),
+    )
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(loop, "score_once", fake)
+        plan = plan_route(
+            request, _ctx(tmp_path), start_at=datetime(2026, 3, 15, 5), route=_route()
+        ).plan
+
+    assert plan is not None and plan.start_choice is not None
+    assert plan.start_choice.start == plan.etas[0] == datetime(2026, 3, 15, 7)
+    assert plan.start_choice.considered == 4
+    assert "0 min in the dark" in plan.start_choice.reason
+
+
+# --- step 9: a failed check ------------------------------------------------------
+
+
+def test_a_failed_check_with_a_place_goes_back_to_rerouting(tmp_path: Path) -> None:
+    """Scope 8.1 step 9: "failure returns to step 6 with the failing segment"."""
+    from dataclasses import replace
+
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
+        scored = _scored(route, [])
+        broken = _on_the_street(route, scored.segments[8])
+        check = CheckResult(
+            number=3,
+            name="no_gaps",
+            status="failed" if broken else "passed",
+            segment_ids=[scored.segments[8].id] if broken else [],
+        )
+        return replace(scored, verify=VerifyReport(results=[check]))
+
+    router = RecordingRouter()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(loop, "score_once", fake)
+        outcome = plan_route(
+            _request(), _ctx(tmp_path), start_at=START, route=_route(), router=router
+        )
+
+    assert outcome.plan is not None and outcome.plan.verify is not None
+    assert outcome.plan.verify.results[0].status == "passed"
+    assert outcome.scratchpad.round == 1
+    assert "check 3 failed here" in (outcome.scratchpad.locked[0].reason or "")
+    assert router.detoured[0]["avoid_polygons"] == [], "a gap is joined, not closed off"
+
+
+def test_the_spot_check_sees_the_worst_segments_of_the_finished_line(
+    tmp_path: Path, improving: None
+) -> None:
+    from longrun.agent.loop import CallSites
+    from longrun.core.models.plan import Observation
+
+    seen: list[str] = []
+
+    def look(route: Any, segments: Any, results: Any, ctx: Any) -> list[Observation]:
+        seen.extend(s.id for s in segments)
+        return [
+            Observation(
+                segment_id=segments[0].id,
+                question="Is there a sidewalk?",
+                answer="yes",
+                confidence=0.4,
+                provider="stub",
+                reason="flagged",
+            )
+        ]
+
+    plan = plan_route(
+        _request(),
+        _ctx(tmp_path),
+        start_at=START,
+        route=_route(),
+        sites=CallSites(spot_check=look),
+    ).plan
+
+    assert plan is not None and 0 < len(seen) <= 10
+    assert plan.observations[0].answer == "yes"
+    assert not any("step 8 skipped" in note for note in plan.manifest.degradation)
