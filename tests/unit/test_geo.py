@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 
 import pytest
+from shapely.geometry import Point
 
 from longrun.core.geo.gpx import GpxError, gpx_read, gpx_write, haversine_m, normalize
 from longrun.core.geo.projections import (
@@ -245,7 +246,7 @@ def test_max_len_must_be_positive() -> None:
 
 
 def test_the_corridor_polygon_is_buffered_in_metres_not_degrees() -> None:
-    """Shared by both `LayerStore` implementations, so getting this wrong is doubly wrong.
+    """Shared by every `LayerStore` implementation, so getting this wrong is wrong everywhere.
 
     At 37.8 degrees N a degree of longitude spans ~88 km against ~111 km for a degree of
     latitude. Buffer in degree space and the corridor comes out ~1.26x wider east-west than
@@ -256,7 +257,7 @@ def test_the_corridor_polygon_is_buffered_in_metres_not_degrees() -> None:
     it. That errs toward fetching a few extra ways rather than missing one, which is the
     right direction for a query window.
     """
-    window = corridor(_straight_route(), buffer_m=400.0)
+    window = corridor(_straight_route(), buffer_m=400.0).model_copy(update={"line": None})
     minx, miny, maxx, maxy = corridor_polygon(window).bounds
 
     grown_ew_deg = ((maxx - minx) - (window.bbox.max_lon - window.bbox.min_lon)) / 2
@@ -269,6 +270,31 @@ def test_the_corridor_polygon_is_buffered_in_metres_not_degrees() -> None:
     assert grown_ew_m / grown_ns_m < 1.10, "east-west skew suggests a buffer applied in degrees"
     assert 400 <= grown_ew_m < 460
     assert 400 <= grown_ns_m < 460
+
+
+def test_a_routes_corridor_is_a_strip_along_it_and_not_its_box() -> None:
+    """ADR 0090: a loop's box is a city, and what stands in it is not on the way."""
+    corner = LatLon(lat=37.8, lon=-122.40)
+    far = LatLon(lat=37.9, lon=-122.40)
+    end = LatLon(lat=37.9, lon=-122.27)
+    points = [corner, far, end]
+    route = Route(
+        id="bend",
+        points=[
+            RoutePoint(lat=p.lat, lon=p.lon, cum_dist_m=d)
+            for p, d in zip(points, (0.0, 11_100.0, 22_500.0), strict=True)
+        ],
+    )
+    strip = corridor_polygon(corridor(route, buffer_m=400.0))
+
+    per_lon = 111_320 * math.cos(math.radians(37.85))
+    assert strip.contains(Point(-122.40 + 390 / per_lon, 37.85)), "390 m off the line is in"
+    assert not strip.contains(Point(-122.40 + 430 / per_lon, 37.85)), "430 m off it is not"
+    assert not strip.contains(Point(-122.30, 37.82)), "the far corner of the box is not"
+
+
+def test_a_corridor_does_not_write_its_line_into_a_plan() -> None:
+    assert "line" not in corridor(_straight_route()).model_dump()
 
 
 def test_corridor_uses_the_scope_default_buffer() -> None:

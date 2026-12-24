@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import geopandas as gpd
+import numpy as np
 
 from longrun.core.data.base import RasterWindow
 from longrun.core.geo.segments import corridor_polygon
@@ -113,7 +114,10 @@ class FileLayerStore:
         frame = self._load(layer)
         if frame.empty:
             return frame
-        candidates = frame.sindex.query(geometry, predicate="intersects")
+        # Sorted, because the tree answers in an order that depends on the polygon asked: two
+        # ways at the same distance from a point were matched differently by two windows that
+        # both held them.
+        candidates = np.sort(frame.sindex.query(geometry, predicate="intersects"))
         return frame.iloc[candidates]
 
     def vintage(self, layer: str) -> str | None:

@@ -234,7 +234,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "closures",
-      "reason": "2 park agency codes could not be tied to a state (CITY, SDOL); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
+      "reason": "1 park agency code could not be tied to a state (CITY); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -250,7 +250,7 @@
     },
     {
       "checked": false,
-      "jurisdiction": "East Lake Park (padus:CITY)",
+      "jurisdiction": "Civic Space (padus:CITY)",
       "kind": "closures",
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "closures",
@@ -259,25 +259,16 @@
     },
     {
       "checked": false,
-      "jurisdiction": "State Trust Land (padus:SDOL)",
-      "kind": "closures",
-      "reason": "padus:SDOL names every such manager in the country, so no page may be matched to it",
-      "source": "closures",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
       "jurisdiction": null,
       "kind": "trail_status",
-      "reason": "2 park agency codes could not be tied to a state (CITY, SDOL); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
+      "reason": "1 park agency code could not be tied to a state (CITY); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
     },
     {
       "checked": false,
-      "jurisdiction": "East Lake Park (padus:CITY)",
+      "jurisdiction": "Civic Space (padus:CITY)",
       "kind": "trail_status",
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "trail_status",
@@ -286,36 +277,18 @@
     },
     {
       "checked": false,
-      "jurisdiction": "State Trust Land (padus:SDOL)",
-      "kind": "trail_status",
-      "reason": "padus:SDOL names every such manager in the country, so no page may be matched to it",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
       "jurisdiction": null,
       "kind": "access_hours",
-      "reason": "2 park agency codes could not be tied to a state (CITY, SDOL); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
+      "reason": "1 park agency code could not be tied to a state (CITY); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
     },
     {
       "checked": false,
-      "jurisdiction": "East Lake Park (padus:CITY)",
+      "jurisdiction": "Civic Space (padus:CITY)",
       "kind": "access_hours",
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "State Trust Land (padus:SDOL)",
-      "kind": "access_hours",
-      "reason": "padus:SDOL names every such manager in the country, so no page may be matched to it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -447,7 +420,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "0824d6654b7199ec8a54a5217a3e3d25928076eb31d40ede21b396098aa2acb8",
+  "measurements_sha256": "2e46fff40fb2a4744b7263dc84f1c471f9d3c88ba1c5617a496e694cefe6148d",
   "pacing": {
     "duration_s": 1884.2,
     "finish": "2026-07-15T12:31:24"
@@ -457,22 +430,6 @@
       "kind": "hard",
       "reason_code": "wbgt_above_hard_floor",
       "scorer": "heat_stress",
-      "segment_id": "s00096",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00095",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
       "segment_id": "s00094",
       "severity": 1.0,
       "tier": "physiological"
@@ -810,6 +767,22 @@
       "reason_code": "wbgt_above_hard_floor",
       "scorer": "heat_stress",
       "segment_id": "s00052",
+      "severity": 1.0,
+      "tier": "physiological"
+    },
+    {
+      "kind": "hard",
+      "reason_code": "wbgt_above_hard_floor",
+      "scorer": "heat_stress",
+      "segment_id": "s00051",
+      "severity": 1.0,
+      "tier": "physiological"
+    },
+    {
+      "kind": "hard",
+      "reason_code": "wbgt_above_hard_floor",
+      "scorer": "heat_stress",
+      "segment_id": "s00050",
       "severity": 1.0,
       "tier": "physiological"
     },
@@ -1214,38 +1187,6 @@
       "tier": "physiological"
     },
     {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00050",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00051",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00096",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00095",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
@@ -1586,6 +1527,22 @@
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
       "segment_id": "s00052",
+      "severity": 1.0,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00051",
+      "severity": 1.0,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00050",
       "severity": 1.0,
       "tier": "comfort"
     },
@@ -1986,22 +1943,6 @@
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
       "segment_id": "s00049",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00050",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00051",
       "severity": 1.0,
       "tier": "comfort"
     },
@@ -2009,7 +1950,7 @@
       "kind": "soft",
       "reason_code": "rail_at_grade",
       "scorer": "hazards",
-      "segment_id": "s00025",
+      "segment_id": "s00023",
       "severity": 0.5,
       "tier": "comfort"
     },
@@ -2017,7 +1958,7 @@
       "kind": "soft",
       "reason_code": "rail_at_grade",
       "scorer": "hazards",
-      "segment_id": "s00031",
+      "segment_id": "s00029",
       "severity": 0.5,
       "tier": "comfort"
     }
@@ -2025,8 +1966,8 @@
   "route": {
     "length_m": 5187.7,
     "point_count": 244,
-    "segment_count": 97,
-    "segments_matched_to_a_way": 97
+    "segment_count": 95,
+    "segments_matched_to_a_way": 95
   },
   "scorers": {
     "access_hours": {
@@ -2035,11 +1976,11 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "access_violations": 0,
         "agencies_answered": 0,
-        "agencies_crossed": 2
+        "agencies_crossed": 1
       },
       "waypoints": {},
       "worst": []
@@ -2050,7 +1991,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "max_us_aqi": 50.0,
         "mean_us_aqi": 50.0,
@@ -2067,7 +2008,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "reach_m": 2000.0,
         "roads_checked": true,
@@ -2095,12 +2036,12 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "closures": 0,
         "jurisdictions_answered": 0,
-        "jurisdictions_crossed": 2,
-        "jurisdictions_unanswered": 2
+        "jurisdictions_crossed": 1,
+        "jurisdictions_unanswered": 1
       },
       "waypoints": {},
       "worst": []
@@ -2129,7 +2070,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "crossings": 9,
         "crossings_per_km": 1.735,
@@ -2146,7 +2087,7 @@
         "soft": 2
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "hazards": 2,
         "rail_at_grade": 2,
@@ -2160,14 +2101,14 @@
         {
           "kind": "soft",
           "reason_code": "rail_at_grade",
-          "segment_id": "s00025",
+          "segment_id": "s00023",
           "severity": 0.5,
           "tier": "comfort"
         },
         {
           "kind": "soft",
           "reason_code": "rail_at_grade",
-          "segment_id": "s00031",
+          "segment_id": "s00029",
           "severity": 0.5,
           "tier": "comfort"
         }
@@ -2175,17 +2116,17 @@
     },
     "heat_stress": {
       "flags": {
-        "hard": 97,
+        "hard": 95,
         "soft": 0
       },
       "mean_confidence": 0.604,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "formula": "ACSM/BoM approximation: temperature and humidity only",
         "hard_floor_c": 30.0,
         "max_wbgt_c": 33.22,
-        "mean_wbgt_c": 33.177,
-        "segments_above_soft": 97,
+        "mean_wbgt_c": 33.176,
+        "segments_above_soft": 95,
         "soft_threshold_c": 26.0
       },
       "waypoints": {},
@@ -2233,7 +2174,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "length_m": 5187.674,
         "prohibited_m": 0.0,
@@ -2249,7 +2190,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "dark_m": 0.0,
         "finishes_in_daylight": true,
@@ -2270,7 +2211,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "max_temp_c": 39.317,
         "min_temp_c": 39.0,
@@ -2290,7 +2231,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "carry_capacity_ml": 500.0,
         "max_dry_gap_min": 20.93,
@@ -2315,7 +2256,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "fraction_lts3_plus": 0.0,
         "length_m": 5187.674,
@@ -2332,7 +2273,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "buffer_m": 200.0,
         "food_count": 38,
@@ -2371,10 +2312,10 @@
     "stop_density": {
       "flags": {
         "hard": 0,
-        "soft": 97
+        "soft": 95
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "gates": 14,
         "signals": 77,
@@ -2427,7 +2368,7 @@
         "soft": 0
       },
       "mean_confidence": 0.5,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "mean_sky_view_factor": 0.999,
         "peak_irradiance_w_m2": 975.466,
@@ -2446,14 +2387,14 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.84,
-      "measured_segments": 98,
+      "mean_confidence": 0.842,
+      "measured_segments": 96,
       "summary": {
-        "paved_fraction": 0.824,
-        "paved_m": 4274.198,
+        "paved_fraction": 0.823,
+        "paved_m": 4269.103,
         "surface_preference": "mixed",
-        "unknown_fraction": 0.176,
-        "unknown_m": 913.476,
+        "unknown_fraction": 0.177,
+        "unknown_m": 918.571,
         "unpaved_fraction": 0.0,
         "unpaved_m": 0.0
       },
@@ -2466,10 +2407,10 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 98,
+      "measured_segments": 96,
       "summary": {
         "agencies_answered": 0,
-        "agencies_crossed": 2,
+        "agencies_crossed": 1,
         "trail_alerts": 0
       },
       "waypoints": {},

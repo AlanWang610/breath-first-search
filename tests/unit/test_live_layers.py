@@ -1,0 +1,143 @@
+"""A plan on a built region reads that region's map (ADR 0090).
+
+`longrun plan` read no OSM, parks or transit outside a fixture until M34, and said so
+nowhere: an 88 km plan came back with no flags because no scorer had a layer to read.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import geopandas as gpd
+import pytest
+from shapely.geometry import LineString, Point
+
+from longrun.core.data.file_store import FileLayerStore, LayerNotFound
+from longrun.core.data.frames import frame_tags, tagged_rows
+from longrun.core.data.live import RegionLayerStore
+from longrun.core.geo.segments import corridor
+from longrun.core.models.context import Budget
+from longrun.core.models.geometry import LatLon, Route, RoutePoint
+from longrun.core.models.plan import SnapshotPins
+from longrun.runtime import _layers_for, pin_snapshot, reads_files
+
+
+def _route(*lons: float, lat: float = 39.0) -> Route:
+    points = [
+        RoutePoint(lat=lat, lon=lon, cum_dist_m=index * 1000.0) for index, lon in enumerate(lons)
+    ]
+    return Route(id="r", points=points)
+
+
+class _Tables:
+    """Stands in for `PostGISLayerStore`: one layer of points, and a log of what was fetched."""
+
+    def __init__(self, vintage: str | None = "20261201") -> None:
+        self.rows = gpd.GeoDataFrame(
+            {
+                "osm_id": [1, 2, 3],
+                "kind": ["drinking_water", "toilets", "drinking_water"],
+                "tags": [{"amenity": "drinking_water"}, {"amenity": "toilets"}, {}],
+            },
+            geometry=[Point(-94.500, 39.0), Point(-94.480, 39.0), Point(-94.400, 39.0)],
+            crs="EPSG:4326",
+        )
+        self._vintage = vintage
+        self.fetches: list[list[int]] = []
+
+    def has_layer(self, layer: str) -> bool:
+        return layer == "amenities"
+
+    def vintage(self, layer: str) -> str | None:
+        return self._vintage
+
+    def fetch(self, layer: str, area: Any, *, held: Any = None) -> Any:
+        keep = self.rows.intersects(area)
+        if held is not None:
+            keep &= ~self.rows.intersects(held)
+        found = self.rows[keep].reset_index(drop=True)
+        self.fetches.append(found["osm_id"].tolist())
+        return found
+
+
+def _store(tables: _Tables) -> RegionLayerStore:
+    store = RegionLayerStore(connection=None, region="kcmetro")
+    store._db = tables  # type: ignore[assignment]
+    return store
+
+
+def test_ground_is_fetched_once_and_a_detour_fetches_only_what_is_new() -> None:
+    tables = _Tables()
+    store = _store(tables)
+    here = corridor(_route(-94.505, -94.475))
+
+    first = store.points_in_corridor(here, [])
+    again = store.points_in_corridor(here, ["toilets"])
+    assert first["osm_id"].tolist() == [1, 2] and again["osm_id"].tolist() == [2]
+    assert tables.fetches == [[1, 2]], "the second question was answered from memory"
+
+    longer = store.points_in_corridor(corridor(_route(-94.505, -94.395)), [])
+    assert longer["osm_id"].tolist() == [1, 2, 3]
+    assert tables.fetches == [[1, 2], [3]], "only the new ground was asked for"
+
+
+def test_a_table_another_region_filled_is_not_this_regions_layer() -> None:
+    """`gtfs.stops` exists once any region loads a feed; "no stop here" would be a lie."""
+    store = _store(_Tables(vintage=None))
+    assert not store.has_layer("amenities")
+    with pytest.raises(LayerNotFound, match="kcmetro"):
+        store.points_in_corridor(corridor(_route(-94.505, -94.475)), [])
+
+
+def test_tags_read_the_same_from_a_wide_layer_and_a_compact_one() -> None:
+    shape = [LineString([(0, 0), (1, 1)]), LineString([(0, 0), (2, 2)])]
+    wide = gpd.GeoDataFrame(
+        {"way_id": [7, 8], "highway": ["primary", None], "lanes": [None, "2"]},
+        geometry=shape,
+        crs="EPSG:4326",
+    )
+    compact = gpd.GeoDataFrame(
+        {"way_id": [7, 8], "tags": [{"highway": "primary", "way_id": "x"}, {"lanes": "2"}]},
+        geometry=shape,
+        crs="EPSG:4326",
+    )
+    expected = [{"highway": "primary", "way_id": 7}, {"lanes": "2", "way_id": 8}]
+    assert frame_tags(wide) == expected
+    assert frame_tags(compact) == expected, "the real way_id wins over a stray tag"
+    assert type(frame_tags(wide)[0]["way_id"]) is int
+    assert [geometry for _tags, geometry in tagged_rows(compact)] == shape
+
+
+def test_a_fixture_is_read_as_it_stands(tmp_path: Path) -> None:
+    assert not reads_files(tmp_path)
+    (tmp_path / "ways.gpkg").write_bytes(b"")
+    assert reads_files(tmp_path)
+
+    budget = Budget()
+    with _layers_for(_route(-94.6, -94.5), tmp_path, SnapshotPins(), False, budget) as (layers, _):
+        assert isinstance(layers, FileLayerStore)
+    assert budget.degradation == []
+
+
+def test_a_plan_with_no_map_says_so(tmp_path: Path) -> None:
+    """No database here (`conftest`), and the plan has to carry that rather than look clean."""
+    budget = Budget()
+    with _layers_for(_route(-94.6, -94.5), tmp_path, SnapshotPins(), False, budget) as (layers, _):
+        assert isinstance(layers, FileLayerStore)
+    assert len(budget.degradation) == 1 and "no map layers" in budget.degradation[0]
+
+
+def test_an_offline_plan_reaches_no_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import psycopg
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("an offline plan opened a connection")
+
+    monkeypatch.setenv("LONGRUN_POSTGIS_DSN", "postgresql://localhost/none")
+    monkeypatch.setattr(psycopg, "connect", refuse)
+    pins = SnapshotPins()
+    ends = [LatLon(lat=39.0, lon=-94.6), LatLon(lat=39.1, lon=-94.5)]
+    assert pin_snapshot(pins, ends, tmp_path, offline=True) is pins

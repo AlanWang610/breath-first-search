@@ -293,19 +293,23 @@ WAYPOINT_PRIORITY = ("resupply_schedule", "services_along", "bailouts", "crew_po
 def merge_waypoints(results: list[ScorerResult]) -> list[PlanWaypoint]:
     """Every scorer's waypoints, deduplicated and ordered along the route.
 
-    Dedup is on `(kind, position)` at six decimal places - about 11 cm, far finer than two
-    scorers disagreeing and far coarser than float noise. Sorting by `(cum_dist_m, kind,
-    label)` is a total order for the same reason `ScorerResult.worst` has one: without it
-    the list reorders between runs and anything counting it flaps.
+    Dedup is on `(kind, position, metre along the route)`, the position at six decimal places -
+    about 11 cm, far finer than two scorers disagreeing and far coarser than float noise. The
+    distance is in the key because a runner who passes one fountain at 10 km and again at
+    70 km has two chances to drink, and a sheet that lists the first alone hides the second.
+    Sorting by `(cum_dist_m, kind, label)` is a total order for the same reason
+    `ScorerResult.worst` has one: without it the list reorders between runs and anything
+    counting it flaps.
     """
     rank = {name: index for index, name in enumerate(WAYPOINT_PRIORITY)}
-    best: dict[tuple[str, float, float], PlanWaypoint] = {}
+    best: dict[tuple[str, float, float, int], PlanWaypoint] = {}
     for result in results:
         for waypoint in result.waypoints:
             key = (
                 waypoint.kind,
                 round(waypoint.position.lat, 6),
                 round(waypoint.position.lon, 6),
+                round(waypoint.cum_dist_m),
             )
             held = best.get(key)
             if held is None or rank.get(waypoint.scorer, 99) < rank.get(held.scorer, 99):

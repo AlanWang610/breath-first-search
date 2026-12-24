@@ -42,6 +42,7 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.scorers._common import (
+    ON_LINE_M,
     ROUTE_SUMMARY_ID,
     WAYS_LAYER,
     RouteFrame,
@@ -369,9 +370,8 @@ def _rail(
         return None
 
     found = 0
-    for _, row in rails.iterrows():
-        for point in _crossing_points(line, row.geometry):
-            cum_m, _ = frame.locate(point.x, point.y)
+    for geometry in rails.geometry:
+        for point, cum_m in _met(frame, line, geometry):
             segment = segment_at(segments, cum_m)
             if segment is None:
                 continue
@@ -387,6 +387,15 @@ def _rail(
                 cum_m=cum_m,
             )
     return found
+
+
+def _met(frame: RouteFrame, line: Any, geometry: Any) -> list[tuple[Any, float]]:
+    """Each place a feature crosses the line, once per time the runner is there."""
+    return [
+        (point, cum_m)
+        for point in _crossing_points(line, geometry)
+        for cum_m, _ in frame.passes(point.x, point.y, ON_LINE_M)
+    ]
 
 
 def _water(
@@ -410,8 +419,7 @@ def _water(
 
     touched: set[str] = set()
     for _, row in flowlines.iterrows():
-        for point in _crossing_points(line, row.geometry):
-            cum_m, _ = frame.locate(point.x, point.y)
+        for point, cum_m in _met(frame, line, row.geometry):
             segment = segment_at(segments, cum_m)
             if segment is None:
                 continue
@@ -458,24 +466,21 @@ def _grids(
         return None
 
     found = 0
-    for _, row in points.iterrows():
-        geometry = row.geometry
+    for geometry in points.geometry:
         if geometry is None or geometry.is_empty:
             continue
-        cum_m, offset_m = frame.locate(geometry.x, geometry.y)
-        if offset_m > POINT_RADIUS_M:
-            continue
-        segment = segment_at(segments, cum_m)
-        if segment is None:
-            continue
-        found += 1
-        record(
-            segment.id,
-            "cattle_grid",
-            f"cattle grid at {cum_m / 1000:.2f} km",
-            at=LatLon(lat=geometry.y, lon=geometry.x),
-            cum_m=cum_m,
-        )
+        for cum_m, _ in frame.passes(geometry.x, geometry.y, POINT_RADIUS_M):
+            segment = segment_at(segments, cum_m)
+            if segment is None:
+                continue
+            found += 1
+            record(
+                segment.id,
+                "cattle_grid",
+                f"cattle grid at {cum_m / 1000:.2f} km",
+                at=LatLon(lat=geometry.y, lon=geometry.x),
+                cum_m=cum_m,
+            )
     return found
 
 

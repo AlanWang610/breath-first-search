@@ -261,7 +261,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "closures",
-      "reason": "4 park agency codes could not be tied to a state (CITY, JNT, NGO, PVT); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
+      "reason": "2 park agency codes could not be tied to a state (CITY, PVT); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -277,36 +277,9 @@
     },
     {
       "checked": false,
-      "jurisdiction": "South Park (padus:CITY)",
+      "jurisdiction": "Pier (padus:CITY)",
       "kind": "closures",
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
-      "source": "closures",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Brannan Street Wharf (padus:JNT)",
-      "kind": "closures",
-      "reason": "padus:JNT names every such manager in the country, so no page may be matched to it",
-      "source": "closures",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Yerba Buena Gardens (padus:NGO)",
-      "kind": "closures",
-      "reason": "padus:NGO names every such manager in the country, so no page may be matched to it",
-      "source": "closures",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "San Francisco Maritime National Historical Park (padus:NPS)",
-      "kind": "closures",
-      "reason": "tier 1 wzdx.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: pages.yaml refuses padus:NPS for closures: script rendered (Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY; the HTML states none of them)",
       "source": "closures",
       "tier": null,
       "vintage": null
@@ -324,43 +297,16 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "trail_status",
-      "reason": "4 park agency codes could not be tied to a state (CITY, JNT, NGO, PVT); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
+      "reason": "2 park agency codes could not be tied to a state (CITY, PVT); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
     },
     {
       "checked": false,
-      "jurisdiction": "South Park (padus:CITY)",
+      "jurisdiction": "Pier (padus:CITY)",
       "kind": "trail_status",
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Brannan Street Wharf (padus:JNT)",
-      "kind": "trail_status",
-      "reason": "padus:JNT names every such manager in the country, so no page may be matched to it",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Yerba Buena Gardens (padus:NGO)",
-      "kind": "trail_status",
-      "reason": "padus:NGO names every such manager in the country, so no page may be matched to it",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "San Francisco Maritime National Historical Park (padus:NPS)",
-      "kind": "trail_status",
-      "reason": "tier 3 portal.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: pages.yaml refuses padus:NPS for trail_status: script rendered (Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY; the HTML states none of them)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -378,43 +324,16 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "access_hours",
-      "reason": "4 park agency codes could not be tied to a state (CITY, JNT, NGO, PVT); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
+      "reason": "2 park agency codes could not be tied to a state (CITY, PVT); a non-federal PAD-US code without one names every such manager in the country, so no adapter may be matched to it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
     },
     {
       "checked": false,
-      "jurisdiction": "South Park (padus:CITY)",
+      "jurisdiction": "Pier (padus:CITY)",
       "kind": "access_hours",
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Brannan Street Wharf (padus:JNT)",
-      "kind": "access_hours",
-      "reason": "padus:JNT names every such manager in the country, so no page may be matched to it",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Yerba Buena Gardens (padus:NGO)",
-      "kind": "access_hours",
-      "reason": "padus:NGO names every such manager in the country, so no page may be matched to it",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "San Francisco Maritime National Historical Park (padus:NPS)",
-      "kind": "access_hours",
-      "reason": "tier 3 portal.nps_hours: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: pages.yaml refuses padus:NPS for access_hours: script rendered (Golden Gate's alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY; the HTML states none of them)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -573,7 +492,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "ef5d608440c566251599059813628b2f5c717c0aaf1e6807541f5085b05f8d01",
+  "measurements_sha256": "934c4c8d0e603f2cd3b973549a93eb9193c96937d641036261daac8478fd2a58",
   "pacing": {
     "duration_s": 765.6,
     "finish": "2026-09-12T17:42:45"
@@ -925,7 +844,7 @@
       "summary": {
         "access_violations": 0,
         "agencies_answered": 0,
-        "agencies_crossed": 5
+        "agencies_crossed": 2
       },
       "waypoints": {},
       "worst": []
@@ -997,8 +916,8 @@
       "summary": {
         "closures": 0,
         "jurisdictions_answered": 0,
-        "jurisdictions_crossed": 5,
-        "jurisdictions_unanswered": 5
+        "jurisdictions_crossed": 2,
+        "jurisdictions_unanswered": 2
       },
       "waypoints": {},
       "worst": []
@@ -1389,7 +1308,7 @@
       "measured_segments": 52,
       "summary": {
         "agencies_answered": 0,
-        "agencies_crossed": 5,
+        "agencies_crossed": 2,
         "trail_alerts": 0
       },
       "waypoints": {},

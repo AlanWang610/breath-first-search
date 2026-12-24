@@ -143,16 +143,17 @@ def nearest_stop(frame: Any, lat: float, lon: float, route: Route) -> tuple[dict
     to_local = transformer_to(local_crs(route))
     here = Point(*to_local.transform(lon, lat))
 
-    best: tuple[dict, float] | None = None
-    for _, row in frame.iterrows():
-        geometry = row.geometry
+    best: tuple[int, float] | None = None
+    for index, geometry in enumerate(frame.geometry):
         if geometry is None or geometry.is_empty:
             continue
         there = Point(*to_local.transform(geometry.x, geometry.y))
         distance = here.distance(there)
         if best is None or distance < best[1]:
-            best = (dict(row.drop(labels=[frame.geometry.name])), distance)
-    return best
+            best = (index, distance)
+    if best is None:
+        return None
+    return dict(frame.iloc[best[0]].drop(labels=[frame.geometry.name])), best[1]
 
 
 def departure_board(

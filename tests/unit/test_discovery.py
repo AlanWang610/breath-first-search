@@ -228,8 +228,9 @@ def test_a_dry_run_lists_its_targets_and_searches_nothing() -> None:
 
 
 def test_a_goldens_targets_are_what_a_plan_would_send_to_tier_four() -> None:
-    """ozarks-thin against an empty list: the Riverways under NPS (per park unit), the same
-    land under another federal manager, and the NGO fee area."""
+    """ozarks-thin against an empty list: the Riverways under NPS (per park unit) and the same
+    land under another federal manager. The NGO fee area in the route's bounding box is not
+    on the way, and a page nobody needs is one nobody should be asked to read."""
     from longrun.adapters.extraction.pages import PageBook
     from longrun.cli.pages import _route_inputs, route_targets
 
@@ -237,7 +238,6 @@ def test_a_goldens_targets_are_what_a_plan_would_send_to_tier_four() -> None:
     found = route_targets(route, root, pins, ["trail_status", "access_hours"], PageBook())
 
     assert sorted((t.jurisdiction, str(t.extent.get("nps_unit"))) for t in found) == [
-        ("padus:NGO:29", "None"),
         ("padus:NPS", "ozar"),
         ("padus:OTHF", "None"),
     ]
@@ -265,7 +265,7 @@ def test_a_jurisdiction_a_page_already_answers_for_is_not_a_target() -> None:
         route, root, pins, ["trail_status", "access_hours"], PageBook(adopted=[adopted])
     )
 
-    assert sorted(t.jurisdiction for t in found) == ["padus:NGO:29", "padus:OTHF"]
+    assert sorted(t.jurisdiction for t in found) == ["padus:OTHF"]
 
 
 def test_discovery_does_not_run_offline_or_without_a_key(monkeypatch: pytest.MonkeyPatch) -> None:

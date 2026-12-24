@@ -71,6 +71,11 @@ def assign_way_ids(
     """Snap each route point to the nearest way within `tolerance_m`.
 
     Distances are computed in the route's local metric CRS, never in degrees.
+
+    A point on a junction is equally near every way that meets there. It keeps the way the
+    runner is already on, and failing that the lowest id: the tree used to answer with
+    whichever it met first, which depended on how much of the city had been read around the
+    route, so the same line cut into 97 segments or 95 as the window changed.
     """
     if ways is None or len(ways) == 0 or id_column not in ways.columns:
         return WayMatch(
@@ -79,31 +84,35 @@ def assign_way_ids(
             tolerance_m=tolerance_m,
         )
 
-    from shapely.geometry import Point
+    import numpy as np
+    import shapely
     from shapely.strtree import STRtree
 
     crs = local_crs(route)
     to_local = transformer_to(crs)
 
     projected = ways.to_crs(crs.to_epsg())
-    geometries = list(projected.geometry)
-    identifiers = list(projected[id_column])
-    tree = STRtree(geometries)
+    identifiers = [_as_int(value) for value in projected[id_column]]
+    tree = STRtree(projected.geometry.to_numpy())
 
-    way_ids: list[int | None] = []
-    distances: list[float] = []
+    xs, ys = to_local.transform([p.lon for p in route.points], [p.lat for p in route.points])
+    (at, near), away = tree.query_nearest(
+        shapely.points(np.column_stack([xs, ys])), all_matches=True, return_distance=True
+    )
 
-    for point in route.points:
-        x, y = to_local.transform(point.lon, point.lat)
-        here = Point(x, y)
-        index = tree.nearest(here)
-        if index is None:
-            way_ids.append(None)
-            distances.append(float("inf"))
-            continue
-        distance = float(geometries[int(index)].distance(here))
-        distances.append(distance)
-        way_ids.append(_as_int(identifiers[int(index)]) if distance <= tolerance_m else None)
+    way_ids: list[int | None] = [None] * len(route.points)
+    distances = [float("inf")] * len(route.points)
+    tied: dict[int, list[int]] = {}
+    for point, way, distance in zip(at.tolist(), near.tolist(), away.tolist(), strict=True):
+        distances[point] = distance
+        found = identifiers[way]
+        if distance <= tolerance_m and found is not None:
+            tied.setdefault(point, []).append(found)
+    for index in range(len(route.points)):
+        candidates = tied.get(index)
+        if candidates:
+            before = way_ids[index - 1] if index else None
+            way_ids[index] = before if before in candidates else min(candidates)
 
     return WayMatch(way_ids=way_ids, distances_m=distances, tolerance_m=tolerance_m)
 

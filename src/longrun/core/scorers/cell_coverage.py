@@ -96,9 +96,9 @@ def cell_coverage(
 
     from shapely.geometry import Point
 
-    polygons = [row.geometry for _, row in frame.iterrows() if row.geometry is not None]
+    polygons = [shape for shape in frame.geometry if shape is not None]
     carriers = sorted(
-        {str(row["provider"]) for _, row in frame.iterrows() if row.get("provider")}
+        {str(provider) for provider in frame["provider"] if provider}
         if "provider" in frame.columns
         else set()
     )

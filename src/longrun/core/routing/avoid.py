@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.frames import tagged_rows
 from longrun.core.routing.detour import round_coordinates
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -156,14 +157,13 @@ def street_area(
         return None, None
 
     wanted = _spelling(name)
-    matched = None
-    for column in ("name", "ref"):
-        if column in ways.columns:
-            hit = ways[column].map(lambda value: _spelling(value) == wanted)
-            matched = hit if matched is None else matched | hit
-    if matched is None or not matched.any():
-        return None, None
-    lines = [g for g in ways[matched].geometry if g is not None and not g.is_empty]
+    lines = [
+        shape
+        for tags, shape in tagged_rows(ways)
+        if wanted in (_spelling(tags.get("name")), _spelling(tags.get("ref")))
+        and shape is not None
+        and not shape.is_empty
+    ]
     if not lines:
         return None, None
 
