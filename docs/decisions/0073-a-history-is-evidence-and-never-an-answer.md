@@ -15,8 +15,8 @@ they turned down, or that they knew there was another way.
 
 **`tune --history SOURCE --router URL` makes pairs, uses them for that fit, and forgets them.**
 Each run is cut into 3 km stretches, skipping laps and out-and-backs. The router draws its own
-line between the same two points. Where the run used clearly more of the runner's known roads, that is a pair
-with the source `history`.
+line between the same two points. Where the run used clearly more of the runner's known roads,
+that is a pair with the source `history`.
 
 - **They are never written down.** No pair file, no ledger entry, no labeler. `tools/` has no way
   to ask for them.
@@ -30,7 +30,9 @@ with the source `history`.
   weight 0.2.
 - A grade limit only upward, to a kilometre held on two runs. A flat city is not a dislike of hills.
 - Nothing over an entry the runner stated.
-- Races are left out of the curve by name or by `--race`, and each caveat §6.2 lists is printed.
+- A race the export marks as one, or named with `--race`, is left out of the curve. A run whose
+  title only reads like a race is counted, and listed so the runner can say. Each caveat §6.2
+  names is printed.
 - Heart-rate drift slows only the distance past the longest recorded run. Inside it the pace itself
   was measured, and counting both would slow the runner twice.
 
