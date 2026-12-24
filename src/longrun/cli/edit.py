@@ -184,6 +184,79 @@ def avoid_command(
     _write(edited, plan_path)
 
 
+@edit.command("alternatives")
+def alternatives_command(
+    plan_path: Path = typer.Argument(..., help="Stored plan (plan.json)."),
+    start_m: float = typer.Option(..., "--from-m", help="Where the stretch begins."),
+    end_m: float = typer.Option(..., "--to-m", help="Where it ends."),
+    k: int = typer.Option(3, "--k", min=1, max=5, help="How many lines to ask the router for."),
+    router_url: str | None = typer.Option(None, "--router", help="GraphHopper base URL."),
+    region: str | None = typer.Option(None, "--region", help="Region whose graph to route on."),
+    fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
+    cache_path: Path | None = typer.Option(None, "--cache", help="Cache/cassette file."),
+    offline: bool = typer.Option(False, "--offline", help="Fail on a cache miss."),
+    out: Path | None = typer.Option(None, "--out", help="Write each line here as GPX."),
+) -> None:
+    """Find other ways past a stretch and score each one (scope 8.4, 10.3).
+
+    Changes nothing. With `--out` each line is a GPX that `longrun edit choose --alternative`
+    takes, and the command that would choose it is printed.
+    """
+    from longrun.alternatives import alternatives_for
+    from longrun.core.data.cache import CacheMiss
+    from longrun.core.geo.gpx import gpx_write, normalize
+    from longrun.core.models.geometry import Route
+    from longrun.core.models.measurement import Tier
+    from longrun.core.routing.base import RouterUnavailable
+
+    plan = _load(plan_path)
+    try:
+        found = alternatives_for(
+            plan,
+            start_m,
+            end_m,
+            root=fixtures or Path("data"),
+            k=k,
+            cache_path=cache_path,
+            offline=offline or offline_from_env(),
+            router_url=router_url,
+            region=region,
+            report=typer.echo,
+        )
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    except RouterUnavailable as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+    except CacheMiss as exc:  # offline and unrecorded; `longrun plan`'s exit for the same
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=5) from exc
+
+    for note in found.notes:
+        typer.echo(note)
+    for option in found.options:
+        tiers = ", ".join(
+            f"{Tier(delta.tier).name.lower()} {delta.hard:+d} hard {delta.severity:+.2f}"
+            for delta in option.tiers
+        )
+        verdict = "scores better" if option.better else "scores no better"
+        typer.echo(f"{option.option}: {option.length_delta_m / 1000:+.2f} km; {tiers}; {verdict}")
+        for change in option.changes:
+            typer.echo(f"   {change}")
+        if out is not None:
+            out.mkdir(parents=True, exist_ok=True)
+            path = out / f"alternative-{option.option}.gpx"
+            gpx_write(
+                Route(id=option.option, points=normalize([(*p, None) for p in option.points])),
+                path,
+            )
+            typer.echo(
+                f"   longrun edit choose {plan_path} --from-m {option.start_m:.1f} "
+                f"--to-m {option.end_m:.1f} --alternative {path}"
+            )
+
+
 @edit.command("choose")
 def choose_command(
     plan_path: Path = typer.Argument(..., help="Stored plan (plan.json)."),

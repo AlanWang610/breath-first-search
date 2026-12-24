@@ -241,6 +241,7 @@ def create_app(
     from fastapi import FastAPI, HTTPException
     from fastapi.responses import JSONResponse
 
+    from longrun.api import planning
     from longrun.goldens import DEFAULT_GOLDENS_DIR
     from longrun.jobs.runner import JobRunner, JobStore
 
@@ -702,6 +703,10 @@ def create_app(
         import anyio
 
         return await anyio.to_thread.run_sync(_regions)
+
+    # The map's alternatives and the start-time slider. Before the page, whose mount at `/`
+    # would otherwise answer for them.
+    planning.register(app, jobs, plans)
 
     if ui_dir is not None and ui_dir.is_dir():
         from fastapi.staticfiles import StaticFiles
