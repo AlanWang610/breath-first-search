@@ -110,8 +110,8 @@ button.link { background: none; border: none; padding: 0; color: var(--comfort);
 
 ul, ol { margin: 0; padding-left: 1.1rem; }
 .plans, .regions, .coverage, .events { list-style: none; padding: 0; }
-.plans li, .regions li, .coverage li { padding: 0.25rem 0; border-bottom: 1px solid var(--line); }
-.coverage li:last-child, .plans li:last-child, .regions li:last-child { border-bottom: none; }
+.plans li, .regions > li, .coverage li { padding: 0.25rem 0; border-bottom: 1px solid var(--line); }
+.coverage li:last-child, .plans li:last-child, .regions > li:last-child { border-bottom: none; }
 .events li { color: var(--muted); font-size: 0.82rem; padding: 0.1rem 0; }
 
 .tradeoff { border-left: 3px solid var(--physio); padding-left: 0.6rem; margin-bottom: 0.6rem; }
@@ -208,7 +208,7 @@ details > :not(summary) { margin-top: 0.5rem; }
 .layers th { text-align: left; color: var(--muted); font-weight: 500; }
 .layers td, .layers th { padding: 0.2rem 0.4rem 0.2rem 0; vertical-align: top;
   border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.layers .number, .layers th:nth-child(2) { text-align: right;
-  font-variant-numeric: tabular-nums; }
+.layers .number, .layers th:nth-child(2) { text-align: right; white-space: nowrap;
+  overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .layers .absent td { color: var(--muted); }
 .attribution .kv > div { display: contents; }
