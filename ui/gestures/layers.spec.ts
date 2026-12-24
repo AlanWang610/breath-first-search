@@ -69,8 +69,14 @@ test("a place is drawn where the plan says it is, and its switch takes it away",
   expect(found!.text).toMatch(/Water.* at \d+\.\d km/);
 
   await app.page.getByRole("checkbox", { name: /Water/ }).uncheck();
-  // Polled: MapLibre re-places icons in a worker, in its own time.
-  await expect.poll(async () => (await app.hoverReason(found!.pixel)) ?? "").not.toMatch(/Water/);
+  // Polled, because MapLibre re-places icons in a worker in its own time, and from off the
+  // map each time, because a pointer that has not moved asks nothing.
+  await expect
+    .poll(async () => {
+      await app.page.mouse.move(5, 5);
+      return (await app.hoverReason(found!.pixel)) ?? "";
+    })
+    .not.toMatch(/Water/);
 });
 
 test("other ways past a stretch are dashed lines with their deltas, and one can be used", async ({ app }) => {
@@ -88,7 +94,8 @@ test("other ways past a stretch are dashed lines with their deltas, and one can 
   const before = await app.stored();
   await app.write(() => app.page.getByRole("button", { name: "Use B and lock it" }).click());
   const after = await app.stored();
-  expect(after.route.points.length).not.toBe(before.route.points.length);
+  const length = (plan: typeof after) => plan.route.points.slice(-1)[0].cum_dist_m;
+  expect(length(after)).toBeGreaterThan(length(before) + 10);
   expect(after.request.locked).toHaveLength(1);
   // They were for a line that is gone, so they are gone too, and the panel says so.
   await expect(app.page.getByText("the line has changed since these were found")).toBeVisible();

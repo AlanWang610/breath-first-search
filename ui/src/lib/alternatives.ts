@@ -104,7 +104,20 @@ export function tierText({ tier, hard, severity }: TierDelta): string | null {
   return parts.length === 0 ? null : `${tierName(tier)} ${parts.join(", ")}`;
 }
 
-/** "+0.42 km · safety −1 hard, −0.80": what the label on the map says. */
+/**
+ * The label on the map: the length, and the first tier that moved.
+ *
+ * The first and not all of them, because tiers are compared in order (scope 8.4): that one
+ * decides, and three full labels side by side cover the lines they are about. The rest is in
+ * the label's name, the hover and the card.
+ */
+export function headline(option: Pick<Option, "lengthDeltaM" | "tiers">): string {
+  const first = [...option.tiers].sort((a, b) => a.tier - b.tier).find((tier) => tierText(tier) !== null);
+  const moved = first && (first.hard !== 0 ? `${signed(first.hard, 0)} hard` : signed(first.severity, 1));
+  return `${signed(option.lengthDeltaM / 1000, 2)} km · ${first ? `${tierName(first.tier)} ${moved}` : "same score"}`;
+}
+
+/** "+0.42 km · safety −1 hard, −0.80 · comfort +0.25": everything, in the card and the hover. */
 export function deltaText(option: Pick<Option, "lengthDeltaM" | "tiers">): string {
   const tiers = option.tiers.map(tierText).filter((text) => text !== null);
   return [

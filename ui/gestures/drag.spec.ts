@@ -10,8 +10,9 @@ import { expect, test } from "./harness";
 test("dragging the line adds a via where it was let go, and does not move the map", async ({ app }) => {
   await app.open();
   const at = await app.midOf(9);
-  const pixel = await app.pixelOnRoute(at);
+  // `pixelOnRoute` leaves the pointer hovering, popup open, as a person's would be.
   const elsewhere = await app.cursorPixel(await app.midOf(14));
+  const pixel = await app.pixelOnRoute(at);
 
   const jobs: string[] = [];
   app.page.on("request", (request) => {

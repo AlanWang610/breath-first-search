@@ -139,13 +139,21 @@ export default function App() {
     if (shownId.current !== id) {
       setSelection(null);
       setCursorM(null);
-      // On a phone the list of plans is a long way under the map it opens one on.
-      document.querySelector(".map")?.scrollIntoView({ block: "nearest" });
     }
+    const fresh = shownId.current !== id;
     shownId.current = id;
     api
       .plan(id)
-      .then(setPlan)
+      .then((loaded) => {
+        setPlan(loaded);
+        // On a phone the list of plans is a long way under the map it opens one on. After
+        // the frame that draws it, since the panels it adds move everything below them.
+        if (fresh) {
+          requestAnimationFrame(() =>
+            document.querySelector(".map")?.scrollIntoView({ block: "nearest" }),
+          );
+        }
+      })
       .catch((e: Error) => setError(e.message));
   }, []);
 

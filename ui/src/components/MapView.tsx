@@ -54,7 +54,7 @@ import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { Plan } from "../api";
 import { FLAG_KIND } from "../api";
-import { deltaText, type Option } from "../lib/alternatives";
+import { deltaText, headline, type Option } from "../lib/alternatives";
 import { overlayColours, overlayText, placeText, PLACE_KINDS, type Overlay } from "../lib/layers";
 import { attachBasemap } from "./basemap";
 import {
@@ -384,7 +384,7 @@ export function MapView({
     });
     map.current = instance;
     instance.addControl(new maplibregl.NavigationControl(), "top-right");
-    popup.current = new maplibregl.Popup({ closeButton: false, closeOnMove: true, maxWidth: "320px" });
+    popup.current = new maplibregl.Popup({ closeButton: false, closeOnMove: true, maxWidth: "320px", offset: 8 });
 
     // Map-level rather than layer-scoped, and one handler rather than two. A layer click
     // and a map click both fire for the same press, so a draw mode registered separately
@@ -691,7 +691,7 @@ export function MapView({
           id: "grab-line",
           type: "line",
           source: "grab",
-          paint: { "line-color": "#f2f6f9", "line-width": 2, "line-dasharray": [1, 1.4] },
+          paint: { "line-color": "#f2f6f9", "line-width": 3 },
         });
         instance.addLayer({
           id: "grab-point",
@@ -783,9 +783,11 @@ export function MapView({
       const element = document.createElement("button");
       element.type = "button";
       element.className = option.key === activeOption ? "option-label active" : "option-label";
-      element.textContent = `${option.label} ${deltaText(option)}`;
+      const deltas = document.createElement("span");
+      deltas.textContent = ` ${headline(option)}`;
+      element.append(option.label, deltas);
       // Named here because MapLibre calls any marker without a name "Map marker".
-      element.setAttribute("aria-label", element.textContent);
+      element.setAttribute("aria-label", `${option.label} ${deltaText(option)}`);
       element.setAttribute("aria-pressed", String(option.key === activeOption));
       element.addEventListener("click", (event) => {
         event.stopPropagation();

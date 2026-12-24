@@ -23,6 +23,12 @@ Scored inside the whole route rather than as a fragment, because heat, water gap
 daylight at kilometre 20 depend on what came before: a detour that adds six minutes moves
 every ETA after it, and a fragment's score would not say so.
 
+**A comparison made with less than the plan had says so.** On a server whose store lacks the
+plan's layers both lines flag nothing and come out equal, and "scores the same" would read as
+a measurement. Sources the plan was scored with and this pass could not read are named beside
+the options. Found by looking: the first screenshot of this page said it about three detours
+that each add hard safety flags.
+
 **They are kept beside the plan, never on it** (`plans/alternatives/{id}.json`). A verdict is
 about a plan's exact bytes (ADR 0048), and looking at options is not an edit, so it must not
 make a judged plan an unjudged one. The file carries a digest of the line it was found for;
@@ -54,7 +60,7 @@ another date is another forecast - `longrun refresh --date` says what that costs
 ## Consequences
 
 - One search is a router call and up to five whole-route scorings. On kcmetro, on a loaded
-  machine, 3.5 km with three options took under two minutes with a cold cache.
+  machine, 3.5 km with three options took about two minutes with a cold cache.
 - A plan with a start *window* lost its fixed start time on being re-scored: writing both
   produced a stored plan the schema then refused to load. `rescore_plan` now writes one.
 - The router honours "several ways" only between two points, which the two pins are. A

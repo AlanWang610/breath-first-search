@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { TIER, type FoundAlternatives, type Plan, type ScorerResult } from "../api";
-import { askedOptions, compareTiers, deltaText, passedOver, signed } from "./alternatives";
+import { askedOptions, compareTiers, deltaText, headline, passedOver, signed } from "./alternatives";
 import { countPlaces, hostilityColour, overlayColours, placeText, sunColour, UNKNOWN_COLOUR } from "./layers";
 import { refusalText, requestBody, type RequestForm } from "./request";
 import { currentRow, noSweepReason, outcomes, startRows, winner } from "./sweep";
@@ -174,6 +174,12 @@ describe("alternatives", () => {
 
   it("labels an option with its length and each tier that moved", () => {
     expect(deltaText(askedOptions(found)[0])).toBe("+0.42 km · safety −1 hard, −0.80 · comfort +0.25");
+    // The map's own label stops at the tier that decides.
+    expect(headline(askedOptions(found)[0])).toBe("+0.42 km · safety −1 hard");
+    expect(headline({ lengthDeltaM: 90, tiers: [{ tier: 2, hard: 0, severity: -1.26 }] })).toBe(
+      "+0.09 km · comfort −1.3",
+    );
+    expect(headline({ lengthDeltaM: 90, tiers: [] })).toBe("+0.09 km · same score");
     expect(deltaText({ lengthDeltaM: -3, tiers: [] })).toBe("±0.00 km · scores the same");
     expect(signed(-0.001, 2)).toBe("±0.00");
   });
