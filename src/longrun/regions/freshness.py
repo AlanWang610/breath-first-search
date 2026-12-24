@@ -46,7 +46,7 @@ SOURCES: tuple[Source, ...] = (
         ("osm_graph", "layers", "speed_surveys", "hpms", "way_lts", "graph"),
     ),
     Source("gtfs", WEEKLY, "gtfs", ("layers",)),
-    Source("buildings", QUARTERLY, "overture", ("layers",), prefix="buildings"),
+    Source("buildings", QUARTERLY, "overture", ("layers",), prefix="overture_buildings"),
     Source("hpms", ANNUAL, "hpms", ("hpms", "way_lts", "graph")),
     Source("padus", ANNUAL, "padus", ("layers", "jurisdictions")),
     Source("nhd", ANNUAL, "nhd", ("layers",)),

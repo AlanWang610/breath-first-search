@@ -152,7 +152,7 @@ def test_age_counts_from_the_data_and_not_from_when_it_was_loaded(tmp_path: Path
             ("osm", "openstreetmap", "2026-11-20T21:20:51Z", _loaded(0)),
             ("gtfs", "gtfs_bus", "gtfs-bus@1", _loaded(0)),
             ("tiger", "tiger", "tiger-2025", _loaded(30)),
-            ("overture", "buildings", "overture-2026-08-01.0", _loaded(100)),
+            ("overture", "overture_buildings", "overture-2026-08-01.0", _loaded(100)),
             ("osm_lts", "lts", "whatever", _loaded(400)),
         ),
         spec,
