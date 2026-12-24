@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Any
 
+from longrun.core.geo.dem import sample_elevation
 from longrun.core.models.context import ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
@@ -291,9 +292,9 @@ def rescore_plan(
         # Read off `line` rather than `stored.route`, which matters only in edit mode and
         # matters a lot there: the two have different point counts, and `edits.splice` keeps
         # the elevations of the ground it did not touch and leaves the new stretch `None`.
-        # So an edit preserves the profile of the untouched two-thirds of a route and reports
-        # the spliced stretch as unmeasured, which is what it is until something samples it.
-        elevations=None if resample_elevation else [point.ele_m for point in line.points],
+        # So an edit preserves the profile of the untouched two-thirds of a route, and the
+        # stretch it replaced is read from the terrain model here (`_heights`).
+        elevations=None if resample_elevation else _heights(line, ctx, fill=edited),
     )
 
     plan = build_plan(
@@ -344,6 +345,22 @@ def rescore_plan(
         ),
     )
     return Refreshed(plan=plan, delta=delta)
+
+
+def _heights(line: Route, ctx: ScorerContext, *, fill: bool) -> list[float | None]:
+    """The line's own heights, with an edit's new ground read from the terrain model.
+
+    Only the points nobody measured, so a machine with no DEM still leaves every height it
+    was given alone (M10.4) and the new stretch unknown. Nothing is smoothed along the line -
+    `sample_elevation` reads each point by itself - so a filled point is what a fresh plan
+    would have had there. Without this a re-route, which has no old ground at all, came back
+    with no profile, and every climb on it was paced as flat.
+    """
+    known = [point.ele_m for point in line.points]
+    if not fill or None not in known:
+        return known
+    read = sample_elevation(line, ctx.rasters)
+    return [new if old is None else old for old, new in zip(known, read, strict=True)]
 
 
 def _unmoved(stored: Plan) -> RefreshDelta:

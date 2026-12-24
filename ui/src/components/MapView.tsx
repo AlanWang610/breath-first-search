@@ -849,8 +849,8 @@ export function MapView({
       {basemapNote && <div className="map-note">{basemapNote}</div>}
       {gaps > 0 && (
         <div className="map-note">
-          {gaps} point(s) on this line have no elevation reading — the stretch an edit
-          replaced.
+          {gaps} point(s) on this line have no elevation reading: the terrain model does not
+          cover them.
         </div>
       )}
     </div>

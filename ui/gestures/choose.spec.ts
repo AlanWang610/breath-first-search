@@ -67,24 +67,12 @@ test("a drawn alternative is spliced in, locked as the runner's, and re-scored",
   expect(chosen, "a chosen alternative locks itself").toBeDefined();
   expect(chosen!.source).toBe("user");
 
-  // 3. The new stretch has no elevation, and the timeline says so in metres rather than
-  //    drawing a straight line across it. This is M12.7's whole argument, reachable only
-  //    through this gesture.
-  expect(after.route.points.some((point) => point.ele_m === null)).toBe(true);
-  await expect(app.page.locator("section.timeline")).toContainText(
-    /km of this line has no elevation reading/,
-  );
-  // And drawn as a break: one polyline per run of measured points, so the unmeasured
-  // middle is a hole in the chart. Filtering the nulls out and drawing through the rest —
-  // which is what this did before M12.7 — puts a straight line across the gap, and a
-  // straight line on an elevation chart reads as flat ground.
-  await expect(app.page.locator("section.timeline svg polyline")).toHaveCount(2);
-  // Said on the map as well, counted in points rather than in kilometres. Two different
-  // notes, because "how much of this chart is missing" and "how many points on this line
-  // are unmeasured" are different questions and the reader is in a different place.
-  await expect(
-    app.page.getByText(/point\(s\) on this line have no elevation reading/),
-  ).toBeVisible();
+  // 3. The new stretch has heights, read from the golden's own terrain model in the same
+  //    re-score (ADR 0084), so the profile is one line again and nothing apologises for a gap.
+  //    `layers.spec.ts` covers a stretch the model does not reach.
+  expect(after.route.points.every((point) => point.ele_m !== null)).toBe(true);
+  await expect(app.page.locator("section.timeline svg polyline")).toHaveCount(1);
+  await expect(app.page.getByText(/no elevation reading/)).toHaveCount(0);
 
   // 4. It re-scored rather than carrying the old measurements onto new ground, which is the
   //    state M11 exists to prevent — and the log counts how many it re-ran against how many

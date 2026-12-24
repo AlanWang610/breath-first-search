@@ -191,7 +191,7 @@ scores for itself from `tests/golden/routes/` (ADR 0041 — nothing is committed
 | **unlock mine** | the lock the map set is released, and the server's sentence about which one appears |
 | **via** | one click, one via, inserted in route order, with the frozen-policy note |
 | **avoid** | corners counted as they are placed; the polygon stored and numbered by the server; an over-cap area refused **in the server's own words with its size** |
-| **choose** | a drawn line spliced in, auto-locked as the runner's, re-scored offline against the golden's fixtures, and the unmeasured middle drawn as a break rather than as flat ground |
+| **choose** | a drawn line spliced in, auto-locked as the runner's, re-scored offline against the golden's fixtures, its heights read from the golden's terrain model |
 | **timeline scrub** | the distance named, the cursor drawn, the map marker walking the route, and all of it cleared on leaving the strip |
 | **draw with** | the vector choice the form offers with and without a saved fit (written to the suite's own profile), and the two flags each choice sends — read off an intercepted `POST /api/plans`; a plan with no recorded vector says so |
 | **drag for a via** | a press on the line and a drop off it store one via there, the map does not pan, Escape undoes it; a finger has to hold first, and moving at once pans; the re-route after it is sent on a routable plan and not when switched off |

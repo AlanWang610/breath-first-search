@@ -11,9 +11,9 @@
  * be lost at. The plan is careful to report `unknown` rather than `absent` all the way from
  * the scorer; a chart that silently omits a missing series undoes that in one step.
  *
- * **An unmeasured stretch is a break, not a line through the middle** (M12). `choose`
- * produces a line whose *middle* is unmeasured, because `splice` keeps the heights of the
- * ground it did not touch and leaves the replacement's unknown. Filtering the nulls out and
+ * **An unmeasured stretch is a break, not a line through the middle** (M12). An edit's new
+ * ground is read from the terrain model when one is there (ADR 0084), and where it does not
+ * reach, the middle of a line is unmeasured. Filtering the nulls out and
  * drawing through the rest puts a straight line across that stretch, and a straight line on
  * an elevation chart reads as flat ground. The gap is named in metres, because a reader
  * should not have to measure a chart to find out how much of it is missing. Every other lane
@@ -262,7 +262,7 @@ export function Timeline({
       {unmeasured > 0 && (
         <p className="muted small">
           {(unmeasured / 1000).toFixed(2)} km of this line has no elevation reading — drawn as
-          a break, not as flat ground. An edited stretch is unmeasured until something samples
+          a break, not as flat ground. The terrain model this plan was scored with does not cover
           it.
         </p>
       )}

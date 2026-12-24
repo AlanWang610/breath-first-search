@@ -54,6 +54,12 @@ wrong downstream of a detour, and those that do not are cheap next to the ones t
 "Moved" is a tolerance of two metres, not equality: a line re-read from GPX is not
 bit-identical and is not a different line.
 
+**New ground is measured in the same pass.** `splice` keeps the heights of the ground it did
+not touch, and a re-route has no such ground, so a line bent on the map came back with no
+profile at all and every climb on it paced as flat - with the terrain model it was planned
+with sitting beside it. An edited line's unmeasured points, and only those, are now read from
+it. Where there is no model they stay unknown and the strip draws a break, as before.
+
 `POST /api/plans/{id}/start` takes an hour and not a date. The slider sweeps one day, and
 another date is another forecast - `longrun refresh --date` says what that costs.
 

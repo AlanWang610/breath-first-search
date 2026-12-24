@@ -6,7 +6,7 @@
  * rendered frame, so a popup that names a fountain is a fountain on the screen.
  */
 import type { Page } from "@playwright/test";
-import { seedAlternatives, seedAttempt } from "./seed";
+import { seedAlternatives, seedAttempt, seedElevationGap } from "./seed";
 import { expect, test, type App } from "./harness";
 
 /** The map as drawn, to tell one frame from another. */
@@ -166,4 +166,17 @@ test("dragging along the strip selects that stretch", async ({ app }) => {
   const total = (await app.stored()).route.points.slice(-1)[0].cum_dist_m;
   const km = (share: number) => ((total * share) / 1000).toFixed(2);
   await expect(app.page.locator("section.panel p.small").first()).toContainText(`${km(0.25)}–${km(0.5)} km`);
+});
+
+test("a stretch with no heights is a break in the profile, and is named in both places", async ({ app }) => {
+  seedElevationGap(app.planId);
+  await app.open();
+  // One polyline per run of measured points. Filtering the nulls out and drawing through the
+  // rest puts a straight line across the gap, and on this chart that reads as flat ground.
+  await expect(app.page.locator("section.timeline svg polyline")).toHaveCount(2);
+  await expect(app.page.locator("section.timeline")).toContainText(/km of this line has no elevation reading/);
+  // Counted in points on the map and in kilometres under the chart: different questions.
+  await expect(app.page.getByText(/point\(s\) on this line have no elevation reading/)).toBeVisible();
+  await app.cursorPixel(await app.midOf(10));
+  expect((await readout(app))["Elevation"]).toBe("not measured");
 });

@@ -276,6 +276,16 @@ export function seedAlternatives(planId: string): void {
   fs.writeFileSync(path.join(directory, `${planId}.json`), JSON.stringify(found), "utf-8");
 }
 
+/** A stretch no terrain model covers: segments 9 to 11 with their heights taken off. */
+export function seedElevationGap(planId: string): void {
+  rewrite(planId, (plan) => {
+    const [startM, endM] = [plan.segments[9].cum_start_m, plan.segments[12].cum_start_m];
+    for (const point of plan.route.points) {
+      if (point.cum_dist_m > startM && point.cum_dist_m < endM) point.ele_m = null;
+    }
+  });
+}
+
 /** One round's passed-over line on the plan, as the loop records it (`Plan.attempts`). */
 export function seedAttempt(planId: string): void {
   rewrite(planId, (plan) => {
