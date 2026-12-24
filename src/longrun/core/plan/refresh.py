@@ -143,7 +143,8 @@ def _measured_at(stored: Plan) -> datetime:
 
 def _cues(stored: Plan, line: Route, router: object | None) -> CueSheet:
     """The stored turns while they are still about this line, and new ones when they are not."""
-    if not route_diff(stored.route, line).spans and not route_diff(line, stored.route).spans:
+    moved = route_diff(stored.route, line)
+    if not moved.spans and not moved.added:
         return stored.cues
     if router is None:
         return CueSheet(reason=REROUTED)

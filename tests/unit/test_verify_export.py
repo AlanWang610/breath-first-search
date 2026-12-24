@@ -128,6 +128,27 @@ def test_a_lock_the_reroute_drove_through_fails_check_ten_and_says_how_far() -> 
     assert "moved by up to" in check.offenders[0]
 
 
+def test_a_spur_added_inside_a_lock_fails_check_ten_and_one_at_its_end_does_not() -> None:
+    """Every locked point is still on the line, so only the second route shows the change."""
+    original = _route()
+    at = 6
+    corner = original.points[at]
+    out = [corner.model_copy(update={"lon": corner.lon + 0.001 * i}) for i in (1, 2, 1)]
+    points = [*original.points[: at + 1], *out, *original.points[at:]]
+    spur = original.model_copy(
+        update={
+            "points": [p.model_copy(update={"cum_dist_m": i * 55.6}) for i, p in enumerate(points)]
+        }
+    )
+    inside = _request(locked=[LockedRange(start_m=200.0, end_m=600.0)])
+    ending = _request(locked=[LockedRange(start_m=100.0, end_m=corner.cum_dist_m)])
+
+    check = _check(gpx_verify(spur, inside, original=original), 10)
+    assert check.status == "failed"
+    assert "added" in check.offenders[0]
+    assert _check(gpx_verify(spur, ending, original=original), 10).status == "passed"
+
+
 def test_a_lock_elsewhere_is_not_disturbed_by_a_reroute() -> None:
     """A reroute renumbers every distance after the span it changed, so a check comparing
     point to point by index would report every later lock as broken."""

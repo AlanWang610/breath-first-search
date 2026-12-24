@@ -227,9 +227,10 @@ def check_10_locks_intact(
     if not locked:
         return _result(10, "locks_intact", [])
 
-    from longrun.core.plan.diff import route_diff
+    from longrun.core.plan.diff import SAME_LINE_M, route_diff
 
-    spans = route_diff(original, route).spans
+    diff = route_diff(original, route)
+    spans = diff.spans
     offenders = []
     for lock in locked:
         moved = [s for s in spans if s.start_m < lock.end_m and s.end_m > lock.start_m]
@@ -238,4 +239,12 @@ def check_10_locks_intact(
             offenders.append(
                 f"locked range {lock.start_m:.0f}-{lock.end_m:.0f} m moved by up to {worst:.0f} m"
             )
+        # A spur off the middle of a lock leaves every locked point where it was, and is
+        # not the line that was locked. One that leaves at either end is outside it.
+        offenders.extend(
+            f"locked range {lock.start_m:.0f}-{lock.end_m:.0f} m has {new.length_m:.0f} m added "
+            f"at {new.start_m:.0f} m"
+            for new in diff.added
+            if new.start_m < lock.end_m - SAME_LINE_M and new.end_m > lock.start_m + SAME_LINE_M
+        )
     return _result(10, "locks_intact", offenders)

@@ -62,6 +62,22 @@ class DiffSpan:
 
 
 @dataclass(frozen=True)
+class Added:
+    """Ground only the second route runs, where the first runs straight past it.
+
+    An out-and-back to a new waypoint is the common one. Every point of the first route is
+    still on the second, so no `DiffSpan` can show it.
+    """
+
+    #: Where on the first route the second leaves it and comes back: one place, for a spur.
+    start_m: float
+    end_m: float
+    #: How much the second runs there.
+    length_m: float
+    max_offset_m: float
+
+
+@dataclass(frozen=True)
 class RouteDiff:
     """Two routes, compared."""
 
@@ -69,29 +85,60 @@ class RouteDiff:
     spans: list[DiffSpan] = field(default_factory=list)
     #: How much of the first route the second one also runs, 0 to 1.
     shared_fraction: float = 1.0
+    added: list[Added] = field(default_factory=list)
 
     def summary(self) -> str:
-        if not self.spans:
-            return f"same line; {self.length_delta_m:+.0f} m"
-        return (
-            f"{len(self.spans)} difference(s) over "
-            f"{sum(s.length_m for s in self.spans) / 1000:.2f} km; "
-            f"{self.length_delta_m:+.0f} m overall"
-        )
+        if not self.spans and not self.added:
+            # Two laps of one loop are on one line and are not one run.
+            same = "same line" if abs(self.length_delta_m) <= SAME_LINE_M else "same streets"
+            return f"{same}; {self.length_delta_m:+.0f} m"
+        parts = []
+        if self.spans:
+            over = sum(s.length_m for s in self.spans) / 1000
+            parts.append(f"{len(self.spans)} difference(s) over {over:.2f} km")
+        if self.added:
+            new = sum(s.length_m for s in self.added) / 1000
+            parts.append(f"{len(self.added)} stretch(es) added, {new:.2f} km")
+        return f"{'; '.join(parts)}; {self.length_delta_m:+.0f} m overall"
 
 
 def route_diff(a: Route, b: Route, *, tolerance_m: float = SAME_LINE_M) -> RouteDiff:
-    """Where `a` and `b` part company, measured along `a`."""
+    """Where `a` and `b` part company, measured along `a`, and what `b` adds beside it."""
+    return _compared(a, b, tolerance_m)[0]
+
+
+#: A stretch of the first route, the stretch of the second that stands in for it, how far
+#: apart they are, and whether only the second's side showed it.
+_Pair = tuple[float, float, float, float, float, bool]
+
+
+def _compared(a: Route, b: Route, tolerance_m: float) -> tuple[RouteDiff, list[_Pair]]:
     if _same_points(a, b):
-        return RouteDiff(length_delta_m=0.0)
-    offsets = _offsets_m(a, b)
+        return RouteDiff(length_delta_m=0.0), []
+    spans, shared = _departures(a, b, tolerance_m)
+    pairs = _paired_spans(a, b, spans, _departures(b, a, tolerance_m)[0])
+    diff = RouteDiff(
+        length_delta_m=b.length_m - a.length_m,
+        spans=spans,
+        shared_fraction=shared,
+        added=[
+            Added(start_m=start, end_m=end, length_m=b_end - b_start, max_offset_m=offset)
+            for start, end, b_start, b_end, offset, only_b in pairs
+            if only_b
+        ],
+    )
+    return diff, pairs
+
+
+def _departures(a: Route, b: Route, tolerance_m: float) -> tuple[list[DiffSpan], float]:
+    """Every stretch of `a` that is off `b`'s line, and how much of `a` is on it."""
     spans: list[DiffSpan] = []
     open_start: float | None = None
     worst = 0.0
     shared = 0
     previous = a.points[0].cum_dist_m
 
-    for point, offset in zip(a.points, offsets, strict=True):
+    for point, offset in zip(a.points, _offsets_m(a, b), strict=True):
         if offset > tolerance_m:
             if open_start is None:
                 open_start = previous
@@ -110,12 +157,7 @@ def route_diff(a: Route, b: Route, *, tolerance_m: float = SAME_LINE_M) -> Route
         spans.append(
             DiffSpan(start_m=open_start, end_m=a.points[-1].cum_dist_m, max_offset_m=worst)
         )
-
-    return RouteDiff(
-        length_delta_m=b.length_m - a.length_m,
-        spans=spans,
-        shared_fraction=shared / len(a.points) if a.points else 1.0,
-    )
+    return spans, shared / len(a.points) if a.points else 1.0
 
 
 def _same_points(a: Route, b: Route) -> bool:
@@ -313,8 +355,9 @@ class PlanDiff:
 
 def plan_diff(a: Plan, b: Plan) -> PlanDiff:
     """Scope 7.8's `route_diff` in full: "geometry plus per-difference score deltas"."""
+    geometry, pairs = _compared(a.route, b.route, SAME_LINE_M)
     return PlanDiff(
-        geometry=route_diff(a.route, b.route),
+        geometry=geometry,
         results=result_diff(a.results, b.results),
         spans=tuple(
             SpanDelta(
@@ -327,32 +370,32 @@ def plan_diff(a: Plan, b: Plan) -> PlanDiff:
                     score_deltas(_flags_within(a, start, end), _flags_within(b, b_start, b_end))
                 ),
             )
-            for start, end, b_start, b_end, offset in _paired_spans(a.route, b.route)
+            for start, end, b_start, b_end, offset, _ in pairs
         ),
     )
 
 
-def _paired_spans(a: Route, b: Route) -> list[tuple[float, float, float, float, float]]:
+def _paired_spans(a: Route, b: Route, off_b: list[DiffSpan], off_a: list[DiffSpan]) -> list[_Pair]:
     """Each difference as a stretch of `a` and the stretch of `b` that stands in for it.
 
     Read from both sides, because a spur only `b` runs is invisible from `a`: every point of
     `a` is still on `b`'s line.
     """
     drift = 0.0
-    pairs = []
-    for span in route_diff(a, b).spans:
+    pairs: list[_Pair] = []
+    for span in off_b:
         start = _across(a, b, span.start_m, span.start_m + drift)
         end = max(start, _across(a, b, span.end_m, start + span.length_m))
         drift = end - span.end_m
-        pairs.append((span.start_m, span.end_m, start, end, span.max_offset_m))
-    for span in route_diff(b, a).spans:
-        if any(start < span.end_m and span.start_m < end for _, _, start, end, _ in pairs):
+        pairs.append((span.start_m, span.end_m, start, end, span.max_offset_m, False))
+    for span in off_a:
+        if any(start < span.end_m and span.start_m < end for _, _, start, end, _, _ in pairs):
             continue
         before = [pair for pair in pairs if pair[3] <= span.start_m]
         drift = before[-1][1] - before[-1][3] if before else 0.0
         start = _across(b, a, span.start_m, span.start_m + drift)
         end = max(start, _across(b, a, span.end_m, start))
-        pairs.append((start, end, span.start_m, span.end_m, span.max_offset_m))
+        pairs.append((start, end, span.start_m, span.end_m, span.max_offset_m, True))
         pairs.sort(key=lambda pair: pair[2])
     return sorted(pairs)
 
@@ -385,6 +428,7 @@ def _count(result: ScorerResult | None, kind: FlagKind) -> int:
 
 __all__ = [
     "SAME_LINE_M",
+    "Added",
     "DiffSpan",
     "PlanDiff",
     "ResultDiff",

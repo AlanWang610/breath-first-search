@@ -123,11 +123,24 @@ def test_a_spur_only_the_second_plan_runs_is_a_difference() -> None:
         id="spur",
         points=[p.model_copy(update={"cum_dist_m": i * 100.0}) for i, p in enumerate(points)],
     )
-    assert route_diff(line, spur).spans == []
+    diff = route_diff(line, spur)
+    assert diff.spans == []
+    (added,) = diff.added
+    assert (added.start_m, added.end_m, added.length_m) == (1500.0, 1500.0, 400.0)
+    assert diff.summary() == "1 stretch(es) added, 0.40 km; +400 m overall"
     (span,) = plan_diff(_plan(line), _plan(spur)).spans
     assert span.start_m == span.end_m == 1500.0
     assert (span.b_start_m, span.b_end_m) == (1500.0, 1900.0)
     assert span.length_delta_m == 400.0
+
+
+def test_the_same_streets_run_twice_are_not_called_the_same_line() -> None:
+    line = _route()
+    back = [p.model_copy(update={"cum_dist_m": 2000.0 - p.cum_dist_m}) for p in line.points]
+    there_and_back = Route(id="back", points=[*line.points, *back[-2::-1]])
+    diff = route_diff(line, there_and_back)
+    assert (diff.spans, diff.added) == ([], [])
+    assert diff.summary() == "same streets; +1000 m"
 
 
 def test_the_diff_command_reads_plans_and_says_when_it_only_has_lines(tmp_path: Path) -> None:

@@ -82,6 +82,15 @@ def register(server: Any, settings: ToolSettings) -> None:
                 }
                 for s in diff.spans
             ],
+            "added": [
+                {
+                    "start_m": round(s.start_m, 1),
+                    "end_m": round(s.end_m, 1),
+                    "length_m": round(s.length_m, 1),
+                    "max_offset_m": round(s.max_offset_m, 1),
+                }
+                for s in diff.added
+            ],
             "scored": False,
         }
         if isinstance(first, Plan) and isinstance(second, Plan):
