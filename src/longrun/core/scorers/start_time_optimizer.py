@@ -351,13 +351,9 @@ def _evaluate(
 
 
 def _mean_temp(route: Route, etas: list[datetime], forecast: Any) -> float | None:
-    temps = [
-        reading.temp_c
-        for point, when in zip(route.points, etas, strict=True)
-        if (reading := forecast.at_distance(point.cum_dist_m, when)) is not None
-        and reading.temp_c is not None
-    ]
-    return round(sum(temps) / len(temps), 1) if temps else None
+    temps = forecast.along("temp_c", [p.cum_dist_m for p in route.points], etas)
+    known = temps[~np.isnan(temps)]
+    return round(float(known.mean()), 1) if known.size else None
 
 
 def _peak_wbgt(
@@ -371,10 +367,8 @@ def _peak_wbgt(
     lit: Any,
 ) -> float | None:
     """`heat_stress`'s own figure at these hours, from the horizons already cast."""
-    hours = [
-        forecast.at_distance(p.cum_dist_m, when) for p, when in zip(route.points, etas, strict=True)
-    ]
-    cloud = [None if hour is None else hour.cloud_cover_pct for hour in hours]
+    found = forecast.along("cloud_cover_pct", [p.cum_dist_m for p in route.points], etas)
+    cloud = [None if np.isnan(value) else value for value in found.tolist()]
     direct, diffuse = irradiance(position, sky, horizons.svf, cloud, lit)
     beam, rest = (
         np.array([float(np.mean(light[s.start_idx : s.end_idx + 1])) for s in segments])

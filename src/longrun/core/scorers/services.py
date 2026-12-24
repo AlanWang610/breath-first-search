@@ -34,6 +34,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from shapely.geometry import Point
+from shapely.strtree import STRtree
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.gpx import haversine_m
@@ -308,7 +309,7 @@ def services_along(
     for marks in positions.values():
         marks.sort()
 
-    shapes = None if parks is None else [shape for shape, _ in parks]
+    shapes = None if parks is None else STRtree([shape for shape, _ in parks])
     for segment in segments:
         values: dict[str, float | int | str | bool | None] = {}
         for category, marks in positions.items():
@@ -416,7 +417,7 @@ def _cover(result: ScorerResult, ctx: ScorerContext, *, parks_checked: bool) -> 
     )
 
 
-def _in_park(route: Route, segment: Segment, shapes: list[Any]) -> bool:
+def _in_park(route: Route, segment: Segment, shapes: STRtree) -> bool:
     """Whether the segment's midpoint lies inside any park polygon.
 
     The midpoint is taken as the route point nearest the segment's mid-distance rather
@@ -429,7 +430,7 @@ def _in_park(route: Route, segment: Segment, shapes: list[Any]) -> bool:
         key=lambda i: abs(route.points[i].cum_dist_m - target),
     )
     midpoint = Point(route.points[index].lon, route.points[index].lat)
-    return any(shape.intersects(midpoint) for shape in shapes)
+    return len(shapes.query(midpoint, predicate="intersects")) > 0
 
 
 #: The name the scorer registry loads. Aliased so a caller can dispatch on

@@ -287,6 +287,36 @@ def test_the_nearest_site_is_measured_along_the_route() -> None:
     assert far.temp_c == 20.0
 
 
+def test_asking_for_a_whole_route_at_once_gives_what_asking_point_by_point_does() -> None:
+    """Exactly, not approximately: the start-time sweep and `heat_stress` print one number."""
+    patchy = _site_forecast(cum_dist_m=8000.0)
+    hours = [*patchy.hours[:1], patchy.hours[1].model_copy(update={"cloud_cover_pct": None})]
+    patchy = patchy.model_copy(update={"hours": [*reversed(patchy.hours[2:]), *hours]})
+    forecast = RouteForecast(
+        sites=[
+            _site_forecast(cum_dist_m=0.0, base_temp=10.3),
+            SiteForecast(site=_site_forecast(cum_dist_m=4000.0).site, reason="down"),
+            patchy,
+        ],
+        utc_offset_hours=-5.0,
+    )
+    # From an hour before the first forecast to an hour after the last, through both ends.
+    local = NOON - timedelta(hours=6)
+    etas = [local + timedelta(minutes=7.3 * i) for i in range(41)] + [
+        local + timedelta(hours=h) for h in range(6)
+    ]
+    marks = [i * 190.0 for i in range(len(etas))]
+    for field in ("cloud_cover_pct", "temp_c", "wind_speed_ms"):
+        one_by_one = [
+            None if (hour := forecast.at_distance(m, eta)) is None else getattr(hour, field)
+            for m, eta in zip(marks, etas, strict=True)
+        ]
+        together = [None if v != v else v for v in forecast.along(field, marks, etas).tolist()]
+        assert together == one_by_one
+    nowhen = forecast.model_copy(update={"utc_offset_hours": None})
+    assert all(v != v for v in nowhen.along("temp_c", marks, etas))
+
+
 # --- the two clocks (ADR 0045) ----------------------------------------------
 
 

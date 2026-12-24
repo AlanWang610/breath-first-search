@@ -135,7 +135,8 @@ ONE_SOURCE_CONFIDENCE = 0.6
 
 #: All that `is_drivable` reads, and all that this scorer does.
 ACCESS_TAGS = ("highway", "access", "motor_vehicle")
-PICKUP_TAGS = (*ACCESS_TAGS, "service", "surface", "name")
+KIND_TAGS = (*ACCESS_TAGS, "service", "surface")
+PICKUP_TAGS = (*KIND_TAGS, "name")
 
 
 def is_drivable(tags: dict[str, Any]) -> bool:
@@ -187,12 +188,18 @@ def _drivable_ways(route: Route, ctx: ScorerContext) -> Any | None:
     except (LayerNotFound, FileNotFoundError):
         return None
     tags = frame_tags(frame, only=PICKUP_TAGS)
-    drivable = [is_drivable(t) for t in tags]
+    # A city's 60,000 ways carry a few hundred combinations of these tags between them.
+    judged: dict[tuple[str, ...], tuple[bool, str]] = {}
+    verdicts: list[tuple[bool, str]] = []
+    for row in tags:
+        key = tuple(str(row.get(tag, "")) for tag in KIND_TAGS)
+        if key not in judged:
+            judged[key] = (is_drivable(row), pickup_plausibility(row) or "")
+        verdicts.append(judged[key])
+    drivable = [verdict[0] for verdict in verdicts]
     kept = frame[["geometry"]].loc[drivable].copy()
-    kept["pickup"] = [
-        pickup_plausibility(t) or "" for t, keep in zip(tags, drivable, strict=True) if keep
-    ]
-    kept["name"] = [t.get("name") for t, keep in zip(tags, drivable, strict=True) if keep]
+    kept["pickup"] = [pickup for keep, pickup in verdicts if keep]
+    kept["name"] = [row.get("name") for row, keep in zip(tags, drivable, strict=True) if keep]
     return kept
 
 
