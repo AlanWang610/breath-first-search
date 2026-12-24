@@ -9,14 +9,17 @@ and named a flag that did not exist.
 
 from __future__ import annotations
 
+import math
+from bisect import bisect_left
 from typing import Protocol, runtime_checkable
 
 from longrun.core.data.cache import CacheMiss
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import Route
-from longrun.core.models.routing import NO_ROUTER, Cue, CueSheet
-from longrun.core.plan.diff import place_along
+from longrun.core.models.routing import NO_ROUTER, Cue, CueSheet, flag_ambiguity
+from longrun.core.plan.diff import SAME_LINE_M
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
+from longrun.core.scorers._common import RouteFrame
 
 
 @runtime_checkable
@@ -45,36 +48,83 @@ def cues_for(route: Route, router: object | None) -> CueSheet:
         return CueSheet(reason=f"the router could not be asked for turns: {exc}")
     if not sheet.checked:
         return sheet
+    kept = _along(route, sheet.cues)
     matched_m = max((cue.cum_dist_m for cue in sheet.cues), default=0.0)
     return sheet.model_copy(
         update={
-            "cues": _along(route, sheet.cues, matched_m),
+            "cues": flag_ambiguity(kept),
+            "left_out": len(sheet.cues) - len(kept),
             "frame_shift_m": abs(route.length_m - matched_m),
         }
     )
 
 
-def _along(route: Route, cues: list[Cue], matched_m: float) -> list[Cue]:
-    """Each cue at its distance along the plan's own line.
+def _along(route: Route, cues: list[Cue]) -> list[Cue]:
+    """The cues that are turns of this line, each at its distance along it.
 
-    The router measured them along the line it matched, which differs by metres that add up
-    over 100 km. Every cue is a place, so it is looked up; one the line does not pass keeps
-    its share of the way along.
+    A cue is a place, so it is looked up on the line rather than scaled onto it. A match does
+    not give back the line it was asked about: over 88 km it went 550 m up one street and back,
+    and with every cue scaled by the difference in length the runner's sheet was a kilometre
+    out from there to the finish (ADR 0090). So each cue is looked for a leg on from the last
+    one kept, and one the line does not pass is not one of its turns. Neither is a turn beside
+    it at a place where the line runs straight on: that is where the match left or came back.
     """
-    scale = route.length_m / matched_m if matched_m else 1.0
-    out: list[Cue] = []
+    line = RouteFrame(route)
+    placed: list[tuple[Cue, bool]] = []  # each kept cue, and whether the match strayed beside it
+    at = raw = 0.0
+    lost = True  # nothing to measure a leg from: at the start, and after a cue was left out
     for cue in cues:
-        near = cue.cum_dist_m * scale
-        found = place_along(route, cue.lat, cue.lon, near)
-        at = near if found is None or abs(found - near) > _SEARCH_M else found
-        out.append(
-            cue.model_copy(update={"cum_dist_m": max(at, out[-1].cum_dist_m if out else 0.0)})
-        )
-    return out
+        ahead = [
+            mark
+            for mark, _ in line.passes(cue.lon, cue.lat, SAME_LINE_M)
+            if mark >= at - SAME_LINE_M
+        ]
+        expected = at + cue.cum_dist_m - raw
+        found = min(ahead, key=lambda m: m if lost else abs(m - expected), default=None)
+        if found is None or (not lost and abs(found - expected) > _SEARCH_M):
+            if placed:
+                placed[-1] = (placed[-1][0], True)
+            lost = True
+            continue
+        at, raw = max(found, at), cue.cum_dist_m
+        placed.append((cue.model_copy(update={"cum_dist_m": at}), lost and bool(placed)))
+        lost = False
+    kept = [
+        cue
+        for cue, strayed in placed
+        if not (strayed and cue.sign in _BENDS and _bend_deg(route, cue.cum_dist_m) < _STRAIGHT_DEG)
+    ]
+    ends = [cue.cum_dist_m for cue in kept[1:]] + [route.length_m]
+    return [
+        cue.model_copy(update={"distance_m": max(end - cue.cum_dist_m, 0.0)})
+        for cue, end in zip(kept, ends, strict=True)
+    ]
+
+
+def _bend_deg(route: Route, at_m: float) -> float:
+    """How far the line turns at a distance along it, in degrees."""
+    marks = [p.cum_dist_m for p in route.points]
+    before, here, after = (
+        route.points[min(bisect_left(marks, m), len(marks) - 1)]
+        for m in (max(at_m - _BEND_M, 0.0), at_m, at_m + _BEND_M)
+    )
+    into, out = (
+        math.degrees(math.atan2((b.lon - a.lon) * math.cos(math.radians(a.lat)), b.lat - a.lat))
+        for a, b in ((before, here), (here, after))
+    )
+    return abs((out - into + 180.0) % 360.0 - 180.0)
 
 
 #: Further than this from where it is expected, the same place is another lap of the line.
 _SEARCH_M = 250.0
+
+#: How far either side of a place its bend is read over, and how little of one is none.
+_BEND_M = 20.0
+_STRAIGHT_DEG = 25.0
+
+#: GraphHopper's signs that say the runner changes direction: turns and U-turns, and not a
+#: roundabout, a "keep" or an arrival.
+_BENDS = frozenset({-98, -8, -3, -2, -1, 1, 2, 3, 8})
 
 
 __all__ = ["CueSource", "cues_for"]

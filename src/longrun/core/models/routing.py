@@ -114,6 +114,33 @@ class Cue(BaseModel):
     ambiguity: str | None = None
 
 
+#: Two cues closer together than this cannot be separated at running pace.
+#:
+#: Scope 7.2 asks for ambiguity flags; this and an unnamed way are the two that are
+#: measurable from the response alone. Inventing a third from imagery or tags would make
+#: this a scorer rather than a decoder.
+AMBIGUOUS_GAP_M = 25.0
+
+
+def flag_ambiguity(cues: list[Cue]) -> list[Cue]:
+    """Scope 7.2's ambiguity flags: an unnamed way, and two turns too close to separate."""
+    out: list[Cue] = []
+    for index, cue in enumerate(cues):
+        reasons: list[str] = []
+        if cue.street_name is None and cue.manoeuvre not in ("arrive", "arrive at via point"):
+            reasons.append("the way carries no name")
+        if index + 1 < len(cues):
+            gap = cues[index + 1].cum_dist_m - cue.cum_dist_m
+            if 0 <= gap < AMBIGUOUS_GAP_M:
+                reasons.append(f"{gap:.0f} m to the next turn")
+        out.append(
+            cue.model_copy(
+                update={"ambiguous": bool(reasons), "ambiguity": "; ".join(reasons) or None}
+            )
+        )
+    return out
+
+
 class CueSheet(BaseModel):
     """The turns, or which of four reasons there are none. Never two states at once.
 
@@ -131,6 +158,9 @@ class CueSheet(BaseModel):
     #: the router drew. Reported rather than gated on: the honest thing is to say how far
     #: apart the two readings are, not to invent a threshold and fail above it.
     frame_shift_m: float = 0.0
+    #: Turns the router's match made that this line does not. A match of a long line strays
+    #: down a side street and back a few times, and those are not turns a runner makes.
+    left_out: int = 0
 
     @property
     def turn_count(self) -> int:

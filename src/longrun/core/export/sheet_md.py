@@ -520,10 +520,10 @@ def _cue_section(plan: Plan) -> list[str]:
     summary = f"{sheet.turn_count} turn(s) over {plan.route.length_m / 1000:.1f} km."
     if ambiguous:
         summary += f" {ambiguous} flagged as ambiguous."
-    if sheet.frame_shift_m:
+    if sheet.left_out:
         summary += (
-            f" Drawn on a line {sheet.frame_shift_m:.0f} m different in length from the one "
-            f"this plan holds, because the route was matched to the graph after routing."
+            f" {sheet.left_out} more that the router read off this line were left out: they "
+            f"are not turns this route makes."
         )
     out += [summary, ""]
     for cue in sheet.cues:

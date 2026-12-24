@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.gpx import DEFAULT_DEDUPE_M, cumulative_after_normalize, densify, normalize
 from longrun.core.models.geometry import LatLon, Route, RoutePoint, RouteSource
-from longrun.core.models.routing import NOT_REQUESTED, NOT_RETURNED, Cue, CueSheet
+from longrun.core.models.routing import NOT_REQUESTED, NOT_RETURNED, Cue, CueSheet, flag_ambiguity
 from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavailable
 from longrun.core.routing.custom_model import (
     COLLECTOR_ROAD_CLASSES,
@@ -658,13 +658,6 @@ TURN_SIGNS: dict[int, str] = {
     8: "right u-turn",
 }
 
-#: Two cues closer together than this cannot be separated at running pace.
-#:
-#: Scope 7.2 asks for ambiguity flags; this and an unnamed way are the two that are
-#: measurable from the response alone. Inventing a third from imagery or tags would make
-#: this a scorer rather than a decoder.
-AMBIGUOUS_GAP_M = 25.0
-
 
 def path_to_cues(path: dict[str, Any], *, dedupe_m: float = DEFAULT_DEDUPE_M) -> list[Cue]:
     """One path's turn instructions, located by distance along the route.
@@ -711,26 +704,7 @@ def path_to_cues(path: dict[str, Any], *, dedupe_m: float = DEFAULT_DEDUPE_M) ->
             )
         )
 
-    return _flag_ambiguity(cues)
-
-
-def _flag_ambiguity(cues: list[Cue]) -> list[Cue]:
-    """Scope 7.2's ambiguity flags: an unnamed way, and two turns too close to separate."""
-    out: list[Cue] = []
-    for index, cue in enumerate(cues):
-        reasons: list[str] = []
-        if cue.street_name is None and cue.manoeuvre not in ("arrive", "arrive at via point"):
-            reasons.append("the way carries no name")
-        if index + 1 < len(cues):
-            gap = cues[index + 1].cum_dist_m - cue.cum_dist_m
-            if 0 <= gap < AMBIGUOUS_GAP_M:
-                reasons.append(f"{gap:.0f} m to the next turn")
-        out.append(
-            cue.model_copy(
-                update={"ambiguous": bool(reasons), "ambiguity": "; ".join(reasons) or None}
-            )
-        )
-    return out
+    return flag_ambiguity(cues)
 
 
 def cue_sheet_of(path: dict[str, Any]) -> CueSheet:
