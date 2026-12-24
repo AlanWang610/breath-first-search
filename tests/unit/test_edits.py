@@ -305,3 +305,27 @@ def test_a_redraw_passes_the_points_that_gave_the_line_its_length() -> None:
     closed = Asked(closed=True)
     redraw(pad, closed)  # type: ignore[arg-type]
     assert [p.lat for p in closed.calls[-1]] == [ends[0].lat, theirs.lat, ends[1].lat]
+
+
+def test_a_spliced_line_still_knows_its_ways() -> None:
+    """One point without a way id sends a whole plan's line back to the matcher, every pass."""
+    from longrun.core.plan.edits import rejoin
+
+    line = _straight_route(20)
+    line = line.model_copy(
+        update={"points": [p.model_copy(update={"way_id": 1}) for p in line.points]}
+    )
+    detour = Route(
+        id="d",
+        points=[
+            p.model_copy(update={"lat": p.lat + bend, "way_id": 2})
+            for p, bend in zip(line.points[5:11], (0, 0.001, 0.001, 0.001, 0.001, 0), strict=True)
+        ],
+    )
+    joined = rejoin(line, 5, 10, detour)
+
+    ways = [p.way_id for p in joined.points]
+    assert ways == [1] * 5 + [2] * 5 + [1] * 10
+    assert joined.points[0].cum_dist_m == 0.0
+    assert joined.length_m > line.length_m
+    assert [p.cum_dist_m for p in joined.points] == sorted(p.cum_dist_m for p in joined.points)

@@ -369,7 +369,7 @@ class GraphHopperRouter:
             avoid_polygons,
             custom_model,
             alternatives=alternatives if len(waypoints) == 2 else 0,
-            details=summary_details(has_lts=has_lts),
+            details=(*summary_details(has_lts=has_lts), WAY_ID_DETAIL),
         )
         return summaries_of(self.paths(body, waypoints), name)
 

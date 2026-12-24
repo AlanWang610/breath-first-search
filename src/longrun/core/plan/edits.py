@@ -26,8 +26,8 @@ from collections.abc import Sequence
 from datetime import datetime, time
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.geo.gpx import haversine_m, normalize
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.geo.gpx import DEFAULT_DEDUPE_M, haversine_m, normalize
+from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.request import LockedRange, LockSource
 from longrun.core.routing.base import NoRouteError
 
@@ -226,7 +226,29 @@ def rejoin(route: Route, start_index: int, end_index: int, replacement: Route) -
         *replacement.points,
         *route.points[end_index:],
     ]
-    return route.model_copy(update={"points": normalize([(p.lat, p.lon, p.ele_m) for p in points])})
+    return route.model_copy(update={"points": _joined(points)})
+
+
+def _joined(points: list[RoutePoint]) -> list[RoutePoint]:
+    """`normalize` for points that already know their way.
+
+    Rebuilding them from coordinates would forget it, and one point without a way id sends
+    the whole line back to the matcher. Where two meet at a cut the way is the later one's: a
+    point is on the way being entered.
+    """
+    out: list[RoutePoint] = []
+    for point in points:
+        if not out:
+            out.append(point.model_copy(update={"cum_dist_m": 0.0}))
+            continue
+        last = out[-1]
+        step = haversine_m(last.lat, last.lon, point.lat, point.lon)
+        if step < DEFAULT_DEDUPE_M:
+            if point.way_id is not None:
+                out[-1] = last.model_copy(update={"way_id": point.way_id})
+            continue
+        out.append(point.model_copy(update={"cum_dist_m": last.cum_dist_m + step}))
+    return out
 
 
 def carrier(plan: Plan) -> Scratchpad:
