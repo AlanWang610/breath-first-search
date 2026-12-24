@@ -69,6 +69,15 @@
       "vintage": "2026-09-10"
     },
     {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "urgent_care",
+      "reason": "no places layer: urgent care near the route not established",
+      "source": "places",
+      "tier": null,
+      "vintage": null
+    },
+    {
       "checked": true,
       "jurisdiction": null,
       "kind": "services",
@@ -162,8 +171,35 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "air_quality",
-      "reason": "2 of 2 sites, modelled (CAMS) rather than measured; AirNow needs a key this install does not have",
+      "reason": "2 of 2 sites, modelled (CAMS) rather than measured",
       "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "aqi_forecast",
+      "reason": "forecast for Phoenix, AZ; data from Arizona Department of Environmental Quality",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "nearest monitor at 2026-07-16 03:00 UTC; preliminary, not a forecast",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
+      "source": "purpleair",
       "tier": null,
       "vintage": null
     },
@@ -225,7 +261,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "warnings",
-      "reason": "LONGRUN_NWS_USER_AGENT is not set; NWS requires a contact string",
+      "reason": "not in the cassette",
       "source": "nws_alerts",
       "tier": null,
       "vintage": null
@@ -393,11 +429,20 @@
       "vintage": null
     },
     {
-      "checked": false,
+      "checked": true,
       "jurisdiction": null,
       "kind": "cell_coverage",
-      "reason": "no cell coverage layer: the FCC mobile coverage download is a manual step and no region build has loaded one",
-      "source": "cell_coverage",
+      "reason": null,
+      "source": "fcc_lte",
+      "tier": null,
+      "vintage": "fcc-lte-voice-2021-05-15"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "self_report",
+      "reason": "coverage is filed by carriers, not measured; a gap is evidence and coverage is a claim. This is the FCC's LTE voice map of 15 May 2021, so a gap may have closed since, and it stops at the shore, so a long bridge reads as one; the current data is a browser download (deploy/README.md)",
+      "source": "fcc_lte",
       "tier": null,
       "vintage": null
     }
@@ -420,7 +465,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "2e46fff40fb2a4744b7263dc84f1c471f9d3c88ba1c5617a496e694cefe6148d",
+  "measurements_sha256": "e4312f944f87bd3a573f68b9acfa498657a1bc297cbdc2c6856a60acd1801367",
   "pacing": {
     "duration_s": 1884.2,
     "finish": "2026-07-15T12:31:24"
@@ -1990,14 +2035,17 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 1.0,
+      "mean_confidence": 0.802,
       "measured_segments": 96,
       "summary": {
-        "max_us_aqi": 50.0,
-        "mean_us_aqi": 50.0,
+        "max_observed_pm2_5_ug_m3": 9.1,
+        "max_us_aqi": 154.0,
+        "mean_us_aqi": 154.0,
+        "observed_at_utc": "2026-07-16T03:00:00",
+        "reporting_area": "Phoenix, AZ",
         "sites": 2,
         "sites_answered": 2,
-        "source": "open-meteo (CAMS model)"
+        "source": "AirNow forecast"
       },
       "waypoints": {},
       "worst": []
@@ -2013,6 +2061,7 @@
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 0,
+        "segments_pickup_doubtful": 0,
         "transit_checked": true,
         "worst_exit_m": 14.8
       },
@@ -2024,9 +2073,15 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": null,
-      "measured_segments": 0,
-      "summary": null,
+      "mean_confidence": 0.5,
+      "measured_segments": 96,
+      "summary": {
+        "carriers": "AT&T, T-Mobile, Verizon",
+        "dark_fraction": 0.0,
+        "gap_threshold_m": 3000.0,
+        "longest_gap_by_carrier": "AT&T 0.0 km; T-Mobile 0.0 km; UScellular 5.2 km; Verizon 0.0 km",
+        "longest_gap_m": 0.0
+      },
       "waypoints": {},
       "worst": []
     },
@@ -2072,9 +2127,9 @@
       "mean_confidence": 1.0,
       "measured_segments": 96,
       "summary": {
-        "crossings": 9,
-        "crossings_per_km": 1.735,
-        "grade_separated": 6,
+        "crossings": 8,
+        "crossings_per_km": 1.542,
+        "grade_separated": 4,
         "signals_checked": true,
         "unsignalized": 0
       },
@@ -2122,10 +2177,10 @@
       "mean_confidence": 0.604,
       "measured_segments": 96,
       "summary": {
-        "formula": "ACSM/BoM approximation: temperature and humidity only",
+        "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 33.22,
-        "mean_wbgt_c": 33.176,
+        "max_wbgt_c": 33.677,
+        "mean_wbgt_c": 33.544,
         "segments_above_soft": 95,
         "soft_threshold_c": 26.0
       },
@@ -2234,19 +2289,19 @@
       "measured_segments": 96,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 20.93,
+        "max_dry_gap_min": 22.668,
         "max_food_gap_min": 5.812,
         "max_toilet_gap_min": 20.273,
         "services_with_unreadable_hours": 0,
-        "suggested_carry_ml": 209.302,
+        "suggested_carry_ml": 226.677,
         "water_hard_threshold_min": 75.0,
         "water_soft_threshold_min": 45.0,
-        "wbgt_used_c": 33.22
+        "wbgt_used_c": 33.677
       },
       "waypoints": {
         "food": 38,
         "toilet": 1,
-        "water": 13
+        "water": 4
       },
       "worst": []
     },
@@ -2279,15 +2334,16 @@
         "food_count": 38,
         "max_food_gap_m": 940.215,
         "max_toilet_gap_m": 3352.229,
-        "max_water_gap_m": 3461.536,
+        "max_water_gap_m": 3768.705,
         "parks_checked": true,
+        "parks_with_water_count": 3,
         "toilet_count": 1,
-        "water_count": 13
+        "water_count": 4
       },
       "waypoints": {
         "food": 38,
         "toilet": 1,
-        "water": 13
+        "water": 4
       },
       "worst": []
     },
@@ -2367,9 +2423,10 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.5,
+      "mean_confidence": 0.499,
       "measured_segments": 96,
       "summary": {
+        "energy_j_m2": 1828968.821,
         "mean_sky_view_factor": 0.999,
         "peak_irradiance_w_m2": 975.466,
         "raycast_rung": "full",
@@ -2502,14 +2559,14 @@
       "food": 38,
       "hazard": 2,
       "toilet": 1,
-      "water": 13
+      "water": 4
     },
     "by_scorer": {
       "crew_points": 201,
       "hazards": 2,
-      "resupply_schedule": 52
+      "resupply_schedule": 43
     },
     "max_offset_m": 398.0,
-    "total": 255
+    "total": 246
   }
 }
