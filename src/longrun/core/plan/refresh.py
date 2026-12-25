@@ -304,7 +304,8 @@ def still_failing(stored: Plan, built: Plan) -> VerifyReport | None:
 
     A check that failed and now has nothing to read has not been passed, for as long as the
     ground it failed on is on the line. One that passed and has nothing to read is a skip:
-    nobody checked it today.
+    nobody checked it today. The locks are not a question of the day: on the same line, what
+    was found of them stands.
     """
     if stored.verify is None or built.verify is None:
         return built.verify
@@ -312,8 +313,11 @@ def still_failing(stored: Plan, built: Plan) -> VerifyReport | None:
     moved = stored.route.points != built.route.points
     pieces = unmoved_pieces(stored.route, built.route) if moved else ()
     when = f"{_measured_at(stored):%Y-%m-%d %H:%M}"
+    locks = next((c for c in stored.verify.results if c.name == "locks_intact"), None)
 
     def settled(check: CheckResult) -> CheckResult:
+        if check.name == "locks_intact" and locks and not moved and check.status == "skipped":
+            return locks
         was = failed.get(check.number)
         if was is None or check.status != "skipped" or was.name in _BY_FLAG:
             return check

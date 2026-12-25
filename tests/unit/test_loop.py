@@ -2240,6 +2240,56 @@ def test_a_way_off_a_motorway_without_a_dangerous_crossing_is_preferred(
     assert [c.status for c in outcome.plan.verify.results] == ["passed", "passed"]
 
 
+def test_a_way_round_a_closure_into_a_place_nobody_covers_is_taken_and_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A road known to be closed is worse than one nobody publishes about (ADR 0090)."""
+    from longrun.core.export.sheet_html import render_html
+    from longrun.core.models.coverage import CoverageEntry
+    from longrun.core.verify.runner import gpx_verify
+
+    def read(place: str, **said: Any) -> CoverageEntry:
+        return CoverageEntry(source="closures", kind="closures", jurisdiction=place, **said)
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        shut = _on_the_street(route, made.segments[8])
+        flag = _flag(made.segments[8].id, 1.0).model_copy(
+            update={
+                "scorer": "closures",
+                "kind": FlagKind.HARD,
+                "tier": Tier.SAFETY,
+                "reason_code": "closed_to_pedestrians",
+            }
+        )
+        entries = [read("Springfield (tiger:place:1)", checked=True, answered=("wzdx.state",))]
+        if not shut:
+            why = "no adapter covers it"
+            entries.append(read("Fairway (tiger:place:2)", checked=False, reason=why))
+        closures = ScorerResult(
+            name="closures",
+            flags=[flag] if shut else [],
+            measurements=[
+                SegmentMeasurement(segment_id=s.id, values={"closures": 0}) for s in made.segments
+            ],
+            coverage=entries,
+        )
+        coverage = CoverageManifest(entries=entries)
+        report = gpx_verify(route, _request(), segments=made.segments, results=[closures])
+        return replace(made, results=[closures], coverage=coverage, verify=report)
+
+    monkeypatch.setattr(loop, "score_once", fake)
+    outcome = _run_rounds(tmp_path, 1)
+    plan = outcome.plan
+    assert plan is not None and plan.verify is not None
+    assert outcome.scratchpad.round == 1
+    assert not any(result.flags for result in plan.results)
+    check = next(c for c in plan.verify.results if c.name == "no_active_closures")
+    assert check.status == "skipped" and "Fairway" in (check.detail or "")
+    for sheet in (render_markdown(plan), render_html(plan)):
+        assert "Nobody checked road and path closures in Fairway" in sheet
+
+
 def _run_rounds(tmp_path: Path, rounds: int) -> LoopOutcome:
     return plan_route(
         _request(),

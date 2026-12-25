@@ -104,6 +104,20 @@ def test_a_refresh_with_no_map_loses_no_flag_no_place_and_no_failure(
     assert closures is not None and closures.carried_from == stored.etas[0]
 
 
+def test_a_refresh_of_the_same_line_does_not_unlearn_that_its_locks_held(
+    stored: Plan, tmp_path: Path
+) -> None:
+    assert stored.verify is not None
+    held = [
+        c.model_copy(update={"status": "passed", "detail": None}) if c.name == "locks_intact" else c
+        for c in stored.verify.results
+    ]
+    plan = stored.model_copy(update={"verify": stored.verify.model_copy(update={"results": held})})
+    again = _again(plan, tmp_path).plan
+    assert again.verify is not None
+    assert [c.status for c in again.verify.results if c.name == "locks_intact"] == ["passed"]
+
+
 def test_what_was_kept_says_from_when_and_why(stored: Plan, tmp_path: Path) -> None:
     plan = _again(stored, tmp_path).plan
     closures, hazards = plan.result("closures"), plan.result("hazards")
