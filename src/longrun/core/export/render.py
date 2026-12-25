@@ -173,7 +173,7 @@ def render_route(
 def sheet_segments(plan: Plan) -> list[str]:
     """The segments the plan sheet lists, in route order: what a person would want to see."""
     listed = {
-        each.ids[0]
+        each.worst.segment_id
         for result in plan.results
         for each in worst_stretches(result, plan.segments, WORST_N)
     }

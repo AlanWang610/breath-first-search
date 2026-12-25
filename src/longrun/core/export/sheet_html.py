@@ -329,7 +329,7 @@ def _map_data(plan: Plan) -> str:
     """What `assets/sheet.js` draws, as JSON that cannot end the element it sits in."""
     worst = worst_by_segment(plan)
     named = {
-        each.ids[0]
+        each.worst.segment_id
         for result in plan.results
         for each in worst_stretches(result, plan.segments, WORST_N)
     }
@@ -589,7 +589,7 @@ def _flags_table(plan: Plan) -> str:
             flag = stretch.worst
             kind = "HARD" if flag.kind is FlagKind.HARD else "soft"
             rows.append(
-                f"<tr><td class='num'><code data-segment=\"{_e(stretch.ids[0])}\">"
+                f"<tr><td class='num'><code data-segment=\"{_e(flag.segment_id)}\">"
                 f"{_e(stretch.label)}</code></td>"
                 f'<td><span class="pill {_tier_class(flag.tier)}">{kind}</span></td>'
                 f"<td class='num'>{flag.severity:.2f}</td>"

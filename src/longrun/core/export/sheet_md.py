@@ -959,10 +959,13 @@ def _dark_line(dark_m: float, lighting: Mapping[str, Any]) -> str:
     unknown_m = lighting.get("unknown_lit_dark_m")
     if unknown_m is None:  # A plan stored before it was counted.
         return f"{said}, of which {unlit_m / 1000:.2f} km is on ways tagged unlit."
-    lit_m = max(0.0, dark_m - unlit_m - float(unknown_m))
+    # In whole tens of metres, so that the three come to the figure before them.
+    whole, unlit = round(dark_m / 10), round(unlit_m / 10)
+    unknown = min(round(float(unknown_m) / 10), whole - min(unlit, whole))
+    lit = max(0, whole - unlit - unknown)
     return (
-        f"{said}: {lit_m / 1000:.2f} km on ways tagged lit, {unlit_m / 1000:.2f} km on ways tagged "
-        f"unlit, and {float(unknown_m) / 1000:.2f} km where the map does not say."
+        f"{said}: {lit / 100:.2f} km on ways tagged lit, {unlit / 100:.2f} km on ways tagged "
+        f"unlit, and {unknown / 100:.2f} km where the map does not say."
     )
 
 

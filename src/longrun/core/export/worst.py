@@ -45,6 +45,7 @@ def worst_stretches(result: ScorerResult, segments: Sequence[Segment], n: int = 
         alike.setdefault(_same(flag), {}).setdefault(at[flag.segment_id], flag)
     out: list[Stretch] = []
     told: set[int] = set()
+    listed: set[tuple[object, ...]] = set()
     for flag in ordered:
         if id(flag) in told:
             continue
@@ -57,7 +58,12 @@ def worst_stretches(result: ScorerResult, segments: Sequence[Segment], n: int = 
                     run.insert(0 if step < 0 else len(run), beside[i])
                     i += step
         told |= {id(each) for each in run}
-        out.append(Stretch(flag, tuple(each.segment_id for each in run)))
+        ids = tuple(each.segment_id for each in run)
+        # One closure in two records, a carriageway each, is the same line of words twice.
+        if (words := (ids, _same(flag), flag.detail)) in listed:
+            continue
+        listed.add(words)
+        out.append(Stretch(flag, ids))
         if len(out) == n:
             break
     return out
