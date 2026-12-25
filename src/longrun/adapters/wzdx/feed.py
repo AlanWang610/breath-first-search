@@ -131,15 +131,26 @@ def _category(properties: dict[str, Any]) -> str:
     return str(event).strip().lower() if event else "work-zone"
 
 
-def _describe(properties: dict[str, Any]) -> str | None:
-    """Prose for the flag detail, and the fallback `blocks_pedestrians` reads for a sidewalk
-    closure that the schema has no field for."""
-    parts: list[str] = []
+def _roads(properties: dict[str, Any]) -> str:
     roads = _detail(properties, "road_names")
-    if isinstance(roads, list) and roads:
-        parts.append(", ".join(str(r) for r in roads))
-    elif isinstance(roads, str) and roads.strip():
-        parts.append(roads.strip())
+    named = roads if isinstance(roads, list) else [roads] if isinstance(roads, str) else []
+    return ", ".join(name for each in named if (name := str(each).strip()))
+
+
+def _describe(properties: dict[str, Any], roads_of: dict[str, str]) -> str | None:
+    """Prose for the flag detail, and the fallback `blocks_pedestrians` reads for a sidewalk
+    closure that the schema has no field for.
+
+    A detour is the way round the works, and Kansas describes it in the works' own words with
+    the road left blank: "Closed, Bridge Construction" was said of 28 streets that were open.
+    """
+    parts = [roads] if (roads := _roads(properties)) else []
+    if str(_detail(properties, "event_type")).strip().lower() == "detour":
+        relation = _detail(properties, "relationship")
+        parents = relation.get("parents") if isinstance(relation, dict) else None
+        shut = [roads_of.get(str(each), "") for each in parents or []]
+        works = ", ".join(dict.fromkeys(each for each in shut if each))
+        parts.insert(0, f"Detour round the works on {works}" if works else "Detour round works")
     description = _detail(properties, "description")
     if isinstance(description, str) and description.strip():
         parts.append(description.strip())
@@ -200,6 +211,11 @@ def parse_wzdx(
     if not isinstance(features, list):
         return []
 
+    roads_of = {
+        str(entry.get("id")): _roads(entry["properties"])
+        for entry in features
+        if isinstance(entry, dict) and isinstance(entry.get("properties"), dict)
+    }
     out: list[Feature] = []
     for entry in features:
         if not isinstance(entry, dict):
@@ -220,7 +236,7 @@ def parse_wzdx(
                     start=parse_timestamp(properties.get("start_date")),
                     end=parse_timestamp(properties.get("end_date")),
                     source_url=source_url,
-                    detail=_describe(properties),
+                    detail=_describe(properties, roads_of),
                     ref=_ref(entry),
                 )
             )
