@@ -180,6 +180,20 @@ class Selection[Point: (PlanWaypoint, CoursePoint)]:
 
     kept: list[Point]
     dropped: list[Point]
+    #: How many the watch shows. `kept` is longer only when hazards and gates alone are.
+    limit: int = DEVICE_COURSE_POINT_MAX
+
+    @property
+    def unseen(self) -> str | None:
+        """What is in the file and past where the watch stops showing course points."""
+        past = self.kept[self.limit :]
+        if not past:
+            return None
+        return (
+            f"The hazards and gates alone are over {self.limit}. All {len(self.kept)} are in the "
+            f"file, and a watch that shows {self.limit} will not show the last {len(past)}, from "
+            f"{past[0].cum_dist_m / 1000:.1f} km on."
+        )
 
     @property
     def turns_until_m(self) -> float | None:
@@ -227,7 +241,7 @@ def choose[Point: (PlanWaypoint, CoursePoint)](
     """
     ordered = sorted(points, key=lambda p: (p.cum_dist_m, p.kind, p.label))
     if len(ordered) <= limit:
-        return Selection(ordered, [])
+        return Selection(ordered, [], limit)
 
     of: dict[str, list[Point]] = {}
     for point in ordered:
@@ -259,7 +273,7 @@ def choose[Point: (PlanWaypoint, CoursePoint)](
 
     held = {id(p) for p in kept}
     return Selection(
-        [p for p in ordered if id(p) in held], [p for p in ordered if id(p) not in held]
+        [p for p in ordered if id(p) in held], [p for p in ordered if id(p) not in held], limit
     )
 
 
@@ -293,16 +307,15 @@ def select_for_device[Point: (PlanWaypoint, CoursePoint)](
 ) -> tuple[list[Point], list[str]]:
     """`choose`, with what it left out as one note."""
     chosen = choose(points, limit)
+    unseen: list[str] = [chosen.unseen] if chosen.unseen else []
     if not chosen.dropped:
-        return chosen.kept, []
+        return chosen.kept, unseen
     note = (
         f"{len(chosen.kept)} of {len(points)} course points written, to fit a watch that shows "
         f"{limit}. Left out: {'; '.join(chosen.lines())}. The GPX keeps every place and marker, "
         f"and the plan sheet every turn."
     )
-    if len(chosen.kept) > limit:
-        note += f" The hazards and gates alone are over {limit}, and none was left out."
-    return chosen.kept, [note]
+    return chosen.kept, [note, *unseen]
 
 
 def require_etas(route: Route, etas: Sequence[datetime]) -> None:

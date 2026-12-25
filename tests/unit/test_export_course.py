@@ -522,6 +522,19 @@ def test_both_sheets_say_what_a_watch_will_not_show() -> None:
     assert "On a watch" not in render_markdown(few)
 
 
+def test_both_sheets_say_a_watch_will_cut_the_last_of_too_many_hazards() -> None:
+    """No hazard is left out of the file, so nothing was said, and the watch drops the end."""
+    long = _long_plan()
+    for others in ([], [w for w in long.waypoints if w.kind == "water"]):
+        hazards = _along("hazard", 230, long.route.length_m)
+        places = sorted([*others, *hazards], key=lambda w: w.cum_dist_m)
+        plan = long.model_copy(update={"waypoints": places, "cues": CueSheet()})
+        said = f"will not show the last 30, from {hazards[200].cum_dist_m / 1000:.1f} km on"
+        assert said in render_markdown(plan) and said in render_html(plan)
+        written = export_plan(plan, "fit")
+        assert written.points == 230 and any(said in note for note in written.notes)
+
+
 def test_the_export_command_writes_the_parts_and_counts_what_is_in_each(tmp_path: Path) -> None:
     from typer.testing import CliRunner
 

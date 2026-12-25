@@ -157,16 +157,17 @@ def watch_lines(plan: Plan) -> list[str]:
     """What a whole-route FIT or TCX leaves out, for the plan sheet. Empty when nothing."""
     whole = _whole(plan, DEFAULT_INTERVAL)
     points = _course_points(whole)
-    missing = choose(points).lines()
-    if not missing:
+    chosen = choose(points)
+    missing = chosen.lines()
+    if not missing and chosen.unseen is None:
         return []
-    out = [
-        f"This plan has {len(points)} course points and a watch shows {DEVICE_COURSE_POINT_MAX}, "
-        f"so one FIT or TCX of the whole route leaves out:",
-        "",
-        *(f"- {line}" for line in missing),
-        "",
-    ]
+    out = [f"This plan has {len(points)} course points and a watch shows {chosen.limit}."]
+    if missing:
+        out[0] = out[0][:-1] + ", so one FIT or TCX of the whole route leaves out:"
+        out += ["", *(f"- {line}" for line in missing)]
+    out.append("")
+    if chosen.unseen is not None:
+        out += [f"**{chosen.unseen}**", ""]
     if len(plan.etas) == len(plan.route.points):
         try:
             parts = len(_parts(whole, "auto", DEVICE_COURSE_POINT_MAX))
