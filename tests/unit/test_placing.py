@@ -14,7 +14,6 @@ from typing import Any
 import pytest
 from shapely.geometry import box
 
-from longrun import planning
 from longrun.agent import sentence
 from longrun.agent.intent import Intent
 from longrun.core.data import geocode as geocode_module
@@ -46,6 +45,7 @@ STOPS = {
         ("Felton St & Harvard St", LatLon(lat=37.7259, lon=-122.4205)),
         ("Bowers & Central", LatLon(lat=37.3777, lon=-121.9779)),
         ("Diridon", LatLon(lat=37.3303, lon=-121.9027)),
+        ("Embarcadero", LatLon(lat=37.7930, lon=-122.3970)),
         ("Union Square", LatLon(lat=37.7880, lon=-122.4075)),
         ("Main St", LatLon(lat=37.3300, lon=-121.9000)),
         ("Main St", LatLon(lat=37.7800, lon=-122.4000)),
@@ -143,9 +143,10 @@ def test_the_doubt_is_on_the_request_for_the_sheet(asked: dict[str, Any]) -> Non
 def test_stops_alike_in_one_region_are_settled_by_the_others_in_any_order(
     asked: dict[str, Any],
 ) -> None:
-    for order in permutations(["stop:Main St", "stop:Diridon"]):
-        found, _ = _place(*order)
-        assert dict(zip(order, found, strict=True))["stop:Main St"] == (37.33, -121.9)
+    for near, at in (("stop:Diridon", (37.33, -121.9)), ("stop:Embarcadero", (37.78, -122.4))):
+        for order in permutations(["stop:Main St", near]):
+            found, _ = _place(*order)
+            assert dict(zip(order, found, strict=True))["stop:Main St"] == at
 
 
 def test_a_stop_that_is_only_somewhere_else_is_refused_and_named(asked: dict[str, Any]) -> None:
@@ -231,8 +232,25 @@ def test_the_same_regions_in_any_order_give_the_same_one() -> None:
     assert choose([], [], []).region is None
 
 
-def test_the_shell_carries_what_a_sentence_settled(tmp_path: Path) -> None:
-    fields = {"from": COMMON, "to": COMMON, "via": [SAN_JOSE], "date": "2027-03-06"}
-    made = build_request(fields, settled=["said"])
-    assert made.read_as == ["said"] and "said" in made.notes
-    assert planning.read_point(COMMON) == made.request.start
+def test_the_shell_carries_what_a_sentence_settled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from longrun.cli import plan as plan_module
+    from longrun.cli.main import app
+
+    def heard(*args: Any, settled: list[str], **kwargs: Any) -> dict[str, Any]:
+        settled.append("said")
+        return {"from": COMMON, "to": COMMON, "via": [SAN_JOSE], "date": "2027-03-06"}
+
+    def drawn(asked: Any, *args: Any, **kwargs: Any) -> Any:
+        notes.append((asked.read_as, asked.notes))
+        raise BadRequest("far enough")
+
+    notes: list[Any] = []
+    monkeypatch.setattr(plan_module, "read_say", heard)
+    monkeypatch.setattr(plan_module, "run_plan", drawn)
+    done = CliRunner().invoke(app, ["plan", "--say", "a run", "--out", str(tmp_path)])
+    [(read_as, on_sheet)] = notes or [(done.output, "")]
+    assert read_as == ["said"] and "said" in on_sheet
