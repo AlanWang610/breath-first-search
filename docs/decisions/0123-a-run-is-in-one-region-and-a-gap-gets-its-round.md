@@ -35,7 +35,8 @@ world. "Union Station" with a stop in Portland listed none in Portland. A name w
 region is looked up again inside that region's box.
 
 **Two places on a line within 0.1 m of each other are one place.** Distances are sums, and differ in
-their last bit. `LockedRange.holds` and `covers` are what compare a lock with a stretch or a point,
+their last bit. A way round that is joined where its coordinates are rounded differs by more: 3 cm in the
+`kc-say` golden, whose second detour now leaves from the point its first one ends at. `LockedRange.holds` and `covers` are what compare a lock with a stretch or a point,
 wherever locks are made, moved, released or read. A stretch that only touches a lock is not in it. The
 figure is what a sheet prints, far below any point spacing and far above any rounding.
 

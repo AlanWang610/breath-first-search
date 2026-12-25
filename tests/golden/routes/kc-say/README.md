@@ -71,3 +71,8 @@ settled and recorded (ADR 0067) is exercised in `tests/unit/test_loop.py`, not h
 **Weather warnings (2026-12-25, ADR 0110).** Check 12 is a skip here. The recording held NWS's answer
 to an older question, which was what had been *sent* that day, and never showed that no warning was in
 force. NWS says only what is in force now, so a day that is past cannot be recorded again.
+
+**One router answer changed on 2026-12-25.** The detour of round 1 ends 3 cm past the point of the line
+where it joins it, which is rounding, and that point is now where the next detour may leave from (ADR 0123).
+So the second one is asked for from 48 m sooner. All the other rows came back from the running kcmetro graph
+as they were, and so did the plan.
