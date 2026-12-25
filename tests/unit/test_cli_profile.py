@@ -88,6 +88,27 @@ def test_a_refused_value_is_a_reason_and_no_file(args: tuple[str, str]) -> None:
     assert load_profile() == load_defaults()
 
 
+def test_a_floor_the_runner_raised_is_not_loosened_either() -> None:
+    _longrun("profile", "floor", "dry_gap_hard_min", "45")
+    said = _longrun("profile", "floor", "dry_gap_hard_min", "100", code=2)
+    assert "raised to 45" in said and "floors.yaml" in said
+    assert load_standing().floors.dry_gap_hard_min == 45.0
+    _longrun("profile", "floor", "dry_gap_hard_min", "45")
+    _longrun("profile", "floor", "dry_gap_hard_min", "40")
+    assert load_standing().floors.dry_gap_hard_min == 40.0
+
+
+def test_saving_a_preference_a_floor_is_stricter_than_says_so() -> None:
+    _longrun("profile", "set", "traffic_tolerance", "3")
+    assert "although you accept 3" in _longrun("profile", "floor", "lts_hard", "3")
+    _longrun("profile", "floor", "dry_gap_hard_min", "45")
+    assert "plans use 45, not 90" in _longrun("profile", "set", "water_gap_max_min", "90")
+    assert "stricter" not in _longrun("profile", "set", "water_gap_max_min", "45")
+    asked = _tool("profile_set")(key="water_gap_max_min", value=60)
+    assert "plans use 45, not 60" in asked["floor"] and asked["saved"] is False
+    assert _tool("profile_set")(key="surface", value="dirt")["floor"] is None
+
+
 def test_a_floor_can_be_raised_from_the_command_line_and_not_lowered() -> None:
     _longrun("profile", "floor", "dry_gap_hard_min", "90")
     assert load_standing().floors.dry_gap_hard_min == 90.0

@@ -72,6 +72,7 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
     """Add these routes to `app`. Called by `create_app`, before the page is mounted at `/`."""
     import anyio
     from fastapi import HTTPException, Response
+    from fastapi.responses import JSONResponse
 
     async def off_loop(work: Any, *args: Any) -> Any:
         return await anyio.to_thread.run_sync(work, *args)
@@ -99,17 +100,20 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
             "floors": [floor.model_dump() for floor in describe_floors(load_floors())],
         }
 
-    @app.put("/api/profile/{key}")
-    async def state_preference(key: str, stated: StatedPreference) -> dict[str, Any]:
-        """Save one preference as `stated`, and return the profile as it now is."""
+    @app.put("/api/profile/{key}", response_model=None)
+    async def state_preference(key: str, stated: StatedPreference) -> JSONResponse:
+        """Save one preference as `stated`, and return the profile as it now is.
+
+        `X-Longrun-Notes` says when one of the runner's own floors is stricter than it.
+        """
         from longrun.core.preferences.floors import FloorViolation
         from longrun.core.preferences.store import ProfileError
 
         try:
-            saved: dict[str, Any] = await off_loop(_state, key, stated)
+            saved, said = await off_loop(_state, key, stated)
         except (FloorViolation, ProfileError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return saved
+        return JSONResponse(saved, headers={"X-Longrun-Notes": json.dumps([said] if said else [])})
 
     # --- the plan list --------------------------------------------------------------
 
@@ -206,14 +210,16 @@ def _kept_at(plans: Path, plan_id: str) -> Path:
     return kept_at(plans, plan_id)
 
 
-def _state(key: str, stated: StatedPreference) -> dict[str, Any]:
+def _state(key: str, stated: StatedPreference) -> tuple[dict[str, Any], str | None]:
+    from longrun.core.preferences.standing import floor_note
     from longrun.core.preferences.store import load_profile, save_entry, state_entry
 
     profile = state_entry(
         load_profile(None), key, stated.value, weight=stated.weight, on=date_type.today()
     )
     save_entry(key, getattr(profile, key))
-    return load_profile(None).model_dump(mode="json")
+    said = floor_note(key, getattr(profile, key).value)
+    return load_profile(None).model_dump(mode="json"), said
 
 
 def _refresh(path: Path, plan_id: str, asked: RefreshRequest, report: Any) -> Any:

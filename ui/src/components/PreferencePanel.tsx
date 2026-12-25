@@ -91,6 +91,8 @@ function AxisRow({
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(axis, entry));
   const [said, setSaid] = useState<string | null>(null);
+  /** What the server said of a value it did save. */
+  const [note, setNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // A preference saved from the chat pane, or on another axis, lands here too.
   const stored = useRef(entry);
@@ -105,8 +107,11 @@ function AxisRow({
     if (!change || "problem" in change) return;
     setSaving(true);
     setSaid(null);
+    setNote(null);
     try {
-      onProfile(await api.state(axis.key, change.value));
+      const saved = await api.state(axis.key, change.value);
+      onProfile(saved.profile);
+      setNote(saved.notes[0] ?? null);
     } catch (e) {
       setSaid((e as Error).message);
     }
@@ -152,6 +157,11 @@ function AxisRow({
       {(said || (change && "problem" in change)) && (
         <p className="bad small" role="alert">
           {said ?? (change as { problem: string }).problem}
+        </p>
+      )}
+      {note && !change && (
+        <p className="small" role="status">
+          Saved, but {note}.
         </p>
       )}
       <p className="muted small">{axis.help}</p>

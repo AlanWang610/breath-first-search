@@ -30,7 +30,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import LatLon, RoutePoint
-from longrun.core.preferences.floors import DEFAULT_FLOORS, FloorViolation, SafetyFloors
+from longrun.core.preferences.floors import (
+    DEFAULT_FLOORS,
+    FloorViolation,
+    SafetyFloors,
+    past_a_floor,
+)
 from longrun.core.preferences.store import ProfileError, profile_path_from_env
 
 FLOORS_FILE = "floors.yaml"
@@ -130,6 +135,13 @@ def standing_for(profile_path: Path | None, *, leave_out: bool = False) -> Stand
     return NOTHING_STANDING if leave_out else load_standing(standing_dir(profile_path))
 
 
+def floor_note(key: str, value: Any, directory: Path | None = None) -> str | None:
+    """What to say to a runner saving a preference one of their raised floors is stricter than."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return past_a_floor(key, value, load_standing(directory).floors)
+
+
 def load_floors(directory: Path | None = None) -> SafetyFloors:
     path = (directory or standing_dir()) / FLOORS_FILE
     try:
@@ -141,12 +153,18 @@ def load_floors(directory: Path | None = None) -> SafetyFloors:
 def raise_floor(name: str, value: float, directory: Path | None = None) -> SafetyFloors:
     """Make one floor stricter, for good. `FloorViolation` when it would loosen it.
 
-    Against the shipped floor, not the runner's own last word: they may take back a stricter
-    limit they set themselves, and never go past the one this project set.
+    Against the shipped floor and against the one already in the file: a limit somebody set to
+    keep themselves safe is not taken back by the command that raises it.
     """
     path = (directory or standing_dir()) / FLOORS_FILE
     raw = {**_read(path), name: value}
     floors = _tightened(raw, path)
+    held = getattr(load_floors(path.parent), name)
+    if getattr(floors, name) > held:
+        raise FloorViolation(
+            f"{name} was raised to {held:g}, and {value:g} would loosen it; a floor set by "
+            f"mistake is corrected by hand in {path}"
+        )
     _write(
         path,
         {key: getattr(floors, key) for key in raw},
@@ -259,6 +277,7 @@ __all__ = [
     "PlaceNote",
     "Standing",
     "add_note",
+    "floor_note",
     "load_floors",
     "load_notes",
     "load_standing",

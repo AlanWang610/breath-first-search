@@ -311,12 +311,16 @@ def open_router(
     ) as cache:
         chosen = resolve(points, explicit=settings.router_url)
         report(f"routing {len(points)} point(s) through {chosen.note}")
-        yield CachedRouter(
+        budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
+        router = CachedRouter(
             GraphHopperRouter(chosen.url),
             cache,
-            Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S),
+            budget,
             graph=stored.manifest.snapshot.graph_identity,
         )
+        yield router
+        if router.stood_in:
+            report(router.stood_in)
 
 
 def named_areas(stored: Plan, settings: ToolSettings) -> tuple[list[dict[str, Any]], list[str]]:

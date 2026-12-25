@@ -167,7 +167,13 @@ def floor(
     profile_path: Path | None = _BESIDE,
 ) -> None:
     """Raise a safety floor. One that would loosen it is refused."""
-    from longrun.core.preferences.standing import load_standing, raise_floor, standing_dir
+    from longrun.core.preferences.standing import (
+        floor_note,
+        load_standing,
+        raise_floor,
+        standing_dir,
+    )
+    from longrun.core.preferences.store import load_profile
 
     where = standing_dir(profile_path)
     with _refusals():
@@ -175,6 +181,10 @@ def floor(
         used = getattr(load_standing(where).floors, name)
     on = "every plan" if where == standing_dir() else f"plans drawn with {profile_path}"
     typer.echo(f"{name} is now {written:g} on {on}")
+    for key in ("water_gap_max_min", "traffic_tolerance"):
+        said = floor_note(key, getattr(load_profile(profile_path), key).value, where)
+        if said:
+            typer.echo(f"  {key}: {said}")
     if used != written:
         typer.echo(f"  your own floor of {used:g} is stricter, and still holds on those plans too")
 
@@ -239,11 +249,15 @@ def remove(
 
 
 def _save(held: PreferenceProfile, stated: PreferenceProfile, key: str, path: Path | None) -> None:
+    from longrun.core.preferences.standing import floor_note, standing_dir
     from longrun.core.preferences.store import describe_entry, save_entry
 
     written = save_entry(key, getattr(stated, key), path)
     typer.echo(f"{key}: {describe_entry(getattr(held, key))}")
     typer.echo(f"  is now {describe_entry(getattr(stated, key))}, in {written}")
+    said = floor_note(key, getattr(stated, key).value, standing_dir(path))
+    if said:
+        typer.echo(f"  {said}")
 
 
 def _on_plan(path: Path, at_m: float) -> dict[str, Any]:

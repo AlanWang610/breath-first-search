@@ -38,6 +38,7 @@ from longrun.core.plan.attempts import carried
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.plan.warnings import said_of_the_start
 from longrun.core.plan.ways import ways_for
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
@@ -352,6 +353,11 @@ def rescore_plan(
             "status": stored.status,
         }
     )
+
+    if start_at == as_of:
+        plan.warnings[:0] = said_of_the_start(stored.warnings)
+        if not edited:  # its reason compares the hours along the line it was picked for
+            plan = plan.model_copy(update={"start_choice": stored.start_choice})
 
     was, now = _answered(stored.coverage), _answered(plan.coverage)
     pins_before = stored.manifest.snapshot.model_dump()

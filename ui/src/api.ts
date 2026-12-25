@@ -483,24 +483,35 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 async function file(path: string): Promise<{ name: string; blob: Blob; notes: string[] }> {
   const response = await answered(path);
   const named = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "");
-  const notes = response.headers.get("x-longrun-notes");
   return {
     name: named?.[1] ?? "plan",
     blob: await response.blob(),
-    notes: notes ? (JSON.parse(notes) as string[]) : [],
+    notes: notesOf(response),
   };
+}
+
+function notesOf(response: Response): string[] {
+  const notes = response.headers.get("x-longrun-notes");
+  return notes ? (JSON.parse(notes) as string[]) : [];
 }
 
 export const api = {
   health: () => call<Health>("/api/health"),
   profile: () => call<Profile>("/api/profile"),
   axes: () => call<AxisTable>("/api/profile/axes"),
-  /** Save one preference as `stated`. The server refuses one that would loosen a floor. */
-  state: (key: string, value: unknown, weight?: number | null) =>
-    call<Profile>(`/api/profile/${encodeURIComponent(key)}`, {
+  /** Save one preference as `stated`. The server refuses one that would loosen a floor, and
+   *  notes one that a floor the runner raised is stricter than. */
+  state: async (
+    key: string,
+    value: unknown,
+    weight?: number | null,
+  ): Promise<{ profile: Profile; notes: string[] }> => {
+    const response = await answered(`/api/profile/${encodeURIComponent(key)}`, {
       method: "PUT",
       body: JSON.stringify({ value, weight: weight ?? null }),
-    }),
+    });
+    return { profile: (await response.json()) as Profile, notes: notesOf(response) };
+  },
   plans: () => call<PlanSummary[]>("/api/plans"),
   plan: (id: string) => call<Plan>(`/api/plans/${encodeURIComponent(id)}`),
   regions: () => call<Region[]>("/api/regions"),

@@ -32,6 +32,7 @@ from longrun.core.routing.cached import (
 )
 from longrun.core.routing.graphhopper import (
     FOOT_PROFILE,
+    WAY_ID_DETAIL,
     GraphHopperRouter,
     no_route,
     route_body,
@@ -433,6 +434,37 @@ def test_an_answer_from_an_unnamed_graph_is_this_routers_only(cache: Any, tmp_pa
     assert (first.calls, second.calls) == (1, 1)
     with SqliteCache(tmp_path / "routes.sqlite", offline=True) as replay:
         assert CachedRouter(FakeEngine(), replay, Budget(), graph=None).route([FERRY, DEYOUNG])
+
+
+def test_a_router_that_is_down_is_stood_in_for_by_what_was_drawn_here(cache: Any) -> None:
+    ends = [FERRY, DEYOUNG]
+    CachedRouter(FakeEngine(), cache, Budget(), graph=None).route(ends)
+    down, budget = FakeEngine(fail=RouterUnavailable("no GraphHopper")), Budget()
+    router = CachedRouter(down, cache, budget, graph=None)
+    assert router.route(ends).points and router.route(ends).points
+    assert down.calls == 1, "one wait for a router that does not answer"
+    assert ["did not answer" in note for note in budget.degradation] == [True]
+    with pytest.raises(RouterUnavailable):
+        router.route([DEYOUNG, FERRY])
+
+
+@pytest.mark.parametrize("held", ["elsewhere", "refused", "nothing"])
+def test_only_a_line_on_the_ground_asked_about_stands_in(cache: Any, held: str) -> None:
+    """The key every unpinned router shares may hold another city's answer (8b0e645)."""
+    key = args_hash(
+        route_args(
+            route_body([FERRY, DEYOUNG], FOOT_PROFILE, details=(WAY_ID_DETAIL,)),
+            [FERRY, DEYOUNG],
+            None,
+        )
+    )
+    portland = {"points": {"coordinates": [[-122.68, 45.52], [-122.6, 45.5]]}}
+    answers = {"elsewhere": {"paths": [portland]}, "refused": {"paths": [], "no_route": PORTLAND}}
+    if held in answers:
+        cache.put(ROUTE_TOOL, key, STATIC_DAY, answers[held])
+    down = FakeEngine(fail=RouterUnavailable("no GraphHopper"))
+    with pytest.raises(RouterUnavailable):
+        CachedRouter(down, cache, Budget(), graph=None).route([FERRY, DEYOUNG])
 
 
 @pytest.mark.parametrize("fault", ["down", "busy", "another city", "no match"])

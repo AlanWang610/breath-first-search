@@ -25,8 +25,22 @@ _ASKED: dict[str, str] = {
     "access_hours": "opening hours",
 }
 
+#: How a request's reading of a clock time as the next day is worded, and found again.
+_NEXT_DAY = "is not after the start, so it was taken as"
+
 #: Jurisdictions named before the rest are counted. The coverage section lists them all.
 _NAMED = 4
+
+
+def next_day(arrive_by: datetime) -> str:
+    """A limit given as a clock that is before the start: which day it was read as."""
+    return f"arrive by {arrive_by:%H:%M} {_NEXT_DAY} {arrive_by:%Y-%m-%d}, the next day"
+
+
+def said_of_the_start(warnings: Sequence[str]) -> list[str]:
+    """What a stored plan says of how its request was read. No scoring pass can say it again,
+    and it is true for as long as the plan starts when it did."""
+    return [text for text in warnings if _NEXT_DAY in text]
 
 
 def explicit_warnings(
@@ -103,4 +117,4 @@ def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
     ]
 
 
-__all__ = ["clock_change", "explicit_warnings"]
+__all__ = ["clock_change", "explicit_warnings", "next_day", "said_of_the_start"]

@@ -347,13 +347,13 @@ def test_the_live_endpoint_answers_when_a_key_is_present(
 
 
 @pytest.mark.network
-def test_a_live_test_keeps_the_keys_it_needs() -> None:
+def test_a_live_test_keeps_the_keys_it_needs(pytestconfig: pytest.Config) -> None:
     """The conftest clears every `LONGRUN_*` variable - except, for a `network` test, the
     keys in `ALL_KEYS`. If it did not, the live check above could never run anywhere."""
-    import sys
-
-    conftest = sys.modules.get("conftest")
-    assert conftest is not None, "the root conftest is loaded as `conftest`"
+    # By its path: `sys.modules["conftest"]` is whichever conftest was imported last.
+    root = Path(__file__).parents[1] / "conftest.py"
+    conftest: Any = pytestconfig.pluginmanager.get_plugin(str(root))
+    assert conftest is not None, "pytest names a conftest by its path"
     assert conftest.live_test_credentials() == {k.env_var for k in ALL_KEYS}
 
 

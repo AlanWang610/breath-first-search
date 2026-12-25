@@ -5,7 +5,8 @@
  * For the chat pane that includes reading it *before* the click: a message that changed
  * something on its own would look right on the page and be the one thing ADR 0086 forbids.
  */
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { PROFILE_PATH } from "./playwright.config";
 import { expect, test } from "./harness";
 import type { App } from "./harness";
@@ -99,6 +100,25 @@ test("a preference is edited in place, and a floor refuses in the server's words
   };
   expect(stored.profile.water_gap_max_min.value).toBe(45);
   await expect(app.page.locator(".differs")).toHaveCount(0);
+});
+
+test("a preference one of the runner's own floors is stricter than says what plans use", async ({
+  app,
+}) => {
+  const floors = path.join(path.dirname(PROFILE_PATH), "floors.yaml");
+  mkdirSync(path.dirname(PROFILE_PATH), { recursive: true });
+  writeFileSync(floors, "dry_gap_hard_min: 40\n");
+  try {
+    await app.open();
+    const water = app.page.getByRole("form", { name: "Water", exact: true });
+    await water.getByLabel("at most (min)").fill("70");
+    await water.getByRole("button", { name: "Save as stated" }).click();
+    await expect(water.getByRole("status")).toContainText("plans use 40, not 70");
+    await water.getByLabel("at most (min)").fill("35");
+    await expect(water.getByRole("status")).toHaveCount(0);
+  } finally {
+    rmSync(floors);
+  }
 });
 
 test("saving one preference leaves what is typed in another", async ({ app }) => {

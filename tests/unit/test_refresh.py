@@ -18,11 +18,12 @@ from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
-from longrun.core.models.plan import Manifest, Plan, SnapshotPins, TradeOff
+from longrun.core.models.plan import Manifest, Plan, SnapshotPins, StartChoice, TradeOff
 from longrun.core.models.request import PlanRequest, TimeWindow
 from longrun.core.plan.edits import scored_at
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.refresh import affected_scorers, line_moved, rescore_plan
+from longrun.core.plan.warnings import next_day
 from longrun.core.preferences.store import load_defaults
 from longrun.core.routing.custom_model import CustomModelParams, DrawnWith
 from longrun.core.scorers.freshness import TIME_INDEPENDENT, rescore_set
@@ -290,3 +291,20 @@ def test_a_plan_settled_on_after_midnight_stays_on_its_night(tmp_path: Path) -> 
     assert scored_at(moved, at=time(23)) == datetime(2026, 3, 15, 23)
     assert "(start 00:30 on 2026-03-16, finish" in render_markdown(moved)
     assert " on 2026-03-15" not in render_markdown(stored)
+
+
+def test_why_it_starts_when_it_does_is_kept_until_the_start_moves(tmp_path: Path) -> None:
+    said = next_day(datetime(2026, 3, 16, 6))
+    choice = StartChoice(start=MADE_AT, reason="0 min in the dark", considered=4)
+    stored = _stored_plan(tmp_path)
+    stored = stored.model_copy(
+        update={"start_choice": choice, "warnings": [said, *stored.warnings]}
+    )
+
+    def again(at: datetime) -> Plan:
+        return rescore_plan(stored, _ctx(tmp_path, at), start_at=at).plan
+
+    same = again(MADE_AT)
+    assert same.start_choice == choice and same.warnings.count(said) == 1
+    for moved in (MADE_AT.replace(hour=8), REFRESHED_AT):
+        assert again(moved).start_choice is None and said not in again(moved).warnings

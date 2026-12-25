@@ -404,6 +404,8 @@ def reroute_command(
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=3) from exc
 
+    if router.stood_in:
+        typer.echo(router.stood_in)
     settled = checked.settled(drawn)
     if settled != drawn:
         typer.echo(f"drawn with {settled.text}")

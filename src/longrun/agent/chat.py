@@ -602,6 +602,7 @@ class _Reader:
         and a whole value read back then would quietly undo that.
         """
         from longrun.core.preferences.floors import FloorViolation
+        from longrun.core.preferences.standing import floor_note
         from longrun.core.preferences.store import ProfileError, state_entry
 
         if key not in type(self.profile).model_fields:
@@ -616,13 +617,15 @@ class _Reader:
         if now["weight"] != was["weight"]:
             shown.append(f"weight {was['weight']:g} -> {now['weight']:g}")
         change = ", ".join(shown) or f"{_text(now['value'])} (as it is, now in your own words)"
+        held_back = floor_note(key, entry.value)
         return Proposal(
             operation="preference",
             key=key,
             value=value if isinstance(value, dict) else now["value"],
             weight=weight,
             was=was["value"],
-            summary=f"Save to your profile as stated: {key.replace('_', ' ')}: {change}.",
+            summary=f"Save to your profile as stated: {key.replace('_', ' ')}: {change}."
+            + (f" But {held_back}." if held_back else ""),
         )
 
     def _preference(self, text: str) -> Reply | None:

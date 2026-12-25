@@ -96,7 +96,7 @@ export function ChatPane({ planId, plan, selection, busy, onAct, onProfile, onSe
       return;
     }
     try {
-      onProfile(await api.state(proposal.key!, proposal.value, proposal.weight));
+      onProfile((await api.state(proposal.key!, proposal.value, proposal.weight)).profile);
       setPressed((now) => ({ ...now, [at]: "saved to your profile" }));
     } catch (e) {
       setPressed((now) => ({ ...now, [at]: (e as Error).message }));

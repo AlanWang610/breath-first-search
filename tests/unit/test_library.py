@@ -187,6 +187,24 @@ def test_the_panel_lists_the_floors_the_runner_raised(client: Any, profile: Path
     assert "More than 45 min without water is flagged" in {floor["text"] for floor in floors}
 
 
+def test_a_preference_a_raised_floor_is_stricter_than_is_saved_with_a_note(
+    client: Any, profile: Path
+) -> None:
+    from longrun.core.preferences.standing import FLOORS_FILE
+
+    (profile.parent / FLOORS_FILE).write_text("dry_gap_hard_min: 45\n", encoding="utf-8")
+    saved = client.put("/api/profile/water_gap_max_min", json={"value": 90})
+    assert saved.json()["water_gap_max_min"]["value"] == 90
+    (note,) = json.loads(saved.headers["x-longrun-notes"])
+    assert "plans use 45, not 90" in note
+    said = {"text": "set my water gap to 80"}
+    (proposal,) = client.post("/api/plans/p1/messages", json=said).json()["proposals"]
+    assert "plans use 45, not 80" in proposal["summary"], "before it is saved, too"
+
+    fine = client.put("/api/profile/water_gap_max_min", json={"value": 40})
+    assert json.loads(fine.headers["x-longrun-notes"]) == []
+
+
 # --- the plan list ----------------------------------------------------------------------
 
 

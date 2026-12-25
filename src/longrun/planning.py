@@ -26,6 +26,7 @@ from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
+from longrun.core.plan.warnings import next_day
 from longrun.core.routing.base import RouterUnavailable
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -172,10 +173,7 @@ def build_request(
         if reference is not None and arrive_by <= reference:
             # "Start at 20:00, arrive by 02:00" is a night run, not a contradiction.
             arrive_by += timedelta(days=1)
-            read_as.append(
-                f"arrive by {arrive_by:%H:%M} is not after the start, so it was taken as "
-                f"{arrive_by:%Y-%m-%d}, the next day"
-            )
+            read_as.append(next_day(arrive_by))
 
     if start_at is None and window is None and arrive_by is not None:
         window = _window_before(arrive_by, earliest, day)
@@ -862,6 +860,8 @@ def run_plan(
             raise RuntimeError("no plan was produced")
         outcome.plan.warnings[:0] = asked.read_as
         report(f"routed {outcome.plan.route.length_m / 1000:.2f} km")
+        if router is not None and router.stood_in:
+            report(router.stood_in)
 
         settled = outcome.plan.manifest.drawn_with
         if settled is not None and settled != drawn:

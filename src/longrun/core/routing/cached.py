@@ -45,7 +45,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, args_hash, fetch
+from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, args_hash, fetch, peek
+from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.routing import CueSheet
 from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavailable
@@ -106,6 +107,16 @@ WAY_IDS_BY = "vertex"
 INFO_TOOL = "graphhopper.info"
 
 
+#: How far a recorded line's ends may be from the points asked for and still be an answer to
+#: them. A point well inside a park is carried some way to a path; a city is further than this.
+FITS_M = 1000.0
+
+HELD = (
+    "the router did not answer, so what one drew for this request before was used; which map "
+    "that was drawn on is not recorded"
+)
+
+
 def _rounded(waypoints: list[LatLon]) -> list[list[float]]:
     """Coordinates as they go into a cache key.
 
@@ -141,6 +152,13 @@ class CachedRouter:
         #: city's router, so an unpinned answer is reused by this router and by no other.
         self.graph = graph
         self._asked: set[str] = set()
+        #: Set when an unpinned router did not answer and a recording stood in for it.
+        self._down = False
+
+    @property
+    def stood_in(self) -> str | None:
+        """What to say when a recording stood in for a router that did not answer."""
+        return HELD if HELD in self.budget.degradation else None
 
     # -- the three protocol methods -------------------------------------------
 
@@ -337,13 +355,40 @@ class CachedRouter:
         """`fetch`, asking again for an answer whose graph nobody recorded.
 
         `graph: null` is the key every unpinned router shares, so one recorded by another was
-        drawn on who knows which city. It is still recorded, for a replay with no router.
+        drawn on who knows which city. It is still recorded, for a replay with no router - and
+        for a router that is down, when the line it holds is on the ground asked about.
         """
         key = f"{tool}:{args_hash(args)}"
-        fresh = fresh or (self.graph is None and key not in self._asked)
-        value = fetch(self.cache, tool, args, STATIC_DAY, producer, fresh=fresh)
+        unnamed = self.graph is None and key not in self._asked
+        if unnamed and self._down and (held := self._held(tool, args)) is not None:
+            return held  # not a second wait for a router that did not answer the first time
+        try:
+            value = fetch(self.cache, tool, args, STATIC_DAY, producer, fresh=fresh or unnamed)
+        except RouterUnavailable:
+            held = self._held(tool, args) if unnamed else None
+            if held is None:
+                raise
+            self._down = True
+            self.budget.note(HELD)
+            return held
+        self._down = False
         self._asked.add(key)
         return value
+
+    def _held(self, tool: str, args: dict[str, Any]) -> Any | None:
+        """A recording from a graph nobody named, if it can only be of this ground.
+
+        A line that begins and ends at the points asked for is. A refusal, and a match that
+        found no way, say nothing about where their graph was, and are left out.
+        """
+        value = peek(self.cache, tool, args, STATIC_DAY)
+        if tool == INFO_TOOL or value is None:
+            return value or None
+        if tool == MATCH_TOOL and not any(value.get("way_ids", [True])):
+            return None
+        lines = [path.get("points") for path in value.get("paths", [value])]
+        ends = args["points"][0], args["points"][-1]
+        return value if lines and all(_joins(line, *ends) for line in lines) else None
 
     def _paths(
         self,
@@ -373,6 +418,15 @@ class CachedRouter:
             if not payload.get("paths"):
                 raise no_route(waypoints, payload.get("no_route") or "the router gave no paths")
         return list(payload["paths"])
+
+
+def _joins(line: Any, start: Sequence[float], end: Sequence[float]) -> bool:
+    """Whether a recorded line runs from `start` to `end`, each a longitude and a latitude."""
+    points: Any = line.get("coordinates") if isinstance(line, dict) else line
+    return bool(points) and all(
+        haversine_m(there[1], there[0], asked[1], asked[0]) <= FITS_M
+        for there, asked in ((points[0], start), (points[-1], end))
+    )
 
 
 def route_args(

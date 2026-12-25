@@ -53,6 +53,7 @@ def register(server: Any, settings: ToolSettings) -> None:
     def profile_set(
         key: str, value: Any, weight: float | None = None, confirmed: bool = False
     ) -> dict[str, Any]:
+        from longrun.core.preferences.standing import floor_note
         from longrun.core.preferences.store import (
             ProfileError,
             describe_entry,
@@ -75,6 +76,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "was": describe_entry(getattr(held, key)),
             "now": describe_entry(getattr(stated, key)),
             "saved": confirmed,
+            "floor": floor_note(key, getattr(stated, key).value),
         }
 
     @server.tool(
@@ -87,6 +89,7 @@ def register(server: Any, settings: ToolSettings) -> None:
     def profile_say(statement: str) -> dict[str, Any]:
         from longrun.agent.model import ModelFailed, settings_from_env
         from longrun.agent.profile_updates import apply, propose
+        from longrun.core.preferences.standing import floor_note
         from longrun.core.preferences.store import ProfileError, describe_entry, load_profile
 
         held = load_profile()
@@ -115,6 +118,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "was": describe_entry(getattr(held, update.axis)),
             "now": describe_entry(getattr(stated, update.axis)),
             "saved": False,
+            "floor": floor_note(update.axis, getattr(stated, update.axis).value),
         }
 
 
