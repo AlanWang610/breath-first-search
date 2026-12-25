@@ -11,13 +11,13 @@ says to consult before relying on a feed is itself stale.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
+from longrun.adapters.base import Covers
 from longrun.adapters.wzdx.client import fetch_feed
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext, AdapterResult
 
 #: Confirmed live and keyless on 2026-09-10: WZDx 4.0, CC0, 64 features, publisher
@@ -31,6 +31,12 @@ class KDotClosures:
     tier = 1
     scope = "feed"
     jurisdictions = ("tiger:state:20",)
+    covers = Covers(
+        roads="state",
+        said="the feed names one source of its records, KDOT",
+        at=URL,
+        read_on=date(2026, 12, 25),
+    )
     source = "wzdx_kdot"
     vintage: str | None = None
 

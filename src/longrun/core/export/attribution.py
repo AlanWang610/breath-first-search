@@ -334,6 +334,11 @@ LICENCES: dict[str, SourceLicence] = {
         licence="no licence declared by the layer; City of Virginia Beach terms of use",
         attribution="Road closures: City of Virginia Beach",
     ),
+    "portal_wyandotte": SourceLicence(
+        source="portal_wyandotte",
+        licence="no licence declared for the data",
+        attribution="Road closures: Unified Government of Wyandotte County and Kansas City, Kansas",
+    ),
     "portal_atlanta": SourceLicence(
         source="portal_atlanta",
         licence="no licence declared by the layer; City of Atlanta terms of use",

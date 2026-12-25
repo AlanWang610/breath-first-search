@@ -23,12 +23,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
-if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+if TYPE_CHECKING:  # pragma: no cover
     from longrun.adapters.keys import ApiKey
     from longrun.core.data.base import Cache
     from longrun.core.models.context import Budget
@@ -123,6 +123,67 @@ class Adapter(Protocol):
     source: str
 
     def fetch(self, polygon: Any, day: date, ctx: AdapterContext) -> AdapterResult: ...
+
+
+class Covers(BaseModel):
+    """Whose roads a closure source publishes, from its publisher's own words (ADR 0120).
+
+    A state's feed answers for every town in the state and holds the state's own roads. Its
+    silence about a city street is not news of that street, so an answer has to say which it is.
+    Where a publisher says nothing, the declaration is `state`: the claim that clears least.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    roads: Literal["state", "local", "both"]
+    #: The publisher's words, or what its payload names as the source of its records.
+    said: str = Field(min_length=1)
+    at: str
+    read_on: date
+    #: The places whose own streets are in it, where that is not what it is registered against:
+    #: Arizona's feed carries Tucson's records and no other city's.
+    places: tuple[str, ...] = ()
+    #: What the publisher says is not in it. Such a source is read, and clears nowhere.
+    without: str | None = None
+
+    @field_validator("at")
+    @classmethod
+    def _https(cls, value: str) -> str:
+        if not value.startswith("https://"):
+            raise ValueError("a publisher's words are read from an https URL")
+        return value
+
+    @field_validator("places")
+    @classmethod
+    def _ids(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if bad := [each for each in value if not valid_jurisdiction_id(each)]:
+            raise ValueError(f"malformed jurisdiction id(s): {', '.join(bad)}")
+        return value
+
+
+def covers_of(adapter: Adapter) -> Covers | None:
+    """What a closure source declares. `None` from one that does not say."""
+    covers = getattr(adapter, "covers", None)
+    return covers if isinstance(covers, Covers) else None
+
+
+def own_roads_of(adapter: Adapter) -> frozenset[str]:
+    """The jurisdictions whose own roads this source publishes, whole or in part."""
+    covers = covers_of(adapter)
+    if covers is None:
+        return frozenset()
+    ids = covers.places or tuple(adapter.jurisdictions)
+    if covers.roads == "state":
+        ids = tuple(each for each in ids if each.startswith("tiger:state:"))
+    return frozenset(ids)
+
+
+def answers_for_own_roads(adapter: Adapter, jurisdiction: str) -> bool:
+    """Whether this source's silence is news of a jurisdiction's own roads: it publishes them,
+    and its publisher leaves none out."""
+    covers = covers_of(adapter)
+    whole = covers is not None and covers.without is None
+    return whole and jurisdiction in own_roads_of(adapter)
 
 
 #: How an adapter's answer may be reused within one plan (M17). The memo key is built from
@@ -229,12 +290,16 @@ __all__ = [
     "Adapter",
     "AdapterContext",
     "AdapterResult",
+    "Covers",
     "LoadFailure",
     "Scope",
+    "answers_for_own_roads",
+    "covers_of",
     "describe",
     "facet_of",
     "is_complete",
     "key_of",
+    "own_roads_of",
     "scope_of",
     "local_to_utc",
     "valid_jurisdiction_id",

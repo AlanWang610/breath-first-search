@@ -40,15 +40,14 @@ as `properties.Id` rather than WZDx's feature-level `id`, so `Feature.ref` is em
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from longrun.adapters.base import AdapterResult
+from longrun.adapters.base import AdapterResult, Covers
 from longrun.adapters.keys import NPS
 from longrun.adapters.wzdx.client import fetch_feed, replay_or_refuse
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext
 
 #: Confirmed with the NPS key on 2026-10-28: WZDx 4.1, CC0 1.0, 114 features.
@@ -61,6 +60,12 @@ class NpsRoadClosures:
     tier = 1
     scope = "feed"
     jurisdictions = ("padus:NPS",)
+    covers = Covers(
+        roads="local",
+        said="the feed names the parks themselves as the sources of its records",
+        at=URL,
+        read_on=date(2026, 12, 25),
+    )
     source = "wzdx_nps"
     key = NPS
     vintage: str | None = None

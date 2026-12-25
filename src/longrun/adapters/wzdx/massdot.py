@@ -44,15 +44,14 @@ name a WZDx version from 2019.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from longrun.adapters.base import AdapterResult
+from longrun.adapters.base import AdapterResult, Covers
 from longrun.adapters.keys import MASSDOT
 from longrun.adapters.wzdx.client import fetch_feed, replay_or_refuse
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext
 
 URL = "https://api.massdot-swzm.com/api/v1/cwz/work-zone-feed"
@@ -64,6 +63,12 @@ class MassDotClosures:
     tier = 1
     scope = "feed"
     jurisdictions = ("tiger:state:25",)
+    covers = Covers(
+        roads="state",
+        said="the feed names one source of its records, MassDOT",
+        at=URL,
+        read_on=date(2026, 12, 25),
+    )
     source = "wzdx_massdot"
     key = MASSDOT
     vintage: str | None = None

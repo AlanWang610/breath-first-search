@@ -21,13 +21,13 @@ it, so this feed can fail a route.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
+from longrun.adapters.base import Covers
 from longrun.adapters.wzdx.client import fetch_feed
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext, AdapterResult
 
 #: Confirmed live and keyless on 2026-10-28: WZDx 4.0, CC0 1.0, 404 features.
@@ -40,6 +40,12 @@ class MnDotClosures:
     tier = 1
     scope = "feed"
     jurisdictions = ("tiger:state:27",)
+    covers = Covers(
+        roads="state",
+        said="the feed names one source of its records, MnDOT",
+        at=URL,
+        read_on=date(2026, 12, 25),
+    )
     source = "wzdx_mndot"
     vintage: str | None = None
 

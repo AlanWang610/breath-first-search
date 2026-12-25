@@ -29,15 +29,14 @@ Iowa's keyless feed (`iowadot.py`), so the variable says "Illinois" in its servi
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from longrun.adapters.base import AdapterResult
+from longrun.adapters.base import AdapterResult, Covers
 from longrun.adapters.keys import IDOT
 from longrun.adapters.wzdx.client import fetch_feed, replay_or_refuse
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext
 
 #: Confirmed with a key on 2026-10-28: CWZ 1.0, CC0 1.0, 800 features.
@@ -50,6 +49,12 @@ class IlDotClosures:
     tier = 1
     scope = "feed"
     jurisdictions = ("tiger:state:17",)
+    covers = Covers(
+        roads="state",
+        said=("the feed names the Illinois Department of Transportation and the Illinois Tollway"),
+        at=URL,
+        read_on=date(2026, 12, 25),
+    )
     source = "wzdx_ildot"
     key = IDOT
     vintage: str | None = None

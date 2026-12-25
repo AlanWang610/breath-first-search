@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from longrun.adapters.base import LoadFailure, local_to_utc, valid_jurisdiction_id
+from longrun.adapters.base import Covers, LoadFailure, local_to_utc, valid_jurisdiction_id
 from longrun.core.models.features import FeatureKind
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -81,6 +81,8 @@ RefusalReason = Literal[
     "platform_unbuilt",
     # Published behind a login or a token: a dataset nobody can ask without an account.
     "not_public",
+    # The publisher's site turns an automated reader away, which is its answer.
+    "refused_us",
     # A better tier already answers for this place from the same publisher.
     "covered",
 ]
@@ -292,6 +294,8 @@ class CatalogEntry(BaseModel):
     extent: tuple[float, float, float, float] | None = None
     facet: str | None = None
     confidence: float | None = Field(default=None, gt=0.5, le=1.0)
+    #: Whose streets these closures are on, in the publisher's words (ADR 0120). Closures only.
+    covers: Covers | None = None
     licence: Licence
     survey: Survey
     note: str | None = None
@@ -344,6 +348,8 @@ class CatalogEntry(BaseModel):
                 raise ValueError("every measure states its unit")
         elif self.measures:
             raise ValueError(f"only a speed survey maps measures, not {self.kind}")
+        if (self.covers is not None) != (self.kind == "closures"):
+            raise ValueError("a closures dataset, and no other, says whose roads it covers")
         if self.kind == "access_hours" and self.hours is None:
             raise ValueError("an access_hours dataset maps hours")
         if self.hours is not None and self.kind not in ("access_hours", "park_facility"):
@@ -480,11 +486,15 @@ class CatalogAdapter:
         self.entry = entry
         self.name = entry.name
         self.kind = entry.kind
-        self.jurisdictions = (entry.jurisdiction,)
+        # And any other body whose own roads are in it: Nashville is Davidson County, and a route
+        # there crosses both.
+        others = entry.covers.places if entry.covers else ()
+        self.jurisdictions = tuple(dict.fromkeys((entry.jurisdiction, *others)))
         self.source = entry.source
         self.scope = entry.scope
         self.complete = entry.complete
         self.facet = entry.facet
+        self.covers = entry.covers
         self.vintage: str | None = None
 
     def reaches(self, polygon: Any) -> bool:

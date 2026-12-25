@@ -31,6 +31,20 @@ adopted:
     detail: {kind: template, template: "{purpose}: {onstreetname} from {fromstreetname} to {tostreetname}"}
     ref: {kind: field, field: uniqueid}
     label: {kind: field, field: onstreetname}
+    covers:
+      roads: local
+      said: >-
+        a street is subject to a full closure, restricting through traffic, for the
+        purpose of conducting construction related activity on a City street
+      at: "https://data.cityofnewyork.us/api/views/i6b5-j7bu.json"
+      read_on: 2026-12-25
+      places:
+        - tiger:place:3651000
+        - tiger:county:36005
+        - tiger:county:36047
+        - tiger:county:36061
+        - tiger:county:36081
+        - tiger:county:36085
     licence: {id: null, read_on: 2026-10-28, from: "https://data.cityofnewyork.us/api/views/i6b5-j7bu.json"}
     survey: {read_on: 2026-10-28, rows: 4466, updated: 2026-10-26, max_staleness_days: 14}
     note: >-
@@ -55,6 +69,20 @@ adopted:
     end: {kind: field, field: work_end_date, format: date}
     detail: {kind: template, template: "{purpose}: {onstreetname} at {fromstreetname}"}
     ref: {kind: field, field: uniqueid}
+    covers:
+      roads: local
+      said: >-
+        a street is subject to a full closure, restricting through traffic, for the
+        purpose of conducting construction related activity on a City street
+      at: "https://data.cityofnewyork.us/api/views/478a-yykk.json"
+      read_on: 2026-12-25
+      places:
+        - tiger:place:3651000
+        - tiger:county:36005
+        - tiger:county:36047
+        - tiger:county:36061
+        - tiger:county:36081
+        - tiger:county:36085
     licence: {id: null, read_on: 2026-10-28, from: "https://data.cityofnewyork.us/api/views/478a-yykk.json"}
     survey: {read_on: 2026-10-28, rows: 1721, updated: 2026-10-26, max_staleness_days: 14}
 
@@ -86,6 +114,13 @@ adopted:
     label: {kind: field, field: streetname}
     where: "streetclosure in ('Full','Partial','Sidewalk','Intermitte') AND applicationstatus = 'Open' AND currentmilestone in ('Inspection','Permit Active')"
     points_only: true
+    covers:
+      roads: local
+      said: >-
+        permits under its jurisdiction, which typically are permits to block or
+        otherwise affect public streets in some way
+      at: "https://data.cityofchicago.org/api/views/pubx-yq2d.json"
+      read_on: 2026-12-25
     licence: {id: SEE_TERMS_OF_USE, read_on: 2026-10-28, from: "https://data.cityofchicago.org/api/views/pubx-yq2d.json"}
     survey: {read_on: 2026-10-28, rows: 2173, updated: 2026-10-26, max_staleness_days: 14}
     note: >-
@@ -111,6 +146,13 @@ adopted:
     detail: {kind: template, template: "{rowimprovementrepair} ({rowreasonforjob}): {workdescription}"}
     ref: {kind: field, field: externalfilenum}
     where: "statusdescription = 'Issued'"
+    covers:
+      roads: local
+      said: >-
+        A permit is required to perform any construction work within the public right-
+        of-way
+      at: "https://www.dallasopendata.com/api/views/xd3q-ipis.json"
+      read_on: 2026-12-25
     licence: {id: null, read_on: 2026-10-28, from: "https://www.dallasopendata.com/api/views/xd3q-ipis.json"}
     survey: {read_on: 2026-10-28, rows: 2406, updated: 2026-10-20, max_staleness_days: 14}
     note: >-
@@ -135,6 +177,14 @@ adopted:
     detail: {kind: template, template: "{permit_type}: {project_name}"}
     ref: {kind: field, field: permit_number}
     label: {kind: field, field: street_on}
+    covers:
+      roads: local
+      said: >-
+        Short Term Street Closures from issued Street Use permits
+      at: "https://data.seattle.gov/api/views/ium9-iqtc.json"
+      read_on: 2026-12-25
+      without: >-
+        its publisher leaves out parades, festivals and construction
     licence: {id: PUBLIC_DOMAIN, read_on: 2026-10-28, from: "https://data.seattle.gov/api/views/ium9-iqtc.json"}
     survey: {read_on: 2026-10-28, rows: 104, updated: 2026-10-27, max_staleness_days: 14}
     note: >-
@@ -164,6 +214,17 @@ adopted:
     ref: {kind: field, field: case_num}
     label: {kind: field, field: street}
     where: "status = 'Permitted' AND veh_imp <> 'all-lanes-open' AND type <> 'Roadway Shared Spaces'"
+    covers:
+      roads: local
+      said: >-
+        This dataset only includes street closures permitted by the San Francisco
+        Municipal Transportation Agency
+      at: "https://data.sf.gov/api/views/8x25-yybr.json"
+      read_on: 2026-12-25
+      places: [tiger:place:0667000, tiger:county:06075]
+      without: >-
+        its publisher leaves out those managed by other city departments, such as Public
+        Works or the Police
     licence: {id: PDDL, read_on: 2026-10-28, from: "https://data.sf.gov/api/views/8x25-yybr.json"}
     survey: {read_on: 2026-10-28, rows: 3992, updated: 2026-10-27, max_staleness_days: 14}
     note: >-
@@ -234,6 +295,12 @@ adopted:
     where: "RestrictionType <> 'Meter'"
     window_filter: false
     freshness_field: StartDate
+    covers:
+      roads: local
+      said: >-
+        City of Phoenix traffic restrictions at intersections and along streets
+      at: "https://maps.phoenix.gov/pub/rest/services/Public/TrafficRestrictions/MapServer?f=json"
+      read_on: 2026-12-25
     licence: {id: null, read_on: 2026-10-28, from: "https://maps.phoenix.gov/pub/rest/services/Public/TrafficRestrictions/MapServer/1?f=json"}
     survey: {read_on: 2026-10-28, rows: 1529, updated: 2026-10-27, max_staleness_days: 14}
     note: >-
@@ -260,6 +327,14 @@ adopted:
     detail: {kind: template, template: "{reason}: {street} ({direction}) {description}"}
     ref: {kind: field, field: closureid}
     label: {kind: field, field: street}
+    covers:
+      roads: local
+      said: >-
+        current, planned, and past road blocks, closures, and detour routes, from the
+        Nashville Department of Transportation and Multimodal Infrastructure
+      at: "https://www.arcgis.com/sharing/rest/content/items/76d8c6969d18471d8ba64e8c452008a9?f=json"
+      read_on: 2026-12-25
+      places: [tiger:place:4752006, tiger:county:47037]
     licence: {id: null, read_on: 2026-10-28, from: "https://services2.arcgis.com/HdTo6HJqh92wn4D8/arcgis/rest/services/RoadClosures_public_b6790041823f4ecf96e7a54e50276f00/FeatureServer/1?f=json"}
     survey: {read_on: 2026-10-28, rows: 4043, updated: 2026-10-28, max_staleness_days: 14}
 
@@ -279,6 +354,12 @@ adopted:
     detail: {kind: template, template: "{reason}: {street} ({direction}) {description}"}
     ref: {kind: field, field: closureid}
     label: {kind: field, field: street}
+    covers:
+      roads: local
+      said: >-
+        A feature layer used to store active road blocks, closures, and detour routes
+      at: "https://www.arcgis.com/sharing/rest/content/items/b4b45ec437824d47acf330cf0a5c522a?f=json"
+      read_on: 2026-12-25
     licence: {id: null, read_on: 2026-10-28, from: "https://services.arcgis.com/v400IkDOw1ad7Yad/arcgis/rest/services/RoadClosures_Active/FeatureServer/1?f=json"}
     survey: {read_on: 2026-10-28, rows: 12, updated: 2026-10-27, max_staleness_days: 14}
 
@@ -297,6 +378,13 @@ adopted:
     end: {kind: field, field: endtime, format: epoch_ms}
     detail: {kind: template, template: "{street} from {from_street} to {to_street}: {description}"}
     label: {kind: field, field: street}
+    covers:
+      roads: local
+      said: >-
+        current, planned, and past road blocks, closures, and detour routes
+      at: "https://www.arcgis.com/sharing/rest/content/items/6932d0c6b8164b268e3a5e0f86383689?f=json"
+      read_on: 2026-12-25
+      places: [tiger:place:5182000, tiger:county:51810]
     licence: {id: null, read_on: 2026-10-28, from: "https://services1.arcgis.com/iM09lHgNpufqQHem/arcgis/rest/services/RoadClosures_public_5f93f2a6d9584e55b5d9bbbc303e968b/FeatureServer/1?f=json"}
     survey: {read_on: 2026-10-28, rows: 444, updated: 2026-10-16, max_staleness_days: 14}
 
@@ -316,6 +404,13 @@ adopted:
     detail: {kind: template, template: "{BLOCKNM} {LOCDESC} ({BLOCKTYPE}) {COMMENT}"}
     ref: {kind: field, field: PERMITID}
     where: "ACTIVE = 'Yes'"
+    covers:
+      roads: local
+      said: >-
+        Temporary road closures, detours and road blocks are required for both planned
+        and unplanned activities
+      at: "https://services2.arcgis.com/zLeajbicrDRLQcny/arcgis/rest/services/Road_Detours_and_Closures/FeatureServer?f=json"
+      read_on: 2026-12-25
     licence: {id: null, read_on: 2026-10-28, from: "https://services2.arcgis.com/zLeajbicrDRLQcny/arcgis/rest/services/Road_Detours_and_Closures/FeatureServer/2?f=json"}
     survey: {read_on: 2026-10-28, rows: 537, updated: 2026-10-15, max_staleness_days: 30}
     note: >-
@@ -350,6 +445,14 @@ adopted:
     detail: {kind: template, template: "{WORK_TYPE} at {STREET_ADDRESS} ({APPLICANT_NAME})"}
     ref: {kind: field, field: PERMIT_NO}
     points_only: true
+    covers:
+      roads: local
+      said: >-
+        Approved and currently issued right-of-way construction permits. Limited to
+        projects that will affect roadway traffic
+      at: "https://www.arcgis.com/sharing/rest/content/items/c3d7b38b0ed54ea7b68b89361adc49eb?f=json"
+      read_on: 2026-12-25
+      places: [tiger:place:2148006, tiger:county:21111]
     licence: {id: null, read_on: 2026-10-28, from: "https://services1.arcgis.com/79kfd2K6fskCAkyg/arcgis/rest/services/Louisville_KY_ROW_Construction_Permits_new/FeatureServer/0?f=json"}
     survey: {read_on: 2026-10-28, rows: 286, updated: 2026-10-25, max_staleness_days: 14}
 
@@ -371,8 +474,44 @@ adopted:
     label: {kind: field, field: ROADWAY}
     where: "STATUS = 'CLOSED'"
     points_only: true
+    covers:
+      roads: state
+      said: >-
+        the layer is the state highway agency's own, and names no other source of its
+        records
+      at: "https://www.arcgis.com/sharing/rest/content/items/ff96fc208cbc40afbe696435c53df011?f=json"
+      read_on: 2026-12-25
     licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/ff96fc208cbc40afbe696435c53df011?f=json"}
     survey: {read_on: 2026-12-24, rows: 4, updated: 2026-12-22, max_staleness_days: 90}
+
+  # Kansas City, Kansas: the Unified Government's closures (2026-12-25), the lines behind its
+  # "Road Closures App - Public". Of the county, because one government runs the city and it.
+  # The permit layer beside it carries its applicants' addresses and is not read.
+  - name: portal.arcgis.wyandotte-road-closures
+    jurisdiction: tiger:county:20209
+    kind: closures
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /Qo2HHQp8vgPs2wg3/arcgis/rest/services/RoadClosures_public_5a9495bc255d44dfbe577b70aa0b8a8f/FeatureServer/1
+    source: portal_wyandotte
+    zone: America/Chicago
+    geometry: {kind: field, field: geometry}
+    category: *laneimpact
+    start: {kind: field, field: starttime, format: epoch_ms}
+    end: {kind: field, field: endtime, format: epoch_ms}
+    detail: {kind: template, template: "{reason}: {street} ({direction}) {description}"}
+    ref: {kind: field, field: globalid}
+    label: {kind: field, field: street}
+    covers:
+      roads: local
+      said: >-
+        used by public works and public safety staff to maintain an inventory of road
+        closures and communicate closures, blocks, and detours to travelers
+      at: "https://www.arcgis.com/sharing/rest/content/items/d0e8a626c96c490c8e6c4a8686a32b39?f=json"
+      read_on: 2026-12-25
+      places: [tiger:county:20209, tiger:place:2036000]
+    licence: {id: null, read_on: 2026-12-25, from: "https://www.arcgis.com/sharing/rest/content/items/1883f498426f45949b4159757331a1c0?f=json"}
+    survey: {read_on: 2026-12-25, rows: 250, updated: 2026-12-18, max_staleness_days: 30}
 
   # --- park facilities (ADR 0078) -------------------------------------------
   #
@@ -1548,11 +1687,13 @@ refused:
       excavation, construction, detour, work zone, obstruction, event'
     - 'ArcGIS Online items within -94.73,38.98,-94.43,39.22: closure, closures, right of way, obstruction,
       work zone, street use, detour, restriction, excavation, construction, permit'
-    read_on: '2026-10-28'
-    note: no closure, right-of-way or street-use dataset with a geometry and a window. The road-closure
-      layers ArcGIS Online finds inside the box are Liberty's and Unified Government (Kansas City,
-      Kansas) right-of-way permits; Kansas City, Missouri publishes its closures as a web page,
-      which is tier 4.
+    - 'every service of the city''s ArcGIS organisation (1,128): closure, traffic, permit, street, right'
+    - https://maps.kcmo.org/apps/parcelviewer/
+    - https://www.kcmo.gov/ (its road-closure page answers 403)
+    read_on: '2026-12-25'
+    note: no closure, right-of-way or street-use dataset with a geometry and a window. Kansas City,
+      Missouri publishes its closures as a web page, which refuses an automated reader, so its
+      own streets are not checked. Kansas City, Kansas publishes a layer, adopted above.
   - jurisdiction: tiger:place:2938000
     kind: speed_survey
     reason: no_dataset
@@ -1561,6 +1702,36 @@ refused:
     - 'ArcGIS Online items within -94.73,38.98,-94.43,39.22: speed, 85th, traffic count'
     read_on: '2026-10-28'
     note: 'no speed survey: nothing measuring an 85th-percentile speed along a street.'
+
+  # Overland Park, Olathe and Lenexa: beside Kansas City, and not among the fifty.
+  - jurisdiction: tiger:place:2053775
+    kind: closures
+    reason: refused_us
+    checked:
+    - https://maps.opkansas.org/road-closures-map/
+    - https://maps.opkansas.org/mapping/rest/services/Road_Closure/MapServer/0
+    read_on: '2026-12-25'
+    note: the city's own Street Closures layer has what a plan needs, lines and a start and an end,
+      and its firewall answers a query for the days of a run with a 403 block page. A read of the
+      whole layer was served. Asking in another form to get past a block is for the city or a
+      person to allow, so the row is not adopted.
+  - jurisdiction: tiger:place:2052575
+    kind: closures
+    reason: refused_us
+    checked:
+    - https://www.olatheks.gov/robots.txt
+    - 'ArcGIS Online: Olathe, closure, closures, right of way, traffic control'
+    read_on: '2026-12-25'
+    note: the city's site answers 403 to an automated reader, its robots.txt included, and no
+      layer of its closures is published anywhere else.
+  - jurisdiction: tiger:place:2039350
+    kind: closures
+    reason: no_window
+    checked:
+    - https://www.arcgis.com/home/item.html?id=582674826896465b9ddb8b700dbc4c0d
+    read_on: '2026-12-25'
+    note: '''Road Lane Closure'' gives a start and, for an end, words: "Approximately 4 months". Its
+      one row was last edited on 2026-08-03, so an empty answer would not say the streets are open.'
 
   # ColoradoSprings
   - jurisdiction: tiger:place:0816000

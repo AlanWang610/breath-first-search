@@ -11,13 +11,13 @@ work zones, most of them lane closures on highways no pedestrian is on, and one 
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
+from longrun.adapters.base import Covers
 from longrun.adapters.wzdx.client import fetch_feed
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext, AdapterResult
 
 #: Confirmed live and keyless on 2026-09-10: WZDx 4.2, publisher "MCDOT", 115 features.
@@ -34,6 +34,27 @@ class MaricopaClosures:
     tier = 1
     scope = "feed"
     jurisdictions = (MARICOPA_COUNTY,)
+    covers = Covers(
+        roads="both",
+        said=(
+            "the feed names ten sources of its records: ADOT, the county (MCDOT), and the "
+            "cities of Buckeye, Chandler, Goodyear, Mesa, Peoria, Phoenix, Scottsdale and "
+            "Tempe"
+        ),
+        at=URL,
+        read_on=date(2026, 12, 25),
+        places=(
+            "tiger:county:04013",
+            "tiger:place:0407940",
+            "tiger:place:0412000",
+            "tiger:place:0428380",
+            "tiger:place:0446000",
+            "tiger:place:0454050",
+            "tiger:place:0455000",
+            "tiger:place:0465000",
+            "tiger:place:0473000",
+        ),
+    )
     source = "wzdx_maricopa"
     vintage: str | None = None
 

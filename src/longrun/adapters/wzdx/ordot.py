@@ -28,15 +28,14 @@ reaches a URL, a cache key or an error message.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from longrun.adapters.base import AdapterResult
+from longrun.adapters.base import AdapterResult, Covers
 from longrun.adapters.keys import ORDOT
 from longrun.adapters.wzdx.client import fetch_feed, replay_or_refuse
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext
 
 #: Confirmed with a key on 2026-10-28: WZDx 4.0, CC0 1.0, 171 features.
@@ -49,6 +48,12 @@ class OrDotClosures:
     tier = 1
     scope = "feed"
     jurisdictions = ("tiger:state:41",)
+    covers = Covers(
+        roads="state",
+        said="the feed names one source of its records, Oregon-DOT",
+        at=URL,
+        read_on=date(2026, 12, 25),
+    )
     source = "wzdx_ordot"
     key = ORDOT
     vintage: str | None = None

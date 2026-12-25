@@ -28,13 +28,13 @@ its own), so they are complementary rather than redundant, and the registry cons
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
+from longrun.adapters.base import Covers
 from longrun.adapters.wzdx.client import fetch_feed
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext, AdapterResult
 
 #: Confirmed keyless 2026-09-11. The bare host, not `www` - `www.az511.com/api/wzdx` is a
@@ -53,6 +53,19 @@ class AzDotClosures:
     tier = 1
     scope = "feed"
     jurisdictions = ("tiger:state:04",)
+    covers = Covers(
+        roads="both",
+        said=(
+            "the feed names three sources of its records: ERS and RADS, which are the "
+            "state's, and Tucson"
+        ),
+        at=URL,
+        read_on=date(2026, 12, 25),
+        places=(
+            "tiger:state:04",
+            "tiger:place:0477000",
+        ),
+    )
     source = "wzdx_azdot"
     vintage: str | None = None
 
