@@ -152,13 +152,42 @@ def test_a_city_that_stopped_sending_to_a_shared_feed_is_not_covered_by_it() -> 
     assert county.own_roads and county.reason is None
     assert city.checked and not city.own_roads
     assert city.reason == (
-        "county roads only: its own streets are out of date, last sent to this feed on 2024-09-18"
+        "county roads only: its own streets are not known to be current: last sent to this feed on "
+        "2024-09-18"
     )
     assert _short_of([county, city]) == ["county roads only for Kansas City"]
     # A feed of the city's own beside it still answers for it.
     own = Feed("portal.arcgis.kck", KCK.id, _covers("local"), tier=3)
     (city,) = _ask(Shared({KCK.id: "last sent to this feed on 2024-09-18"}), own, about=(KCK,))
     assert city.own_roads
+
+
+class Old(Feed):
+    def fetch(self, *_: Any) -> AdapterResult:
+        return AdapterResult(stopped="it was last updated on 2026-09-11")
+
+
+def test_a_feed_that_stands_still_clears_nothing_of_anywhere() -> None:
+    state = Old("wzdx.kdot", "tiger:state:20", _covers("state"))
+    kansas, kck = _ask(state)
+    assert kansas.checked and not kansas.own_roads
+    assert kansas.reason == (
+        "only a feed not known to be current: it was last updated on 2026-09-11"
+    )
+    assert _short_of([kansas, kck]) == [
+        "only a feed not known to be current for Kansas and Kansas City"
+    ]
+    # Beside a live one it adds nothing, and the live one's answer stands.
+    city = Feed("portal.arcgis.kck", KCK.id, _covers("local"), tier=3)
+    kansas, kck = _ask(state, city)
+    assert kck.own_roads and not kansas.own_roads
+
+
+def test_a_feed_that_says_what_it_leaves_out_is_held_to_that_and_not_to_its_envelope() -> None:
+    """The National Park Service's is dated January 2024, and its records are of this month."""
+    parks = Old("wzdx.nps", KCK.id, _covers("local", without="parks that send it nothing"))
+    (answer,) = _ask(parks, about=(KCK,))
+    assert answer.reason == "only some closures (parks that send it nothing)"
 
 
 def test_no_source_here_claims_a_place_its_publisher_does_not_report_on() -> None:
