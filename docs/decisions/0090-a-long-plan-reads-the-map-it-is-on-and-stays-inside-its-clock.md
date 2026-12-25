@@ -70,9 +70,15 @@ of itself says so.
 
 **A crew is offered one car park a kilometre**, the best one, and told how many there are.
 
-**A long line is matched in overlapping pieces of about 10 km, eight at once.** The turns are the
-same as the whole match's on 78 and 82 km lines. 6 of 662 way ids differed on one and none on
-the other. Whole, the match of the second did not finish in time on a busy machine.
+**A long line is matched whole, in one request.** For a while it was cut into pieces of about
+10 km, eight at once, because one match of 82 km had taken 79 s. That was a server still busy with
+a search nobody was waiting for, which it is now told to stop. Whole, lines of 45 to 112 km
+take 2 to 7 s on a loaded machine, and four of 107 km at once take 7 s each. The pieces took 1 to 2
+s and were wrong: joined by distance, a 55.6 km line lost 6.4 km and the turns there with it.
+Joined by the corners two pieces both drew, 15 lines of 15 to 112 km had the same ways, and one
+still lacked a turn. The server splits a street wherever a point of the line falls on it, and says
+a turn by the splits around it, so a line that comes back past a corner is told another turn there
+than a piece with one pass. No join mends that.
 
 **A staged region answers for a route that is mostly in it.** What is past the edge is reported
 missing. With `--remote-rasters` it must hold the whole route, since the rest can be read.

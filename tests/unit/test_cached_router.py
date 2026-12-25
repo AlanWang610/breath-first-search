@@ -15,6 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from longrun.core.data.cache import STATIC_DAY, CacheMiss, SqliteCache, args_hash
@@ -451,11 +452,32 @@ def test_what_a_graph_holds_is_recorded_for_that_graph_and_not_for_an_unnamed_on
         assert engine.asked == asked
 
 
-def test_a_long_match_is_charged_for_every_request_it_makes(cache: Any) -> None:
-    points = [RoutePoint(lat=38.0 + i * 0.01, lon=-94.0, cum_dist_m=i * 1112.0) for i in range(41)]
+def test_a_long_line_is_matched_whole_and_in_one_request(
+    cache: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In pieces, a 55.6 km line lost 6.4 km where they were joined and the turns there with it.
+    Joined cleanly, a line that came back past a corner was still told one turn too few."""
+    points = [
+        RoutePoint(lat=38.0 + i * 0.0002, lon=-94.0, cum_dist_m=i * 22.2) for i in range(4_000)
+    ]
+    sent: list[int] = []
+
+    def post(url: str, *, content: bytes, **_: Any) -> httpx.Response:
+        sent.append(content.count(b"<trkpt"))
+        path = {
+            "points": {"coordinates": [[p.lon, p.lat] for p in points]},
+            "instructions": [{"sign": 0, "text": "Continue", "interval": [0, 3_999]}],
+            "details": {"osm_way_id": [[0, 3_999, 7]]},
+        }
+        return httpx.Response(200, json={"paths": [path]}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
     budget = Budget()
-    CachedRouter(FakeEngine(), cache, budget, graph="g").map_match(Route(id="t", points=points))
-    assert budget.api_calls_used == 4
+    router = CachedRouter(GraphHopperRouter("http://here"), cache, budget, graph="g")
+    line = Route(id="t", points=points, source="generated")
+    assert set(router.map_match(line)[1]) == {7}
+    assert router.match_cues(line).checked
+    assert sent == [4_000, 4_000] and budget.api_calls_used == 2
 
 
 def test_a_detour_between_two_ends_in_one_place_is_no_detour(cache: Any) -> None:
