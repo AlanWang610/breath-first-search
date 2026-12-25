@@ -86,6 +86,10 @@ than a piece with one pass. No join mends that.
 **A staged region answers for a route that is mostly in it.** What is past the edge is reported
 missing. With `--remote-rasters` it must hold the whole route, since the rest can be read.
 
+**A database that goes away in the middle of a plan is a source that did not answer.** What was
+read from it is kept, it is not asked again, and the sheet says so once. So is one with no tables
+in it. Either ended the plan with a traceback before.
+
 **A round is priced by what a round takes**: the first by the first pass less what the plan now
 holds, and the rest by the slowest seen. 15 s are kept back for the write-up. A detour that
 runs out is set aside and the sheet does not say the kept line went unscored.

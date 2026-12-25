@@ -6,17 +6,19 @@ nowhere: an 88 km plan came back with no flags because no scorer had a layer to 
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import geopandas as gpd
 import pytest
+from psycopg.errors import OperationalError, UndefinedTable
 from shapely.geometry import LineString, Point
 
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, LayerNotFound
 from longrun.core.data.frames import frame_tags, tagged_rows
-from longrun.core.data.live import RegionLayerStore
+from longrun.core.data.live import RegionLayerStore, RegionSource, RegionTimetable
 from longrun.core.geo.segments import corridor
 from longrun.core.models.context import Budget
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
@@ -165,3 +167,84 @@ def test_a_corridor_with_nothing_in_it_still_has_the_layers_columns() -> None:
     store = _store(_Tables())
     found = store.points_in_corridor(corridor(_route(-90.0, -89.99)), [])
     assert found.empty and "kind" in found.columns
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (OperationalError("server closed the connection"), "stopped answering"),
+        (UndefinedTable('relation "meta.layer_vintage" does not exist'), "no tables to read"),
+    ],
+)
+def test_a_database_that_goes_away_leaves_what_was_read_and_says_so_once(
+    error: Exception, said: str
+) -> None:
+    """Either one ended the plan with a traceback."""
+    notes: list[str] = []
+    tables = _Tables()
+    source = RegionSource("kcmetro", notes.append)
+    store = RegionLayerStore(connection=None, region="kcmetro", source=source)
+    store._db = tables  # type: ignore[assignment]
+    here = corridor(_route(-94.505, -94.475))
+    assert len(store.points_in_corridor(here, [])) == 2
+
+    asked: list[str] = []
+
+    def gone(layer: str, *_: Any, **__: Any) -> Any:
+        asked.append(layer)
+        raise error
+
+    tables.fetch = tables.has_layer = gone  # type: ignore[method-assign]
+    for _ in range(2):
+        with pytest.raises(LayerNotFound, match=said):
+            store.points_in_corridor(corridor(_route(-94.505, -94.395)), [])
+    assert not store.has_layer("parks") and store.vintage("parks") is None
+    assert len(store.points_in_corridor(here, [])) == 2, "what was read is still there"
+    assert asked == ["amenities"], "and nobody waits for the database again"
+    assert len(notes) == 1 and said in notes[0] and "kcmetro" in notes[0]
+
+    board = RegionTimetable(None, present=True, source=source).board(
+        "kc:1", datetime(2026, 9, 5, 9), utc_offset_hours=-5
+    )
+    assert not board.checked and said in str(board.reason)
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_database_without_the_region_in_it_is_said_and_not_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: bool
+) -> None:
+    """A database somebody made and never built a region in, and one that is there but not whole."""
+
+    class Connection:
+        def cursor(self) -> Any:
+            return self
+
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *_: Any) -> None: ...
+
+        def execute(self, sql: str, *_: Any) -> None:
+            if broken or "meta.layer_vintage" in sql:
+                raise UndefinedTable('relation "meta.layer_vintage" does not exist')
+
+        def fetchone(self) -> Any:
+            return (None,)
+
+        def fetchall(self) -> list[Any]:
+            return []
+
+        def close(self) -> None: ...
+
+    monkeypatch.setenv("LONGRUN_POSTGIS_DSN", "postgresql://localhost/empty")
+    monkeypatch.setattr("psycopg.connect", lambda *_, **__: Connection())
+    pins, budget = SnapshotPins(region="kcmetro"), Budget()
+    ends = [LatLon(lat=39.0, lon=-94.6), LatLon(lat=39.1, lon=-94.5)]
+    assert pin_snapshot(pins, ends, tmp_path, offline=False) is pins
+    with _layers_for(_route(-94.6, -94.5), tmp_path, pins, False, budget, SqliteCache()) as (
+        layers,
+        _,
+    ):
+        with pytest.raises(LayerNotFound):
+            layers.points_in_corridor(corridor(_route(-94.505, -94.475)), [])
+    assert len(budget.degradation) == 1 and "kcmetro" in budget.degradation[0]
