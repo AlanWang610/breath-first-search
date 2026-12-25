@@ -592,6 +592,48 @@ def test_what_two_runs_said_settles_a_draw_and_only_a_draw(
         assert "what you said after earlier runs settled it (scenery)" in said
 
 
+def test_remarks_cost_one_margin_however_many_rounds_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0095. Each detour is a little less comfortable and further off the street, and each is
+    a draw with the line it replaces. The first line is what the search has without remarks."""
+    from longrun.core.models.measurement import SegmentMeasurement
+    from longrun.core.plan.arbitrate import TRADEOFF_MARGIN, score_candidate
+    from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+
+    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
+        segments = segment_route(route, max_len_m=1000.0)
+        moved = [s for s in segments if not _on_the_street(route, s)]
+        flags = []
+        for lon in (-122.40, -122.33, -122.26, -122.19, -122.15):
+            here = next(s for s in segments if route.points[s.end_idx].lon >= lon)
+            flags.append(_flag(here.id, 0.56 if here in moved else 0.5))
+        off_street = SegmentMeasurement(
+            segment_id=ROUTE_SUMMARY_ID,
+            values={"off_street_fraction": len(moved) / len(segments)},
+        )
+        scored = _scored(route, flags)
+        scored.results.append(ScorerResult(name="scenery", measurements=[off_street]))
+        return scored
+
+    monkeypatch.setattr(loop, "score_once", fake)
+
+    def comfort(runs: int) -> tuple[float, int]:
+        ctx = _likes_the_next_street(_ctx(tmp_path), runs)
+        outcome = plan_route(
+            _request(), ctx, start_at=START, route=_route(), router=StubRouter(), max_rounds=5
+        )
+        plan = outcome.plan
+        assert plan is not None
+        made = score_candidate("x", plan.results, plan.segments, plan.route.length_m)
+        return made.tier_key()[-1], sum("earlier runs" in t.comparison for t in plan.trade_offs)
+
+    without, none = comfort(1)
+    leaned, settled = comfort(2)
+    assert none == 0 and settled >= 1
+    assert 0 < leaned - without < TRADEOFF_MARGIN
+
+
 def test_a_stored_scratchpad_holds_no_question(tmp_path: Path, tied: None) -> None:
     """Nothing is waiting on the runner, so nothing about a question is persisted."""
     outcome = plan_route(

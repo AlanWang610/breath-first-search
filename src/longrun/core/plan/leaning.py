@@ -68,11 +68,28 @@ def costs(
     return out
 
 
-def settle(field: Sequence[Candidate], taken: str) -> tuple[Candidate, str] | None:
+def given_up(kept: Candidate, taken: Candidate, present: Candidate, so_far: float) -> float:
+    """The comfort remarks have cost once `kept` is the line, against the best without them.
+
+    `taken` is what the tier key chose this round. The `present` line was itself `so_far` worse
+    than the best line on record, so that one is still the best unless `taken` beats it. It is kept
+    as a difference because a new start hour scores every line again.
+    """
+    best = taken.tier_key()
+    if best[:_COMFORT] == present.tier_key()[:_COMFORT]:
+        best = min(best, (*best[:_COMFORT], present.tier_key()[_COMFORT] - so_far))
+    return max(0.0, kept.tier_key()[_COMFORT] - best[_COMFORT])
+
+
+def settle(
+    field: Sequence[Candidate], taken: str, so_far: float = 0.0
+) -> tuple[Candidate, str] | None:
     """The line to take instead of `taken`, and the topics that settled it. `None` to keep it.
 
     `taken` is what the tier key chose, so nothing here can prefer a line with one hard flag more,
-    or a worse safety or heat score, or one that is clearly less comfortable.
+    or a worse safety or heat score, or one that is clearly less comfortable. `field` starts with
+    the present line, and `so_far` is what `given_up` said of it: the margin is the whole search's,
+    so rounds that each give up a little cannot add up to more than one.
     """
     best = next(each for each in field if each.label == taken)
     key = best.tier_key()
@@ -80,10 +97,12 @@ def settle(field: Sequence[Candidate], taken: str) -> tuple[Candidate, str] | No
         each
         for each in field
         if each.tier_key()[:_COMFORT] == key[:_COMFORT]
-        and abs(each.tier_key()[_COMFORT] - key[_COMFORT]) < TRADEOFF_MARGIN
+        and given_up(each, best, field[0], so_far) < TRADEOFF_MARGIN
     ]
+    if len(drawn) < 2 or best not in drawn:
+        return None
     shared = set.intersection(*(set(each.leans) for each in drawn))
-    if len(drawn) < 2 or not shared:
+    if not shared:
         return None
 
     def against(line: Candidate) -> float:

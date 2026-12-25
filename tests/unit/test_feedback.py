@@ -43,7 +43,7 @@ from longrun.core.pacing.curves import PacingCurves
 from longrun.core.pacing.history import Activity, TrackPoint
 from longrun.core.pacing.model import pacing_model
 from longrun.core.plan.arbitrate import Candidate, TierScore
-from longrun.core.plan.leaning import costs, settle
+from longrun.core.plan.leaning import costs, given_up, settle
 from longrun.core.plan.versions import store_plan
 from longrun.core.preferences.feedback import Account, read, temperature
 from longrun.core.preferences.remarks import (
@@ -276,6 +276,23 @@ def test_a_leaning_settles_a_draw_and_outranks_nothing() -> None:
     assert settle([kept, _candidate("b", 1.0, nearer, hard=1)], "original") is None
     assert settle([kept, _candidate("b", 1.0, {"hills": 0.399})], "original") is None, "noise"
     assert settle([kept, _candidate("b", 1.0, {})], "original") is None, "not measured on b"
+
+
+def test_the_margin_is_what_is_left_of_it_after_earlier_rounds() -> None:
+    """The present line gave up 0.1 already, so another 0.1 is past the search's one margin."""
+    here = _candidate("original", 1.1, {"hills": 0.4})
+    nearer = _candidate("b", 1.2, {"hills": 0.1})
+    assert settle([here, nearer], "original") is not None
+    assert settle([here, nearer], "original", 0.1) is None
+    close = _candidate("b", 1.14, {"hills": 0.1})
+    assert settle([here, close], "original", 0.1) is not None
+    assert given_up(close, here, here, 0.1) == pytest.approx(0.14)
+    # A line better than the best on record is the new one to measure from.
+    better = _candidate("c", 0.9, {"hills": 0.4})
+    assert given_up(better, better, here, 0.1) == 0.0
+    assert given_up(here, better, here, 0.1) == pytest.approx(0.2)
+    safer = _candidate("original", 0.5, {"hills": 0.4}, hard=1)
+    assert given_up(here, here, safer, 0.1) == 0.0, "worse in a tier above, so not the best"
 
 
 def test_a_line_s_cost_is_what_it_has_of_what_was_said() -> None:

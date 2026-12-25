@@ -32,7 +32,9 @@ places read it:
 
 - **Between lines the loop is already comparing.** Only on a draw: every tier above comfort equal, and
   comfort within the margin §8.4's close calls use (0.15). The line with less of what the runner has
-  complained of is taken, and the sheet's close call says that this settled it.
+  complained of is taken, and the sheet's close call says that this settled it. The margin belongs to
+  the search and not to the round: it is measured from the best line the search would have had without
+  remarks. Measured from each round's own line, five rounds in a test gave up 0.43.
 - **Between start hours in a window**, for sun, after every other measure ties and before "the earliest".
 
 "Busier roads are fine" is no reason to choose a busier road. On the topics that say what a runner puts

@@ -346,6 +346,7 @@ def plan_route(
             began = ctx.budget.elapsed_s
             winner, scored = _arbitrate(
                 pad,
+                search,
                 request,
                 ctx,
                 start_at=start_at,
@@ -447,6 +448,8 @@ class _Search:
     tries: int = 0
     #: Why the router may not be asked again, once a ceiling has said so (scope 6.4).
     spent: str | None = None
+    #: Comfort the present line gave up to the runner's remarks (`leaning.given_up`).
+    leaned: float = 0.0
     start_choice: StartChoice | None = None
 
     def saw_pass(self, seconds: float) -> None:
@@ -1019,6 +1022,7 @@ def _nearest(route: Route, point: LatLon) -> LatLon:
 
 def _arbitrate(
     pad: Scratchpad,
+    search: _Search,
     request: PlanRequest,
     ctx: ScorerContext,
     *,
@@ -1092,9 +1096,9 @@ def _arbitrate(
 
     adopted = _adopted(decision.winner, field)
     trade_off = decision.trade_off
-    if settled := leaning.settle(field, adopted or "original"):
+    best = nearer = next(each for each in field if each.label == (adopted or "original"))
+    if settled := leaning.settle(field, best.label, search.leaned):
         nearer, topics = settled
-        best = next(each for each in field if each.label == (adopted or "original"))
         trade_off = TradeOff(
             segment_id=segment_id,
             option_a=best.label,
@@ -1103,6 +1107,7 @@ def _arbitrate(
             f"said after earlier runs settled it ({topics})",
         )
         adopted = None if nearer.label == "original" else nearer.label
+    search.leaned = leaning.given_up(nearer, best, field[0], search.leaned)
     if trade_off is not None:
         pad.trade_offs.append(trade_off.model_copy(update={"chosen": adopted or "original"}))
     assert pad.route is not None
