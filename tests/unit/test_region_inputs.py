@@ -147,7 +147,7 @@ class _Cursor:
         return ("meta.layer_vintage",)
 
     def fetchall(self) -> list[Any]:
-        return self.rows
+        return self.rows if "meta.layer_vintage" in self.sql else []
 
 
 class _Connection:
