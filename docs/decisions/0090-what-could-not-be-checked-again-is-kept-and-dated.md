@@ -85,8 +85,8 @@ closure only the city publishes, and one agency's silence held a closure another
   waited for until it answers, however many passes fail for the same reason.
 * A source can answer and have nothing for one street. That ground is `unread_m`, and an old
   flag there stays.
-* Check 6 cannot pass while a feed that answered before is silent, whether or not it had
-  flagged anything.
+* Check 6 cannot pass while a feed that covers the route is silent, whether or not it had
+  flagged anything, and whether or not it has ever answered (ADR 0013, addendum).
 * A plan stored before this names neither. A feed that fails now, and that the old answer does
   not name among its failures, may have raised any of that place's flags, so they all stay.
 
@@ -128,8 +128,6 @@ side to be wrong on, and there are places where it shows:
   asked the lower one again.
 * In a plan stored before `ground_m`, a stretch of several segments is known by its first. An
   edit that replaces only that one takes the flag with it.
-* A feed that has never answered is not waited for. A first plan takes another feed's answer for
-  the place (ADR 0013), and check 6 can pass on it.
 * A closure or a gate met twice is tested at the hour of the nearer pass alone.
 * The distances written in a kept flag's `detail` are those of the line it was found on.
 * A line turned round keeps nothing. The side of the road, the hours and the light all differ.

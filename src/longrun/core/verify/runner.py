@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from longrun.core.geo.unmoved import LEFT_M
+from longrun.core.models.features import is_a_reading
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import FlagKind, ScorerResult
 from longrun.core.models.request import PlanRequest
@@ -56,12 +57,17 @@ def _silent(result: ScorerResult, kind: str) -> bool:
 
 
 def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str]:
-    """Jurisdictions a scorer could not check, named for a skip reason (ADR 0013).
+    """What a scorer was not told, as the parts of a skip reason (ADR 0013).
 
     Separate from `requires=` on purpose. `requires` throws the whole answer away when any
     entry of the kind is unchecked, which is right for check 8 - a crossing whose
     signalization was never known cannot be judged at all - and wrong for check 6, where a
     closure that *was* found is a fact regardless of who else stayed silent.
+
+    **By feed as well as by place.** A place is checked when any of its feeds answered, and
+    each publishes closures the others do not. So a feed that was asked and gave no answer is
+    named, whoever answered beside it, and whether it has ever answered or not. So is one that
+    could not be asked for want of a key, which is a different thing to put right.
 
     **A tier-4 answer is unanswered here** (M22.7). A model's reading of a page cannot fail
     a route - `MIN_HARD_FLAG_TIER` keeps its records soft - and it must not clear one
@@ -71,20 +77,28 @@ def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str
     result = next((r for r in results if r.name == scorer), None)
     if result is None:
         return []
-    unanswered = [
-        (entry.jurisdiction or entry.source) + (" (read only at tier 4)" if entry.checked else "")
-        for entry in result.coverage
-        if entry.kind == kind and (not entry.checked or entry.tier == 4)
-    ]
-    # And a feed that answered an earlier pass and not this one, where another feed answered
-    # for the same place: that one's word is not this one's.
-    quiet = [entry for entry in result.unrenewed if entry.kind == kind]
-    unanswered += [
-        f"{', '.join(entry.heard)} in {entry.jurisdiction or 'one place'}"
-        for entry in quiet
-        if entry.jurisdiction not in unanswered
-    ]
-    return unanswered
+    entries = [entry for entry in result.coverage if entry.kind == kind]
+    unplaced = "a place whose agency is not known"
+    places = {
+        (entry.jurisdiction or unplaced) + (" (read only at tier 4)" if entry.checked else "")
+        for entry in entries
+        if not entry.checked or entry.tier == 4
+    }
+    keyless = {name for entry in entries for name in entry.keyless if not is_a_reading(name)}
+    silent = {name for entry in entries for name in entry.silent if not is_a_reading(name)}
+    # And one that answered an earlier pass and was not even asked in this one.
+    for entry in (entry for entry in result.unrenewed if entry.kind == kind):
+        # Plans stored before `answered` do not always say which feed it was.
+        known = {name for name in entry.heard if name != entry.subject and not is_a_reading(name)}
+        silent |= known
+        if not known:
+            places.add(entry.jurisdiction or unplaced)
+    parts = (
+        ("no source answered for", places),
+        ("no answer from", silent - keyless),
+        ("switched off, with no key set for it:", keyless),
+    )
+    return [f"{said} {', '.join(sorted(names))}" for said, names in parts if names]
 
 
 def gpx_verify(

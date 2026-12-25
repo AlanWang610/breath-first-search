@@ -212,6 +212,11 @@ def source_name(adapter: str, jurisdiction: str) -> str:
     return f"{EXTRACTION}:{jurisdiction}" if adapter == EXTRACTION else adapter
 
 
+def is_a_reading(source: str) -> bool:
+    """Whether a source is the reading of a page, which no feed is."""
+    return source.partition(":")[0] == EXTRACTION
+
+
 def render_attempts(attempts: tuple[Attempt, ...], *, checked: bool) -> str | None:
     """The one sentence a coverage entry carries about everything that did not answer.
 
@@ -310,6 +315,13 @@ class JurisdictionAnswer(BaseModel):
             providers=self.providers,
             answered=self.asked(True),
             silent=self.asked(False),
+            keyless=tuple(
+                dict.fromkeys(
+                    source_name(a.adapter, self.jurisdiction)
+                    for a in self.attempts
+                    if a.outcome == "skipped"
+                )
+            ),
         )
 
 

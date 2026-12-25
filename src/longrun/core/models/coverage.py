@@ -57,6 +57,8 @@ class CoverageEntry(BaseModel):
     #: a closure only the city publishes is not cleared by the state's feed (ADR 0090).
     answered: tuple[str, ...] = ()
     silent: tuple[str, ...] = ()
+    #: Those of `silent` that were never asked, because a key they need is not set here.
+    keyless: tuple[str, ...] = ()
 
     @property
     def subject(self) -> str:

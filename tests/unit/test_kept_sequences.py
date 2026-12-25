@@ -103,9 +103,6 @@ class World:
     word: dict[tuple[str, str], set[tuple[int, bool]]] = field(default_factory=dict)
     #: Scorer -> the ground its sources have all answered about since it came on the line.
     seen: dict[str, set[int]] = field(default_factory=dict)
-    #: The feeds that have answered at least once. One that never has is not waited for: a
-    #: first plan takes another feed's answer for the place (ADR 0013), and so does this.
-    known: set[str] = field(default_factory=set)
     story: list[str] = field(default_factory=list)
     #: How many points a block is drawn with. Another number is the same street.
     points: int = 5
@@ -141,8 +138,7 @@ class World:
 
     def all_answer(self, name: str) -> bool:
         needs = next(needs for scorer, needs in CHECKS.values() if scorer == name)
-        waited = [n for n in needs if n not in FEEDS or n in self.known]
-        return all(map(self.live, waited)) and (name != "closures" or bool(self.known))
+        return all(map(self.live, needs))
 
     def turn(self) -> set[str]:
         """Something happens. The scorers that are asked about it."""
@@ -192,8 +188,6 @@ class World:
         for (name, code), (block, needs) in MAPPED.items():
             if name in asked and all(self.live(n) for n in needs):
                 self.word["map", code] = where(block) if self.said["map", code] else set()
-        if "closures" in asked:
-            self.known |= set(filter(self.live, FEEDS))
         for name, _ in CHECKS.values():
             if name in asked and self.all_answer(name):
                 self.seen[name] = on

@@ -243,7 +243,8 @@ def check_6_no_active_closures(
     says, so partial coverage must not discard it — which is what judging by `requires=`
     alone would do, since that skips whenever *any* entry of the kind is unchecked. But a
     route where two of four jurisdictions have no adapter has not been cleared either, and
-    reporting `passed` there is the vacuous pass this check exists to avoid.
+    reporting `passed` there is the vacuous pass this check exists to avoid. Nor has one where
+    a feed that covers it gave no answer: `unanswered` is what was not heard, and from whom.
     """
     if closure_offenders is None:
         return _skip(6, "no_active_closures", "no closure data available for this route")
@@ -253,7 +254,7 @@ def check_6_no_active_closures(
         return _skip(
             6,
             "no_active_closures",
-            f"no closure adapter for {', '.join(sorted(unanswered))}",
+            f"not checked for every closure: {'; '.join(unanswered)}",
         )
     return _result(6, "no_active_closures", [])
 

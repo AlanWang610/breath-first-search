@@ -1191,7 +1191,7 @@
       "name": "no_active_closures",
       "number": 6,
       "offenders": 0,
-      "status": "passed"
+      "status": "skipped"
     },
     {
       "name": "distance_in_tolerance",

@@ -33,17 +33,17 @@ transit stops_in_corridor      0    stop_density stops 0, signals 0, gates 0
 crossings                      0    no crossing node of any kind in 10 km
 hazards                       13    possible_water_crossing, all 13 from NHD flowlines
 closures jurisdictions         5    5 answered, 0 unanswered, all tier 1, 0 closures found
-check 6 no_active_closures passed   every other golden in the suite SKIPS this check
+check 6 no_active_closures skipped  for one feed alone: wzdx.nps, which has no key here
 sun_exposure svf           0.966    shaded_fraction 0.092, terrain only
 cell_coverage segments         0    ABSENT, naming the download rather than a key
 ```
 
-**Check 6 passing is the headline.** `no_active_closures` is `skipped` on all six older
-routes, because ADR 0013's rule is fail beats skip beats pass and a route with any unasked
-jurisdiction has not been cleared. `kc-stateline` skips it with four of nine unasked;
-`bay-urban` and `phoenix-heat` skip it with *every* jurisdiction unasked. This is the first
-route whose jurisdictions were all answered by a real feed, so it is the only one that
-exercises the passing branch.
+**Every jurisdiction is answered for, and check 6 still skips.** ADR 0013's rule is fail beats
+skip beats pass. `kc-stateline` skips it with four of nine jurisdictions unasked; `bay-urban` and
+`phoenix-heat` skip it with *every* one unasked. Here MoDOT's feed answers for all five, and until
+2026-12-25 that passed. But the Riverways are also covered by the National Park Service's own
+feed, which publishes closures MoDOT does not, and it is switched off for want of a key. The
+check now names it (ADR 0013, addendum). It is the only golden where that is the whole reason.
 
 **The three zeros are three different facts and the sheet keeps them apart.** `crossings: 0`
 and `stop_density.stops: 0` are measurements — `nodes` was frozen, read, and holds 7 features
