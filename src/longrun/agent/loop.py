@@ -78,6 +78,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.routing import CueSheet
     from longrun.core.plan.arbitrate import Candidate, RankedFlag
     from longrun.core.plan.pipeline import ScoredRoute
+    from longrun.core.preferences.floors import SafetyFloors
     from longrun.core.routing.base import CostingModel, Router
     from longrun.core.routing.custom_model import DrawnWith
 
@@ -563,7 +564,12 @@ def _fresh(
         plan_id=plan_id,
         job_id=uuid.uuid4().hex[:12],
         request=request,
-        profile=_overridden(profile if profile is not None else Profile(), request, manifest),
+        profile=_overridden(
+            profile if profile is not None else Profile(),
+            request,
+            manifest,
+            None if ctx is None else ctx.standing.floors,
+        ),
         policy=policy_for(request, custom_model, ctx, route),
         locked=list(request.locked),
         manifest=manifest,
@@ -571,7 +577,10 @@ def _fresh(
 
 
 def _overridden(
-    profile: PreferenceProfile, request: PlanRequest, manifest: Manifest
+    profile: PreferenceProfile,
+    request: PlanRequest,
+    manifest: Manifest,
+    floors: SafetyFloors | None = None,
 ) -> PreferenceProfile:
     """Scope 6.1's per-run overrides, applied to this plan and never to the disk.
 
@@ -583,10 +592,18 @@ def _overridden(
 
     A floor violation degrades rather than raises: scope 6.3 lets a runner *raise* a floor
     and not lower one, and a refused override is a thing to tell them, not a reason to
-    refuse the plan.
+    refuse the plan. One past a floor the runner raised themselves is applied and changes
+    nothing, and that is said here as it is where a preference is saved.
     """
+    from longrun.core.preferences.floors import past_a_floor
+
     applied, notes = apply_each_override(profile, request.overrides)
     manifest.degradation.extend(notes)
+    for axis in sorted({key.partition(".")[0] for key in request.overrides}):
+        value = getattr(getattr(applied, axis, None), "value", None)
+        if floors is not None and isinstance(value, int | float):
+            said = past_a_floor(axis, value, floors)
+            manifest.degradation.extend([said] if said else [])
     return applied
 
 

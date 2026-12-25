@@ -36,6 +36,8 @@ from longrun.core.models.plan import Observation, Plan
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.pipeline import ScoredRoute
 from longrun.core.plan.scratchpad import Scratchpad
+from longrun.core.preferences.floors import SafetyFloors
+from longrun.core.preferences.standing import Standing
 from longrun.core.preferences.store import load_defaults
 
 START = datetime(2026, 3, 15, 7, 30)
@@ -465,6 +467,20 @@ def test_an_override_that_lowers_a_safety_floor_is_refused_and_said_to_be(
     pad = outcome.scratchpad
     assert pad.profile.traffic_tolerance.value == 2, "the floor was lowered"
     assert any("refused" in note for note in pad.manifest.degradation)
+
+
+def test_an_override_past_a_floor_the_runner_raised_says_the_floor_is_stricter(
+    tmp_path: Path, improving: None
+) -> None:
+    """ "Applied to this plan" read as though the plan used it, and the plan used the floor."""
+    ctx = _ctx(tmp_path)
+    ctx.standing = Standing(floors=SafetyFloors(dry_gap_hard_min=60))
+    for asked, said in ((80, True), (50, False)):
+        request = _request().model_copy(update={"overrides": {"water_gap_max_min": asked}})
+        outcome = plan_route(request, ctx, start_at=START, route=_route(), router=StubRouter())
+        notes = outcome.scratchpad.manifest.degradation
+        assert any("overrides applied" in note for note in notes)
+        assert any("your floor dry_gap_hard_min is 60 min" in note for note in notes) is said
 
 
 # --- the cap ------------------------------------------------------------------
