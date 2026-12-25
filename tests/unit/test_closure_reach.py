@@ -30,7 +30,11 @@ KCK = Jurisdiction(
     within=("tiger:state:20", "tiger:county:20209"),
 )
 PARK = Jurisdiction(
-    id="padus:CNTY:20", level="park", name="A park", within=("tiger:state:20",), source="padus"
+    id="padus:CNTY:20:johnson-county",
+    level="park",
+    name="A park",
+    within=("tiger:state:20",),
+    source="padus",
 )
 
 

@@ -41,7 +41,7 @@ def candidates(tmp_path: Path) -> Path:
     pytest.importorskip("pydantic_ai")
     path = tmp_path / "candidates.yaml"
     target = Target(
-        jurisdiction="padus:CITY:29",
+        jurisdiction="padus:CITY:29:city-of-kansas-city",
         name="Neighborhood 407",
         kinds=["trail_status", "access_hours"],
         extent={"bbox": [-94.66, 39.01, -94.55, 39.08]},
@@ -78,7 +78,7 @@ def test_a_candidate_is_adopted_as_a_row_and_the_comments_survive(
     assert book.failures == []
     (row,) = book.adopted
     assert (row.jurisdiction, row.url, row.found_by, row.zone) == (
-        "padus:CITY:29",
+        "padus:CITY:29:city-of-kansas-city",
         URL,
         "discovery",
         "America/Chicago",
@@ -94,7 +94,7 @@ def test_a_row_that_would_not_load_is_not_written(pages_file: Path) -> None:
     result = _invoke(
         "adopt",
         "--jurisdiction",
-        "padus:CITY:29",
+        "padus:CITY:29:city-of-kansas-city",
         "--url",
         "http://insecure.example/",
         "--publisher",
@@ -189,7 +189,7 @@ def test_the_list_appends_under_an_empty_list(pages_file: Path) -> None:
     _invoke(
         "refuse",
         "--jurisdiction",
-        "padus:PVT:29",
+        "padus:PVT:29:ewing-marion-kauffman",
         "--bbox",
         "-94.66,39.01,-94.55,39.08",
         "--kinds",

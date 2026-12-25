@@ -8,7 +8,8 @@
 #
 # An adopted row:
 #   status: adopted
-#   jurisdiction: padus:NPS            # exact id; a non-federal PAD-US code needs its state
+#   jurisdiction: padus:NPS            # exact id; a park that is not federal is filed under
+#                                      # its own manager: padus:CITY:20:city-of-shawnee
 #   extent: {nps_unit: ozar}           # or {bbox: [west, south, east, north]}; required for padus
 #   publisher: Ozark National Scenic Riverways
 #   url: https://...                   # https only
@@ -22,7 +23,7 @@
 #
 # A refused row:
 #   status: refused
-#   jurisdiction: padus:CITY:29
+#   jurisdiction: padus:CITY:29:city-of-kansas-city
 #   extent: {bbox: [...]}
 #   kind: closures
 #   reason: no_page                    # no_page | pdf_only | script_rendered | not_the_manager
@@ -73,7 +74,7 @@ pages:
     note: Riverways land PAD-US files under another federal manager; the Riverways' own pages draw their
       alerts and hours by script, and their HTML states none of them
   - status: refused
-    jurisdiction: padus:CITY:29
+    jurisdiction: padus:CITY:29:city-of-kansas-city
     extent:
       bbox: [-94.66, 39.01, -94.55, 39.08]
     kind: trail_status
@@ -83,7 +84,7 @@ pages:
     note: Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan
       could read it
   - status: refused
-    jurisdiction: padus:CITY:29
+    jurisdiction: padus:CITY:29:city-of-kansas-city
     extent:
       bbox: [-94.66, 39.01, -94.55, 39.08]
     kind: access_hours
@@ -93,7 +94,7 @@ pages:
     note: Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan
       could read it
   - status: refused
-    jurisdiction: padus:PVT:29
+    jurisdiction: padus:PVT:29:ewing-marion-kauffman
     extent:
       bbox: [-94.66, 39.01, -94.55, 39.08]
     kind: trail_status
@@ -102,7 +103,7 @@ pages:
     read_on: '2026-12-02'
     note: a private landowner, which publishes nothing a plan may read
   - status: refused
-    jurisdiction: padus:PVT:29
+    jurisdiction: padus:PVT:29:ewing-marion-kauffman
     extent:
       bbox: [-94.66, 39.01, -94.55, 39.08]
     kind: access_hours
@@ -111,7 +112,7 @@ pages:
     read_on: '2026-12-02'
     note: a private landowner, which publishes nothing a plan may read
   - status: adopted
-    jurisdiction: padus:NGO:29
+    jurisdiction: padus:NGO:29:nelson-gallery-foundation
     extent:
       bbox: [-94.66, 39.01, -94.55, 39.08]
     publisher: The Nelson-Atkins Museum of Art
@@ -125,7 +126,7 @@ pages:
     note: states the Donald J. Hall Sculpture Park's grounds hours (sunrise to sundown) beside the museum's
       building hours, which tier 4 passes over
   - status: refused
-    jurisdiction: padus:NGO:29
+    jurisdiction: padus:NGO:29:nelson-gallery-foundation
     extent:
       bbox: [-94.66, 39.01, -94.55, 39.08]
     kind: trail_status
@@ -194,7 +195,7 @@ pages:
       portal.nps_hours read at tier 3 and wzdx.nps reads for park roads, each with LONGRUN_NPS_API_KEY;
       the HTML states none of them
   - status: refused
-    jurisdiction: padus:CITY:20
+    jurisdiction: padus:CITY:20:city-of-roeland-park
     extent:
       bbox: [-94.66, 39.01, -94.55, 39.08]
     kind: trail_status
@@ -216,7 +217,7 @@ pages:
     note: the City of Roeland Park's own page for Granada Park lists its address and amenities and states
       no hours, alerts or closures; no other official page appeared in the search
   - status: refused
-    jurisdiction: padus:CITY:20
+    jurisdiction: padus:CITY:20:city-of-roeland-park
     extent:
       bbox: [-94.66, 39.01, -94.55, 39.08]
     kind: access_hours

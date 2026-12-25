@@ -23,14 +23,20 @@ is scope 3.6 applied to the question of who owns the ground.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from weakref import WeakKeyDictionary
 
 from longrun.core.models.jurisdiction import (
+    FEDERAL_AGENCIES,
+    OTHER_FEDERAL,
+    UNNAMED_MANAGER,
+    UNPLACED_MANAGER,
     Jurisdiction,
     is_federal,
     is_unknown_agency,
+    manager_name,
     padus_id,
     tiger_id,
 )
@@ -49,6 +55,9 @@ LEVELS: tuple[str, ...] = ("state", "county", "place")
 #: How wide a corridor to ask the parks layer with. Wider than the scoring corridor on
 #: purpose - a gate across the trail can sit a few hundred metres off the line.
 PARK_BUFFER_M = 500.0
+
+#: What the loader calls a park PAD-US gives no name.
+UNNAMED_PARK = "unnamed"
 
 #: The share of a place's area a county must hold to count as containing it. TIGER places
 #: and counties are drawn from one topology, so two that merely share an edge intersect in
@@ -92,11 +101,15 @@ def from_tiger_row(
 
 def from_padus_row(
     agency: str | None,
-    name: str,
+    manager: str | None = None,
     agency_type: str | None = None,
     statefp: str | None = None,
 ) -> Jurisdiction | None:
-    """One PAD-US management area as a jurisdiction, or `None` if it names nobody.
+    """Who manages one PAD-US area, as a jurisdiction, or `None` if it names nobody.
+
+    **The manager and not the park.** The record used to take the name of the first park met,
+    so a sheet that meant every city park in Kansas said `Caenen`. `manager` is PAD-US's
+    `Loc_Mang`; which of its parks a line enters is `Jurisdiction.parks`.
 
     `None` rather than an "unknown" jurisdiction, because a park managed by
     nobody-in-particular is not a body an adapter can be registered against, and carrying
@@ -107,10 +120,17 @@ def from_padus_row(
     assert agency is not None  # narrowed by is_unknown_agency
     code = agency.strip().upper()
     within = (tiger_id("state", statefp),) if statefp else ()
+    named = manager_name(manager)
+    if is_federal(code, agency_type) and code != OTHER_FEDERAL:
+        named = FEDERAL_AGENCIES.get(code, code)
+    elif statefp is None and code != OTHER_FEDERAL:
+        named = UNPLACED_MANAGER
+    elif named is None:
+        named = FEDERAL_AGENCIES[code] if code == OTHER_FEDERAL else UNNAMED_MANAGER
     return Jurisdiction(
-        id=padus_id(code, statefp, agency_type),
+        id=padus_id(code, statefp, agency_type, manager),
         level="park",
-        name=name or code,
+        name=named,
         within=within,
         agency=code,
         agency_type=agency_type,
@@ -233,16 +253,24 @@ def jurisdictions_from_frames(
     return _from_frames(boundaries, parks)[0]
 
 
+class ParkRow(NamedTuple):
+    """One park polygon, whose it is, and what it is called."""
+
+    geometry: Any
+    jurisdiction: str
+    park: str | None = None
+
+
 def _from_frames(
     boundaries: GeoDataFrame | None, parks: GeoDataFrame | None
-) -> tuple[list[Jurisdiction], list[tuple[Any, str]]]:
-    """The records, and each park polygon paired with the id it was folded into.
+) -> tuple[list[Jurisdiction], list[ParkRow]]:
+    """The records, and each park polygon with the id it was folded into and its own name.
 
-    The pairs are what `_merged` cannot keep: one `padus:NPS` record stands for every NPS
+    The rows are what `_merged` cannot keep: one `padus:NPS` record stands for every NPS
     unit on the route, so *where* each unit is has to be carried beside it (M18).
     """
     found: dict[str, Jurisdiction] = {}
-    park_rows: list[tuple[Any, str]] = []
+    park_rows: list[ParkRow] = []
     counties = _county_lookup(boundaries)
 
     if boundaries is not None and len(boundaries):
@@ -278,13 +306,20 @@ def _from_frames(
             )
             park = from_padus_row(
                 _column(row, "agency"),
-                _column(row, "name") or "",
+                _column(row, "manager"),
                 _column(row, "agency_type"),
                 statefp,
             )
             if park is not None:
                 found[park.id] = _merged(found.get(park.id), park)
-                park_rows.append((getattr(row, "geometry", None), park.id))
+                called = _column(row, "name")
+                park_rows.append(
+                    ParkRow(
+                        getattr(row, "geometry", None),
+                        park.id,
+                        None if called == UNNAMED_PARK else called,
+                    )
+                )
 
     records = sorted(
         found.values(), key=lambda j: (LEVELS.index(j.level) if j.level in LEVELS else 9, j.id)
@@ -292,9 +327,57 @@ def _from_frames(
     return records, park_rows
 
 
-def park_spans(
-    route: Route, rows: list[tuple[Any, str]]
-) -> dict[str, tuple[tuple[float, float], ...]]:
+def parks_met(
+    route: Route, rows: Sequence[ParkRow]
+) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """By manager, the parks a line enters and those it only passes within `PARK_BUFFER_M`.
+
+    The park the run ends in is first, because it is the one a runner asked for, and the rest
+    are in the order the line comes to them.
+    """
+    from shapely.geometry import LineString, Point
+
+    points = [(p.lon, p.lat) for p in route.points]
+    if len(points) < 2:
+        return {}
+    line, finish = LineString(points), Point(points[-1])
+    entered: dict[str, dict[str, float]] = {}
+    passed: dict[str, dict[str, float]] = {}
+    for geometry, jurisdiction, park in rows:
+        if geometry is None or geometry.is_empty:
+            continue
+        park = park or "a park with no name"
+        try:
+            inside = line.intersection(geometry)
+            if inside.is_empty:
+                at, into = line.project(geometry.representative_point()), passed
+            else:
+                at, into = min(line.project(Point(c)) for c in _coordinates(inside)), entered
+                if geometry.intersects(finish):
+                    at = -1.0
+        except Exception:  # noqa: BLE001, S112 - an invalid park polygon names nothing
+            continue
+        held = into.setdefault(jurisdiction, {})
+        held[park] = min(at, held.get(park, at))
+    out = {}
+    for jurisdiction in {**entered, **passed}:
+        within = _by_distance(entered.get(jurisdiction, {}))
+        beside = _by_distance(passed.get(jurisdiction, {}))
+        out[jurisdiction] = (within, tuple(name for name in beside if name not in within))
+    return out
+
+
+def _by_distance(parks: dict[str, float]) -> tuple[str, ...]:
+    return tuple(sorted(parks, key=lambda name: (parks[name], name)))
+
+
+def _coordinates(geometry: Any) -> list[tuple[float, float]]:
+    """The first and last coordinate of every piece of an intersection."""
+    pieces = getattr(geometry, "geoms", [geometry])
+    return [c for piece in pieces for c in (piece.coords[0], piece.coords[-1])]
+
+
+def park_spans(route: Route, rows: Sequence[ParkRow]) -> dict[str, tuple[tuple[float, float], ...]]:
     """Where along the route each park agency's ground is, as `(start_m, end_m)` runs.
 
     Why it exists: a park-wide rule ("the park closes at dusk") arrives with no geometry,
@@ -316,7 +399,7 @@ def park_spans(
     cum = [p.cum_dist_m for p in route.points]
     tree: Any = None
     found: dict[str, set[tuple[float, float]]] = {}
-    for geometry, jurisdiction in rows:
+    for geometry, jurisdiction, _ in rows:
         if geometry is None or geometry.is_empty:
             continue
         try:
@@ -355,13 +438,16 @@ def _merged(existing: Jurisdiction | None, park: Jurisdiction) -> Jurisdiction:
     One record per id is right - `padus:NPS` is one agency however many units a route
     passes - but the record used to keep only the *first* row's `within`. A route through
     a Missouri and a Kansas NPS unit then carried `padus:NPS` inside Missouri alone, and
-    Kansas's feed was never asked about the Kansas one. The first name is kept, so the
-    label a sheet prints does not change with the order rows arrive in.
+    Kansas's feed was never asked about the Kansas one. One manager can be spelled in two
+    ways that make one id (`Massport`, `MASSPORT`), and the label a sheet prints must not
+    change with the order rows arrive in.
     """
     if existing is None:
         return park
     within = tuple(dict.fromkeys((*existing.within, *park.within)))
-    return existing if within == existing.within else existing.model_copy(update={"within": within})
+    return existing.model_copy(
+        update={"within": within, "name": max(existing.name, park.name)},
+    )
 
 
 @dataclass(frozen=True)
@@ -440,16 +526,37 @@ def _scan(route: Route, box: Corridor, ctx: ScorerContext) -> JurisdictionScan:
             if j.source == "padus" and not j.within and not is_federal(j.agency, j.agency_type)
         }
     )
-    named = sum(1 for j in found if j.source == "padus")
+    met = parks_met(route, park_rows)
+    spans = park_spans(route, park_rows)
+    named = [
+        j.model_copy(update=dict(zip(("parks", "beside"), met[j.id], strict=True)))
+        if j.id in met
+        else j
+        for j in found
+    ]
     return JurisdictionScan(
-        jurisdictions=found,
+        jurisdictions=sorted(named, key=lambda j: _asked_first(j, spans)),
         boundaries_checked=boundaries is not None,
         parks_checked=parks is not None,
         reasons=reasons,
-        unattributed_parks=max(0, len(parks) - named) if parks is not None else 0,
+        unattributed_parks=len(parks) - len(park_rows) if parks is not None else 0,
         unqualified_agencies=unqualified,
-        spans=park_spans(route, park_rows),
+        spans=spans,
     )
+
+
+def _asked_first(
+    j: Jurisdiction, spans: Mapping[str, tuple[tuple[float, float], ...]]
+) -> tuple[int, bool, float]:
+    """Census boundaries as they were, then whoever manages a park the line enters.
+
+    A plan asks about so many places and no more, and searches the web for one. Whose parks it
+    only passes come last, and the park the run ends in first.
+    """
+    if j.source != "padus":
+        return (0, False, 0.0)
+    runs = spans.get(j.id, ())
+    return (1, not j.parks, -max((end for _, end in runs), default=0.0))
 
 
 #: The kinds a scorer asks at plan time. `speed_survey` is not one: it is merged into the
@@ -518,12 +625,15 @@ def _describe(exc: Exception) -> str:
 __all__ = [
     "LEVELS",
     "PARK_BUFFER_M",
+    "UNNAMED_PARK",
     "UNQUALIFIED",
     "JurisdictionScan",
+    "ParkRow",
     "from_padus_row",
     "from_tiger_row",
     "jurisdictions_from_frames",
     "park_spans",
+    "parks_met",
     "unqualified_reason",
     "route_jurisdictions",
 ]

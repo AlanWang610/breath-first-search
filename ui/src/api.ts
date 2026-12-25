@@ -86,6 +86,8 @@ export interface CoverageEntry {
   checked: boolean;
   reason?: string | null;
   jurisdiction?: string | null;
+  /** Which of a park manager's parks the line enters, the one it ends in first. */
+  parks?: string[];
   tier?: number | null;
 }
 

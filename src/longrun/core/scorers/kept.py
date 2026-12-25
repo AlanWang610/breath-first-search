@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.geo.segments import home
 from longrun.core.geo.unmoved import LEFT_M, Ground, Span, joined, shared, without
 from longrun.core.models.coverage import CoverageEntry, whole
+from longrun.core.models.features import filed_before
 from longrun.core.models.measurement import Flag, ScorerResult, SegmentMeasurement
 from longrun.core.pacing.model import eta_at_distance
 
@@ -161,7 +162,14 @@ def heard(result: ScorerResult) -> set[str]:
     names = {name for e in entries for name in (*e.answered, *e.providers)}
     # The question as a whole is answered when nobody asked it is still silent.
     names |= {entry.subject for entry in entries if not entry.silent}
-    return (names | _ALWAYS_HEARD) - {name for e in result.coverage for name in e.silent}
+    names |= {before for name in names if (before := filed_before(name))}
+    return (names | _ALWAYS_HEARD) - _silent(result)
+
+
+def _silent(result: ScorerResult) -> set[str]:
+    """Every source that was asked and did not answer, under the names `heard` knows."""
+    names = {name for entry in result.coverage for name in entry.silent}
+    return names | {before for name in names if (before := filed_before(name))}
 
 
 def _spoke(name: str, answered: Collection[str]) -> bool:
@@ -183,7 +191,7 @@ def went_silent(
     did not answer; and when `unmoved`, both passes being over one line, `now` never named it.
     """
     answered = heard(now)
-    missed = {name for entry in now.coverage for name in entry.silent}
+    missed = _silent(now)
     said = {_failure(e) for e in was.coverage if not e.checked}
     # An unchecked entry about nowhere in particular is the lookup of places failing. One that
     # was there when a source answered did not stop it answering. For a source that has been
@@ -370,7 +378,7 @@ def _left_behind(was: ScorerResult, now: ScorerResult) -> set[str]:
     """
     unplaced = {e.kind for e in now.coverage if not e.checked and e.jurisdiction is None}
     here = {(e.kind, e.jurisdiction) for e in now.coverage}
-    named = heard(now) | {name for e in now.coverage for name in e.silent}
+    named = heard(now) | _silent(now)
     places: dict[str, set[tuple[str, str | None]]] = {}
     for entry in (*was.coverage, *was.unrenewed):
         for name in entry.heard:

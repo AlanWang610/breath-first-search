@@ -46,6 +46,7 @@ from longrun.core.plan.unverified import Unverified, unverified_in
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
 if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.coverage import CoverageEntry
     from longrun.core.models.measurement import Flag, ScorerResult
     from longrun.core.models.plan import Plan
     from longrun.core.models.verification import CheckResult
@@ -611,15 +612,21 @@ def _flags_table(plan: Plan) -> str:
     ) + (f"<p>{_e(said)}</p>" if said else "")
 
 
+def _covered(entry: CoverageEntry) -> str:
+    """The place a source was asked about, and the parks of its that the line meets."""
+    ground = f"<br>{_e(entry.ground)}" if entry.ground else ""
+    return _e(entry.jurisdiction or entry.kind) + ground
+
+
 def _coverage_table(plan: Plan) -> str:
     unchecked = plan.coverage.unchecked()
     checked = plan.coverage.checked()
     rows = [
-        f'<tr class="unchecked"><td>{_e(e.source)}</td><td>{_e(e.jurisdiction or e.kind)}</td>'
+        f'<tr class="unchecked"><td>{_e(e.source)}</td><td>{_covered(e)}</td>'
         f"<td>NOT CHECKED</td><td>{_e(e.reason or '')}</td></tr>"
         for e in unchecked
     ] + [
-        f"<tr><td>{_e(e.source)}</td><td>{_e(e.jurisdiction or e.kind)}</td><td>checked</td>"
+        f"<tr><td>{_e(e.source)}</td><td>{_covered(e)}</td><td>checked</td>"
         f"<td>{_e(str(e).partition('checked')[2].strip(' -'))}</td></tr>"
         for e in checked
     ]

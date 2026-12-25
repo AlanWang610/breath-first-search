@@ -55,6 +55,7 @@ from longrun.adapters.base import (
 from longrun.adapters.extraction.model import EXTRACTION_CEILING_REASON
 from longrun.adapters.extraction.seam import ExtractionRequest, Extractor, NullExtractor
 from longrun.core.models.context import DEADLINE_REASON
+from longrun.core.models.jurisdiction import is_class
 
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import date
@@ -224,6 +225,9 @@ def _rejected(candidate: Any) -> str | None:
     bad = [i for i in ids if not valid_jurisdiction_id(i)]
     if bad:
         return f"declares malformed jurisdiction id(s): {', '.join(sorted(bad))}"
+    classes = [i for i in ids if is_class(i)]
+    if classes:
+        return f"claims every manager of a kind, not one: {', '.join(sorted(classes))}"
     return None
 
 
@@ -363,6 +367,16 @@ class AdapterRegistry:
             )
             for j in dropped
         )
+        by_id = {j.id: j for j in jurisdictions}
+        answers = [
+            a.model_copy(
+                update={
+                    "parks": by_id[a.jurisdiction].parks,
+                    "beside": by_id[a.jurisdiction].beside,
+                }
+            )
+            for a in answers
+        ]
         unloaded = [
             Unloaded(name=failure.name, reason=failure.reason)
             for failure in self.failures

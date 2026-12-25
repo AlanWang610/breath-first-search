@@ -16,7 +16,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from longrun.core.models.coverage import CoverageManifest
+from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.plan.lengths import SHUT_SCORERS
@@ -288,6 +288,14 @@ def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
     ]
 
 
+def _called(entry: CoverageEntry) -> str:
+    return (entry.jurisdiction or "").partition(" (")[0]
+
+
+def _of_parks(entry: CoverageEntry) -> bool:
+    return bool(entry.parks or entry.beside)
+
+
 def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) -> list[str]:
     out = []
     # "Nobody checked" is about this pass; what an earlier one found is still on the sheet.
@@ -300,11 +308,23 @@ def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) 
             continue
         again = " for this start" if source in kept else ""
         # The id in brackets is for the coverage section; a warning names the place.
-        places = sorted({e.jurisdiction.partition(" (")[0] for e in missing if e.jurisdiction})
-        if places:
-            named = ", ".join(places[:_NAMED])
-            rest = f" and {len(places) - _NAMED} more" if len(places) > _NAMED else ""
-            out.append(f"Nobody checked {asked} in {named}{rest}{again}. Coverage says why.")
+        run_in = [
+            f"{', '.join(e.parks)} ({_called(e)})" for e in missing if e.jurisdiction and e.parks
+        ]
+        places = sorted({_called(e) for e in missing if e.jurisdiction and not _of_parks(e)})
+        passed = sorted({_called(e) for e in missing if _of_parks(e) and not e.parks})
+        # Every park the line goes into, the one it ends in first. Then the towns, and whoever
+        # has only a park beside the line.
+        named = run_in + places[:_NAMED]
+        if len(places) > _NAMED:
+            named.append(f"{len(places) - _NAMED} more")
+        if passed:
+            more = f" and {len(passed) - _NAMED} more" if len(passed) > _NAMED else ""
+            named.append(f"parks beside the line ({', '.join(passed[:_NAMED])}{more})")
+        if named:
+            all_but = ", ".join(named[:-1])
+            where = f"{all_but} and {named[-1]}" if all_but else named[-1]
+            out.append(f"Nobody checked {asked} in {where}{again}. Coverage says why.")
         elif not answered:
             out.append(
                 f"Nobody checked {asked} anywhere on this route{again}: {missing[0].reason}."

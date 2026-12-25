@@ -157,7 +157,7 @@ def route_targets(
 
     What a plan would ask, found the way a plan finds it: the route's jurisdictions from its
     fixtures, the kinds each scorer asks, and the production registry's claimants. A
-    stateless PAD-US code is skipped - no page may answer for it - and so is anything a
+    park whose manager is not named is skipped - no page may answer for it - and so is anything a
     keyless tier 1-3 adapter covers, or `pages.yaml` already decides. The National Park
     Service is searched per park unit the corridor meets, because one page per park is how
     the parks publish.
@@ -218,7 +218,9 @@ def route_targets(
                         extent=extent,
                         state=state,
                         places=places,
-                        parks=[extent["nps_unit"]] if "nps_unit" in extent else [],
+                        parks=[extent["nps_unit"]]
+                        if "nps_unit" in extent
+                        else [*found.parks, *found.beside],
                     )
     return list(targets.values())
 

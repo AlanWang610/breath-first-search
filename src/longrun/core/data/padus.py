@@ -15,8 +15,10 @@ worth generalising.
 
 **The agency columns are the point, not decoration.** `Mang_Name` is what resolves a park to
 a managing agency and therefore to an adapter; §13 step 4's "look up which adapters exist"
-has nothing to look up without it. They are loaded now, months before the registry that
-reads them, because a reload costs a region build and adding a column does not.
+has nothing to look up without it. It is a code, and for a park that is not federal the code
+says only what sort of body that is: `Loc_Mang` says which (ADR 0121). A table loaded before
+that column was read gains it, empty, at the next load of any region, and each region's names
+when that region is loaded again; until then its city parks are asked about as a class.
 """
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ FIELDS: tuple[str, ...] = (
     "Unit_Nm",  # the park's name, for the plan sheet
     "Mang_Name",  # managing agency - what M4 resolves an adapter from
     "Mang_Type",  # federal / state / local / private
+    "Loc_Mang",  # who that is by name: `Mang_Name` says only that it is a city
     "Des_Tp",  # designation: national park, local park, wilderness area
     "Own_Type",
     "Loc_Ds",  # the agency's own designation, where it differs
@@ -66,6 +69,7 @@ PADUS = NationalSource(
         "name": "text",
         "agency": "text",
         "agency_type": "text",
+        "manager": "text",
         "designation": "text",
         "owner_type": "text",
         "local_designation": "text",
@@ -187,6 +191,7 @@ def _normalise(properties: dict[str, Any], piece: Any) -> dict[str, Any]:
         "name": name,
         "agency": agency,
         "agency_type": properties.get("Mang_Type"),
+        "manager": str(properties.get("Loc_Mang") or "").strip() or None,
         "designation": properties.get("Des_Tp"),
         "owner_type": properties.get("Own_Type"),
         "local_designation": properties.get("Loc_Ds"),

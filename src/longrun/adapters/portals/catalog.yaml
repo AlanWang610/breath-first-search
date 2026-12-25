@@ -884,7 +884,7 @@ adopted:
   # Tennessee State Parks' closed trail segments. No dates: the layer holds what is closed
   # now. PAD-US files the parks under OTHS (Department of Environment and Conservation).
   - name: portal.arcgis.tn-state-park-trail-closures
-    jurisdiction: padus:OTHS:47
+    jurisdiction: padus:OTHS:47:tennessee-department-of-environment-and-conservation
     kind: trail_status
     platform: arcgis
     domain: services5.arcgis.com
@@ -902,7 +902,13 @@ adopted:
 
   # New York State Parks' closed areas (Harriman, Bear Mountain, Hudson Highlands).
   - name: portal.arcgis.ny-state-park-trail-closures
-    jurisdiction: padus:SPR:36
+    jurisdiction: padus:SPR:36:nys-office-of-parks-recreation-and-historic-preservation
+    also:
+      - padus:SPR:36:new-york-state-office-of-parks-recreation-and-historic-preservation
+      - padus:SPR:36:ny-office-of-parks-rec-and-historic-preservation
+      - padus:SPR:36:nys-oprhp
+      - padus:SPR:36:nys-office-of-parks-rec-and-his-preservation
+      - padus:SPR:36:nys-ophrp
     kind: trail_status
     platform: arcgis
     domain: services.arcgis.com
@@ -918,7 +924,9 @@ adopted:
 
   # Raleigh's greenways, every segment with its status and the notice posted for it.
   - name: portal.arcgis.raleigh-greenway-closures
-    jurisdiction: padus:CITY:37
+    jurisdiction: padus:CITY:37:city-of-raleigh
+    also:
+      - padus:CITY:37:raleigh-parks-recreation-and-cultural-resources
     kind: trail_status
     platform: arcgis
     domain: services.arcgis.com
@@ -943,7 +951,9 @@ adopted:
   # Denver Parks and Recreation's trail closures. PAD-US files the city-county's parks
   # under JNT.
   - name: portal.arcgis.denver-park-trail-closures
-    jurisdiction: padus:JNT:08
+    jurisdiction: padus:JNT:08:city-and-county-of-denver
+    also:
+      - padus:JNT:08:denver-mountain-parks
     kind: trail_status
     platform: arcgis
     domain: services1.arcgis.com
@@ -964,7 +974,15 @@ adopted:
 
   # King County Parks and its regional trails: alerts drawn as points, lines and areas.
   - name: portal.arcgis.king-county-park-alert-points
-    jurisdiction: padus:CNTY:53
+    jurisdiction: padus:CNTY:53:king-county-wa
+    also:
+      - padus:CNTY:53:king-county
+      - padus:CNTY:53:king-county-parks-and-recreation
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks-wa
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks
+      - padus:CNTY:53:parks-and-recreation-division-king-county-wa
+      - padus:CNTY:53:king-county-parks
+      - padus:CNTY:53:king-county-parks-and-recreation-division-wa
     kind: trail_status
     platform: arcgis
     domain: services.arcgis.com
@@ -989,7 +1007,15 @@ adopted:
 
   # King County Parks, the lines.
   - name: portal.arcgis.king-county-park-alert-lines
-    jurisdiction: padus:CNTY:53
+    jurisdiction: padus:CNTY:53:king-county-wa
+    also:
+      - padus:CNTY:53:king-county
+      - padus:CNTY:53:king-county-parks-and-recreation
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks-wa
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks
+      - padus:CNTY:53:parks-and-recreation-division-king-county-wa
+      - padus:CNTY:53:king-county-parks
+      - padus:CNTY:53:king-county-parks-and-recreation-division-wa
     kind: trail_status
     platform: arcgis
     domain: services.arcgis.com
@@ -1014,7 +1040,15 @@ adopted:
 
   # King County Parks, the areas.
   - name: portal.arcgis.king-county-park-alert-areas
-    jurisdiction: padus:CNTY:53
+    jurisdiction: padus:CNTY:53:king-county-wa
+    also:
+      - padus:CNTY:53:king-county
+      - padus:CNTY:53:king-county-parks-and-recreation
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks-wa
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks
+      - padus:CNTY:53:parks-and-recreation-division-king-county-wa
+      - padus:CNTY:53:king-county-parks
+      - padus:CNTY:53:king-county-parks-and-recreation-division-wa
     kind: trail_status
     platform: arcgis
     domain: services.arcgis.com

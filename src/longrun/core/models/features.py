@@ -233,6 +233,16 @@ def is_a_reading(source: str) -> bool:
     return source.partition(":")[0] == EXTRACTION
 
 
+def filed_before(name: str) -> str | None:
+    """What a reading for a park manager was called in a plan stored before ADR 0121, when a
+    manager's id was its class's. A pass that asks every manager the class held, and hears from
+    all of them, has heard from the class."""
+    scheme, _, jurisdiction = name.partition(":")
+    parts = jurisdiction.split(":")
+    named = len(parts) > 2 and parts[0] == "padus" and not parts[-1].isdigit()
+    return f"{scheme}:{':'.join(parts[:-1])}" if scheme == EXTRACTION and named else None
+
+
 def render_attempts(attempts: tuple[Attempt, ...], *, checked: bool) -> str | None:
     """The one sentence a coverage entry carries about everything that did not answer.
 
@@ -299,6 +309,9 @@ class JurisdictionAnswer(BaseModel):
     #: whose roads the answer is about (ADR 0120).
     own_roads: bool | None = None
     limit: str | None = None
+    #: Of a park manager: its parks the line enters, and those it only passes (ADR 0121).
+    parks: tuple[str, ...] = ()
+    beside: tuple[str, ...] = ()
 
     def asked(self, answered: bool) -> tuple[str, ...]:
         """The adapters that answered, or those that did not, as a flag's `sources` name them."""
@@ -337,6 +350,8 @@ class JurisdictionAnswer(BaseModel):
             silent=self.asked(False),
             own_roads=self.own_roads,
             limit=self.limit,
+            parks=self.parks,
+            beside=self.beside,
             keyless=tuple(
                 dict.fromkeys(
                     source_name(a.adapter, self.jurisdiction)

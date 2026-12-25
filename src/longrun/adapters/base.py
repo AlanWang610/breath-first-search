@@ -40,12 +40,16 @@ if TYPE_CHECKING:  # pragma: no cover
 #: which is the point: discovery is by entry point, never by import path.
 ENTRY_POINT_GROUP = "longrun.adapters"
 
-#: `tiger:{level}:{geoid}` or `padus:{CODE}` / `padus:{CODE}:{statefp}`.
+#: `tiger:{level}:{geoid}`, or `padus:{CODE}`, with the state and the manager's name after the
+#: code of a body that is not federal: `padus:CITY:20:city-of-shawnee` (ADR 0121).
 #:
 #: Validated at discovery rather than trusted, because a typo in an id is the one adapter
 #: bug with no symptom: the adapter loads, matches nothing, and every jurisdiction reports
 #: "no adapter" exactly as it did before the adapter was written.
-_ID_PATTERN = re.compile(r"^(tiger:(state|county|place):\d{2,7}|padus:[A-Z0-9]{2,8}(:\d{2})?)$")
+_ID_PATTERN = re.compile(
+    r"^(tiger:(state|county|place):\d{2,7}"
+    r"|padus:[A-Z0-9]{2,8}(:\d{2})?(:(?=[a-z0-9-]*[a-z])[a-z0-9]+(-[a-z0-9]+)*)?)$"
+)
 
 
 def valid_jurisdiction_id(value: str) -> bool:

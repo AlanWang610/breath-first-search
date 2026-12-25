@@ -115,6 +115,7 @@ export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
             <li key={`${entry.source}-${index}`}>
               <strong>{entry.source}</strong>
               {entry.jurisdiction ? <span className="muted"> · {entry.jurisdiction}</span> : null}
+              {entry.parks?.length ? <span className="muted"> · {entry.parks.join(", ")}</span> : null}
               {entry.tier ? <span className="muted"> · tier {entry.tier}</span> : null}
               <div className="muted small">{entry.reason ?? "not checked"}</div>
             </li>
@@ -129,6 +130,7 @@ export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
               <li key={`${entry.source}-${entry.reason}`}>
                 <strong>{entry.source}</strong>
                 {entry.jurisdiction ? <span className="muted"> · {entry.jurisdiction}</span> : null}
+                {entry.parks?.length ? <span className="muted"> · {entry.parks.join(", ")}</span> : null}
                 {entry.tier ? <span className="muted"> · tier {entry.tier}</span> : null}
                 <div className={isUnverified(entry) ? "unverified small" : "muted small"}>{entry.reason}</div>
               </li>

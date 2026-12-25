@@ -238,6 +238,9 @@ class CatalogEntry(BaseModel):
     #: `portal.<platform>.<slug>`: the adapter name and cache scope, so stable forever.
     name: str
     jurisdiction: str
+    #: Other ids of the same body: PAD-US writes one parks department's name several ways, and
+    #: each is an id of its own (ADR 0121). Only a park manager has them.
+    also: tuple[str, ...] = ()
     kind: FeatureKind
     platform: Platform
     #: The portal's host.
@@ -288,8 +291,7 @@ class CatalogEntry(BaseModel):
     complete: bool = True
     #: The box (west, south, east, north) the dataset covers, where that is less than the
     #: jurisdiction it claims (ADR 0077). `padus:USFS` is every national forest and a
-    #: Forest Service region publishes its own; `padus:CITY:37` is every city park in North
-    #: Carolina and Raleigh publishes Raleigh's. Outside it the row says so and asks
+    #: Forest Service region publishes its own. Outside it the row says so and asks
     #: nothing, because "no closures" from a dataset about elsewhere is a false all-clear.
     extent: tuple[float, float, float, float] | None = None
     facet: str | None = None
@@ -305,6 +307,7 @@ class CatalogEntry(BaseModel):
         from zoneinfo import ZoneInfo
 
         from longrun.core.models.features import SPEED_85
+        from longrun.core.models.jurisdiction import is_class
 
         if not _SLUG.match(self.name):
             raise ValueError(f"name {self.name!r} is not portal.<platform>.<slug>")
@@ -312,6 +315,13 @@ class CatalogEntry(BaseModel):
             raise ValueError(f"name {self.name!r} does not name its platform {self.platform}")
         if not valid_jurisdiction_id(self.jurisdiction):
             raise ValueError(f"malformed jurisdiction id {self.jurisdiction!r}")
+        for claimed in (self.jurisdiction, *self.also):
+            if is_class(claimed):
+                raise ValueError(f"{claimed} is every manager of its kind, not one")
+        if bad := [
+            i for i in self.also if not i.startswith("padus:") or not valid_jurisdiction_id(i)
+        ]:
+            raise ValueError(f"also lists other names of a park manager, not {', '.join(bad)}")
         if not _SOURCE.match(self.source):
             raise ValueError(f"source {self.source!r} is not portal_<publisher>")
         if self.platform == "socrata" and not _SOCRATA_ID.match(self.dataset):
@@ -489,7 +499,7 @@ class CatalogAdapter:
         # And any other body whose own roads are in it: Nashville is Davidson County, and a route
         # there crosses both.
         others = entry.covers.places if entry.covers else ()
-        self.jurisdictions = tuple(dict.fromkeys((entry.jurisdiction, *others)))
+        self.jurisdictions = tuple(dict.fromkeys((entry.jurisdiction, *entry.also, *others)))
         self.source = entry.source
         self.scope = entry.scope
         self.complete = entry.complete

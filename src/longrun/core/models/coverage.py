@@ -32,6 +32,14 @@ def whole(source: str) -> str:
     return source.partition("@")[0]
 
 
+#: How many parks a line only passes are named. Every one it enters is.
+_BESIDE = 3
+
+
+def _and(names: tuple[str, ...]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 class CoverageEntry(BaseModel):
     """One source, for one jurisdiction, and whether it actually answered."""
 
@@ -67,6 +75,20 @@ class CoverageEntry(BaseModel):
     own_roads: bool | None = None
     #: Whose roads were read where the place's own were not: `state roads only`.
     limit: str | None = None
+    #: Where `jurisdiction` manages parks: those the line enters, the one it ends in first, and
+    #: those it only passes (ADR 0121). Not in the label, which has to stay the same when an
+    #: edit takes the line out of one of them.
+    parks: tuple[str, ...] = ()
+    beside: tuple[str, ...] = ()
+
+    @property
+    def ground(self) -> str:
+        """Which of a manager's parks this is about, in words, or nothing for a place."""
+        said = [_and(self.parks)] if self.parks else []
+        if self.beside:
+            near, more = self.beside[:_BESIDE], len(self.beside) - _BESIDE
+            said.append("beside " + _and((*near, *([f"{more} more"] if more > 0 else []))))
+        return ", and ".join(said)
 
     @property
     def subject(self) -> str:
@@ -94,6 +116,7 @@ class CoverageEntry(BaseModel):
         """
         state = "checked" if self.checked else "NOT CHECKED"
         where = f" [{self.jurisdiction}]" if self.jurisdiction else ""
+        where += f" for {self.ground}" if self.ground else ""
         how = f" (tier {self.tier}" if self.checked and self.tier is not None else ""
         if how:
             # Scope 9: "extraction confidence for scraped records". Tiers 3 and 4 are read off
