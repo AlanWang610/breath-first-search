@@ -7,6 +7,7 @@ agent's tools. Each of the promises was once kept by some of these doors and not
   (`profile_in_use`, ADR 0095);
 * a line drawn for it stays off the streets it names, looked up again (ADR 0090);
 * a flag whose source did not answer this time stays (ADR 0092);
+* a line that is less checked than the one before it says so, and is no better for it (ADR 0090);
 * a stretch that may be on a way closed to runners or on the one beside it is said, and never
   passes (ADR 0096).
 
@@ -377,6 +378,39 @@ def test_a_closure_whose_feed_did_not_answer_is_still_there(house: House, door: 
     assert any(f.reason_code == SHUT for f in plan.residual_flags)
     said = next(r for r in plan.results if r.name == "closures")
     assert not any(e.checked and e.source == "the city" for e in said.coverage) or said.not_renewed
+
+
+@pytest.mark.parametrize("door", [*REDRAWS, *RESCORES])
+def test_a_plan_less_checked_than_it_was_says_so(
+    house: House, monkeypatch: pytest.MonkeyPatch, door: str
+) -> None:
+    """The runner asked for the line or the day, so nothing is refused; `test_evidence` has
+    what counts as less."""
+    monkeypatch.setattr("longrun.core.plan.refresh.unanswered", lambda _was, _now: ["services"])
+    (REDRAWS | RESCORES)[door](house)
+    said = [w for w in house.plan().warnings if w.startswith("Less was checked")]
+    assert len(said) == 1 and ": services." in said[0]
+
+
+@pytest.mark.parametrize("door", ["page: find other ways", "tool: plan_alternatives"])
+def test_another_way_less_checked_than_the_line_is_not_offered_as_better(
+    house: House, monkeypatch: pytest.MonkeyPatch, door: str
+) -> None:
+    from longrun.core.plan import alternatives
+
+    seen: list[Any] = []
+    score = alternatives.score_alternatives
+
+    def scored(*args: Any, **asked: Any) -> Any:
+        seen.append(score(*args, **asked))
+        return seen[-1]
+
+    monkeypatch.setattr(alternatives, "unanswered", lambda _was, _now: ["lighting"])
+    monkeypatch.setattr(alternatives, "score_alternatives", scored)
+    OFFERS[door](house)
+    assert seen and seen[0].options
+    for option in seen[0].options:
+        assert "lighting" in option.without and not option.better
 
 
 @pytest.mark.parametrize("name", ["plan_alternatives", "alternatives"])

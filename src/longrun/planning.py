@@ -30,7 +30,8 @@ from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or
 from longrun.core.plan.warnings import next_day
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.routing.cached import stood_in
-from longrun.core.routing.spurs import without_spurs
+from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
+from longrun.core.scorers.evidence import unanswered
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
@@ -38,6 +39,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import Budget, ScorerContext
     from longrun.core.models.plan import Plan
     from longrun.core.models.profile import PreferenceProfile
+    from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.preferences.standing import Standing
     from longrun.core.routing.custom_model import DrawnWith
 
@@ -940,17 +942,25 @@ def run_plan(
                     report(note)
             if shared["drawn_with"] is not None:
                 shared["drawn_with"] = checked.settled(drawn)
-            for candidate in (without_spurs(line, request.via) for line in lines[:alternatives]):
-                others.append(
-                    plan_route(
-                        request,
-                        ctx,
-                        route=candidate,
-                        snapshot=where.snapshot,
-                        max_rounds=0,
-                        **shared,
-                    )
+            wanted = _places_wanted(outcome.scratchpad)
+            policy = outcome.scratchpad.policy
+            join = joiner(checked, policy.areas, policy.costing())
+            for line in lines[:alternatives]:
+                candidate = without_doubling(without_spurs(line, wanted), join, wanted)
+                other = plan_route(
+                    request,
+                    ctx,
+                    route=candidate,
+                    snapshot=where.snapshot,
+                    max_rounds=0,
+                    **shared,
                 )
+                if other.plan is not None and (silent := unanswered(outcome.plan, other.plan)):
+                    other.plan.manifest.degradation.append(
+                        "not to be compared with the main line on "
+                        f"{', '.join(silent)}: no answer for this one, or less of one"
+                    )
+                others.append(other)
     return Ran(outcome, drawn, others)
 
 
@@ -986,6 +996,20 @@ def map_for_names(
         budget=budget,
     ) as ctx:
         yield ctx
+
+
+def _places_wanted(pad: Scratchpad) -> list[LatLon]:
+    """Where the runner asked to be: the points to pass, and the stretches they locked."""
+    points = [] if pad.route is None else pad.route.points
+    held = [lock for lock in pad.locked if lock.source != "loop"]
+    return [
+        *pad.request.via,
+        *(
+            LatLon(lat=p.lat, lon=p.lon)
+            for p in points
+            if any(lock.start_m <= p.cum_dist_m <= lock.end_m for lock in held)
+        ),
+    ]
 
 
 @dataclass(frozen=True)

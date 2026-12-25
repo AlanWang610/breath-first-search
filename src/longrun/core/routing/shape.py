@@ -26,7 +26,7 @@ from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.routing.base import NoRouteError
-from longrun.core.routing.spurs import SPUR_M, without_spurs
+from longrun.core.routing.spurs import SPUR_M, Join, without_doubling, without_spurs
 
 #: Draws one line through the points and says what share of it is LTS 3 or worse.
 Draw = Callable[[Sequence[LatLon]], tuple[Route, float]]
@@ -82,6 +82,8 @@ class Shaped:
     shape_via: list[LatLon] = field(default_factory=list)
     #: What the runner should know: that no line of that length was found, and what was.
     note: str | None = None
+    #: The line as it was drawn, where `route` is what is left of it without its dead ends.
+    drawn: Route | None = None
 
 
 @dataclass(frozen=True)
@@ -106,13 +108,19 @@ class _Layout:
 
 
 def shape_to_distance(
-    draw: Draw, waypoints: Sequence[LatLon], target_m: float, tolerance_m: float
+    draw: Draw,
+    waypoints: Sequence[LatLon],
+    target_m: float,
+    tolerance_m: float,
+    join: Join | None = None,
 ) -> Shaped:
     """The best line through `waypoints` that is about `target_m` long.
 
     Raises `NoRouteError` only when the runner's own points cannot be joined, and
     `BudgetExceeded` only when it came before any line did; a shaping point that cannot be
     reached costs that shape and nothing else.
+
+    `join` takes out of the line kept what it runs up one side of a street and down the other.
     """
     points = list(waypoints)
     bare_loop = len(points) == 2 and points[0] == points[1]
@@ -172,6 +180,14 @@ def shape_to_distance(
             f"towards the {target_m / 1000:.1f} km asked for{stopped}",
         )
     (miss_m, _), best = min(tried, key=lambda pair: pair[0])
+    if join is not None:
+        single = without_doubling(best.route, join, points)
+        # Not at the price of the length asked for.
+        off_m = max(0.0, abs(single.length_m - target_m) - tolerance_m)
+        if single is not best.route and off_m <= miss_m:
+            via = _onto(single, best.shape_via)
+            best = Shaped(single, via, drawn=best.drawn or best.route)
+            miss_m = off_m
     if miss_m > 0:
         return Shaped(
             best.route,
@@ -393,14 +409,16 @@ class _Fit:
         route, stress = self.draw(_threaded(self.points, self.layout.leg, shape))
         cut = without_spurs(route, self.points)
         if cut is not route:
-            self._consider(cut, stress, _onto(cut, shape))
+            self._consider(cut, stress, _onto(cut, shape), drawn=route)
         meets = abs(route.length_m - self.target_m) <= self.tolerance_m
         # Not to come nearer to a length it misses anyway, unless the dead end is most of it.
         if cut is route or meets or cut.length_m < route.length_m / 2:
             self._consider(route, stress, shape)
         return cut.length_m
 
-    def _consider(self, route: Route, stress: float, shape: list[LatLon]) -> None:
+    def _consider(
+        self, route: Route, stress: float, shape: list[LatLon], drawn: Route | None = None
+    ) -> None:
         miss = max(0.0, abs(route.length_m - self.target_m) - self.tolerance_m)
         # A metre run twice and a metre beside fast traffic cost the same here. The loop
         # weighs them properly; this only picks where it starts.
@@ -409,7 +427,7 @@ class _Fit:
         if self.layout.ring and miss and twice <= CLEAN / 2 and len(shape) == 3:
             self.ground.add(route, shape, stress)
         if self.best is None or rank < self.best[0]:
-            self.best = (rank, Shaped(route, shape))
+            self.best = (rank, Shaped(route, shape, drawn=drawn))
 
     def _next(
         self,

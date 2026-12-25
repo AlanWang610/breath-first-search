@@ -287,7 +287,9 @@ def test_a_pass_cut_short_is_compared_on_what_both_lines_were_asked(
                 name=name,
                 flags=[flag] * (0 if detoured else on_the_line),
                 # A scorer that looked and found nothing still leaves these.
-                measurements=[SegmentMeasurement(segment_id=s.id) for s in segments],
+                measurements=[
+                    SegmentMeasurement(segment_id=s.id, values={"lts": 1}) for s in segments
+                ],
             )
 
         return scorer

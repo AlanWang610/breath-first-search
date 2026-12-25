@@ -383,8 +383,9 @@ def _peak_wbgt(
     )
     readings = forecast.for_segments(segments, etas)
     wbgt = segment_wbgt(route, segments, readings, beam, rest, position.elevation)["wbgt_c"]
-    known = wbgt[~np.isnan(wbgt)]
-    return float(known.max()) if known.size else None
+    # The peak of part of the run is not the run's: an evening start whose last hours are past
+    # the end of the forecast would read as the cool one.
+    return None if not wbgt.size or np.isnan(wbgt).any() else float(wbgt.max())
 
 
 def _best(rows: list[dict[str, Any]]) -> dict[str, str]:

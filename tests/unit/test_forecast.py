@@ -12,10 +12,14 @@ can drive a golden, and there is no second recording system to keep in step.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
+import numpy as np
 import pytest
+import tzfpy
 
 from longrun.core.data.cache import (
     AHEAD_AT_ONCE,
@@ -592,6 +596,125 @@ class TestTheHoursAPlanNeeds:
         assert set(forecast.providers) == {winner}
 
 
+#: A place in each region there is a graph for, and so in each zone.
+PLACES = {
+    "bayarea": (37.7749, -122.4194),
+    "boston": (42.3601, -71.0589),
+    "kcmetro": (39.0997, -94.5786),
+    "ozarks": (36.3729, -94.2088),
+    "pdxvan": (45.5152, -122.6784),
+    "phoenix": (33.4484, -112.0740),
+}
+EPOCH = datetime(2026, 1, 1)
+
+
+def _since(utc: datetime) -> float:
+    """A temperature that says which hour it is, and is a straight line between two."""
+    return (utc - EPOCH) / timedelta(hours=1)
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, today: date) -> None:
+    """Both providers as they are: a week from today, and a UTC day of 24 hours."""
+
+    def get(url: str, params: dict[str, Any] | None, headers: dict[str, str]) -> Any:
+        if "/points/" in url:
+            return {"properties": {"gridId": "X", "gridX": 1, "gridY": 1}}
+        if "/gridpoints/" in url:
+            begin = datetime.combine(today, datetime.min.time())
+            hours = [begin + timedelta(hours=n) for n in range(7 * 24)]
+            values = [
+                {"validTime": f"{t.isoformat()}+00:00/PT1H", "value": _since(t)} for t in hours
+            ]
+            return {"properties": {"temperature": {"uom": "wmoUnit:degC", "values": values}}}
+        assert params is not None
+        begin = datetime.fromisoformat(params["start_date"])
+        hours = [begin + timedelta(hours=n) for n in range(24)]
+        return {
+            "hourly": {
+                "time": [t.isoformat() for t in hours],
+                "temperature_2m": [_since(t) for t in hours],
+            }
+        }
+
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "test")
+    monkeypatch.setattr("longrun.core.data.forecast._get_json", get)
+
+
+@pytest.mark.parametrize("region", PLACES)
+@pytest.mark.parametrize(
+    "day",
+    [date(2026, 7, 15), date(2026, 11, 1), date(2026, 12, 31), date(2027, 3, 14)],
+    ids=["summer", "clocks back", "new year", "clocks forward"],
+)
+@pytest.mark.parametrize("ahead", [1, 5, 11], ids=["in the week", "week ends in it", "past it"])
+def test_every_hour_of_a_run_has_the_weather_of_that_hour(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch, region: str, day: date, ahead: int
+) -> None:
+    """Whatever hour it starts and ends in, here and in UTC. A run that ended in the last hour
+    of a UTC day had none: 708 hard heat flags in Phoenix at 12:00, and 0 at 12:15."""
+    _serve(monkeypatch, day - timedelta(days=ahead))
+    lat, lon = PLACES[region]
+    ends = [RoutePoint(lat=lat, lon=lon + n / 1000, cum_dist_m=n * 80.0) for n in (0, 1)]
+    line = Route(id="r", points=ends)
+    zone = ZoneInfo(str(tzfpy.get_tz(lon, lat)))
+    midnight = datetime.combine(day, datetime.min.time())
+    lengths = (40, 227, 14 * 60, 50 * 60)
+    # Every quarter of an hour of the day between the cases, each with the next length.
+    quarters = range((ahead + day.month) % 6, 96, 6)
+    runs = [(midnight + timedelta(minutes=15 * n + 3), lengths[n // 6 % 4]) for n in quarters]
+    with SqliteCache() as cache:
+        for start, minutes in runs:
+            begun = start.replace(tzinfo=zone).astimezone(UTC).replace(tzinfo=None)
+            run = [timedelta(minutes=minutes * n / 20) for n in range(21)]
+            ctx = replace(_ctx(tmp_path, cache, 100_000), clock=FrozenClock(start))
+            etas = [start + each for each in run]
+            forecast = route_forecast(line, ctx, day, etas=etas)
+            read = [forecast.at_distance(0.0, eta) for eta in etas]
+            assert None not in read, (start, minutes)
+            assert [r.temp_c for r in read if r] == pytest.approx(
+                [_since(begun + each) for each in run]
+            ), (start, minutes)
+
+
+def test_hours_that_miss_the_run_are_never_taken_over_hours_that_reach_some_of_it(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The day after would not come. This week's hours were kept, and none of the run was read."""
+    _serve(monkeypatch, date(2026, 9, 1))
+    from longrun.core.data import forecast as module
+
+    whole = module._get_json
+
+    def without_tomorrow(url: str, params: Any, headers: Any) -> Any:
+        if params and params["start_date"] != DAY.isoformat():
+            raise RuntimeError("no such day")
+        return whole(url, params, headers)
+
+    monkeypatch.setattr(module, "_get_json", without_tomorrow)
+    etas = [NOON + timedelta(minutes=30 * n) for n in range(12)]  # to 17:30, 00:30 UTC
+    with SqliteCache() as cache:
+        read = route_forecast(_route(points=6), _ctx(tmp_path, cache), DAY, etas=etas)
+    assert set(read.providers) == {"open-meteo"}
+    assert [read.at_distance(0.0, eta) is not None for eta in etas] == [True] * 9 + [False] * 3
+
+
+def test_nothing_is_read_across_a_day_that_did_not_come() -> None:
+    hours = [HourlyPoint(time=NOON + timedelta(hours=n), temp_c=20.0) for n in (0, 1, 25, 26)]
+    site = SiteForecast(
+        site=ForecastSite(index=0, route_index=0, lat=0, lon=0, cum_dist_m=0), hours=hours
+    )
+    ends = (NOON, NOON + timedelta(hours=26))
+    assert (
+        site.at(NOON + timedelta(hours=1)) is not None
+        and site.at(NOON + timedelta(hours=9)) is None
+    )
+    assert not site.covers(ends) and 0 < site.reach(ends) < 0.3
+    along = RouteForecast(sites=[site], utc_offset_hours=0.0).along(
+        "temp_c", [0.0] * 4, [NOON + timedelta(hours=n) for n in (1, 9, 25, 26)]
+    )
+    assert np.isnan(along).tolist() == [False, True, False, False]
+
+
 def test_the_budget_stops_the_sweep_and_says_so(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -876,3 +999,54 @@ def test_an_nws_that_refuses_one_point_is_still_asked_about_the_next(
     with SqliteCache() as cache:
         forecast = route_forecast(_route(points=30, step_m=1000.0), _ctx(tmp_path, cache), DAY)
     assert len(asked) == len(forecast.sites) > 2
+
+
+def test_a_provider_that_goes_does_not_take_back_what_it_said(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two new places Open-Meteo would not answer for took the weather off the whole line, and
+    693 hard heat flags with it. NWS had hours, for this week and not for July (ADR 0090)."""
+    import httpx
+
+    up = True
+
+    def get(url: str, params: Any, headers: Any) -> Any:
+        if "/points/" in url:
+            return {"properties": {"gridId": "PSR", "gridX": 1, "gridY": len(url)}}
+        if "weather.gov" in url:
+            hours = [{"validTime": "2026-12-25T00:00:00+00:00/PT24H", "value": 10.0}]
+            return {"properties": {"temperature": {"uom": "wmoUnit:degC", "values": hours}}}
+        if not up:
+            raise httpx.ConnectError("gone")
+        times = [f"2026-09-12T{hour:02d}:00" for hour in range(24)]
+        return {"hourly": {"time": times, "temperature_2m": [41.0] * 24}}
+
+    monkeypatch.setattr("longrun.core.data.forecast._get_json", get)
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "test agent")
+    line = _route(points=60)
+    # The same line with its second half two kilometres north: some places held, some new.
+    half = len(line.points) // 2
+    detour = line.model_copy(
+        update={
+            "points": [
+                p if i < half else p.model_copy(update={"lat": p.lat + 0.02})
+                for i, p in enumerate(line.points)
+            ]
+        }
+    )
+    with SqliteCache() as cache:
+        ctx = _ctx(tmp_path, cache)
+        ctx.utc_offset_hours = -7.0
+        etas = [NOON - timedelta(hours=2), NOON]
+        assert route_forecast(line, ctx, DAY, etas=etas).providers.keys() == {"open-meteo"}
+        up = False
+        forecast = route_forecast(detour, ctx, DAY, etas=etas)
+
+    held = [s for s in forecast.sites if s.provider == "open-meteo"]
+    assert len(held) >= 3 and len(forecast.sites) - len(held) >= MAX_SILENCES
+    # This week's hours at the new places do not stand between them and the plan's own.
+    for point in detour.points:
+        reading = forecast.at_distance(point.cum_dist_m, NOON)
+        assert reading is not None and reading.temp_c == 41.0
+    said = " ".join(str(entry) for entry in forecast.coverage())
+    assert "ConnectError" in said and f"{len(held)} of {len(forecast.sites)} sites" in said

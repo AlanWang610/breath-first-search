@@ -74,8 +74,9 @@ _READ_FROM: dict[str, tuple[str, ...]] = {
 
 #: The reading of a segment each scorer flags on. A source can answer for a route and have
 #: nothing for one street of it: a way the edited line was not matched to, an hour past the
-#: end of a forecast. An empty reading there does not take away what a full one found.
-_READING: dict[str, str] = {
+#: end of a forecast. An empty reading there does not take away what a full one found, and a
+#: line read less than another is not the better for it (`evidence.unanswered`).
+READING: dict[str, str] = {
     "legality": "prohibited",
     "segment_hostility": "lts",
     "surface_profile": "surface_class",
@@ -107,15 +108,18 @@ _SAME_ARRIVAL = timedelta(minutes=5)
 def scored(result: ScorerResult | None) -> bool:
     """Whether a scorer measured anything, so that no flags means it found nothing.
 
-    A scorer out of time or without its layer leaves an empty result, and one whose every
-    source was down can leave zeros with every coverage entry unchecked. Neither is a clear
-    route, and a comparison that took them for one said the hazards had gone.
+    A scorer out of time or without its layer leaves an empty result, one whose every source
+    was down can leave zeros with every coverage entry unchecked, and one can leave a row for
+    every segment with no confidence in any. None is a clear route, and a comparison that took
+    them for one said the hazards had gone.
     """
     if result is None or not (result.measurements or result.flags):
         return False
-    if result.flags or not result.coverage:
+    if result.flags:
         return True
-    return any(entry.checked for entry in result.coverage)
+    if all(m.confidence == 0.0 for m in result.measurements):
+        return False
+    return not result.coverage or any(entry.checked for entry in result.coverage)
 
 
 def renewed(result: ScorerResult | None) -> bool:
@@ -356,7 +360,7 @@ class _Held:
         self._answered = heard(now)
         self._extent = {s.id: (s.cum_start_m, s.cum_end_m) for s in segments}
         self._read = now.unread_m
-        key = _READING.get(now.name)
+        key = READING.get(now.name)
         #: Ground this pass has no reading of, though its source answered.
         self._unread = self._where(now, lambda values: key in values and values[key] is None)
         self._daylight = self._where(now, lambda values: values.get("dark_fraction") == 0)
@@ -560,6 +564,7 @@ def _places(
 
 
 __all__ = [
+    "READING",
     "attributed",
     "heard",
     "keep",

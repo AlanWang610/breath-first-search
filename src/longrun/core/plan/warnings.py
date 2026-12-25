@@ -39,6 +39,15 @@ def next_day(arrive_by: datetime) -> str:
     return f"arrive by {arrive_by:%H:%M} {_NEXT_DAY} {arrive_by:%Y-%m-%d}, the next day"
 
 
+def less_checked(scorers: Sequence[str], *, edited: bool) -> str:
+    """What a new line or a new day lost of what was known (`evidence.unanswered`)."""
+    than = "on this line than on the one it replaced" if edited else "this time than before"
+    return (
+        f"Less was checked {than}: {', '.join(name.replace('_', ' ') for name in scorers)}. A flag "
+        f"that went from there may still be true."
+    )
+
+
 def said_of_the_start(warnings: Sequence[str]) -> list[str]:
     """What a stored plan says of how its request was read. No scoring pass can say it again,
     and it is true for as long as the plan starts when it did."""
@@ -50,10 +59,46 @@ def explicit_warnings(
 ) -> list[str]:
     """Everything a runner must be told that no flag can say, because no scorer measured it."""
     return [
+        *heat_unread(results, segments),
         *_old(results),
         *sentences(unverified(results, segments)),
         *_sidewalks(results, segments),
         *_jurisdictions(coverage, results),
+    ]
+
+
+#: What a heat reading is made without, and says so. Neither is why there is no reading.
+_HEAT_DOES_WITHOUT = frozenset({"wind", "shade"})
+
+
+def heat_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
+    """What to say, first and in capitals, where nobody read the heat of a run.
+
+    A loop in Phoenix in July had 708 hard heat flags, and none when it began a quarter of an
+    hour later: its last hour had no forecast, and that took the rest with it (ADR 0090). A
+    sheet with no heat flag on it reads as a cool day.
+    """
+    heat = next((r for r in results if r.name == "heat_stress"), None)
+    if heat is None:
+        return []
+    read = {m.segment_id for m in heat.measurements if m.values.get("wbgt_c") is not None}
+    total_m = sum(s.length_m for s in segments)
+    unread_m = sum(s.length_m for s in segments if s.id not in read)
+    if unread_m <= 0:
+        return []
+    why = "; ".join(
+        dict.fromkeys(
+            e.reason
+            for e in heat.coverage
+            if not e.checked and e.reason and e.kind not in _HEAT_DOES_WITHOUT
+        )
+    )
+    tail = "No heat flag there means unknown, not cool." + (f" Why: {why}." if why else "")
+    if read.isdisjoint(s.id for s in segments):
+        return [f"HEAT WAS NOT CHECKED: no weather was read for any of this run. {tail}"]
+    return [
+        f"HEAT WAS NOT CHECKED on {unread_m / 1000:.1f} of {total_m / 1000:.1f} km: no weather "
+        f"was read there. {tail}"
     ]
 
 
@@ -165,6 +210,9 @@ def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
 __all__ = [
     "clock_change",
     "explicit_warnings",
+    "heat_unread",
+    "kept_line",
+    "less_checked",
     "next_day",
     "said_of_the_start",
 ]

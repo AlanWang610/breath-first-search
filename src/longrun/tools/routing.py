@@ -159,7 +159,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.plan.avoided import open_if_shut
         from longrun.core.routing.base import NoRouteError, RouterUnavailable
         from longrun.core.routing.detour import variants
-        from longrun.core.routing.spurs import without_spurs
+        from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 
         line, request, policy = _staying_off(settings, gpx_path, avoid_names or [])
         if segment_idx is not None:
@@ -180,7 +180,8 @@ def register(server: Any, settings: ToolSettings) -> None:
                 drawn = router.alternatives(
                     line, None, k=k, avoid_polygons=areas, custom_model=model
                 )
-                found = [without_spurs(each) for each in drawn]
+                join = joiner(router, areas, model)
+                found = [without_doubling(without_spurs(each), join) for each in drawn]
             else:
                 found = variants(
                     router, line, *around, k=k, custom_model=model, avoid_polygons=areas or []

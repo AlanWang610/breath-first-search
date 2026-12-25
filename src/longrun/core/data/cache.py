@@ -424,7 +424,12 @@ def answer(
     day: date | str,
     producer: Callable[[], Any],
 ) -> Any:
-    """`fetch`, after `fetch_ahead`: a request that failed there fails here, unasked again."""
+    """`fetch`, after `fetch_ahead`: a request that failed there fails here, unasked again.
+
+    What decides whether a service is asked at all (`outage.ask`) belongs in `producer` and
+    never around this. Only what the cache does not hold goes through it: a service that has
+    gone does not take back what it said.
+    """
     key = (tool, args_hash(args), day.isoformat() if isinstance(day, date) else str(day))
 
     def produce() -> Any:

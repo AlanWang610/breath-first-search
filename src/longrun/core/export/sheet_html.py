@@ -567,6 +567,7 @@ def _empty() -> ScorerResult:
 
 def _flags_table(plan: Plan) -> str:
     from longrun.core.export.sheet_md import flags_from_pace
+    from longrun.core.plan.warnings import heat_unread
 
     said = flags_from_pace(plan)
     rows = []
@@ -597,10 +598,13 @@ def _flags_table(plan: Plan) -> str:
             f'<td><span class="pill unverified">unverified</span></td><td></td>'
             f"<td><code>{_e(doubt.reason_code)}</code><br>{_e(doubt.line)}</td></tr>"
         )
+    unread = "".join(
+        f"<p><strong>{_e(line)}</strong></p>" for line in heat_unread(plan.results, plan.segments)
+    )
     if not rows:
-        return "<p>No segment was flagged by any scorer that ran.</p>"
+        return unread + "<p>No segment was flagged by any scorer that ran.</p>"
     return (
-        "<table><thead><tr><th>Segment</th><th>Kind</th><th>Severity</th>"
+        unread + "<table><thead><tr><th>Segment</th><th>Kind</th><th>Severity</th>"
         "<th>Reason</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
     ) + (f"<p>{_e(said)}</p>" if said else "")
 

@@ -424,3 +424,50 @@ def test_why_it_starts_when_it_does_is_kept_until_the_start_moves(tmp_path: Path
     assert same.start_choice == choice and same.warnings.count(said) == 1
     for moved in (MADE_AT.replace(hour=8), REFRESHED_AT):
         assert again(moved).start_choice is None and said not in again(moved).warnings
+
+
+@pytest.mark.parametrize("edit", [False, True], ids=["refresh", "edit"])
+def test_less_of_an_answer_than_before_is_said_and_not_only_fewer_flags(
+    tmp_path: Path, edit: bool
+) -> None:
+    """The map answers and no longer says what three streets are made of. No source is silent, so
+    nothing is kept, and the sheet had nothing to say it was less sure of the line."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    points = [(p.lon, p.lat) for p in _route().points]
+
+    def mapped(untagged: int) -> None:
+        streets = {
+            "way_id": range(1, 21),
+            "highway": ["residential"] * 20,
+            "surface": [None if n < untagged else "asphalt" for n in range(20)],
+        }
+        lines = [LineString(pair) for pair in zip(points, points[1:], strict=False)]
+        gpd.GeoDataFrame(streets, geometry=lines, crs="EPSG:4326").to_file(
+            tmp_path / "ways.gpkg", driver="GPKG"
+        )
+
+    mapped(untagged=0)
+    stored = _stored_plan(tmp_path)
+    line = None
+    if edit:
+        moved = [
+            p.model_copy(update={"lat": p.lat + 0.001}) if i >= 15 else p
+            for i, p in enumerate(stored.route.points)
+        ]
+        line = stored.route.model_copy(update={"points": moved})
+    asked = {"start_at": MADE_AT, "route": line, "only": set(SCORERS)}
+
+    def said(untagged: int) -> list[str]:
+        mapped(untagged)
+        out = rescore_plan(stored, _ctx(tmp_path, MADE_AT), **asked)
+        told = [w for w in out.plan.warnings if w.startswith("Less was checked")]
+        assert told == [w for w in out.delta.lines() if w.startswith("Less was checked")]
+        return told
+
+    [less] = said(untagged=3)
+    assert "surface profile" in less
+    assert ("than on the one it replaced" in less) is edit
+    if not edit:
+        assert said(untagged=0) == []

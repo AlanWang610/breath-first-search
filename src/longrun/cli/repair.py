@@ -28,7 +28,7 @@ from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan, SnapshotPins
 from longrun.core.plan.unverified import sentences, unverified_in
 from longrun.core.plan.versions import store_plan
-from longrun.core.plan.warnings import kept_line
+from longrun.core.plan.warnings import heat_unread, kept_line
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
@@ -205,6 +205,8 @@ def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Pla
         when = "%H:%M" if chose.start.date() == plan.request.date else "%Y-%m-%d %H:%M"
         typer.echo(f"start {chose.start:{when}}: {chose.reason}", err=out is None)
 
+    for unread in heat_unread(plan.results, plan.segments):
+        typer.echo(f"warning: {unread}", err=True)
     for doubt in sentences(unverified_in(plan)):
         typer.echo(doubt, err=out is None)
 

@@ -28,13 +28,13 @@ from datetime import date
 from pathlib import Path
 from threading import Lock
 from typing import IO, Any, Literal
-from uuid import uuid4
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import LatLon, RoutePoint
+from longrun.core.plan.whole import write_whole
 from longrun.core.preferences.floors import (
     DEFAULT_FLOORS,
     FloorViolation,
@@ -274,16 +274,9 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def _write(path: Path, data: dict[str, Any], header: str) -> None:
-    """Through a temporary file, so a failure leaves the old one whole."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # A name of its own, or two writers at once would share one.
-    staging = path.with_name(f"{path.name}.{uuid4().hex[:8]}.tmp")
+    """All of it or none, so a failure leaves the old one whole."""
     text = f"# {header}\n" + yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
-    try:
-        staging.write_text(text, encoding="utf-8", newline="")
-        staging.replace(path)
-    finally:
-        staging.unlink(missing_ok=True)
+    write_whole(path, text)
 
 
 #: The file two processes agree on. Empty, and left where it is.

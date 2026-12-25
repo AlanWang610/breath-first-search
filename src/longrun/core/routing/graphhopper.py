@@ -51,7 +51,6 @@ from longrun.core.routing.custom_model import (
     UNPAVED_SURFACES,
 )
 from longrun.core.routing.detour import detour_area, detour_waypoints
-from longrun.core.routing.pieces import match_in_pieces
 from longrun.core.routing.tuning import RouteSummary, WayClass
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -577,9 +576,7 @@ class GraphHopperRouter:
     def _match(self, track: Route, details: Sequence[str]) -> dict[str, Any] | None:
         """The match with these details, or `None` when this ground's graph has none to give."""
         try:
-            return match_in_pieces(
-                track, lambda piece: self._matched_piece(piece, details=list(details))
-            )
+            return self._matched(track, details=list(details))
         except NoRouteError as exc:
             if exc.elsewhere(track.points):
                 raise RouterUnavailable(str(exc)) from exc
@@ -605,10 +602,14 @@ class GraphHopperRouter:
         Raises where `map_match` falls back. A route scores without its way ids, so a match
         that fails is a lowered confidence there; a cue sheet with no turns in it is a claim.
         """
-        return match_in_pieces(track, lambda piece: self._matched_piece(piece, instructions="true"))
+        return self._matched(track, instructions="true")
 
-    def _matched_piece(self, track: Route, **asked: Any) -> dict[str, Any]:
+    def _matched(self, track: Route, **asked: Any) -> dict[str, Any]:
         """One `POST /match`, raising whatever kept it from being an answer.
+
+        One request however long the line is. Cut into pieces and joined, a line that comes back
+        over its own ground is told another turn there: the server splits a street wherever a
+        point of the line falls on it, and a piece has only its own points (ADR 0090).
 
         **A GPX body, not JSON.** `/match` is a different endpoint from `/route` with a
         different content type, and posting JSON to it returns `415 Unsupported Media Type` -

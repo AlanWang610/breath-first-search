@@ -51,8 +51,9 @@ from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_di
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON
 from longrun.core.plan.pipeline import ScoredRoute, build_plan, score_once
 from longrun.core.plan.unverified import sentences, unverified_in
-from longrun.core.plan.warnings import kept_line, said_of_the_start
+from longrun.core.plan.warnings import kept_line, less_checked, said_of_the_start
 from longrun.core.plan.ways import ways_for, with_way_ids
+from longrun.core.scorers.evidence import unanswered
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
 from longrun.core.scorers.rests_on import judged_by, out_of_date
@@ -101,6 +102,8 @@ class RefreshDelta:
     judged_again: tuple[tuple[str, str], ...] = ()
     #: What the plan could not settle about its line, as it stands after this pass.
     unverified: tuple[str, ...] = ()
+    #: Scorers that had more of an answer before this pass than after it, and kept nothing.
+    less_checked: tuple[str, ...] = ()
 
     @property
     def new_hard_flags(self) -> tuple[str, ...]:
@@ -143,6 +146,8 @@ class RefreshDelta:
         for scorer, why in self.kept:
             out.append(f"{scorer}: {why}")
         out.extend(self.unverified)
+        if self.less_checked:
+            out.append(less_checked(self.less_checked, edited=self.geometry is not None))
         return out
 
 
@@ -516,6 +521,13 @@ def rescore_plan(
         if not edited:  # its reason compares the hours along the line it was picked for
             plan = plan.model_copy(update={"start_choice": stored.start_choice})
 
+    # Nothing is refused here: the runner asked for this line or this day. What they are not told
+    # is that it has fewer flags because less of it was looked at. What was kept says so itself.
+    kept = {result.name for result in plan.results if result.not_renewed is not None}
+    less = tuple(name for name in unanswered(stored, plan) if name not in kept)
+    if less:
+        plan.warnings.append(less_checked(less, edited=edited))
+
     was, now = _answered(stored.coverage), _answered(plan.coverage)
     pins_before = stored.manifest.snapshot.model_dump()
     pins_after = plan.manifest.snapshot.model_dump()
@@ -546,6 +558,7 @@ def rescore_plan(
         kept=tuple((r.name, why) for r in plan.results if (why := kept_line(r)) is not None),
         judged_again=_judged_again(due, plan, ctx),
         unverified=tuple(sentences(unverified_in(plan))),
+        less_checked=less,
     )
     return Refreshed(
         plan=plan, delta=delta, cut_short=tuple(sorted(unreached(plan) - unreached(stored)))

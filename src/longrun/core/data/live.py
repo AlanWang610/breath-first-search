@@ -16,11 +16,18 @@ is missing - a detour is a few hundred metres of new city, not a new route.
 `gtfs.stops` exists and holds no Kansas City feed. "No stop in the corridor" and "nobody
 loaded this region's stops" are different claims (scope 3.6), and `meta.layer_vintage` is
 what tells them apart.
+
+**A database that goes away takes no plan with it.** What was read stays in memory and is still
+read; what was not is a layer nobody can give, as a missing one is, and the sheet says once that
+the database stopped answering. It is not asked again in that plan.
 """
 
 from __future__ import annotations
 
 import math
+import socket
+from contextlib import suppress
+from threading import Event, Timer
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
@@ -29,7 +36,7 @@ from longrun.core.data.timetable import TimetableSlice, _Index, board
 from longrun.core.geo.segments import corridor_polygon
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from datetime import datetime
 
     from geopandas import GeoDataFrame
@@ -49,11 +56,85 @@ FETCH_MARGIN_DEG = 0.005
 AREA_TOLERANCE_DEG = 0.0005
 
 
+#: How long the server may work on one statement, and how long a plan waits for the answer to
+#: one question. The slowest statement of three plans of 50 to 100 km took 2.8 s and the slowest
+#: question 5.6, on a busy machine. The second is for a connection nothing comes back on, which
+#: the server's own limit cannot say.
+STATEMENT_LIMIT_S = 20.0
+ANSWER_LIMIT_S = 30.0
+
+
+class RegionSource:
+    """Whether a region's database still answers, for everything in a plan that reads it.
+
+    `say` is told once, in a sentence for the sheet, when it does not. With its `connection`, a
+    question nobody answers in `ANSWER_LIMIT_S` is given up.
+    """
+
+    def __init__(
+        self,
+        region: str,
+        say: Callable[[str], None] | None = None,
+        connection: Any = None,
+    ) -> None:
+        self.region = region
+        self.lost: str | None = None
+        self._say = say
+        self._connection = connection
+
+    def ask[T](self, question: Callable[[], T]) -> T:
+        """`question`'s answer. `LayerNotFound` when the database has none to give, now or since."""
+        from psycopg import errors
+
+        if self.lost is not None:
+            raise LayerNotFound(self.lost)
+        given_up = Event()
+        clock = Timer(ANSWER_LIMIT_S, self._hang_up, (given_up,))
+        clock.daemon = True
+        clock.start()
+        try:
+            return question()
+        except (errors.UndefinedTable, errors.InvalidSchemaName, errors.InsufficientPrivilege):
+            why = f"the database has no tables to read for {self.region}"
+        except (errors.OperationalError, errors.InterfaceError):
+            why = f"the region database for {self.region} " + (
+                f"did not answer in {ANSWER_LIMIT_S:.0f} s"
+                if given_up.is_set()
+                else "stopped answering"
+            )
+        finally:
+            clock.cancel()
+        self.lost = why
+        if self._say is not None:
+            self._say(
+                f"{why}, so whatever had not been read by then of OSM, parks, transit or water "
+                "was not scored"
+            )
+        raise LayerNotFound(why)
+
+    def _hang_up(self, given_up: Event) -> None:
+        """End a read that is still waiting, by ending the connection under it.
+
+        From another thread, because the one that asked is in the read. Asking the server to
+        cancel would need it to answer.
+        """
+        if self._connection is None:
+            return
+        given_up.set()
+        with suppress(Exception):
+            line = socket.socket(fileno=self._connection.fileno())
+            try:
+                line.shutdown(socket.SHUT_RDWR)
+            finally:
+                line.detach()
+
+
 class RegionLayerStore:
     """Vector layers for one plan, read from PostGIS. Satisfies `core.data.base.LayerStore`."""
 
-    def __init__(self, connection: Any, region: str) -> None:
+    def __init__(self, connection: Any, region: str, source: RegionSource | None = None) -> None:
         self.region = region
+        self.source = source or RegionSource(region)
         self._db = PostGISLayerStore(connection, region=region)
         self._pieces: dict[str, list[_Piece]] = {}
         self._areas: dict[str, Any] = {}
@@ -62,12 +143,23 @@ class RegionLayerStore:
     # --- what this region has -------------------------------------------------
 
     def has_layer(self, layer: str) -> bool:
+        try:
+            return self._loaded(layer)
+        except LayerNotFound:
+            return False
+
+    def _loaded(self, layer: str) -> bool:
         if layer not in self._present:
-            self._present[layer] = self._db.has_layer(layer) and self._db.vintage(layer) is not None
+            self._present[layer] = self.source.ask(
+                lambda: self._db.has_layer(layer) and self._db.vintage(layer) is not None
+            )
         return self._present[layer]
 
     def vintage(self, layer: str) -> str | None:
-        return self._db.vintage(layer)
+        try:
+            return self.source.ask(lambda: self._db.vintage(layer))
+        except LayerNotFound:
+            return None
 
     def set_vintage(self, layer: str, vintage: str) -> None:
         self._db.set_vintage(layer, vintage)
@@ -134,7 +226,7 @@ class RegionLayerStore:
         route through San Francisco bring 200,000 footprints in forty fetches, and nine tenths
         of reading them was that (ADR 0090).
         """
-        if not self.has_layer(layer):
+        if not self._loaded(layer):
             raise LayerNotFound(f"region {self.region!r} loaded no {layer!r} layer")
         area = self._areas.get(layer)
         pieces = self._pieces.setdefault(layer, [])
@@ -144,7 +236,7 @@ class RegionLayerStore:
         from pandas import RangeIndex
 
         wanted = geometry.buffer(FETCH_MARGIN_DEG, quad_segs=2).simplify(AREA_TOLERANCE_DEG)
-        fresh = self._db.fetch(layer, wanted, held=area)
+        fresh = self.source.ask(lambda: self._db.fetch(layer, wanted, held=area))
         if len(fresh) or not pieces:
             # Row labels stay unique across the pieces, as they were in one frame.
             first = sum(len(frame) for frame, _ in pieces)
@@ -174,8 +266,15 @@ class RegionTimetable:
     about, and a hundred kilometres of a city's stops is most of its timetable.
     """
 
-    def __init__(self, connection: Any, present: bool, live: LiveTransit | None = None) -> None:
+    def __init__(
+        self,
+        connection: Any,
+        present: bool,
+        live: LiveTransit | None = None,
+        source: RegionSource | None = None,
+    ) -> None:
         self._connection = connection
+        self._source = source or RegionSource("this route")
         self._present = present
         self._live = live
         self._held: dict[str, _Index] = {}
@@ -191,14 +290,18 @@ class RegionTimetable:
         if stop_key not in self._held:
             from longrun.core.data.gtfs import timetable_slice
 
-            found = timetable_slice(self._connection, [stop_key])
+            found = self._source.ask(lambda: timetable_slice(self._connection, [stop_key]))
             self._held[stop_key] = _Index(found if found.stops else TimetableSlice())
         return self._held[stop_key]
 
     def board(
         self, stop_key: str, arrive_at: datetime, *, utc_offset_hours: float | None
     ) -> DepartureBoard:
-        held = self._index(stop_key) if self._present else None
+        try:
+            held = self._index(stop_key) if self._present else None
+        except LayerNotFound as exc:
+            unread = board(None, stop_key, arrive_at, utc_offset_hours=utc_offset_hours)
+            return unread.model_copy(update={"reason": str(exc)})
         return board(held, stop_key, arrive_at, utc_offset_hours=utc_offset_hours, live=self._live)
 
 
@@ -241,4 +344,4 @@ def pin_region(snapshot: SnapshotPins, connection: Any, region: str) -> Snapshot
     return pins
 
 
-__all__ = ["RegionLayerStore", "RegionTimetable", "pin_region"]
+__all__ = ["RegionLayerStore", "RegionSource", "RegionTimetable", "pin_region"]

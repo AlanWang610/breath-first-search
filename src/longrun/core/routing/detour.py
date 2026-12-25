@@ -173,7 +173,7 @@ def variants(
     that line redraws everything outside the pins.
     """
     from longrun.core.plan.edits import rejoin
-    from longrun.core.routing.spurs import without_spurs
+    from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 
     a = index_at_distance(route, start_m - DETOUR_MARGIN_M)
     b = min(index_at_distance(route, end_m + DETOUR_MARGIN_M), len(route.points) - 1)
@@ -188,15 +188,19 @@ def variants(
             ]
         }
     )
+    areas = [*avoid_polygons, detour_area(route, start_m, end_m)]
     found = router.alternatives(
         between,
         None,
         k=k,
-        avoid_polygons=[*avoid_polygons, detour_area(route, start_m, end_m)],
+        avoid_polygons=areas,
         custom_model=custom_model,
     )
+    join = joiner(router, areas, custom_model)
     return [
-        rejoin(route, a, b, without_spurs(path))[0].model_copy(update={"id": path.id})
+        rejoin(route, a, b, without_doubling(without_spurs(path), join))[0].model_copy(
+            update={"id": path.id}
+        )
         for path in found
     ]
 

@@ -52,6 +52,7 @@ def choose_start(
     `window` is the one that was swept, which says whether a row's hour is after midnight, and
     `place` is where the clock hangs, for a night it changes.
     """
+    rows = _measured_alike(rows, None if not etas else f"{etas[0]:%H:%M}")
     if not rows or not etas:
         return None
     duration = etas[-1] - etas[0]
@@ -82,6 +83,27 @@ def choose_start(
     if best is not (beaten := first(remarks=False)[1]):
         reason += _settled_by_remarks(best, beaten, profile)
     return StartChoice(start=start, reason=reason, considered=len(rows))
+
+
+#: What a row says of its hour, where something could say it.
+_AXES = ("peak_wbgt_c", "mean_temp_c", "water_open", "finish_served", "sunlit_fraction")
+
+
+def _measured_alike(rows: Sequence[dict[str, Any]], standing: str | None) -> list[dict[str, Any]]:
+    """The hours that were measured on everything any hour was.
+
+    An hour past the end of the forecast has no heat, which is not the coolest hour (ADR 0090).
+    Where none has everything, those with at least what the standing hour has.
+    """
+
+    def known(row: dict[str, Any]) -> set[str]:
+        return {axis for axis in _AXES if row.get(axis) is not None}
+
+    every = set().union(*map(known, rows))
+    if full := [row for row in rows if known(row) == every]:
+        return full
+    here = next((known(row) for row in rows if row["start"] == standing), every)
+    return [row for row in rows if known(row) >= here]
 
 
 def _at(row: dict[str, Any], scored: datetime, window: TimeWindow | None) -> datetime:

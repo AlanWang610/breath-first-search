@@ -1260,8 +1260,9 @@ def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line
         flags=[],
         coverage=[SimpleNamespace(checked=False)],
     )
+    line = SimpleNamespace(points=[])
     standing = SimpleNamespace(
-        results=[measured], etas=[datetime(2026, 9, 12, 7)], route=None, segments=[]
+        results=[measured], etas=[datetime(2026, 9, 12, 7)], route=line, segments=[]
     )
     budget = Budget(latency_budget_s=loop.WRITE_UP_S - 1.0)
     manifest = Manifest(degradation=["kept from before"])
@@ -1270,7 +1271,7 @@ def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line
     def score_once(*args: Any, **kwargs: Any) -> Any:
         seen.append(budget.time_left_s)
         kwargs["manifest"].degradation.append("stopped scoring after 0 of 21")
-        return SimpleNamespace(results=[empty])
+        return SimpleNamespace(results=[empty], segments=[], route=line)
 
     monkeypatch.setattr(loop, "_heights", lambda route, ctx: None)
     monkeypatch.setattr(loop, "score_once", score_once)

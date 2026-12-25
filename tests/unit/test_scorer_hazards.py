@@ -294,7 +294,10 @@ def _windy(monkeypatch: pytest.MonkeyPatch, wind_ms: float | None) -> list[int]:
     asked: list[int] = []
     when = datetime(2026, 9, 12, 7, 0)
 
-    def forecast(route: Route, ctx: ScorerContext, day: date) -> RouteForecast:
+    def forecast(
+        route: Route, ctx: ScorerContext, day: date, *, etas: list[datetime]
+    ) -> RouteForecast:
+        assert len(etas) == len(route.points)
         asked.append(1)
         site = ForecastSite(index=0, route_index=0, lat=LAT, lon=LON, cum_dist_m=0.0)
         hours = [

@@ -66,7 +66,6 @@ from longrun.core.routing.graphhopper import (
     summaries_of,
     summary_details,
 )
-from longrun.core.routing.pieces import requests_for
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache
@@ -310,7 +309,7 @@ class CachedRouter:
         ask = tells or self.inner.map_match
 
         def producer() -> Any:
-            self._charge(requests=requests_for(track.length_m))
+            self._charge()
             matched, way_ids = ask(track)
             if tells is None and not any(way_id is not None for way_id in way_ids):
                 raise _Unmatched
@@ -352,7 +351,7 @@ class CachedRouter:
         }
 
         def producer() -> Any:
-            self._charge(requests=requests_for(track.length_m))
+            self._charge()
             path = self.inner.match_path(track)
             return {key: path[key] for key in ("points", "instructions") if key in path}
 
@@ -370,14 +369,14 @@ class CachedRouter:
 
     # -- the one door ----------------------------------------------------------
 
-    def _charge(self, wait_s: float = TIMEOUT_S, *, requests: int = 1) -> None:
-        """What is about to be asked is spent, and given no longer to answer than the plan has left.
+    def _charge(self, wait_s: float = TIMEOUT_S) -> None:
+        """One request spent, and given no longer to answer than the plan has left.
 
         A line that leaves the network can keep a match busy past any limit, and the turns are
         asked for when the plan is already written: a repair of a line that ran into the bay
         waited thirty seconds for its way ids and thirty more for its turns.
         """
-        self.budget.spend_api_call(requests)
+        self.budget.spend_api_call()
         if hasattr(self.inner, "timeout_s"):
             self.inner.timeout_s = min(wait_s, max(LEAST_WAIT_S, self.budget.time_left_s))
 

@@ -246,6 +246,26 @@ def test_no_route_is_the_graphs_answer_and_replays_as_one(cache: Any, tmp_path: 
     assert engine.calls == 2  # once each, never asked again
 
 
+def test_an_alternative_of_no_length_is_left_out_and_ends_nothing(cache: Any) -> None:
+    """The two ends of a flagged stretch can be one place, on a line that runs up a street and
+    back. The router then answers with a path that goes nowhere, and `longrun repair` ended in
+    a traceback on it."""
+    nowhere = _path((-122.3937, 37.7955), (-122.3937, 37.7955))
+    somewhere = _path((-122.3937, 37.7955), (-122.4686, 37.7715))
+
+    class Engine(FakeEngine):
+        def paths(self, body: dict[str, Any], waypoints: Any) -> list[dict[str, Any]]:
+            return [nowhere, somewhere]
+
+    class Live(GraphHopperRouter):
+        def paths(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+            return [nowhere, somewhere]
+
+    for router in (CachedRouter(Engine(), cache, Budget(), graph="g"), Live("http://unused")):
+        found = router.alternatives(_track(), None, k=2)
+        assert [line.id for line in found] == ["alt-1"]
+
+
 # --- the key learning a field, and not re-keying anything --------------------------------
 
 #: The args hash `loop-bayarea`'s opening route call has carried since M9 re-recorded it.
@@ -581,11 +601,32 @@ def test_the_wrong_router_is_named(cache: Any) -> None:
     assert cache.keys() == []
 
 
-def test_a_long_match_is_charged_for_every_request_it_makes(cache: Any) -> None:
-    points = [RoutePoint(lat=38.0 + i * 0.01, lon=-94.0, cum_dist_m=i * 1112.0) for i in range(41)]
+def test_a_long_line_is_matched_whole_and_in_one_request(
+    cache: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In pieces, a 55.6 km line lost 6.4 km where they were joined and the turns there with it.
+    Joined cleanly, a line that came back past a corner was still told one turn too few."""
+    points = [
+        RoutePoint(lat=38.0 + i * 0.0002, lon=-94.0, cum_dist_m=i * 22.2) for i in range(4_000)
+    ]
+    sent: list[int] = []
+
+    def post(url: str, *, content: bytes, **_: Any) -> httpx.Response:
+        sent.append(content.count(b"<trkpt"))
+        path = {
+            "points": {"coordinates": [[p.lon, p.lat] for p in points]},
+            "instructions": [{"sign": 0, "text": "Continue", "interval": [0, 3_999]}],
+            "details": {"osm_way_id": [[0, 3_999, 7]]},
+        }
+        return httpx.Response(200, json={"paths": [path]}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
     budget = Budget()
-    CachedRouter(FakeEngine(), cache, budget, graph="g").map_match(Route(id="t", points=points))
-    assert budget.api_calls_used == 4
+    router = CachedRouter(GraphHopperRouter("http://here"), cache, budget, graph="g")
+    line = Route(id="t", points=points, source="generated")
+    assert set(router.map_match(line)[1]) == {7}
+    assert router.match_cues(line).checked
+    assert sent == [4_000, 4_000] and budget.api_calls_used == 2
 
 
 def test_a_detour_between_two_ends_in_one_place_is_no_detour(cache: Any) -> None:

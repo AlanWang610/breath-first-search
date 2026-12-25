@@ -20,11 +20,12 @@ from typer.testing import CliRunner
 
 from longrun.cli.main import app
 from longrun.core.geo.gpx import gpx_write, haversine_m, normalize
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.plan import Plan
-from longrun.core.models.request import PlanRequest
+from longrun.core.models.request import LockedRange, PlanRequest
+from longrun.core.plan.scratchpad import Scratchpad
 from longrun.core.routing.base import NoRouteError
-from longrun.planning import BadRequest, best_stop, build_request, parse_overrides
+from longrun.planning import BadRequest, _places_wanted, best_stop, build_request, parse_overrides
 
 DAY = "2026-03-15"
 FERRY, PARK = "37.7955,-122.3937", "37.7825,-122.4200"
@@ -329,7 +330,13 @@ def _gpx(tmp_path: Path) -> Path:
 
 def _flag_the_middle(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every scorer as it is, and one more complaint about the street `_gpx` runs along."""
-    from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+    from longrun.core.models.measurement import (
+        Flag,
+        FlagKind,
+        ScorerResult,
+        SegmentMeasurement,
+        Tier,
+    )
     from longrun.core.plan import pipeline
 
     real = pipeline.run_scorers
@@ -353,7 +360,9 @@ def _flag_the_middle(monkeypatch: pytest.MonkeyPatch) -> None:
             )
             for s in on_it
         ]
-        return [*results, ScorerResult(name="street", flags=flags)]
+        # It looked at all of it, so a line it has nothing to say of is a clean one (ADR 0090).
+        rows = [SegmentMeasurement(segment_id=s.id, values={"on_it": s in on_it}) for s in segments]
+        return [*results, ScorerResult(name="street", flags=flags, measurements=rows)]
 
     monkeypatch.setattr(pipeline, "run_scorers", flagged)
 
@@ -955,3 +964,19 @@ def test_away_from_the_repository_a_built_city_is_not_said_to_need_building(
     _, said = _plan(tmp_path, "--from", "42.36,-71.06", "--to", "42.35,-71.07", code=4)
 
     assert "regions are read from" in said and "build-region" not in said
+
+
+def test_an_alternative_keeps_a_dead_end_the_runner_asked_for() -> None:
+    """By a point to pass, or by locking the stretch. What the loop locked is its own."""
+    points = [RoutePoint(lat=39.0 + i * 0.001, lon=-94.6, cum_dist_m=i * 111.2) for i in range(20)]
+    start, via, end = (LatLon(lat=lat, lon=-94.6) for lat in (39.0, 39.0155, 39.019))
+    pad = Scratchpad(
+        plan_id="p",
+        request=PlanRequest(start=start, end=end, via=[via], date=date(2026, 9, 5)),
+        route=Route(id="r", points=points),
+        locked=[
+            LockedRange(start_m=400, end_m=600),
+            LockedRange(start_m=1_000, end_m=1_200, source="loop"),
+        ],
+    )
+    assert _places_wanted(pad) == [via, *(LatLon(lat=p.lat, lon=p.lon) for p in points[4:6])]

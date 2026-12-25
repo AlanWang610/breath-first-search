@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import SqliteCache, cache_path_from_env
-from longrun.core.data.file_store import FileLayerStore, FileRasterStore
+from longrun.core.data.file_store import FileLayerStore, FileRasterStore, LayerNotFound
 from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, DSN_ENV_VAR, dsn_from_env
 from longrun.core.data.rasters import MOSTLY_HELD, StagedTerrain, staged_terrain
 from longrun.core.data.timetable import FileTimetable
@@ -192,12 +192,20 @@ def region_database(root: Path, *, offline: bool) -> Iterator[Any | None]:
         return
     import psycopg
 
+    from longrun.core.data.live import STATEMENT_LIMIT_S
+
     try:
         connection = psycopg.connect(
             dsn_from_env(),
             connect_timeout=CONNECT_TIMEOUT_S,
             autocommit=True,
-            options="-c default_transaction_read_only=on",
+            # A machine that has gone closes nothing, and a read would wait hours for it. Asked
+            # after 10 s of silence, a live one answers however long its query takes.
+            keepalives_idle=10,
+            keepalives_interval=5,
+            keepalives_count=3,
+            options="-c default_transaction_read_only=on "
+            f"-c statement_timeout={STATEMENT_LIMIT_S * 1000:.0f}",
         )
     except psycopg.OperationalError:
         yield None
@@ -230,9 +238,14 @@ def pin_snapshot(
     with region_database(root, offline=offline) as connection:
         if connection is None:
             return snapshot
-        from longrun.core.data.live import pin_region
+        from longrun.core.data.live import RegionSource, pin_region
 
-        return pin_region(snapshot, connection, region)
+        try:
+            source = RegionSource(region, connection=connection)
+            return source.ask(lambda: pin_region(snapshot, connection, region))
+        except LayerNotFound:
+            # Said on the sheet by `_layers_for`, which asks the same database.
+            return snapshot
 
 
 @contextmanager
@@ -249,10 +262,17 @@ def _layers_for(
     live = live_transit(cache, budget, offline=offline)
     with region_database(root, offline=offline) as connection:
         if connection is not None and region is not None:
-            from longrun.core.data.live import RegionLayerStore, RegionTimetable
+            from longrun.core.data.live import RegionLayerStore, RegionSource, RegionTimetable
 
-            layers = RegionLayerStore(connection, region)
-            yield layers, RegionTimetable(connection, layers.has_layer("transit_stops"), live=live)
+            source = RegionSource(region, budget.degradation.append, connection)
+            layers = RegionLayerStore(connection, region, source)
+            present = layers.has_layer("transit_stops")
+            if not layers.has_layer("ways") and source.lost is None:
+                budget.degradation.append(
+                    f"no map: the database holds no ways for {region}, so nothing that reads OSM "
+                    "was scored"
+                )
+            yield layers, RegionTimetable(connection, present, live=live, source=source)
             return
         if not offline and not reads_files(root):
             budget.degradation.append(

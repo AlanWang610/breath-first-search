@@ -40,6 +40,7 @@ from longrun.core.plan.refresh import rescore_plan, unreached
 from longrun.core.routing.avoid import not_honoured
 from longrun.core.routing.base import NoRouteError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, index_at_distance
+from longrun.core.scorers.evidence import unanswered
 from longrun.core.scorers.kept import renewed, went_silent
 from longrun.core.scorers.registry import SCORERS, closure
 
@@ -368,11 +369,13 @@ def _one_sided(as_is: Plan, option: Plan) -> set[str]:
     """The scorers that did not look at both lines, whose silence on one would read as clear.
 
     A result kept from the stored plan covers the old line and not the way past it (ADR 0092),
-    and one with nothing to read on the way past found nothing there either.
+    and one with nothing to read on the way past found nothing there either. One that read less
+    of the way past than of the line there is (`evidence.unanswered`) is no comparison to mark a
+    line as better by.
     """
     here = {r.name: r for r in as_is.results}
     there = {r.name: r for r in option.results}
-    return {
+    return set(unanswered(as_is, option)) | {
         name
         for name in here.keys() | there.keys()
         if any(r is not None and r.not_renewed for r in (here.get(name), there.get(name)))

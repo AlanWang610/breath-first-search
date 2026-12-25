@@ -62,20 +62,52 @@ too long, and every line drawn is a candidate. At most 60 are asked for. Where n
 any good, two or three clean loops from the same start are run one after another.
 
 **A dead end nobody asked for is cut off at its mouth**, in a detour, an alternative and a loop.
-One that leads to a place the runner named stays. A line that still repeats more than a tenth
-of itself says so.
+It is one way run out and straight back, by the ground it is on: two legs of a switchback ten
+metres apart are two ways, and so are the two sidewalks of a street. (Decided by distance at first,
+it cut 74 of 798 plain shortest paths, which have no dead end. It now cuts none of 1,040.) The line
+is joined on the way itself. A dead end that leads to a place the runner named or a stretch they
+locked stays.
+
+**Out along a road and back on its sidewalk is one too, and the router is asked.** Those are two
+ways nine metres apart, as the legs of a switchback are, and what tells them from one is whether
+there is a shorter way between the two ends of it, with the costs the line was drawn with. If so
+that is taken. A join that would begin or end on a bridge over the line is refused. On 1,040 plain
+paths the router was asked about 92 stretches and none was changed; a 670 m one in Kansas City and
+a 405 m one in Phoenix go. Left in, 200 m of SE 47th Avenue put a 50 km loop at its longest
+allowed, so that no detour fitted, and cost it six hard flags. An out-and-back that is most of the
+line, or that a place the runner asked for is at the end of, is not looked at. A line that still repeats more than a tenth of itself says so.
 
 **An unnamed way is described**: "sidewalk along State Line Road", "crossing of Wornall Road".
 14 of the 260 are left.
 
 **A crew is offered one car park a kilometre**, the best one, and told how many there are.
 
-**A long line is matched in overlapping pieces of about 10 km, eight at once.** The turns are the
-same as the whole match's on 78 and 82 km lines. 6 of 662 way ids differed on one and none on
-the other. Whole, the match of the second did not finish in time on a busy machine.
+**A long line is matched whole, in one request.** For a while it was cut into pieces of about
+10 km, eight at once, because one match of 82 km had taken 79 s. That was a server still busy with
+a search nobody was waiting for, which it is now told to stop. Whole, lines of 45 to 112 km
+take 2 to 7 s on a loaded machine, and four of 107 km at once take 7 s each. The pieces took 1 to 2
+s and were wrong: joined by distance, a 55.6 km line lost 6.4 km and the turns there with it.
+Joined by the corners two pieces both drew, 15 lines of 15 to 112 km had the same ways, and one
+still lacked a turn. The server splits a street wherever a point of the line falls on it, and says
+a turn by the splits around it, so a line that comes back past a corner is told another turn there
+than a piece with one pass. No join mends that.
 
 **A staged region answers for a route that is mostly in it.** What is past the edge is reported
 missing. With `--remote-rasters` it must hold the whole route, since the rest can be read.
+
+**A database that goes away in the middle of a plan is a source that did not answer.** What was
+read from it is kept, it is not asked again, and the sheet says so once. So is one with no tables
+in it. Either ended the plan with a traceback before. One that keeps the connection open and says
+nothing is given up after 30 s, and the server is told to stop at 20; the slowest question of
+three long plans took 5.6 s.
+
+**Every hour of a run is asked for, to the hour after it ends.** A provider's day stops at 23:00
+UTC, and a value is read between two hours, so a run that ended in the last hour of a UTC day had
+no weather: a 32 km loop in Phoenix in July had 708 hard heat flags from 12:00 and none from
+12:15. Of two providers that both fall short, the one that reaches more of the run is read. A day
+that does not come is a hole and not a straight line across it. Where heat was read for none or
+only part of a run, that is the first thing under the flags, the first warning and a line on the
+terminal.
 
 **A round is priced by what a round takes**: the first by the first pass less what the plan now
 holds, and the rest by the slowest seen. 15 s are kept back for the write-up. A detour that
@@ -113,6 +145,41 @@ first objection was the right one, so an entry is filed under every raster's nam
 time, the buildings' vintage, the grid and the settings, and nothing is kept where one of those
 cannot be named.
 
+### A line is never taken for one nobody could check (2026-12-25)
+
+A Phoenix loop at noon on 15 July had 693 hard heat flags. Round 4 took a detour with none, because
+the detour had no weather. Open-Meteo had failed at two places the detour had moved to, and a
+provider that fails twice was not asked again in that plan, *for anything*: not for the eight
+places whose hours were already in the cache. NWS answered in its place, with this week's hours.
+
+* **A line, a detour or a start hour replaces the one that stands only if every scorer that
+  answered for that one answered for it too** (`core/scorers/evidence.py`). One that has no result,
+  no reading of any segment, or a question it was asked and got nothing for has not answered. Nor
+  has one whose whole gain in hard flags is ground it could not read. Where nothing qualifies the
+  line stays, and the sheet says a way round was found that could not be checked, and by whom.
+* **It has to be as much of an answer.** Sources are compared one by one: a jurisdiction with a feed
+  that has since failed has lost what that feed publishes, however many flags the line has from
+  the others. By name (`CoverageEntry.answered` and `silent`, through `kept.went_silent`) and never
+  by what is said of the failure: one feed that hangs says so in other words once a plan has
+  stopped asking it, and every later way round was refused for that. The ground both lines take is
+  compared segment by segment. And a forecast, the air and the shade could be read all along any
+  line, so one read less far does not replace. Ground the surface model does not cover is not
+  unread in this sense: no line could be given shade there. Nor is what a longer line runs after
+  the hour the standing one was last read at, which is where the forecast ends for both.
+* **Where the runner did the asking, it is said and not refused.** An edit, a chosen way round and a
+  refresh are kept, with "Less was checked" and by whom on the sheet, and another way offered for a
+  stretch is not marked as better.
+* **What stops at a provider that has gone is the asking.** The cache is read first.
+* **An answer past its three hours that nobody will renew is used, and dated on the sheet.** It was
+  dropped, which made a service that is down worse than one that was never asked again.
+* **An hour the forecast does not reach is not a cool hour.** The start-time sweep gave it no heat,
+  and the choice took no heat for 0 C. Hours are compared where all of them were measured.
+* `--alternatives` scores its lines and compares nothing. One that was measured on less says so.
+
+`core/scorers/kept.py` holds the same rule for one line scored twice, by a refresh or an edit: what
+raised a flag has to have answered again before the flag goes. It keeps the flag, because the
+ground is the same; here the ground is not, so what is kept is the line.
+
 ## What was measured
 
 On 2026-12-25, on a 24-core machine that other work kept at a load of 17 to 39. Each run is a new
@@ -140,10 +207,39 @@ exited 0, and the GPX, TCX and FIT each held the line's length.
 | `pdx-80-loop` | 74.1 km | 162 s | 882 MB | 3 | 145 | 45 | 17-22 |
 | `bay-80-p2p` | 83.0 km | 143 s | 1713 MB | 1 | 100 | 11 | 22-25 |
 
-The starred rows are one commit later than the rest, the one that let a detour cut back into the
+The starred rows include one change the rest do not, the one that let a detour cut back into the
 loop's own lock. The number in a name is a label for a point-to-point run and a target for a
 loop. The kcmetro region had no buildings, places or timetable loaded at the time, so its runs
 are lighter than they will be; the Bay Area had all three.
+
+Four runs again later that day, with lines matched whole, dead ends told by the way they are on,
+and no line taken on less evidence (load 27 to 41). Each cue sheet was checked:
+
+| Run | Line | Wall | Peak memory | Rounds that moved it | External calls | Hard flags |
+|---|---|---|---|---|---|---|
+| `kc-100-p2p` | 97.4 km | 157 s | 786 MB | 5 | 138 | 34 |
+| `kc-100-loop` | 103.4 km | 163 s | 818 MB | 5 | 181 | 68 |
+| `pdx-50-loop` | 52.4 km | 155 s | 830 MB | 1 | 140 | 12 |
+| `bay-80-p2p` | 82.2 km | 120 s | 1445 MB | 0 | 91 | 12 |
+
+And again with every hour's weather, road-and-sidewalk dead ends trimmed and evidence compared by
+source and segment. The upper rows ran at the usual load, the lower ones on a machine with two to
+five times as much to do as it has cores:
+
+| Run | Line | Wall | Peak memory | Rounds that moved it | External calls | Hard flags | Load |
+|---|---|---|---|---|---|---|---|
+| `pdx-50-loop`, three times | 52.3 km | 151 to 160 s | 834 MB | 3 | 128 | 6 | 22-29 |
+| `kc-100-loop` | 103.4 km | 161 s | 817 MB | 5 | 181 | 68 | 30-31 |
+| `kc-100-p2p` | 97.2 km | 137 s | 764 MB | 4 | 132 | 36 | 34-46 |
+| `bay-80-p2p` | 82.2 km | **198 s** | 1348 MB | 0 | 71 | 12 | 53-119 |
+| `bay-80-p2p` | 82.2 km | 179 s | 1403 MB | 0 | 91 | 12 | 57-94 |
+| `kc-50-loop` | 51.0 km | 158 s | 574 MB | 2 | 83 | 12 | 93-124 |
+| `pdx-50-p2p` | 66.6 km | 152 s | 881 MB | 2 | 68 | 21 | 90 |
+| `pdx-50-loop` | 51.8 km | 169 s | 831 MB | 1 | 118 | 12 | 98-106 |
+| `kc-100-loop` | 99.1 km | 169 s | 757 MB | 2 | 160 | 77 | 90-107 |
+
+One run of these was late: `bay-80-p2p` took 198 s of its 180 when the load doubled under it, with
+two scorers not run and half the shade not worked out. Its sheet said all three.
 
 An 80 km plan made again from its own cache took 139 s of CPU where it had taken 156, but the same
 160 s of wall time, with the load at 28 to 46. With hills avoided, which asks the router twice as much, `kc-20-p2p` took 157 s and `kc-32-loop` 130 s.
@@ -157,7 +253,8 @@ With every outside service hanging, a 30 km loop took 131 s, where it had taken 
   fails; a wider region is the fix.
 * A long plan stops because of the clock, not because it has converged. Scope 8.2 expects 2 to 3
   rounds; these made 1 to 5, and up to 67 hard flags are left at 100 km. Each is on the sheet.
-* A machine twice as busy gets fewer rounds, not a later plan.
+* A machine twice as busy gets fewer rounds, and more hard flags left on the line for it. At four
+  times its cores an 80 km plan can also be late, by 18 s in the one run that was.
 
 ## Revisit when
 
