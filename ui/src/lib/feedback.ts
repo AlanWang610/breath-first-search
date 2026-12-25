@@ -75,7 +75,7 @@ export function base64(bytes: Uint8Array): string {
   return btoa(text);
 }
 
-/** The lines remarks after runs put on one entry of a profile, or none. */
+/** What remarks after runs say about one entry of a profile, counted or only noted. */
 export function inferredText(entry: { inferred_from?: { text: string }[] } | undefined): string[] {
   return (entry?.inferred_from ?? []).map((each) => each.text);
 }

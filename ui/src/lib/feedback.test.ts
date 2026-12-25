@@ -52,6 +52,8 @@ it("encodes a file longer than one call takes", () => {
 });
 
 it("reads the inferred lines of an entry, and none from one without", () => {
-  expect(inferredText({ inferred_from: [{ text: "hills -0.08" }] })).toEqual(["hills -0.08"]);
+  expect(inferredText({ inferred_from: [{ text: "hills: fewer hills" }] })).toEqual([
+    "hills: fewer hills",
+  ]);
   expect(inferredText({})).toEqual([]);
 });

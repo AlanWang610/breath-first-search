@@ -190,8 +190,8 @@ export interface Plan {
       value: unknown;
       provenance: string;
       weight: number;
-      /** What remarks after runs moved here (ADR 0095). Absent where they moved nothing. */
-      inferred_from?: { part: string | null; runs: number; text: string }[];
+      /** What remarks after runs say about it (ADR 0095). The value is not changed by them. */
+      inferred_from?: { part: string | null; runs: number; counts: boolean; text: string }[];
     }
   >;
   /** Places the scorers found, merged by the pipeline. Absent on a plan from before M10. */
@@ -324,6 +324,8 @@ export interface FeedbackView {
   said: string[];
   /** The plan's day, or `null` while it is still to come. */
   ran_on: string | null;
+  /** Remarks that could not be read, and where they were put. */
+  unread: string[];
 }
 
 export interface FeedbackBody {
@@ -338,7 +340,7 @@ export interface FeedbackBody {
 
 export interface FeedbackAnswer {
   said: string[];
-  /** What is inferred now, in the sheet's own lines, and what moved nothing and why. */
+  /** What is inferred now, in the sheet's own lines, and what does not count and why. */
   changes: string[];
   unmoved: string[];
   note: string | null;

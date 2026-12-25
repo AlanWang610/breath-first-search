@@ -12,7 +12,7 @@ import { expect, test } from "./harness";
 
 const REMARKS = path.join(path.dirname(PROFILE_PATH), "remarks.yaml");
 
-test("what is said after a run moves an entry a little, and one press undoes it", async ({
+test("what is said after a run counts once a second run agrees, and one press undoes it", async ({
   app,
 }) => {
   const labelsBefore = existsSync(LABELS_DIR);
@@ -28,22 +28,31 @@ test("what is said after a run moves an entry a little, and one press undoes it"
     await expect(panel.getByRole("button", { name: "Keep this" })).toBeDisabled();
 
     await panel.getByRole("button", { name: "fewer hills" }).click();
+    await panel.getByRole("button", { name: "Keep this" }).click();
+    await expect(panel.getByRole("status")).toContainText("noted from one run");
+    await expect(row).toContainText("it counts once a second run says the same");
+
+    // The stretch selected on the map goes with a remark only when its box is ticked.
+    await panel.getByLabel("Run on").fill("2026-09-13");
+    await panel.getByRole("button", { name: "fewer hills" }).click();
     await panel.getByLabel(/only the selected stretch/).check();
     await panel.getByRole("button", { name: "Keep this" }).click();
+    await expect(panel.getByRole("list", { name: "Said about this plan" })).toContainText(
+      "2026-09-13: fewer hills, km",
+    );
+    await expect(row).toContainText("inferred from 2 runs");
 
-    await expect(panel.getByRole("status")).toContainText("inferred from 1 run: fewer hills, km");
-    const moved = await grade();
-    expect(moved.provenance).toBe("inferred");
-    expect(moved.value.hills).toBeCloseTo(-0.08);
-    await expect(row.locator(".prov")).toHaveText("inferred");
-    await expect(row).toContainText("inferred from 1 run");
+    // It leans, and the value a plan is scored and drawn with is the one it was.
+    const leant = await grade();
+    expect(leant.inferred_from[0].counts).toBe(true);
+    expect([leant.value.hills, leant.provenance]).toEqual([0, "default"]);
     expect(readFileSync(REMARKS, "utf-8")).toContain("topic: hills");
     // Not a label, and not written where labels are.
     expect(existsSync(LABELS_DIR)).toBe(labelsBefore);
 
     await row.getByRole("button", { name: "Undo what was inferred" }).click();
-    await expect(row.locator(".prov")).toHaveText("default");
-    expect((await grade()).value.hills).toBe(0);
+    await expect(row).not.toContainText("inferred from");
+    expect((await grade()).inferred_from).toBeUndefined();
   } finally {
     rmSync(REMARKS, { force: true });
   }

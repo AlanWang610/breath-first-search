@@ -82,7 +82,7 @@ function Provenance({ of }: { of: string }) {
   return <span className={`prov prov-${of}`}>{of}</span>;
 }
 
-/** What the runner's remarks after runs moved, and the way back (ADR 0095). */
+/** What the runner's remarks after runs infer, and the way back (ADR 0095). */
 function Inferred({
   axis,
   entry,

@@ -2,8 +2,8 @@
  * What a runner says after a run of the open plan (scope 6.3, ADR 0095).
  *
  * Closed until somebody opens it, because the planner never asks (ADR 0067). What is kept
- * moves only the entries the runner has not stated, a little, and the server's own lines say
- * which and why. Words are read into a *proposal*, which has a Save of its own like the chat
+ * counts once two runs agree, and then only settles draws between lines and start hours; the
+ * server's own lines say which. Words are read into a *proposal*, which has a Save of its own like the chat
  * pane's. This is not a verdict on the plan: that is the Judge panel, and the two share nothing.
  */
 import { useEffect, useRef, useState } from "react";
@@ -105,7 +105,8 @@ export function FeedbackPanel({ planId, selection, onProfile }: Props) {
           }}
         >
           <p className="muted small">
-            All of it is optional. It moves what you have not set yourself, a little at a time.
+            All of it is optional. Once two runs agree, it settles close calls in later plans. It
+            never flags anything.
           </p>
           {view.topics.map((topic) => (
             <div key={topic.key} className="topic" role="group" aria-label={topic.label}>
@@ -199,6 +200,11 @@ export function FeedbackPanel({ planId, selection, onProfile }: Props) {
           </div>
         </form>
       </details>
+      {view.unread.map((line) => (
+        <p key={line} className="bad small">
+          {line}
+        </p>
+      ))}
       {said && (
         <p className="bad small" role="alert">
           {said}
@@ -213,11 +219,11 @@ export function FeedbackPanel({ planId, selection, onProfile }: Props) {
             ))}
             {answer.unmoved.map((line) => (
               <li key={line} className="muted">
-                nothing moved for {line}
+                not counted: {line}
               </li>
             ))}
             {answer.words && (
-              <li className="muted">your words are kept and moved nothing: {answer.words}</li>
+              <li className="muted">your words are kept and change nothing: {answer.words}</li>
             )}
           </ul>
           {answer.proposal && (

@@ -687,6 +687,40 @@ def test_a_recording_gives_its_time_and_its_day(plan: Plan) -> None:
     assert '"lat"' not in remark.model_dump_json()
 
 
+def test_a_fit_file_says_the_same_as_a_gpx(plan: Plan, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Through `feedback`. The frames are made up, as the FIT reader's own tests make them."""
+    from tests.unit.test_history_readers import _Frame
+
+    from longrun.core.pacing import history
+
+    line = _line(2)
+    plan = plan.model_copy(update={"route": line, "etas": pacing_model(line, MADE_AT).etas})
+    run = _recorded(line, 2.0)
+    semicircles = 2**31 / 180.0
+    frames = [_Frame("sport", sport="running")] + [
+        _Frame(
+            "record",
+            timestamp=p.at,
+            position_lat=round(p.lat * semicircles),
+            position_long=round(p.lon * semicircles),
+            distance=p.cum_dist_m,
+        )
+        for p in run.points
+    ]
+
+    class _Reader:
+        def __init__(self, *_: Any, **__: Any) -> None: ...
+        def __enter__(self) -> list[_Frame]:
+            return frames
+
+        def __exit__(self, *_: Any) -> None: ...
+
+    monkeypatch.setattr(history, "_fit_reader", lambda: _Reader)
+    remark = read(plan, Account(recording=("run.fit", b"frames are faked")), today=TODAY).remark
+    assert remark.took is not None and remark.took.source == "recording"
+    assert remark.took.took_s == pytest.approx((plan.route.length_m - 1000) / 2.0, rel=0.05)
+
+
 # --- the surfaces ---------------------------------------------------------------------
 
 
