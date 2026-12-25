@@ -27,12 +27,14 @@ from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan, SnapshotPins
 from longrun.core.plan.versions import store_plan
+from longrun.core.plan.warnings import kept_line
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
 from longrun.planning import (
     DEFAULT_START,
     BadRequest,
     Where,
+    already_there,
     build_request,
     parse_overrides,
     read_line,
@@ -172,6 +174,7 @@ def repair(
                 budget=budget,
                 profile=load_profile(profile_path),
                 route=route,
+                over=None if out is None else already_there(out / "plan.json", route),
                 rounds=rounds,
                 neutral=neutral,
                 standing=standing_for(profile_path, leave_out=no_standing),
@@ -206,13 +209,16 @@ def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Pla
     out.mkdir(parents=True, exist_ok=True)
     if rounds > 0:
         pad.save(out / "scratchpad.json")
-    (out / "sheet.md").write_text(sheet, encoding="utf-8")
     store_plan(plan, out / "plan.json")
+    (out / "sheet.md").write_text(sheet, encoding="utf-8")
     # Called `course.gpx` rather than `route.gpx`: it is the route *plus its waypoints*, a
     # different artefact from the line the runner handed in, and `longrun repair route.gpx
     # --out .` would otherwise overwrite their input.
     (out / "course.gpx").write_bytes(export_plan(plan, "gpx").body)
     typer.echo(f"wrote {out / 'sheet.md'}, {out / 'plan.json'} and {out / 'course.gpx'}")
+    for result in plan.results:
+        if (line := kept_line(result)) is not None:
+            typer.echo(f"kept from the plan that was here: {result.name}: {line}")
     return plan
 
 

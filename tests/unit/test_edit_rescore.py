@@ -227,7 +227,7 @@ def test_what_the_edit_took_away_is_reported_rather_than_dropped_quietly(
     assert alpha.regrounded is not None
     assert alpha.regrounded.measurements_dropped > 0
     assert alpha.regrounded.measurements_kept == len(alpha.measurements)
-    assert "no longer on the route" in alpha.regrounded.describe()
+    assert "dropped where the line moved or is cut elsewhere" in alpha.regrounded.describe()
 
 
 def test_a_rescored_scorer_is_measured_on_the_new_line_not_carried(
@@ -315,7 +315,8 @@ def test_an_edit_re_runs_everything_unless_told_otherwise(tmp_path: Path) -> Non
     out = rescore_plan(stored, _ctx(tmp_path), start_at=MADE_AT, route=_edited(stored.route))
 
     assert out.delta.carried == (), "an edit with no `only` carries nothing"
-    assert set(out.delta.rescored) == set(registry.SCORERS)
+    # Asked, every one of them; the ones nothing answered kept what they had (ADR 0092).
+    assert set(out.delta.rescored) | {name for name, _ in out.delta.kept} == set(registry.SCORERS)
 
 
 def test_a_partial_rescore_across_an_edit_reports_what_the_carry_cost(tmp_path: Path) -> None:

@@ -3,7 +3,10 @@
 "No server required" is the property most easily lost by accident — one convenient CDN
 link for a font or a charting library and the file silently stops working on a plane,
 which is where a plan sheet is most likely to be read. So it is asserted directly rather
-than trusted: no `src=`, no `href=` to anywhere, no `@import`, no `url(http`.
+than trusted: no `src=`, no `href=` to anywhere, no `@import`, no `url(http`, in everything
+this project writes. MapLibre's own text is carried whole and names URLs in its comments, so
+what it does is asserted in a browser: `ui/gestures/sheet.spec.ts` opens the file and counts
+the requests.
 
 The rest is what a sheet has to survive: a plan where most scorers reported nothing, a
 route with a name someone put an angle bracket in, and being rendered from `plan.json`
@@ -12,15 +15,18 @@ alone with the fixtures long gone.
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, datetime, timedelta
+from typing import Any
 
 import pytest
 
-from longrun.core.export.sheet_html import render_html
+from longrun.core.export.sheet_html import html_of, render_html
+from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.dem import ElevationProfile
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
-from longrun.core.models.geometry import Route, RoutePoint, Segment
+from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
 from longrun.core.models.measurement import (
     Flag,
     FlagKind,
@@ -28,14 +34,32 @@ from longrun.core.models.measurement import (
     SegmentMeasurement,
     Tier,
 )
-from longrun.core.models.plan import Plan
+from longrun.core.models.plan import Alternative, Attempt, Plan
 from longrun.core.models.request import PlanRequest
 from longrun.core.models.verification import CheckResult, VerifyReport
+from longrun.core.models.waypoint import PlanWaypoint
 
 START = datetime(2026, 9, 12, 7, 0)
 
 #: Anything that would make the browser reach for the network.
 EXTERNAL = re.compile(r"""(src\s*=|href\s*=|@import|url\(\s*['"]?http)""", re.I)
+
+
+#: The library, and the data and drawing code that is ours.
+LIBRARY = re.compile(r'<script id="maplibre">.*?</script>', re.S)
+
+
+def _ours(html: str) -> str:
+    """The page without the vendored library: every byte of it this project wrote."""
+    stripped, count = LIBRARY.subn("", html)
+    assert count == 1, "one library, in one element"
+    return stripped
+
+
+def _data(html: str) -> dict[str, Any]:
+    found = re.search(r'id="sheet-data">(.*?)</script>', html, re.S)
+    assert found is not None
+    return dict(json.loads(found[1]))
 
 
 def _plan(name: str = "Test route", *, empty: bool = False) -> Plan:
@@ -135,7 +159,7 @@ def _plan(name: str = "Test route", *, empty: bool = False) -> Plan:
 
 def test_the_sheet_reaches_for_nothing() -> None:
     """The property "no server required" actually means. Asserted, not assumed."""
-    html = render_html(_plan())
+    html = _ours(render_html(_plan()))
     found = EXTERNAL.search(html)
     assert found is None, (
         f"external reference: {html[max(0, found.start() - 60) : found.end() + 60]}"
@@ -150,8 +174,48 @@ def test_the_sheet_is_one_document_with_its_own_styles() -> None:
 
 
 def test_the_sheet_is_small_enough_to_send() -> None:
-    """A sheet nobody can email is a sheet nobody reads."""
-    assert len(render_html(_plan()).encode("utf-8")) < 400_000
+    """A sheet nobody can email is a sheet nobody reads.
+
+    MapLibre is a megabyte of it, which is what a map with no server costs (ADR 0082).
+    """
+    html = render_html(_plan())
+    assert len(html.encode("utf-8")) < 1_500_000
+    assert len(_ours(html).encode("utf-8")) < 400_000
+
+
+def test_the_map_is_in_the_file_and_the_drawing_is_too() -> None:
+    """Scope 9: "embedded MapLibre map ... no server required"; SVG where there is no WebGL."""
+    html = render_html(_plan())
+    assert '<div id="map" hidden></div>' in html
+    assert '<svg id="route-svg"' in html
+    assert "sourceMappingURL" not in html, "developer tools would ask a server for it"
+    data = _data(html)
+    assert len(data["route"]) == 12
+    assert [s["id"] for s in data["segments"]] == ["s00002"]
+    assert "style" not in data, "the style is in sheet.js, and names no tiles"
+
+
+def test_a_street_background_waits_to_be_asked_for() -> None:
+    html = render_html(_plan())
+    assert '<label class="switch" hidden><input type="checkbox" id="background">' in html
+    assert "needs a connection" in html
+
+
+def test_a_line_that_was_passed_over_is_dashed_on_both_maps() -> None:
+    """Scope 9: "alternatives as dashed lines", under the name "What was tried" gives it."""
+    option = Alternative(
+        option="B",
+        points=[(37.7957, -122.3996), (37.80, -122.398), (37.7965, -122.398)],
+        label="alternative 1",
+        length_delta_m=120.0,
+    )
+    tried = Attempt(round=1, segment_id="s00001", outcome="kept", options=[option])
+    html = render_html(_plan().model_copy(update={"attempts": [tried]}))
+    (drawn,) = _data(html)["options"]
+    assert drawn["name"] == "1B"
+    assert drawn["points"][1] == [-122.398, 37.8]
+    assert 'stroke-dasharray="6 4"' in html
+    assert "1B, not taken: +120 m" in html
 
 
 # --- content ----------------------------------------------------------------
@@ -178,6 +242,30 @@ def test_a_skipped_check_is_not_shown_as_a_pass() -> None:
     assert "1 passed, 0 failed, 1 skipped of 2" in html
 
 
+def test_a_failed_check_names_what_failed_it() -> None:
+    """Scope 7.9 asks for the offending segments, and the page gave only their number."""
+    failed = CheckResult(
+        number=8,
+        name="no_dangerous_crossings",
+        status="failed",
+        offenders=[f"s{i:05d}" for i in range(7)],
+    )
+    html = render_html(_plan().model_copy(update={"verify": VerifyReport(results=[failed])}))
+    assert all(f"<li>s{i:05d}</li>" in html for i in range(7))
+    assert "<summary>2 more</summary>" in html
+
+
+def test_a_checked_jurisdiction_is_named() -> None:
+    """Two rows read "closures, closures, checked", and only the markdown said for where."""
+    places = ["San Francisco (tiger:county:06075)", "San Francisco (tiger:place:0667000)"]
+    entries = [
+        CoverageEntry(source="closures", kind="closures", checked=yes, jurisdiction=place)
+        for place, yes in zip(places, (True, False), strict=True)
+    ]
+    html = render_html(_plan().model_copy(update={"coverage": CoverageManifest(entries=entries)}))
+    assert all(f"<td>{place}</td>" in html for place in places)
+
+
 def test_attribution_is_rendered_from_the_sources_actually_used() -> None:
     assert "3DEP" in render_html(_plan()) or "public domain" in render_html(_plan())
 
@@ -195,8 +283,59 @@ def test_the_elevation_profile_is_drawn_from_stored_samples() -> None:
 def test_a_route_name_cannot_inject_markup() -> None:
     """Route names come from user-supplied GPX files."""
     html = render_html(_plan(name='<script>alert("x")</script>'))
-    assert "<script>" not in html
+    assert "<script>" not in _ours(html)
     assert "&lt;script&gt;" in html
+
+
+def test_a_place_name_cannot_close_the_data_element() -> None:
+    """A waypoint's label is whatever somebody typed into OpenStreetMap."""
+    label = "</script><script>alert(1)</script>"
+    tap = PlanWaypoint(
+        kind="water",
+        label=label,
+        position=LatLon(lat=37.7960, lon=-122.399),
+        cum_dist_m=100.0,
+        scorer="water_distance",
+    )
+    html = render_html(_plan().model_copy(update={"waypoints": [tap]}))
+    assert "<script>alert" not in html
+    assert label in _data(html)["places"][0]["text"]
+
+
+def test_both_formats_say_the_same_things() -> None:
+    """Eight of the sheet's sections were in the markdown and missing here until M34."""
+    plan = _plan()
+    html = render_html(plan)
+    headings = re.findall(r"(?m)^## (.*)$", render_markdown(plan))
+    # Named differently because a page draws them rather than listing them.
+    drawn = {"Summary", "Attribution"}
+    missing = [h for h in headings if h not in drawn and f"<h2>{h}" not in html]
+    assert not missing
+
+
+def test_the_markdown_the_sheet_writes_becomes_the_same_thing_in_html() -> None:
+    out = html_of(
+        [
+            "## Two & three",
+            "",
+            "- **bold** and `code <b>`",
+            "  continued",
+            "  - nested",
+            "- after",
+            "",
+            "| a | b |",
+            "|---|---:|",
+            "| 1 | 2 |",
+            "",
+            "done",
+        ]
+    )
+    assert "<h2>Two &amp; three</h2>" in out
+    assert "<li><strong>bold</strong> and <code>code &lt;b&gt;</code><br>continued</li>" in out
+    assert out.count("<ul>") == out.count("</ul>") == 2
+    assert "<thead><tr><th>a</th><th>b</th></tr></thead>" in out
+    assert "<tr><td>1</td><td>2</td></tr>" in out
+    assert out.endswith("<p>done</p>")
 
 
 def test_a_plan_where_nothing_ran_still_renders() -> None:

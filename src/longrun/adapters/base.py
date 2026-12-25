@@ -183,6 +183,8 @@ class LoadFailure:
 
     name: str
     reason: str
+    #: What it would have answered, where anything says: `None` is any kind.
+    kind: str | None = None
 
 
 def local_to_utc(local: datetime, zone: str) -> datetime:

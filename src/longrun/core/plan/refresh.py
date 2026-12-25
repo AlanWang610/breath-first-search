@@ -23,22 +23,26 @@ MCP tool are two callers of one function rather than two implementations of one 
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from bisect import bisect_left
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Any
 
 from longrun.core.geo.dem import sample_elevation
+from longrun.core.geo.unmoved import UNMOVED_M, Piece, unmoved_pieces, within
 from longrun.core.models.context import DEADLINE_REASON, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Manifest, Plan
 from longrun.core.models.routing import REROUTED, CueSheet
+from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.attempts import carried
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
-from longrun.core.plan.pipeline import build_plan, score_once
-from longrun.core.plan.warnings import said_of_the_start
+from longrun.core.plan.metrics import PLAN_DETOUR_REASON
+from longrun.core.plan.pipeline import ScoredRoute, build_plan, score_once
+from longrun.core.plan.warnings import kept_line, said_of_the_start
 from longrun.core.plan.ways import ways_for
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
@@ -80,6 +84,8 @@ class RefreshDelta:
     #: Empty is a real answer and so is absent-from-the-list: a scorer that carried across a
     #: moved segmentation and kept everything is not the same as one nobody carried.
     regrounded: tuple[tuple[str, str], ...] = ()
+    #: Scorers that could not be renewed, or not all of them: `(scorer, what was kept and why)`.
+    kept: tuple[tuple[str, str], ...] = ()
 
     @property
     def new_hard_flags(self) -> tuple[str, ...]:
@@ -94,7 +100,8 @@ class RefreshDelta:
     def lines(self) -> list[str]:
         out = [
             f"re-scored {len(self.rescored)}, carried {len(self.carried)}",
-            self.results.summary(),
+            # The kept ones have a line of their own below, with the reason.
+            ResultDiff(tuple(d for d in self.results.scorers if d.kept_from is None)).summary(),
         ]
         if self.residual_after != self.residual_before:
             out.append(f"residual flags: {self.residual_before} -> {self.residual_after}")
@@ -117,6 +124,8 @@ class RefreshDelta:
             out.append(f"line: {self.geometry.summary()}")
         for scorer, lost in self.regrounded:
             out.append(f"{scorer}: {lost}")
+        for scorer, why in self.kept:
+            out.append(f"{scorer}: {why}")
         return out
 
 
@@ -141,7 +150,7 @@ def _answered(coverage: CoverageManifest) -> set[str]:
     return {f"{e.source}/{e.kind}" for e in coverage.checked()}
 
 
-def _measured_at(stored: Plan) -> datetime:
+def _measured_at(stored: Plan | ScoredRoute) -> datetime:
     """The planned start the stored results were measured against.
 
     The ETA vector first, because that is what the scorers were actually handed. The request
@@ -151,13 +160,9 @@ def _measured_at(stored: Plan) -> datetime:
     """
     if stored.etas:
         return stored.etas[0]
+    if not isinstance(stored, Plan):
+        raise ValueError("a pass with no arrivals was measured for no start")
     return datetime.combine(stored.request.date, stored.request.start_time or time.min)
-
-
-#: How far apart, in metres, two drawings of a line may be and still be the same line. Far
-#: under `diff.SAME_LINE_M`: the question here is not "is this the same street" but "are the
-#: stored measurements still about this ground", and the pavement across the road is not.
-UNMOVED_M = 2.0
 
 
 def line_moved(before: Route, after: Route) -> bool:
@@ -219,11 +224,98 @@ def affected_scorers(stored: Plan, *, start_at: datetime, route: Route | None = 
 
 def _cues(stored: Plan, line: Route, router: object | None) -> CueSheet:
     """The stored turns while they are still about this line, and new ones when they are not."""
-    if not route_diff(stored.route, line).spans and not route_diff(line, stored.route).spans:
+    moved = route_diff(stored.route, line)
+    if not moved.spans and not moved.added:
         return stored.cues
     if router is None:
         return CueSheet(reason=REROUTED)
     return cues_for(line, router)
+
+
+def _metrics(stored: Plan, built: Plan) -> dict[str, Any]:
+    """This pass's metrics, with the detour ratio `longrun metrics --router` measured.
+
+    A scoring pass never measures it, so without this a refresh turned a measured ratio into
+    "not measured" for a line that had not moved.
+    """
+    if stored.metrics.get("detour_ratio") is None:
+        return built.metrics
+    return {
+        **built.metrics,
+        "shortest_legal_m": stored.metrics.get("shortest_legal_m"),
+        "detour_ratio": stored.metrics["detour_ratio"],
+        "reasons": [r for r in built.metrics.get("reasons", []) if r != PLAN_DETOUR_REASON],
+    }
+
+
+#: Checks that fail on a scorer's hard flags. The flags are kept, and the check has read them, so
+#: it is failed for as long as there is a flag to say why and not a pass longer.
+_BY_FLAG = frozenset(
+    {"no_illegal_ways", "no_active_closures", "no_dangerous_crossings", "no_weather_warning"}
+)
+
+
+def still_failing(stored: Plan, built: Plan) -> VerifyReport | None:
+    """This pass's report, with the failures it could not look at again (ADR 0092).
+
+    A check that failed and now has nothing to read has not been passed, for as long as the
+    ground it failed on is on the line. One that passed and has nothing to read is a skip:
+    nobody checked it today.
+    """
+    if stored.verify is None or built.verify is None:
+        return built.verify
+    failed = {check.number: check for check in stored.verify.results if check.status == "failed"}
+    moved = stored.route.points != built.route.points
+    pieces = unmoved_pieces(stored.route, built.route) if moved else ()
+    when = f"{_measured_at(stored):%Y-%m-%d %H:%M}"
+
+    def settled(check: CheckResult) -> CheckResult:
+        was = failed.get(check.number)
+        if was is None or check.status != "skipped" or was.name in _BY_FLAG:
+            return check
+        left = _where_it_was(was, stored.route, built.route, pieces) if moved else was
+        if left is None:
+            return check
+        said = left.detail or ""
+        if "not checked again" not in said:
+            why = f"failed for {when} and not checked again: {check.detail or 'no answer'}"
+            said = f"{said}; {why}" if said else why
+        return left.model_copy(update={"detail": said})
+
+    return VerifyReport(results=[settled(check) for check in built.verify.results])
+
+
+def _where_it_was(
+    was: CheckResult, before: Route, after: Route, pieces: Sequence[Piece]
+) -> CheckResult | None:
+    """A failure over points of `before`, as the points of `after` it is still about.
+
+    `None` when the line has left all of them.
+    """
+    if was.name not in ("on_network", "elevation_sane"):
+        return None
+    if not was.points:
+        # Stored before a failure said which points. It holds while any of the old line does.
+        return was if pieces else None
+    cum = [point.cum_dist_m for point in after.points]
+    points, offenders = [], []
+    for old, offender in zip(was.points, was.offenders, strict=False):
+        at = before.points[old].cum_dist_m
+        if left := within(pieces, (at, at)):
+            new = min(bisect_left(cum, left[0][0] - 0.5), len(cum) - 1)
+            points.append(new)
+            offenders.append(offender.replace(f"point {old}", f"point {new}", 1))
+    return was.model_copy(update={"points": points, "offenders": offenders}) if points else None
+
+
+def standing(stored: Plan | ScoredRoute) -> dict[str, Any]:
+    """What `score_once` needs to keep of `stored` whatever it cannot measure again."""
+    return {
+        "carried": stored.results,
+        "carried_as_of": _measured_at(stored),
+        "carried_route": stored.route,
+        "carried_segments": stored.segments,
+    }
 
 
 def rescore_plan(
@@ -248,6 +340,13 @@ def rescore_plan(
     reroute would report the old street's traffic stress, and re-measuring it for a redraw
     that came back identical would report nothing new.
     A caller wanting fewer says so, and gets a partial pass across the edit (M11.7).
+
+    **What cannot be measured again is kept** (ADR 0092). On ground that has not moved, a scorer
+    with no data, no answer or no time leaves its stored result standing, marked with the start
+    it was measured for and why it was not renewed, and a check that failed stays failed. On
+    ground that has moved there is nothing to keep, and it is not checked. Which is which is
+    asked of the ground itself (`geo.unmoved`), so an edit to the middle of a route leaves both
+    its ends as they were.
 
     A caller wanting to report the widening should call `closure()` itself first -
     `run_scorers` refuses an unclosed set rather than expanding one quietly.
@@ -311,14 +410,11 @@ def rescore_plan(
         start_at=start_at,
         manifest=manifest,
         only=wanted,
-        carried=stored.results,
-        carried_as_of=as_of,
-        # The stored plan's own line and its own cut of it. A refresh re-derives both from
-        # the same route, so `map_segments` finds them unchanged and every carried result
-        # keeps every measurement it had - which is what keeps a refresh what it was before
-        # M11.3. An edit moves them, and that is the case the map exists for.
-        carried_route=stored.route,
-        carried_segments=stored.segments,
+        # The stored plan's own line and its own cut of it. A refresh keeps both, so
+        # `map_segments` finds them unchanged and every carried result keeps every
+        # measurement it had, whether or not the ways answer today. An edit moves them, and
+        # that is the case the map exists for.
+        **standing(stored),
         # Terrain does not change between Tuesday and Friday, and reading a DEM this machine
         # may not have would overwrite the stored profile with nulls. See M10.4.
         #
@@ -331,7 +427,7 @@ def rescore_plan(
         ways=ways_for(stored, line, ctx, router, carrying=not wanted >= set(SCORERS)),
     )
 
-    plan = build_plan(
+    built = build_plan(
         scored,
         request,
         profile=stored.profile,
@@ -340,7 +436,8 @@ def rescore_plan(
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
         cues=_cues(stored, scored.route, router),
-    ).model_copy(
+    )
+    plan = built.model_copy(
         # `build_plan` writes what a scoring pass knows and the loop patches the rest
         # back. Nothing patched them here, so a refresh discarded the close calls the loop had
         # recorded and rewrote the stored status.
@@ -350,7 +447,11 @@ def rescore_plan(
             "attempts": carried(stored.attempts, stored.route, scored.route)
             if edited
             else list(stored.attempts),
+            # A photo is of the ground, and its segment ids are of this line.
+            "observations": [] if edited else list(stored.observations),
+            "metrics": built.metrics if edited else _metrics(stored, built),
             "status": stored.status,
+            "verify": still_failing(stored, built),
         }
     )
 
@@ -363,8 +464,8 @@ def rescore_plan(
     pins_before = stored.manifest.snapshot.model_dump()
     pins_after = plan.manifest.snapshot.model_dump()
     delta = RefreshDelta(
-        rescored=tuple(name for name in (r.name for r in plan.results) if name in wanted),
-        carried=tuple(r.name for r in plan.results if r.carried),
+        rescored=tuple(r.name for r in plan.results if r.name in wanted and not r.kept),
+        carried=tuple(r.name for r in plan.results if r.carried and not r.kept),
         results=result_diff(stored.results, plan.results),
         residual_before=len(stored.residual_flags),
         residual_after=len(plan.residual_flags),
@@ -386,6 +487,7 @@ def rescore_plan(
             for result in plan.results
             if result.regrounded is not None and result.regrounded.lost_anything
         ),
+        kept=tuple((r.name, why) for r in plan.results if (why := kept_line(r)) is not None),
     )
     return Refreshed(
         plan=plan, delta=delta, cut_short=tuple(sorted(unreached(plan) - unreached(stored)))
@@ -429,5 +531,7 @@ __all__ = [
     "affected_scorers",
     "line_moved",
     "rescore_plan",
+    "standing",
+    "still_failing",
     "unreached",
 ]

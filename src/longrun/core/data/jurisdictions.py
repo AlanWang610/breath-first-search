@@ -478,6 +478,11 @@ def jurisdictions_for(kind: FeatureKind, scan: JurisdictionScan) -> list[Jurisdi
     return list(scan.jurisdictions)
 
 
+#: What marks that sentence. The agencies in it are each asked about by name as well, so a list
+#: of places nobody answered for has them already.
+UNQUALIFIED = "could not be tied to a state"
+
+
 def unqualified_reason(scan: JurisdictionScan) -> str | None:
     """The sentence a plan owes when a park agency could not be tied to a state.
 
@@ -489,8 +494,8 @@ def unqualified_reason(scan: JurisdictionScan) -> str | None:
     codes = scan.unqualified_agencies
     shown = ", ".join(codes[:4]) + ("..." if len(codes) > 4 else "")
     return (
-        f"{len(codes)} park agency code{'' if len(codes) == 1 else 's'} could not be tied to "
-        f"a state ({shown}); a non-federal PAD-US code without one names every such manager "
+        f"{len(codes)} park agency code{'' if len(codes) == 1 else 's'} {UNQUALIFIED} "
+        f"({shown}); a non-federal PAD-US code without one names every such manager "
         f"in the country, so no adapter may be matched to it"
     )
 
@@ -511,6 +516,7 @@ def _describe(exc: Exception) -> str:
 __all__ = [
     "LEVELS",
     "PARK_BUFFER_M",
+    "UNQUALIFIED",
     "JurisdictionScan",
     "from_padus_row",
     "from_tiger_row",

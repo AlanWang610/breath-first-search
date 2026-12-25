@@ -7,6 +7,8 @@ Commands, added here as their layers land:
     longrun build-region poly.geojson
     longrun refresh plan.json --date YYYY-MM-DD
     longrun export plan.json --fit --out course.fit
+    longrun render plan.json --flagged --out maps/
+    longrun diff before.json after.json
     longrun edit lock|unlock|via|avoid|choose|reroute plan.json
     longrun chat plan.json ["use B for segment 14"]
     longrun versions plan.json

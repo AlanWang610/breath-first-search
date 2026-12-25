@@ -345,6 +345,9 @@ def _flag_against_preference(
         reading = forecast.at_distance(centre, etas[lo])
         temp = None if reading is None else reading.temp_c
         if temp is None:
+            # Past the end of the forecast: nobody has said it is cool there.
+            unread = result.unread_m.setdefault("cloud_cover", [])
+            unread.append((segment.cum_start_m, segment.cum_end_m))
             continue
 
         weight = preference.hot if temp > preference.pivot_c else preference.cool

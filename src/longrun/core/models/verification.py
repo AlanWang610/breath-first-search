@@ -31,6 +31,9 @@ class CheckResult(BaseModel):
     #: The segments a failure is about, for scope 8.1 step 9 to reroute. Empty for a failure
     #: that is about the whole route - its length, its clock.
     segment_ids: list[str] = Field(default_factory=list)
+    #: The route points a failure is about, where it is about points. An edit that leaves one of
+    #: them where it was has not answered for it (ADR 0092).
+    points: list[int] = Field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -43,7 +46,8 @@ class CheckResult(BaseModel):
 
 
 class VerifyReport(BaseModel):
-    """The outcome of scope 7.9's ten checks, and of the eleventh when places were asked for."""
+    """The outcome of scope 7.9's ten checks, of the eleventh when places were asked for, and of
+    the twelfth, on weather warnings, when hazards were scored."""
 
     results: list[CheckResult] = Field(default_factory=list)
 

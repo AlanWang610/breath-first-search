@@ -37,6 +37,7 @@ from longrun.core.plan.arbitrate import Candidate, score_candidate
 from longrun.core.plan.edits import avoid_areas, carrier, scored_at, splice
 from longrun.core.plan.refresh import rescore_plan, unreached
 from longrun.core.routing.detour import DETOUR_MARGIN_M, index_at_distance
+from longrun.core.scorers.kept import renewed, went_silent
 from longrun.core.scorers.registry import SCORERS, closure
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -269,14 +270,20 @@ def score_alternatives(
         )
         spliced = splice(stored.route, line.start_m, line.end_m, replacement)
         plan = _pass(stored, spliced, context, router)
-        without = late | (unreached(plan) - NEVER_FLAG)
+        old = _one_sided(as_is, plan)
+        without = late | ((unreached(plan) | old) - NEVER_FLAG)
         if compared <= without:
             found.notes.append(f"{option} was not compared: {_ran_out(plan)}")
             continue
         if without:
             found.notes.append(
-                f"{option} was compared without {', '.join(sorted(without))}: time ran out "
-                "before them, so what they would flag is not in its numbers"
+                f"{option} was compared without {', '.join(sorted(without))}: "
+                + (
+                    "they could not be scored again here"
+                    if old - late - unreached(plan) - NEVER_FLAG
+                    else "time ran out before them"
+                )
+                + ", so what they would flag is not in its numbers"
             )
         baseline, candidate = _candidate(as_is, without), _candidate(plan, without)
         found.options.append(
@@ -316,12 +323,34 @@ def _pass(
 def _ran_out(plan: Plan) -> str:
     return next(
         (note for note in plan.manifest.degradation if note.startswith("stopped scoring")),
-        "time ran out",
+        "time ran out" if unreached(plan) else "nothing here could score it again",
     )
 
 
 def _sources(plan: Plan) -> set[str]:
     return {entry.source for entry in plan.coverage.checked()}
+
+
+def _one_sided(as_is: Plan, option: Plan) -> set[str]:
+    """The scorers that did not look at both lines, whose silence on one would read as clear.
+
+    A result kept from the stored plan covers the old line and not the way past it (ADR 0092),
+    and one with nothing to read on the way past found nothing there either.
+    """
+    here = {r.name: r for r in as_is.results}
+    there = {r.name: r for r in option.results}
+    return {
+        name
+        for name in here.keys() | there.keys()
+        if any(r is not None and r.not_renewed for r in (here.get(name), there.get(name)))
+        or renewed(here.get(name)) != renewed(there.get(name))
+        or (
+            name in here
+            and name in there
+            # Either way round: a feed that answered for one line alone is half a comparison.
+            and (went_silent(here[name], there[name]) or went_silent(there[name], here[name]))
+        )
+    }
 
 
 def _candidate(plan: Plan, without: Collection[str]) -> Candidate:

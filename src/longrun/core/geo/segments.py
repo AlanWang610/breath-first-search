@@ -17,12 +17,23 @@ last ends at the final point.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
 from longrun.core.geo.projections import bbox_of
+from longrun.core.geo.unmoved import (
+    LEFT_M,
+    Ground,
+    Piece,
+    Span,
+    joined,
+    shared,
+    unmoved_pieces,
+    within,
+)
 from longrun.core.models.geometry import Corridor, Route, Segment
 from longrun.core.models.request import LockedRange
 
@@ -33,14 +44,9 @@ DEFAULT_MAX_SEGMENT_M = 250.0
 #: Scope 5: scorers query a 300-500 m buffer around the route.
 DEFAULT_CORRIDOR_BUFFER_M = 400.0
 
-#: How far two segment boundaries may lie apart and still be called the same place.
-#:
-#: One metre, and the number is not doing much work: an edit that leaves a stretch alone
-#: leaves its *points* alone, so the unchanged part of a spliced or rerouted line agrees
-#: with the stored one to float noise rather than to a metre. The tolerance exists because
-#: `cum_dist_m` is re-accumulated from the first point on every pass, and because a line
-#: that came back from the router twice can differ in its seventh decimal place. It is far
-#: below `DEFAULT_MAX_SEGMENT_M`, which is what stops it reaching a neighbour.
+#: How much of a segment may be new ground before its old measurement is not of all of it.
+#: One metre: an edit that leaves a stretch alone leaves its *points* alone, so this only has
+#: to cover `cum_dist_m` being re-accumulated from the first point on every pass.
 SAME_GROUND_M = 1.0
 
 
@@ -228,7 +234,7 @@ def locked_segment_ids(segments: list[Segment], locked: list[LockedRange]) -> fr
 
 @dataclass(frozen=True)
 class SegmentMap:
-    """Which ids of one segmentation still name the same ground in another (ADR 0032).
+    """Where the ground of one segmentation is in another (ADR 0032, ADR 0092).
 
     `segment_id(index)` is positional - `f"s{index:05d}"` - so an edit that inserts or
     removes a single point renumbers every segment after it. Anything holding an id from
@@ -244,19 +250,26 @@ class SegmentMap:
     #: False when the two segmentations describe the same line cut the same way. Then
     #: `onto` is the identity and nothing was lost, and a caller can carry unchanged.
     moved: bool
-    #: Old id -> new id, for the segments whose ground survives at the same distance.
+    #: Old id -> the new id that holds most of what is left of it, for the segments that have
+    #: any ground left. What a flag follows: a road that is half gone is still that road.
     onto: Mapping[str, str] = field(default_factory=dict)
-    #: Old ids with no counterpart. Reported rather than swallowed: "this measurement is
+    #: Old id -> new id, for the measurements that still describe a whole segment. A new piece
+    #: that is partly new ground, or half of the next old one, has not been measured, and takes
+    #: no old number.
+    measures: Mapping[str, str] = field(default_factory=dict)
+    #: Old ids with no ground left. Reported rather than swallowed: "this measurement is
     #: about ground that is not on the route any more" is an answer, and dropping it
     #: silently is how a plan sheet ends up describing a street the runner will not see.
     lost: tuple[str, ...] = ()
-    #: `(cum_start_m, cum_end_m)` for each stretch that survived, in route order.
-    #:
-    #: Here because not everything a scorer records is keyed on a segment: a `PlanWaypoint`
-    #: is keyed on `cum_dist_m`, and the question for one of those is whether the ground at
-    #: that distance is ground this map matched. Taken from the *new* segmentation, which is
-    #: the one whose distances this pass believes.
-    kept_spans: tuple[tuple[float, float], ...] = ()
+    #: One line, drawn or cut twice. Everything is still about this ground, whole-route totals
+    #: included, and `onto` says which piece of the new cut holds most of each old one.
+    same_line: bool = False
+    #: The ground both lines run over, with what the new one runs again: `geo.unmoved`.
+    pieces: tuple[Piece, ...] = ()
+    old: Mapping[str, Span] = field(default_factory=dict)
+    new: tuple[Segment, ...] = ()
+    #: How much of the new line is not in `pieces`, so that nothing stored is about it.
+    new_ground_m: float = 0.0
 
     def __contains__(self, old_id: str) -> bool:
         """Whether `old_id` named a segment of the segmentation this map came from.
@@ -267,67 +280,102 @@ class SegmentMap:
         """
         return old_id in self.onto or old_id in self.lost
 
+    def place(self, old_id: str, ground: Sequence[Span] = ()) -> tuple[str, Ground] | None:
+        """Where a flag on `old_id` is now and on what, or `None` when none of that is left.
+
+        `ground` is every stretch of the old line the flag is about, which is its segment when
+        it does not say. A flag about the whole route stays on it for as long as any of the old
+        ground does.
+        """
+        segment = self.old.get(old_id)
+        about = tuple(ground) or ((segment,) if segment else ())
+        if not about:
+            return (old_id, ()) if self.pieces else None
+        left = joined([part for span in about for part in within(self.pieces, span)])
+        if not left:
+            return None
+        if segment is None:
+            return old_id, tuple(left)
+        # On the segment it was put on, while any of that is left: a stretch is flagged once,
+        # where it begins.
+        own = [part for span in shared(about, [segment]) for part in within(self.pieces, span)]
+        return home(own or left[:1], self.new).id, tuple(left)
+
+    def along(self, old_m: float) -> float | None:
+        """Where a place on the old line is along the new one, or `None` when it is gone."""
+        found = within(self.pieces, (old_m, old_m))
+        return found[0][0] if found else None
+
 
 def map_segments(
     old_route: Route,
     old: Sequence[Segment],
     new_route: Route,
     new: Sequence[Segment],
-    tolerance_m: float = SAME_GROUND_M,
 ) -> SegmentMap:
-    """Where each of `old`'s segments went in `new`, by ground rather than by index.
+    """Where each of `old`'s segments went in `new`, by the ground and by nothing else.
 
-    **Matched on `cum_start_m` and `length_m`, then checked against the line.** The span is
-    the cheap half and it is what makes the search local; on its own it is not enough, and
-    the counter-example is not exotic. Replace a kilometre in the middle of a route with a
-    different kilometre of the same length and every distance downstream is unchanged, so a
-    span match alone would re-point every measurement in the replaced stretch at new ground
-    with no sign that anything happened. The endpoints of the candidate are therefore
-    compared against the endpoints of the original, on their own routes, and a segment whose
-    span is right but whose ground is not counts as lost.
+    **Not by index, distance or where the line is cut** (`geo.unmoved`). A detour near the
+    start moves every kilometre mark after it, and another ways layer, or none, cuts the same
+    street elsewhere. Matching on those left a plan with one flag of 27 after an edit to its
+    middle: the rest were on streets nobody had touched. So a segment is where its ground is,
+    and it is lost when the new line does not run over that ground in the same direction.
+
+    **A flag and a measurement are not carried alike.** A flag goes to the new segment holding
+    most of what is left of its ground, because a hazard on half a street is on the street. A
+    measurement is a number for a whole segment, and on a line that moved it goes only to one
+    that is the same ground from end to end: half of the next segment is not what was measured,
+    and "close to where this was taken" is not "where this was taken".
 
     Only `lat`/`lon` are compared, never `ele_m`: `_score_pass` writes terrain heights onto
     the points it returns, so the elevations of two readings of the same line differ
     whenever one of them ran on a machine with a DEM and the other did not. That is a
     difference in what was measured, not in where the segment is.
 
-    **A segment that moved by less than a metre still counts as the same place.** There is
-    no attempt to track a segment that *slid* - a stretch pushed 300 m down the route by an
-    insertion upstream is reported lost, not followed. Following it would need a claim about
-    which edit happened, and an edit is not always a single contiguous splice; the honest
-    answer for a measurement whose distance-along-route changed is that the thing it
-    measured has to be measured again.
+    **A line that did not move loses nothing**, however it was cut or drawn.
     """
     if _same_line(old_route, old, new_route, new):
-        return SegmentMap(
-            moved=False,
-            onto={segment.id: segment.id for segment in old},
-            kept_spans=tuple((s.cum_start_m, s.cum_end_m) for s in new),
-        )
+        same = {segment.id: segment.id for segment in old}
+        return SegmentMap(moved=False, onto=same, measures=same)
 
-    by_metre: dict[int, list[Segment]] = {}
-    for segment in new:
-        by_metre.setdefault(int(segment.cum_start_m), []).append(segment)
-
+    everywhere = unmoved_pieces(old_route, new_route)
+    pieces = tuple(piece for piece in everywhere if not piece.again)
+    ground = joined([(p.new_start_m, p.new_end_m) for p in pieces])
+    same_line = _all_of(old_route, new_route, pieces)
     onto: dict[str, str] = {}
+    #: New id -> how much of it the old segment that speaks for it held, and which that was.
+    spoken: dict[str, tuple[float, str]] = {}
     lost: list[str] = []
-    spans: list[tuple[float, float]] = []
+    whole = [segment for segment in new if _covered(segment, ground)]
     for segment in old:
-        anchor = int(segment.cum_start_m)
-        candidates = [
-            candidate
-            for metre in (anchor - 1, anchor, anchor + 1)
-            for candidate in by_metre.get(metre, ())
-            if abs(candidate.cum_start_m - segment.cum_start_m) <= tolerance_m
-            and abs(candidate.length_m - segment.length_m) <= tolerance_m
-            and _ends_agree(old_route, segment, new_route, candidate, tolerance_m)
-        ]
-        if len(candidates) == 1:
-            onto[segment.id] = candidates[0].id
-            spans.append((candidates[0].cum_start_m, candidates[0].cum_end_m))
-        else:
-            lost.append(segment.id)
-    return SegmentMap(moved=True, onto=onto, lost=tuple(lost), kept_spans=tuple(sorted(spans)))
+        stretch = (segment.cum_start_m, segment.cum_end_m)
+        left = within(pieces, stretch)
+        if not left:
+            # Off the line where it was, and what is on that street may be met later on it.
+            if later := within(everywhere, stretch):
+                onto[segment.id] = home(later, new).id
+            else:
+                lost.append(segment.id)
+            continue
+        onto[segment.id] = home(left, new).id
+        if whole:
+            best = home(left, whole)
+            held = _shared(left, best)
+            if not same_line and not _same_ground(segment, best, held):
+                continue
+            if held > spoken.get(best.id, (0.0, ""))[0]:
+                spoken[best.id] = (held, segment.id)
+    return SegmentMap(
+        moved=True,
+        onto=onto,
+        measures={was: now for now, (_, was) in spoken.items()},
+        lost=tuple(lost),
+        same_line=same_line,
+        pieces=everywhere,
+        old={s.id: (s.cum_start_m, s.cum_end_m) for s in old},
+        new=tuple(new),
+        new_ground_m=0.0 if same_line else new_route.length_m - sum(b - a for a, b in ground),
+    )
 
 
 def _same_line(
@@ -344,16 +392,49 @@ def _same_line(
     return [(p.lat, p.lon) for p in old_route.points] == [(p.lat, p.lon) for p in new_route.points]
 
 
-def _ends_agree(
-    old_route: Route, old: Segment, new_route: Route, new: Segment, tolerance_m: float
-) -> bool:
-    """Whether two segments start and finish at the same places on the ground."""
-    from longrun.core.geo.gpx import haversine_m
+def _all_of(old: Route, new: Route, pieces: Sequence[Piece]) -> bool:
+    """Whether the new line is the old one from end to end, in order, and nothing more."""
+    if not pieces:
+        return False
+    a = joined([(p.old_start_m, p.old_end_m) for p in pieces])
+    b = joined([(p.new_start_m, p.new_end_m) for p in pieces])
+    in_order = all(
+        after.new_start_m >= before.new_end_m - LEFT_M
+        for before, after in zip(pieces[:-1], pieces[1:], strict=True)
+    )
+    return in_order and all(
+        len(spans) == 1 and spans[0][0] <= LEFT_M and spans[0][1] >= route.length_m - LEFT_M
+        for spans, route in ((a, old), (b, new))
+    )
 
-    for old_idx, new_idx in ((old.start_idx, new.start_idx), (old.end_idx, new.end_idx)):
-        if old_idx >= len(old_route.points) or new_idx >= len(new_route.points):
-            return False
-        here, there = old_route.points[old_idx], new_route.points[new_idx]
-        if haversine_m(here.lat, here.lon, there.lat, there.lon) > tolerance_m:
-            return False
-    return True
+
+def _covered(segment: Segment, ground: Sequence[Span]) -> bool:
+    slack = min(SAME_GROUND_M, segment.length_m / 2.0)
+    return any(
+        start <= segment.cum_start_m + slack and end >= segment.cum_end_m - slack
+        for start, end in ground
+    )
+
+
+def _same_ground(old: Segment, new: Segment, held: float) -> bool:
+    """Whether two segments are one stretch, given how much of the old one is in the new."""
+    return held >= max(old.length_m, new.length_m) - 2 * SAME_GROUND_M
+
+
+def _shared(spans: Sequence[Span], segment: Segment) -> float:
+    return sum(
+        max(0.0, min(end, segment.cum_end_m) - max(start, segment.cum_start_m))
+        for start, end in spans
+    )
+
+
+def home(spans: Sequence[Span], segments: Sequence[Segment]) -> Segment:
+    """The segment that holds most of some stretches, or the one a single place is in."""
+    near: dict[int, Segment] = {}
+    for start, end in spans:
+        index = bisect_right(segments, start, key=lambda segment: segment.cum_end_m)
+        near[index] = segments[min(index, len(segments) - 1)]
+        while index < len(segments) and segments[index].cum_start_m < end:
+            near[index] = segments[index]
+            index += 1
+    return max(near.values(), key=lambda segment: _shared(spans, segment))

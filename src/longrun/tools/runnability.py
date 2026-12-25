@@ -60,8 +60,12 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         if (path is None) == (points is None):
             return unavailable("cue_sheet", "give either `path` or `points`")
+        cross_at = None
         if path is not None and path.lower().endswith(".json"):
             plan = Plan.model_validate_json(Path(path).read_text(encoding="utf-8"))
+            cross_at = [
+                {"cum_dist_m": w.cum_dist_m, "text": w.label} for w in plan.signals_to_cross_at
+            ]
             route, sheet = plan.route, plan.cues
             if not sheet.checked:
                 sheet = cues_for(route, router_for(settings, ends_of(route)))
@@ -87,6 +91,8 @@ def register(server: Any, settings: ToolSettings) -> None:
             "turn_count": sheet.turn_count,
             "ambiguous_count": len(sheet.ambiguous),
             "cues": [c.model_dump(mode="json") for c in sheet.cues],
+            # A stored plan counts on these; a bare GPX has not been looked at for them.
+            "cross_at": cross_at,
         }
 
 

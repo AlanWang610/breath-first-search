@@ -553,11 +553,13 @@ def unattributed(sources: list[str]) -> list[str]:
 def sources_of(plan: Plan) -> list[str]:
     """Every source a plan owes a line for: what its scorers read, and the map it was drawn on.
 
-    What was read and not what was asked for. OpenStreetMap is there whenever the line came off
-    a routing graph, whatever the last scoring could reach: the line is still OSM's when a
-    refresh finds no layer to read (scope 14).
+    What was read and not what was asked for, and the photos a model was shown. OpenStreetMap is
+    there whenever the line came off a routing graph, whatever the last scoring could reach: the
+    line is still OSM's when a refresh finds no layer to read (scope 14).
     """
-    sources = [entry.source for entry in plan.coverage.checked()]
+    sources = [s for entry in plan.coverage.checked() for s in entry.providers or (entry.source,)]
+    if plan.observations:
+        sources.append("usgs_national_map")
     if plan.route.source != "imported":
         sources.append("osm")
     return sources

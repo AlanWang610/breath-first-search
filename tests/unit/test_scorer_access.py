@@ -677,8 +677,29 @@ def test_one_closure_drawn_in_pieces_is_one_notice(ctx_factory: Any, tmp_path: A
         route, segments, ctx_factory([*pieces, other]), [START] * len(segments)
     )
     assert len(result.flags) == 2
+    # And about all three, so that an edit round the first of them does not take it off.
+    whole, other_ground = (flag.ground_m for flag in result.flags)
+    assert len(whole) == 3 and len(other_ground) == 1
     first = next(s for s in segments if s.id == result.flags[0].segment_id)
     assert first.cum_start_m <= route.length_m * 0.25 <= first.cum_end_m + 50
+
+
+def test_one_page_for_two_agencies_is_about_the_ground_of_both() -> None:
+    from longrun.core.data.jurisdictions import JurisdictionScan
+
+    alert = _feature(
+        kind="trail_status",
+        tier=4,
+        confidence=0.3,
+        jurisdiction="padus:OTHF",
+        sources=("extraction:padus:OTHF", "extraction:padus:NPS"),
+    )
+    assert alert.identity == alert.model_copy(update={"jurisdiction": "padus:NPS"}).identity
+    scan = JurisdictionScan(
+        [], spans={"padus:OTHF": [(100.0, 300.0)], "padus:NPS": [(900.0, 950.0)]}
+    )
+    ground = ts._ground(alert, ts.RouteFrame(_route()), scan, 100.0)
+    assert ground == ((100.0, 300.0), (900.0, 950.0))
 
 
 def test_a_serious_category_outranks_an_advisory() -> None:
@@ -881,7 +902,7 @@ def test_check_six_is_neither_failed_nor_cleared_by_a_page_a_model_read() -> Non
     read_only = ScorerResult(name="closures", coverage=[answered("Riverways (padus:NPS)", 4)])
     check = _check6(read_only)
     assert check.status == "skipped"
-    assert "Riverways (padus:NPS) (read only at tier 4)" in (check.detail or "")
+    assert "only a page was read, and by a model, for Riverways (padus:NPS)" in (check.detail or "")
 
     with_a_feed = ScorerResult(
         name="closures",
@@ -891,6 +912,161 @@ def test_check_six_is_neither_failed_nor_cleared_by_a_page_a_model_read() -> Non
 
     feeds_only = ScorerResult(name="closures", coverage=[answered("Missouri (tiger:state:29)", 1)])
     assert _check6(feeds_only).status == "passed"
+
+
+def _covered(place: str, **said: Any) -> Any:
+    from longrun.core.models.coverage import CoverageEntry
+
+    checked = bool(said.get("answered"))
+    tier = 1 if checked else None
+    return CoverageEntry(
+        source="closures", kind="closures", checked=checked, jurisdiction=place, tier=tier, **said
+    )
+
+
+def test_check_six_is_not_cleared_by_one_feed_while_another_is_silent() -> None:
+    """The state's feed does not carry what only the city's does, so with the city's down
+    nobody has said the city closed nothing. It is named once, however many places it covers.
+    """
+    from longrun.core.models.measurement import ScorerResult
+
+    everybody = ScorerResult(
+        name="closures", coverage=[_covered("SF", answered=("city.sf", "wzdx.state"))]
+    )
+    assert _check6(everybody).status == "passed"
+
+    one_down = ScorerResult(
+        name="closures",
+        coverage=[
+            _covered("San Francisco", answered=("wzdx.state",), silent=("city.sf",)),
+            _covered("Daly City", answered=("wzdx.state",), silent=("city.sf",)),
+        ],
+    )
+    check = _check6(one_down)
+    assert check.status == "skipped"
+    assert check.detail == "not checked for every closure: no answer from city.sf"
+
+
+def test_check_six_says_which_feed_is_off_for_want_of_a_key_and_where_nobody_answered() -> None:
+    """Three things to put right, and each said once."""
+    from longrun.core.models.measurement import ScorerResult
+
+    off = {"silent": ("state.511", "city.sf"), "keyless": ("state.511",)}
+    result = ScorerResult(
+        name="closures",
+        coverage=[
+            _covered("San Francisco", answered=("wzdx.state",), **off),
+            _covered("Daly City", **off),
+        ],
+    )
+
+    check = _check6(result)
+
+    assert check.status == "skipped"
+    assert check.detail == (
+        "not checked for every closure: no source answered for Daly City; "
+        "no answer from city.sf; switched off, with no key set for it: state.511"
+    )
+
+
+def test_check_six_names_the_place_the_feed_and_the_key_when_nothing_answered() -> None:
+    """ "No closure data available for this route" was true, and told nobody what to do."""
+    from longrun.core.models.measurement import ScorerResult
+
+    off = _covered(
+        "Daly City (tiger:place:0617918)",
+        silent=("city.sf", "state.511"),
+        keyless=("state.511",),
+        needs_key={"state.511": "LONGRUN_511SF_API_KEY"},
+    )
+
+    check = _check6(ScorerResult(name="closures", coverage=[off]))
+
+    assert check.status == "skipped"
+    assert check.detail == (
+        "not checked for any closure: no source answered for Daly City (tiger:place:0617918); "
+        "no answer from city.sf; switched off, with no key set for it: "
+        "state.511 (LONGRUN_511SF_API_KEY)"
+    )
+
+
+def test_check_six_does_not_say_a_place_was_read_and_was_not() -> None:
+    """Somebody answered for it, though not well enough to pass a route on."""
+    from longrun.core.models.measurement import ScorerResult
+
+    read = _covered("Daly City", answered=("extraction:tiger:place:0617918",)).model_copy(
+        update={"tier": 4}
+    )
+    detail = _check6(ScorerResult(name="closures", coverage=[read])).detail or ""
+
+    assert "no source answered" not in detail
+    assert detail.count("Daly City") == 1
+
+
+def test_check_six_names_a_park_nobody_can_place_once() -> None:
+    from longrun.core.data.jurisdictions import UNQUALIFIED
+    from longrun.core.models.coverage import CoverageEntry
+    from longrun.core.models.measurement import ScorerResult
+
+    nobody = CoverageEntry(
+        source="closures", kind="closures", checked=False, reason=f"Rosedale: {UNQUALIFIED}"
+    )
+    detail = _check6(
+        ScorerResult(name="closures", coverage=[nobody, _covered("Rosedale (padus:CITY)")])
+    ).detail
+
+    assert detail is not None and detail.count("Rosedale") == 1
+
+
+def test_an_attempt_skipped_for_its_key_is_told_apart_from_one_that_failed() -> None:
+    from longrun.core.models.features import Attempt
+
+    answer = JurisdictionAnswer(
+        jurisdiction="tiger:place:0667000",
+        kind="closures",
+        attempts=(
+            Attempt(tier=1, adapter="wzdx.state", outcome="answered"),
+            Attempt(tier=1, adapter="city.sf", outcome="failed", reason="HTTP 503"),
+            Attempt(tier=2, adapter="state.511", outcome="skipped", reason="no key"),
+        ),
+    )
+
+    entry = answer.coverage("closures")
+
+    assert entry.answered == ("wzdx.state",)
+    assert entry.silent == ("city.sf", "state.511")
+    assert entry.keyless == ("state.511",)
+
+
+def test_a_closure_found_beside_a_silent_feed_still_fails(tmp_path: Any) -> None:
+    from longrun.core.models.features import Attempt
+
+    class OneDown(PartialSource):
+        def fetch(self, kind: Any, jurisdictions: Any, polygon: Any, day: date) -> FeatureSet:
+            said = (
+                Attempt(tier=1, adapter="wzdx.state", outcome="answered"),
+                Attempt(tier=1, adapter="city.sf", outcome="failed", reason="HTTP 503"),
+            )
+            return FeatureSet.from_answers(
+                [f for f in self._features if f.kind == kind],
+                [
+                    JurisdictionAnswer(
+                        jurisdiction=j.id, kind=kind, checked=True, tier=1, attempts=said
+                    )
+                    for j in jurisdictions
+                ],
+            )
+
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+
+    def check(features: list[Feature]) -> Any:
+        ctx = _ctx_with(OneDown(features), tmp_path)
+        return _check6(cl.closures(route, segments, ctx, [START] * len(segments)))
+
+    assert check([]).status == "skipped" and "city.sf" in check([]).detail
+    assert check([_feature(geometry=_along())]).status == "failed"
 
 
 def _check6(result: Any) -> Any:
@@ -1304,3 +1480,25 @@ def test_the_tide_half_runs_although_the_gate_half_had_no_parks_layer(tmp_path: 
     assert gate_rows and not gate_rows[0].checked and "parks" in (gate_rows[0].reason or "")
     assert _summary(result)["agencies_crossed"] == 0
     assert _summary(result)["tide_conflicts"] == 1
+
+
+def test_a_gate_on_an_out_and_back_is_for_both_ways(ctx_factory: Any, tmp_path: Any) -> None:
+    from longrun.core.geo.gpx import normalize
+
+    _write_boundaries(tmp_path)
+    out = [(LAT, -122.40 + i * 0.0005, None) for i in range(21)]
+    route = Route(id="r", points=normalize(out + out[-2::-1]))
+    _write_parks(tmp_path)
+    gate = _gate("09:00-17:00", geometry={"type": "Point", "coordinates": [-122.395, LAT]})
+    result = ah.score(route, segment_route(route), ctx_factory([gate]), [START] * len(route.points))
+    (flag,) = [f for f in result.flags if f.reason_code.startswith("gate")]
+    assert len(flag.ground_m) == 2 and flag.about
+
+
+def test_two_agencies_saying_the_same_of_all_their_ground_are_two_notices() -> None:
+    said = {"geometry": {}, "detail": "All trails closed", "start": None, "end": None}
+    one, other = (_feature(**said, jurisdiction=place) for place in ("A County", "B County"))
+    assert one.identity != other.identity
+    placed = {**said, "geometry": _along()}
+    one, other = (_feature(**placed, jurisdiction=place) for place in ("A County", "The state"))
+    assert one.identity == other.identity, "one road, published by the county and the state"

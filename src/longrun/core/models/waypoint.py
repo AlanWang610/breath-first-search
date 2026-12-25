@@ -24,12 +24,22 @@ from pydantic import BaseModel, ConfigDict
 from longrun.core.models.geometry import LatLon, Meters
 
 #: The kinds scope 9 names, plus `marker`, `crew` and - since ADR 0078 - `medical`, the
-#: urgent care scope 7.5 asks `services_along` for. Defined here rather than in
+#: urgent care scope 7.5 asks `services_along` for, and `crossing`, the signal at which a road the
+#: route follows is to be crossed (ADR 0002). Defined here rather than in
 #: `core/geo/gpx.py`, where it lived from M1 to M10 with no consumer outside that file: the
 #: models layer may not import the geo layer, and `gpx.py` re-exports it so `gpx_write`'s
 #: signature does not move.
 WaypointKind = Literal[
-    "water", "toilet", "food", "bailout", "hazard", "gate", "marker", "crew", "medical"
+    "water",
+    "toilet",
+    "food",
+    "bailout",
+    "hazard",
+    "gate",
+    "marker",
+    "crew",
+    "medical",
+    "crossing",
 ]
 
 

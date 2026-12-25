@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 
 from longrun.agent import loop
-from longrun.agent.loop import NO_MODEL, plan_route
+from longrun.agent.loop import NO_MODEL, CallSites, plan_route
 from longrun.core.data.cache import SqliteCache
 from longrun.core.geo.gpx import normalize
 from longrun.core.geo.segments import segment_route
@@ -32,6 +32,7 @@ from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+from longrun.core.models.plan import Observation, Plan
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.pipeline import ScoredRoute
 from longrun.core.plan.scratchpad import Scratchpad
@@ -231,7 +232,7 @@ def test_a_plan_says_which_vector_drew_it_on_both_sheets(tmp_path: Path, improvi
     assert "- Drawn with: fitted for runner-1 from 50 pairs: lts3=0.25" in render_markdown(
         outcome.plan
     )
-    assert "Drawn with fitted for runner-1 from 50 pairs: lts3=0.25." in render_html(outcome.plan)
+    assert "Drawn with: fitted for runner-1 from 50 pairs: lts3=0.25" in render_html(outcome.plan)
 
 
 def test_a_plan_nobody_said_was_drawn_says_nothing_about_a_vector(
@@ -432,6 +433,20 @@ def test_a_reroute_records_the_line_it_left(tmp_path: Path, improving: None) -> 
     assert left.score_deltas[0].scorer == "segment_hostility" and left.score_deltas[0].soft > 0
 
 
+def test_a_line_nobody_scored_is_not_compared_with_one_somebody_did() -> None:
+    """A kept line with no scores made the one passed over read "+8 hard", as if it were worse."""
+    from longrun.core.plan.attempts import alternative
+
+    kept = ("alternative 1", _route(), [ScorerResult(name="segment_hostility")])
+    bent = _route().model_copy(
+        update={"points": [p.model_copy(update={"lat": p.lat + 0.001}) for p in _route().points]}
+    )
+    other = ("original", bent, [ScorerResult(name="segment_hostility", flags=[_flag("s00000")])])
+    option = alternative("B", kept, other)
+    assert option is not None and option.score_deltas == []
+    assert option.difference == "not scored on both lines: segment_hostility"
+
+
 def test_an_attempt_says_where_it_is_on_the_final_line(tmp_path: Path, improving: None) -> None:
     outcome = plan_route(
         _request(), _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
@@ -609,12 +624,13 @@ def test_the_model_writes_the_comparison_and_not_the_choice(tmp_path: Path, tied
 
 
 def test_the_imagery_step_is_reported_rather_than_skipped(tmp_path: Path, improving: None) -> None:
-    """Scope 8.1 step 8 is a vision spot-check and there is no vision call site, whatever
-    tile provider is configured. A step that is not run and not mentioned is
-    indistinguishable from one that found nothing."""
+    """With no model there is no vision call site, whatever tile provider is configured. A
+    step that is not run and not mentioned is indistinguishable from one that found nothing."""
     outcome = plan_route(_request(), _ctx(tmp_path), start_at=START, route=_route())
 
-    assert any("step 8" in note for note in outcome.scratchpad.manifest.degradation)
+    # The blocker is the model: the call site exists (ADR 0083).
+    notes = [n for n in outcome.scratchpad.manifest.degradation if "step 8" in n]
+    assert notes == ["step 8 skipped: no model is available to look at imagery"]
 
 
 # --- what a round may not touch, and where it goes next ------------------------
@@ -950,12 +966,22 @@ def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line
 
     # A scorer that ran and found nothing, and the same one not run.
     measured = SimpleNamespace(
-        name="closures", measurements=[], flags=[], coverage=[SimpleNamespace(checked=True)]
+        name="closures",
+        measurements=[],
+        flags=[],
+        coverage=[SimpleNamespace(checked=True)],
+        kept=False,
     )
     empty = SimpleNamespace(
-        name="closures", measurements=[], flags=[], coverage=[SimpleNamespace(checked=False)]
+        name="closures",
+        kept=False,
+        measurements=[],
+        flags=[],
+        coverage=[SimpleNamespace(checked=False)],
     )
-    standing = SimpleNamespace(results=[measured])
+    standing = SimpleNamespace(
+        results=[measured], etas=[datetime(2026, 9, 12, 7)], route=None, segments=[]
+    )
     budget = Budget(latency_budget_s=loop.WRITE_UP_S - 1.0)
     manifest = Manifest(degradation=["kept from before"])
     seen: list[float] = []
@@ -965,6 +991,7 @@ def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line
         kwargs["manifest"].degradation.append("stopped scoring after 0 of 21")
         return SimpleNamespace(results=[empty])
 
+    monkeypatch.setattr(loop, "_heights", lambda route, ctx: None)
     monkeypatch.setattr(loop, "score_once", score_once)
     monkeypatch.setattr(loop, "_with_locks", lambda request, pad: request)
     got = loop._score_in_time(
@@ -1086,3 +1113,54 @@ def test_a_better_hour_the_scoring_did_not_finish_at_is_not_taken(tmp_path: Path
     assert plan is not None and plan.etas[0].hour == 5 and plan.start_choice is None
     assert [r.name for r in plan.results] == ["segment_hostility", "start_time_optimizer"]
     assert any("a start at 07:00 scores better" in line for line in plan.manifest.degradation)
+
+
+def test_the_spot_check_sees_the_flagged_segments_of_the_finished_line(
+    tmp_path: Path, improving: None
+) -> None:
+    """ADR 0083: it looks after the rounds are done, and what it says is stored and moves
+    nothing."""
+    seen: list[str] = []
+
+    def look(route: Any, segments: Any, results: Any, ctx: Any) -> list[Observation]:
+        seen.extend(s.id for s in segments)
+        return [
+            Observation(
+                segment_id=segments[0].id,
+                question="Is there a sidewalk?",
+                answer="Yes.",
+                confidence=0.4,
+                provider="stub",
+                reason="sidewalk not tagged",
+            )
+        ]
+
+    def run(sites: CallSites) -> Plan:
+        plan = plan_route(
+            _request(), _ctx(tmp_path), start_at=START, route=_route(), sites=sites
+        ).plan
+        assert plan is not None
+        return plan
+
+    looked, blind = run(CallSites(spot_check=look)), run(CallSites())
+    assert seen and looked.observations[0].segment_id == seen[0]
+    assert set(seen) == {f.segment_id for f in looked.residual_flags}
+    assert looked.residual_flags == blind.residual_flags
+    assert not any("step 8 skipped" in note for note in looked.manifest.degradation)
+
+
+def test_a_spot_check_that_breaks_costs_the_look_and_not_the_plan(
+    tmp_path: Path, improving: None
+) -> None:
+    def broken(*_: Any) -> list[Observation]:
+        raise RuntimeError("no eyes")
+
+    plan = plan_route(
+        _request(),
+        _ctx(tmp_path),
+        start_at=START,
+        route=_route(),
+        sites=CallSites(spot_check=broken),
+    ).plan
+    assert plan is not None and plan.observations == []
+    assert "step 8 stopped: no eyes" in plan.manifest.degradation

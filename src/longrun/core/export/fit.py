@@ -50,7 +50,7 @@ FIT_EPOCH = 631_065_600
 _SEMICIRCLES = 2**31 / 180.0
 
 #: `course_point.type`, read from `fitdecode.profile.FIELD_TYPES["course_point"].enum`.
-#: All nine of our kinds have a native member, so **nothing degrades in FIT** - the
+#: All of our kinds have a native member, so **nothing degrades in FIT** - the
 #: generic fallback is a TCX rule only.
 COURSE_POINT_TYPE: dict[WaypointKind, int] = {
     "water": 3,  # water
@@ -61,6 +61,7 @@ COURSE_POINT_TYPE: dict[WaypointKind, int] = {
     "crew": 37,  # meeting_spot
     "toilet": 39,  # toilet
     "gate": 46,  # obstacle
+    "crossing": 5,  # danger: the enumeration has no crossing, and this is where not to miss
     "bailout": 51,  # transport
 }
 
@@ -149,9 +150,7 @@ def fit_course(
     """The FIT course as bytes, and the notes saying what the device cap dropped."""
     require_etas(route, etas)
     etas = in_utc(route, etas, utc_offset_hours)
-    kept, notes = select_for_device(
-        course_points(waypoints, cues), route.length_m, max_course_points
-    )
+    kept, notes = select_for_device(course_points(waypoints, cues), max_course_points)
     title = _utf8(route.name or name or route.id, _NAME_BYTES - 1)
 
     body = bytearray()

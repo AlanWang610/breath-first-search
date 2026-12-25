@@ -25,8 +25,9 @@ and it needs two plans, because a GPX file carries no scores.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -34,8 +35,9 @@ import shapely
 
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import Route, Segment
-from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+from longrun.core.models.measurement import FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import ScoreDelta
+from longrun.core.scorers.kept import names_of, renewed, scored, went_silent
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.plan import Plan
@@ -62,6 +64,22 @@ class DiffSpan:
 
 
 @dataclass(frozen=True)
+class Added:
+    """Ground only the second route runs, where the first runs straight past it.
+
+    An out-and-back to a new waypoint is the common one. Every point of the first route is
+    still on the second, so no `DiffSpan` can show it.
+    """
+
+    #: Where on the first route the second leaves it and comes back: one place, for a spur.
+    start_m: float
+    end_m: float
+    #: How much the second runs there.
+    length_m: float
+    max_offset_m: float
+
+
+@dataclass(frozen=True)
 class RouteDiff:
     """Two routes, compared."""
 
@@ -69,29 +87,60 @@ class RouteDiff:
     spans: list[DiffSpan] = field(default_factory=list)
     #: How much of the first route the second one also runs, 0 to 1.
     shared_fraction: float = 1.0
+    added: list[Added] = field(default_factory=list)
 
     def summary(self) -> str:
-        if not self.spans:
-            return f"same line; {self.length_delta_m:+.0f} m"
-        return (
-            f"{len(self.spans)} difference(s) over "
-            f"{sum(s.length_m for s in self.spans) / 1000:.2f} km; "
-            f"{self.length_delta_m:+.0f} m overall"
-        )
+        if not self.spans and not self.added:
+            # Two laps of one loop are on one line and are not one run.
+            same = "same line" if abs(self.length_delta_m) <= SAME_LINE_M else "same streets"
+            return f"{same}; {self.length_delta_m:+.0f} m"
+        parts = []
+        if self.spans:
+            over = sum(s.length_m for s in self.spans) / 1000
+            parts.append(f"{len(self.spans)} difference(s) over {over:.2f} km")
+        if self.added:
+            new = sum(s.length_m for s in self.added) / 1000
+            parts.append(f"{len(self.added)} stretch(es) added, {new:.2f} km")
+        return f"{'; '.join(parts)}; {self.length_delta_m:+.0f} m overall"
 
 
 def route_diff(a: Route, b: Route, *, tolerance_m: float = SAME_LINE_M) -> RouteDiff:
-    """Where `a` and `b` part company, measured along `a`."""
+    """Where `a` and `b` part company, measured along `a`, and what `b` adds beside it."""
+    return _compared(a, b, tolerance_m)[0]
+
+
+#: A stretch of the first route, the stretch of the second that stands in for it, how far
+#: apart they are, and whether only the second's side showed it.
+_Pair = tuple[float, float, float, float, float, bool]
+
+
+def _compared(a: Route, b: Route, tolerance_m: float) -> tuple[RouteDiff, list[_Pair]]:
     if _same_points(a, b):
-        return RouteDiff(length_delta_m=0.0)
-    offsets = _offsets_m(a, b)
+        return RouteDiff(length_delta_m=0.0), []
+    spans, shared = _departures(a, b, tolerance_m)
+    pairs = _paired_spans(a, b, spans, _departures(b, a, tolerance_m)[0])
+    diff = RouteDiff(
+        length_delta_m=b.length_m - a.length_m,
+        spans=spans,
+        shared_fraction=shared,
+        added=[
+            Added(start_m=start, end_m=end, length_m=b_end - b_start, max_offset_m=offset)
+            for start, end, b_start, b_end, offset, only_b in pairs
+            if only_b
+        ],
+    )
+    return diff, pairs
+
+
+def _departures(a: Route, b: Route, tolerance_m: float) -> tuple[list[DiffSpan], float]:
+    """Every stretch of `a` that is off `b`'s line, and how much of `a` is on it."""
     spans: list[DiffSpan] = []
     open_start: float | None = None
     worst = 0.0
     shared = 0
     previous = a.points[0].cum_dist_m
 
-    for point, offset in zip(a.points, offsets, strict=True):
+    for point, offset in zip(a.points, _offsets_m(a, b), strict=True):
         if offset > tolerance_m:
             if open_start is None:
                 open_start = previous
@@ -110,12 +159,7 @@ def route_diff(a: Route, b: Route, *, tolerance_m: float = SAME_LINE_M) -> Route
         spans.append(
             DiffSpan(start_m=open_start, end_m=a.points[-1].cum_dist_m, max_offset_m=worst)
         )
-
-    return RouteDiff(
-        length_delta_m=b.length_m - a.length_m,
-        spans=spans,
-        shared_fraction=shared / len(a.points) if a.points else 1.0,
-    )
+    return spans, shared / len(a.points) if a.points else 1.0
 
 
 def _same_points(a: Route, b: Route) -> bool:
@@ -170,15 +214,43 @@ class ScorerDelta:
     #: Reason codes flagged after and not before, and vice versa.
     appeared: tuple[str, ...] = ()
     resolved: tuple[str, ...] = ()
+    #: Which scoring did not measure this at all: `before`, `after`, `both`, or neither.
+    unscored: str = ""
+    #: Sources that answered before and were asked again without an answer. A flag missing
+    #: after that is not known to be gone.
+    silent: tuple[str, ...] = ()
+    #: The start an unscored "after" was last measured for, when the plan kept that result.
+    kept_from: datetime | None = None
+
+    @property
+    def compared(self) -> bool:
+        return not self.unscored
 
     @property
     def moved(self) -> bool:
+        return self.compared and self._differs
+
+    @property
+    def _differs(self) -> bool:
         return bool(self.appeared or self.resolved) or (
             self.hard_before,
             self.soft_before,
         ) != (self.hard_after, self.soft_after)
 
     def line(self) -> str:
+        if self.unscored == "both":
+            return f"{self.name}: not scored either time"
+        if self.unscored == "after":
+            had = self.hard_before + self.soft_before
+            tail = f", so its {had} flag(s) may still be there" if had else ""
+            if self.kept_from is not None:
+                tail = f"; what was found for {self.kept_from:%Y-%m-%d %H:%M} is kept"
+                tail += f", {self.hard_after + self.soft_after} flag(s)" if had else ""
+            return f"{self.name}: not scored the second time{tail}"
+        if self.unscored:
+            now = f"{self.hard_after} hard, {self.soft_after} soft"
+            found = f" ({', '.join(self.appeared)})" if self.appeared else ""
+            return f"{self.name}: not scored the first time; now {now}{found}"
         parts: list[str] = []
         if self.hard_after != self.hard_before:
             parts.append(f"{self.hard_after - self.hard_before:+d} hard")
@@ -187,7 +259,10 @@ class ScorerDelta:
         if self.appeared:
             parts.append(f"new: {', '.join(self.appeared)}")
         if self.resolved:
-            parts.append(f"gone: {', '.join(self.resolved)}")
+            word = "not seen again" if self.silent else "gone"
+            parts.append(f"{word}: {', '.join(self.resolved)}")
+        if self.silent and parts:
+            parts.append(f"no answer this time from {', '.join(self.silent)}")
         return f"{self.name}: {'; '.join(parts) if parts else 'unchanged'}"
 
 
@@ -203,9 +278,28 @@ class ResultDiff:
 
     def summary(self) -> str:
         moved = self.moved
-        if not moved:
-            return "no scorer changed its flags"
-        return f"{len(moved)} scorer(s) changed: " + "; ".join(d.line() for d in moved)
+        said = (
+            f"{len(moved)} scorer(s) changed: " + "; ".join(d.line() for d in moved)
+            if moved
+            else "no scorer changed its flags"
+        )
+        return "; ".join([said, *self.apart()])
+
+    def apart(self) -> list[str]:
+        """What could not be compared. Said wherever `moved` is, or it reads as no difference."""
+        unscored = [d for d in self.scorers if not d.compared]
+        out = [d.line() for d in unscored if d.unscored != "both"]
+        if neither := [d.name for d in unscored if d.unscored == "both"]:
+            out.append(f"not scored either time: {', '.join(neither)}")
+        return out
+
+
+_UNSCORED = {
+    (True, True): "",
+    (False, True): "before",
+    (True, False): "after",
+    (False, False): "both",
+}
 
 
 def result_diff(before: Sequence[ScorerResult], after: Sequence[ScorerResult]) -> ResultDiff:
@@ -240,20 +334,46 @@ def result_diff(before: Sequence[ScorerResult], after: Sequence[ScorerResult]) -
                 soft_after=_count(now, FlagKind.SOFT),
                 appeared=tuple(sorted(codes_after - codes_before)),
                 resolved=tuple(sorted(codes_before - codes_after)),
+                unscored=_UNSCORED[scored(was), renewed(now)],
+                silent=tuple(names_of(went_silent(was, now), was)) if was and now else (),
+                kept_from=now.carried_from if now and now.kept else None,
             )
         )
     return ResultDiff(scorers=tuple(deltas))
 
 
-def score_deltas(kept: Sequence[Flag], option: Sequence[Flag]) -> list[ScoreDelta]:
+def not_compared(kept: Sequence[ScorerResult], option: Sequence[ScorerResult]) -> list[str]:
+    """Scorers that measured one of two lines and not the other.
+
+    One that measured neither is not news about the difference: the coverage section has it.
+    Unless that is all of them, when nothing at all was compared.
+    """
+    a, b = ({r.name for r in results if renewed(r)} for results in (kept, option))
+    named = dict.fromkeys(r.name for results in (kept, option) for r in results)
+    return [name for name in named if (name in a) != (name in b) or not a & b]
+
+
+def score_deltas(
+    kept: Sequence[ScorerResult],
+    option: Sequence[ScorerResult],
+    *,
+    kept_on: Collection[str] | None = None,
+    option_on: Collection[str] | None = None,
+) -> list[ScoreDelta]:
     """What `option` flags differently from `kept`, per scorer and tier: option minus kept.
+
+    Only scorers that measured both lines: one that never ran flags nothing, and its silence
+    is not a safer road. `kept_on` and `option_on` keep to those segments.
 
     Only what moved. Most important tier first, then by scorer, so the first line is the one
     arbitration would have read first (scope 8.4).
     """
+    apart = set(not_compared(kept, option))
     totals: dict[tuple[Tier, str], list[float]] = {}
-    for sign, flags in ((-1, kept), (1, option)):
-        for flag in flags:
+    for sign, results, on in ((-1, kept, kept_on), (1, option, option_on)):
+        for flag in (f for r in results if r.name not in apart for f in r.flags):
+            if on is not None and flag.segment_id not in on:
+                continue
             total = totals.setdefault((flag.tier, flag.scorer), [0, 0, 0.0])
             total[0 if flag.kind is FlagKind.HARD else 1] += sign
             total[2] += sign * flag.severity
@@ -282,13 +402,16 @@ class SpanDelta:
     b_end_m: float
     max_offset_m: float
     scores: tuple[ScoreDelta, ...] = ()
+    #: Whether every scorer measured both plans, so that silence means no difference.
+    complete: bool = True
 
     @property
     def length_delta_m(self) -> float:
         return (self.b_end_m - self.b_start_m) - (self.end_m - self.start_m)
 
     def line(self) -> str:
-        scores = "; ".join(delta.line() for delta in self.scores) or "no scorer differs"
+        same = "no scorer differs" if self.complete else "no scorer that ran on both differs"
+        scores = "; ".join(delta.line() for delta in self.scores) or same
         return (
             f"{self.start_m / 1000:.2f}-{self.end_m / 1000:.2f} km "
             f"({self.length_delta_m:+.0f} m, up to {self.max_offset_m:.0f} m apart): {scores}"
@@ -313,8 +436,10 @@ class PlanDiff:
 
 def plan_diff(a: Plan, b: Plan) -> PlanDiff:
     """Scope 7.8's `route_diff` in full: "geometry plus per-difference score deltas"."""
+    geometry, pairs = _compared(a.route, b.route, SAME_LINE_M)
+    complete = not not_compared(a.results, b.results)
     return PlanDiff(
-        geometry=route_diff(a.route, b.route),
+        geometry=geometry,
         results=result_diff(a.results, b.results),
         spans=tuple(
             SpanDelta(
@@ -323,36 +448,42 @@ def plan_diff(a: Plan, b: Plan) -> PlanDiff:
                 b_start_m=b_start,
                 b_end_m=b_end,
                 max_offset_m=offset,
+                complete=complete,
                 scores=tuple(
-                    score_deltas(_flags_within(a, start, end), _flags_within(b, b_start, b_end))
+                    score_deltas(
+                        a.results,
+                        b.results,
+                        kept_on=_ids_within(a, start, end),
+                        option_on=_ids_within(b, b_start, b_end),
+                    )
                 ),
             )
-            for start, end, b_start, b_end, offset in _paired_spans(a.route, b.route)
+            for start, end, b_start, b_end, offset, _ in pairs
         ),
     )
 
 
-def _paired_spans(a: Route, b: Route) -> list[tuple[float, float, float, float, float]]:
+def _paired_spans(a: Route, b: Route, off_b: list[DiffSpan], off_a: list[DiffSpan]) -> list[_Pair]:
     """Each difference as a stretch of `a` and the stretch of `b` that stands in for it.
 
     Read from both sides, because a spur only `b` runs is invisible from `a`: every point of
     `a` is still on `b`'s line.
     """
     drift = 0.0
-    pairs = []
-    for span in route_diff(a, b).spans:
+    pairs: list[_Pair] = []
+    for span in off_b:
         start = _across(a, b, span.start_m, span.start_m + drift)
         end = max(start, _across(a, b, span.end_m, start + span.length_m))
         drift = end - span.end_m
-        pairs.append((span.start_m, span.end_m, start, end, span.max_offset_m))
-    for span in route_diff(b, a).spans:
-        if any(start < span.end_m and span.start_m < end for _, _, start, end, _ in pairs):
+        pairs.append((span.start_m, span.end_m, start, end, span.max_offset_m, False))
+    for span in off_a:
+        if any(start < span.end_m and span.start_m < end for _, _, start, end, _, _ in pairs):
             continue
         before = [pair for pair in pairs if pair[3] <= span.start_m]
         drift = before[-1][1] - before[-1][3] if before else 0.0
         start = _across(b, a, span.start_m, span.start_m + drift)
         end = max(start, _across(b, a, span.end_m, start))
-        pairs.append((start, end, span.start_m, span.end_m, span.max_offset_m))
+        pairs.append((start, end, span.start_m, span.end_m, span.max_offset_m, True))
         pairs.sort(key=lambda pair: pair[2])
     return sorted(pairs)
 
@@ -370,9 +501,8 @@ def _across(route: Route, other: Route, at_m: float, near_m: float) -> float:
     return 0.0 if at_m < route.length_m / 2 else other.length_m
 
 
-def _flags_within(plan: Plan, start_m: float, end_m: float) -> list[Flag]:
-    ids = {s.id for s in plan.segments if _overlaps(s, start_m, end_m)}
-    return [flag for result in plan.results for flag in result.flags if flag.segment_id in ids]
+def _ids_within(plan: Plan, start_m: float, end_m: float) -> set[str]:
+    return {s.id for s in plan.segments if _overlaps(s, start_m, end_m)}
 
 
 def _overlaps(segment: Segment, start_m: float, end_m: float) -> bool:
@@ -385,15 +515,18 @@ def _count(result: ScorerResult | None, kind: FlagKind) -> int:
 
 __all__ = [
     "SAME_LINE_M",
+    "Added",
     "DiffSpan",
     "PlanDiff",
     "ResultDiff",
     "RouteDiff",
     "ScorerDelta",
     "SpanDelta",
+    "not_compared",
     "place_along",
     "plan_diff",
     "result_diff",
     "route_diff",
     "score_deltas",
+    "scored",
 ]

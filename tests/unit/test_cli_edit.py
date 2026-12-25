@@ -268,6 +268,22 @@ def test_choosing_an_alternative_splices_locks_and_rescores_in_one_command(
     assert "line:" in result.output, "where the line moved is reported"  # type: ignore[attr-defined]
 
 
+def test_an_alternative_with_a_point_off_the_globe_is_refused(
+    plan_file: Path, tmp_path: Path
+) -> None:
+    alternative, before = _alternative(tmp_path / "alt.gpx"), _plan(plan_file)
+    text = alternative.read_text(encoding="utf-8")
+    first = text.index('lat="', text.index("<trkpt")) + 5
+    alternative.write_text(
+        f"{text[:first]}inf{text[text.index(chr(34), first) :]}", encoding="utf-8"
+    )
+    args = ["edit", "choose", str(plan_file), "--from-m", "800", "--to-m", "1300"]
+    ran = CliRunner().invoke(app, [*args, "--alternative", str(alternative), "--offline"])
+    assert ran.exit_code == 2 and isinstance(ran.exception, SystemExit), ran.output
+    assert "not on the globe" in ran.output
+    assert _plan(plan_file) == before
+
+
 def test_a_partial_choose_carries_what_it_did_not_run_and_says_what_that_cost(
     plan_file: Path, tmp_path: Path
 ) -> None:

@@ -311,7 +311,7 @@ def _diff(first: Path, second: Path, a: int | None, b: int | None) -> dict[str, 
             }
             for span in found.spans
         ],
-        "scorers": [delta.line() for delta in found.results.moved],
+        "scorers": [*(delta.line() for delta in found.results.moved), *found.results.apart()],
     }
 
 

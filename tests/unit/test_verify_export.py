@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
+
+import pytest
 
 from longrun.core.export import attribution
 from longrun.core.export.sheet_md import render_markdown
@@ -65,6 +68,33 @@ def test_a_bare_route_skips_rather_than_passes_what_it_cannot_check() -> None:
     assert not any(c.status == "passed" for c in report.results if c.number in skipped)
 
 
+def test_check_one_reads_back_what_would_be_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Scope 7.9: "valid GPX 1.1 XML". Counting points was all this did until M34."""
+    assert _check(gpx_verify(_route(), _request()), 1).status == "passed"  # type: ignore[attr-defined]
+
+    from longrun.core.verify import checks
+
+    monkeypatch.setattr(checks, "gpx_string", lambda route: "<gpx><trk></gpx>")
+    broken = _check(gpx_verify(_route(), _request()), 1)
+    assert broken.status == "failed"  # type: ignore[attr-defined]
+    assert "does not parse as XML" in broken.offenders[0]  # type: ignore[attr-defined]
+
+
+def test_a_control_character_in_a_name_does_not_break_a_course() -> None:
+    """XML 1.0 cannot hold one even escaped, and a route is named by whoever made the file."""
+    from xml.etree import ElementTree
+
+    from longrun.core.export.tcx import tcx_course
+    from longrun.core.geo.gpx import gpx_string
+
+    route = _route().model_copy(update={"name": "River\x0b loop"})
+    etas = [START + timedelta(seconds=20 * i) for i in range(len(route.points))]
+    assert "River loop" in gpx_string(route)
+    ElementTree.fromstring(gpx_string(route))
+    ElementTree.fromstring(tcx_course(route, [], etas=etas)[0].encode())
+    assert _check(gpx_verify(route, _request()), 1).status == "passed"  # type: ignore[attr-defined]
+
+
 def test_a_lock_the_reroute_respected_passes_check_ten() -> None:
     """Check 10 had never run: `gpx_verify` takes `original` and the pipeline never passed
     one, so every plan in this project's history reported it skipped."""
@@ -97,6 +127,136 @@ def test_a_lock_the_reroute_drove_through_fails_check_ten_and_says_how_far() -> 
 
     assert check.status == "failed"
     assert "moved by up to" in check.offenders[0]
+
+
+def test_a_spur_added_inside_a_lock_fails_check_ten_and_one_at_its_end_does_not() -> None:
+    """Every locked point is still on the line, so only the second route shows the change."""
+    original = _route()
+    at = 6
+    corner = original.points[at]
+    out = [corner.model_copy(update={"lon": corner.lon + 0.001 * i}) for i in (1, 2, 1)]
+    points = [*original.points[: at + 1], *out, *original.points[at:]]
+    spur = original.model_copy(
+        update={
+            "points": [p.model_copy(update={"cum_dist_m": i * 55.6}) for i, p in enumerate(points)]
+        }
+    )
+    inside = _request(locked=[LockedRange(start_m=200.0, end_m=600.0)])
+    ending = _request(locked=[LockedRange(start_m=100.0, end_m=corner.cum_dist_m)])
+
+    check = _check(gpx_verify(spur, inside, original=original), 10)
+    assert check.status == "failed"
+    assert "added" in check.offenders[0]
+    assert _check(gpx_verify(spur, ending, original=original), 10).status == "passed"
+
+
+def _run(*lats: int) -> Route:
+    """A line along one street through these points, numbered by their hundredth of a degree."""
+    points = [RoutePoint(lat=37.77 + lats[0] * 0.01, lon=-122.4, cum_dist_m=0.0)]
+    for start, stop in pairwise(lats):
+        for step in range(1, 21):
+            lat = 37.77 + (start + (stop - start) * step / 20) * 0.01
+            gone = abs(lat - points[-1].lat) * 111_195.0
+            points.append(RoutePoint(lat=lat, lon=-122.4, cum_dist_m=points[-1].cum_dist_m + gone))
+    return Route(id="run", points=points)
+
+
+@pytest.mark.parametrize(
+    ("was", "now"),
+    [
+        ((0, 1, 0, 1), (0, 1)),
+        ((0, 1), (0, 1, 0, 1)),
+        ((1, 0, 1), (0, 1, 0, 1)),
+        ((0, 1, 0, 1, 0), (0, 1, 0)),
+        ((0, 1, 2), (2, 1, 0)),
+    ],
+    ids=[
+        "out-and-back removed",
+        "out-and-back added",
+        "a leg added before",
+        "a lap fewer",
+        "the other way round",
+    ],
+)
+def test_a_lock_on_the_same_streets_run_differently_fails_check_ten(
+    was: tuple[int, ...], now: tuple[int, ...]
+) -> None:
+    """Every locked point is still on the line, so where it lies says nothing."""
+    original = _run(*was)
+    request = _request(locked=[LockedRange(start_m=0.0, end_m=original.length_m)])
+    check = _check(gpx_verify(_run(*now), request, original=original), 10)
+    assert check.status == "failed"
+    assert "not run the same way" in check.offenders[0]
+
+
+def test_a_lock_run_as_it_was_passes_whatever_is_added_around_it() -> None:
+    original = _run(0, 1, 0, 1)
+    length = original.length_m
+    request = _request(locked=[LockedRange(start_m=length * 0.4, end_m=length * 0.9)])
+    # The same points drawn more sparsely, with a lap before them.
+    longer = _run(0, 1, 0, 1, 0, 1)
+    sparse = longer.model_copy(update={"points": [*longer.points[::2]]})
+    for route in (original.model_copy(update={"id": "x"}), sparse):
+        assert _check(gpx_verify(route, request, original=original), 10).status == "passed"
+
+
+# --- check 1, asked of a file --------------------------------------------------------------
+
+_GPX = (
+    '<gpx version="{version}" creator="t" xmlns="http://www.topografix.com/GPX/1/{minor}">'
+    "{extra}<trk><trkseg>"
+    '<trkpt lat="37.7700" lon="-122.4"><ele>1</ele><extensions><x xmlns="u"/></extensions></trkpt>'
+    '<trkpt lat="37.7705" lon="-122.4"/></trkseg></trk>{more}</gpx>'
+)
+
+
+def _gpx(**change: str) -> str:
+    return _GPX.format(**{"version": "1.1", "minor": "1", "extra": "", "more": "", **change})
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (_gpx(version="9.9"), 'version is "9.9"'),
+        (_gpx(minor="0", version="1.0"), "not a GPX 1.1 gpx"),
+        (_gpx(extra="<bogus/>"), "bogus is not an element GPX 1.1 allows in gpx"),
+        (_gpx(extra="<trkpt lat='1' lon='1'/>"), "trkpt is not an element"),
+        (_gpx(extra='<wpt lat="91" lon="1"/>'), 'a wpt has lat "91"'),
+        (_gpx()[:-40], "does not parse as XML"),
+    ],
+    ids=["version", "namespace", "made-up element", "misplaced", "off the globe", "cut short"],
+)
+def test_check_one_reads_the_file_it_was_given(tmp_path: Path, text: str, said: str) -> None:
+    from longrun.core.verify.checks import check_1_gpx_file
+
+    path = tmp_path / "in.gpx"
+    path.write_text(text, encoding="utf-8")
+    check = check_1_gpx_file(path)
+    assert check.status == "failed" and said in " ".join(check.offenders)
+
+
+def test_check_one_passes_a_good_file_and_names_a_track_it_did_not_check(tmp_path: Path) -> None:
+    from longrun.core.verify.checks import check_1_gpx_file
+
+    path = tmp_path / "in.gpx"
+    path.write_text(_gpx(extra="<metadata><name>n</name></metadata>"), encoding="utf-8")
+    good = check_1_gpx_file(path)
+    assert (good.status, good.detail, good.offenders) == ("passed", None, [])
+
+    path.write_text(_gpx(more="<trk><trkseg/></trk>"), encoding="utf-8")
+    assert check_1_gpx_file(path).detail == (
+        "the file has 2 tracks, and only the first was checked"
+    )
+
+
+def test_what_this_project_writes_is_valid_gpx_by_its_own_check(tmp_path: Path) -> None:
+    from longrun.core.geo.gpx import gpx_write
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.verify.checks import check_1_gpx_file
+
+    tap = (LatLon(lat=37.77, lon=-122.4), "Tap", "water", "open")
+    path = gpx_write(_route(), tmp_path / "out.gpx", [tap], copyright="OSM")  # type: ignore[list-item]
+    assert check_1_gpx_file(path).status == "passed"
 
 
 def test_a_lock_elsewhere_is_not_disturbed_by_a_reroute() -> None:
@@ -152,6 +312,18 @@ def test_a_route_off_the_terrain_is_not_told_its_elevation_is_sane() -> None:
     """A 110 km line with no elevation at any of its 3,756 points passed this check."""
     report = gpx_verify(_route(n=10), _request(), elevations=[None] * 10)
     assert _check(report, 4).status == "skipped"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("blank", [range(2, 6), [9], range(10)], ids=["some", "one", "all"])
+def test_ground_with_no_heights_is_not_checked_and_a_spike_beside_it_still_fails(blank) -> None:
+    """New ground nobody has read the height of: not checked, and so not clear."""
+    heights: list[float | None] = [None if i in blank else 100.0 for i in range(10)]
+    check = _check(gpx_verify(_route(n=10), _request(), elevations=heights), 4)
+    assert check.status == "skipped"
+    if len(blank) == 4:
+        heights[8] = 900.0
+        check = _check(gpx_verify(_route(n=10), _request(), elevations=heights), 4)
+        assert check.status == "failed"
 
 
 def test_clean_elevation_passes_check_four() -> None:
@@ -557,3 +729,38 @@ def test_check_eight_fails_on_a_hard_crossing_when_signals_are_known() -> None:
     )
     assert check.status == "failed"
     assert check.offenders == ["s00004"]
+
+
+def test_the_adapter_that_supplied_a_closure_is_credited() -> None:
+    """Scope 14. The footer said "closures (per jurisdiction adapter)" and never named one."""
+    from longrun.core.export.sheet_html import render_html
+    from longrun.core.models.features import JurisdictionAnswer
+
+    answer = JurisdictionAnswer(
+        jurisdiction="tiger:state:06",
+        kind="closures",
+        checked=True,
+        providers=("state511_caltrans",),
+    )
+    plan = Plan(
+        id="p",
+        request=_request(),
+        route=_route(),
+        coverage=CoverageManifest(entries=[answer.coverage("closures")]),
+    )
+    owed = attribution.LICENCES["state511_caltrans"].line()
+    for sheet in (render_markdown(plan), render_html(plan)):
+        assert owed in sheet
+        assert "per jurisdiction adapter" not in sheet
+
+
+def test_a_window_nobody_swept_is_said_to_be_not_established() -> None:
+    from datetime import time
+
+    from longrun.core.models.request import TimeWindow
+
+    window = TimeWindow(earliest=time(6), latest=time(10))
+    asked = Plan(id="p", request=_request(start_window=window), route=_route())
+    assert "Not established: you gave 06:00 to 10:00" in render_markdown(asked)
+    unasked = asked.model_copy(update={"request": _request()})
+    assert "If you started" not in render_markdown(unasked)

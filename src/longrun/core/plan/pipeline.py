@@ -112,8 +112,8 @@ def score_once(
     and what segmentation those stored results were measured against, and `run_scorers`
     refuses to carry anything without them: a `segment_id` is positional, so across a
     geometry edit a carried measurement's id is an index into a list that no longer exists
-    (ADR 0032). A refresh passes the stored plan's own route and segments, which are the same
-    ones this pass rebuilds, so nothing moves and nothing is dropped.
+    (ADR 0032). A refresh passes the stored plan's own route and segments, and the pass keeps
+    that cut, so nothing moves and nothing is dropped.
 
     `elevations` supplies the per-point terrain heights instead of reading the DEM. A refresh
     passes the stored route's, which is both the semantically right answer - terrain does not
@@ -202,7 +202,7 @@ def _score_pass(
     else:
         match = match_ways(route, ctx)
         segments = segment_route(route, way_ids=match.way_ids if match else None)
-        snapped = list(match.distances_m) if match is not None else None
+        snapped = walkable_distances(route, ctx, match) if match is not None else None
         if match is not None:
             ctx.coverage.record(matching_coverage(match))
 
@@ -294,12 +294,14 @@ def merge_waypoints(results: list[ScorerResult]) -> list[PlanWaypoint]:
     about 11 cm, far finer than two scorers disagreeing and far coarser than float noise. The
     distance is in the key because a runner who passes one fountain at 10 km and again at
     70 km has two chances to drink, and a sheet that lists the first alone hides the second.
+    So is what a signal is to be crossed for, since two roads can meet at one. Its label is given
+    its kilometre here and nowhere earlier: an edit moves every distance after it.
     Sorting by `(cum_dist_m, kind, label)` is a total order for the same reason
     `ScorerResult.worst` has one: without it the list reorders between runs and anything
     counting it flaps.
     """
     rank = {name: index for index, name in enumerate(WAYPOINT_PRIORITY)}
-    best: dict[tuple[str, float, float, int], PlanWaypoint] = {}
+    best: dict[tuple[str, float, float, int, str], PlanWaypoint] = {}
     for result in results:
         for waypoint in result.waypoints:
             key = (
@@ -307,11 +309,22 @@ def merge_waypoints(results: list[ScorerResult]) -> list[PlanWaypoint]:
                 round(waypoint.position.lat, 6),
                 round(waypoint.position.lon, 6),
                 round(waypoint.cum_dist_m),
+                waypoint.label if waypoint.kind == "crossing" else "",
             )
             held = best.get(key)
             if held is None or rank.get(waypoint.scorer, 99) < rank.get(held.scorer, 99):
                 best[key] = waypoint
-    return sorted(best.values(), key=lambda w: (w.cum_dist_m, w.kind, w.label))
+    return sorted(
+        (_with_its_km(each) for each in best.values()),
+        key=lambda w: (w.cum_dist_m, w.kind, w.label),
+    )
+
+
+def _with_its_km(waypoint: PlanWaypoint) -> PlanWaypoint:
+    if waypoint.kind != "crossing":
+        return waypoint
+    label = f"{waypoint.label} at km {waypoint.cum_dist_m / 1000:.2f}"
+    return waypoint.model_copy(update={"label": label})
 
 
 def record_spend(manifest: Manifest, budget: Budget) -> None:
@@ -324,13 +337,14 @@ def record_spend(manifest: Manifest, budget: Budget) -> None:
     manifest.imagery_tiles_used = budget.imagery_tiles_used
     manifest.raster_windows_used = budget.raster_windows_used
     manifest.elapsed_s = round(budget.elapsed_s, 1)
-    # Tier-4 searches and readings happen inside scoring, each from a pool of its own, and all
-    # of them are model calls the plan made.
+    # Tier-4 searches and readings and the imagery spot-check each spend from a pool of their
+    # own, and all of them are model calls the plan made.
     manifest.model_calls_used = (
         budget.model_calls_used
         + budget.extraction_calls_used
         + budget.search_calls_used
         + budget.searched_readings_used
+        + budget.spot_checks_used
     )
     manifest.model_tokens_used = budget.model_tokens_used
     manifest.caps = {
@@ -339,7 +353,8 @@ def record_spend(manifest: Manifest, budget: Budget) -> None:
         "model_calls": budget.model_calls_max
         + budget.extraction_calls_max
         + budget.search_calls_max
-        + budget.searched_readings_max,
+        + budget.searched_readings_max
+        + budget.spot_checks_max,
         **({"seconds": budget.latency_budget_s} if budget.latency_budget_s else {}),
     }
     for note in budget.degradation:
@@ -409,6 +424,32 @@ def match_ways(route: Route, ctx: ScorerContext) -> Any:
         )
         return None
     return assign_way_ids(route, ways)
+
+
+def walkable_distances(route: Route, ctx: ScorerContext, match: Any) -> list[float]:
+    """How far each point is from a way a runner may be on (scope 7.9 check 2).
+
+    `match` snaps to the nearest way of any kind, which is right for reading tags: a point on
+    a `foot=no` way has to be found on it for `legality` to say so. It is wrong for "within
+    15 m of a routable way with `foot != no`", so where the nearest way is barred the
+    distance is measured again to the nearest one that is not.
+    """
+    from longrun.core.scorers.legality import violation_of
+
+    ways = ctx.layers.ways_in_corridor(corridor(route))
+    used = {way for way in match.way_ids if way is not None}
+    if not used or "way_id" not in ways.columns:
+        return list(match.distances_m)
+    columns = [c for c in ("highway", "railway", "foot", "access") if c in ways.columns]
+    barred = {
+        row["way_id"]
+        for row in ways[["way_id", *columns]].to_dict("records")
+        if violation_of({c: row[c] for c in columns if isinstance(row[c], str)}) is not None
+    }
+    if not used & barred:
+        return list(match.distances_m)
+    allowed = assign_way_ids(route, ways[~ways["way_id"].isin(barred)])
+    return list(allowed.distances_m)
 
 
 #: What the coverage entry of a router's own match says, and how a stored plan is known to

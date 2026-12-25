@@ -34,7 +34,7 @@ import typer
 
 from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
-from longrun.core.geo.gpx import gpx_read
+from longrun.core.geo.gpx import GpxError, gpx_read
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.plan import Plan
 from longrun.core.plan.edits import (
@@ -292,7 +292,7 @@ def choose_command(
     plan = _load(plan_path)
     try:
         line = splice(plan.route, start_m, end_m, gpx_read(str(alternative)))
-    except NotAnEdit as exc:
+    except (NotAnEdit, GpxError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 

@@ -198,9 +198,10 @@ def test_a_repaired_plan_keeps_the_pieces_its_carried_results_were_measured_on(
         if result.carried:
             assert result.measurements == before[result.name].measurements
 
-    # Nothing carried, nothing to keep it for: every scorer is about to measure afresh.
+    # Nothing is carried on purpose here, and still there is no layer to cut it better with. A
+    # scorer that turns out to have nothing to read keeps what it found on these pieces.
     afresh = rescore_plan(repaired, _ctx(tmp_path), start_at=AT, only=set(SCORERS)).plan
-    assert afresh.segments != repaired.segments
+    assert afresh.segments == repaired.segments
 
 
 # --- following a line -----------------------------------------------------------------

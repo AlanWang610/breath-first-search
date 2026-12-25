@@ -136,6 +136,9 @@ def explain_topic(plan: Plan, scorer: str, worst: int = 5) -> list[str]:
             lines.append(f"Not checked: {entry.source} ({entry.reason or 'no reason recorded'}).")
     if result.carried_from is not None:
         lines.append(f"Measured for {result.carried_from:%Y-%m-%d %H:%M} and carried since.")
+    if result.not_renewed is not None:
+        old = "" if result.kept else f" for {len(result.old_flags)} of these flag(s)"
+        lines.append(f"Not measured again{old}: {result.not_renewed}.")
     return lines or [f"{name}: nothing was measured."]
 
 

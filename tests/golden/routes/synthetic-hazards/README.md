@@ -158,8 +158,9 @@ is committed under Caltrans' conditions of use (ADR 0059). `cache.sqlite` holds 
 exactly as `caltrans_lcs` fetched it on 2026-10-29: 1,369 records, 2.8 MB of the cassette.
 It is filed under the pinned date, because a cache key is the plan's day. So:
 
-- Both lines answer, `checked: true` at tier 2, and check 6 moves from `skipped` to
-  `passed`. Every jurisdiction answered and no closure is hard.
+- Both lines answer, `checked: true` at tier 2, and no closure is hard. Check 6 is `skipped`
+  all the same: 511 SF Bay has no key here and the city's portal is not recorded, and Caltrans'
+  answer is not theirs (ADR 0013, addendum of 2026-12-25; it was `passed` before).
 - **Ten soft `closure_nearby` flags**, nine on `s00008` and one on `s00010`. Every one is
   an I-80 lane closure on the Bay Bridge, placed as a chord from its San Francisco end to
   Yerba Buena Island. The route's latitude, 37.7955, crosses those chords at 1.67-2.23

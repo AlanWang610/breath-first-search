@@ -28,9 +28,8 @@ not become an ImportError traceback because somebody's third-party adapter is br
 
 from __future__ import annotations
 
-import json
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from math import isfinite
 from typing import TYPE_CHECKING, Any
@@ -120,7 +119,9 @@ def discover(group: str = ENTRY_POINT_GROUP) -> tuple[list[Adapter], list[LoadFa
         try:
             candidate = point.load()
         except Exception as exc:  # noqa: BLE001 - a broken adapter is not a broken plan
-            failures.append(LoadFailure(name=point.name, reason=describe(exc)))
+            failures.append(
+                LoadFailure(name=point.name, reason=describe(exc), kind=_kind_named(point.attr))
+            )
             continue
         adapters, rejected = expand(point.name, candidate)
         failures.extend(rejected)
@@ -133,6 +134,7 @@ def discover(group: str = ENTRY_POINT_GROUP) -> tuple[list[Adapter], list[LoadFa
                             f"adapter name {adapter.name!r} is already registered by entry "
                             f"point {owners[adapter.name]!r}"
                         ),
+                        kind=adapter.kind,
                     )
                 )
                 continue
@@ -141,6 +143,20 @@ def discover(group: str = ENTRY_POINT_GROUP) -> tuple[list[Adapter], list[LoadFa
 
     found.sort(key=lambda a: (a.tier, a.name))
     return found, failures
+
+
+def _kind_named(attribute: str | None) -> str | None:
+    """The kind an entry point's own name for its target gives away: `modot:CLOSURES`.
+
+    The convention here, and the one thing to be read of a module that will not import. An
+    attribute that says nothing is an adapter of any kind.
+    """
+    from typing import get_args
+
+    from longrun.core.models.features import FeatureKind
+
+    said = (attribute or "").lower()
+    return said if said in get_args(FeatureKind) else None
 
 
 def expand(point_name: str, loaded: Any) -> tuple[list[Adapter], list[LoadFailure]]:
@@ -156,7 +172,7 @@ def expand(point_name: str, loaded: Any) -> tuple[list[Adapter], list[LoadFailur
     if not isinstance(loaded, (list, tuple)):
         problem = _rejected(loaded)
         if problem is not None:
-            return [], [LoadFailure(name=point_name, reason=problem)]
+            return [], [LoadFailure(name=point_name, reason=problem, kind=_kind_of(loaded))]
         return [loaded], []
     if not loaded:
         return [], [LoadFailure(name=point_name, reason="declares an empty list of adapters")]
@@ -170,10 +186,19 @@ def expand(point_name: str, loaded: Any) -> tuple[list[Adapter], list[LoadFailur
         label = f"{point_name}[{getattr(item, 'name', index)}]"
         problem = _rejected(item)
         if problem is not None:
-            failures.append(LoadFailure(name=label, reason=problem))
+            failures.append(LoadFailure(name=label, reason=problem, kind=_kind_of(item)))
             continue
         found.append(item)
     return found, failures
+
+
+def _kind_of(candidate: Any) -> str | None:
+    from typing import get_args
+
+    from longrun.core.models.features import FeatureKind
+
+    kind = getattr(candidate, "kind", None)
+    return kind if kind in get_args(FeatureKind) else None
 
 
 def _rejected(candidate: Any) -> str | None:
@@ -220,11 +245,13 @@ class AdapterRegistry:
         *,
         offline: bool = False,
         adapters: Sequence[Adapter] | None = None,
+        failures: Sequence[LoadFailure] = (),
         extractor: Extractor | None = None,
         max_jurisdictions: int | None = MAX_JURISDICTIONS,
         max_fetches: int | None = MAX_ADAPTER_FETCHES,
     ) -> None:
-        """`adapters` injected bypasses discovery, which is how the tests run.
+        """`adapters` injected bypasses discovery, which is how the tests run; `failures`
+        is then what discovery would have said of the rest.
 
         The two ceilings are a *plan's*: a route crossing 40 jurisdictions or spending 16
         live asks on one kind is one this plan cannot afford to finish. A region build is
@@ -243,7 +270,8 @@ class AdapterRegistry:
         if adapters is None:
             self._adapters, self.failures = discover()
         else:
-            self._adapters, self.failures = sorted(adapters, key=lambda a: (a.tier, a.name)), []
+            self._adapters = sorted(adapters, key=lambda a: (a.tier, a.name))
+            self.failures = list(failures)
         # Indexed once by (kind, claimed id), instead of scanning every adapter for every
         # jurisdiction of every fetch - which was fine at 22 adapters and is not at 200.
         self._claims: dict[tuple[str, str], list[Adapter]] = {}
@@ -294,7 +322,7 @@ class AdapterRegistry:
         polygon: Any,
         day: date,
     ) -> FeatureSet:
-        from longrun.core.models.features import FeatureSet, JurisdictionAnswer
+        from longrun.core.models.features import FeatureSet, JurisdictionAnswer, Unloaded
 
         cap = self._max_jurisdictions
         considered = list(jurisdictions) if cap is None else list(jurisdictions)[:cap]
@@ -311,9 +339,9 @@ class AdapterRegistry:
         }
 
         features: list[Feature] = []
-        for _, result in results.values():
+        for adapter, result in results.values():
             if result.answered:
-                features.extend(result.features)
+                features.extend(_from(adapter.name, result.features))
 
         answers: list[JurisdictionAnswer] = []
         for jurisdiction in considered:
@@ -332,7 +360,12 @@ class AdapterRegistry:
             )
             for j in dropped
         )
-        return FeatureSet.from_answers(_distinct(features), answers)
+        unloaded = [
+            Unloaded(name=failure.name, reason=failure.reason)
+            for failure in self.failures
+            if failure.kind in (None, kind)
+        ]
+        return FeatureSet.from_answers(_distinct(features), answers, unloaded)
 
     # --- the ladder ----------------------------------------------------------
 
@@ -493,6 +526,7 @@ class AdapterRegistry:
                 adapter=adapter.name,
                 outcome=_outcome(result),
                 reason=result.reason,
+                key=_missing_key(adapter, result),
             )
             for adapter, result in climbed
         )
@@ -538,6 +572,7 @@ class AdapterRegistry:
                 checked=True,
                 tier=min(int(a.tier) for a, _ in answered),  # type: ignore[arg-type]
                 adapter="; ".join(a.name for a, _ in answered),
+                providers=tuple(dict.fromkeys(a.source for a, _ in answered)),
                 covered_by=through if through != jurisdiction.id else None,
                 count=count,
                 vintage="; ".join(dict.fromkeys(r.vintage for _, r in answered if r.vintage))
@@ -579,7 +614,13 @@ class AdapterRegistry:
         pages, and the first one's reading must not answer for the second. An extractor's
         `memo_key(request)` names what it would read - its pages' URLs - and joins the key.
         """
-        from longrun.core.models.features import Attempt, JurisdictionAnswer, render_attempts
+        from longrun.core.models.features import (
+            EXTRACTION,
+            Attempt,
+            JurisdictionAnswer,
+            render_attempts,
+            source_name,
+        )
 
         request = ExtractionRequest(jurisdiction=jurisdiction, kind=kind, polygon=polygon, day=day)
         keyed = getattr(self._extractor, "memo_key", None)
@@ -620,7 +661,7 @@ class AdapterRegistry:
 
         attempts = (
             *attempts,
-            Attempt(tier=4, adapter="extraction", outcome=_outcome(result), reason=result.reason),
+            Attempt(tier=4, adapter=EXTRACTION, outcome=_outcome(result), reason=result.reason),
         )
         confidences = [float(f.confidence) for f in result.features]
         return (
@@ -630,7 +671,7 @@ class AdapterRegistry:
                 kind=kind,
                 checked=result.answered,
                 tier=4 if result.answered else None,
-                adapter="extraction" if result.answered else None,
+                adapter=EXTRACTION if result.answered else None,
                 count=len(_distinct(list(result.features))),
                 # What a partly readable page lost travels with the answer (M22.1), the way
                 # a ladder's vintage does: "3 records, 1 dropped" is not "3 records".
@@ -643,7 +684,9 @@ class AdapterRegistry:
                 ),
                 attempts=attempts,
             ),
-            list(result.features) if result.answered else [],
+            _from(source_name(EXTRACTION, jurisdiction.id), result.features)
+            if result.answered
+            else [],
         )
 
 
@@ -734,29 +777,28 @@ def _extent(geometry: dict[str, Any]) -> tuple[float, float, float, float] | Non
     return (min(xs), min(ys), max(xs), max(ys)) if xs else None
 
 
+def _from(source: str, features: Iterable[Feature]) -> list[Feature]:
+    """Records marked with who gave them. A copy, because the memo's are every corridor's."""
+    return [feature.model_copy(update={"sources": (source,)}) for feature in features]
+
+
 def _distinct(features: list[Feature]) -> list[Feature]:
     """Each record once, however many peers published it (M17).
 
-    Identity is the content - kind, category, geometry, window and description - rather
-    than `ref`, because two publishers' id spaces are their own: an aggregator republishing
-    a state feed may keep the ids or mint new ones, and two unrelated feeds may both have a
-    `1`. The description is in the key because two notices read off one page can share a
-    jurisdiction-wide geometry and have no window, and are still two notices.
+    Which ones are the same is `Feature.identity`.
+
+    The one kept says who all of them were: a record is gone when each of them has dropped it.
     """
-    seen: set[tuple[Any, ...]] = set()
+    seen: dict[str, int] = {}
     out: list[Feature] = []
     for feature in features:
-        key = (
-            feature.kind,
-            feature.category,
-            json.dumps(feature.geometry, sort_keys=True, default=str),
-            feature.start,
-            feature.end,
-            feature.detail,
-        )
+        key = feature.identity
         if key not in seen:
-            seen.add(key)
+            seen[key] = len(out)
             out.append(feature)
+        elif more := [s for s in feature.sources if s not in out[seen[key]].sources]:
+            first = out[seen[key]]
+            out[seen[key]] = first.model_copy(update={"sources": (*first.sources, *more)})
     return out
 
 
@@ -769,6 +811,11 @@ def _noted(answered: list[AdapterResult], reason: str | None) -> str | None:
 
 def _ceiling_reason() -> str:
     return f"adapter fetch ceiling ({MAX_ADAPTER_FETCHES}) reached"
+
+
+def _missing_key(adapter: Adapter, result: AdapterResult) -> str | None:
+    credential = key_of(adapter)
+    return credential.env_var if result.key_missing and credential is not None else None
 
 
 def _outcome(result: AdapterResult) -> AttemptOutcome:

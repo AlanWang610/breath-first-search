@@ -35,6 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from longrun.core.geo.dem import sample_elevation
 from longrun.core.geo.gpx import haversine_m, off_line_m
 from longrun.core.geo.segments import locked_segment_ids
 from longrun.core.models.context import BudgetExceeded
@@ -47,6 +48,8 @@ from longrun.core.plan.attempts import attempt, carried
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.edits import distance_along, rejoin
 from longrun.core.plan.pipeline import build_plan, record_spend, score_once
+from longrun.core.plan.refresh import standing as stands_on
+from longrun.core.plan.refresh import still_failing
 from longrun.core.plan.scratchpad import Scratchpad
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
@@ -154,7 +157,7 @@ class UpdateProposer(Protocol):
     def propose(self, statement: str, profile: PreferenceProfile) -> dict[str, Any] | None: ...
 
 
-#: Step 8's vision spot check: the line, the worst flagged segments worst first, the results
+#: Step 8's vision spot check: the line, the flagged segments worst first, the results
 #: and the context whose budget holds the tile cap. It observes and never scores.
 SpotCheck = Callable[
     ["Route", "list[Segment]", "list[ScorerResult]", "ScorerContext"], list[Observation]
@@ -192,9 +195,10 @@ def call_sites_from_env(budget: Budget | None = None) -> CallSites:
     if not settings_from_env().available:
         return NO_MODEL
 
+    from longrun.agent.spot_check import spot_checker
     from longrun.agent.tradeoffs import describer
 
-    return CallSites(describe=describer(budget))
+    return CallSites(describe=describer(budget), spot_check=spot_checker())
 
 
 @dataclass(frozen=True)
@@ -227,6 +231,7 @@ def plan_route(
     custom_model: CostingModel | None = None,
     drawn_with: DrawnWith | None = None,
     keep_line: bool = False,
+    over: Plan | None = None,
 ) -> LoopOutcome:
     """Run scope 8.1 from a structured request to a plan.
 
@@ -237,6 +242,11 @@ def plan_route(
     `keep_line` is repair mode's other half: the router is asked for detours and never for a
     match, because a match *replaces* the line with the graph's idea of it, and what the
     runner handed in is theirs outside whatever a round reroutes.
+
+    `over` is a stored plan this one replaces. What it found on the ground they share, and
+    nobody could check again, is kept (ADR 0092). Each later pass stands on the one before it
+    by the same rule, so a feed that went quiet between two rounds does not make a detour, or
+    another hour, look clear of what it said.
     """
     pad = _fresh(
         request,
@@ -271,7 +281,9 @@ def plan_route(
     matcher = None if keep_line else router
 
     began = ctx.budget.elapsed_s
-    scored = _score(pad, request, ctx, start_at=start_at, router=matcher, manifest=manifest)
+    scored = _score(
+        pad, request, ctx, start_at=start_at, router=matcher, manifest=manifest, over=over
+    )
     first_line, first_locks = scored.route, list(request.locked)
     search = _Search(
         pass_s=_repeat_cost_s(ctx.budget.elapsed_s - began, manifest, ctx.budget.held_s),
@@ -396,6 +408,8 @@ def plan_route(
     plan = plan.model_copy(
         update={"start_choice": search.start_choice, "observations": observations}
     )
+    if over is not None:
+        plan = plan.model_copy(update={"verify": still_failing(over, plan)})
     return LoopOutcome(scratchpad=pad, plan=plan, scored=scored)
 
 
@@ -687,13 +701,11 @@ def _note_imagery(manifest: Manifest) -> None:
     nothing, which is scope 3.6's whole subject.
 
     The note names the blocker that is actually binding. It used to say "no imagery provider
-    is configured", which stopped being true when ADR 0023 configured one - and `imagery_tile`
-    now fetches a tile. What step 8 still lacks is something to *look* at the tile: scope
-    8.1 calls it a vision spot-check, and none of the four model call sites is a vision one.
-    That blocker holds whichever provider is set, including none, so the note cannot go
-    stale the next time the provider changes.
+    is configured", which stopped being true when ADR 0023 configured one, and then that no
+    call site looked at a tile, which stopped being true in M34 (ADR 0083). What is missing
+    now is the model: this is only reached when nothing in this process can look at one.
     """
-    note = "step 8 skipped: no vision call site looks at imagery"
+    note = "step 8 skipped: no model is available to look at imagery"
     if note not in manifest.degradation:
         manifest.degradation.append(note)
 
@@ -706,9 +718,15 @@ def _score(
     start_at: datetime,
     router: Router | None,
     manifest: Manifest,
+    over: Plan | None = None,
 ) -> ScoredRoute:
     """Steps 4, 5 and 9, which `score_once` already runs as one pass."""
     assert pad.route is not None
+    kept: dict[str, Any] = {}
+    if over is not None:
+        kept = stands_on(over)
+        if router is None:
+            kept["elevations"] = _heights(_with_heights_of(over.route, pad.route), ctx)
     scored = score_once(
         pad.route,
         _with_locks(request, pad),
@@ -716,9 +734,26 @@ def _score(
         start_at=start_at,
         router=router,
         manifest=manifest,
+        **kept,
     )
     _adopt(pad, scored)
     return scored
+
+
+def _heights(route: Route, ctx: ScorerContext) -> list[float | None]:
+    """The terrain model's heights, and an earlier pass's where this machine has none."""
+    read = sample_elevation(route, ctx.rasters)
+    return [new if new is not None else p.ele_m for new, p in zip(read, route.points, strict=True)]
+
+
+def _with_heights_of(known: Route, route: Route) -> Route:
+    """`route` with no height but the ones `known` has at the same points.
+
+    A supplied file has heights of its own, and scope 7.1 has none of them used.
+    """
+    at = {(p.lat, p.lon): p.ele_m for p in known.points}
+    points = [p.model_copy(update={"ele_m": at.get((p.lat, p.lon))}) for p in route.points]
+    return route.model_copy(update={"points": points})
 
 
 def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
@@ -1147,6 +1182,9 @@ def _score_in_time(
             router=router,
             manifest=manifest,
             original=original,
+            **stands_on(standing),
+            # The untouched stretches keep the heights the last pass gave them.
+            elevations=None if router is not None else _heights(candidate, ctx),
         )
         if not _half_scored(standing, scored, ctx):
             return scored
@@ -1177,7 +1215,10 @@ def _half_scored(before: ScoredRoute, after: ScoredRoute, ctx: ScorerContext) ->
 
 
 def _answered(result: ScorerResult) -> bool:
-    return bool(result.measurements or result.flags or any(c.checked for c in result.coverage))
+    """By its own pass: a result kept for want of an answer is an earlier one's."""
+    return not result.kept and bool(
+        result.measurements or result.flags or any(c.checked for c in result.coverage)
+    )
 
 
 def _adopted(winner: str | None, field: list[Candidate]) -> str | None:
@@ -1321,6 +1362,7 @@ def _spot_check(
         if (segment := by_id.get(item.flag.segment_id)) is not None:
             worst.setdefault(segment.id, segment)
     try:
+        # Every one of them: which are worth a photo, and how many, is the checker's to say.
         return list(sites.spot_check(pad.route, list(worst.values()), pad.results, ctx))
     except Exception as exc:  # noqa: BLE001 - an optional look; the plan is not optional
         manifest.degradation.append(f"step 8 stopped: {exc}")

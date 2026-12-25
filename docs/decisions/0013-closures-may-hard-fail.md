@@ -3,6 +3,8 @@
 Status: accepted (2026-09-10). Gate 5 refined by
 [ADR 0059](0059-tier-two-fails-a-route-only-along-a-drawn-line.md) (M20): at tier 2 a
 record's confidence also says whether the publisher drew it, and only a drawn one clears.
+Check 6 amended 2026-12-25: a feed that gave no answer skips it, whoever else answered. See the
+addendum.
 
 ## Context
 
@@ -156,3 +158,32 @@ in this document.
 **A trail-status feed structured enough to classify without prose.** That would let
 `trail_status` produce hard flags on its own terms rather than deferring to an adapter
 re-emitting `kind="closures"`.
+
+## Addendum, 2026-12-25: one feed does not answer for another
+
+Check 6 asked whether each *jurisdiction* had been answered for, and one is when any of its
+feeds answers. A city's own feed and the state's both cover the city and do not publish the same
+closures. With the city's down, the state's empty answer passed the check, and the plan said the
+route was clear of closures that nobody had been able to read.
+
+**A feed that covers a place on the route and gave no answer makes check 6 `skipped`, by name,
+even when another feed answered for the same place.** It does not matter whether the feed has
+ever answered. The order is as it was: a hard flag still fails the check first.
+
+* **Switched off for want of a key is not checked either.** It is named apart from one that
+  failed, since setting a key is the runner's to do and an outage is not.
+* **Each feed is named once**, however many jurisdictions it covers. Places that no source
+  answered for are still named as places.
+* A page read at tier 4 is not a feed: it is asked only where none answered, and the place is
+  what is named, as a place where only a page was read, by a model.
+* **When nothing answered for anywhere**, the reason still says which places, which feeds and
+  which key. "No closure data available for this route" was true and told nobody what to do.
+* **An adapter that cannot be imported is a silent feed.** Which places it covers is written in the
+  module that did not load, so it is taken to cover any, is named, and check 6 is not passed.
+
+So the reason has several parts, as in `not checked for every closure: no source answered for
+Daly City (tiger:place:0617918); no answer from city.sf; switched off, with no key set for it:
+state.511 (LONGRUN_511SF_API_KEY)`.
+
+**Consequence.** Where a keyed feed covers the route and the key is not set, check 6 is skipped
+until it is, even where a keyless feed has always answered. That was a pass before.

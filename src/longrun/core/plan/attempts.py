@@ -15,7 +15,7 @@ from typing import Literal
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import Flag, ScorerResult
 from longrun.core.models.plan import Alternative, Attempt
-from longrun.core.plan.diff import place_along, route_diff, score_deltas
+from longrun.core.plan.diff import not_compared, place_along, route_diff, score_deltas
 
 #: `A` is always the line that was kept.
 _LETTERS = "BCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -36,7 +36,8 @@ def alternative(option: str, kept: Scored, other: Scored) -> Alternative | None:
         label=label,
         points=points,
         length_delta_m=route.length_m - line.length_m,
-        score_deltas=score_deltas(_flags(results), _flags(theirs)),
+        score_deltas=score_deltas(results, theirs),
+        not_compared=not_compared(results, theirs),
     )
 
 
@@ -126,10 +127,6 @@ def _stretch(route: Route, kept: Route) -> list[tuple[float, float]]:
         return []
     start, end = spans[0].start_m, spans[-1].end_m
     return [(p.lat, p.lon) for p in route.points if start <= p.cum_dist_m <= end]
-
-
-def _flags(results: Sequence[ScorerResult]) -> list[Flag]:
-    return [flag for result in results for flag in result.flags]
 
 
 __all__ = ["alternative", "attempt", "carried"]

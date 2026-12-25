@@ -34,6 +34,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
     from longrun.core.data.base import Cache
     from longrun.core.models.context import Budget
+    from longrun.core.models.plan import Plan
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.preferences.standing import Standing
     from longrun.core.routing.custom_model import DrawnWith
@@ -737,6 +738,27 @@ class Ran:
     alternatives: list[LoopOutcome] = field(default_factory=list)
 
 
+def already_there(path: Path, route: Route | None) -> Plan | None:
+    """The plan a repair is about to replace, when it is over some of the same ground.
+
+    Scoring a line again into its own folder is a refresh by another name, and what could not
+    be measured this time is kept from it (ADR 0092). Of the same ground and not only the same
+    line: a repair stores the line its rounds left, so running it again on the runner's file
+    starts from another one. A plan somewhere else has nothing to say of this one, and
+    `store_plan` keeps it as an earlier version either way.
+    """
+    from longrun.core.geo.unmoved import unmoved_pieces
+    from longrun.core.models.plan import Plan
+
+    if route is None:
+        return None
+    try:
+        stored = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return stored if unmoved_pieces(stored.route, route) else None
+
+
 def run_plan(
     asked: Asked,
     where: Where,
@@ -745,6 +767,7 @@ def run_plan(
     budget: Budget,
     profile: PreferenceProfile,
     route: Route | None = None,
+    over: Plan | None = None,
     rounds: int | None = None,
     neutral: bool = False,
     avoid_high_stress: bool = False,
@@ -758,6 +781,8 @@ def run_plan(
     Raises what stopped a plan from existing: `RouterUnavailable`, `NoRouteError` naming the
     pair, `BudgetExceeded` before the first line was drawn, or `CacheMiss`. Anything short of that
     is a plan with a note on it.
+
+    `over` is the stored plan `route` is scored again in place of (`already_there`).
     """
     from longrun.agent.loop import (
         MAX_ROUNDS,
@@ -853,6 +878,7 @@ def run_plan(
             snapshot=where.snapshot,
             max_rounds=rounds,
             keep_line=route is not None,
+            over=over,
             **shared,
         )
         if outcome.error is not None:
@@ -1067,6 +1093,7 @@ __all__ = [
     "Places",
     "Ran",
     "Where",
+    "already_there",
     "best_stop",
     "build_request",
     "parse_overrides",

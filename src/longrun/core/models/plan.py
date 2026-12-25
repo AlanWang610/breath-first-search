@@ -201,6 +201,17 @@ class Alternative(BaseModel):
     #: Metres longer (or shorter) than the line that was kept.
     length_delta_m: float = 0.0
     score_deltas: list[ScoreDelta] = Field(default_factory=list)
+    #: Scorers that did not measure both lines, so `score_deltas` says nothing about them.
+    not_compared: list[str] = Field(default_factory=list)
+
+    @property
+    def difference(self) -> str:
+        """What the scorers said of it against the line kept, on one line."""
+        said = "; ".join(d.line() for d in self.score_deltas)
+        if not self.not_compared:
+            return said or "no scorer differs"
+        missing = f"not scored on both lines: {', '.join(self.not_compared)}"
+        return f"{said}; {missing}" if said else missing
 
 
 class Attempt(BaseModel):
@@ -324,6 +335,12 @@ class Plan(BaseModel):
         for want of an answer the planner no longer asks for.
         """
         return "complete" if value == "needs_input" else value
+
+    @property
+    def signals_to_cross_at(self) -> list[PlanWaypoint]:
+        """The signals this plan counts on for the roads its line follows (ADR 0002). Every
+        format a runner is handed says where they are, or the crossing is not at a signal."""
+        return [w for w in self.waypoints if w.kind == "crossing"]
 
     @property
     def finish_time(self) -> datetime | None:

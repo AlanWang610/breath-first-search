@@ -22,6 +22,8 @@ from longrun.core.export.course import (
     NAME_PREFIX,
     ExportError,
     at_distance,
+    choose,
+    course_points,
     require_etas,
     select_for_device,
     short_name,
@@ -33,8 +35,10 @@ from longrun.core.export.fit import (
     crc16,
     fit_course,
 )
-from longrun.core.export.formats import FORMATS, export_plan
+from longrun.core.export.formats import FORMATS, export_parts, export_plan
 from longrun.core.export.markers import Interval, distance_markers, parse_interval
+from longrun.core.export.sheet_html import render_html
+from longrun.core.export.sheet_md import render_markdown
 from longrun.core.export.tcx import TCX_NAME_MAX, TCX_POINT_TYPES, tcx_course
 from longrun.core.geo.gpx import gpx_string
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
@@ -108,7 +112,6 @@ def test_a_course_point_name_is_short_and_unique() -> None:
 def test_the_device_cap_thins_by_spacing_rather_than_truncating() -> None:
     """Truncation is the tempting implementation and it produces a course with every café
     in the first 3 km and nothing after - which looks like it worked."""
-    route = _route()
     crowded = [
         PlanWaypoint(
             position=LatLon(lat=37.7749, lon=-122.4194 + i * 0.0001),
@@ -119,10 +122,10 @@ def test_the_device_cap_thins_by_spacing_rather_than_truncating() -> None:
         )
         for i in range(500)
     ]
-    kept, notes = select_for_device(crowded, route.length_m)
+    kept, notes = select_for_device(crowded)
 
     assert len(kept) <= DEVICE_COURSE_POINT_MAX
-    assert notes and "dropped" in notes[0]
+    assert notes and "Left out: " in notes[0] and "food" in notes[0]
     spread = kept[-1].cum_dist_m - kept[0].cum_dist_m
     total = crowded[-1].cum_dist_m - crowded[0].cum_dist_m
     assert spread > 0.8 * total, "the survivors bunched at one end of the route"
@@ -131,7 +134,6 @@ def test_the_device_cap_thins_by_spacing_rather_than_truncating() -> None:
 def test_the_cap_never_drops_a_hazard_or_a_gate() -> None:
     """One is a safety finding and the other a locked gate; both matter at the moment you
     reach them, and neither is negotiable against a café."""
-    route = _route()
     many = [
         PlanWaypoint(
             position=LatLon(lat=37.7749, lon=-122.4194 + i * 0.0001),
@@ -151,12 +153,11 @@ def test_the_cap_never_drops_a_hazard_or_a_gate() -> None:
             scorer="hazards",
         )
     )
-    kept, _ = select_for_device(many, route.length_m)
+    kept, _ = select_for_device(many)
     assert any(w.kind == "hazard" for w in kept)
 
 
 def test_a_short_list_is_kept_whole_and_says_nothing() -> None:
-    route = _route()
     few = [
         PlanWaypoint(
             position=LatLon(lat=37.7749, lon=-122.41),
@@ -166,7 +167,7 @@ def test_a_short_list_is_kept_whole_and_says_nothing() -> None:
             scorer="services_along",
         )
     ]
-    kept, notes = select_for_device(few, route.length_m)
+    kept, notes = select_for_device(few)
     assert kept == few
     assert notes == []
 
@@ -409,7 +410,149 @@ def test_the_cap_drops_turns_before_water_and_says_how_many() -> None:
     data, notes = fit_course(route, water, etas=_etas(route), cues=cues)
     kinds = Counter(kind for kind, _ in _course_points(data))
     assert kinds == {"water": 10, "left": DEVICE_COURSE_POINT_MAX - 10}
-    assert "60 turn" in notes[0]
+    assert "every turn from 7.6 km on (60); before that none is missing" in notes[0]
+
+
+def _along(kind: str, count: int, length_m: float) -> list[PlanWaypoint]:
+    return [
+        PlanWaypoint(
+            position=LatLon(lat=37.7749, lon=-122.41),
+            kind=kind,  # type: ignore[arg-type]
+            label=f"{kind} {i}",
+            cum_dist_m=(i + 0.5) * length_m / count,
+            scorer="services_along",
+        )
+        for i in range(count)
+    ]
+
+
+def _long_plan() -> Plan:
+    """47 km with more on it than a watch shows: the lengths scope 9 is about."""
+    route = _route(points=471)
+    counts = (("water", 30), ("toilet", 28), ("bailout", 12), ("hazard", 3), ("food", 140))
+    places = [w for kind, n in counts for w in _along(kind, n, route.length_m)]
+    return Plan(
+        id="long",
+        request=PlanRequest(
+            mode="repair", date=START.date(), start_time=START.time(), utc_offset_hours=-7
+        ),
+        route=route,
+        etas=_etas(route),
+        waypoints=sorted(places, key=lambda w: w.cum_dist_m),
+        cues=CueSheet(cues=[_cue(i * 199.0, "left") for i in range(1, 237)], checked=True),
+    )
+
+
+def test_a_long_course_keeps_its_toilets_and_markers_and_stops_its_turns_at_one_place() -> None:
+    """47 km kept 158 of 236 turns, no toilet and no marker. A turn missing here and there is
+    an alert nobody knows not to expect, so the ones kept are all of the first ones."""
+    written = export_plan(_long_plan(), "fit")
+    kinds = Counter(kind for kind, _ in _course_points(written.body))
+    assert {k: n for k, n in kinds.items() if k != "left"} == {
+        "water": 30,
+        "toilet": 28,
+        "transport": 12,
+        "danger": 3,
+        "mile_marker": 9,
+    }
+    assert sum(kinds.values()) == written.points == DEVICE_COURSE_POINT_MAX
+
+    plan = _long_plan()
+    places = [*plan.waypoints, *distance_markers(plan.route)]
+    chosen = choose(course_points(places, plan.cues.cues))
+    turns = [p.cum_dist_m for p in chosen.kept if p.kind == "turn"]
+    assert chosen.turns_until_m is not None and max(turns) < chosen.turns_until_m
+    assert turns == [i * 199.0 for i in range(1, len(turns) + 1)]
+    assert f"every turn from {chosen.turns_until_m / 1000:.1f} km on" in " ".join(written.notes)
+    assert "The plan sheet keeps all" not in " ".join(written.notes)
+
+
+def test_markers_that_do_not_all_fit_stay_at_round_distances() -> None:
+    route = _route(points=471)
+    markers = distance_markers(route, [], Interval(1, "km"))
+    cues = [_cue(i * 100.0, "left") for i in range(1, 400)]
+    kept = [p.label for p in choose(course_points(markers, cues)).kept if p.kind == "marker"]
+    assert kept == ["3 km", "6 km", "9 km", *(f"{n} km" for n in range(12, 46, 3))]
+
+
+def test_a_course_split_into_parts_loses_no_turn_and_no_tap() -> None:
+    plan = _long_plan()
+    parts = export_parts(plan, "tcx", "auto")
+    assert len(parts) == 2
+    assert [p.filename for p in parts] == ["long-1of2.tcx", "long-2of2.tcx"]
+    bodies = [p.body.decode() for p in parts]
+    types = Counter(t for body in bodies for t in re.findall(r"<PointType>([^<]*)<", body))
+    assert (types["Left"], types["Water"], types["Danger"]) == (236, 30, 3)
+    assert all(p.points <= DEVICE_COURSE_POINT_MAX for p in parts)
+    assert ["<Name>1/2 course</Name>" in bodies[0], "<Name>2/2 course</Name>" in bodies[1]] == [
+        True,
+        True,
+    ]
+    # Each starts at zero, on the point the last one ended on, and keeps the run's own markers.
+    reached = [re.findall(r"<DistanceMeters>([^<]*)<", body) for body in bodies]
+    assert [float(r[1]) for r in reached] == [0.0, 0.0]
+    assert float(reached[0][-1]) + float(reached[1][-1]) == pytest.approx(47000.0)
+    assert "<Name>45KM</Name>" in bodies[1]
+    assert re.findall(r"<Time>([^<]*)<", bodies[1])[0] in bodies[0]
+
+
+def test_a_split_that_cannot_be_made_says_why() -> None:
+    with pytest.raises(ExportError, match="no limit"):
+        export_parts(_long_plan(), "gpx", 2)
+    with pytest.raises(ExportError, match="1 to 50"):
+        export_parts(_long_plan(), "fit", 0)
+    with pytest.raises(ExportError, match="too few points"):
+        plan = _long_plan()
+        short = plan.route.model_copy(update={"points": plan.route.points[:3]})
+        export_parts(plan.model_copy(update={"route": short, "etas": plan.etas[:3]}), "fit", 9)
+
+
+def test_an_older_watch_is_given_the_fifty_it_shows() -> None:
+    written = export_plan(_long_plan(), "fit", course_points=50)
+    assert written.points == 50 == sum(1 for _ in _course_points(written.body))
+    assert "a watch that shows 50" in written.notes[0]
+
+
+def test_both_sheets_say_what_a_watch_will_not_show() -> None:
+    plan = _long_plan()
+    for sheet in (render_markdown(plan), render_html(plan)):
+        assert "On a watch" in sheet
+        assert "every turn from" in sheet and "--parts auto" in sheet
+    few = plan.model_copy(update={"waypoints": [], "cues": CueSheet(cues=CUES, checked=True)})
+    assert "On a watch" not in render_markdown(few)
+
+
+def test_both_sheets_say_a_watch_will_cut_the_last_of_too_many_hazards() -> None:
+    """No hazard is left out of the file, so nothing was said, and the watch drops the end."""
+    long = _long_plan()
+    for others in ([], [w for w in long.waypoints if w.kind == "water"]):
+        hazards = _along("hazard", 230, long.route.length_m)
+        places = sorted([*others, *hazards], key=lambda w: w.cum_dist_m)
+        plan = long.model_copy(update={"waypoints": places, "cues": CueSheet()})
+        said = f"will not show the last 30, from {hazards[200].cum_dist_m / 1000:.1f} km on"
+        assert said in render_markdown(plan) and said in render_html(plan)
+        written = export_plan(plan, "fit")
+        assert written.points == 230 and any(said in note for note in written.notes)
+
+
+def test_the_export_command_writes_the_parts_and_counts_what_is_in_each(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+
+    stored = tmp_path / "plan.json"
+    stored.write_text(_long_plan().model_dump_json(), "utf-8")
+    run = CliRunner().invoke(
+        app, ["export", str(stored), "--fit", "--parts", "auto", "--out", str(tmp_path / "r.fit")]
+    )
+    assert run.exit_code == 0, run.output
+    assert sorted(p.name for p in tmp_path.glob("*.fit")) == ["r-1of2.fit", "r-2of2.fit"]
+
+    gpx = CliRunner().invoke(
+        app, ["export", str(stored), "--gpx", "--out", str(tmp_path / "r.gpx")]
+    )
+    count = (tmp_path / "r.gpx").read_text("utf-8").count("<wpt ")
+    assert count == 213 + 9 and f"{count} waypoint(s)" in gpx.output
 
 
 # --- the clock ----------------------------------------------------------------------------
@@ -559,3 +702,79 @@ def test_the_marker_tool_has_the_plans_own_arrivals(tmp_path: Path) -> None:
     (marker,) = _tool("distance_markers").fn(path=str(stored), interval="5km")["markers"]
     assert (marker["label"], marker["at_m"]) == ("5 km", 5000.0)
     assert marker["eta"] == "2026-03-15T07:25:00"
+
+
+# --- a signal to cross at ------------------------------------------------------------------
+
+
+def _with_a_signal() -> Plan:
+    route = _route()
+    signal = PlanWaypoint(
+        position=LatLon(lat=37.7750, lon=-122.4194 + 23 * 0.00114),
+        kind="crossing",
+        label="cross Main Street at the signal at km 2.31",
+        cum_dist_m=2310.0,
+        scorer="crossings",
+    )
+    return _plan_of(route, [signal])
+
+
+def _plan_of(route: Route, waypoints: list[PlanWaypoint], cues: CueSheet | None = None) -> Plan:
+    return Plan(
+        id="p",
+        request=PlanRequest(mode="repair", date=START.date()),
+        route=route,
+        segments=[],
+        etas=_etas(route),
+        waypoints=waypoints,
+        cues=cues or CueSheet(checked=False, reason="nobody asked"),
+    )
+
+
+SAID = "cross Main Street at the signal at km 2.31"
+
+
+@pytest.mark.parametrize("fmt", sorted(FORMATS))
+def test_every_file_a_runner_is_handed_says_where_to_cross(fmt: str) -> None:
+    """The crossing counts as signalized only because they are told (ADR 0002, addendum)."""
+    out = export_plan(_with_a_signal(), fmt).body
+    text = out.decode("latin-1") if isinstance(out, bytes) else out
+
+    # A watch shows the name of a point, in some ten characters. The prefix is what tells it
+    # from a turn, and the whole of it is in the notes where the format has any.
+    assert (short_name("crossing", 1) if fmt == "fit" else SAID) in text
+    assert fmt != "tcx" or f"<Name>{short_name('crossing', 1)}</Name>" in text
+
+
+def test_the_turn_list_has_the_signals_among_the_turns() -> None:
+    cues = CueSheet(
+        checked=True,
+        cues=[
+            Cue(cum_dist_m=1000.0, manoeuvre="left", street_name="First Avenue"),
+            Cue(cum_dist_m=5000.0, manoeuvre="right", street_name="Second Avenue"),
+        ],
+    )
+    plan = _plan_of(_route(), _with_a_signal().waypoints, cues)
+
+    for sheet in (render_markdown(plan), render_html(plan)):
+        listed = sheet[sheet.index("First Avenue") :]
+        assert listed.index(SAID) < listed.index("Second Avenue")
+
+
+def test_a_signal_to_cross_at_is_never_what_is_dropped_for_room() -> None:
+    taps = [
+        PlanWaypoint(
+            position=LatLon(lat=37.7749, lon=-122.4194),
+            kind="water",
+            label=f"tap {i}",
+            cum_dist_m=i * 30.0,
+            scorer="services",
+        )
+        for i in range(DEVICE_COURSE_POINT_MAX + 50)
+    ]
+    points = course_points([*taps, *_with_a_signal().waypoints])
+
+    chosen = choose(points)
+
+    assert len(chosen.kept) <= DEVICE_COURSE_POINT_MAX
+    assert "crossing" in {p.kind for p in chosen.kept}

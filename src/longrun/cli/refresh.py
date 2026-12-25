@@ -59,6 +59,9 @@ def refresh(
         "--resample-elevation",
         help="Re-read the DEM instead of keeping the stored profile.",
     ),
+    replace: bool = typer.Option(
+        False, "--replace", help="Write over the stored plan even if time ran out."
+    ),
     fail_on_new_hard: bool = typer.Option(
         False, "--fail-on-new-hard", help="Exit 1 if a hard flag appeared since the plan."
     ),
@@ -144,7 +147,7 @@ def refresh(
 
     destination = out or plan_path
     try:
-        store_rescored(refreshed, destination)
+        store_rescored(refreshed, destination, replace=replace)
     except OutOfTime as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc

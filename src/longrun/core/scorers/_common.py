@@ -30,6 +30,7 @@ from shapely.ops import nearest_points, transform
 from longrun.core.data.frames import frame_tags, tagged_rows
 from longrun.core.geo.projections import local_crs, transformer_to
 from longrun.core.geo.segments import DEFAULT_CORRIDOR_BUFFER_M, corridor
+from longrun.core.geo.unmoved import UNMOVED_M, Span, joined
 from longrun.core.models.geometry import Route, Segment
 
 # Re-exported: they moved beside `lts_from_tags` when a way's LTS inputs got one reader
@@ -142,6 +143,11 @@ def segment_tags(segment: Segment, by_way: dict[int, dict[str, Any]]) -> dict[st
     return by_way.get(int(segment.way_id))
 
 
+#: How near the line has to go by a place on it to be passing it again. Two drawings of one
+#: street differ by less.
+PLACE_M = UNMOVED_M
+
+
 class RouteFrame:
     """The route in its own metric CRS: distance *along* it, and distance *to* it.
 
@@ -154,6 +160,8 @@ class RouteFrame:
     """
 
     def __init__(self, route: Route) -> None:
+        import shapely
+
         to_local = transformer_to(local_crs(route))
         xs, ys = to_local.transform([p.lon for p in route.points], [p.lat for p in route.points])
         self._to_local = to_local
@@ -161,11 +169,14 @@ class RouteFrame:
         self.length_m = route.length_m
         self._drawn = all(point.way_id is not None for point in route.points)
         self._scale = self.length_m / self.line.length if self.line.length > 0 else 1.0
-        at = np.column_stack([xs, ys])
-        self._from, self._step = at[:-1], np.diff(at, axis=0)
+        #: Each point of the route in metres east and north, and how far along it is.
+        self.xy = np.column_stack([xs, ys])
+        self.cum = [point.cum_dist_m for point in route.points]
+        self._from, self._step = self.xy[:-1], np.diff(self.xy, axis=0)
         self._lengths = np.hypot(self._step[:, 0], self._step[:, 1])
         self._step_sq = np.where(self._lengths > 0, self._lengths**2, 1.0)
         self._marks = np.concatenate([[0.0], np.cumsum(self._lengths)[:-1]])
+        self._edges = shapely.linestrings(np.stack([self.xy[:-1], self.xy[1:]], axis=1))
 
     def locate(self, lon: float, lat: float) -> tuple[float, float]:
         """`(cum_dist_m of the nearest point on the route, perpendicular distance in m)`."""
@@ -213,12 +224,35 @@ class RouteFrame:
         """
         if not self._drawn:
             return None
-        here = self._to_local.transform(lon, lat)
-        nodes = np.concatenate(
-            [np.asarray(part.coords)[:, :2] for part in getattr(geometry, "geoms", [geometry])]
+        return self.node_at(self.local(geometry), *self._to_local.transform(lon, lat))
+
+    def node_at(self, line: Any, x: float, y: float) -> bool | None:
+        """`meets_at_a_node`, for a line and a place in the route's own metres."""
+        import shapely
+
+        if not self._drawn:
+            return None
+        return bool(
+            np.min(np.hypot(*(shapely.get_coordinates(line) - [x, y]).T), initial=np.inf)
+            <= SAME_NODE_M
         )
-        xs, ys = self._to_local.transform(nodes[:, 0], nodes[:, 1])
-        return bool(np.min(np.hypot(xs - here[0], ys - here[1])) <= SAME_NODE_M)
+
+    def going_by(self, lon: float, lat: float, within_m: float) -> list[float]:
+        """`locate`, once for each time the route comes within `within_m` of the place."""
+        import shapely
+
+        point = Point(*self._to_local.transform(lon, lat))
+        near = []
+        for edge in np.flatnonzero(shapely.dwithin(self._edges, point, within_m)):
+            part = self._edges[edge].project(point, normalized=True)
+            cum_m = float(self.cum[edge] + part * (self.cum[edge + 1] - self.cum[edge]))
+            near.append((self._edges[edge].distance(point), cum_m))
+        if not near:
+            return []
+        # The circle `_beside` draws has corners, and a line just within reach can miss it.
+        passes = self._beside(point, within_m * 1.02)
+        each = ([one for one in near if a - 0.1 <= one[1] <= b + 0.1] for a, b in passes)
+        return [min(found)[1] for found in each if found]
 
     def locate_path(self, coords: list[tuple[float, float]]) -> tuple[float, float]:
         """The same, for a whole (lon, lat) path rather than one point.
@@ -267,6 +301,75 @@ class RouteFrame:
         except Exception:  # noqa: BLE001 - a feed's odd geometry is not a broken plan
             return self.locate_path(coords)
         return cum_m * self._scale, offset_m
+
+    def beside(self, geometry: dict[str, Any], within_m: float) -> tuple[Span, ...]:
+        """Every stretch of the route within `within_m` of a GeoJSON geometry, in order.
+
+        Asked of each edge of the line, because a line that runs back over itself is one line to
+        an intersection, and both ways are run. Inside an area is within it. Distances are the
+        route's own `cum_dist_m`, point by point.
+        """
+        return self._beside(self._local_shape(geometry), within_m)
+
+    def _beside(self, shape: Any, within_m: float) -> tuple[Span, ...]:
+        import shapely
+
+        if shape is None or shape.is_empty:
+            return ()
+        at = np.flatnonzero(shapely.dwithin(self._edges, shape, within_m))
+        parts, which = shapely.get_parts(
+            shapely.intersection(self._edges[at], shape.buffer(within_m)), return_index=True
+        )
+        spans = []
+        for part, edge in zip(parts, at[which], strict=True):
+            if part.is_empty:
+                continue
+            line, start, end = self._edges[edge], self.cum[edge], self.cum[edge + 1]
+            ends = [
+                line.project(Point(c), normalized=True) for c in (part.coords[0], part.coords[-1])
+            ]
+            spans.append((start + min(ends) * (end - start), start + max(ends) * (end - start)))
+        return tuple((float(a), float(b)) for a, b in joined(spans))
+
+    def ground(self, geometry: dict[str, Any], within_m: float, cum_m: float) -> tuple[Span, ...]:
+        """`beside`, or the one place already found when the geometry cannot be drawn."""
+        return self.beside(geometry, within_m) or ((cum_m, cum_m),)
+
+    def ground_at(self, lon: float, lat: float, within_m: float = PLACE_M) -> tuple[Span, ...]:
+        """`beside` for one place: a few metres of the line each time it goes by."""
+        return self.beside({"type": "Point", "coordinates": [lon, lat]}, within_m)
+
+    def visit(self, lon: float, lat: float, cum_m: float, within_m: float) -> tuple[Span, ...]:
+        """`ground_at` for the one time by a place that `passes` put at `cum_m`."""
+        visits: list[list[Span]] = []
+        for span in self.ground_at(lon, lat, within_m):
+            if visits and span[0] - visits[-1][-1][1] <= PASS_GAP_M:
+                visits[-1].append(span)
+            else:
+                visits.append([span])
+        here = [v for v in visits if v[0][0] - within_m <= cum_m <= v[-1][1] + within_m]
+        return tuple(here[0]) if here else ((cum_m, cum_m),)
+
+    def passes_at(self, x: float, y: float, within_m: float = PLACE_M) -> tuple[Span, ...]:
+        """`ground_at`, for a place in the route's own metres."""
+        return self._beside(Point(x, y), within_m)
+
+    def local(self, geometry: Any) -> Any:
+        """A WGS84 shape in the route's own metres, flat."""
+        import shapely
+
+        return shapely.transform(
+            shapely.force_2d(geometry),
+            lambda points: np.column_stack(self._to_local.transform(points[:, 0], points[:, 1])),
+        )
+
+    def _local_shape(self, geometry: dict[str, Any]) -> Any:
+        import shapely
+
+        try:
+            return shapely.make_valid(self.local(shapely.geometry.shape(geometry)))
+        except (AttributeError, KeyError, TypeError, ValueError, shapely.errors.ShapelyError):
+            return None  # what a feed calls a geometry is not always one
 
 
 def vertices(geometry: dict[str, Any]) -> list[tuple[float, float]]:
@@ -318,6 +421,7 @@ __all__ = [
     "AADT_COLUMNS",
     "ONE_CROSSING_M",
     "ON_LINE_M",
+    "PLACE_M",
     "ROUTE_SUMMARY_ID",
     "UNKNOWN_WAY_CONFIDENCE",
     "WAYS_LAYER",

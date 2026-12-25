@@ -57,6 +57,8 @@ and the read is `boundless=True, fill_value=src.nodata`. The observed sheet clai
 
 Every other golden sits inside its own raster, which is why four milestones of green never
 touched it. This one keeps the caveat honest.
+Check 4 is skipped here for the same reason, where it once passed: a height
+nobody has is not one that was found sane (ADR 0092).
 
 ## Fixtures: four layers, not nine
 

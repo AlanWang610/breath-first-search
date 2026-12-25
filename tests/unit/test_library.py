@@ -225,7 +225,10 @@ def test_versions_are_listed_and_compared(client: Any) -> None:
 def test_two_plans_are_compared_by_id(client: Any, path: Path) -> None:
     store_plan(_plan(hard=0), path.parents[1] / "p2" / "plan.json")
     found = client.get("/api/plans/p1/diff?other=p2").json()
-    assert found["spans"] == [] and found["scorers"]
+    assert found["spans"] == []
+    # An empty list is "No flag differs" on the page, and p2 measured nothing at all.
+    (said,) = found["scorers"]
+    assert "not scored the second time, so its 1 flag(s) may still be there" in said
     lonely = client.get("/api/plans/p2/diff")
     assert lonely.status_code == 404 and "no earlier version" in lonely.json()["detail"]
 

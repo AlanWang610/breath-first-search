@@ -73,18 +73,41 @@ def store_plan(plan: Plan, path: Path) -> Path:
             (directory / f"{old:04d}.json").unlink(missing_ok=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="")
+    _write_beside(plan, path)
     return path
 
 
-def store_rescored(refreshed: Refreshed, path: Path) -> Path:
+def _write_beside(plan: Plan, path: Path) -> None:
+    """Write the sheet and the course that are beside a plan again, from the plan it now is.
+
+    `longrun plan` and `longrun repair` leave a folder with all three in it, and a runner opens
+    the sheet. An edit wrote the plan alone, so the sheet went on naming a closure on a street
+    the line no longer took and the course went on taking it. Only what is there already, and
+    only in such a folder: beside a plan under a name of its own they may be another plan's.
+    """
+    if path.name != "plan.json":
+        return
+    sheet, course = path.with_name("sheet.md"), path.with_name("course.gpx")
+    if sheet.exists():
+        from longrun.core.export.sheet_md import render_markdown
+
+        sheet.write_text(render_markdown(plan), encoding="utf-8")
+    if course.exists():
+        from longrun.core.export.formats import export_plan
+
+        course.write_bytes(export_plan(plan, "gpx").body)
+
+
+def store_rescored(refreshed: Refreshed, path: Path, *, replace: bool = False) -> Path:
     """Write a re-scored plan over the stored one, unless it knows less than what is there.
 
     A scorer the clock stopped flags nothing, so written over the plan it reads as ground with
     nothing wrong - and the start-time sweep, which runs last, goes first, which leaves the
     slider nothing to move the start back with. The stored plan is still true at its own hour.
-    A plan that was itself cut short may be replaced by one that got as far.
+    A plan that was itself cut short may be replaced by one that got as far. `replace` is the
+    runner saying to write it anyway.
     """
-    if refreshed.cut_short and path.exists():
+    if refreshed.cut_short and path.exists() and not replace:
         raise OutOfTime(
             f"ran out of time before {', '.join(refreshed.cut_short)}, so the stored plan was "
             "left as it was. Trying again is quicker: what was fetched is kept"

@@ -22,6 +22,7 @@ from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
+from longrun.core.plan.warnings import kept_line
 
 WORST_N = 5
 
@@ -54,11 +55,36 @@ def _flag_line(plan: Plan, flag: Flag) -> str:
     where = f" at {segment.cum_start_m / 1000:.1f} km" if segment else ""
     line = (
         f"  - `{flag.segment_id}`{where} [{mark}/{Tier(flag.tier).name.lower()}] "
-        f"`{flag.reason_code}` severity {flag.severity:.2f}{detail}"
+        f"`{flag.reason_code}` severity {flag.severity:.2f}{detail}{old_mark(plan, flag)}"
     )
     tried = attempts_on(plan, segment) if segment else []
     rounds = list(dict.fromkeys(str(a.round) for a in tried))
     return line + (f" (tried in round {', '.join(rounds)}, below)" if rounds else "")
+
+
+def old_mark(plan: Plan, flag: Flag) -> str:
+    """Beside a flag an earlier pass raised and this plan's own could not look at again."""
+    result = plan.result(flag.scorer)
+    kept_since = result.carried_from if result is not None and result.kept else None
+    since = flag.measured_for or kept_since
+    return f" (from {since:%Y-%m-%d %H:%M}, not checked again)" if since is not None else ""
+
+
+def _dated(plan: Plan, *scorers: str) -> list[str]:
+    """A line for the top of a section whose figures are an earlier start's."""
+    since: dict[datetime, list[str]] = {}
+    for name in scorers:
+        result = plan.result(name)
+        if result is not None and result.kept and result.carried_from is not None:
+            since.setdefault(result.carried_from, []).append(name.replace("_", " "))
+    return [
+        line
+        for when, names in since.items()
+        for line in (
+            f"**From {when:%Y-%m-%d %H:%M}, not checked again:** {', '.join(names)}.",
+            "",
+        )
+    ]
 
 
 def established(plan: Plan, scorer: str) -> bool:
@@ -137,11 +163,14 @@ def sections(
         "sun_heat": _sun_heat_section(plan),
         "start_time": _start_time_section(plan),
         "flags": _flags_section(plan),
+        "cross_at": _cross_at_section(plan),
+        "kept": _kept_section(plan),
         "tried": _tried_section(plan),
         "trade_offs": _trade_offs_section(plan),
         "imagery": _imagery_section(plan),
         "logistics": _logistics_section(plan),
         "cues": _cue_section(plan),
+        "watch": _watch_section(plan),
         "verify": _verify_section(verify),
         "warnings": _warnings_section(plan, pacing_caveats),
         "coverage": _coverage_section(plan),
@@ -303,6 +332,40 @@ def _flags_section(plan: Plan) -> list[str]:
     return out
 
 
+def _kept_section(plan: Plan) -> list[str]:
+    """What of this plan is an earlier pass's, and what an edit took off it (ADR 0092).
+
+    A plan is scored again on machines and mornings that can see less than the first did. What
+    they could not see again is still here, and this is where a runner reads how old it is.
+    """
+    kept = [(r.name, line) for r in plan.results if (line := kept_line(r)) is not None]
+    lost = [
+        (r.name, r.regrounded.describe())
+        for r in plan.results
+        if r.regrounded is not None and r.regrounded.lost_anything
+    ]
+    if not kept and not lost:
+        return []
+    out = ["## Not checked again", ""]
+    if kept:
+        out += [
+            "This plan was scored again, and these could not be renewed. What they found before "
+            "stands until something answers:",
+            "",
+            *(f"- **{name}** {line}" for name, line in kept),
+            "",
+        ]
+    if lost:
+        out += [
+            "The line has moved since these were measured. What they said of the old ground is "
+            "gone, and they have not looked at the new:",
+            "",
+            *(f"- **{name}** {line}" for name, line in lost),
+            "",
+        ]
+    return out
+
+
 _OUTCOMES = {
     "rerouted": "rerouted",
     "kept": "kept the line; no alternative scored better",
@@ -333,11 +396,10 @@ def _tried_section(plan: Plan) -> list[str]:
         why = f" for `{each.reason_code}` ({each.scorer})" if each.reason_code else ""
         out.append(f"- **Round {each.round}**, {where}{why}: {_OUTCOMES[each.outcome]}.")
         for option in each.options:
-            changes = "; ".join(d.line() for d in option.score_deltas) or "no scorer differs"
             name = "the line as it was" if option.label == "original" else option.label
             out.append(
                 f"  - `{each.round}{option.option}` {name}, passed over: "
-                f"{option.length_delta_m:+.0f} m; {changes}"
+                f"{option.length_delta_m:+.0f} m; {option.difference}"
             )
     out += ["", "Every change is the passed-over line less the one kept.", ""]
     return out
@@ -476,7 +538,7 @@ def _manifest_section(plan: Plan) -> list[str]:
         f"{manifest.imagery_tiles_used}{_of(manifest, 'imagery_tiles')} imagery tile(s), "
         f"{manifest.model_calls_used}{_of(manifest, 'model_calls')} model call(s)"
     )
-    carried = sum(1 for r in plan.results if r.carried)
+    carried = sum(1 for r in plan.results if r.carried and not r.kept)
     if carried:
         out.append(f"- {carried} scorer result(s) carried from an earlier pass, not re-measured")
     if plan.manifest.degradation:
@@ -502,6 +564,22 @@ def _attribution_section(plan: Plan) -> list[str]:
     return ["## Attribution", "", attribution.render(attribution.sources_of(plan)) + credits, ""]
 
 
+def _cross_at_section(plan: Plan) -> list[str]:
+    """The signals the plan counts on, for roads the line follows. Absent when there are none."""
+    signals = plan.signals_to_cross_at
+    if not signals:
+        return []
+    return [
+        "## Cross at the signal",
+        "",
+        "The line runs along these roads and leaves on the other side. No crossing is flagged "
+        "because there is a signal on the way, so cross there and nowhere else.",
+        "",
+        *(f"- {signal.label}" for signal in signals),
+        "",
+    ]
+
+
 def _cue_section(plan: Plan) -> list[str]:
     """Scope 9's cue sheet - the artifact a runner actually carries.
 
@@ -513,14 +591,16 @@ def _cue_section(plan: Plan) -> list[str]:
     """
     out = ["## Cue sheet", ""]
     sheet = plan.cues
+    # Printed with or without the turns: the plan counts on each of them (ADR 0002).
+    crossings = [
+        (s.cum_dist_m, f"- {s.cum_dist_m / 1000:6.2f} km  {s.label}")
+        for s in plan.signals_to_cross_at
+    ]
+    only = [line for _, line in crossings] + [""] if crossings else []
     if not sheet.checked:
-        out.append(f"Not produced: {sheet.reason or 'no reason recorded'}.")
-        out.append("")
-        return out
+        return [*out, f"Not produced: {sheet.reason or 'no reason recorded'}.", "", *only]
     if not sheet.cues:
-        out.append("The router returned no turns for this route.")
-        out.append("")
-        return out
+        return [*out, "The router returned no turns for this route.", "", *only]
 
     ambiguous = len(sheet.ambiguous)
     summary = f"{sheet.turn_count} turn(s) over {plan.route.length_m / 1000:.1f} km."
@@ -532,14 +612,22 @@ def _cue_section(plan: Plan) -> list[str]:
             f"are not turns this route makes."
         )
     out += [summary, ""]
+    turns = []
     for cue in sheet.cues:
         street = cue.street_name or "unnamed way"
         line = f"- {cue.cum_dist_m / 1000:6.2f} km  {cue.manoeuvre:<12} {street}"
         if cue.ambiguous and cue.ambiguity:
             line += f"  — {cue.ambiguity}"
-        out.append(line)
-    out.append("")
-    return out
+        turns.append((cue.cum_dist_m, line))
+    return [*out, *(line for _, line in sorted([*turns, *crossings], key=lambda t: t[0])), ""]
+
+
+def _watch_section(plan: Plan) -> list[str]:
+    """What a watch will not show, said where the runner reads it. Absent when it all fits."""
+    from longrun.core.export.formats import watch_lines
+
+    lines = watch_lines(plan)
+    return ["## On a watch", "", *lines] if lines else []
 
 
 def _summary_of(plan: Plan, scorer: str) -> dict[str, Any] | None:
@@ -574,7 +662,7 @@ def _resupply_section(plan: Plan) -> list[str]:
     fountain 400 m ahead and a cafe 400 m ahead are the same distance and not the same fact
     at 06:30.
     """
-    out = ["## Water, toilets and carry", ""]
+    out = ["## Water, toilets and carry", "", *_dated(plan, "resupply_schedule")]
     values = _summary_of(plan, "resupply_schedule")
     if values is None:
         out += [f"Not established: {_not_run(plan, 'resupply_schedule')}.", ""]
@@ -621,14 +709,17 @@ def _resupply_section(plan: Plan) -> list[str]:
 
 
 def _sun_heat_section(plan: Plan) -> list[str]:
-    """Scope 9: sun and heat **by hour**, and daylight status."""
+    """Scope 9: sun and heat **by hour**, and daylight status, with the air's figures."""
     from longrun.core.plan.by_hour import by_hour
 
-    out = ["## Sun and heat by hour", ""]
-    sun = plan.result("sun_exposure")
+    out = [
+        "## Sun and heat by hour",
+        "",
+        *_dated(plan, "microclimate", "sun_exposure", "heat_stress", "lighting", "air_quality"),
+    ]
+    air = _air_quality_lines(plan)
     if not established(plan, "heat_stress") and not established(plan, "sun_exposure"):
-        out += ["Not established: neither heat stress nor sun exposure ran.", ""]
-        return out
+        return [*out, "Not established: neither heat stress nor sun exposure ran.", "", *air]
 
     hours = by_hour(plan)
     if hours:
@@ -649,7 +740,7 @@ def _sun_heat_section(plan: Plan) -> list[str]:
             )
             out.append("| " + " | ".join(cells) + " |")
         out.append("")
-        if sun is not None:
+        if plan.result("sun_exposure") is not None:
             # Scope 9: exposure is reported neutrally, and scored only as the profile asks.
             out += [
                 "Shade is a measurement, not a verdict: "
@@ -678,7 +769,35 @@ def _sun_heat_section(plan: Plan) -> list[str]:
                 f"is on ways tagged unlit."
             )
         out.append("")
-    return out
+    return out + air
+
+
+def _air_quality_lines(plan: Plan) -> list[str]:
+    """Scope 7.4's AQI and PM2.5. No scorer flags them, so no other section would show them."""
+    result = plan.result("air_quality")
+    values = [m.values for m in result.measurements] if result is not None else []
+
+    def worst(key: str) -> float | None:
+        found = (v.get(key) for v in values)
+        return max(
+            (float(value) for value in found if isinstance(value, int | float)), default=None
+        )
+
+    said = []
+    aqi, expected = worst("us_aqi"), worst("pm2_5_ug_m3")
+    monitor, sensor = worst("observed_pm2_5_ug_m3"), worst("sensor_pm2_5_ug_m3")
+    source = (_summary_of(plan, "air_quality") or {}).get("source")
+    if aqi is not None:
+        said.append(f"US AQI up to {aqi:.0f}" + (f", from {source}" if source else ""))
+    if expected is not None:
+        said.append(f"PM2.5 up to {expected:.1f} ug/m3 expected")
+    if monitor is not None:
+        said.append(f"{monitor:.1f} ug/m3 at the nearest monitor when this was planned")
+    if sensor is not None:
+        said.append(f"{sensor:.1f} ug/m3 at the nearest PurpleAir sensor when this was planned")
+    if not said:
+        return ["Air quality: not established.", ""]
+    return [f"Air quality: {'; '.join(said)}. Measured only: no score uses it.", ""]
 
 
 def _start_time_section(plan: Plan) -> list[str]:
@@ -708,16 +827,27 @@ def _start_time_section(plan: Plan) -> list[str]:
     from longrun.core.scorers.start_time_optimizer import CANDIDATE_PREFIX
 
     result = plan.result("start_time_optimizer")
-    if result is None:
-        return []
-    rows = [m for m in result.measurements if m.segment_id.startswith(CANDIDATE_PREFIX)]
-    if not rows:
-        return []
-
+    rows = [
+        m
+        for m in (result.measurements if result is not None else [])
+        if m.segment_id.startswith(CANDIDATE_PREFIX)
+    ]
     window = plan.request.start_window
+    if not rows:
+        if window is None:
+            return []
+        why = next((e.reason for e in result.coverage if e.reason), None) if result else None
+        return [
+            "## If you started at a different time",
+            "",
+            f"Not established: you gave {window.earliest:%H:%M} to {window.latest:%H:%M}, and no "
+            f"start in it was compared{f' ({why})' if why else ''}.",
+            "",
+        ]
     out = [
         "## If you started at a different time",
         "",
+        *_dated(plan, "start_time_optimizer"),
         "The optimizer's own sweep around the requested start, not a window you asked for."
         if window is None
         else f"Within the window you gave, {window.earliest:%H:%M} to {window.latest:%H:%M}.",
@@ -812,7 +942,11 @@ def _logistics_section(plan: Plan) -> list[str]:
     """
     from longrun.core.scorers.crew_points import MEET_PREFIX
 
-    out = ["## Getting out, and being met", ""]
+    out = [
+        "## Getting out, and being met",
+        "",
+        *_dated(plan, "bailouts", "transit", "crew_points"),
+    ]
 
     result = plan.result("bailouts")
     if result is None or not established(plan, "bailouts"):

@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, cast
+from typing import IO, TYPE_CHECKING, Any, cast
 
 import gpxpy
 import gpxpy.gpx
@@ -67,11 +67,16 @@ def _points_from_gpx(gpx: gpxpy.gpx.GPX) -> list[tuple[float, float, float | Non
     for track in gpx.tracks:
         points = [p for segment in track.segments for p in segment.points]
         if points:
-            return [(p.latitude, p.longitude, p.elevation) for p in points]
+            return [(p.latitude, p.longitude, _height(p.elevation)) for p in points]
     for route in gpx.routes:
         if route.points:
-            return [(p.latitude, p.longitude, p.elevation) for p in route.points]
+            return [(p.latitude, p.longitude, _height(p.elevation)) for p in route.points]
     return []
+
+
+def _height(ele: float | None) -> float | None:
+    """A height as the file gives it, or `None` for one that is not a number of metres."""
+    return ele if ele is not None and math.isfinite(ele) else None
 
 
 def normalize(
@@ -215,6 +220,37 @@ def cumulative_after_normalize(
     return out
 
 
+def _parse(source: str | Path | IO[str]) -> gpxpy.gpx.GPX:
+    try:
+        if isinstance(source, str | Path):
+            with Path(source).open(encoding="utf-8") as fh:
+                return gpxpy.parse(fh)
+        return gpxpy.parse(source)
+    except Exception as exc:  # gpxpy raises several unrelated types
+        raise GpxError(f"could not parse GPX: {exc}") from exc
+
+
+def gpx_places(source: str | Path | IO[str]) -> list[dict[str, Any]]:
+    """The waypoints a GPX file carries, as they are written in it (scope 7.9).
+
+    Not `PlanWaypoint`s: a file from anywhere calls its fountain whatever it likes, and
+    `type` is free text in GPX 1.1. What it says is reported and not translated.
+    """
+    waypoints = _parse(source).waypoints
+    for w in waypoints:
+        _on_globe(w.latitude, w.longitude)
+    return [
+        {
+            "lat": w.latitude,
+            "lon": w.longitude,
+            "label": w.name,
+            "kind": w.type or w.symbol,
+            "detail": w.description or w.comment,
+        }
+        for w in waypoints
+    ]
+
+
 def gpx_read(
     source: str | Path | IO[str],
     route_id: str = "route",
@@ -225,21 +261,24 @@ def gpx_read(
     Raises `GpxError` rather than letting an XML exception escape, because a malformed
     upload is an ordinary user event and the CLI has to report it as one.
     """
-    try:
-        if isinstance(source, str | Path):
-            with Path(source).open(encoding="utf-8") as fh:
-                gpx = gpxpy.parse(fh)
-        else:
-            gpx = gpxpy.parse(source)
-    except Exception as exc:  # gpxpy raises several unrelated types
-        raise GpxError(f"could not parse GPX: {exc}") from exc
-
-    points = normalize(_points_from_gpx(gpx), dedupe_m=dedupe_m)
+    gpx = _parse(source)
+    raw = _points_from_gpx(gpx)
+    # `lat="95"`, `lat="nan"` and `lat="inf"` are numbers to a parser and not places. Asked of
+    # every point before any distance is taken: there is no cosine of infinity.
+    for lat, lon, _ele in raw:
+        _on_globe(lat, lon)
+    points = normalize(raw, dedupe_m=dedupe_m)
     if len(points) < 2:
         raise GpxError("GPX contains no track or route with at least two points")
 
     name = next((t.name for t in gpx.tracks if t.name), None)
     return Route(id=route_id, points=points, name=name, source=_source_of(gpx))
+
+
+def _on_globe(lat: float, lon: float) -> None:
+    for name, value, most in (("lat", lat, 90.0), ("lon", lon, 180.0)):
+        if not abs(value) <= most:  # also false of nan
+            raise GpxError(f"GPX has a point that is not on the globe: {name} is {value}")
 
 
 #: The three `RouteSource` literals, as the strings a GPX track's `<type>` carries them in.
@@ -294,11 +333,24 @@ def gpx_write(
     return path
 
 
+def xml_text(text: str) -> str:
+    """`text` without the characters XML 1.0 cannot hold at all, escaped or not.
+
+    A route is named by whoever made the file it came from, and one control character in a
+    name is a course no watch will open.
+    """
+    return "".join(
+        c
+        for c in text
+        if c in "\t\n\r" or " " <= c <= "\ud7ff" or "\ue000" <= c <= "\ufffd" or c > "\uffff"
+    )
+
+
 def _build(route: Route, waypoints: Sequence[GpxWaypoint] | None = None) -> gpxpy.gpx.GPX:
     gpx = gpxpy.gpx.GPX()
     gpx.creator = "longrun"
 
-    track = gpxpy.gpx.GPXTrack(name=route.name or route.id)
+    track = gpxpy.gpx.GPXTrack(name=xml_text(route.name or route.id))
     # Provenance survives the round trip. Without this an edited line exported to GPX and
     # read back is indistinguishable from the runner's own, and `Route.source` would be a
     # field that only holds while the process that set it is alive.
@@ -318,9 +370,9 @@ def _build(route: Route, waypoints: Sequence[GpxWaypoint] | None = None) -> gpxp
             gpxpy.gpx.GPXWaypoint(
                 latitude=position.lat,
                 longitude=position.lon,
-                name=label,
+                name=xml_text(label),
                 type=kind,
-                description=rest[0] if rest and rest[0] else None,
+                description=xml_text(rest[0]) if rest and rest[0] else None,
             )
         )
 

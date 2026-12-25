@@ -85,3 +85,14 @@ names that blocker rather than the provider, so it holds whichever provider is s
 domain and keyless would replace USGS for `imagery_tile` without touching anything but
 `PROVIDERS`. A keyed street-map provider is already possible through `custom`; making one
 the *default* would reopen the scope 14 question this ADR closes, and would need its own.
+
+## Two paragraphs superseded, M34, 2026-12-24
+
+**The HTML sheet has a MapLibre map** and still needs no server: the library is in the file
+and its style names no tiles (ADR 0082). The reasoning above is right that a tile fetched on
+opening is a server, and the sheet fetches none unless its reader ticks a box.
+
+**`render` is built** on GDAL and shapely, with no image library (ADR 0082). **Step 8 is
+built** too (ADR 0083), on `usgs-naip`: better than zoom 16, public domain and keyless, which
+is what the last paragraph above said would do it. It is a third entry in `PROVIDERS` and not
+the default, because it is drawn on request and takes seconds an image.

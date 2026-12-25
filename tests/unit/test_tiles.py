@@ -20,6 +20,7 @@ from longrun.core.data.cache import CacheMiss, SqliteCache
 from longrun.core.data.tiles import (
     PROVIDER_ENV_VAR,
     USGS_IMAGERY,
+    USGS_NAIP,
     USGS_TOPO,
     TileConfigError,
     fetch_tile,
@@ -266,4 +267,33 @@ def test_a_recorded_tile_replays_byte_for_byte_from_disk_offline(
 
     assert tile.data == JPEG
     assert isinstance(tile.data, bytes)
+    assert len(served) == 1
+
+
+# --- NAIP, which is asked for a box (M34) --------------------------------------------
+
+
+def test_naip_is_asked_for_the_box_of_one_tile() -> None:
+    """The box a z/x/y tile covers, in the metres the service wants: the world at z0."""
+    assert "bbox=-20037508.343,-20037508.343,20037508.343,20037508.343&" in USGS_NAIP.url(0, 0, 0)
+    west, south, east, north = (
+        float(v) for v in USGS_NAIP.url(18, 62180, 99884).split("bbox=")[1].split("&")[0].split(",")
+    )
+    assert east - west == pytest.approx(north - south) == pytest.approx(152.874, abs=0.01)
+
+
+def test_a_transparent_square_is_nothing_here_and_is_cached_as_that(served: _Served) -> None:
+    """Outside the country NAIP answers 200 with a clear PNG, measured over Toronto."""
+    import numpy as np
+    from rasterio.io import MemoryFile
+
+    with MemoryFile() as held:
+        with held.open(driver="PNG", height=8, width=8, count=4, dtype="uint8") as image:
+            image.write(np.zeros((4, 8, 8), dtype="uint8"))
+        served.response = _Response(200, bytes(held.read()), "image/png")
+    with SqliteCache(":memory:") as cache:
+        for _ in range(2):
+            tile = fetch_tile(USGS_NAIP, 43.65, -79.38, 18, cache=cache, budget=Budget())
+            assert not tile.found
+            assert tile.reason == "usgs-naip has no tile at this location"
     assert len(served) == 1

@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from longrun.core.models.geometry import Segment
+from longrun.core.models.geometry import Route, RoutePoint, Segment
 from longrun.core.models.measurement import FlagKind, ScorerResult, SegmentMeasurement
 from longrun.core.preferences.floors import DRY_GAP_HARD_MIN
 from longrun.core.scorers.resupply_schedule import _flag_gaps, _gaps, _wbgt_by_minute
@@ -19,6 +19,10 @@ SEGMENTS = [
     Segment(id=f"s{i:05d}", index=i, start_idx=i, end_idx=i + 1, cum_start_m=i * 5e3, length_m=5e3)
     for i in range(10)
 ]
+ROUTE = Route(
+    id="r",
+    points=[RoutePoint(lat=39.0, lon=-94.0 + i * 0.0578, cum_dist_m=i * 5e3) for i in range(11)],
+)
 
 
 def _heat(values: list[float | None]) -> list[ScorerResult]:
@@ -37,7 +41,7 @@ def _flags(marks: list[float], wbgt: list[float | None]) -> list[Any]:
     gaps = _gaps(marks, 300.0, _wbgt_by_minute(_heat(wbgt), SEGMENTS, ETAS))
     result = ScorerResult(name="resupply_schedule")
     limits = {"water_max": 90.0, "water_hard": DRY_GAP_HARD_MIN, "toilet_max": 120.0}
-    _flag_gaps(result, SEGMENTS, ETAS, gaps, [], **limits)
+    _flag_gaps(result, ROUTE, SEGMENTS, ETAS, gaps, [], **limits)
     return result.flags
 
 
@@ -48,6 +52,9 @@ def test_a_hot_afternoon_does_not_shorten_a_cool_mornings_gap() -> None:
     assert [f.segment_id for f in flags] == ["s00006"]
     assert "45 min" in flags[0].detail and "30.0 C" in flags[0].detail
     assert flags[0].kind is FlagKind.HARD
+    # All of the dry stretch, from three hours in to the end, and not the segment it starts in:
+    # an edit that takes the line past a tap in the middle of it takes the flag off.
+    assert flags[0].ground_m == ((30_000.0, 45_000.0),)
 
 
 def test_every_dry_gap_is_flagged_where_it_starts() -> None:

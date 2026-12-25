@@ -10,8 +10,8 @@ So the shape here is one measurement pass per source, each guarded, each writing
 coverage entry, and a per-segment confidence that falls as sources drop out. That is scope
 3.6 and 12 applied to a scorer with more inputs than any other.
 
-**Everything is a soft flag in the COMFORT tier**, and ADR 0011 records why: the tiers are
-lexicographic, so a single SAFETY flag beats any amount of
+**Everything but a weather warning is a soft flag in the COMFORT tier**, and ADR 0011 records
+why: the tiers are lexicographic, so a single SAFETY flag beats any amount of
 evidence below it, and the genuinely disqualifying cases here are already owned by
 `legality` (a tunnel you may not enter is `foot=no`) and `crossings` (a road you cannot
 safely cross). Promoting hazards would double-count those and would let one cattle grid
@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.forecast import route_forecast
 from longrun.core.geo.segments import corridor
-from longrun.core.models.coverage import CoverageEntry
+from longrun.core.models.coverage import CoverageEntry, part_of
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import (
     Flag,
@@ -45,18 +45,23 @@ from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.scorers._common import (
     ON_LINE_M,
     ONE_CROSSING_M,
+    PLACE_M,
     ROUTE_SUMMARY_ID,
     WAYS_LAYER,
     RouteFrame,
-    row_tags,
     segment_at,
     segment_tags,
+    tagged_rows,
     way_tags_in_corridor,
 )
 from longrun.core.scorers.base import record_coverage
 from longrun.core.scorers.crossings import NODES_LAYER, wgs84_line
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Callable, Sequence
+
+    from longrun.core.data.alerts import Alert, SiteAlerts
+    from longrun.core.geo.unmoved import Span
     from longrun.core.models.context import ScorerContext
 
 name = "hazards"
@@ -107,7 +112,15 @@ SEVERITY_BY_CODE: dict[str, float] = {
     "seasonal_snow": 0.5,
     "flood_warning": 0.8,
     "fire_weather_warning": 0.7,
+    "flood_watch": 0.8,
+    "fire_weather_watch": 0.7,
 }
+
+#: What the National Weather Service warns of, and what a runner is told to do about it. The one
+#: hazard here that is hard (ADR 0011): somebody whose job it is has said to stay away, for hours
+#: they have named. A watch or an advisory says less, and stays soft.
+WARNING_CODES = frozenset({"flood_warning", "fire_weather_warning"})
+PICK_ANOTHER = "pick another day or another place"
 
 #: Confidence for a water crossing inferred from two independently digitised datasets.
 CONFLATION_CONFIDENCE = 0.5
@@ -154,17 +167,56 @@ def has_walkway(tags: dict[str, Any]) -> bool | None:
     return None
 
 
-def _flag(segment_id: str, code: str, detail: str) -> Flag:
+def _flag(
+    segment_id: str,
+    code: str,
+    detail: str,
+    ground: tuple[Span, ...],
+    sources: tuple[str, ...] = (),
+    about: str | None = None,
+    holds: tuple[datetime | None, datetime | None] | None = None,
+) -> Flag:
     return Flag(
         scorer=name,
         segment_id=segment_id,
         kind=FlagKind.SOFT,
         # ADR 0011. Lexicographic tiers mean SAFETY dominates everything below it, and the
-        # disqualifying cases here already belong to `legality` and `crossings`.
+        # disqualifying cases here already belong to `legality` and `crossings`. A weather
+        # warning in force during the run is the exception, and `in_force` makes it one.
         tier=Tier.COMFORT,
         severity=SEVERITY_BY_CODE[code],
         reason_code=code,
         detail=detail,
+        ground_m=ground,
+        sources=sources,
+        about=about,
+        holds=holds,
+    )
+
+
+def in_force(flag: Flag, etas: Sequence[datetime]) -> Flag | None:
+    """A weather alert as this run meets it: hard, soft, or `None` when it is not on the day.
+
+    Asked again of one an earlier pass raised, since a later start can run into a warning the
+    first was clear of, and a run moved to next week has left one that ends tonight.
+    """
+    if flag.holds is None or not etas:
+        return flag
+    start, end = flag.holds
+    meets = not (start is not None and start > etas[-1]) and not (end is not None and end < etas[0])
+    if not meets:
+        # The day of the run is told of it, softly: a start an hour later would be in it.
+        begins_later = start is not None and start.date() > etas[-1].date()
+        if begins_later or (end is not None and end.date() < etas[0].date()):
+            return None
+    hard = meets and flag.reason_code in WARNING_CODES
+    detail = (flag.detail or "").removesuffix(f"; {PICK_ANOTHER}")
+    return flag.model_copy(
+        update={
+            "kind": FlagKind.HARD if hard else FlagKind.SOFT,
+            "tier": Tier.SAFETY if hard else Tier.COMFORT,
+            "detail": f"{detail}; {PICK_ANOTHER}" if hard else detail,
+        }
     )
 
 
@@ -192,6 +244,11 @@ def hazards(
     lowered: set[str] = set()
     winds: dict[str, float] = {}
 
+    def raise_flag(flag: Flag) -> None:
+        found = counts.setdefault(flag.segment_id, {})
+        found[flag.reason_code] = found.get(flag.reason_code, 0) + 1
+        result.flags.append(flag)
+
     def record(
         segment_id: str,
         code: str,
@@ -199,10 +256,13 @@ def hazards(
         *,
         at: LatLon | None = None,
         cum_m: float | None = None,
+        within_m: float = PLACE_M,
+        ground: tuple[Span, ...] = (),
     ) -> None:
-        counts.setdefault(segment_id, {})
-        counts[segment_id][code] = counts[segment_id].get(code, 0) + 1
-        result.flags.append(_flag(segment_id, code, detail))
+        if at is not None and cum_m is not None:
+            # This time by it. A line back over its own track meets it twice, and that is two.
+            ground = frame.visit(at.lon, at.lat, cum_m, within_m)
+        raise_flag(_flag(segment_id, code, detail, ground))
         # The intersection points were computed here from M1 and survived only inside the
         # flag's prose, so a stored plan could say "crosses a railway at 2.31 km" and could
         # not put a marker on it (scope 9). An area hazard - an NWS alert over a county -
@@ -238,6 +298,8 @@ def hazards(
         for segment in segments:
             tags = segment_tags(segment, by_way)
             if tags is None:
+                unread = result.unread_m.setdefault("osm_hazard_tags", [])
+                unread.append((segment.cum_start_m, segment.cum_end_m))
                 continue
             where = f"{segment.cum_start_m / 1000:.2f} km"
             if _set(tags, "tunnel"):
@@ -335,7 +397,7 @@ def hazards(
     )
 
     # --- NWS alerts ---------------------------------------------------------
-    _alerts(route, ctx, day, result, record)
+    _alerts(route, ctx, day, etas, result, raise_flag)
 
     total = 0
     for segment in segments:
@@ -439,6 +501,7 @@ def _bridge_wind(
                 "bridge_high_wind",
                 f"{length:.0f} m bridge at {span[0].cum_start_m / 1000:.2f} km with "
                 f"{speeds[worst]:.0f} m/s ({speeds[worst] * 2.237:.0f} mph) wind forecast",
+                ground=((span[0].cum_start_m, span[-1].cum_end_m),),
             )
     result.coverage.append(
         CoverageEntry(
@@ -530,15 +593,15 @@ def _water(
         return None
 
     touched: set[str] = set()
-    for _, row in flowlines.iterrows():
-        for point, cum_m in _met(frame, line, row.geometry):
+    for watercourse, geometry in tagged_rows(flowlines):
+        for point, cum_m in _met(frame, line, geometry):
             segment = segment_at(segments, cum_m)
             if segment is None:
                 continue
             tags = segment_tags(segment, by_way) if by_way is not None else None
             if _is_separated(tags):
                 continue
-            named = str(row_tags(row).get("gnis_name") or "an unnamed watercourse")
+            named = str(watercourse.get("gnis_name") or "an unnamed watercourse")
             where = f"{cum_m / 1000:.2f} km"
             here = LatLon(lat=point.y, lon=point.x)
             if tags is not None and _set(tags, "ford"):
@@ -592,6 +655,7 @@ def _grids(
                 f"cattle grid at {cum_m / 1000:.2f} km",
                 at=LatLon(lat=geometry.y, lon=geometry.x),
                 cum_m=cum_m,
+                within_m=POINT_RADIUS_M,
             )
     return found
 
@@ -618,14 +682,24 @@ def _snow(route: Route, segments: list[Segment], day: date, record: Any) -> set[
     return unknown
 
 
-def _alerts(route: Route, ctx: ScorerContext, day: date, result: ScorerResult, record: Any) -> None:
+def _alerts(
+    route: Route,
+    ctx: ScorerContext,
+    day: date,
+    etas: list[datetime] | None,
+    result: ScorerResult,
+    raise_flag: Callable[[Flag], None],
+) -> None:
     """NWS flood and red-flag warnings, recorded on the route rather than a segment.
+
+    A Warning in force while the runner is out is hard (ADR 0011).
 
     An alert is issued over a county or a fire-weather zone, so it belongs to the whole
     route. `arbitrate` gives a flag whose segment id it does not recognise the base
     position weight of 1.0, which is exactly right for a condition with no position.
     """
-    from longrun.core.data.alerts import covers_day, route_alerts
+    from longrun.core.data.alerts import covers_day, route_alerts, window
+    from longrun.core.geo.solar import utc_offset_for
 
     try:
         found = route_alerts(route, ctx, day)
@@ -665,15 +739,51 @@ def _alerts(route: Route, ctx: ScorerContext, day: date, result: ScorerResult, r
         )
         return
 
+    first = route.points[0]
+    offset, _ = utc_offset_for(
+        first.lat, first.lon, etas[0] if etas else ctx.clock.now(), ctx.utc_offset_hours
+    )
     for alert in found.all_alerts:
         # An alert whose window cannot be read is not placed. Raising it anyway would put a
         # flood warning on a day it may not touch.
-        if covers_day(alert, day) is not True:
+        holds = window(alert, offset)
+        if holds == (None, None) or (not etas and not covers_day(alert, day)):
             continue
-        code = "flood_warning" if alert.family == "flood" else "fire_weather_warning"
-        record(ROUTE_SUMMARY_ID, code, f"{alert.event}: {alert.headline}")
+        said = "warning" if alert.is_warning else "watch"
+        raised = in_force(
+            _flag(
+                ROUTE_SUMMARY_ID,
+                f"{alert.family}_{said}",
+                f"{alert.event}: {alert.headline}",
+                (),
+                sources=tuple(_site(site) for site in found.sites if _gave(site, alert)),
+                about=alert.identity,
+                holds=holds,
+            ),
+            etas or (),
+        )
+        if raised is not None:
+            raise_flag(raised)
 
-    record_coverage(result, source="nws_alerts", kind="warnings")
+    # A warning is issued for a zone, and the point that did not answer may be in another one.
+    # So each point is a source of its own, and speaks for the warnings it was given.
+    result.coverage.append(
+        CoverageEntry(
+            source="nws_alerts",
+            kind="warnings",
+            checked=True,
+            answered=tuple(dict.fromkeys(_site(s) for s in found.sites if s.answered)),
+            silent=tuple(dict.fromkeys(_site(s) for s in found.sites if not s.answered)),
+        )
+    )
+
+
+def _gave(asked: SiteAlerts, alert: Alert) -> bool:
+    return any(each.identity == alert.identity for each in asked.alerts)
+
+
+def _site(asked: SiteAlerts) -> str:
+    return part_of("warnings", f"{asked.site.lat},{asked.site.lon}")
 
 
 score = hazards

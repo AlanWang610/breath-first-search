@@ -1,21 +1,23 @@
 """The plan sheet as one self-contained HTML file (scope 9).
 
 Scope §9 asks for "a self-contained HTML file (embedded MapLibre map, elevation profile,
-flagged segments with IDs, alternatives as dashed lines, **no server required**)". The two
-halves of that sentence are in tension and this module resolves it toward the second.
+flagged segments with IDs, alternatives as dashed lines, **no server required**)". From M2 to
+M33 this module read those as in tension and drew an SVG instead: a map meant a script from a
+CDN and tiles from somebody. Neither follows (ADR 0082). **The library is in the file**, as
+text, and **the style names no tiles**, so the map draws the plan's own lines on a plain
+ground with no network at all. A street background is one checkbox away, off until asked for,
+and labelled as the one thing here that needs a connection.
 
-**The map is inline SVG, not MapLibre.** A file that fetches a script from a CDN and tiles
-from a basemap provider requires a server — two of them — and it acquires a §14 obligation
-to whoever serves the tiles. Route geometry, flagged segments coloured by tier, and service
-markers are what the reader actually needs to locate a problem, and all of that draws
-without a network. That decision was once parked "with the decision about which tile
-provider", and ADR 0023 has since made it - USGS The National Map, public domain. **The
-sheet stays SVG anyway**, because the licence was only half the objection: a tile fetched
-at view time is a server, and scope 9 says no server. The web UI draws the basemap; this
-file opens on a plane.
+**The SVG is still drawn, always.** It is what is on the page until the map has loaded, what
+stays in a browser with no WebGL or no scripts, and what prints.
 
-**Everything is in the file.** No `<script src>`, no `<link href>`, no web fonts, no
+**Everything else is in the file too.** No `<script src>`, no `<link href>`, no web fonts, no
 images. Open it from a USB stick at kilometre 40 with no signal and it renders.
+
+**The words are the markdown sheet's.** Every section both formats have is
+`sheet_md.sections` converted, except where a page can do better than a list - the facts, the
+flags, coverage and verification are tables here. Until M34 each format wrote its own, and
+this one had quietly lost eight of the sections scope 9 lists.
 
 The one thing here that scope §9 does not ask for is the **timeline strip** — elevation,
 WBGT, shade and daylight aligned by distance. That is §10.3, the web UI. It is included
@@ -26,19 +28,27 @@ behaviour §10.3 describes stays with the web UI.
 
 from __future__ import annotations
 
+import json
+import math
+import re
+from collections.abc import Sequence
+from functools import lru_cache
 from html import escape
+from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.tiles import USGS_TOPO
 from longrun.core.export.attribution import render as render_attribution
+from longrun.core.export.attribution import sources_of
+from longrun.core.export.sheet_md import WORST_N, old_mark, sections, title_of
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.measurement import Flag, ScorerResult
     from longrun.core.models.plan import Plan
-
-#: Worst-N per scorer, matching the markdown sheet.
-WORST_N = 5
+    from longrun.core.models.verification import CheckResult
+    from longrun.core.models.waypoint import WaypointKind
 
 #: Tier colours. Semantic, not decorative: red is a safety flag, amber physiological, blue
 #: comfort — the scope 8.4 order, so a reader learns the mapping once.
@@ -48,6 +58,22 @@ TIER_COLOUR: dict[Tier, str] = {
     Tier.COMFORT: "#2c6fb5",
 }
 
+#: A line that was tried and not kept. No tier's colour, because it is not a problem.
+OPTION_COLOUR = "#7a5ea8"
+
+#: Waypoints on the map, by kind. `marker` is absent: a plan stores none.
+PLACE_COLOUR: dict[WaypointKind, str] = {
+    "water": "#1f8fc4",
+    "toilet": "#5b6b7a",
+    "food": "#3f8f4f",
+    "bailout": "#8a5a2b",
+    "crew": "#b0568c",
+    "hazard": "#c0392b",
+    "gate": "#c0392b",
+    "crossing": "#c47f17",
+    "medical": "#2f7d6b",
+}
+
 MAP_WIDTH, MAP_HEIGHT = 880, 340
 STRIP_WIDTH, STRIP_HEIGHT = 880, 64
 
@@ -55,6 +81,7 @@ _CSS = """
 :root {
   --ink: #1b1d20; --muted: #5d6470; --rule: #d9dde3; --ground: #ffffff;
   --panel: #f6f7f9; --safety: #c0392b; --physio: #c47f17; --comfort: #2c6fb5;
+  --option: #7a5ea8;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--ground); color: var(--ink);
@@ -89,11 +116,34 @@ code { font: 13px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
 .legend { display: flex; gap: 16px; color: var(--muted); font-size: 12px; margin: 4px 0 0; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
             margin-right: 5px; }
+.legend { flex-wrap: wrap; }
+.legend i.dash { height: 0; border-top: 2px dashed var(--option); border-radius: 0; width: 16px;
+                 vertical-align: middle; }
+#map { height: 460px; border: 1px solid var(--rule); border-radius: 6px; }
+#map:not(.ready) { position: absolute; visibility: hidden; width: 880px; max-width: 90vw; }
+#route-svg.replaced { display: none; }
+.tag { font: 11px/1.3 ui-monospace, Consolas, monospace; color: var(--ink);
+       background: var(--ground); border: 1px solid var(--rule); border-radius: 4px;
+       padding: 0 4px; }
+.tag.option { border-color: var(--option); }
+.maplibregl-popup-content { color: #1b1d20; font-size: 13px; }
+code.jump { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.switch { font-size: 13px; color: var(--muted); }
+@media (max-width: 640px) {
+  main { padding: 20px 14px 40px; }
+  table { display: block; overflow-x: auto; }
+  td, li, p, footer { overflow-wrap: anywhere; }
+}
+@media print {
+  #map, .switch { display: none; }
+  #route-svg.replaced { display: block; }
+}
 footer { margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--rule);
          color: var(--muted); font-size: 12px; white-space: pre-wrap; }
 @media (prefers-color-scheme: dark) {
   :root { --ink: #e7e9ec; --muted: #9aa2ae; --rule: #333941; --ground: #16181b;
-          --panel: #1e2126; --safety: #e5705f; --physio: #d9a441; --comfort: #6ba4de; }
+          --panel: #1e2126; --safety: #e5705f; --physio: #d9a441; --comfort: #6ba4de;
+          --option: #a78fd0; }
 }
 """
 
@@ -140,8 +190,6 @@ def _route_svg(plan: Plan) -> str:
     Equirectangular about the route's own centre — good to a fraction of a percent over a
     100 km route and, unlike a web-mercator tile scheme, it needs nothing from anybody.
     """
-    import math
-
     points = plan.route.points
     if len(points) < 2:
         return ""
@@ -150,7 +198,11 @@ def _route_svg(plan: Plan) -> str:
     scale = math.cos(math.radians(lat0))
     xs = [p.lon * scale for p in points]
     ys = [-p.lat for p in points]
-    min_x, max_x, min_y, max_y = min(xs), max(xs), min(ys), max(ys)
+    options = passed_over(plan)
+    # The lines passed over are part of the picture, so they are part of its extent.
+    all_x = xs + [lon * scale for o in options for lon, _ in o["points"]]
+    all_y = ys + [-lat for o in options for _, lat in o["points"]]
+    min_x, max_x, min_y, max_y = min(all_x), max(all_x), min(all_y), max(all_y)
     span_x = max(max_x - min_x, 1e-9)
     span_y = max(max_y - min_y, 1e-9)
 
@@ -159,27 +211,28 @@ def _route_svg(plan: Plan) -> str:
     off_x = (MAP_WIDTH - span_x * fit) / 2
     off_y = (MAP_HEIGHT - span_y * fit) / 2
 
+    def at(x: float, y: float) -> tuple[float, float]:
+        return (off_x + (x - min_x) * fit, off_y + (y - min_y) * fit)
+
     def place(i: int) -> tuple[float, float]:
-        return (off_x + (xs[i] - min_x) * fit, off_y + (ys[i] - min_y) * fit)
+        return at(xs[i], ys[i])
 
-    # One flag per segment on the map: the most serious. Tier first, then severity, so a
-    # segment with a safety flag never draws in a comfort colour.
-    worst: dict[str, Flag] = {}
-    for candidate in plan.residual_flags:
-        held = worst.get(candidate.segment_id)
-        if held is None or (int(candidate.tier), -candidate.severity) < (
-            int(held.tier),
-            -held.severity,
-        ):
-            worst[candidate.segment_id] = candidate
-
+    worst = worst_by_segment(plan)
     line = " ".join(f"{x:.1f},{y:.1f}" for x, y in (place(i) for i in range(len(points))))
     parts = [
-        f'<svg viewBox="0 0 {MAP_WIDTH} {MAP_HEIGHT}" width="{MAP_WIDTH}" '
+        f'<svg id="route-svg" viewBox="0 0 {MAP_WIDTH} {MAP_HEIGHT}" width="{MAP_WIDTH}" '
         f'height="{MAP_HEIGHT}" role="img" aria-label="Route with flagged segments">',
         f'<polyline points="{line}" fill="none" stroke="currentColor" stroke-width="3" '
         'stroke-opacity="0.35" stroke-linejoin="round" stroke-linecap="round"/>',
     ]
+    for option in options:
+        dashes = " ".join(
+            f"{x:.1f},{y:.1f}" for x, y in (at(lon * scale, -lat) for lon, lat in option["points"])
+        )
+        parts.append(
+            f'<polyline points="{dashes}" fill="none" stroke="{OPTION_COLOUR}" stroke-width="2" '
+            f'stroke-dasharray="6 4"><title>{_e(option["text"])}</title></polyline>'
+        )
     for segment in plan.segments:
         flag = worst.get(segment.id)
         if flag is None:
@@ -194,6 +247,16 @@ def _route_svg(plan: Plan) -> str:
             f"{_e(flag.reason_code)}</title></polyline>"
         )
 
+    for waypoint in plan.waypoints:
+        x, y = at(waypoint.position.lon * scale, -waypoint.position.lat)
+        # A place can be kilometres off the line; one outside the picture is in the tables.
+        if 0 <= x <= MAP_WIDTH and 0 <= y <= MAP_HEIGHT:
+            parts.append(
+                f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3" '
+                f'fill="{PLACE_COLOUR.get(waypoint.kind, OPTION_COLOUR)}">'
+                f"<title>{_e(waypoint.kind)}: {_e(waypoint.label)}</title></circle>"
+            )
+
     start_x, start_y = place(0)
     end_x, end_y = place(len(points) - 1)
     parts.append(
@@ -206,6 +269,156 @@ def _route_svg(plan: Plan) -> str:
     )
     parts.append("</svg>")
     return "".join(parts)
+
+
+def worst_by_segment(plan: Plan) -> dict[str, Flag]:
+    """One flag per segment on the map: the most serious.
+
+    Tier first, then severity, so a segment with a safety flag never draws in a comfort
+    colour.
+    """
+    worst: dict[str, Flag] = {}
+    for candidate in plan.residual_flags:
+        held = worst.get(candidate.segment_id)
+        if held is None or (int(candidate.tier), -candidate.severity) < (
+            int(held.tier),
+            -held.severity,
+        ):
+            worst[candidate.segment_id] = candidate
+    return worst
+
+
+def passed_over(plan: Plan) -> list[dict[str, Any]]:
+    """Every line the loop passed over, named as "What was tried" names it."""
+    return [
+        {
+            "name": f"{each.round}{option.option}",
+            "points": [[round(lon, 6), round(lat, 6)] for lat, lon in option.points],
+            "text": (
+                f"{each.round}{option.option}, not taken: {option.length_delta_m:+.0f} m; "
+                + option.difference
+            ),
+        }
+        for each in plan.attempts
+        for option in each.options
+        if len(option.points) > 1
+    ]
+
+
+def _map_data(plan: Plan) -> str:
+    """What `assets/sheet.js` draws, as JSON that cannot end the element it sits in."""
+    worst = worst_by_segment(plan)
+    named = {f.segment_id for r in plan.results for f in r.worst(WORST_N)}
+    data = {
+        "route": [[round(p.lon, 6), round(p.lat, 6)] for p in plan.route.points],
+        "segments": [
+            {
+                "id": s.id,
+                "from": s.start_idx,
+                "to": s.end_idx,
+                "colour": TIER_COLOUR[worst[s.id].tier],
+                "text": f"{s.id}: {worst[s.id].detail or worst[s.id].reason_code}",
+                # Only those the table lists: eighty labels on one map is none.
+                "named": s.id in named,
+            }
+            for s in plan.segments
+            if s.id in worst and s.end_idx > s.start_idx
+        ],
+        "options": passed_over(plan),
+        "places": [
+            {
+                "at": [w.position.lon, w.position.lat],
+                "colour": PLACE_COLOUR.get(w.kind, OPTION_COLOUR),
+                "text": f"{w.kind}: {w.label}" + (f" ({w.detail})" if w.detail else ""),
+            }
+            for w in plan.waypoints
+        ],
+        "background": {"url": USGS_TOPO.template, "maxzoom": USGS_TOPO.maxzoom},
+    }
+    return json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
+
+
+@lru_cache(maxsize=4)
+def _asset(name: str) -> str:
+    """One vendored file as text that is safe inside `<script>` or `<style>`.
+
+    The source-map comment goes: it names a file that is not here, and a browser's developer
+    tools would ask a server for it.
+    """
+    text = (files("longrun.core.export") / "assets" / name).read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^//# sourceMappingURL=.*$", "", text)
+    return text.replace("</script", "<\\/script").replace("</style", "<\\/style")
+
+
+def _scripts(plan: Plan) -> str:
+    if len(plan.route.points) < 2:
+        return ""
+    return (
+        f'<script type="application/json" id="sheet-data">{_map_data(plan)}</script>\n'
+        f'<script id="maplibre">{_asset("maplibre-gl.js")}</script>\n'
+        f'<script id="sheet">{_asset("sheet.js")}</script>\n'
+    )
+
+
+# --- the markdown sheet's sections, as HTML ----------------------------------
+
+
+def _inline(text: str) -> str:
+    """Escaped, then the three marks `sheet_md` writes: code, strong and nothing else."""
+    out = _e(text)
+    out = re.sub(r"`([^`]*)`", r"<code>\1</code>", out)
+    return re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", out)
+
+
+def html_of(lines: Sequence[str]) -> str:
+    """`sheet_md`'s own markdown as HTML: headings, paragraphs, tables and nested lists.
+
+    Not a markdown parser. It reads the six shapes that module writes, and a line of any
+    other shape is a paragraph.
+    """
+    out: list[str] = []
+    depth = 0
+    table = False
+
+    def lists(to: int) -> None:
+        nonlocal depth
+        while depth < to:
+            out.append("<ul>")
+            depth += 1
+        while depth > to:
+            out.append("</ul>")
+            depth -= 1
+
+    for line in lines:
+        if table and not line.startswith("|"):
+            out.append("</tbody></table>")
+            table = False
+        bullet = re.match(r"( *)- +(.*)", line)
+        if bullet:
+            lists(2 if bullet[1] else 1)
+            out.append(f"<li>{_inline(bullet[2])}</li>")
+            continue
+        if depth and line.startswith("  "):
+            out[-1] = out[-1].removesuffix("</li>") + f"<br>{_inline(line.strip())}</li>"
+            continue
+        lists(0)
+        if line.startswith("## "):
+            out.append(f"<h2>{_inline(line[3:])}</h2>")
+        elif line.startswith("|"):
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if not table:
+                head = "".join(f"<th>{_inline(cell)}</th>" for cell in cells)
+                out.append(f"<table><thead><tr>{head}</tr></thead><tbody>")
+                table = True
+            elif not all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+                body = "".join(f"<td>{_inline(cell)}</td>" for cell in cells)
+                out.append(f"<tr>{body}</tr>")
+        elif line.strip():
+            out.append(f"<p>{_inline(line)}</p>")
+    lists(0)
+    if table:
+        out.append("</tbody></table>")
+    return "\n".join(out)
 
 
 def _elevation_svg(plan: Plan) -> str:
@@ -335,10 +548,12 @@ def _flags_table(plan: Plan) -> str:
         for flag in worst:
             kind = "HARD" if flag.kind is FlagKind.HARD else "soft"
             rows.append(
-                f"<tr><td class='num'><code>{_e(flag.segment_id)}</code></td>"
+                f"<tr><td class='num'><code data-segment=\"{_e(flag.segment_id)}\">"
+                f"{_e(flag.segment_id)}</code></td>"
                 f'<td><span class="pill {_tier_class(flag.tier)}">{kind}</span></td>'
                 f"<td class='num'>{flag.severity:.2f}</td>"
-                f"<td><code>{_e(flag.reason_code)}</code><br>{_e(flag.detail or '')}</td></tr>"
+                f"<td><code>{_e(flag.reason_code)}</code><br>{_e(flag.detail or '')}"
+                f"{_e(old_mark(plan, flag))}</td></tr>"
             )
     if not rows:
         return "<p>No segment was flagged by any scorer that ran.</p>"
@@ -352,19 +567,33 @@ def _coverage_table(plan: Plan) -> str:
     unchecked = plan.coverage.unchecked()
     checked = plan.coverage.checked()
     rows = [
-        f'<tr class="unchecked"><td>{_e(e.source)}</td><td>{_e(e.kind)}</td>'
+        f'<tr class="unchecked"><td>{_e(e.source)}</td><td>{_e(e.jurisdiction or e.kind)}</td>'
         f"<td>NOT CHECKED</td><td>{_e(e.reason or '')}</td></tr>"
         for e in unchecked
     ] + [
-        f"<tr><td>{_e(e.source)}</td><td>{_e(e.kind)}</td><td>checked</td>"
-        f"<td>{_e(e.reason or '')}</td></tr>"
+        f"<tr><td>{_e(e.source)}</td><td>{_e(e.jurisdiction or e.kind)}</td><td>checked</td>"
+        f"<td>{_e(str(e).partition('checked')[2].strip(' -'))}</td></tr>"
         for e in checked
     ]
     return (
         f"<p>{len(unchecked)} source(s) could not be checked; {len(checked)} could.</p>"
-        "<table><thead><tr><th>Source</th><th>Kind</th><th>State</th><th>Detail</th>"
+        "<table><thead><tr><th>Source</th><th>For</th><th>State</th><th>Detail</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
     )
+
+
+def _offenders(check: CheckResult) -> str:
+    """Every one: the page has room to fold what a markdown sheet has to cut."""
+    rows = [f"<li>{_e(offender)}</li>" for offender in check.offenders]
+    if not rows:
+        return ""
+    more = (
+        f"<details><summary>{len(rows) - WORST_N} more</summary>"
+        f"<ul>{''.join(rows[WORST_N:])}</ul></details>"
+        if len(rows) > WORST_N
+        else ""
+    )
+    return f"<ul>{''.join(rows[:WORST_N])}</ul>{more}"
 
 
 def _verify_table(plan: Plan) -> str:
@@ -372,9 +601,7 @@ def _verify_table(plan: Plan) -> str:
         return "<p>Verification did not run.</p>"
     rows = "".join(
         f"<tr><td class='num'>{check.number}</td><td><code>{_e(check.name)}</code></td>"
-        f"<td>{_e(check.status)}</td><td>{_e(check.detail or '')}"
-        + (f" ({len(check.offenders)} offender(s))" if check.offenders else "")
-        + "</td></tr>"
+        f"<td>{_e(check.status)}</td><td>{_e(check.detail or '')}{_offenders(check)}</td></tr>"
         for check in plan.verify.results
     )
     return (
@@ -384,65 +611,123 @@ def _verify_table(plan: Plan) -> str:
     )
 
 
+def _cue_table(plan: Plan) -> str:
+    """The turns as a table: a list of two hundred is unreadable at arm's length."""
+    turns = [
+        (
+            c.cum_dist_m,
+            f"<tr><td class='num'>{c.cum_dist_m / 1000:.2f}</td><td>{_e(c.manoeuvre)}</td>"
+            f"<td>{_e(c.street_name or 'unnamed way')}</td><td>{_e(c.ambiguity or '')}</td></tr>",
+        )
+        for c in plan.cues.cues
+    ]
+    crossings = [
+        (
+            s.cum_dist_m,
+            f"<tr><td class='num'>{s.cum_dist_m / 1000:.2f}</td><td colspan='3'>"
+            f"<strong>{_e(s.label)}</strong></td></tr>",
+        )
+        for s in plan.signals_to_cross_at
+    ]
+    rows = "".join(row for _, row in sorted([*turns, *crossings], key=lambda each: each[0]))
+    return (
+        "<table><thead><tr><th>km</th><th>Turn</th><th>Onto</th><th>Take care</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table>"
+    )
+
+
 def render_html(plan: Plan, pacing_caveats: list[str] | None = None) -> str:
     """One self-contained HTML document. No network, at render time or at view time."""
     if pacing_caveats is None:
         pacing_caveats = plan.pacing_caveats
-    title = plan.route.name or plan.id
+    title = title_of(plan)
     strips = "".join(
         _band_svg(plan, label, _segment_series(plan, scorer, key), colour)
         for label, scorer, key, colour in (
             ("WBGT °C", "heat_stress", "wbgt_c", "#c47f17"),
             ("Shaded fraction", "sun_exposure", "shaded_fraction", "#2c6fb5"),
+            ("Darkness", "lighting", "dark_fraction", "#5b6b7a"),
             ("Stops per km", "stop_density", "stops_per_km", "#7a5ea8"),
         )
     )
-    caveats = "".join(f"<li>{_e(c)}</li>" for c in (pacing_caveats or []))
-    warnings = "".join(f"<li>{_e(w)}</li>" for w in plan.warnings)
+    words = sections(plan, plan.elevation, plan.verify, pacing_caveats)
+    # The list of turns becomes a table; the sentence above it, and every reason there is no
+    # list, stay the markdown sheet's.
+    cues = [line for line in words["cues"] if not line.startswith("- ")]
+    # The profile is drawn above at full width; a second one in block characters is noise.
+    elevation = [line for line in words["elevation"] if not line.startswith("`")]
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_e(title)} — plan sheet</title>
+<style>{_asset("maplibre-gl.css")}</style>
 <style>{_CSS}</style></head>
 <body><main>
 <h1>{_e(title)}</h1>
 <p class="sub">{_e(plan.request.date)} · plan <code>{_e(plan.id)}</code></p>
 {_facts(plan)}
 
+{html_of(words["warnings"])}
+
 <h2>Route</h2>
-<figure>{_route_svg(plan)}</figure>
+<figure><div id="map" hidden></div>{_route_svg(plan)}</figure>
 <p class="legend">
   <span><i style="background:{TIER_COLOUR[Tier.SAFETY]}"></i>safety</span>
   <span><i style="background:{TIER_COLOUR[Tier.PHYSIOLOGICAL]}"></i>physiological</span>
   <span><i style="background:{TIER_COLOUR[Tier.COMFORT]}"></i>comfort</span>
+  <span><i class="dash"></i>tried, not taken</span>
   <span>filled circle: start · open circle: finish</span>
 </p>
+<p class="legend">{_place_legend(plan)}</p>
+<label class="switch" hidden><input type="checkbox" id="background">
+  street background from {_e(USGS_TOPO.attribution)} (needs a connection)</label>
 
 <h2>Along the route</h2>
 <figure>{_elevation_svg(plan)}</figure>
 <figure>{strips}</figure>
 
+{html_of(words["metrics"])}
+{html_of(elevation)}
+{html_of(words["resupply"])}
+{html_of(words["sun_heat"])}
+{html_of(words["start_time"])}
+
 <h2>Flagged segments</h2>
 {_flags_table(plan)}
+{html_of(words["cross_at"])}
+{html_of(words["kept"])}
 
-{_getting_out(plan)}
+{html_of(words["tried"])}
+{_trade_offs_table(plan)}
+{html_of(words["imagery"])}
+{html_of(words["logistics"])}
+{html_of(cues)}
+{_cue_table(plan) if plan.cues.cues or plan.signals_to_cross_at else ""}
+{html_of(words["watch"])}
 
 <h2>Verification</h2>
 {_verify_table(plan)}
 
-{_trade_offs_table(plan)}
-
 <h2>Coverage</h2>
 {_coverage_table(plan)}
 
-{_manifest_block(plan)}
+{html_of(words["manifest"])}
 
-{"<h2>Caveats</h2><ul>" + caveats + warnings + "</ul>" if (caveats or warnings) else ""}
-
-<footer>{_e(render_attribution([e.source for e in plan.coverage.entries]))}{_credits(plan)}</footer>
-</main></body></html>
+<footer>{_e(render_attribution(sources_of(plan)))}{_credits(plan)}
+Map drawn by MapLibre GL JS (BSD 3-Clause), carried in this file.</footer>
+</main>
+{_scripts(plan)}</body></html>
 """
+
+
+def _place_legend(plan: Plan) -> str:
+    kinds = {w.kind for w in plan.waypoints}
+    return "".join(
+        f'<span><i style="background:{colour};border-radius:50%"></i>{_e(kind)}</span>'
+        for kind, colour in PLACE_COLOUR.items()
+        if kind in kinds
+    )
 
 
 def _credits(plan: Plan) -> str:
@@ -450,54 +735,6 @@ def _credits(plan: Plan) -> str:
     from longrun.core.export.departures import feed_credits
 
     return "".join(f"<br>{_e(line)}" for line in feed_credits(plan))
-
-
-def _getting_out(plan: Plan) -> str:
-    """The finish's board and the bailout stops, with times (M26.11, ADR 0065).
-
-    The same content as the markdown sheet's, from the same helpers, so the two cannot
-    disagree about when a train leaves.
-    """
-    from longrun.core.export.departures import bailout_rows, finish_board, unread
-    from longrun.core.models.transit import line_times
-
-    board = finish_board(plan)
-    rows = bailout_rows(plan)
-    lines = unread(plan)
-    if board is None and not rows and not lines:
-        return ""
-    parts = ["<h2>Getting out</h2>"]
-    if board is not None:
-        parts.append(
-            f"<p><strong>At the finish:</strong> {_e(board.station or board.stop_key)}, "
-            f"reached ~{board.arrive_at:%H:%M} on foot.</p>"
-        )
-        if board.lines:
-            items = "".join(
-                f"<li>{_e(line.route)} to {_e(line.headsign)}: "
-                f"{_e(', '.join(line_times(line)))}"
-                f"{_e(f'; last tonight {line.last:%H:%M}') if line.last else ''}</li>"
-                for line in board.lines
-            )
-            parts.append(f"<ul>{items}</ul>")
-        else:
-            parts.append(f"<p>{_e(board.summary())}</p>")
-        parts += [f'<p class="sub">{_e(note)}</p>' for note in board.notes()]
-    if rows:
-        body = "".join(
-            f"<tr><td>{row.km:.1f}</td>"
-            f"<td>{row.reached.strftime('%H:%M') if row.reached else '-'}</td>"
-            f"<td>{_e(row.station)}</td>"
-            f"<td>{f'{row.walk_m:.0f} m' if row.walk_m is not None else '-'}</td>"
-            f"<td>{_e(row.departures)}</td></tr>"
-            for row in rows
-        )
-        parts.append(
-            "<table><thead><tr><th>km</th><th>at the stop</th><th>station</th>"
-            f"<th>walk</th><th>next departures</th></tr></thead><tbody>{body}</tbody></table>"
-        )
-    parts += [f"<p>Departures {_e(line)}.</p>" for line in lines]
-    return "\n".join(parts)
 
 
 def _trade_offs_table(plan: Plan) -> str:
@@ -523,52 +760,13 @@ def _trade_offs_table(plan: Plan) -> str:
     )
 
 
-def _manifest_block(plan: Plan) -> str:
-    """Scope 6.4: snapshot pins, tool calls and budgets, which every sheet must report.
-
-    The other missing section, and the one that makes an HTML sheet auditable rather than
-    merely readable - without it a reader cannot tell which OSM extract drew the route or
-    whether the plan touched the network at all.
-    """
-    manifest = plan.manifest
-    pins = {
-        "OSM extract": manifest.snapshot.osm_extract_date,
-        "Graph": manifest.snapshot.graph,
-        "Region": manifest.snapshot.region,
-        "DEM resolution": manifest.snapshot.dem_resolution_m,
-        "Canopy": manifest.snapshot.canopy_version,
-    }
-    rows = "".join(
-        f"<tr><td>{_e(label)}</td><td>{_e(str(value))}</td></tr>"
-        for label, value in pins.items()
-        if value is not None
-    )
-    for label, vintage in sorted(manifest.snapshot.layer_vintages.items()):
-        rows += f"<tr><td>{_e(label)}</td><td>{_e(vintage)}</td></tr>"
-    if not rows:
-        rows = '<tr><td colspan="2" class="unchecked">no data-snapshot pins recorded</td></tr>'
-
-    carried = sum(1 for r in plan.results if r.carried)
-    spend = (
-        f"{manifest.api_calls_used} external call(s), "
-        f"{manifest.imagery_tiles_used} imagery tile(s), "
-        f"{len(manifest.tool_calls)} tool call(s) in {manifest.total_elapsed_s:.1f} s"
-    )
-    if manifest.model_calls_used:
-        spend += f", {manifest.model_calls_used} model call(s)"
-    if carried:
-        spend += f". {carried} scorer result(s) were carried from an earlier pass, not re-measured"
-    degraded = "".join(f"<li>{_e(line)}</li>" for line in manifest.degradation)
-    drawn = (
-        f"<p>Drawn with {_e(manifest.drawn_with.text)}.</p>"
-        if manifest.drawn_with is not None
-        else ""
-    )
-    return (
-        f"<h2>Manifest</h2>{drawn}"
-        f"<table><thead><tr><th>Pin</th><th>Vintage</th></tr></thead><tbody>{rows}</tbody></table>"
-        f"<p>{_e(spend)}.</p>" + (f"<ul>{degraded}</ul>" if degraded else "")
-    )
-
-
-__all__ = ["TIER_COLOUR", "WORST_N", "render_html"]
+__all__ = [
+    "OPTION_COLOUR",
+    "PLACE_COLOUR",
+    "TIER_COLOUR",
+    "WORST_N",
+    "html_of",
+    "passed_over",
+    "render_html",
+    "worst_by_segment",
+]

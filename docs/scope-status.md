@@ -1,7 +1,7 @@
 # Where each clause of the scope stands
 
-A draft against `docs/long-run-planner-scope.md`, on the branch `full-scope`, 25 December 2026. Three
-streams are not merged here yet: **out** (tasks 46 and 50), **long** (9) and **regions** (8 and 52).
+A draft against `docs/long-run-planner-scope.md`, on the branch `full-scope`, 25 December 2026. Two
+streams are not merged here yet: **long** (task 9) and **regions** (8 and 52).
 
 Each row was judged by reading the clause and then trying it on a surface. What was tried is named by the
 runs below, or by a command, a test or a file. A state says what *this* tree does:
@@ -24,10 +24,12 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
    trade-off sentence (8.4), tier-4 extraction and search (7.10), the imagery check (8.1 step 8), free chat
    (10.2). There is no API key. Each says so and falls back.
 3. **8.2, "converges in 2-3 rounds".** Not so at length. **long** measured 2 to 5 rounds, ended by the clock.
-4. **8.3, "hazards: hard, any".** Hazards are soft by ADR 0011. That was a choice, and it still differs from
-   the scope.
-5. **8.3, crossings at "speed >40" has no unit.** The code reads km/h, the stricter. If it means mph, a primary
-   road posted at 56 km/h is no longer a hard flag.
+4. **8.3, "hazards: hard, any".** Partly. A National Weather Service flood or red-flag Warning in force
+   during the run is hard and fails check 12, and the sheet says to pick another day or place. A watch, a level
+   crossing, a tunnel, a ford, a cattle grid and a windy bridge are soft by ADR 0011. That is a choice, and it
+   still differs from the scope.
+5. **8.3, crossings at "speed >40" has no unit.** Decided as km/h, OpenStreetMap's own unit and the stricter
+   reading (ADR 0002, addendum). In mph, a primary road posted at 56 km/h would not be a hard flag.
 6. **Keys** (person): MassDOT for all 23 of Boston's closure jurisdictions, 511.org for 165 of the Bay Area's
    187 and for three of its transit agencies, AC Transit, and the National Park Service.
 7. **GraphHopper in Docker (4.4)** is written and has never been started: this account may not open the
@@ -171,7 +173,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.1 Tuning on pairs and known roads | person | `longrun tune` fits; saving is the runner's (ADR 0051) |
 | 7.1 Acceptance metrics | met | on every sheet; `longrun metrics --router` adds the detour ratio (CLI) |
 | 7.2 `segment_hostility` | met | MCP; volume, class, speed surveys (2,034 ways), notes and known roads. Posted speed: **regions** |
-| 7.2 `crossings` | waits: out | answers; misses a crossing of a road the route also runs along, fixed in task 50 |
+| 7.2 `crossings` | test | `test_crossings_by_place`: by which side of the road the route is on, so one it also runs along counts. At a signal on a followed stretch only if the sheet, the cue sheet and the course files say which |
 | 7.2 `stop_density` | met | MCP |
 | 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person |
 | 7.2 `cue_sheet` | met | MCP: 47 turns, 41 ambiguous, on the BOS course |
@@ -186,7 +188,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.6 `closures`, four tiers, per jurisdiction | met | SF flags tier-3 street permits; BOS names seven places whose closures nobody could check |
 | 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. Tides: `test_scorer_access.py` |
 | 7.6 `legality` | met | MCP. It called a clean course private until this task: see below |
-| 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and fire warnings |
+| 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and fire warnings. A Warning in force during the run is hard: `test_weather_warnings` |
 | 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston; Kansas City says it has no timetable |
 | 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible |
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router |
@@ -203,13 +205,14 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 1 valid, 2 near a way, 3 no gaps | met | BOS passes |
 | 4 heights agree with the ground | waits: regions | skipped here for want of a terrain model |
 | 5 nothing illegal | met | BOS passes, and its bare GPX now does too |
-| 6 no active closure | waits: out | skipped with a reason; when it may pass is ADR 0090 in **out** |
+| 6 no active closure | met | `skipped`, naming the place, the feed or the key, until every feed that covers the line has answered (ADR 0013, addendum). An adapter that will not load is one of them |
 | 7 distance | met | SF passes |
 | 8 no dangerous crossing | met | BOS fails it, by name, at 1.63 km |
 | 9 time limits | met | see 6.4 |
 | 10 locks unchanged | met | FIX with two locks |
+| (ours) 11 passes the points asked for, 12 no weather warning | test | neither is in 7.9; `test_weather_warnings` (ADR 0011) |
 | 7.9 `imagery_tile`, about 10 a plan | met | MCP: a USGS tile; cap of 10 in the manifest |
-| 7.9 `render` | waits: out | says it is not built here |
+| 7.9 `render` | test | `test_render.py`; CLI and MCP (ADR 0082) |
 | 7.10 Plug-in modules by jurisdiction, kind, tier | met | `longrun adapter-coverage` |
 | 7.10 Boundaries to jurisdictions to adapters | met | BOS names Boston, Cambridge and the reservation |
 | 7.10 Nothing there: search and read, at most 0.5 | person | ADR 0080; `test_plan_search.py`. Needs a key |
@@ -225,7 +228,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 8.1 step 6 alternatives, locks, 5 rounds | met | BOS and FIX tried several stretches each. Longer lines get their rounds in **long** |
 | 8.1 step 6 conflicts put to the user | changed | ADR 0067 |
 | 8.1 step 7 sweep before the last round | met | REQ |
-| 8.1 step 8 imagery | person | `agent/loop.py::_spot_check`; the manifest says it was skipped |
+| 8.1 step 8 imagery | person | built, `agent/spot_check.py` (ADR 0083), and never run with a real model; the manifest says it was skipped |
 | 8.1 step 9 verify and go back | met | the loop picks a failing check's stretch (`test_loop.py`) |
 | 8.1 step 10 outputs | met | section 9 |
 | 8.2 1.0 to 40%, then up to 2.0; heat to 1.5; not legality | test | `test_arbitrate.py` |
@@ -242,9 +245,9 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | Clause | State | Evidence |
 |---|---|---|
 | GPX with track and every kind of waypoint | met | SF: water, toilets, food, bailouts, crew, medical, hazards, markers. No locked gate was on it |
-| FIT course and TCX | waits: out | written here, but the 200-point limit drops 4 of 23 water points and every marker on SF. **out** rewrote the choice |
+| FIT course and TCX | test | `test_export_course.py`: hazards, gates and signals to cross at are never dropped for the 200-point limit, water before turns, markers thinned; or in parts (ADR 0081) |
 | Sheet as markdown | met | SF |
-| Sheet as one HTML file with an embedded map | waits: out | here it is a drawn SVG; MapLibre is in **out** |
+| Sheet as one HTML file with an embedded map | test | `ui/gestures/sheet.spec.ts`: MapLibre in the file, and a drawn SVG without a network (ADR 0082) |
 | Distance, gain, duration, finish | met | SF; gain needs **regions** |
 | Elevation profile and grades | waits: regions | "No elevation data was sampled" |
 | Worst N and what was tried | met | BOS |

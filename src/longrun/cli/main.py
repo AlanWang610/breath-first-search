@@ -28,6 +28,7 @@ from longrun.cli import (
     profile,
     refresh,
     region,
+    render,
     repair,
     serve,
     services,
@@ -86,6 +87,7 @@ region.register(app)
 plan.register(app)
 edit.register(app)
 diff.register(app)
+render.register(app)
 chat.register(app)
 serve.register(app)
 history.register(app)

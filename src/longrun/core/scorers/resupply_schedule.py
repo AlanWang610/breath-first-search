@@ -51,6 +51,7 @@ from longrun.core.scorers.heat import WBGT_SOFT_C
 from longrun.core.scorers.services import find_services
 
 if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.geo.unmoved import Span
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route, Segment
     from longrun.core.scorers._hours import SunOn
@@ -215,6 +216,7 @@ def resupply_schedule(
 
     _flag_gaps(
         result,
+        route,
         segments,
         etas,
         gaps["water"],
@@ -288,6 +290,15 @@ def refills_needed(water: list[float], total_min: float, capacity_ml: float) -> 
     return refills
 
 
+def _stretch(gap: _Gap, route: Route, etas: list[datetime]) -> Span:
+    """A gap in metres along the route, from the last place open to the next."""
+    start, end = (
+        min(bisect_left(etas, etas[0] + timedelta(minutes=minutes)), len(route.points) - 1)
+        for minutes in (gap.start_min, gap.end_min)
+    )
+    return route.points[start].cum_dist_m, route.points[end].cum_dist_m
+
+
 def _flag_capacity(
     result: ScorerResult,
     segments: list[Segment],
@@ -314,6 +325,7 @@ def _flag_capacity(
                 f"{gap_min:.0f} min without open water needs about {needed_ml:.0f} ml and you "
                 f"carry {capacity_ml:.0f}"
             ),
+            ground_m=((0.0, segments[-1].cum_end_m),),
         )
     )
 
@@ -325,6 +337,7 @@ def _next_ahead(marks: list[float], from_min: float) -> float | None:
 
 def _flag_gaps(
     result: ScorerResult,
+    route: Route,
     segments: list[Segment],
     etas: list[datetime],
     water: list[_Gap],
@@ -334,7 +347,7 @@ def _flag_gaps(
     water_hard: float,
     toilet_max: float,
 ) -> None:
-    """One flag per exceeded gap, on the segment the gap starts in.
+    """One flag per exceeded gap, about the stretch that is dry.
 
     Scope 8.4 puts the dry gap in the physiological tier - the same tier as heat, and for
     the same reason.
@@ -365,6 +378,7 @@ def _flag_gaps(
                     f"{gap.minutes:.0f} min without open water against {soft:.0f} min{note}, "
                     f"from {gap.start_min:.0f} min in"
                 ),
+                ground_m=(_stretch(gap, route, etas),),
             )
         )
     for gap in toilet:
@@ -381,6 +395,7 @@ def _flag_gaps(
                 reason_code="toilet_gap_above_tolerance",
                 detail=f"{gap.minutes:.0f} min without an open toilet, from {gap.start_min:.0f} "
                 "min in",
+                ground_m=(_stretch(gap, route, etas),),
             )
         )
 

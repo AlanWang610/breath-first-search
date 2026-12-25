@@ -59,6 +59,26 @@ class Flag(BaseModel):
     severity: Severity
     reason_code: str
     detail: str | None = None
+    #: The planned start this was measured for, when the pass that holds it could not look
+    #: again (ADR 0092). `None` is a flag of the pass itself, or of a wholly carried result,
+    #: whose `carried_from` says it once for all of them.
+    measured_for: datetime | None = None
+    #: All the ground this is about, as stretches in metres along the line: both ways of an
+    #: out-and-back, everything inside a closed area. The flag goes with its ground when none of
+    #: it is left, and an edit to one stretch takes only that (ADR 0092). Empty is a flag about
+    #: the route as a whole, or one stored before flags said.
+    ground_m: tuple[tuple[float, float], ...] = ()
+    #: What raised it, as `CoverageEntry.heard` names it. A published record is there for as
+    #: long as any of its publishers says so, and one that answers without it is taken off. What
+    #: was read from several layers together goes when all of them have answered again.
+    sources: tuple[str, ...] = ()
+    #: When what was published holds, on the runner's own clock, for a flag about hours somebody
+    #: named: a weather warning. Either end is `None` when it gives none.
+    holds: tuple[datetime | None, datetime | None] | None = None
+    #: Which published thing this is - `Feature.identity`, a warning's own words - and never
+    #: only what kind of thing: two floods in two zones share a code. `None` for what was read
+    #: from a map, which is known by its code and its ground.
+    about: str | None = None
 
 
 class SegmentMeasurement(BaseModel):
@@ -102,6 +122,9 @@ class Regrounded(BaseModel):
     flags_dropped: int = 0
     waypoints_kept: int = 0
     waypoints_dropped: int = 0
+    #: How much of the line this result has never been about: what the edits since it was
+    #: measured put there. No flags on it is not an answer.
+    new_ground_m: float = 0.0
 
     @property
     def lost_anything(self) -> bool:
@@ -116,11 +139,13 @@ class Regrounded(BaseModel):
         """One line for a terminal or a sheet, in the terms a reader asks in."""
         parts = [f"{self.measurements_kept} measurement(s) kept"]
         if self.measurements_dropped:
-            parts.append(f"{self.measurements_dropped} on ground that is no longer on the route")
+            parts.append(
+                f"{self.measurements_dropped} dropped where the line moved or is cut elsewhere"
+            )
         if self.route_totals_dropped:
             parts.append(f"{self.route_totals_dropped} route total(s) about the old line")
         if self.flags_dropped:
-            parts.append(f"{self.flags_dropped} flag(s) dropped")
+            parts.append(f"{self.flags_dropped} flag(s) on ground that is no longer on the route")
         if self.waypoints_dropped:
             parts.append(f"{self.waypoints_dropped} waypoint(s) dropped")
         return ", ".join(parts)
@@ -177,11 +202,31 @@ class ScorerResult(BaseModel):
     #: is what distinguishes those two, and a `Regrounded` with every `dropped` at zero is a
     #: third thing again: an edit happened and this scorer lost nothing to it.
     regrounded: Regrounded | None = None
+    #: Why this pass could not measure again, when it was asked to (ADR 0092). With
+    #: `carried_from`, the whole result is the old one; without, only the flags that carry a
+    #: `measured_for` are. A result carried because nobody asked has none.
+    not_renewed: str | None = None
+    #: The sources that answered an earlier pass and not this one, as they answered then. Kept
+    #: so a third pass still knows what the second one's silence was about.
+    unrenewed: list[CoverageEntry] = Field(default_factory=list)
+    #: Ground a source that answered had nothing for, by the kind of answer: a street the line
+    #: could not be matched to has no tags, which is not a street with no tunnel.
+    unread_m: dict[str, list[tuple[float, float]]] = Field(default_factory=dict)
 
     @property
     def carried(self) -> bool:
         """Whether this result was brought forward rather than measured by this pass."""
         return self.carried_from is not None
+
+    @property
+    def kept(self) -> bool:
+        """Whether all of this is an earlier pass's, for want of an answer to this one."""
+        return self.carried and self.not_renewed is not None
+
+    @property
+    def old_flags(self) -> list[Flag]:
+        """The flags an earlier pass raised and this one could not look at again."""
+        return [f for f in self.flags if self.kept or f.measured_for is not None]
 
     def worst(self, n: int = 5) -> list[Flag]:
         """The n most severe flags, hard before soft, ties broken by segment id.

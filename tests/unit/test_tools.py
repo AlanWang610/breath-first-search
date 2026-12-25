@@ -34,10 +34,9 @@ def tools() -> dict[str, Any]:
 #: Scope 7's own names, read off the tool tables, that this build cannot answer. They are
 #: registered anyway and say why. `imagery_tile` left this set with ADR 0023, `cue_sheet` in
 #: M10 by being built, `pin_waypoint` in M11 by giving a stored request an owner to be edited
-#: through, `transit_at` in M26 by reading a frozen timetable (ADR 0065), and `place_notes`
-#: by there being somewhere to keep a note (ADR 0071); `render`
-#: follows when the SVG renderer lands.
-ABSENT = {"render"}
+#: through, `transit_at` in M26 by reading a frozen timetable (ADR 0065), `place_notes` by there
+#: being somewhere to keep a note (ADR 0071), and `render` in M34 (ADR 0082). Nobody is left.
+ABSENT: set[str] = set()
 
 
 def test_every_scorer_is_reachable_as_a_tool(tools: dict[str, Any]) -> None:
@@ -158,6 +157,90 @@ def test_a_tool_answers_rather_than_raising(tmp_path: Any) -> None:
     assert "reason" in answer
 
 
+def test_the_plan_tools_answer_about_a_file_that_is_not_there(
+    tools: dict[str, Any], tmp_path: Any
+) -> None:
+    gone, out = str(tmp_path / "gone.json"), str(tmp_path / "out.fit")
+    for answer in (
+        tools["export"].fn(plan_path=gone, format="fit", destination=out),
+        tools["distance_markers"].fn(path=gone),
+        tools["route_diff"].fn(a=gone, b=gone),
+        tools["gpx_verify"].fn(gpx_path=str(tmp_path / "gone.gpx"), date="2026-03-15"),
+    ):
+        assert answer["checked"] is False and "gone" in answer["reason"]
+
+
+def test_verifying_a_broken_file_fails_check_one_and_runs_nothing_else(
+    tools: dict[str, Any], tmp_path: Any
+) -> None:
+    path = tmp_path / "cut.gpx"
+    path.write_text('<gpx version="1.1"><trk>', encoding="utf-8")
+    answer = tools["gpx_verify"].fn(gpx_path=str(path), date="2026-03-15")
+    first, *rest = answer["checks"]
+    assert first["status"] == "failed" and "does not parse" in first["offenders"][0]
+    assert [c["number"] for c in rest] == list(range(2, 11))
+    assert {c["status"] for c in rest} == {"skipped"}
+    assert answer["passed"] is False
+
+
+def _track(path: Any, *points: tuple[str, str], ele: str = "3") -> Any:
+    path.write_text(
+        '<gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>'
+        + "".join(f'<trkpt lat="{a}" lon="{b}"><ele>{ele}</ele></trkpt>' for a, b in points)
+        + "</trkseg></trk></gpx>",
+        encoding="utf-8",
+    )
+    return path
+
+
+#: `1e400` is written as a finite number and read as infinity.
+OFF = ["95", "nan", "inf", "-inf", "1e400"]
+
+
+@pytest.mark.parametrize("off", OFF)
+@pytest.mark.parametrize("axis", ["lat", "lon"])
+@pytest.mark.parametrize("first", [False, True], ids=["later point", "first point"])
+def test_a_point_off_the_globe_fails_check_one(
+    tools: dict[str, Any], tmp_path: Any, off: str, axis: str, first: bool
+) -> None:
+    """A number that is not a latitude raised, where a word that is not a number was an answer."""
+    off = "181" if (off, axis) == ("95", "lon") else off
+    bad = (off, "-122.4") if axis == "lat" else ("37.1", off)
+    points = [bad, ("37.1", "-122.4")] if first else [("37.1", "-122.4"), bad]
+    path = _track(tmp_path / "off.gpx", *points)
+    answer = tools["gpx_verify"].fn(gpx_path=str(path), date="2026-03-15")
+    assert answer["passed"] is False
+    assert answer["checks"][0]["status"] == "failed"
+    assert any(f'{axis} "{off}"' in offender for offender in answer["checks"][0]["offenders"])
+    assert tools["gpx_read"].fn(gpx_path=str(path))["checked"] is False
+
+
+@pytest.mark.parametrize("off", OFF)
+def test_the_shell_refuses_a_file_with_a_point_off_the_globe(tmp_path: Any, off: str) -> None:
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+
+    path = _track(tmp_path / "off.gpx", ("37.1", "-122.4"), (off, "-122.4"))
+    args = ["repair", str(path), "--date", "2026-09-12", "--offline", "--out", str(tmp_path / "o")]
+    ran = CliRunner().invoke(app, args)
+    assert ran.exit_code == 2 and isinstance(ran.exception, SystemExit), ran.output
+    assert "not on the globe" in ran.output
+    assert not (tmp_path / "o" / "plan.json").exists()
+
+
+@pytest.mark.parametrize("ele", ["nan", "inf", "-inf"])
+def test_a_height_that_is_no_number_of_metres_is_no_height(
+    tools: dict[str, Any], tmp_path: Any, ele: str
+) -> None:
+    from longrun.core.geo.gpx import gpx_read
+
+    path = _track(tmp_path / "off.gpx", ("37.1", "-122.4"), ("37.1005", "-122.4"), ele=ele)
+    assert [p.ele_m for p in gpx_read(path).points] == [None, None]
+    answer = tools["gpx_verify"].fn(gpx_path=str(path), date="2026-03-15")
+    assert answer["checks"][0]["status"] == "failed"
+
+
 def test_import_route_reads_a_real_gpx(tmp_path: Any) -> None:
     """`import_route` is `gpx_read` under the name scope 7.8 gives it."""
     from longrun.core.geo.gpx import gpx_write
@@ -251,17 +334,6 @@ def test_imagery_tile_refuses_a_map_provider_rather_than_serving_it(
 
     assert answer["checked"] is False
     assert "not aerial imagery" in answer["reason"]
-
-
-def test_the_render_tool_is_now_blocked_on_work_not_on_a_decision() -> None:
-    """The decision `render` waited on was made in ADR 0023. Leaving it labelled `decision`
-    would be the stale-label defect M7.4 fixed, recreated one commit later."""
-    from longrun.tools.server import build_server
-
-    server = build_server()
-    render = next(t for t in server._tool_manager.list_tools() if t.name == "render")
-
-    assert render.fn()["blocked_on"] == "work"
 
 
 # --- route, drawn with the runner's vector (M24) ---------------------------------------

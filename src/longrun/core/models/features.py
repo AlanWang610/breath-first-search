@@ -8,13 +8,18 @@ marked unverified in the coverage manifest.
 
 from __future__ import annotations
 
+import json
 import math
 from datetime import UTC, date, datetime
-from typing import Any, Literal
+from hashlib import sha1
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from longrun.core.models.coverage import Confidence, CoverageEntry, Tier
+
+if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Sequence
 
 #: `park_facility` is a fountain or a toilet in a city's own list (scope 7.5): the one kind that
 #: is optional, so a place nobody claims it for is not a gap in a plan's coverage.
@@ -67,6 +72,34 @@ class Feature(BaseModel):
     #: What the publisher calls the thing - a gate, a road - where it says. Used to match a
     #: survey to a way and to group a gate's rules; never shown as the record's identity.
     name: str | None = None
+    #: Every adapter this record came from, set by the registry that asked them and never by
+    #: an adapter. Two, when an aggregator republishes what a state also publishes.
+    sources: tuple[str, ...] = ()
+
+    @property
+    def identity(self) -> str:
+        """What makes two records one, whoever published them (M17).
+
+        The content - kind, category, geometry, window and description - rather than `ref`,
+        because two publishers' id spaces are their own: an aggregator republishing a state feed
+        may keep the ids or mint new ones, and two unrelated feeds may both have a `1`. The
+        description is in it because two notices read off one page can share a jurisdiction-wide
+        geometry and have no window, and are still two notices. A record with no geometry is
+        about its jurisdiction, so which one that is says what it is about - except of a page
+        (tier 4), which is read once for each agency it speaks for and names its publisher.
+        """
+        placed = self.tier == 4 or self.geometry.get("coordinates")
+        said = [
+            self.kind,
+            self.category,
+            self.geometry,
+            self.start,
+            self.end,
+            self.detail,
+            self.hours,
+            None if placed else self.jurisdiction,
+        ]
+        return sha1(json.dumps(said, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
     @field_validator("start", "end", mode="after")
     @classmethod
@@ -172,6 +205,32 @@ class Attempt(BaseModel):
     adapter: str
     outcome: AttemptOutcome
     reason: str | None = None
+    #: The environment variable whose absence made it `skipped`.
+    key: str | None = None
+
+
+class Unloaded(BaseModel):
+    """An adapter that is installed and would not load, so nobody could ask it anything."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    reason: str
+
+
+#: The name an `Attempt` at reading a page has. One reader for every jurisdiction.
+EXTRACTION = "extraction"
+
+
+def source_name(adapter: str, jurisdiction: str) -> str:
+    """An adapter as a source: by its name, except that reading one place's page is not
+    reading another's."""
+    return f"{EXTRACTION}:{jurisdiction}" if adapter == EXTRACTION else adapter
+
+
+def is_a_reading(source: str) -> bool:
+    """Whether a source is the reading of a page, which no feed is."""
+    return source.partition(":")[0] == EXTRACTION
 
 
 def render_attempts(attempts: tuple[Attempt, ...], *, checked: bool) -> str | None:
@@ -222,6 +281,8 @@ class JurisdictionAnswer(BaseModel):
     #: The tier that answered. `None` means none did, which is not the same as tier 4.
     tier: Tier | None = None
     adapter: str | None = None
+    #: The `Adapter.source` of each adapter that answered.
+    providers: tuple[str, ...] = ()
     #: The coarser jurisdiction whose adapter covered this one. A state DOT's feed answers
     #: for every county and place inside it, and a sheet that left those blank would say
     #: the route crossed places nobody checked when in fact one fetch covered them all.
@@ -234,6 +295,16 @@ class JurisdictionAnswer(BaseModel):
     #: from these by `render_attempts`; they are kept whole so a caller can tell a skipped
     #: key from a failed feed without parsing the sentence.
     attempts: tuple[Attempt, ...] = ()
+
+    def asked(self, answered: bool) -> tuple[str, ...]:
+        """The adapters that answered, or those that did not, as a flag's `sources` name them."""
+        return tuple(
+            dict.fromkeys(
+                source_name(a.adapter, self.jurisdiction)
+                for a in self.attempts
+                if (a.outcome == "answered") is answered
+            )
+        )
 
     def label(self) -> str:
         """How this jurisdiction is named in the plan sheet.
@@ -257,6 +328,21 @@ class JurisdictionAnswer(BaseModel):
             confidence=self.confidence,
             vintage=self.vintage,
             covered_by=self.covered_by,
+            providers=self.providers,
+            answered=self.asked(True),
+            silent=self.asked(False),
+            keyless=tuple(
+                dict.fromkeys(
+                    source_name(a.adapter, self.jurisdiction)
+                    for a in self.attempts
+                    if a.outcome == "skipped"
+                )
+            ),
+            needs_key={
+                source_name(a.adapter, self.jurisdiction): a.key
+                for a in self.attempts
+                if a.outcome == "skipped" and a.key
+            },
         )
 
 
@@ -278,11 +364,34 @@ class FeatureSet(BaseModel):
     queried: list[str] = Field(default_factory=list)
     missing_adapters: list[str] = Field(default_factory=list)
     answers: list[JurisdictionAnswer] = Field(default_factory=list)
+    #: Adapters of this kind, or of nobody knows which, that would not load. What they claim is
+    #: inside them, so nobody can say whether it is this route: each is a silent source.
+    unloaded: tuple[Unloaded, ...] = ()
+
+    def coverage(self, source: str) -> list[CoverageEntry]:
+        """Everybody's answer as manifest entries, and everybody who could not be asked."""
+        broken = [
+            CoverageEntry(
+                source=source,
+                kind=source,
+                checked=False,
+                reason=f"the adapter {each.name} did not load ({each.reason})",
+                silent=(each.name,),
+            )
+            for each in self.unloaded
+        ]
+        return [*(answer.coverage(source) for answer in self.answers), *broken]
 
     @classmethod
-    def from_answers(cls, features: list[Feature], answers: list[JurisdictionAnswer]) -> FeatureSet:
+    def from_answers(
+        cls,
+        features: list[Feature],
+        answers: list[JurisdictionAnswer],
+        unloaded: Sequence[Unloaded] = (),
+    ) -> FeatureSet:
         """Build a set whose summary fields cannot disagree with its answers."""
         return cls(
+            unloaded=tuple(unloaded),
             features=features,
             queried=[a.jurisdiction for a in answers if a.checked],
             missing_adapters=[a.jurisdiction for a in answers if not a.checked],

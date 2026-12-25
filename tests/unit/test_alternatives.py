@@ -31,7 +31,13 @@ from longrun.core.models.context import (
 )
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
-from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+from longrun.core.models.measurement import (
+    Flag,
+    FlagKind,
+    ScorerResult,
+    SegmentMeasurement,
+    Tier,
+)
 from longrun.core.models.plan import Manifest, Plan, SnapshotPins
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.alternatives import NEVER_FLAG, propose, score_alternatives
@@ -41,6 +47,7 @@ from longrun.core.plan.versions import OutOfTime, store_rescored
 from longrun.core.preferences.store import load_defaults
 from longrun.core.routing.base import NoRouteError
 from longrun.core.scorers import registry
+from longrun.core.scorers.base import unavailable
 
 LAT, LON, STEP = 37.7749, -122.4194, 0.00114
 MADE_AT = datetime(2026, 3, 15, 7, 30)
@@ -276,7 +283,12 @@ def test_a_pass_cut_short_is_compared_on_what_both_lines_were_asked(
                 severity=0.5,
                 reason_code=f"{name}_x",
             )
-            return ScorerResult(name=name, flags=[flag] * (0 if detoured else on_the_line))
+            return ScorerResult(
+                name=name,
+                flags=[flag] * (0 if detoured else on_the_line),
+                # A scorer that looked and found nothing still leaves these.
+                measurements=[SegmentMeasurement(segment_id=s.id) for s in segments],
+            )
 
         return scorer
 
@@ -345,6 +357,7 @@ def wired(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def test_the_cli_writes_lines_that_choose_takes(wired: None, stored: Plan, tmp_path: Path) -> None:
     path = tmp_path / "plan.json"
     path.write_text(stored.model_dump_json(), encoding="utf-8")
+    (tmp_path / "course.gpx").write_text("the old line", encoding="utf-8")
     args = ["edit", "alternatives", str(path), "--from-m", "900", "--to-m", "1100", "--k", "1"]
     ran = CliRunner().invoke(cli, [*args, "--fixtures", str(tmp_path), "--out", str(tmp_path)])
     assert ran.exit_code == 0, ran.output
@@ -362,6 +375,8 @@ def test_the_cli_writes_lines_that_choose_takes(wired: None, stored: Plan, tmp_p
     after = Plan.model_validate_json(path.read_text(encoding="utf-8"))
     assert after.route.length_m > stored.route.length_m
     assert after.request.locked, "a choice locks itself"
+    course = (tmp_path / "course.gpx").read_text(encoding="utf-8")
+    assert course.count("<trkpt") == len(after.route.points), "not the line it replaced"
 
 
 def test_a_router_that_is_down_is_not_reported_as_no_other_way(
@@ -521,6 +536,69 @@ def test_the_lock_on_a_choice_is_as_long_as_the_line_chosen(served: Any) -> None
     )
 
 
+def test_what_the_plan_still_holds_against_the_old_line_is_not_a_point_for_the_new_one(
+    stored: Plan, tmp_path: Path
+) -> None:
+    """The motorway is kept on the stored line, and nobody looked for one on the way past it."""
+    segment = next(s for s in stored.segments if s.cum_start_m >= 900)
+    motorway = Flag(
+        scorer="legality",
+        segment_id=segment.id,
+        kind=FlagKind.HARD,
+        tier=Tier.SAFETY,
+        severity=1.0,
+        reason_code="motorway",
+    )
+    legality = ScorerResult(
+        name="legality",
+        flags=[motorway],
+        measurements=[SegmentMeasurement(segment_id=s.id) for s in stored.segments],
+    )
+    others = [r for r in stored.results if r.name != "legality"]
+    plan = stored.model_copy(update={"results": [legality, *others]})
+    lines = propose(plan, 900.0, 1100.0, _Parallels(), k=1)  # type: ignore[arg-type]
+    found = score_alternatives(plan, 900.0, 1100.0, lines, _timed(tmp_path, None, None))
+    (option,) = found.options
+    assert "legality" in option.without and not option.better
+    assert all(tier.hard == 0 for tier in option.tiers)
+    assert any("legality" in n and "could not be scored again here" in n for n in found.notes)
+
+
+def test_a_scorer_with_nothing_to_read_on_the_way_past_is_not_a_point_for_it(
+    stored: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closures answered for the stored line and not for the other: nothing was found clear."""
+
+    def closures(route: Any, segments: Any, *_: Any, **__: Any) -> ScorerResult:
+        if max(p.lat for p in route.points) > LAT + 0.0005:
+            return unavailable("closures", "no answer")
+        shut = Flag(
+            scorer="closures",
+            segment_id=segments[0].id,
+            kind=FlagKind.HARD,
+            tier=Tier.SAFETY,
+            severity=1.0,
+            reason_code="closed_to_pedestrians",
+        )
+        return ScorerResult(
+            name="closures",
+            flags=[shut],
+            measurements=[SegmentMeasurement(segment_id=s.id) for s in segments],
+        )
+
+    real = registry.load_scorer
+    monkeypatch.setattr(
+        registry,
+        "load_scorer",
+        lambda path: closures if path == registry.SCORERS["closures"] else real(path),
+    )
+    lines = propose(stored, 900.0, 1100.0, _Parallels(), k=1)  # type: ignore[arg-type]
+    found = score_alternatives(stored, 900.0, 1100.0, lines, _timed(tmp_path, None, None))
+    (option,) = found.options
+    assert "closures" in option.without and not option.better
+    assert all(tier.hard == 0 for tier in option.tiers)
+
+
 # --- a pass the clock cut short -----------------------------------------------
 
 
@@ -585,6 +663,11 @@ def test_the_shell_does_not_write_one_either(
     # The changes are of the plan that was not kept, so they are not listed at all.
     assert "re-scored" not in ran.output
     assert path.read_text(encoding="utf-8") == stored.model_dump_json()
+    if command == "refresh":
+        ran = CliRunner().invoke(cli, [*args, "--fixtures", str(tmp_path), "--replace"])
+        assert ran.exit_code == 0, ran.output
+        written = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+        assert written.etas[0].date().isoformat() == "2026-03-16"
 
 
 def test_the_refresh_tool_keeps_the_same_clock_and_does_not_write_one_either(

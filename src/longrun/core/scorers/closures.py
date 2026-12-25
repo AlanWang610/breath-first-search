@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING
 
 from longrun.core.data.jurisdictions import route_jurisdictions, unqualified_reason
 from longrun.core.geo.segments import DEFAULT_CORRIDOR_BUFFER_M
+from longrun.core.geo.unmoved import joined
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.pacing.model import eta_at_distance
@@ -39,6 +40,7 @@ from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_a
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.features import RouteFeatures
+    from longrun.core.geo.unmoved import Span
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.features import Feature, FeatureKind, FeatureSet
     from longrun.core.models.geometry import Route, Segment
@@ -246,13 +248,12 @@ def closures(
 
     clock = route_features(name, scan.jurisdictions, route, ctx)
     found: FeatureSet = clock.found
-    for answer in found.answers:
-        result.coverage.append(answer.coverage(name))
+    result.coverage += found.coverage(name)
 
     frame = RouteFrame(route)
     counts: dict[str, dict[str, int]] = {}
     wide = 0
-    points: dict[str, list[tuple[float, Feature]]] = {}
+    points: dict[str, list[_Near]] = {}
 
     for feature in found.features:
         if not vertices(feature.geometry):
@@ -272,14 +273,19 @@ def closures(
         when = clock.to_utc(arrival) if arrival is not None else None
         if beside:
             if when is None or feature.active_at(when):
-                points.setdefault(segment_id, []).append((offset_m, feature))
+                ground = frame.ground(feature.geometry, POINT_REACH_M, cum_m)
+                points.setdefault(segment_id, []).append((offset_m, feature, ground))
             continue
         hard = is_hard(feature, parallel, when)
 
         counts.setdefault(segment_id, {})
         code = "closed_to_pedestrians" if hard else "closure_nearby"
         counts[segment_id][code] = counts[segment_id].get(code, 0) + 1
-        result.flags.append(_flag(segment_id, feature, hard, offset_m))
+        # The ground this is about, so that an edit round it takes it off and one beside it
+        # does not: the works themselves, or as far as they are near enough to be flagged.
+        near = CLOSURE_BUFFER_M if offset_m <= CLOSURE_BUFFER_M else CLOSURE_BUFFER_M * 3
+        ground = frame.ground(feature.geometry, near, cum_m)
+        result.flags.append(_flag(segment_id, feature, hard, offset_m, ground))
 
     result.flags += [_point_flag(segment_id, near) for segment_id, near in points.items()]
     return _summarise(
@@ -297,7 +303,11 @@ def _is_shut_point(feature: Feature) -> bool:
     return len(vertices(feature.geometry)) == 1 and blocks_pedestrians(feature)
 
 
-def _point_flag(segment_id: str, near: list[tuple[float, Feature]]) -> Flag:
+#: How far off a point closure is, the record, and the ground within reach of it.
+_Near = tuple[float, "Feature", "tuple[Span, ...]"]
+
+
+def _point_flag(segment_id: str, near: list[_Near]) -> Flag:
     """One soft note for the closures a segment has a point near and no more.
 
     Michigan, New Mexico and Oklahoma give a closed highway as one coordinate. A route that
@@ -307,18 +317,22 @@ def _point_flag(segment_id: str, near: list[tuple[float, Feature]]) -> Flag:
     permits put a dozen of these beside a downtown block.
     """
     near = sorted(near, key=lambda entry: entry[0])
-    offset_m, feature = near[0]
+    offset_m, feature, _ = near[0]
     more = f"; {len(near) - 1} more like it near here" if len(near) > 1 else ""
     return Flag(
         scorer=name,
         segment_id=segment_id,
         kind=FlagKind.SOFT,
         tier=Tier.COMFORT,
-        severity=round(POINT_SEVERITY * max(f.confidence for _, f in near), 3),
+        severity=round(POINT_SEVERITY * max(f.confidence for _, f, _ in near), 3),
         reason_code="closure_point_nearby",
         detail=f"{feature.detail or feature.category or 'closure'} (given as one point, "
         f"{offset_m:.0f} m from the route, tier {feature.tier}; how far the closure runs is "
         f"not stated, so it may or may not reach the route{more})",
+        # Of several records, so no one of them is what it is about: it stays until every feed
+        # that gave one has answered, on whatever is left of the ground near any of them.
+        ground_m=tuple(joined([span for *_, ground in near for span in ground])),
+        sources=tuple(dict.fromkeys(name for _, f, _ in near for name in f.sources)),
     )
 
 
@@ -357,6 +371,8 @@ def _note_jurisdiction_wide(
             reason_code="closure_jurisdiction_wide",
             detail=f"{detail} (all of {feature.jurisdiction or 'a jurisdiction crossed'}, "
             f"tier {feature.tier})",
+            sources=feature.sources,
+            about=feature.identity,
         )
     )
     return True
@@ -372,7 +388,9 @@ def _eta_for(route: Route, etas: list[datetime] | None, cum_m: float) -> datetim
     return eta_at_distance(route, etas, cum_m) if etas else None
 
 
-def _flag(segment_id: str, feature: Feature, hard: bool, offset_m: float) -> Flag:
+def _flag(
+    segment_id: str, feature: Feature, hard: bool, offset_m: float, ground: tuple[Span, ...]
+) -> Flag:
     detail = feature.detail or feature.category or "closure"
     where = f"{offset_m:.0f} m from the route"
     if hard:
@@ -384,6 +402,9 @@ def _flag(segment_id: str, feature: Feature, hard: bool, offset_m: float) -> Fla
             severity=1.0,
             reason_code="closed_to_pedestrians",
             detail=f"{detail} ({where}, tier {feature.tier})",
+            ground_m=ground,
+            sources=feature.sources,
+            about=feature.identity,
         )
     return Flag(
         scorer=name,
@@ -395,6 +416,9 @@ def _flag(segment_id: str, feature: Feature, hard: bool, offset_m: float) -> Fla
         severity=round(SOFT_SEVERITY * feature.confidence, 3),
         reason_code="closure_nearby",
         detail=f"{detail} ({where}, tier {feature.tier})",
+        ground_m=ground,
+        sources=feature.sources,
+        about=feature.identity,
     )
 
 

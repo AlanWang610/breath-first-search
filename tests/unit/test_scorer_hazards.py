@@ -183,6 +183,23 @@ def test_a_railway_across_the_route_is_flagged_at_grade() -> None:
     assert flag.tier is Tier.COMFORT
 
 
+def test_a_railway_an_out_and_back_crosses_twice_is_on_both_ways() -> None:
+    there = _route().points
+    back = [p.model_copy(update={"cum_dist_m": 880.0 - p.cum_dist_m}) for p in there[-2::-1]]
+    route = Route(id="r", points=[*there, *back])
+    result = _run(_Layers(railways=_lines([{"way_id": 9}], [_crossing_at(4.5)])), route)
+    middles = [sum(span) / 2 for flag in result.flags for span in flag.ground_m]
+    assert sorted({round(at) for at in middles}) == [198, 682]
+
+
+def test_a_street_with_no_tags_is_down_as_unread() -> None:
+    """A tunnel found there before is not taken off it by a pass that could not look."""
+    ways = _lines([{"way_id": 7, "highway": "footway"}], [_crossing_at(0)])
+    result = _run(_Layers(ways=ways))
+    unread = result.unread_m["osm_hazard_tags"]
+    assert (unread[0][0], unread[-1][1]) == pytest.approx((0.0, 440.0))
+
+
 def test_a_railway_running_alongside_the_route_is_not_a_crossing() -> None:
     """The negative control the synthetic golden also carries."""
     alongside = LineString([(LON, LAT + 0.002), (LON + 0.005, LAT + 0.002)])

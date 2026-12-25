@@ -163,6 +163,7 @@ def cell_coverage(
                 detail=(
                     f"{length / 1000:.1f} km with no mapped signal from {start_m / 1000:.1f} km"
                 ),
+                ground_m=((start_m, end_m),),
             )
         )
         worst_gap = max(worst_gap, length)

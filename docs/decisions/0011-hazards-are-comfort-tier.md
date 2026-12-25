@@ -63,7 +63,8 @@ choose to accept. Nothing in §7.6's list makes a route unrunnable on its own.
 * Golden expectations may pin hazard flags at COMFORT, and the tier is deliberate rather
   than inherited.
 * `hazards` produces no hard flags at all, so `gpx_verify` gains no check from it. That is
-  consistent: §7.9's ten checks do not mention hazards.
+  consistent: §7.9's ten checks do not mention hazards. (Not since 2026-12-25: see the addendum on
+  weather warnings.)
 * An NWS alert is issued over a county or a fire-weather zone, so its flag carries
   `segment_id = "route"`. `arbitrate` gives a flag whose segment it does not recognise the
   base position weight of 1.0, which is the right answer for a condition with no position —
@@ -78,6 +79,35 @@ and from 10.8 m/s (24 mph, Beaufort force 6) it is `bridge_high_wind`, soft and 
 the reason above. It is once per bridge, whether or not the bridge has a footway. A long bridge
 with no forecast at the ETA is an unchecked coverage row. The threshold is mean wind over open
 ground, so it is set a step below the force at which walking becomes hard.
+
+## Addendum, 2026-12-25: a weather warning is hard
+
+Scope §8.3 lists "hazards: hard, any". **An NWS flood or red-flag Warning in force while the runner
+is out is now a hard flag in the safety tier. Everything else here stays soft**, for the reason
+above: a cattle grid, a level crossing, a tunnel, a ford or a windy bridge is accepted or run
+round, and one of them must not outrank a day of dangerous heat.
+
+A warning is not like those. It says the flood or the fire weather is happening or is about to; it
+is over the whole route, so nothing on the line puts it right; and it is about a day, which is the
+one thing a runner can change at no cost. So the flag says **"pick another day or another place"**,
+and the plan fails check 12, `no_weather_warning`. Scope §7.9 has ten checks and none is about
+hazards; this is ours, and it is there because a hard flag that no check reads would leave the
+plan verified.
+
+* **Only a Warning.** A Watch says it could happen, an Advisory or a Statement that it is a
+  nuisance. They are notes, under codes of their own (`flood_watch`, `fire_weather_watch`).
+* **Only the hours of the run**, first arrival to last. One in force on the day at another hour is a
+  note, since a later start would be in it. One for another day is not listed.
+* **Until the event ends, not the bulletin.** NWS gives `ends` for the flood and `expires` for the
+  text, which is issued again every few hours. A river in flood until Saturday is on a bulletin
+  that expires tonight. `ends` is read, and a null one is "until further notice".
+* **The last word.** A message that was cancelled, replaced or a test is not a warning.
+* **NWS is asked about the place and not the time.** `/alerts` takes `start` and `end` and reads them
+  as when a warning was *sent*, so asking for tomorrow got nothing under a warning in force until
+  the day after. An answer is held for the day it was asked on.
+* **Nobody answering is a skip**, and so is a date beyond the week NWS can speak for. A warning that
+  could not be asked about again is kept as ADR 0092 says, and read against the new hours: a run
+  moved past its end is not failed by it.
 
 ## What would make us revisit
 

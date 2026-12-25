@@ -36,6 +36,7 @@ from longrun.core.export.course import (
     require_etas,
     select_for_device,
 )
+from longrun.core.geo.gpx import xml_text
 from longrun.core.models.geometry import Route
 from longrun.core.models.routing import Cue
 from longrun.core.models.waypoint import PlanWaypoint, WaypointKind
@@ -66,7 +67,7 @@ TCX_POINT_TYPES = frozenset(
     }
 )
 
-#: Our kinds to that set. Five of the nine have no member and degrade to `Generic`, keeping
+#: Our kinds to that set. Five of the ten have no member and degrade to `Generic`, keeping
 #: their identity in the point's name - a reader loses an icon and keeps the fact.
 TCX_POINT_TYPE: dict[WaypointKind, str] = {
     "water": "Water",
@@ -76,6 +77,7 @@ TCX_POINT_TYPE: dict[WaypointKind, str] = {
     "toilet": "Generic",
     "bailout": "Generic",
     "gate": "Generic",
+    "crossing": "Danger",
     "crew": "Generic",
     "marker": "Generic",
 }
@@ -123,9 +125,7 @@ def tcx_course(
     """
     require_etas(route, etas)
     etas = in_utc(route, etas, utc_offset_hours)
-    kept, notes = select_for_device(
-        course_points(waypoints, cues), route.length_m, max_course_points
-    )
+    kept, notes = select_for_device(course_points(waypoints, cues), max_course_points)
 
     ET.register_namespace("", _NS)
     root = ET.Element(f"{{{_NS}}}TrainingCenterDatabase")
@@ -190,6 +190,9 @@ def tcx_course(
             f"kept in the point's name."
         )
 
+    for element in root.iter():
+        if element.text:
+            element.text = xml_text(element.text)
     ET.indent(root, space="  ")
     body = ET.tostring(root, encoding="unicode", xml_declaration=True)
     return body, notes

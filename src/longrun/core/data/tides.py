@@ -160,6 +160,11 @@ class StationTides(BaseModel):
     def answered(self) -> bool:
         return bool(self.extremes)
 
+    @property
+    def gauge(self) -> str | None:
+        """The station as a source: one gauge's tide is not an answer for another's beach."""
+        return None if self.station is None else f"{SOURCE}:{self.station.id}"
+
     def high_water_conflict(
         self, when: datetime, window_min: float = HIGH_WATER_WINDOW_MIN
     ) -> TideExtreme | None:
@@ -211,12 +216,14 @@ class StationTides(BaseModel):
                     f"{prefix}{self.station.name} ({self.station.id}){distance}: "
                     f"{len(self.extremes)} predicted high and low waters"
                 ),
+                answered=(self.gauge,) if self.gauge else (),
             )
         return CoverageEntry(
             source=SOURCE,
             kind=kind,
             checked=False,
             reason=f"{prefix}{self.reason or 'no tide prediction for this stretch'}",
+            silent=(self.gauge,) if self.gauge else (),
         )
 
 

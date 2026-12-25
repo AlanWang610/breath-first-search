@@ -141,6 +141,12 @@ def test_matching_never_uses_a_lexical_prefix() -> None:
 # --- the fan-out, which is the budget story ---------------------------------
 
 
+def test_an_answer_carries_whose_data_it_was(registry_factory: Any) -> None:
+    modot = FakeAdapter(name="wzdx.modot", jurisdictions=("tiger:state:29",), source="wzdx_modot")
+    (answer,) = registry_factory(modot).fetch("closures", [KCMO], None, DAY).answers
+    assert answer.coverage("closures").providers == ("wzdx_modot",)
+
+
 def test_one_statewide_fetch_covers_every_jurisdiction_inside_it(registry_factory: Any) -> None:
     """`alerts.py`'s insight generalised: a WZDx feed is published per state, so asking it
     once per place crossed asks one question many times and pays HTTP for each."""
@@ -480,6 +486,8 @@ def test_every_declared_entry_point_target_imports() -> None:
 class _Key:
     """An `ApiKey`-shaped credential whose value the test decides."""
 
+    env_var = "LONGRUN_X"
+
     def __init__(self, value: str | None) -> None:
         self._value = value
 
@@ -789,3 +797,47 @@ def test_a_tier_four_reading_carries_its_note_to_the_same_line() -> None:
     registry = AdapterRegistry(SqliteCache(), Budget(), adapters=[], extractor=Reader())
     (answer,) = registry.fetch("closures", [MISSOURI], None, DAY).answers
     assert answer.checked and "read with care" in (answer.reason or "")
+
+
+# --- an adapter that will not load -----------------------------------------------------------
+
+
+def test_an_adapter_that_will_not_load_is_a_silent_feed_and_check_six_does_not_pass(
+    registry_factory: Any,
+) -> None:
+    """What it covers is written in the module that did not load. Until M34 it was named in a
+    log and nowhere else, and the check passed on the word of the feeds that were left."""
+    from longrun.adapters.registry import LoadFailure
+    from longrun.core.models.measurement import ScorerResult
+    from longrun.core.verify.runner import _unanswered
+
+    state = FakeAdapter(name="wzdx.modot", jurisdictions=("tiger:state:29",))
+    broken = LoadFailure(name="city.kc", reason="ImportError: no module named lxml")
+    trails = LoadFailure(name="parks.kc", reason="ImportError", kind="trail_status")
+
+    def unanswered(*failures: LoadFailure) -> list[str]:
+        found = registry_factory(state, failures=failures).fetch("closures", [MISSOURI], None, DAY)
+        result = ScorerResult(name="closures", coverage=found.coverage("closures"))
+        return _unanswered([result], "closures", "closures")
+
+    assert unanswered() == []
+    assert unanswered(broken) == ["no answer from city.kc"]
+    # One that says it reads something else has nothing to do with closures.
+    assert unanswered(trails) == []
+
+
+def test_a_broken_entry_point_is_a_failure_that_says_what_kind_it_was(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from importlib.metadata import EntryPoint
+
+    from longrun.adapters import registry as module
+
+    group = module.ENTRY_POINT_GROUP
+    broken = EntryPoint("city.kc", "longrun.adapters.no_such_module:CLOSURES", group)
+    monkeypatch.setattr("importlib.metadata.entry_points", lambda **_: [broken])
+
+    adapters, failures = module.discover()
+
+    assert not adapters
+    assert [(f.name, f.kind) for f in failures] == [("city.kc", "closures")]

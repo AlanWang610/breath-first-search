@@ -29,6 +29,8 @@ export const PLACE_KINDS: PlaceKind[] = [
   { kind: "crew", label: "Crew points", glyph: "P", shown: true },
   { kind: "hazard", label: "Hazards", glyph: "!", shown: true },
   { kind: "gate", label: "Gates", glyph: "G", shown: true },
+  // The plan counts on crossing there and nowhere else (ADR 0002), so it is never off by default.
+  { kind: "crossing", label: "Cross at the signal", glyph: "S", shown: true },
 ];
 
 export function countPlaces(plan: Plan): Map<string, number> {

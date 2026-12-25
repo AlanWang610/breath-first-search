@@ -20,7 +20,7 @@ force". `RouteAlerts.horizon_days` carries how far ahead the query could see, an
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import COORD_PRECISION, fetch
@@ -70,7 +70,24 @@ class Alert:
     severity: str
     headline: str
     onset: str | None
+    #: When the flood or the fire weather is over, `None` for until further notice. NWS's own
+    #: `ends`, and not its `expires`, which is when this *issue* of the warning is replaced: a
+    #: river that floods until Saturday is on a warning that expires tonight.
     expires: str | None
+    #: The id NWS gives this issue of it, where the answer carried one.
+    ref: str | None = None
+
+    @property
+    def identity(self) -> str:
+        """Which warning this is: NWS's own id, or what it says. Two zones can be under two
+        warnings of one kind."""
+        return self.ref or f"{self.event}: {self.headline}"
+
+    @property
+    def is_warning(self) -> bool:
+        """Whether it is happening or about to, in NWS's own ladder: a watch says it could, and
+        an advisory or a statement that it is a nuisance."""
+        return self.event.strip().lower().endswith("warning")
 
     @property
     def family(self) -> str:
@@ -106,11 +123,11 @@ class RouteAlerts:
 
     @property
     def all_alerts(self) -> list[Alert]:
-        """Deduplicated by event and headline: adjacent sites share a warning zone."""
-        seen: dict[tuple[str, str], Alert] = {}
+        """Each warning once: adjacent sites share a warning zone."""
+        seen: dict[str, Alert] = {}
         for site in self.sites:
             for alert in site.alerts:
-                seen.setdefault((alert.event, alert.headline), alert)
+                seen.setdefault(alert.identity, alert)
         return sorted(seen.values(), key=lambda a: _severity_rank(a.severity))
 
     @property
@@ -126,7 +143,7 @@ def _severity_rank(severity: str) -> int:
 
 
 def alert_args(lat: float, lon: float, day: date) -> dict[str, Any]:
-    """Cache-key inputs, rounded so two nearby sites share a key.
+    """What is asked and for which day, rounded so two nearby sites share a key.
 
     A named function with a stability test, for the reason `forecast.py` gives: the
     cassette is produced through this same path, so a rounding change that nobody noticed
@@ -139,21 +156,43 @@ def alert_args(lat: float, lon: float, day: date) -> dict[str, Any]:
     }
 
 
+def _superseded(properties: dict[str, Any], replaced: set[str]) -> bool:
+    """Whether NWS has taken a message back, replaced it, or never meant it."""
+    return (
+        str(properties.get("messageType") or "").lower() == "cancel"
+        or str(properties.get("status") or "Actual").lower() != "actual"
+        or bool(properties.get("replacedBy"))
+        or str(properties.get("id") or "") in replaced
+    )
+
+
 def parse_alerts(payload: Any) -> list[Alert]:
-    """The alerts we care about, out of a GeoJSON FeatureCollection."""
+    """The alerts we care about, out of a GeoJSON FeatureCollection.
+
+    A warning is issued again every few hours, and called off by one more message. Only the
+    last word on each is one: an earlier issue names hours that have since been changed.
+    """
     out: list[Alert] = []
-    for feature in (payload or {}).get("features") or []:
-        properties = feature.get("properties") or {}
+    found = [f.get("properties") or {} for f in (payload or {}).get("features") or []]
+    replaced = {
+        str(earlier.get("identifier"))
+        for properties in found
+        for earlier in properties.get("references") or []
+    }
+    for properties in found:
         event = str(properties.get("event") or "").strip()
         if not any(word in event.lower() for word in WANTED_EVENTS):
+            continue
+        if _superseded(properties, replaced):
             continue
         out.append(
             Alert(
                 event=event,
                 severity=str(properties.get("severity") or "Unknown"),
                 headline=str(properties.get("headline") or event),
-                onset=properties.get("onset"),
-                expires=properties.get("expires"),
+                onset=properties.get("onset") or properties.get("effective"),
+                expires=properties.get("ends" if "ends" in properties else "expires"),
+                ref=properties.get("id") or None,
             )
         )
     return out
@@ -180,7 +219,7 @@ def _describe(exc: Exception) -> str:
     return describe_failure(exc)
 
 
-def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteAlerts:
+def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date, asked: date) -> SiteAlerts:
     agent = user_agent()
     if agent is None:
         return SiteAlerts(
@@ -196,10 +235,15 @@ def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteAlert
     service = f"{NWS_ROOT}/alerts"
 
     def produce() -> Any:
-        return ask(ctx, service, lambda: _get_json(service, args, headers))
+        # The place and not the day: NWS reads `start` and `end` as when a warning was *sent*,
+        # so asking for tomorrow gave nothing while tonight's flood warning ran to Sunday.
+        # `covers_day` and the hours of the run decide which of them are this run's.
+        return ask(ctx, service, lambda: _get_json(service, {"point": args["point"]}, headers))
 
     try:
-        payload = fetch(ctx.cache, "nws.alerts", args, day, produce)
+        # Held for the day it was asked on: what was in force on Monday says nothing on Friday
+        # about Saturday's run.
+        payload = fetch(ctx.cache, "nws.alerts", args, asked, produce)
     except Exception as exc:  # noqa: BLE001 - one site's failure is not the route's
         return SiteAlerts(site=site, reason=_describe(exc))
     return SiteAlerts(site=site, alerts=parse_alerts(payload))
@@ -226,7 +270,7 @@ def route_alerts(
         return result
 
     for site in sites_for(route, ctx, "alerts", spacing_m=spacing_m, max_points=max_points):
-        result.sites.append(_site_alerts(site, ctx, day))
+        result.sites.append(_site_alerts(site, ctx, day, reference))
     return result
 
 
@@ -236,12 +280,29 @@ def covers_day(alert: Alert, day: date) -> bool | None:
     None rather than True: an alert with an unparseable window is an alert we cannot place,
     and placing it anyway would put a flood warning on a route it may not touch.
     """
-    onset, expires = _parse_time(alert.onset), _parse_time(alert.expires)
+    onset, expires = window(alert)
     if onset is None and expires is None:
         return None
     if onset is not None and onset.date() > day:
         return False
     return not (expires is not None and expires.date() < day)
+
+
+def window(
+    alert: Alert, utc_offset_hours: float | None = None
+) -> tuple[datetime | None, datetime | None]:
+    """When an alert starts and ends, on the runner's own clock when that is known.
+
+    `None` for either is one it does not give, or one that cannot be read.
+    """
+    out: list[datetime | None] = []
+    for said in (alert.onset, alert.expires):
+        when = _parse_time(said)
+        if when is not None and utc_offset_hours is not None and when.tzinfo is not None:
+            local = when.astimezone(UTC) + timedelta(hours=utc_offset_hours)
+            when = local.replace(tzinfo=None)
+        out.append(when)
+    return out[0], out[1]
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -266,4 +327,5 @@ __all__ = [
     "covers_day",
     "parse_alerts",
     "route_alerts",
+    "window",
 ]

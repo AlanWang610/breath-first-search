@@ -93,3 +93,23 @@ def test_no_command_that_plans_writes_over_a_stored_plan_by_itself() -> None:
     for module in ("edit", "metrics", "plan", "refresh", "repair"):
         text = (Path(longrun.cli.__file__).parent / f"{module}.py").read_text(encoding="utf-8")
         assert "model_dump_json" not in text, f"cli/{module}.py writes a plan past store_plan"
+
+
+def test_the_sheet_and_the_course_beside_a_plan_are_that_plans(tmp_path: Path) -> None:
+    """A runner opens the sheet. After an edit it named the old line and the course took it."""
+    path = tmp_path / "plan.json"
+    store_plan(_plan(1), path)
+    assert not (tmp_path / "sheet.md").exists(), "a folder that has none is not given one"
+    for name in ("sheet.md", "course.gpx"):
+        (tmp_path / name).write_text("the old one", encoding="utf-8")
+
+    store_plan(_plan(2), path)
+    assert "2026-09-02" in (tmp_path / "sheet.md").read_text(encoding="utf-8")
+    assert "<trkpt" in (tmp_path / "course.gpx").read_text(encoding="utf-8")
+
+
+def test_a_sheet_beside_a_plan_of_another_name_is_left_alone(tmp_path: Path) -> None:
+    (tmp_path / "sheet.md").write_text("somebody else's", encoding="utf-8")
+    store_plan(_plan(1), tmp_path / "b.json")
+    store_plan(_plan(2), tmp_path / "b.json")
+    assert (tmp_path / "sheet.md").read_text(encoding="utf-8") == "somebody else's"

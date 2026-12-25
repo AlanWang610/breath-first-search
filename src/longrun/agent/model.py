@@ -15,6 +15,7 @@ never its plan.
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -65,12 +66,13 @@ class ModelSettings:
 
     @property
     def missing_reason(self) -> str:
-        # Four: `intent`, `tradeoffs`, `profile_updates`, and tier-4 `extraction`. Scope
+        # Five: `intent`, `tradeoffs`, `profile_updates`, tier-4 `extraction`, and since M34
+        # the imagery `spot_check` (ADR 0083), whose deterministic path is not to look. Scope
         # §4.1's fifth, `questions`, wrote the in-context preference question, and went when
         # the runner decided the planner never asks (ADR 0067). The count is printed on every
         # plan produced without a key, so it has to be counted again whenever one changes.
         return (
-            f"{KEY_ENV_VAR} is not set; the four LLM call sites degrade to their "
+            f"{KEY_ENV_VAR} is not set; the five LLM call sites degrade to their "
             "deterministic paths (ADR 0015)"
         )
 
@@ -129,10 +131,10 @@ def bounded_model(settings: ModelSettings, timeout_s: float = BOUNDED_TIMEOUT_S)
 
 def ask(
     agent: Any,
-    prompt: str,
+    prompt: str | Sequence[Any],
     *,
     budget: Budget | None = None,
-    site: Literal["plan", "extraction"] = "plan",
+    site: Literal["plan", "extraction", "spot_check"] = "plan",
     must: bool = False,
 ) -> Any | None:
     """Run one call at a fixed call site, or return `None`.
@@ -142,8 +144,9 @@ def ask(
     exactly the runs a reader would want to look at.
 
     `site` says which pool pays (M22.2). Tier-4 extraction has its own, so a route through
-    four uncovered parks cannot spend the calls the trade-off sentences need; the four plan
-    sites share the other.
+    four uncovered parks cannot spend the calls the trade-off sentences need, and so has the
+    imagery spot-check (ADR 0083); the plan's own sites share the other. A `prompt` is text,
+    or text and a picture in the sequence pydantic-ai takes.
 
     `must` raises `ModelFailed` instead, for a caller with nothing to say but the answer.
     """
@@ -153,6 +156,8 @@ def ask(
         try:
             if site == "extraction":
                 budget.spend_extraction_call()
+            elif site == "spot_check":
+                budget.spend_spot_check()
             else:
                 budget.spend_model_call()
         except BudgetExceeded:
