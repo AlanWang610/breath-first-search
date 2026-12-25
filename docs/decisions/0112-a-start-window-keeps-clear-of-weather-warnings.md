@@ -1,6 +1,6 @@
 # 0112 — A start window keeps clear of weather warnings
 
-Status: **accepted**, 2026-12-25. Follows [ADR 0069](0069-a-window-is-settled-and-a-time-limit-is-checked.md).
+Status: **accepted**, 2026-12-25. Follows [ADR 0069](0069-the-planner-takes-an-hour-from-the-window-and-says-why.md).
 
 ## Context
 

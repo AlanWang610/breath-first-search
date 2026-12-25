@@ -123,6 +123,7 @@ def open_context(
         # but the import itself is still work nobody asked for on most invocations.
         from longrun.adapters.registry import build_registry
 
+        replay = offline and not _is_own_cache(cache)
         ctx = ScorerContext(
             layers=layers,
             rasters=FileRasterStore(
@@ -134,7 +135,8 @@ def open_context(
             ),
             cache=cache,
             clock=FrozenClock(start_at),
-            made_on=None if offline and not _is_own_cache(cache) else datetime.now().date(),
+            made_on=None if replay else datetime.now().date(),
+            made_at=None if replay else datetime.now(UTC),
             coverage=CoverageManifest(),
             profile=profile,
             budget=budget,

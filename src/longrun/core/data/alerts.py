@@ -562,7 +562,7 @@ def _old(ctx: ScorerContext, args: dict[str, Any], day: date) -> str | None:
         return said
     given = _given_at(ctx, args, day)
     fresh = timedelta(minutes=FRESH_MINUTES[ALERTS_TOOL])
-    if given is None or datetime.now(UTC) - given <= fresh:
+    if given is None or (ctx.made_at is not None and ctx.made_at - given <= fresh):
         return None
     return f"{given:%Y-%m-%d %H:%M}"
 

@@ -69,6 +69,7 @@ def _ctx(tmp: Path, **more: Any) -> ScorerContext:
         profile=load_defaults(),
         budget=Budget(),
         made_on=more.pop("made_on", None),
+        made_at=more.pop("made_at", None),
     )
 
 
@@ -527,10 +528,10 @@ def test_offline_with_ones_own_cache_an_old_answer_is_an_old_answer(
     with SqliteCache(path) as cache:
         _find(tmp_path, day=TODAY, cache=cache)
     with SqliteCache(path, offline=True) as cache:
-        assert _scored(tmp_path, cache, TODAY)[1].status == "passed"
+        assert _scored(tmp_path, cache, TODAY, made_at=datetime.now(UTC))[1].status == "passed"
     _stored(path, f"{datetime.now(UTC) - timedelta(hours=2):%Y-%m-%d %H:%M:%S}")
     with SqliteCache(path, offline=True) as cache:
-        _, check = _scored(tmp_path, cache, TODAY)
+        _, check = _scored(tmp_path, cache, TODAY, made_at=datetime.now(UTC))
     assert check.status == "skipped" and "its last word is from" in str(check.detail)
 
 
@@ -603,7 +604,7 @@ def test_a_plan_made_online_knows_what_day_it_is_made(tmp_path: Path) -> None:
             offline=offline,
             cache_path=tmp_path / "c.sqlite",
         ) as ctx:
-            assert ctx.made_on == made_on
+            assert ctx.made_on == made_on and (ctx.made_at is None) == offline
 
 
 def test_a_plan_made_offline_from_ones_own_cache_is_made_today(
@@ -621,7 +622,7 @@ def test_a_plan_made_offline_from_ones_own_cache_is_made_today(
         profile=load_defaults(),
         offline=True,
     ) as ctx:
-        assert ctx.made_on == TODAY
+        assert ctx.made_on == TODAY and ctx.made_at is not None
 
 
 def test_a_warning_at_another_hour_of_the_window_is_told_of(tmp_path: Path, nws: Nws) -> None:

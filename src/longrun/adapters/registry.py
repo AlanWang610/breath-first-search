@@ -69,7 +69,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.jurisdiction import AdapterInfo, Jurisdiction
 
 #: Adapter fetches one plan may make **per kind** (M17; it was 24 shared across kinds).
-#: Named and reportable in the shape of `alerts.MAX_ALERT_SITES`: beyond it, remaining
+#: Named and reportable in the shape of `alerts.MAX_PLACES`: beyond it, remaining
 #: jurisdictions get a reason rather than a silently truncated answer, and the budget gets
 #: a degradation line. Each tier's fetches run most-covering-first, so what a ceiling drops
 #: is the adapter that answers for least.
