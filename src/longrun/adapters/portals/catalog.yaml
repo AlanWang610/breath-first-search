@@ -149,8 +149,8 @@ adopted:
     covers:
       roads: local
       said: >-
-        A permit is required to perform any construction work within the public right-
-        of-way
+        A permit is required to perform any construction work within the public
+        right-of-way
       at: "https://www.dallasopendata.com/api/views/xd3q-ipis.json"
       read_on: 2026-12-25
     licence: {id: null, read_on: 2026-10-28, from: "https://www.dallasopendata.com/api/views/xd3q-ipis.json"}
@@ -486,7 +486,10 @@ adopted:
 
   # Kansas City, Kansas: the Unified Government's closures (2026-12-25), the lines behind its
   # "Road Closures App - Public". Of the county, because one government runs the city and it.
-  # The permit layer beside it carries its applicants' addresses and is not read.
+  # The permit layer beside it carries its applicants' addresses and is not read. ArcGIS has no
+  # licence id. The item's words are "Copyright 2023 Esri ... Licensed under the Apache License,
+  # Version 2.0" with credit to Esri: those of the solution template it was made from, which say
+  # nothing of the county's data, so no payload is committed.
   - name: portal.arcgis.wyandotte-road-closures
     jurisdiction: tiger:county:20209
     kind: closures

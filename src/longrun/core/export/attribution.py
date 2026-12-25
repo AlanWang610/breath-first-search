@@ -336,7 +336,7 @@ LICENCES: dict[str, SourceLicence] = {
     ),
     "portal_wyandotte": SourceLicence(
         source="portal_wyandotte",
-        licence="no licence declared for the data",
+        licence="none declared for the data; the layer's template is Esri's, Apache 2.0",
         attribution="Road closures: Unified Government of Wyandotte County and Kansas City, Kansas",
     ),
     "portal_atlanta": SourceLicence(
