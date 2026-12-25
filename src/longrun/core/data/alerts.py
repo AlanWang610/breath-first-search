@@ -68,6 +68,14 @@ class Alert:
     headline: str
     onset: str | None
     expires: str | None
+    #: The id NWS gives this issue of it, where the answer carried one.
+    ref: str | None = None
+
+    @property
+    def identity(self) -> str:
+        """Which warning this is: NWS's own id, or what it says. Two zones can be under two
+        warnings of one kind."""
+        return self.ref or f"{self.event}: {self.headline}"
 
     @property
     def family(self) -> str:
@@ -103,11 +111,11 @@ class RouteAlerts:
 
     @property
     def all_alerts(self) -> list[Alert]:
-        """Deduplicated by event and headline: adjacent sites share a warning zone."""
-        seen: dict[tuple[str, str], Alert] = {}
+        """Each warning once: adjacent sites share a warning zone."""
+        seen: dict[str, Alert] = {}
         for site in self.sites:
             for alert in site.alerts:
-                seen.setdefault((alert.event, alert.headline), alert)
+                seen.setdefault(alert.identity, alert)
         return sorted(seen.values(), key=lambda a: _severity_rank(a.severity))
 
     @property
@@ -151,6 +159,7 @@ def parse_alerts(payload: Any) -> list[Alert]:
                 headline=str(properties.get("headline") or event),
                 onset=properties.get("onset"),
                 expires=properties.get("expires"),
+                ref=properties.get("id") or None,
             )
         )
     return out

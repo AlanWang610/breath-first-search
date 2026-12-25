@@ -1,0 +1,305 @@
+"""What a flag is about: all of its ground, every source that says it, and which thing it is.
+
+The cases of review 44, each through the real registry, the real `closures` scorer and
+`rescore_plan` (ADR 0090). `test_kept_sequences.py` asks the same as a property.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from longrun.adapters.base import AdapterResult
+from longrun.adapters.registry import AdapterRegistry
+from longrun.core.data.cache import SqliteCache
+from longrun.core.data.file_store import FileLayerStore, FileRasterStore
+from longrun.core.data.jurisdictions import JurisdictionScan
+from longrun.core.geo.gpx import normalize
+from longrun.core.models.context import Budget, FrozenClock, ScorerContext
+from longrun.core.models.coverage import CoverageManifest
+from longrun.core.models.features import Feature
+from longrun.core.models.geometry import Route
+from longrun.core.models.jurisdiction import Jurisdiction
+from longrun.core.models.measurement import Flag
+from longrun.core.models.plan import Manifest, Plan
+from longrun.core.models.request import PlanRequest
+from longrun.core.plan.edits import splice
+from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.plan.refresh import rescore_plan
+from longrun.core.preferences.store import load_defaults
+from longrun.core.scorers import closures as closures_module
+from longrun.core.scorers import registry
+from longrun.core.scorers.base import unavailable
+from longrun.core.scorers.closures import score as real_closures
+from longrun.core.scorers.registry import SCORERS
+
+START = datetime(2026, 9, 12, 7, 0)
+LAT, LON = 37.7749, -122.4194
+EAST, NORTH = 0.00001137, 0.000008993  # a metre
+
+SF = Jurisdiction(
+    id="tiger:place:0667000", level="place", name="San Francisco", within=("tiger:state:06",)
+)
+CA = Jurisdiction(id="tiger:state:06", level="state", name="California")
+
+Places = list[tuple[float, float]]
+
+
+def _lonlat(x: float, y: float) -> list[float]:
+    return [LON + x * EAST, LAT + y * NORTH]
+
+
+def _route(places: Places) -> Route:
+    raw = [(*reversed(_lonlat(x, y)), 10.0) for x, y in places]
+    return Route(id="r", points=normalize(raw))  # type: ignore[arg-type]
+
+
+def _along(start: float, end: float, y: float = 0.0) -> Places:
+    count = max(round(abs(end - start) / 40), 1)
+    return [(start + (end - start) * i / count, y) for i in range(count + 1)]
+
+
+def _closure(geometry: dict[str, Any], detail: str = "works") -> Feature:
+    return Feature(
+        kind="closures",
+        category="full-closure",
+        geometry=geometry,
+        tier=1,
+        confidence=0.95,
+        start=START - timedelta(days=2),
+        end=START + timedelta(days=20),
+        detail=detail,
+    )
+
+
+def _shut(*places: tuple[float, float], detail: str = "works") -> Feature:
+    points = [_lonlat(*place) for place in places]
+    if len(points) == 1:
+        return _closure({"type": "Point", "coordinates": points[0]}, detail)
+    return _closure({"type": "LineString", "coordinates": points}, detail)
+
+
+class Feed:
+    kind: Any = "closures"
+    tier: Any = 1
+
+    def __init__(self, name: str, where: Jurisdiction, records: list[Feature]) -> None:
+        self.name, self.source, self.jurisdictions = name, name.replace(".", "_"), (where.id,)
+        self.records, self.up = records, True
+
+    def fetch(self, *_: Any) -> AdapterResult:
+        return AdapterResult(features=self.records) if self.up else AdapterResult(reason="HTTP 500")
+
+
+class Desk:
+    """Scores a line with some feeds, and again with them as they then are."""
+
+    def __init__(self, tmp: Path, *feeds: Feed) -> None:
+        self.tmp, self.feeds = tmp, feeds
+
+    def context(self) -> ScorerContext:
+        cache, budget = SqliteCache(offline=True), Budget()
+        return ScorerContext(
+            layers=FileLayerStore(self.tmp),
+            rasters=FileRasterStore(self.tmp),
+            cache=cache,
+            clock=FrozenClock(START),
+            coverage=CoverageManifest(),
+            profile=load_defaults(),
+            budget=budget,
+            features=AdapterRegistry(cache, budget, adapters=list(self.feeds)),  # type: ignore[arg-type]
+        )
+
+    def first(self, route: Route) -> Plan:
+        request = PlanRequest(mode="repair", date=START.date(), start_time=START.time())
+        ctx, manifest = self.context(), Manifest()
+        scored = score_once(route, request, ctx, start_at=START, manifest=manifest)
+        return build_plan(
+            scored, request, profile=ctx.profile, coverage=scored.coverage, manifest=manifest
+        )
+
+    def again(self, plan: Plan, route: Route | None = None, **more: Any) -> Plan:
+        asked = {"only": set(SCORERS), "start_at": START, **more}
+        return rescore_plan(plan, self.context(), route=route, **asked).plan
+
+
+@pytest.fixture(autouse=True)
+def only_closures(monkeypatch: pytest.MonkeyPatch) -> None:
+    load = {SCORERS["closures"]: real_closures}
+    monkeypatch.setattr(
+        registry, "load_scorer", lambda path: load.get(path, lambda *_: unavailable("x", "none"))
+    )
+    scan = JurisdictionScan([CA, SF], boundaries_checked=True, parks_checked=True)
+    monkeypatch.setattr(closures_module, "route_jurisdictions", lambda *_: scan)
+
+
+def _flags(plan: Plan) -> list[Flag]:
+    return plan.result("closures").flags  # type: ignore[union-attr]
+
+
+def _six(plan: Plan) -> str:
+    return next(c.status for c in plan.verify.results if c.number == 6)  # type: ignore[union-attr]
+
+
+def _round(plan: Plan, start: float, end: float, off: float = 150.0) -> Route:
+    """The line with a stretch of it moved off the street."""
+    ground = [p for p in plan.route.points if start <= p.cum_dist_m <= end]
+    raw = [(p.lat + off * NORTH, p.lon, None) for p in ground]
+    return splice(plan.route, start, end, Route(id="n", points=normalize(raw)))
+
+
+OUT_AND_BACK = _along(0, 1000) + _along(1000, 0)[1:]
+
+
+# --- all of the ground -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("span", [(400, 600), (1400, 1600)], ids=["way out", "way back"])
+def test_a_closure_on_an_out_and_back_is_on_both_ways(tmp_path: Path, span: Any) -> None:
+    feed = Feed("city.sf", SF, [_shut((500, 0))])
+    desk = Desk(tmp_path, feed)
+    plan = desk.first(_route(OUT_AND_BACK))
+    feed.up = False
+    once = desk.again(plan, _round(plan, *span))
+    assert len(_flags(once)) == 1
+    ends = [(900, 1100), (100, 300)]  # what is left of the line where nothing is shut
+    assert len(_flags(desk.again(once, _round(once, *ends[span[0] == 1400])))) == 1
+
+
+def test_a_closure_goes_when_the_line_has_left_it_on_both_ways(tmp_path: Path) -> None:
+    feed = Feed("city.sf", SF, [_shut((500, 0))])
+    desk = Desk(tmp_path, feed)
+    plan = desk.first(_route(OUT_AND_BACK))
+    feed.up = False
+    once = desk.again(plan, _round(plan, 1400, 1600))
+    gone = desk.again(once, _round(once, 400, 600))
+    assert _flags(gone) == [] and _six(gone) == "skipped"
+
+
+def test_a_shut_street_left_and_joined_again_is_shut_on_both_sides(tmp_path: Path) -> None:
+    feed = Feed("city.sf", SF, [_shut((0, 0), (2000, 0))])
+    desk = Desk(tmp_path, feed)
+    street = [(x, 55.0 if x == 520 else y) for x, y in _along(0, 2000)]
+    plan = desk.first(_route(street))
+    assert _six(plan) == "failed"
+    feed.up = False
+    once = desk.again(plan, _round(plan, 0.5, 495))
+    assert len(_flags(once)) == 1 and _six(once) == "failed"
+
+
+def test_ground_left_of_a_shut_street_is_not_whittled_to_one_stretch(tmp_path: Path) -> None:
+    feed = Feed("city.sf", SF, [_shut((0, 0), (2000, 0))])
+    desk = Desk(tmp_path, feed)
+    plan = desk.first(_route(_along(0, 380) + _along(400, 800, 80) + _along(820, 1600)))
+    feed.up = False
+    for span in ((560, 640), (100, 300), (1000, 1200)):
+        plan = desk.again(plan, _round(plan, *span))
+        assert _six(plan) == "failed", span
+
+
+def test_a_closed_area_is_all_of_the_line_inside_it(tmp_path: Path) -> None:
+    ring = [(100, -300), (1000, -300), (1000, 300), (100, 300), (100, -300)]
+    area = {"type": "Polygon", "coordinates": [[_lonlat(*p) for p in ring]]}
+    feed = Feed("city.sf", SF, [_closure(area)])
+    desk = Desk(tmp_path, feed)
+    plan = desk.first(_route(_along(0, 1600)))
+    assert len(_flags(plan)) == 1
+    feed.up = False
+    for span in ((50, 400), (800, 1200)):
+        plan = desk.again(plan, _round(plan, *span, off=600.0))
+        assert len(_flags(plan)) == 1, span
+
+
+# --- every source that says it ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("quiet", [0, 1], ids=["city quiet", "state quiet"])
+def test_a_record_two_feeds_publish_waits_for_each_of_them(tmp_path: Path, quiet: int) -> None:
+    shut = _shut((400, 0), (600, 0))
+    feeds = [Feed("city.sf", SF, [shut]), Feed("wzdx.state", CA, [shut])]
+    desk = Desk(tmp_path, *feeds)
+    plan = desk.first(_route(_along(0, 1600)))
+    silent, other = feeds[quiet], feeds[1 - quiet]
+    silent.up = False
+    plan = desk.again(plan)
+    (flag,) = _flags(plan)
+    assert set(flag.sources) == {"city.sf", "wzdx.state"}
+    other.records = []
+    plan = desk.again(plan)
+    (flag,) = _flags(plan)
+    assert flag.sources == (silent.name,), "the other has said it is gone"
+    assert _six(plan) == "failed"
+    silent.up, silent.records, other.up = True, [], False
+    plan = desk.again(plan)
+    assert _flags(plan) == [] and _six(plan) == "skipped"
+    other.up = True
+    assert _six(desk.again(plan)) == "passed"
+
+
+def test_a_route_wholly_inside_a_closed_area_is_flagged_for_all_of_it(tmp_path: Path) -> None:
+    ring = [(-900, -900), (2500, -900), (2500, 900), (-900, 900), (-900, -900)]
+    area = {"type": "Polygon", "coordinates": [[_lonlat(*p) for p in ring]]}
+    plan = Desk(tmp_path, Feed("city.sf", SF, [_closure(area)])).first(_route(_along(0, 1600)))
+    (flag,) = _flags(plan)
+    ((start, end),) = flag.ground_m
+    assert (start, end) == pytest.approx((0.0, plan.route.length_m), abs=1.0)
+
+
+# --- a line with laps ------------------------------------------------------------------------
+
+
+def test_a_block_taken_out_of_one_lap_leaves_the_rest_of_that_lap(tmp_path: Path) -> None:
+    """The rest of the first lap was taken for the third, and what was on it went unsaid."""
+    feed = Feed("city.sf", SF, [_shut((800, 0), (900, 0))])
+    desk = Desk(tmp_path, feed)
+    plan = desk.first(_route(OUT_AND_BACK + _along(0, 1000)[1:]))
+    assert len(_flags(plan)[0].ground_m) == 3
+    feed.up = False
+    way_out = _round(plan, 300, 500)
+    more = way_out.length_m - plan.route.length_m
+    both = plan.model_copy(update={"route": way_out})
+    once = desk.again(plan, _round(both, 2300 + more, 2500 + more))
+    (flag,) = _flags(once)
+    middles = [sum(span) / 2 for span in flag.ground_m]
+    assert middles == pytest.approx([850 + more, 1150 + more, 2850 + 2 * more], abs=15.0)
+
+
+def test_a_lap_added_past_a_shut_street_meets_it_again(tmp_path: Path) -> None:
+    feed = Feed("city.sf", SF, [_shut((500, 0))])
+    desk = Desk(tmp_path, feed)
+    plan = desk.first(_route(OUT_AND_BACK))
+    feed.up = False
+    laps = desk.again(plan, _route(OUT_AND_BACK + _along(0, 1000)[1:]))
+    (flag,) = _flags(laps)
+    assert len(flag.ground_m) == 3
+    # And round it on both of the first two, it is still met on the last.
+    once = desk.again(laps, _round(laps, 1400, 1600))
+    assert len(_flags(desk.again(once, _round(once, 400, 600)))) == 1
+
+
+# --- who is still waited for -----------------------------------------------------------------
+
+
+def test_a_feed_is_waited_for_through_two_passes_that_could_not_ask_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second failed for the reason the first did, and that was taken for no news."""
+    city = Feed("city.sf", SF, [])
+    desk = Desk(tmp_path, city, Feed("wzdx.state", CA, []))
+    plan = desk.first(_route(_along(0, 1600)))
+    assert _six(plan) == "passed"
+    with monkeypatch.context() as patch:
+        nowhere = JurisdictionScan([], parks_checked=True, reasons=["no boundaries layer"])
+        patch.setattr(closures_module, "route_jurisdictions", lambda *_: nowhere)
+        # Edited each time, all of it, so that no kept measurement says who was asked.
+        plan = desk.again(plan, _route(_along(0, 1600, 200)))
+        plan = desk.again(plan, _route(_along(0, 1600, 400)))
+        assert _six(plan) == "skipped"
+    city.up = False
+    plan = desk.again(plan)
+    assert _six(plan) == "skipped", "the city has not been heard since"
+    city.up = True
+    assert _six(desk.again(plan)) == "passed"

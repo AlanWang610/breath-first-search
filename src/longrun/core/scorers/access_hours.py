@@ -98,6 +98,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from longrun.core.data.features import RouteFeatures
     from longrun.core.data.tides import StationTides, TideExtreme
+    from longrun.core.geo.unmoved import Span
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.features import Feature, FeatureKind
     from longrun.core.models.geometry import Route, Segment
@@ -291,8 +292,9 @@ def _gates(
                     severity=round(severity * confidence, 3),
                     reason_code=code,
                     detail=f"{label} ({where}, tier {first.tier})",
-                    span_m=ground,
+                    ground_m=ground,
                     sources=tuple(dict.fromkeys(s for rule in rules for s in rule.sources)),
+                    about=_gate(first),
                 )
             )
             # Only where it flagged. A gate that is open when the runner reaches it is not
@@ -319,17 +321,20 @@ def _by_gate(features: list[Feature]) -> list[list[Feature]]:
     or a standing rule and a dated exception. Read one at a time, the first said "closed"
     at 14:00 of a gate the second had open - so rules are grouped by what they are about,
     the agency, the name and the place, and the gate is judged on all of them (M18)."""
-    import json
-
-    groups: dict[tuple[str, str, str], list[Feature]] = {}
+    groups: dict[str, list[Feature]] = {}
     for feature in features:
-        key = (
-            feature.jurisdiction or "",
-            feature.name or feature.detail or feature.category or "",
-            json.dumps(feature.geometry, sort_keys=True),
-        )
-        groups.setdefault(key, []).append(feature)
+        groups.setdefault(_gate(feature), []).append(feature)
     return list(groups.values())
+
+
+def _gate(feature: Feature) -> str:
+    """Which gate a rule is about: whose it is, what it is called and where it is."""
+    import json
+    from hashlib import sha1
+
+    called = feature.name or feature.detail or feature.category or ""
+    said = json.dumps([feature.jurisdiction or "", called, feature.geometry], sort_keys=True)
+    return sha1(said.encode()).hexdigest()[:16]
 
 
 def _gate_state(
@@ -462,7 +467,7 @@ def _tides(
                 # rule and its reason: a flag per segment would let a 2 km beach outweigh a
                 # worse 300 m causeway purely by covering more of them.
                 detail=f"{stretch.length_m / 1000:.2f} km of {stretch.kind} ground, {detail}",
-                span_m=(stretch.cum_start_m, stretch.cum_end_m),
+                ground_m=((stretch.cum_start_m, stretch.cum_end_m),),
                 sources=(tides.gauge,) if tides.answered and tides.gauge else (),
             )
         )
@@ -517,9 +522,9 @@ def _stretch_conflict(
 
 def _places(
     feature: Feature, frame: RouteFrame, route: Route, scan: JurisdictionScan
-) -> list[tuple[float, float, LatLon, tuple[float, float]]]:
-    """Where a gate's rules are tested: along the route, how far off, where on a map, and the
-    stretch of route the gate is for.
+) -> list[tuple[float, float, LatLon, tuple[Span, ...]]]:
+    """Where a gate's rules are tested: along the route, how far off, where on a map, and all
+    of the route the gate is for.
 
     A gate with a geometry is one place, or none past `GATE_REACH_M`. A rule for a whole
     park (`{}` geometry) is tested where the route **enters** each of that agency's parks
@@ -535,10 +540,12 @@ def _places(
         if offset_m > GATE_REACH_M:
             return []
         lon, lat = coords[0]
-        return [(cum_m, offset_m, LatLon(lat=lat, lon=lon), frame.beside(coords, GATE_REACH_M))]
+        ground = frame.ground(feature.geometry, GATE_REACH_M, cum_m)
+        return [(cum_m, offset_m, LatLon(lat=lat, lon=lon), ground)]
     # The longest run from each entry: two units of one agency can begin at one place.
-    runs = dict(sorted(scan.spans.get(feature.jurisdiction or "", ()))) or {0.0: 0.0}
-    return [(start, 0.0, _point_at(route, start), (start, end)) for start, end in runs.items()]
+    # With no run on record the park could be under any of the route.
+    runs = dict(sorted(scan.spans.get(feature.jurisdiction or "", ()))) or {0.0: route.length_m}
+    return [(start, 0.0, _point_at(route, start), ((start, end),)) for start, end in runs.items()]
 
 
 def _point_at(route: Route, cum_m: float) -> LatLon:

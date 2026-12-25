@@ -23,7 +23,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from longrun.core.geo.projections import bbox_of
-from longrun.core.geo.unmoved import LEFT_M, Piece, Span, joined, unmoved_pieces, within
+from longrun.core.geo.unmoved import (
+    LEFT_M,
+    Ground,
+    Piece,
+    Span,
+    joined,
+    shared,
+    unmoved_pieces,
+    within,
+)
 from longrun.core.models.geometry import Corridor, Route, Segment
 from longrun.core.models.request import LockedRange
 
@@ -215,10 +224,12 @@ class SegmentMap:
     #: One line, drawn or cut twice. Everything is still about this ground, whole-route totals
     #: included, and `onto` says which piece of the new cut holds most of each old one.
     same_line: bool = False
-    #: The ground both lines run over: `geo.unmoved`.
+    #: The ground both lines run over, with what the new one runs again: `geo.unmoved`.
     pieces: tuple[Piece, ...] = ()
     old: Mapping[str, Span] = field(default_factory=dict)
     new: tuple[Segment, ...] = ()
+    #: How much of the new line is not in `pieces`, so that nothing stored is about it.
+    new_ground_m: float = 0.0
 
     def __contains__(self, old_id: str) -> bool:
         """Whether `old_id` named a segment of the segmentation this map came from.
@@ -229,32 +240,26 @@ class SegmentMap:
         """
         return old_id in self.onto or old_id in self.lost
 
-    def place(self, old_id: str, span: Span | None = None) -> tuple[str, Span | None] | None:
-        """Where a flag on `old_id` is now, or `None` when what it was about is gone.
+    def place(self, old_id: str, ground: Sequence[Span] = ()) -> tuple[str, Ground] | None:
+        """Where a flag on `old_id` is now and on what, or `None` when none of that is left.
 
-        `span` is the ground the flag is about, along the old line, when that is not its
-        segment: a closure is one place in 250 m of street, and a tide covers a kilometre of
-        them. The answer has it along the new line. A flag about the whole route stays on it
-        for as long as any of the old ground does.
+        `ground` is every stretch of the old line the flag is about, which is its segment when
+        it does not say. A flag about the whole route stays on it for as long as any of the old
+        ground does.
         """
         segment = self.old.get(old_id)
-        if segment is None and span is None:
-            return (old_id, None) if self.pieces else None
-        about = span or segment
-        assert about is not None
-        left = within(self.pieces, about)
+        about = tuple(ground) or ((segment,) if segment else ())
+        if not about:
+            return (old_id, ()) if self.pieces else None
+        left = joined([part for span in about for part in within(self.pieces, span)])
         if not left:
             return None
-        whole = (min(s for s, _ in left), max(e for _, e in left))
         if segment is None:
-            return old_id, whole
+            return old_id, tuple(left)
         # On the segment it was put on, while any of that is left: a stretch is flagged once,
         # where it begins.
-        own = within(self.pieces, (max(about[0], segment[0]), min(about[1], segment[1])))
-        landed = _holding(own or left[:1], self.new)
-        # A place on the line and not the whole piece it is now in, when only part of it was.
-        said = whole if span is not None or old_id not in self.measures else None
-        return landed.id, said
+        own = [part for span in shared(about, [segment]) for part in within(self.pieces, span)]
+        return home(own or left[:1], self.new).id, tuple(left)
 
     def along(self, old_m: float) -> float | None:
         """Where a place on the old line is along the new one, or `None` when it is gone."""
@@ -293,7 +298,8 @@ def map_segments(
         same = {segment.id: segment.id for segment in old}
         return SegmentMap(moved=False, onto=same, measures=same)
 
-    pieces = unmoved_pieces(old_route, new_route)
+    everywhere = unmoved_pieces(old_route, new_route)
+    pieces = tuple(piece for piece in everywhere if not piece.again)
     ground = joined([(p.new_start_m, p.new_end_m) for p in pieces])
     same_line = _all_of(old_route, new_route, pieces)
     onto: dict[str, str] = {}
@@ -302,13 +308,18 @@ def map_segments(
     lost: list[str] = []
     whole = [segment for segment in new if _covered(segment, ground)]
     for segment in old:
-        left = within(pieces, (segment.cum_start_m, segment.cum_end_m))
+        stretch = (segment.cum_start_m, segment.cum_end_m)
+        left = within(pieces, stretch)
         if not left:
-            lost.append(segment.id)
+            # Off the line where it was, and what is on that street may be met later on it.
+            if later := within(everywhere, stretch):
+                onto[segment.id] = home(later, new).id
+            else:
+                lost.append(segment.id)
             continue
-        onto[segment.id] = _holding(left, new).id
+        onto[segment.id] = home(left, new).id
         if whole:
-            best = _holding(left, whole)
+            best = home(left, whole)
             held = _shared(left, best)
             if not same_line and not _same_ground(segment, best, held):
                 continue
@@ -320,9 +331,10 @@ def map_segments(
         measures={was: now for now, (_, was) in spoken.items()},
         lost=tuple(lost),
         same_line=same_line,
-        pieces=pieces,
+        pieces=everywhere,
         old={s.id: (s.cum_start_m, s.cum_end_m) for s in old},
         new=tuple(new),
+        new_ground_m=0.0 if same_line else new_route.length_m - sum(b - a for a, b in ground),
     )
 
 
@@ -376,7 +388,7 @@ def _shared(spans: Sequence[Span], segment: Segment) -> float:
     )
 
 
-def _holding(spans: Sequence[Span], segments: Sequence[Segment]) -> Segment:
+def home(spans: Sequence[Span], segments: Sequence[Segment]) -> Segment:
     """The segment that holds most of some stretches, or the one a single place is in."""
     near: dict[int, Segment] = {}
     for start, end in spans:

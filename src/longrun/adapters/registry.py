@@ -28,7 +28,6 @@ not become an ImportError traceback because somebody's third-party adapter is br
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
@@ -728,25 +727,14 @@ def _from(source: str, features: Iterable[Feature]) -> list[Feature]:
 def _distinct(features: list[Feature]) -> list[Feature]:
     """Each record once, however many peers published it (M17).
 
-    Identity is the content - kind, category, geometry, window and description - rather
-    than `ref`, because two publishers' id spaces are their own: an aggregator republishing
-    a state feed may keep the ids or mint new ones, and two unrelated feeds may both have a
-    `1`. The description is in the key because two notices read off one page can share a
-    jurisdiction-wide geometry and have no window, and are still two notices.
+    Which ones are the same is `Feature.identity`.
 
     The one kept says who all of them were: a record is gone when each of them has dropped it.
     """
-    seen: dict[tuple[Any, ...], int] = {}
+    seen: dict[str, int] = {}
     out: list[Feature] = []
     for feature in features:
-        key = (
-            feature.kind,
-            feature.category,
-            json.dumps(feature.geometry, sort_keys=True, default=str),
-            feature.start,
-            feature.end,
-            feature.detail,
-        )
+        key = feature.identity
         if key not in seen:
             seen[key] = len(out)
             out.append(feature)

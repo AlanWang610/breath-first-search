@@ -270,7 +270,7 @@ def crossings(
                         f"{cum_m / 1000:.2f} km"
                         + (f", posted {speed_kph:.0f} kph" if speed_kph is not None else "")
                     ),
-                    span_m=(cum_m, cum_m),
+                    ground_m=route_frame.passes(point.x, point.y),
                 )
             )
 

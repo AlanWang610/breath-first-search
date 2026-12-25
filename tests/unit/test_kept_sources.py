@@ -177,7 +177,7 @@ class World:
             )
             segment = segment_at(segments, along)
             if away < 30 and segment is not None:
-                said = {"detail": f"{code} at {place:.0f}", "span_m": (along, along)}
+                said = {"detail": f"{code} at {place:.0f}", "ground_m": ((along, along),)}
                 out.append(Flag(segment_id=segment.id, reason_code=code, **base, **said))
         return out
 
@@ -286,9 +286,9 @@ def test_a_flag_goes_with_its_ground_or_with_its_own_sources_word(
             assert (key in now) is stays, (sorted(silent), key)
         for flag in _flags(after):
             # On the segment that has its ground now, which is not the one of the same number.
-            if flag.span_m is not None:
+            if flag.ground_m:
                 start, end = ends[flag.segment_id]
-                assert start - 1 <= flag.span_m[1] and flag.span_m[0] <= end + 1
+                assert any(start - 1 <= b and a <= end + 1 for a, b in flag.ground_m)
         assert after.verify is not None
         for check in after.verify.results:
             if check.number in CHECKS and check.status == "passed":
@@ -386,7 +386,10 @@ def test_a_plan_stored_before_flags_named_their_source_keeps_them_all(
     """It knows whose licence each answer was under, and not whose flag is whose."""
     before = _first(world, tmp_path)
     for result in before.results:
-        result.flags = [f.model_copy(update={"sources": (), "span_m": None}) for f in result.flags]
+        result.flags = [
+            f.model_copy(update={"sources": (), "ground_m": (), "about": None})
+            for f in result.flags
+        ]
         result.coverage = [
             e.model_copy(update={"answered": (), "silent": ()}) for e in result.coverage
         ]
@@ -469,7 +472,11 @@ def test_every_real_flag_on_ground_an_edit_left_alone_is_accounted_for(
             assert now is not None
             heard = {name for e in now.coverage for name in (*e.heard, e.subject) if e.checked}
             for flag in result.flags:
-                left = within(pieces, flag.span_m or was[flag.segment_id])
+                left = [
+                    part
+                    for span in flag.ground_m or (was[flag.segment_id],)
+                    for part in within(pieces, span)
+                ]
                 if not left or (not now.kept and set(flag.sources) <= heard):
                     continue
                 asked += 1

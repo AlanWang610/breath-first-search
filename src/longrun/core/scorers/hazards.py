@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.segments import corridor
-from longrun.core.models.coverage import CoverageEntry
+from longrun.core.models.coverage import CoverageEntry, part_of
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import (
     Flag,
@@ -42,6 +42,7 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.scorers._common import (
+    PLACE_M,
     ROUTE_SUMMARY_ID,
     WAYS_LAYER,
     RouteFrame,
@@ -53,6 +54,8 @@ from longrun.core.scorers.base import record_coverage
 from longrun.core.scorers.crossings import NODES_LAYER, wgs84_line
 
 if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.data.alerts import Alert, SiteAlerts
+    from longrun.core.geo.unmoved import Span
     from longrun.core.models.context import ScorerContext
 
 name = "hazards"
@@ -139,7 +142,14 @@ def has_walkway(tags: dict[str, Any]) -> bool | None:
     return None
 
 
-def _flag(segment_id: str, code: str, detail: str, at_m: float | None) -> Flag:
+def _flag(
+    segment_id: str,
+    code: str,
+    detail: str,
+    ground: tuple[Span, ...],
+    sources: tuple[str, ...] = (),
+    about: str | None = None,
+) -> Flag:
     return Flag(
         scorer=name,
         segment_id=segment_id,
@@ -150,7 +160,9 @@ def _flag(segment_id: str, code: str, detail: str, at_m: float | None) -> Flag:
         severity=SEVERITY_BY_CODE[code],
         reason_code=code,
         detail=detail,
-        span_m=None if at_m is None else (at_m, at_m),
+        ground_m=ground,
+        sources=sources,
+        about=about,
     )
 
 
@@ -184,10 +196,17 @@ def hazards(
         *,
         at: LatLon | None = None,
         cum_m: float | None = None,
+        within_m: float = PLACE_M,
+        sources: tuple[str, ...] = (),
+        about: str | None = None,
     ) -> None:
         counts.setdefault(segment_id, {})
         counts[segment_id][code] = counts[segment_id].get(code, 0) + 1
-        result.flags.append(_flag(segment_id, code, detail, cum_m))
+        ground: tuple[Span, ...] = ()
+        if at is not None and cum_m is not None:
+            # Every time the route goes by it: a line back over its own track meets it twice.
+            ground = frame.passes(at.lon, at.lat, within_m) or ((cum_m, cum_m),)
+        result.flags.append(_flag(segment_id, code, detail, ground, sources, about))
         # The intersection points were computed here from M1 and survived only inside the
         # flag's prose, so a stored plan could say "crosses a railway at 2.31 km" and could
         # not put a marker on it (scope 9). An area hazard - an NWS alert over a county -
@@ -223,6 +242,8 @@ def hazards(
         for segment in segments:
             tags = segment_tags(segment, by_way)
             if tags is None:
+                unread = result.unread_m.setdefault("osm_hazard_tags", [])
+                unread.append((segment.cum_start_m, segment.cum_end_m))
                 continue
             where = f"{segment.cum_start_m / 1000:.2f} km"
             if _set(tags, "tunnel"):
@@ -476,6 +497,7 @@ def _grids(
             f"cattle grid at {cum_m / 1000:.2f} km",
             at=LatLon(lat=geometry.y, lon=geometry.x),
             cum_m=cum_m,
+            within_m=POINT_RADIUS_M,
         )
     return found
 
@@ -555,19 +577,33 @@ def _alerts(route: Route, ctx: ScorerContext, day: date, result: ScorerResult, r
         if covers_day(alert, day) is not True:
             continue
         code = "flood_warning" if alert.family == "flood" else "fire_weather_warning"
-        record(ROUTE_SUMMARY_ID, code, f"{alert.event}: {alert.headline}")
+        record(
+            ROUTE_SUMMARY_ID,
+            code,
+            f"{alert.event}: {alert.headline}",
+            sources=tuple(_site(site) for site in found.sites if _gave(site, alert)),
+            about=alert.identity,
+        )
 
     # A warning is issued for a zone, and the point that did not answer may be in another one.
-    # The answer stands, and does not speak for a warning an earlier pass was given.
-    partial = any(not site.answered for site in found.sites)
+    # So each point is a source of its own, and speaks for the warnings it was given.
     result.coverage.append(
         CoverageEntry(
             source="nws_alerts",
             kind="warnings",
             checked=True,
-            silent=("warnings",) if partial else (),
+            answered=tuple(dict.fromkeys(_site(s) for s in found.sites if s.answered)),
+            silent=tuple(dict.fromkeys(_site(s) for s in found.sites if not s.answered)),
         )
     )
+
+
+def _gave(asked: SiteAlerts, alert: Alert) -> bool:
+    return any(each.identity == alert.identity for each in asked.alerts)
+
+
+def _site(asked: SiteAlerts) -> str:
+    return part_of("warnings", f"{asked.site.lat},{asked.site.lon}")
 
 
 score = hazards

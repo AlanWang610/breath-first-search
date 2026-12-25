@@ -19,6 +19,7 @@ These tests are about the two ways that goes wrong and the one way it does not:
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 import pytest
 
@@ -293,6 +294,61 @@ def test_a_waypoint_past_the_edit_gets_the_new_kilometre_mark_and_one_under_it_g
     assert carried.waypoints[1].cum_dist_m == pytest.approx(new_route.length_m - 50.0, abs=1.0)
     assert carried.regrounded is not None
     assert carried.regrounded.waypoints_dropped == 1
+
+
+def _one_flag(segment_id: str, **more: Any) -> ScorerResult:
+    flag = Flag(
+        scorer="hazards",
+        segment_id=segment_id,
+        kind=FlagKind.SOFT,
+        tier=Tier.COMFORT,
+        severity=0.5,
+        reason_code="tunnel",
+        **more,
+    )
+    return ScorerResult(name="hazards", flags=[flag])
+
+
+def test_a_flag_on_a_segment_cut_smaller_is_on_all_the_pieces_of_it() -> None:
+    """One line cut another way: a flag that says only its segment was put on one of the new
+    pieces, and an edit of that piece took it off a street that was still half there."""
+    route, new_route = _measured(_east()), _detoured()
+    long = segment_route(route, max_len_m=1100.0)
+    short, new = segment_route(route, max_len_m=150.0), segment_route(new_route)
+
+    recut = carry(_one_flag(long[0].id), MEASURED_AT, map_segments(route, long, route, short))
+    ((start, end),) = recut.flags[0].ground_m
+    assert (start, end) == pytest.approx((long[0].cum_start_m, long[0].cum_end_m), abs=1.0)
+
+    after = carry(recut, MEASURED_AT, map_segments(route, short, new_route, new))
+    ((start, end),) = after.flags[0].ground_m
+    assert (start, end) == pytest.approx((0.0, route.points[9].cum_dist_m), abs=5.0)
+
+
+def test_a_place_that_marks_a_flag_goes_where_the_flag_goes() -> None:
+    """To the way back when the way out was edited, and off the map with it."""
+    out = _east(10)
+    route = _measured(out + out[-2::-1])
+    jog = [(BASE_LAT + 0.0015, lon) for _, lon in out[3:7]]
+    once = _measured(out[:3] + jog + out[7:] + out[-2::-1])
+    twice = _measured(out[:3] + jog + out[7:] + out[-2:6:-1] + jog[::-1] + out[2::-1])
+    there, back = route.points[5].cum_dist_m, route.points[13].cum_dist_m
+    cut = [segment_route(line, max_len_m=250.0) for line in (route, once, twice)]
+    under = next(s.id for s in cut[0] if s.cum_start_m <= there < s.cum_end_m)
+    stored = _one_flag(under, ground_m=((there - 2, there + 2), (back - 2, back + 2)))
+    mark = {"lat": BASE_LAT, "lon": out[5][1]}
+    stored.waypoints = [
+        PlanWaypoint(
+            position=mark, kind="hazard", label="tunnel", cum_dist_m=there, scorer="hazards"
+        )
+    ]
+
+    first = carry(stored, MEASURED_AT, map_segments(route, cut[0], once, cut[1]))
+    (flag,), (place,) = first.flags, first.waypoints
+    assert len(flag.ground_m) == 1
+    assert place.cum_dist_m == pytest.approx(back + once.length_m - route.length_m, abs=5.0)
+    last = carry(first, MEASURED_AT, map_segments(once, cut[1], twice, cut[2]))
+    assert (last.flags, last.waypoints) == ([], [])
 
 
 # --- the ids did *not* shift, and the ground did ------------------------------

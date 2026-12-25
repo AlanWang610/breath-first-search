@@ -38,6 +38,7 @@ from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_a
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.features import RouteFeatures
+    from longrun.core.geo.unmoved import Span
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.features import Feature, FeatureKind, FeatureSet
     from longrun.core.models.geometry import Route, Segment
@@ -270,6 +271,9 @@ def closures(
                 wide += 1
             continue
         parallel, offset_m, cum_m = runs_along(feature, frame, route)
+        if offset_m > CLOSURE_BUFFER_M and frame.around(feature.geometry):
+            # Shut from before the start to after the finish. The edge of it is out of reach.
+            offset_m, cum_m = 0.0, 0.0
         if offset_m > CLOSURE_BUFFER_M * 3:
             continue  # not on this route at all; the adapter answered about a polygon
         segment = segment_at(segments, cum_m)
@@ -284,8 +288,8 @@ def closures(
         # The ground this is about, so that an edit round it takes it off and one beside it
         # does not: the works themselves, or as far as they are near enough to be flagged.
         near = CLOSURE_BUFFER_M if offset_m <= CLOSURE_BUFFER_M else CLOSURE_BUFFER_M * 3
-        span = frame.beside(_coordinates(feature.geometry), near)
-        result.flags.append(_flag(segment_id, feature, hard, offset_m, span))
+        ground = frame.ground(feature.geometry, near, cum_m)
+        result.flags.append(_flag(segment_id, feature, hard, offset_m, ground))
 
     return _summarise(result, segments, counts, jurisdictions=len(scan.jurisdictions), wide=wide)
 
@@ -326,6 +330,7 @@ def _note_jurisdiction_wide(
             detail=f"{detail} (all of {feature.jurisdiction or 'a jurisdiction crossed'}, "
             f"tier {feature.tier})",
             sources=feature.sources,
+            about=feature.identity,
         )
     )
     return True
@@ -342,7 +347,7 @@ def _eta_for(route: Route, etas: list[datetime] | None, cum_m: float) -> datetim
 
 
 def _flag(
-    segment_id: str, feature: Feature, hard: bool, offset_m: float, span: tuple[float, float]
+    segment_id: str, feature: Feature, hard: bool, offset_m: float, ground: tuple[Span, ...]
 ) -> Flag:
     detail = feature.detail or feature.category or "closure"
     where = f"{offset_m:.0f} m from the route"
@@ -355,8 +360,9 @@ def _flag(
             severity=1.0,
             reason_code="closed_to_pedestrians",
             detail=f"{detail} ({where}, tier {feature.tier})",
-            span_m=span,
+            ground_m=ground,
             sources=feature.sources,
+            about=feature.identity,
         )
     return Flag(
         scorer=name,
@@ -368,8 +374,9 @@ def _flag(
         severity=round(SOFT_SEVERITY * feature.confidence, 3),
         reason_code="closure_nearby",
         detail=f"{detail} ({where}, tier {feature.tier})",
-        span_m=span,
+        ground_m=ground,
         sources=feature.sources,
+        about=feature.identity,
     )
 
 

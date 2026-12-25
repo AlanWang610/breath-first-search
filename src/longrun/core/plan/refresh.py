@@ -246,6 +246,11 @@ def _metrics(stored: Plan, built: Plan) -> dict[str, Any]:
     }
 
 
+#: Checks that fail on a scorer's hard flags. The flags are kept, and the check has read them, so
+#: it is failed for as long as there is a flag to say why and not a pass longer.
+_BY_FLAG = frozenset({"no_illegal_ways", "no_active_closures", "no_dangerous_crossings"})
+
+
 def still_failing(stored: Plan, built: Plan) -> VerifyReport | None:
     """This pass's report, with the failures it could not look at again (ADR 0090).
 
@@ -262,7 +267,7 @@ def still_failing(stored: Plan, built: Plan) -> VerifyReport | None:
 
     def settled(check: CheckResult) -> CheckResult:
         was = failed.get(check.number)
-        if was is None or not _unlooked(check, was, built):
+        if was is None or check.status != "skipped" or was.name in _BY_FLAG:
             return check
         left = _where_it_was(was, stored.route, built.route, pieces) if moved else was
         if left is None:
@@ -276,20 +281,12 @@ def still_failing(stored: Plan, built: Plan) -> VerifyReport | None:
     return VerifyReport(results=[settled(check) for check in built.verify.results])
 
 
-def _unlooked(check: CheckResult, was: CheckResult, built: Plan) -> bool:
-    """Whether this pass had nothing to run a check on. No heights at all have no spike in them,
-    which `elevation_sane` takes for a pass."""
-    blank = check.number == 4 and all(point.ele_m is None for point in built.route.points)
-    return check.status == "skipped" or (check.status == "passed" and blank)
-
-
 def _where_it_was(
     was: CheckResult, before: Route, after: Route, pieces: Sequence[Piece]
 ) -> CheckResult | None:
     """A failure over points of `before`, as the points of `after` it is still about.
 
-    `None` when the line has left all of them, and for the checks that fail on a scorer's flags:
-    those flags have been carried already, and the check has read what is left of them.
+    `None` when the line has left all of them.
     """
     if was.name not in ("on_network", "elevation_sane"):
         return None

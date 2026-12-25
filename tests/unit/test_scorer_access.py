@@ -541,6 +541,24 @@ def test_a_park_wide_alert_is_placed_where_the_route_enters_the_park(
     assert "park-wide, entered at" in (result.flags[0].detail or "")
 
 
+def test_one_page_for_two_agencies_is_about_the_ground_of_both() -> None:
+    from longrun.core.data.jurisdictions import JurisdictionScan
+
+    alert = _feature(
+        kind="trail_status",
+        tier=4,
+        confidence=0.3,
+        jurisdiction="padus:OTHF",
+        sources=("extraction:padus:OTHF", "extraction:padus:NPS"),
+    )
+    assert alert.identity == alert.model_copy(update={"jurisdiction": "padus:NPS"}).identity
+    scan = JurisdictionScan(
+        [], spans={"padus:OTHF": [(100.0, 300.0)], "padus:NPS": [(900.0, 950.0)]}
+    )
+    ground = ts._ground(alert, ts.RouteFrame(_route()), scan, 100.0)
+    assert ground == ((100.0, 300.0), (900.0, 950.0))
+
+
 def test_a_serious_category_outranks_an_advisory() -> None:
     serious = Feature(kind="trail_status", category="closure", geometry={}, tier=1, confidence=1.0)
     notice = Feature(
@@ -1164,3 +1182,25 @@ def test_the_tide_half_runs_although_the_gate_half_had_no_parks_layer(tmp_path: 
     assert gate_rows and not gate_rows[0].checked and "parks" in (gate_rows[0].reason or "")
     assert _summary(result)["agencies_crossed"] == 0
     assert _summary(result)["tide_conflicts"] == 1
+
+
+def test_a_gate_on_an_out_and_back_is_for_both_ways(ctx_factory: Any, tmp_path: Any) -> None:
+    from longrun.core.geo.gpx import normalize
+
+    _write_boundaries(tmp_path)
+    out = [(LAT, -122.40 + i * 0.0005, None) for i in range(21)]
+    route = Route(id="r", points=normalize(out + out[-2::-1]))
+    _write_parks(tmp_path)
+    gate = _gate("09:00-17:00", geometry={"type": "Point", "coordinates": [-122.395, LAT]})
+    result = ah.score(route, segment_route(route), ctx_factory([gate]), [START] * len(route.points))
+    (flag,) = [f for f in result.flags if f.reason_code.startswith("gate")]
+    assert len(flag.ground_m) == 2 and flag.about
+
+
+def test_two_agencies_saying_the_same_of_all_their_ground_are_two_notices() -> None:
+    said = {"geometry": {}, "detail": "All trails closed", "start": None, "end": None}
+    one, other = (_feature(**said, jurisdiction=place) for place in ("A County", "B County"))
+    assert one.identity != other.identity
+    placed = {**said, "geometry": _along()}
+    one, other = (_feature(**placed, jurisdiction=place) for place in ("A County", "The state"))
+    assert one.identity == other.identity, "one road, published by the county and the state"

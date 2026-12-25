@@ -27,6 +27,7 @@ from longrun.core.data.jurisdictions import (
     route_jurisdictions,
     unqualified_reason,
 )
+from longrun.core.geo.unmoved import Span, joined
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.pacing.model import eta_at_distance
@@ -166,8 +167,9 @@ def trail_status(
                         else f"({offset_m:.0f} m from the route, tier {feature.tier})"
                     )
                 ),
-                span_m=_ground(feature, frame, scan, cum_m),
+                ground_m=_ground(feature, frame, scan, cum_m),
                 sources=feature.sources,
+                about=feature.identity,
             )
         )
 
@@ -191,18 +193,22 @@ def _place(
         entries = sorted({start for start, _ in scan.spans.get(feature.jurisdiction or "", ())})
         return (entries[0] if entries else 0.0), 0.0
     cum_m, offset_m = frame.locate_path(coords)
+    if offset_m > ALERT_REACH_M and frame.around(feature.geometry):
+        return 0.0, 0.0  # the whole route is inside it, and nowhere near its edge
     return (cum_m, offset_m) if offset_m <= ALERT_REACH_M else None
 
 
 def _ground(
     feature: Feature, frame: RouteFrame, scan: JurisdictionScan, cum_m: float
-) -> tuple[float, float]:
-    """The stretch an alert is about: beside what it names, or all of the agency's ground."""
-    coords = _coordinates(feature.geometry)
-    if coords:
-        return frame.beside(coords, ALERT_REACH_M)
-    runs = scan.spans.get(feature.jurisdiction or "", ())
-    return (cum_m, max((end for _, end in runs), default=cum_m))
+) -> tuple[Span, ...]:
+    """What an alert is about: all of the line beside what it names, or on the agency's ground.
+    An agency whose ground is not on record could be under any of it."""
+    if _coordinates(feature.geometry):
+        return frame.ground(feature.geometry, ALERT_REACH_M, cum_m)
+    # One page can speak for two agencies, and is then one record from both readings of it.
+    agencies = {feature.jurisdiction or "", *(name.partition(":")[2] for name in feature.sources)}
+    runs = [run for agency in agencies for run in scan.spans.get(agency, ())]
+    return tuple(joined(runs)) or ((0.0, frame.length_m),)
 
 
 def _summarise(

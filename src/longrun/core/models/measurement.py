@@ -63,14 +63,19 @@ class Flag(BaseModel):
     #: again (ADR 0090). `None` is a flag of the pass itself, or of a wholly carried result,
     #: whose `carried_from` says it once for all of them.
     measured_for: datetime | None = None
-    #: The ground this is about, in metres along the line, where that is not `segment_id`: one
-    #: place in it, or a stretch that begins there and runs on. An edit that leaves this ground
-    #: alone leaves the flag, whatever it did to the rest of the segment (ADR 0090).
-    span_m: tuple[float, float] | None = None
-    #: What raised it, as `CoverageEntry.heard` names it: every adapter that published the
-    #: record, or every layer and forecast it was read from. The flag goes when all of them
-    #: have answered again without it, and an answer from anybody else says nothing of it.
+    #: All the ground this is about, as stretches in metres along the line: both ways of an
+    #: out-and-back, everything inside a closed area. The flag goes with its ground when none of
+    #: it is left, and an edit to one stretch takes only that (ADR 0090). Empty is a flag about
+    #: the route as a whole, or one stored before flags said.
+    ground_m: tuple[tuple[float, float], ...] = ()
+    #: What raised it, as `CoverageEntry.heard` names it. A published record is there for as
+    #: long as any of its publishers says so, and one that answers without it is taken off. What
+    #: was read from several layers together goes when all of them have answered again.
     sources: tuple[str, ...] = ()
+    #: Which published thing this is - `Feature.identity`, a warning's own words - and never
+    #: only what kind of thing: two floods in two zones share a code. `None` for what was read
+    #: from a map, which is known by its code and its ground.
+    about: str | None = None
 
 
 class SegmentMeasurement(BaseModel):
@@ -114,6 +119,9 @@ class Regrounded(BaseModel):
     flags_dropped: int = 0
     waypoints_kept: int = 0
     waypoints_dropped: int = 0
+    #: How much of the line this result has never been about: what the edits since it was
+    #: measured put there. No flags on it is not an answer.
+    new_ground_m: float = 0.0
 
     @property
     def lost_anything(self) -> bool:
@@ -198,6 +206,9 @@ class ScorerResult(BaseModel):
     #: The sources that answered an earlier pass and not this one, as they answered then. Kept
     #: so a third pass still knows what the second one's silence was about.
     unrenewed: list[CoverageEntry] = Field(default_factory=list)
+    #: Ground a source that answered had nothing for, by the kind of answer: a street the line
+    #: could not be matched to has no tags, which is not a street with no tunnel.
+    unread_m: dict[str, list[tuple[float, float]]] = Field(default_factory=dict)
 
     @property
     def carried(self) -> bool:

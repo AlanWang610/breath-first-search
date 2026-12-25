@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from longrun.core.geo.unmoved import LEFT_M
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import FlagKind, ScorerResult
 from longrun.core.models.request import PlanRequest
@@ -30,17 +31,24 @@ def _offenders_from(
     only by "did anything get flagged" would let check 8 - an explicit safety check for
     unsignalized crossings of fast roads - pass on a region where signalization was never
     known. A safety check that cannot run has to skip, not pass.
+
+    **A hard flag fails the check whoever else was silent**, so that a failed check and a hard
+    flag are one fact and never one without the other. What an earlier pass found can fail a
+    route and cannot clear one (ADR 0090): a refresh that reached nobody has not checked it, and
+    ground that an edit put there and nobody has scored since has not been checked either.
     """
     result = next((r for r in results if r.name == scorer), None)
     if result is None:
         return None
-    if result.kept or (requires is not None and _silent(result, requires)):
-        # What an earlier pass found can still fail a route, and cannot clear one: a refresh
-        # that reached nobody has not checked it (ADR 0090).
-        return [f.segment_id for f in result.old_flags if f.kind is FlagKind.HARD] or None
-    if result.coverage and all(not entry.checked for entry in result.coverage):
-        return None
-    return [f.segment_id for f in result.flags if f.kind is FlagKind.HARD]
+    if hard := [f.segment_id for f in result.flags if f.kind is FlagKind.HARD]:
+        return hard
+    unlooked = (
+        result.kept
+        or (requires is not None and (_silent(result, requires) or bool(result.unrenewed)))
+        or (result.regrounded is not None and result.regrounded.new_ground_m > LEFT_M)
+        or (bool(result.coverage) and all(not entry.checked for entry in result.coverage))
+    )
+    return None if unlooked else []
 
 
 def _silent(result: ScorerResult, kind: str) -> bool:
@@ -102,7 +110,9 @@ def gpx_verify(
             checks.check_2_on_network(route, snapped_distances_m),
             checks.check_3_no_gaps(route),
             checks.check_4_elevation_sane(elevations),
-            checks.check_5_no_illegal_ways(_offenders_from(scorer_results, "legality")),
+            checks.check_5_no_illegal_ways(
+                _offenders_from(scorer_results, "legality", requires="osm_access_tags")
+            ),
             checks.check_6_no_active_closures(
                 _offenders_from(scorer_results, "closures"),
                 _unanswered(scorer_results, "closures", "closures"),

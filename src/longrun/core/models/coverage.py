@@ -21,6 +21,17 @@ Tier = Literal[1, 2, 3, 4]
 Confidence = Annotated[float, Field(ge=0.0, le=1.0)]
 
 
+def part_of(kind: str, which: str) -> str:
+    """The name of one source of several that answer one question, each for its own part: a
+    weather point among a route's. `whole` undoes it."""
+    return f"{kind}@{which}"
+
+
+def whole(source: str) -> str:
+    """The question a source answers a part of, or the source when it answers all of it."""
+    return source.partition("@")[0]
+
+
 class CoverageEntry(BaseModel):
     """One source, for one jurisdiction, and whether it actually answered."""
 

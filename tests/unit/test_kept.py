@@ -197,7 +197,7 @@ def test_new_ground_nobody_scored_is_not_checked_and_not_clear(
     assert 0 < len(now) < len(was)
     # The segment one of them is on now runs past the kilometre. The place it is about does not.
     assert {f.reason_code for f in now} == {"rail_at_grade", "unsignalized_primary_crossing"}
-    assert all(f.span_m is not None and f.span_m[1] <= 1000 for f in now)
+    assert all(f.ground_m and f.ground_m[-1][1] <= 1000 for f in now)
     # The old failure was about ground that is gone, and nobody has looked at the new.
     assert out.plan.verify is not None
     status = {c.number: c.status for c in out.plan.verify.results}

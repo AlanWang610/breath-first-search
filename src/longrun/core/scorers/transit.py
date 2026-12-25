@@ -332,7 +332,7 @@ def _flag(code: str, detail: str, at_m: float) -> Flag:
         reason_code=code,
         detail=detail,
         # Which end it is about. A start that moved took its nearest stop with it.
-        span_m=(at_m, at_m),
+        ground_m=((at_m, at_m),),
     )
 
 

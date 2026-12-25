@@ -248,7 +248,7 @@ def surface_profile(
                         f"{run_m:.0f} m of {flagged_class} from {first.cum_start_m / 1000:.2f} km, "
                         f"against a stated surface preference of {preference}"
                     ),
-                    span_m=(first.cum_start_m, first.cum_start_m + run_m),
+                    ground_m=((first.cum_start_m, first.cum_start_m + run_m),),
                 )
             )
 
@@ -267,7 +267,7 @@ def surface_profile(
                     f"{run_m:.0f} m in the roadway from {first.cum_start_m / 1000:.2f} km: "
                     f"no sidewalk and no shoulder"
                 ),
-                span_m=(first.cum_start_m, first.cum_start_m + run_m),
+                ground_m=((first.cum_start_m, first.cum_start_m + run_m),),
             )
         )
 

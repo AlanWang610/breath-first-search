@@ -127,3 +127,45 @@ def test_a_long_line_is_compared_in_the_time_of_a_pass() -> None:
     (held,) = joined([(p.old_start_m, p.old_end_m) for p in unmoved_pieces(old, new)])
     assert held[1] - held[0] == pytest.approx(old.length_m, abs=20.0)
     assert time.process_time() - began < 10.0
+
+
+def test_a_lap_with_a_block_taken_out_is_still_that_lap() -> None:
+    """Out, back and out again, with a block of the first way out rerouted and one of the last.
+    What is between the two is searched, and the first way out was taken for the last."""
+    laps = _street(0, 1000) + _street(950, 0) + _street(50, 1000)
+    round_it = [(x, 100.0) for x, _ in _street(300, 500)]
+    late = [(x, 100.0) for x, _ in _street(300, 400)]
+    old = _line(laps)
+    new = _line(_street(0, 300) + round_it + laps[10:46] + late + laps[48:])
+    more = _line(_street(0, 300) + round_it + laps[10:]).length_m - old.length_m
+    pieces = unmoved_pieces(old, new)
+    assert not any(piece.again for piece in pieces)
+    for at in (850.0, 1500.0, 2150.0):
+        assert within(pieces, (at, at))[0][0] == pytest.approx(at + more, abs=1.0)
+    assert within(pieces, (350.0, 450.0)) == [], "it is not the same block of the third lap"
+
+
+def test_no_ground_of_either_line_is_in_two_pieces() -> None:
+    laps = _street(0, 1000) + _street(950, 0) + _street(50, 1000)
+    old = _line(laps)
+    for new in (_line(laps[7:]), _line(laps[:9] + laps[14:]), _line([*laps, *laps[1:]])):
+        pieces = [p for p in unmoved_pieces(old, new) if not p.again]
+        for ends in (
+            sorted((p.old_start_m, p.old_end_m) for p in pieces),
+            sorted((p.new_start_m, p.new_end_m) for p in pieces),
+        ):
+            assert all(b[0] >= a[1] - 1.0 for a, b in zip(ends[:-1], ends[1:], strict=True))
+
+
+def test_a_street_run_once_more_is_said_to_be_there_again() -> None:
+    old, new = (
+        _line(_street(0, 1000)),
+        _line(_street(0, 1000) + _street(950, 0) + _street(50, 1000)),
+    )
+    pieces = unmoved_pieces(old, new)
+    assert [piece.again for piece in pieces] == [False, True]
+    assert within(pieces, (400.0, 500.0)) == [
+        pytest.approx((400.0, 500.0), abs=1.0),
+        pytest.approx((2400.0, 2500.0), abs=6.0),
+    ]
+    assert len(within(pieces, (450.0, 450.0))) == 2

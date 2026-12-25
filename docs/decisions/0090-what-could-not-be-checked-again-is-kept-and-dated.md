@@ -35,8 +35,40 @@ the check that reads it is skipped with that reason. It is never passed.
 **Not moved is a question about the ground** (`geo/unmoved.py`): the new line runs over the old
 one, in the same direction, within two metres. Not where either is cut into segments, which
 another ways layer changes, and not how far along it is, which an edit nearer the start changes.
-A flag records the stretch it is about in `span_m` and goes to whichever segment has it now. A
-measurement is a number for a whole segment, and stays only where one is the same stretch.
+A flag goes with its ground to whichever segment has it now. A measurement is a number for a
+whole segment, and stays only where one is the same stretch.
+
+## What a flag says of itself
+
+Four reviews each found another way to lose a hazard, and each was a question put to the wrong
+thing: a segment's number, one stretch of several, a jurisdiction, a code. So a flag says three
+things, and every rule here is asked of those.
+
+* **`ground_m` is all of the line it is about**: both ways of an out-and-back, each side of a
+  street that was left and joined again, everything inside a closed area. It loses the ground an
+  edit took and goes when none is left. How near counts is what made the flag: 20 m of a
+  closure that is on the route, 60 m of one that is only nearby.
+* **`sources` is everybody who said so**, and it only shrinks. A source that answers without the
+  thing is taken off, and the flag goes with the last one. Another source saying it as well is
+  added. What was read from two layers together was said by neither alone, and is settled when
+  both answer in one pass.
+* **`about` is which thing it is**: a notice by its content (`Feature.identity`), a gate by its
+  agency, name and place, a warning by its own id. "There is a flag of this code now" is no
+  match, so a second flood warning for another zone is a second warning. What is read off a map
+  has no name, and is known by its code and its ground.
+
+**A line may run one street many times.** The new line is paired with the old so that both go
+forward: with a block taken out of the first lap, the rest of it is still the first lap. Matched
+to the nearest pass, it was taken for the last one and what was on it went. Where the new line
+runs a street once more than the old, a hazard on that street is on the new time too, and
+nothing measured is.
+
+**A check that reads flags has failed exactly when there is a hard flag.** Checks 5, 6 and 8 are
+worked out from the flags and from nothing else, so there is never a failure with no hazard
+behind it nor a hazard on a route that passed. With no hard flag they pass only if everybody
+answered, on all of the ground: an edit that re-scored something else leaves its new stretch
+unchecked (`Regrounded.new_ground_m`). Check 4 is skipped the same way while any point has no
+height.
 
 ## Whose silence it is
 
@@ -47,15 +79,20 @@ closure only the city publishes, and one agency's silence held a closure another
 
 * An adapter is known by its name, and a page read by the model by its jurisdiction too. A layer
   or a forecast is known by the question, which has one answer whichever service gives it.
-* A record two feeds publish names both, and goes when both have dropped it.
+* Warnings are given for a zone, so each weather point asked is a source of its own.
 * **A lookup of whose ground this is that failed is silence from every agency it would have
-  named.** They were not asked, and not because they had nothing to do with the line.
+  named.** They were not asked, and not because they had nothing to do with the line. They are
+  waited for until it answers, however many passes fail for the same reason.
+* A source can answer and have nothing for one street. That ground is `unread_m`, and an old
+  flag there stays.
 * Check 6 cannot pass while a feed that answered before is silent, whether or not it had
   flagged anything.
 * A plan stored before this names neither. A feed that fails now, and that the old answer does
   not name among its failures, may have raised any of that place's flags, so they all stay.
 
-The rule holds for `repair --out` too, when the folder has a plan of the same line in it.
+The rule holds for `repair --out` too, when the folder has a plan of the same line in it. The
+sheet and the course beside a `plan.json` are written again with it, whichever command changed
+it: a runner opens those, and they described the line before the edit.
 
 **An old answer can fail a check and cannot pass one.** A motorway on an unmoved line is still
 there. A road that was open last month has not been seen open for this one. A check that failed
@@ -89,8 +126,12 @@ side to be wrong on, and there are places where it shows:
 
 * A flag raised by a lower tier stays while a better tier answers in its place, since nobody
   asked the lower one again.
-* In a plan stored before `span_m`, a stretch of several segments is known by its first. An edit
-  that replaces only that one takes the flag with it.
+* In a plan stored before `ground_m`, a stretch of several segments is known by its first. An
+  edit that replaces only that one takes the flag with it.
+* A feed that has never answered is not waited for. A first plan takes another feed's answer for
+  the place (ADR 0013), and check 6 can pass on it.
+* A closure or a gate met twice is tested at the hour of the nearer pass alone.
+* The distances written in a kept flag's `detail` are those of the line it was found on.
 * A line turned round keeps nothing. The side of the road, the hours and the light all differ.
 
 Arrivals at kept places are worked out for the new start. Anything the old text said about
@@ -98,6 +139,9 @@ being open is marked with the start it was true for.
 
 `Flag.measured_for`, `ScorerResult.not_renewed` and `ScorerResult.unrenewed` are new in
 `plan.json`, and absent in a first pass, so a stored plan reads as it did and no golden moved.
-`Flag.sources`, `Flag.span_m`, `CoverageEntry.answered` and `CoverageEntry.silent` are written
-by every pass. `tests/unit/test_kept_sources.py` asks the rule as a property: every combination
-of silent sources, over a line edited at its start, its middle, its end and not at all.
+`Flag.sources`, `Flag.ground_m`, `Flag.about`, `CoverageEntry.answered` and
+`CoverageEntry.silent` are written by every pass. Two tests ask the rule as a property.
+`tests/unit/test_kept_sources.py` tries every combination of silent sources over one edit.
+`tests/unit/test_kept_sequences.py` draws whole histories - feeds going quiet by turns, closures
+opened and lifted, blocks and laps rerouted, added and dropped - and keeps beside each plan, by
+other means, what every source last said of every block.

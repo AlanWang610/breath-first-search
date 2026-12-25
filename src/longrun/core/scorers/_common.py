@@ -23,6 +23,7 @@ from shapely.ops import nearest_points
 
 from longrun.core.geo.projections import local_crs, transformer_to
 from longrun.core.geo.segments import DEFAULT_CORRIDOR_BUFFER_M, corridor
+from longrun.core.geo.unmoved import UNMOVED_M, Span, joined
 from longrun.core.models.geometry import Route, Segment
 
 # Re-exported: they moved beside `lts_from_tags` when a way's LTS inputs got one reader
@@ -105,8 +106,9 @@ def segment_tags(segment: Segment, by_way: dict[int, dict[str, Any]]) -> dict[st
     return by_way.get(int(segment.way_id))
 
 
-#: How finely `RouteFrame.beside` walks a route.
-_WALK_M = 5.0
+#: How near the line has to go by a place on it to be passing it again. Two drawings of one
+#: street differ by less.
+PLACE_M = UNMOVED_M
 
 
 class RouteFrame:
@@ -121,12 +123,18 @@ class RouteFrame:
     """
 
     def __init__(self, route: Route) -> None:
+        import numpy as np
+        import shapely
+
         to_local = transformer_to(local_crs(route))
         xs, ys = to_local.transform([p.lon for p in route.points], [p.lat for p in route.points])
         self._to_local = to_local
         self.line = LineString(list(zip(xs, ys, strict=True)))
         self.length_m = route.length_m
         self._scale = self.length_m / self.line.length if self.line.length > 0 else 1.0
+        here = np.column_stack([xs, ys])
+        self._edges = shapely.linestrings(np.stack([here[:-1], here[1:]], axis=1))
+        self._cum = [point.cum_dist_m for point in route.points]
 
     def locate(self, lon: float, lat: float) -> tuple[float, float]:
         """`(cum_dist_m of the nearest point on the route, perpendicular distance in m)`."""
@@ -153,28 +161,59 @@ class RouteFrame:
         near_route, _ = nearest_points(self.line, other)
         return self.line.project(near_route) * self._scale, offset_m
 
-    def beside(self, coords: list[tuple[float, float]], within_m: float) -> tuple[float, float]:
-        """The stretch of the route that runs beside a path, around where it comes nearest.
+    def beside(self, geometry: dict[str, Any], within_m: float) -> tuple[Span, ...]:
+        """Every stretch of the route within `within_m` of a GeoJSON geometry, in order.
 
-        Walked outwards from there, a few metres at a time, for as long as the path is no
-        further than `within_m`. The other pass of an out-and-back is as near and is not this
-        stretch, and it is not reached.
+        Asked of each edge of the line, because a line that runs back over itself is one line to
+        an intersection, and both ways are run. Inside an area is within it. Distances are the
+        route's own `cum_dist_m`, point by point.
         """
-        cum_m, _ = self.locate_path(coords)
-        xs, ys = self._to_local.transform([c[0] for c in coords], [c[1] for c in coords])
-        path = (
-            LineString(list(zip(xs, ys, strict=True))) if len(coords) > 1 else Point(xs[0], ys[0])
+        import numpy as np
+        import shapely
+
+        shape = self._local_shape(geometry)
+        if shape is None or shape.is_empty:
+            return ()
+        at = np.flatnonzero(shapely.dwithin(self._edges, shape, within_m))
+        parts, which = shapely.get_parts(
+            shapely.intersection(self._edges[at], shape.buffer(within_m)), return_index=True
         )
+        spans = []
+        for part, edge in zip(parts, at[which], strict=True):
+            if part.is_empty:
+                continue
+            line, start, end = self._edges[edge], self._cum[edge], self._cum[edge + 1]
+            ends = [
+                line.project(Point(c), normalized=True) for c in (part.coords[0], part.coords[-1])
+            ]
+            spans.append((start + min(ends) * (end - start), start + max(ends) * (end - start)))
+        return tuple((float(a), float(b)) for a, b in joined(spans))
 
-        def edge(step: float) -> float:
-            at = cum_m
-            while 0.0 <= at + step <= self.length_m:
-                if self.line.interpolate((at + step) / self._scale).distance(path) > within_m:
-                    break
-                at += step
-            return at
+    def ground(self, geometry: dict[str, Any], within_m: float, cum_m: float) -> tuple[Span, ...]:
+        """`beside`, or the one place already found when the geometry cannot be drawn."""
+        return self.beside(geometry, within_m) or ((cum_m, cum_m),)
 
-        return edge(-_WALK_M), edge(_WALK_M)
+    def passes(self, lon: float, lat: float, within_m: float = PLACE_M) -> tuple[Span, ...]:
+        """`beside` for one place: a few metres of the line each time it goes by."""
+        return self.beside({"type": "Point", "coordinates": [lon, lat]}, within_m)
+
+    def around(self, geometry: dict[str, Any]) -> bool:
+        """Whether the whole route is inside an area, and so near no part of its edge."""
+        shape = self._local_shape(geometry)
+        return shape is not None and shape.area > 0 and bool(shape.contains(self.line))
+
+    def _local_shape(self, geometry: dict[str, Any]) -> Any:
+        import numpy as np
+        import shapely
+
+        def local(points: Any) -> Any:
+            return np.column_stack(self._to_local.transform(points[:, 0], points[:, 1]))
+
+        try:
+            shape = shapely.force_2d(shapely.geometry.shape(geometry))
+            return shapely.make_valid(shapely.transform(shape, local))
+        except (AttributeError, KeyError, TypeError, ValueError, shapely.errors.ShapelyError):
+            return None  # what a feed calls a geometry is not always one
 
 
 def segment_at(segments: list[Segment], cum_m: float) -> Segment | None:

@@ -20,12 +20,13 @@ from datetime import datetime
 from typing import Any, cast
 
 from longrun.core.geo.segments import SegmentMap, map_segments
+from longrun.core.geo.unmoved import Ground
 from longrun.core.models.context import BudgetExceeded, ScorerContext
 from longrun.core.models.coverage import CoverageEntry
-from longrun.core.models.measurement import Regrounded, ScorerResult
+from longrun.core.models.measurement import Flag, Regrounded, ScorerResult
 from longrun.core.models.plan import Manifest, ToolCall
 from longrun.core.scorers.base import unavailable
-from longrun.core.scorers.kept import attributed, keep
+from longrun.core.scorers.kept import attributed, keep, marks
 
 #: Scorer name -> module path. Scope 8.1 step 5's list, minus the ones whose milestone
 #: has not landed; each missing module is reported, never silently omitted.
@@ -165,19 +166,32 @@ def carry(result: ScorerResult, as_of: datetime, onto: SegmentMap | None = None)
             totals_dropped += 1
 
     kept_flags = []
+    where: dict[int, Flag | None] = {}
     for flag in carried.flags:
-        placed = onto.place(flag.segment_id, flag.span_m or _ROUTE_WIDE.get(flag.reason_code))
+        ground = flag.ground_m or _ROUTE_WIDE.get(flag.reason_code, ())
+        placed = onto.place(flag.segment_id, ground)
+        where[id(flag)] = None
         if placed is not None:
-            segment, span = placed
-            kept_flags.append(flag.model_copy(update={"segment_id": segment, "span_m": span}))
+            now = flag.model_copy(update={"segment_id": placed[0], "ground_m": placed[1]})
+            where[id(flag)] = now
+            kept_flags.append(now)
 
     # A waypoint carries no segment id - it is keyed on `cum_dist_m`, which is a distance
     # along the line that was just edited - so it is put at the new distance of the same place.
-    kept_waypoints = [
-        waypoint.model_copy(update={"cum_dist_m": at})
-        for waypoint in carried.waypoints
-        if (at := onto.along(waypoint.cum_dist_m)) is not None
-    ]
+    # One that marks a flag goes where that goes: off the map with it, or to the way back when
+    # the way out is what was edited.
+    kept_waypoints = []
+    for waypoint in carried.waypoints:
+        marked = marks(waypoint, carried.flags)
+        at = onto.along(waypoint.cum_dist_m)
+        if marked is not None:
+            stays = where[id(marked)]
+            if stays is None:
+                continue
+            if at is None and stays.ground_m:
+                at = sum(stays.ground_m[0]) / 2.0
+        if at is not None:
+            kept_waypoints.append(waypoint.model_copy(update={"cum_dist_m": at}))
 
     flags_dropped = len(carried.flags) - len(kept_flags)
     dropped_waypoints = len(carried.waypoints) - len(kept_waypoints)
@@ -192,15 +206,18 @@ def carry(result: ScorerResult, as_of: datetime, onto: SegmentMap | None = None)
         flags_dropped=flags_dropped,
         waypoints_kept=len(kept_waypoints),
         waypoints_dropped=dropped_waypoints,
+        # On top of what an earlier edit put there: nobody has looked at that either.
+        new_ground_m=onto.new_ground_m
+        + (result.regrounded.new_ground_m if result.regrounded is not None else 0.0),
     )
     return carried
 
 
 #: Flags about the whole line that are put on its first segment. A plan stored before a flag
 #: could say what ground it is about has these as a claim about the first street alone.
-_ROUTE_WIDE: dict[str, tuple[float, float]] = dict.fromkeys(
+_ROUTE_WIDE: dict[str, Ground] = dict.fromkeys(
     ("dry_gap_above_hard_floor", "dry_gap_above_tolerance", "toilet_gap_above_tolerance"),
-    (0.0, float("inf")),
+    ((0.0, float("inf")),),
 )
 
 
@@ -357,6 +374,7 @@ def run_scorers(
             fresh,
             as_of=as_of,
             route=route,
+            segments=segments,
             etas=etas,
             unmoved=not onto.moved or onto.same_line,
         )
@@ -401,7 +419,8 @@ def run_scorers(
             continue
         started = time.perf_counter()
         try:
-            fresh = attributed(_call(func, route, segments, ctx, etas, _prior(name, results)))
+            fresh = _call(func, route, segments, ctx, etas, _prior(name, results))
+            fresh = attributed(fresh, segments)
         except Exception as exc:  # a scorer must never take the whole plan down
             fresh = unavailable(name, f"scorer failed: {type(exc).__name__}: {exc}")
         results.append(settle(name, fresh))

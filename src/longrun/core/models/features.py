@@ -8,8 +8,10 @@ marked unverified in the coverage manifest.
 
 from __future__ import annotations
 
+import json
 import math
 from datetime import UTC, date, datetime
+from hashlib import sha1
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -68,6 +70,31 @@ class Feature(BaseModel):
     #: Every adapter this record came from, set by the registry that asked them and never by
     #: an adapter. Two, when an aggregator republishes what a state also publishes.
     sources: tuple[str, ...] = ()
+
+    @property
+    def identity(self) -> str:
+        """What makes two records one, whoever published them (M17).
+
+        The content - kind, category, geometry, window and description - rather than `ref`,
+        because two publishers' id spaces are their own: an aggregator republishing a state feed
+        may keep the ids or mint new ones, and two unrelated feeds may both have a `1`. The
+        description is in it because two notices read off one page can share a jurisdiction-wide
+        geometry and have no window, and are still two notices. A record with no geometry is
+        about its jurisdiction, so which one that is says what it is about - except of a page
+        (tier 4), which is read once for each agency it speaks for and names its publisher.
+        """
+        placed = self.tier == 4 or self.geometry.get("coordinates")
+        said = [
+            self.kind,
+            self.category,
+            self.geometry,
+            self.start,
+            self.end,
+            self.detail,
+            self.hours,
+            None if placed else self.jurisdiction,
+        ]
+        return sha1(json.dumps(said, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
     @field_validator("start", "end", mode="after")
     @classmethod
