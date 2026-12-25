@@ -59,3 +59,10 @@ test("without WebGL the drawing stays", async ({ page }) => {
   await expect(page.locator("#route-svg")).toBeVisible();
   await expect(page.locator("#map")).toBeHidden();
 });
+
+test("a phone does not have to scroll sideways", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(pathToFileURL(SHEET).href);
+  await expect(page.locator("#map.ready canvas.maplibregl-canvas")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

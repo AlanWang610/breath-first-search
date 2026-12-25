@@ -242,6 +242,30 @@ def test_a_skipped_check_is_not_shown_as_a_pass() -> None:
     assert "1 passed, 0 failed, 1 skipped of 2" in html
 
 
+def test_a_failed_check_names_what_failed_it() -> None:
+    """Scope 7.9 asks for the offending segments, and the page gave only their number."""
+    failed = CheckResult(
+        number=8,
+        name="no_dangerous_crossings",
+        status="failed",
+        offenders=[f"s{i:05d}" for i in range(7)],
+    )
+    html = render_html(_plan().model_copy(update={"verify": VerifyReport(results=[failed])}))
+    assert all(f"<li>s{i:05d}</li>" in html for i in range(7))
+    assert "<summary>2 more</summary>" in html
+
+
+def test_a_checked_jurisdiction_is_named() -> None:
+    """Two rows read "closures, closures, checked", and only the markdown said for where."""
+    places = ["San Francisco (tiger:county:06075)", "San Francisco (tiger:place:0667000)"]
+    entries = [
+        CoverageEntry(source="closures", kind="closures", checked=yes, jurisdiction=place)
+        for place, yes in zip(places, (True, False), strict=True)
+    ]
+    html = render_html(_plan().model_copy(update={"coverage": CoverageManifest(entries=entries)}))
+    assert all(f"<td>{place}</td>" in html for place in places)
+
+
 def test_attribution_is_rendered_from_the_sources_actually_used() -> None:
     assert "3DEP" in render_html(_plan()) or "public domain" in render_html(_plan())
 

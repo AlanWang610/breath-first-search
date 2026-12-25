@@ -40,17 +40,15 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.data.tiles import USGS_TOPO
 from longrun.core.export.attribution import render as render_attribution
 from longrun.core.export.attribution import sources_of
-from longrun.core.export.sheet_md import sections, title_of
+from longrun.core.export.sheet_md import WORST_N, sections, title_of
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.measurement import Flag, ScorerResult
     from longrun.core.models.plan import Plan
+    from longrun.core.models.verification import CheckResult
     from longrun.core.models.waypoint import WaypointKind
-
-#: Worst-N per scorer, matching the markdown sheet.
-WORST_N = 5
 
 #: Tier colours. Semantic, not decorative: red is a safety flag, amber physiological, blue
 #: comfort — the scope 8.4 order, so a reader learns the mapping once.
@@ -129,6 +127,11 @@ code { font: 13px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
 .maplibregl-popup-content { color: #1b1d20; font-size: 13px; }
 code.jump { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .switch { font-size: 13px; color: var(--muted); }
+@media (max-width: 640px) {
+  main { padding: 20px 14px 40px; }
+  table { display: block; overflow-x: auto; }
+  td, li, p, footer { overflow-wrap: anywhere; }
+}
 @media print {
   #map, .switch { display: none; }
   #route-svg.replaced { display: block; }
@@ -291,7 +294,7 @@ def passed_over(plan: Plan) -> list[dict[str, Any]]:
             "points": [[round(lon, 6), round(lat, 6)] for lat, lon in option.points],
             "text": (
                 f"{each.round}{option.option}, not taken: {option.length_delta_m:+.0f} m; "
-                + ("; ".join(d.line() for d in option.score_deltas) or "no scorer differs")
+                + option.difference
             ),
         }
         for each in plan.attempts
@@ -561,19 +564,33 @@ def _coverage_table(plan: Plan) -> str:
     unchecked = plan.coverage.unchecked()
     checked = plan.coverage.checked()
     rows = [
-        f'<tr class="unchecked"><td>{_e(e.source)}</td><td>{_e(e.kind)}</td>'
+        f'<tr class="unchecked"><td>{_e(e.source)}</td><td>{_e(e.jurisdiction or e.kind)}</td>'
         f"<td>NOT CHECKED</td><td>{_e(e.reason or '')}</td></tr>"
         for e in unchecked
     ] + [
-        f"<tr><td>{_e(e.source)}</td><td>{_e(e.kind)}</td><td>checked</td>"
+        f"<tr><td>{_e(e.source)}</td><td>{_e(e.jurisdiction or e.kind)}</td><td>checked</td>"
         f"<td>{_e(str(e).partition('checked')[2].strip(' -'))}</td></tr>"
         for e in checked
     ]
     return (
         f"<p>{len(unchecked)} source(s) could not be checked; {len(checked)} could.</p>"
-        "<table><thead><tr><th>Source</th><th>Kind</th><th>State</th><th>Detail</th>"
+        "<table><thead><tr><th>Source</th><th>For</th><th>State</th><th>Detail</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
     )
+
+
+def _offenders(check: CheckResult) -> str:
+    """Every one: the page has room to fold what a markdown sheet has to cut."""
+    rows = [f"<li>{_e(offender)}</li>" for offender in check.offenders]
+    if not rows:
+        return ""
+    more = (
+        f"<details><summary>{len(rows) - WORST_N} more</summary>"
+        f"<ul>{''.join(rows[WORST_N:])}</ul></details>"
+        if len(rows) > WORST_N
+        else ""
+    )
+    return f"<ul>{''.join(rows[:WORST_N])}</ul>{more}"
 
 
 def _verify_table(plan: Plan) -> str:
@@ -581,9 +598,7 @@ def _verify_table(plan: Plan) -> str:
         return "<p>Verification did not run.</p>"
     rows = "".join(
         f"<tr><td class='num'>{check.number}</td><td><code>{_e(check.name)}</code></td>"
-        f"<td>{_e(check.status)}</td><td>{_e(check.detail or '')}"
-        + (f" ({len(check.offenders)} offender(s))" if check.offenders else "")
-        + "</td></tr>"
+        f"<td>{_e(check.status)}</td><td>{_e(check.detail or '')}{_offenders(check)}</td></tr>"
         for check in plan.verify.results
     )
     return (
@@ -672,6 +687,7 @@ def render_html(plan: Plan, pacing_caveats: list[str] | None = None) -> str:
 {html_of(words["logistics"])}
 {html_of(cues)}
 {_cue_table(plan) if plan.cues.cues else ""}
+{html_of(words["watch"])}
 
 <h2>Verification</h2>
 {_verify_table(plan)}
