@@ -21,6 +21,7 @@ from longrun.agent.loop import MAX_ROUNDS
 from longrun.cli.repair import load_snapshot, write_outputs
 from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env, offline_from_env
 from longrun.core.models.context import Budget, BudgetExceeded
+from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
 from longrun.core.routing.avoid import area_from_polygon
@@ -205,7 +206,8 @@ def plan(
                 region=region,
                 snapshot=load_snapshot(snapshot_path),
             )
-            profile = load_profile(profile_path)
+            # With nobody's standing files, a runner's remarks are left out too.
+            profile = (load_profile if no_standing else profile_in_use)(profile_path)
             ran = run_plan(
                 build_request(
                     fields,

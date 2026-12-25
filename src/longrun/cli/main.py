@@ -19,6 +19,7 @@ from longrun.cli import (
     diff,
     edit,
     export,
+    feedback,
     freeze,
     history,
     label,
@@ -90,6 +91,7 @@ chat.register(app)
 serve.register(app)
 history.register(app)
 profile.register(app)
+feedback.register(app)
 metrics.register(app)
 tune.register(app)
 label.register(app)

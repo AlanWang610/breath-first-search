@@ -9,6 +9,7 @@ Commands, added here as their layers land:
     longrun export plan.json --fit --out course.fit
     longrun edit lock|unlock|via|avoid|choose|reroute plan.json
     longrun chat plan.json ["use B for segment 14"]
+    longrun feedback plan.json --hills fewer
     longrun versions plan.json
     longrun region-status [REGION]
 

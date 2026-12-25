@@ -5,8 +5,9 @@ A sentence becomes a *proposal* and nothing else. `profile_set` writes, and only
 without it the same call answers what would change. No tool here lowers a safety floor:
 `traffic_tolerance` 4 and a water gap past the hard limit are refused by the store.
 
-Nothing here records what a runner thinks of a *route*. That is a label, and this layer never
-has a tool for one (ADR 0048).
+`feedback` keeps what a runner says after a run (ADR 0095): too hilly, more shade, how long it
+took. That is not a label. A label is a person's verdict on a *plan* or a choice between two lines,
+it is kept in another place, and this layer never has a tool for one (ADR 0048).
 """
 
 from __future__ import annotations
@@ -20,11 +21,12 @@ from longrun.tools.base import ToolSettings, unavailable
 def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(name="profile", description="Scope 6.3: what the planner knows you prefer.")
     def profile() -> dict[str, Any]:
+        from longrun.core.preferences.remarks import inferred_lines, profile_in_use
         from longrun.core.preferences.standing import load_standing
-        from longrun.core.preferences.store import describe_entry, load_profile
+        from longrun.core.preferences.store import describe_entry
         from longrun.core.preferences.wording import AXIS_MEANINGS
 
-        held = load_profile()
+        held = profile_in_use()
         standing = load_standing()
         return {
             "name": "profile",
@@ -37,6 +39,7 @@ def register(server: Any, settings: ToolSettings) -> None:
                 for key, meaning in AXIS_MEANINGS.items()
             },
             "pacing_from": held.pacing.value.provenance,
+            "inferred_from_remarks": inferred_lines(held),
             "habits": held.pacing.value.habits.model_dump(mode="json"),
             "safety_floors": standing.floors.model_dump(mode="json"),
             "accepted_roads": len(standing.accepted),
@@ -53,6 +56,7 @@ def register(server: Any, settings: ToolSettings) -> None:
     def profile_set(
         key: str, value: Any, weight: float | None = None, confirmed: bool = False
     ) -> dict[str, Any]:
+        from longrun.core.preferences.remarks import profile_in_use
         from longrun.core.preferences.standing import floor_note
         from longrun.core.preferences.store import (
             ProfileError,
@@ -63,8 +67,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         )
 
         try:
-            held = load_profile()
-            stated = state_entry(held, key, value, weight, on=date.today())
+            held = profile_in_use()
+            stated = state_entry(load_profile(), key, value, weight, on=date.today())
             if confirmed:
                 save_entry(key, getattr(stated, key))
         except (ProfileError, ValueError) as exc:
@@ -87,39 +91,113 @@ def register(server: Any, settings: ToolSettings) -> None:
         ),
     )
     def profile_say(statement: str) -> dict[str, Any]:
-        from longrun.agent.model import ModelFailed, settings_from_env
-        from longrun.agent.profile_updates import apply, propose
-        from longrun.core.preferences.standing import floor_note
-        from longrun.core.preferences.store import ProfileError, describe_entry, load_profile
+        from longrun.agent.profile_updates import read_words
 
-        held = load_profile()
-        if not settings_from_env().available:
-            return unavailable(
-                "profile_say",
-                "no model is configured to read a sentence; profile_set takes the entry itself",
+        read = read_words(statement, on=date.today())
+        if read.reason is not None:
+            return unavailable("profile_say", read.reason)
+        return {"name": "profile_say", "checked": True, "saved": False, **read.proposal}
+
+    @server.tool(
+        name="feedback",
+        description=(
+            "Scope 6.3: what the runner volunteered about a run they did from a stored plan; "
+            "never ask for it. `said` maps a topic to a word: " + _vocabulary() + ". Answers "
+            "what it would infer and what was said before; saves only with confirmed=true, after "
+            "the runner has said yes."
+        ),
+    )
+    def feedback(
+        plan_path: str,
+        said: dict[str, str] | None = None,
+        km: str | None = None,
+        temp_c: float | None = None,
+        took: str | None = None,
+        finished: str | None = None,
+        started: str | None = None,
+        recording_path: str | None = None,
+        ran_on: date | None = None,
+        words: str | None = None,
+        note: str | None = None,
+        note_km: float | None = None,
+        note_effect: str = "avoid",
+        confirmed: bool = False,
+    ) -> dict[str, Any]:
+        """`km` is a stretch such as "3-5"; `took` is H:MM, `finished` and `started` HH:MM."""
+        from pathlib import Path
+
+        from longrun.agent.edits import load_plan
+        from longrun.agent.profile_updates import read_words
+        from longrun.core.preferences.feedback import Account, read, spoken, tell
+        from longrun.core.preferences.remarks import load_remarks
+
+        try:
+            plan = load_plan(Path(plan_path))
+            before = spoken(load_remarks(), plan.id)
+            file = None
+            if recording_path is not None:
+                file = (Path(recording_path).name, Path(recording_path).read_bytes())
+            account = Account(
+                said=said or {},
+                km=km,
+                temp_c=temp_c,
+                took=took,
+                finished=finished,
+                started=started,
+                recording=file,
+                ran_on=ran_on,
+                words=words,
+                note=note,
+                note_km=note_km,
+                note_effect=note_effect,
             )
-        try:
-            update = propose(statement, held)
-        except ModelFailed as exc:
-            return unavailable("profile_say", f"{exc}; nothing was read")
-        if update is None:
-            return unavailable("profile_say", "nothing in that is a profile entry")
-        try:
-            stated = apply(held, update, on=date.today())
-        except (ProfileError, ValueError) as exc:
-            return unavailable("profile_say", f"read as {update.axis}, which was refused: {exc}")
-        return {
-            "name": "profile_say",
+            if account == Account():
+                return {"name": "feedback", "checked": True, "saved": False, "said_before": before}
+            told = tell(read(plan, account, today=date.today()), save=confirmed)
+        except (OSError, ValueError) as exc:
+            return unavailable("feedback", str(exc))
+        out: dict[str, Any] = {
+            "name": "feedback",
             "checked": True,
-            "key": update.axis,
-            "value": update.value,
-            "weight": update.weight,
-            "because": update.because,
-            "was": describe_entry(getattr(held, update.axis)),
-            "now": describe_entry(getattr(stated, update.axis)),
-            "saved": False,
-            "floor": floor_note(update.axis, getattr(stated, update.axis).value),
+            "saved": told.saved,
+            "heard": told.remark.lines(),
+            "infers": told.changes,
+            "moved_nothing": told.unmoved,
+            "note": None if told.note is None else told.note.id,
+            "said_before": before,
         }
+        if words:
+            # A change read from words is stated, so it is `profile_set`'s to save.
+            found = read_words(words, on=date.today())
+            out["proposed"] = found.proposal or None
+            out["words"] = found.reason
+        return out
+
+    @server.tool(
+        name="undo_inferred",
+        description=(
+            "Scope 6.3: take back what was inferred from the runner's remarks after runs, for one "
+            "entry or topic or for all. Writes only with confirmed=true."
+        ),
+    )
+    def undo_inferred(what: str | None = None, confirmed: bool = False) -> dict[str, Any]:
+        from longrun.core.preferences import remarks
+
+        try:
+            lines = (
+                remarks.undo_inferred(what)
+                if confirmed
+                else remarks.inferred_lines(remarks.profile_in_use(), only=remarks.axes_named(what))
+            )
+        except ValueError as exc:
+            return unavailable("undo_inferred", str(exc))
+        return {"name": "undo_inferred", "checked": True, "saved": confirmed, "undone": lines}
+
+
+def _vocabulary() -> str:
+    from longrun.core.preferences.remarks import TOPICS
+
+    return ", ".join(f"{t.key} ({t.down} or {t.up})" for t in TOPICS.values())
 
 
 __all__ = ["register"]

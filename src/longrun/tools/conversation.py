@@ -64,13 +64,13 @@ def register(server: Any, settings: ToolSettings) -> None:
     def read_reply(plan_path: str, message: str) -> dict[str, Any]:
         from longrun.agent.chat import read_message, router_offers
         from longrun.agent.edits import load_plan
-        from longrun.core.preferences.store import load_profile
+        from longrun.core.preferences.remarks import profile_in_use
 
         path = Path(plan_path)
         reply = read_message(
             message,
             load_plan(path),
-            load_profile(None),
+            profile_in_use(),
             today=date_type.today(),
             offers=router_offers(path, settings),
         )

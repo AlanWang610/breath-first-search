@@ -61,11 +61,11 @@ def register(server: Any, settings: ToolSettings) -> None:
         chat (scope 3.9: one surface). The profile is read per call, as `scoring_context`
         reads it, so a `tune --save` applies without restarting the server.
         """
-        from longrun.core.preferences.store import load_profile
+        from longrun.core.preferences.remarks import profile_in_use
         from longrun.core.routing.custom_model import costing, drawn_with, with_hills
         from longrun.core.routing.hills import CheckedHills
 
-        profile = load_profile()
+        profile = profile_in_use()
         drawn = with_hills(drawn_with(profile, neutral=neutral), profile, router)
         return CheckedHills(router, drawn, profile), costing(drawn, profile), drawn
 

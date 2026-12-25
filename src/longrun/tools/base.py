@@ -117,9 +117,9 @@ def scoring_context(
 
 
 def _profile() -> Any:
-    from longrun.core.preferences.store import load_profile
+    from longrun.core.preferences.remarks import profile_in_use
 
-    return load_profile()
+    return profile_in_use()
 
 
 def score_with(

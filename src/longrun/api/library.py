@@ -3,7 +3,8 @@
 The last four bullets of scope 10.3 as endpoints, kept out of `app.py` for the reason
 `planning.py` gives: they are one surface. The same three rules hold. A plan is addressed by
 **an id and never a path** (ADR 0036). Anything that changes a plan is a job. And each has a
-command already: `longrun refresh`, `versions`, `diff`, `export`, `chat`, `region-status`.
+command already: `longrun refresh`, `versions`, `diff`, `export`, `chat`, `feedback` and
+`region-status`.
 
 **Reading a message changes nothing.** `messages` answers with proposals, and a proposal only
 does something when it comes back to `actions` - or, for a preference, to `PUT /api/profile`,
@@ -18,7 +19,7 @@ from datetime import time as time_type
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import Base64Bytes, BaseModel, Field
 
 from longrun.agent.chat import Proposal, Reply, Selection, Turn
 
@@ -54,6 +55,36 @@ class Message(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     selection: Selection | None = Field(default=None, description='What "this" means.')
     history: list[Turn] = Field(default_factory=list, max_length=20)
+
+
+class SaidAbout(Body):
+    """One direction on one topic: `GET .../feedback` lists the topics and their two words."""
+
+    topic: str
+    way: str
+    km: str | None = Field(default=None, description="A stretch, as '3-5'. Absent: the whole run.")
+    temp_c: float | None = Field(default=None, description="For sun; the plan's own if absent.")
+
+
+class Recording(Body):
+    name: str = Field(max_length=255, description="With its .fit, .gpx or .tcx ending.")
+    #: Base64, so that this is one JSON body like every other. 30 MB of file at the most.
+    data: Base64Bytes = Field(max_length=40_000_000)
+
+
+class RunFeedback(Body):
+    """What a runner volunteers about a run (ADR 0095): `longrun feedback`'s options."""
+
+    said: list[SaidAbout] = Field(default_factory=list, max_length=50)
+    took: str | None = Field(default=None, description="H:MM or H:MM:SS, start to finish.")
+    finished: str | None = Field(default=None, description="HH:MM, instead of `took`.")
+    started: str | None = None
+    recording: Recording | None = None
+    ran_on: date_type | None = Field(default=None, description="The plan's day if absent.")
+    words: str | None = Field(default=None, max_length=2000)
+    note: str | None = Field(default=None, max_length=2000)
+    note_km: float | None = None
+    note_effect: Literal["avoid", "good", "note"] = "avoid"
 
 
 class VersionView(BaseModel):
@@ -115,6 +146,44 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
         except (FloorViolation, ProfileError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return JSONResponse(saved, headers={"X-Longrun-Notes": json.dumps([said] if said else [])})
+
+    @app.delete("/api/profile/inferred")
+    async def undo_inferred(what: str | None = None) -> dict[str, Any]:
+        """Take back what remarks after runs inferred, for one entry or for all (ADR 0095)."""
+        from longrun.core.preferences.store import ProfileError
+
+        try:
+            undone: dict[str, Any] = await off_loop(_undo_inferred, what)
+        except ProfileError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return undone
+
+    # --- after a run ----------------------------------------------------------------
+
+    @app.get("/api/plans/{plan_id}/feedback")
+    async def read_feedback(plan_id: str) -> dict[str, Any]:
+        """What can be said about a run of this plan, and what was."""
+        found: dict[str, Any] = await off_loop(_feedback, _stored_at(plan_id))
+        return found
+
+    @app.post("/api/plans/{plan_id}/feedback", status_code=201)
+    async def give_feedback(plan_id: str, given: RunFeedback) -> dict[str, Any]:
+        """Keep what the runner said, and say what it moved in their profile.
+
+        `words` come back as a `proposal`, which is saved by `PUT /api/profile/{key}` and not here.
+        """
+        path = _stored_at(plan_id)
+        try:
+            told: dict[str, Any] = await off_loop(_give_feedback, path, given)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return told
+
+    @app.delete("/api/plans/{plan_id}/feedback")
+    async def delete_feedback(plan_id: str) -> dict[str, Any]:
+        """Delete everything said about this plan's runs."""
+        left: dict[str, Any] = await off_loop(_delete_feedback, _stored_at(plan_id))
+        return left
 
     # --- the plan list --------------------------------------------------------------
 
@@ -212,6 +281,7 @@ def _kept_at(plans: Path, plan_id: str) -> Path:
 
 
 def _state(key: str, stated: StatedPreference) -> tuple[dict[str, Any], str | None]:
+    from longrun.core.preferences.remarks import profile_in_use
     from longrun.core.preferences.standing import floor_note
     from longrun.core.preferences.store import load_profile, save_entry, state_entry
 
@@ -220,13 +290,76 @@ def _state(key: str, stated: StatedPreference) -> tuple[dict[str, Any], str | No
     )
     save_entry(key, getattr(profile, key))
     said = floor_note(key, getattr(profile, key).value)
-    return load_profile(None).model_dump(mode="json"), said
+    return profile_in_use().model_dump(mode="json"), said
+
+
+def _undo_inferred(what: str | None) -> dict[str, Any]:
+    from longrun.core.preferences.remarks import profile_in_use, undo_inferred
+
+    return {"undone": undo_inferred(what), "profile": profile_in_use().model_dump(mode="json")}
+
+
+def _feedback(path: Path) -> dict[str, Any]:
+    from longrun.agent.edits import load_plan
+    from longrun.core.preferences.feedback import spoken
+    from longrun.core.preferences.remarks import TOPICS, load_remarks
+
+    plan = load_plan(path)
+    day = plan.request.date
+    return {
+        "topics": [
+            {
+                "key": t.key,
+                "label": t.label,
+                "ways": [{"way": w, "text": t.text(w)} for w in (t.down, t.up)],
+            }
+            for t in TOPICS.values()
+        ],
+        "said": spoken(load_remarks(), plan.id),
+        # A plan for next week that was run today has no day to offer.
+        "ran_on": day.isoformat() if day <= date_type.today() else None,
+    }
+
+
+def _give_feedback(path: Path, given: RunFeedback) -> dict[str, Any]:
+    from longrun.agent.edits import load_plan
+    from longrun.agent.profile_updates import read_words
+    from longrun.core.preferences.feedback import Account, read, spoken, tell
+    from longrun.core.preferences.remarks import load_remarks, profile_in_use
+
+    plan = load_plan(path)
+    fields = given.model_dump(exclude={"recording", "said"})
+    account = Account(
+        said=[each.model_dump() for each in given.said],
+        recording=(given.recording.name, given.recording.data) if given.recording else None,
+        **fields,
+    )
+    today = date_type.today()
+    told = tell(read(plan, account, today=today), save=True)
+    words = read_words(told.remark.words, on=today) if told.remark.words else None
+    return {
+        "said": spoken(load_remarks(), plan.id),
+        "changes": told.changes,
+        "unmoved": told.unmoved,
+        "note": None if told.note is None else told.note.id,
+        "proposal": (words.proposal or None) if words else None,
+        "words": words.reason if words else None,
+        "profile": profile_in_use().model_dump(mode="json"),
+    }
+
+
+def _delete_feedback(path: Path) -> dict[str, Any]:
+    from longrun.agent.edits import load_plan
+    from longrun.core.preferences.remarks import profile_in_use, take_back
+
+    gone = take_back(load_plan(path).id)
+    return {"deleted": gone, "profile": profile_in_use().model_dump(mode="json")}
 
 
 def _refresh(path: Path, plan_id: str, asked: RefreshRequest, report: Any) -> Any:
     from longrun.agent import edits
     from longrun.core.plan.edits import scored_at
-    from longrun.core.preferences.store import load_profile
+    from longrun.core.preferences.remarks import profile_in_use
     from longrun.tools.base import ToolSettings
 
     stored = edits.load_plan(path)
@@ -236,7 +369,7 @@ def _refresh(path: Path, plan_id: str, asked: RefreshRequest, report: Any) -> An
         ToolSettings.from_env(),
         report,
         every=asked.every,
-        profile=load_profile(None) if asked.saved_profile else None,
+        profile=profile_in_use() if asked.saved_profile else None,
     )
     return _receipt(plan_id, plan)
 
@@ -348,7 +481,7 @@ def _answer(path: Path, kept: Path, message: Message) -> Reply:
     from longrun.agent.chat import read_message, router_offers
     from longrun.agent.edits import load_plan
     from longrun.core.plan.alternatives import StretchAlternatives, stale
-    from longrun.core.preferences.store import load_profile
+    from longrun.core.preferences.remarks import profile_in_use
     from longrun.tools.base import ToolSettings
 
     plan = load_plan(path)
@@ -360,7 +493,7 @@ def _answer(path: Path, kept: Path, message: Message) -> Reply:
     return read_message(
         message.text,
         plan,
-        load_profile(None),
+        profile_in_use(),
         today=date_type.today(),
         selection=message.selection,
         history=message.history,
@@ -376,4 +509,11 @@ def _act(path: Path, plan_id: str, proposal: Proposal, report: Any) -> Any:
     return _receipt(plan_id, chat.apply(proposal, path, ToolSettings.from_env(), report))
 
 
-__all__ = ["Message", "RefreshRequest", "StatedPreference", "VersionView", "register"]
+__all__ = [
+    "Message",
+    "RefreshRequest",
+    "RunFeedback",
+    "StatedPreference",
+    "VersionView",
+    "register",
+]

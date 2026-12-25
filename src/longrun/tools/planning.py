@@ -146,7 +146,7 @@ def _run(
 ) -> dict[str, Any]:
     from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget, BudgetExceeded
-    from longrun.core.preferences.store import load_profile
+    from longrun.core.preferences.remarks import profile_in_use
     from longrun.core.routing.base import RoutingError
     from longrun.planning import (
         BadRequest,
@@ -167,7 +167,7 @@ def _run(
     budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
     said: list[str] = []
     try:
-        profile = load_profile()
+        profile = profile_in_use()
         route, stored = read_line(Path(gpx)) if gpx is not None else (None, None)
         with SqliteCache(
             settings.cache_path or cache_path_from_env(), offline=settings.offline

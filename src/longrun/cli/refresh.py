@@ -87,9 +87,9 @@ def refresh(
         raise typer.Exit(code=2) from exc
 
     if saved_profile:
-        from longrun.core.preferences.store import load_profile
+        from longrun.core.preferences.remarks import profile_in_use
 
-        stored = stored.model_copy(update={"profile": load_profile(None)})
+        stored = stored.model_copy(update={"profile": profile_in_use()})
     if every or saved_profile:
         requested = set(SCORERS)
     elif only:

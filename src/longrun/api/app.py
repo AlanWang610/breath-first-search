@@ -358,9 +358,9 @@ def create_app(
         stated, which history inferred, and which are still defaults - and scope 6.3 is
         explicit that only the third kind may be asked about.
         """
-        from longrun.core.preferences.store import load_profile
+        from longrun.core.preferences.remarks import profile_in_use
 
-        return load_profile(None).model_dump(mode="json")
+        return profile_in_use().model_dump(mode="json")
 
     @app.get("/api/plans")
     async def list_plans() -> list[dict[str, Any]]:
@@ -776,7 +776,7 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
     """
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
-    from longrun.core.preferences.store import load_profile
+    from longrun.core.preferences.remarks import profile_in_use
     from longrun.planning import Places, Where, build_request, run_plan
     from longrun.runtime import PLAN_LATENCY_BUDGET_S
     from longrun.tools.base import ToolSettings
@@ -787,7 +787,7 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
     with SqliteCache(
         settings.cache_path or cache_path_from_env(), offline=settings.offline
     ) as cache:
-        profile = load_profile(None)
+        profile = profile_in_use()
         asked = build_request(
             submission.fields(),
             place=Places(where, cache, budget, report),
