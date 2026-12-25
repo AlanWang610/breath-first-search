@@ -1115,3 +1115,40 @@ def test_a_better_hour_the_scoring_did_not_finish_at_is_not_taken(tmp_path: Path
     assert plan is not None and plan.etas[0].hour == 5 and plan.start_choice is None
     assert [r.name for r in plan.results] == ["segment_hostility", "start_time_optimizer"]
     assert any("a start at 07:00 scores better" in line for line in plan.manifest.degradation)
+
+
+def test_a_detour_may_run_back_over_the_loops_own_lock_and_not_the_runners() -> None:
+    """The next detour ended by running straight back along the last one, 1.2 km each way in an
+    80 km line, and the lock the last round had left kept both (ADR 0090)."""
+    from longrun.core.models.request import LockedRange
+    from longrun.core.plan.scratchpad import Scratchpad
+
+    def reach(source: Any) -> tuple[float, float, float]:
+        lock = LockedRange(start_m=12_000.0, end_m=14_000.0, source=source)
+        pad = Scratchpad(plan_id="p", request=_request(), route=_route())
+        pad.locked = [lock]
+        pins = loop._pins(pad, loop._Span(10_000.0, 11_900.0))
+        assert pins is not None and pad.route is not None
+        return pad.route.points[pins[1]].cum_dist_m, pins[2], pins[3]
+
+    assert reach("user") == (12_000.0, 0.0, 12_000.0)
+    # The pin still stops at it: only what a detour retraces is given up.
+    assert reach("loop") == (12_000.0, 0.0, 25_000.0)
+
+
+def test_a_lock_a_detour_ran_back_over_ends_with_the_new_line() -> None:
+    from longrun.core.models.request import LockedRange
+    from longrun.core.plan.scratchpad import Scratchpad
+
+    pad = Scratchpad(plan_id="p", request=_request(), route=_route())
+    pad.locked = [
+        LockedRange(start_m=12_000.0, end_m=14_000.0, source="loop"),
+        LockedRange(start_m=20_000.0, end_m=21_000.0),
+    ]
+    taken = loop._Proposal(_route(), 10_000.0, 13_000.0, before_m=25_500.0)
+    loop._settle(pad, loop._Search(pass_s=1.0, first_length_m=25_500.0), taken, "why")
+    assert [(k.start_m, k.end_m) for k in pad.locked] == [
+        (10_000.0, 13_500.0),
+        (19_500.0, 20_500.0),
+        (10_000.0, 12_500.0),
+    ]

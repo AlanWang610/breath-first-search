@@ -873,14 +873,23 @@ def _pins(pad: Scratchpad, span: _Span) -> tuple[int, int, float, float] | None:
 
     A locked range and a point the runner asked to pass are both walls: the pin stops at
     them. `None` when one is *inside* the span, where closing the span would break it.
+
+    A detour may reach back into the loop's own lock, on a stretch an earlier round moved. It
+    is there so that no round undoes another, not because anybody wants that ground: treated
+    as the runner's, it kept 1.2 km of an 80 km line that the next detour ran straight back.
     """
     assert pad.route is not None
     low, high = 0.0, pad.route.length_m
+    loops = [lock for lock in pad.locked if lock.source == "loop"]
+    pin_low, pin_high = low, high
     for lock in pad.locked:
+        own = lock in loops
         if lock.end_m <= span.start_m:
-            low = max(low, lock.end_m)
+            pin_low = max(pin_low, lock.end_m)
+            low = low if own else max(low, lock.end_m)
         elif lock.start_m >= span.end_m:
-            high = min(high, lock.start_m)
+            pin_high = min(pin_high, lock.start_m)
+            high = high if own else min(high, lock.start_m)
         else:
             return None
     for via in pad.request.via:
@@ -894,10 +903,11 @@ def _pins(pad: Scratchpad, span: _Span) -> tuple[int, int, float, float] | None:
         else:
             return None
     points = pad.route.points
-    a = index_at_distance(pad.route, max(low, span.start_m - DETOUR_MARGIN_M))
-    b = index_at_distance(pad.route, min(high, span.end_m + DETOUR_MARGIN_M))
+    pin_low, pin_high = max(pin_low, low), min(pin_high, high)
+    a = index_at_distance(pad.route, max(pin_low, span.start_m - DETOUR_MARGIN_M))
+    b = index_at_distance(pad.route, min(pin_high, span.end_m + DETOUR_MARGIN_M))
     # `index_at_distance` rounds down, which at the near pin could step inside a lock.
-    if points[a].cum_dist_m < low and a + 1 < b:
+    if points[a].cum_dist_m < pin_low and a + 1 < b:
         a += 1
     return (a, b, low, high) if b - a >= 1 else None
 
@@ -984,6 +994,10 @@ def _settle(pad: Scratchpad, search: _Search, taken: _Proposal, reason: str) -> 
 
     def moved_lock(lock: Any) -> Any:
         start, end = moved(lock.start_m, lock.end_m)
+        if a < lock.end_m < b:
+            # Only the loop's own can end inside what was replaced, where a detour ran back
+            # along it (`_pins`). What is left of it is what the new lock covers.
+            end = max(b + delta, start + 1.0)
         return lock.model_copy(update={"start_m": start, "end_m": end})
 
     pad.locked = [moved_lock(lock) for lock in pad.locked]
