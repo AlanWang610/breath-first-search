@@ -94,7 +94,7 @@ from longrun.core.data.ddl import ensure
 from longrun.core.data.national import NationalSource
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Iterator
+    from collections.abc import Collection, Iterator
 
     from geopandas import GeoDataFrame
 
@@ -1008,7 +1008,7 @@ def load_timetable(
         cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
         for statement in TIMETABLE_DDL:
             ensure(cursor, statement.format(schema=schema))
-        for name in ("services", "service_dates", "stations", "departures", "routes"):
+        for name in TIMETABLE_TABLES:
             cursor.execute(f"DELETE FROM {schema}.{name} WHERE feed = %s", (feed,))
 
         table = read_timetable(archive, feed)
@@ -1247,6 +1247,52 @@ def _refuse_a_taken_id(
     )
 
 
+def drop_feeds(
+    connection: Any, region: str, wanted: Collection[str], *, schema: str = "gtfs"
+) -> list[str]:
+    """Remove the feeds a region loaded that its spec no longer names, and say which.
+
+    A feed that was renamed would otherwise answer twice for every stop, and its date would
+    keep the region stale for good. A feed another region also reads keeps its rows.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT source FROM meta.layer_vintage WHERE layer_schema = %s AND region = %s "
+            "AND source LIKE 'gtfs\\_%%'",
+            (schema, region),
+        )
+        held = [str(row[0]).removeprefix("gtfs_") for row in cursor.fetchall()]
+        gone = sorted(set(held) - set(wanted))
+        for feed in gone:
+            cursor.execute(
+                "DELETE FROM meta.layer_vintage "
+                "WHERE layer_schema = %s AND region = %s AND source = %s",
+                (schema, region, f"gtfs_{feed}"),
+            )
+            cursor.execute(
+                "SELECT region FROM meta.layer_vintage WHERE layer_schema = %s AND source = %s "
+                "ORDER BY region LIMIT 1",
+                (schema, f"gtfs_{feed}"),
+            )
+            other = cursor.fetchone()
+            if other is not None:
+                cursor.execute(
+                    f"UPDATE {schema}.feeds SET region = %s WHERE feed = %s", (other[0], feed)
+                )
+                continue
+            for table in (*TIMETABLE_TABLES, "stops", "feeds"):
+                cursor.execute("SELECT to_regclass(%s)", (f"{schema}.{table}",))
+                exists = cursor.fetchone()
+                if exists and exists[0] is not None:
+                    cursor.execute(f"DELETE FROM {schema}.{table} WHERE feed = %s", (feed,))
+    connection.commit()
+    return gone
+
+
+#: What `load_timetable` replaces for a feed.
+TIMETABLE_TABLES = ("services", "service_dates", "stations", "departures", "routes")
+
+
 def load_gtfs(
     connection: Any,
     region: str,
@@ -1282,6 +1328,11 @@ def load_gtfs(
         record = describe_feed(path, feed, declared.get(feed))
         _refuse_a_taken_id(connection, region, record, schema=schema)
         frame = summaries_to_frame(summarise_feed(path, feed), feed)
+        # M26.5: the timetable the summary was collapsed from, for a departure board. First,
+        # because `load_frame` commits, and the feed is only at its new version whole.
+        timetable = load_timetable(connection, feed, path, schema=schema)
+        record = replace(record, untimed_rows=timetable["untimed"])
+        record_feed(connection, region, record, schema=schema)
         counts[feed] = load_frame(
             connection,
             frame,
@@ -1291,10 +1342,6 @@ def load_gtfs(
             source=f"gtfs_{feed}",
             source_url=record.source_url,
         )
-        # M26.5: the timetable the summary was collapsed from, for a departure board.
-        timetable = load_timetable(connection, feed, path, schema=schema)
-        record = replace(record, untimed_rows=timetable["untimed"])
-        record_feed(connection, region, record, schema=schema)
         if log is not None:
             log(
                 f"  gtfs {feed}: {timetable['departures']:,} departure(s) from "
@@ -1326,6 +1373,7 @@ __all__ = [
     "StopSummary",
     "added_service_days",
     "check_feed",
+    "drop_feeds",
     "day_types",
     "day_types_for",
     "Departure",

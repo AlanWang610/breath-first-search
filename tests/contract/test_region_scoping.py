@@ -20,6 +20,7 @@ import geopandas as gpd
 import pytest
 from shapely.geometry import box
 
+from longrun.core.data.ddl import EmptyAnswer
 from longrun.core.data.national import load_frame
 from longrun.core.data.padus import PADUS
 from longrun.core.models.geometry import BBox
@@ -76,8 +77,19 @@ def test_a_withdrawn_park_goes_and_another_regions_parks_stay(conn: Any) -> None
 def test_a_source_that_answered_nothing_empties_nothing(conn: Any) -> None:
     spec = replace(PADUS, schema=SCHEMA)
     load_frame(conn, _parks(("kept", 0.2)), spec, region=HERE, replaces=HERE_BOX)
-    load_frame(conn, _parks(), spec, region=HERE, replaces=HERE_BOX)
+    first = _loaded_at(conn)
+    with pytest.raises(EmptyAnswer):
+        load_frame(conn, _parks(), spec, region=HERE, replaces=HERE_BOX)
+    conn.rollback()
     assert _ids(conn, "units", "unit_id") == ["kept"]
+    assert _loaded_at(conn) == first, "nor is the old layer dated today"
+
+
+def _loaded_at(conn: Any) -> Any:
+    return conn.execute(
+        "SELECT loaded_at, vintage FROM meta.layer_vintage WHERE region = %s AND layer_schema = %s",
+        (HERE, SCHEMA),
+    ).fetchall()
 
 
 def _extract(path: Path, bounds: tuple[float, float, float, float], ways: dict[int, float]) -> Path:
@@ -111,6 +123,41 @@ def test_a_street_osm_deleted_goes_and_another_regions_streets_stay(
     report = load_extract(second, conn, region=HERE, schema=SCHEMA)
     assert _ids(conn, "ways", "way_id") == [1, 3, 9]
     assert report.removed == 1
+
+
+def test_an_older_extract_over_a_newer_ones_edge_takes_nothing_from_it(
+    conn: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #17, minor 2: a region rebuilt from last month's clip took out the streets its
+    neighbour had brought last week."""
+    from longrun.core.data import osm
+
+    west, east = (0.0, 0.0, 1.0, 1.0), (0.5, 0.0, 1.5, 1.0)
+    days = {"old": "2026-11-01T00:00:00Z", "new": "2026-12-01T00:00:00Z"}
+    monkeypatch.setattr(osm, "extract_vintage", lambda path: days[Path(path).name.split(".")[0]])
+    old = _extract(tmp_path / "old.osm.pbf", west, {1: 0.2, 2: 0.7, 4: 0.8})
+    new = _extract(tmp_path / "new.osm.pbf", east, {2: 0.6, 3: 0.9})
+    osm.load_extract(old, conn, region=HERE, schema=SCHEMA)
+    osm.load_extract(new, conn, region=THERE, schema=SCHEMA)
+    assert _ids(conn, "ways", "way_id") == [1, 2, 3], "4 is gone from the newer one"
+    osm.load_extract(old, conn, region=HERE, schema=SCHEMA)
+    assert _ids(conn, "ways", "way_id") == [1, 2, 3]
+    (at,) = conn.execute(f"SELECT ST_XMin(geom) FROM {SCHEMA}.ways WHERE way_id = 2").fetchone()
+    assert at == pytest.approx(0.6), "nor does the older one move a street back"
+
+
+def test_an_extract_with_no_street_replaces_nothing(conn: Any, tmp_path: Path) -> None:
+    from longrun.core.data.osm import load_extract
+
+    load_extract(
+        _extract(tmp_path / "a.osm.pbf", HERE_BOX, {1: 0.2}), conn, region=HERE, schema=SCHEMA
+    )
+    with pytest.raises(EmptyAnswer):
+        load_extract(
+            _extract(tmp_path / "b.osm.pbf", HERE_BOX, {}), conn, region=HERE, schema=SCHEMA
+        )
+    conn.rollback()
+    assert _ids(conn, "ways", "way_id") == [1]
 
 
 class _Duck:
@@ -147,6 +194,11 @@ def test_a_demolished_building_goes_and_another_regions_stay(
     load(THERE, THERE_BOX, there=10.2)
     load(HERE, HERE_BOX, kept=0.2, gone=0.6)
     load(HERE, HERE_BOX, kept=0.2, new=0.4)
+    first = _loaded_at(conn)
+    with pytest.raises(EmptyAnswer):
+        load(HERE, HERE_BOX)
+    conn.rollback()
+    assert _loaded_at(conn) == first
     assert _ids(conn, "buildings", "id") == ["kept", "new", "there"]
     vintage = conn.execute(
         "SELECT vintage FROM meta.layer_vintage WHERE region = %s AND layer_schema = %s",

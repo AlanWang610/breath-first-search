@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from longrun.core.data.ddl import EmptyAnswer
 from longrun.core.data.places import PlaceRow, load_places, read_places
 from longrun.core.models.geometry import BBox
 
@@ -55,6 +56,11 @@ def test_a_reload_replaces_what_the_box_held(conn: Any) -> None:
 
     assert load(_row("stays"), _row("closes"), release="r1") == 2
     assert load(_row("stays"), _row("opens", "urgent_care"), release="r2") == 2
+    conn.commit()
+
+    with pytest.raises(EmptyAnswer):
+        load(release="r3")
+    conn.rollback()
 
     store = PostGISLayerStore(conn, tables={"places": f"{SCHEMA}.places"}, region=REGION)
     around = Corridor(route_id="r", buffer_m=100.0, bbox=BOX)

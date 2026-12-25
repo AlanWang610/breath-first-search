@@ -216,3 +216,20 @@ def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_p
         "four:P1", datetime(2026, 9, 12, 18, 9), utc_offset_hours=-7.0
     )
     assert [f"{t:%H:%M}" for line in board.lines for t in line.next] == ["18:28", "18:32"]
+
+
+def test_a_feed_the_spec_no_longer_names_goes_with_its_date(conn: Any, tmp_path: Path) -> None:
+    """Review #17, minor 1: its vintage row stayed, so `gtfs` was stale for ever."""
+    from longrun.core.data.gtfs import drop_feeds
+
+    feeds = {
+        "kept": _feed(tmp_path, "kept", "1", 37.79),
+        "gone": _feed(tmp_path, "gone", "1", 37.8),
+    }
+    load_gtfs(conn, REGION, feeds, schema=SCHEMA)
+    dropped = drop_feeds(conn, REGION, ["kept"], schema=SCHEMA)
+    assert "gone" in dropped and "kept" not in dropped
+    assert set(_vintages(conn)) == {"gtfs_kept"}
+    assert [r.feed for r in read_feed_records(conn, REGION, schema=SCHEMA)] == ["kept"]
+    left = conn.execute(f"SELECT DISTINCT feed FROM {SCHEMA}.stops").fetchall()
+    assert left == [("kept",)]

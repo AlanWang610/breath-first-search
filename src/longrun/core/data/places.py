@@ -33,6 +33,7 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.ddl import EmptyAnswer
 from longrun.core.data.overture import DEFAULT_RELEASE, S3_ROOT, connect, latest_release
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -161,19 +162,19 @@ def load_places(
 
     Replaces what the region's box held: a place absent from the new release has closed,
     and an upsert alone would keep a shop on the map for ever. An answer of nothing replaces
-    nothing (ADR 0088): no city has no cafe, so it is a read that failed.
+    nothing and dates nothing (ADR 0088): no region has no cafe, so it is a read that failed.
     """
     release = release or latest_release()
     rows = reader(bbox, release)
+    if not rows:
+        raise EmptyAnswer(f"Overture's {release} release has no place in {region}'s box")
     with connection.cursor() as cursor:
         for statement in create_statements(schema):
             cursor.execute(statement)
-        if rows:
-            cursor.execute(
-                f"DELETE FROM {schema}.{TABLE} "
-                f"WHERE geom && ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})",
-                (bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat),
-            )
+        cursor.execute(
+            f"DELETE FROM {schema}.{TABLE} WHERE geom && ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})",
+            (bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat),
+        )
         cursor.executemany(
             f"INSERT INTO {schema}.{TABLE} (place_id, kind, release, tags, geom) "
             f"VALUES (%s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), {WGS84})) "

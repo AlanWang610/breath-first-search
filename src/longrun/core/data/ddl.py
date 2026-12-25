@@ -29,4 +29,12 @@ def ensure(cursor: Any, statement: str) -> None:
     cursor.execute(statement)
 
 
-__all__ = ["ensure"]
+class EmptyAnswer(RuntimeError):
+    """A source answered with nothing where there is something, or always is.
+
+    That is a read that failed, whatever the status code said. A loader raises it before it
+    touches what it holds or its date, so an old layer stays, and stays known to be old.
+    """
+
+
+__all__ = ["EmptyAnswer", "ensure"]

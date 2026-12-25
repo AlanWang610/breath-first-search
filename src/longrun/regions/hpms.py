@@ -489,7 +489,9 @@ def cached_sections(
         return sections_from_geojson(json.loads(target.read_text(encoding="utf-8")), year=year)
     found = fetch_sections(state, year, bounds, get)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
+    # Renamed when whole: half a file here would answer every later build that asked.
+    partial = target.with_suffix(".part")
+    partial.write_text(
         json.dumps(
             {
                 "type": "FeatureCollection",
@@ -512,6 +514,7 @@ def cached_sections(
         ),
         encoding="utf-8",
     )
+    partial.replace(target)
     return found
 
 

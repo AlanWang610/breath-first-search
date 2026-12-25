@@ -33,7 +33,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.ddl import ensure
+from longrun.core.data.ddl import EmptyAnswer, ensure
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable
@@ -457,8 +457,8 @@ def load_frame(
 
     `replaces` is a west, south, east, north box the frame is the source's whole answer for.
     A row meeting it that the frame does not carry has been withdrawn, and is removed: an
-    upsert alone keeps every park and stream that ever was. Never applied to an empty frame,
-    because a service that answered nothing has not said the region is empty.
+    upsert alone keeps every park and stream that ever was. An empty frame over a box that has
+    rows is refused: a service that answered nothing has not said the region is empty.
     """
     names = [spec.key, *spec.columns, "geom"]
     types = ["text", *spec.columns.values(), "text"]
@@ -485,6 +485,15 @@ def load_frame(
                     copy.write_row(row)
             written += len(batch)
 
+        if not written and replaces is not None:
+            cursor.execute(
+                f"SELECT EXISTS (SELECT 1 FROM {spec.qualified} t "
+                f"WHERE ST_Intersects(t.geom, ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})))",
+                replaces,
+            )
+            held = cursor.fetchone()
+            if held and held[0]:
+                raise EmptyAnswer(f"{spec.source} answered nothing over a box that has rows")
         if written:
             updates = ", ".join(f"{n} = EXCLUDED.{n}" for n in names if n != spec.key)
             joined = ", ".join(names)
