@@ -361,7 +361,7 @@ def reroute_command(
     first half of a line was already drawn without would cost the invariant and buy a line
     that is half one thing and half another.
     """
-    from longrun.core.data.cache import SqliteCache, cache_path_from_env
+    from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
     from longrun.core.plan.avoided import said_of_drawing
     from longrun.core.plan.edits import carrier, redraw, relocate_locks
@@ -372,7 +372,7 @@ def reroute_command(
     from longrun.core.routing.hills import CheckedHills
     from longrun.planning import map_for_names
     from longrun.regions.routers import resolve
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S
+    from longrun.runtime import PLAN_LATENCY_BUDGET_S, is_dated
 
     plan = _load(plan_path)
     if plan.request.start is None or plan.request.end is None:
@@ -393,7 +393,9 @@ def reroute_command(
         )
     else:
         typer.echo(f"drawing with the plan's own vector: {plan.manifest.drawn_with.text}")
-    with SqliteCache(cache_path or cache_path_from_env(), offline=offline) as cache:
+    root, offline_too = fixtures or Path("data"), offline or offline_from_env()
+    with SqliteCache(cache_path or cache_path_from_env(), offline=offline_too) as cache:
+        cache.own = is_dated(cache, root, offline_too)
         budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
         chosen = resolve(waypoints, region=region, explicit=router_url)
         router = CachedRouter(
@@ -403,7 +405,6 @@ def reroute_command(
             graph=plan.manifest.snapshot.graph_identity,
         )
         typer.echo(f"routing {len(waypoints)} point(s) through {chosen.note}")
-        root, offline_too = fixtures or Path("data"), offline or offline_from_env()
         try:
             drawn = plan.manifest.drawn_with or drawn_with(None)
             checked = CheckedHills(router, drawn, plan.profile)
@@ -419,6 +420,9 @@ def reroute_command(
         except (RouterUnavailable, NoRouteError, NotAnEdit) as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=3) from exc
+        except CacheMiss as exc:
+            typer.echo(f"error: {NOT_DRAWN_BEFORE if exc.own else exc}", err=True)
+            raise typer.Exit(code=5) from exc
 
     if held := stood_in(budget):
         typer.echo(held)
@@ -451,6 +455,13 @@ def reroute_command(
         router_url=router_url,
         policy=pad.policy,
     )
+
+
+#: Offline, a redraw is a new question to the router, whose answer no plan had to ask for.
+NOT_DRAWN_BEFORE = (
+    "offline, and this cache has no line drawn for this plan as it is now. Redraw it once without "
+    "--offline, with the same --cache"
+)
 
 
 def _rescore(
