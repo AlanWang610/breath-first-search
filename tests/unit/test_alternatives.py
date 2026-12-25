@@ -250,7 +250,7 @@ class _StopsAfter(Budget):
 
     asks = 0
 
-    def check_deadline(self) -> None:
+    def check_deadline(self, what: str | None = None) -> None:
         self.asks += 1
         if self.asks > 8:
             raise DeadlineExceeded(f"{DEADLINE_REASON} (0 s); 0 s elapsed")
