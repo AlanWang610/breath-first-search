@@ -181,6 +181,16 @@ loop's own lock. The number in a name is a label for a point-to-point run and a 
 loop. The kcmetro region had no buildings, places or timetable loaded at the time, so its runs
 are lighter than they will be; the Bay Area had all three.
 
+Four runs again later that day, with lines matched whole, dead ends told by the way they are on,
+and no line taken on less evidence (load 27 to 41). Each cue sheet was checked:
+
+| Run | Line | Wall | Peak memory | Rounds that moved it | External calls | Hard flags |
+|---|---|---|---|---|---|---|
+| `kc-100-p2p` | 97.4 km | 157 s | 786 MB | 5 | 138 | 34 |
+| `kc-100-loop` | 103.4 km | 163 s | 818 MB | 5 | 181 | 68 |
+| `pdx-50-loop` | 52.4 km | 155 s | 830 MB | 1 | 140 | 12 |
+| `bay-80-p2p` | 82.2 km | 120 s | 1445 MB | 0 | 91 | 12 |
+
 An 80 km plan made again from its own cache took 139 s of CPU where it had taken 156, but the same
 160 s of wall time, with the load at 28 to 46. With hills avoided, which asks the router twice as much, `kc-20-p2p` took 157 s and `kc-32-loop` 130 s.
 With every outside service hanging, a 30 km loop took 131 s, where it had taken 328 s.
