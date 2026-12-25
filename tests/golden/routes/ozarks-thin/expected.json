@@ -688,7 +688,7 @@
         "worst_exit_m": 1963.4
       },
       "waypoints": {
-        "bailout": 3
+        "bailout": 6
       },
       "worst": [
         {
@@ -1196,20 +1196,20 @@
   ],
   "waypoints": {
     "by_kind": {
-      "bailout": 3,
+      "bailout": 6,
       "crew": 3,
       "food": 3,
       "hazard": 11,
       "toilet": 3
     },
     "by_scorer": {
-      "bailouts": 3,
+      "bailouts": 6,
       "crew_points": 3,
       "hazards": 11,
       "resupply_schedule": 5,
       "services_along": 1
     },
-    "max_offset_m": 300.6,
-    "total": 23
+    "max_offset_m": 522.9,
+    "total": 26
   }
 }
