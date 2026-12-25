@@ -214,6 +214,10 @@ def aadt_vintage(connection: Any, region: str) -> str | None:
 def recorded_vintage(connection: Any, region: str) -> str | None:
     """The identity `compute` recorded for a region: what a graph built from it is a graph of."""
     with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass('meta.layer_vintage')")
+        exists = cursor.fetchone()
+        if not exists or exists[0] is None:
+            return None
         cursor.execute(
             "SELECT vintage FROM meta.layer_vintage WHERE layer_schema = %s AND region = %s "
             "ORDER BY loaded_at DESC LIMIT 1",
@@ -221,6 +225,15 @@ def recorded_vintage(connection: Any, region: str) -> str | None:
         )
         found = cursor.fetchone()
     return None if found is None else str(found[0])
+
+
+def current_vintage(
+    connection: Any, region: str, extract_vintage: str, version: int = LTS_VERSION
+) -> str:
+    """The identity levels scored now would have: the extract, the rules, surveys and volumes."""
+    survey = survey_vintage(connection, region) if _survey_available(connection) else None
+    volumes = aadt_vintage(connection, region) if _aadt_available(connection) else None
+    return composite_vintage(extract_vintage, version, survey, volumes)
 
 
 def survey_vintage(connection: Any, region: str) -> str | None:
@@ -431,8 +444,7 @@ def compute(
     with_speed = _survey_available(connection)
     survey = survey_vintage(connection, region) if with_speed else None
     log(f"  speed surveys: {SURVEY_TABLE} at {survey}" if survey else "  speed surveys: none")
-    volumes = aadt_vintage(connection, region) if with_aadt else None
-    vintage = composite_vintage(extract_vintage, version, survey, volumes)
+    vintage = current_vintage(connection, region, extract_vintage, version)
     report = LtsReport(vintage=vintage)
 
     staging = "stage_way_lts"

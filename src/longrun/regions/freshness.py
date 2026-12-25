@@ -19,6 +19,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from longrun.regions.state import CURRENT, MISSING, STALE, UNKNOWN, terrain_missing
+
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.regions.build import RegionSpec
 
@@ -52,27 +54,43 @@ SOURCES: tuple[Source, ...] = (
     Source("padus", ANNUAL, "padus", ("layers", "jurisdictions")),
     Source("nhd", ANNUAL, "nhd", ("layers",)),
     Source("tiger", ANNUAL, "tiger", ("layers", "jurisdictions")),
-    Source("terrain", ANNUAL, "", ("terrain",)),
+    # The graph's slopes are of the staged ground (ADR 0089).
+    Source("terrain", ANNUAL, "", ("terrain", "graph")),
 )
 BY_NAME = {source.name: source for source in SOURCES}
 
 
 @dataclass(frozen=True)
 class Age:
-    """One source of one region, and whether it is past its cadence."""
+    """One source of one region, and whether it is past its cadence.
+
+    `current` is only ever said of one that was looked for and found. `lacking` is what a source
+    is missing, and one that is here with no date anybody recorded is unknown.
+    """
 
     source: str
-    as_of: date
+    as_of: date | None
     days: int
     cadence_days: int
     vintages: tuple[str, ...]
+    lacking: str | None = None
+
+    @property
+    def state(self) -> str:
+        if self.lacking is not None:
+            return MISSING
+        if self.as_of is None:
+            return UNKNOWN
+        return STALE if self.days > self.cadence_days else CURRENT
 
     @property
     def stale(self) -> bool:
-        return self.days > self.cadence_days
+        return self.state == STALE
 
     def line(self) -> str:
-        state = "STALE" if self.stale else "current"
+        state = self.state
+        if state in (MISSING, UNKNOWN) or self.as_of is None:
+            return f"{self.source}: {state}, {self.lacking or 'no date recorded'}"
         shown = ", ".join(self.vintages[:3]) + (
             f" and {len(self.vintages) - 3} more" if len(self.vintages) > 3 else ""
         )
@@ -85,8 +103,7 @@ class Age:
 def ages(
     connection: Any, spec: RegionSpec, *, today: date | None = None, terrain: Path | None = None
 ) -> list[Age]:
-    """Every source the region has loaded, in scope 5's order. One never loaded is not here:
-    that is the coverage report's ABSENT, and it has no age."""
+    """Every source the spec asks for, in scope 5's order, the ones it does not have included."""
     from longrun.core.data.rasters import STAGED_INDEX, terrain_root
 
     now = today or datetime.now(UTC).date()
@@ -103,26 +120,42 @@ def ages(
             rows = cursor.fetchall()
 
     out: list[Age] = []
+    folder = (terrain or terrain_root()) / spec.name
     for source in SOURCES:
         dated = [
             (_as_of(source.name, name, vintage, loaded_at, spec), str(vintage))
             for schema, name, vintage, loaded_at in rows
-            if schema == source.schema and str(name).startswith(source.prefix)
+            if schema == source.schema
+            and str(name).startswith(source.prefix)
+            # A feed the spec dropped is not one of the region's sources any more.
+            and (source.name != "gtfs" or _feed(name) in spec.gtfs)
         ]
+        lacking = None if dated else "not loaded"
         if source.name == "terrain":
-            dated = _terrain((terrain or terrain_root()) / spec.name / STAGED_INDEX)
-        if dated:
-            oldest = min(day for day, _ in dated)
-            out.append(
-                Age(
-                    source=source.name,
-                    as_of=oldest,
-                    days=(now - oldest).days,
-                    cadence_days=source.cadence_days,
-                    vintages=tuple(vintage for _, vintage in dated),
-                )
+            lacking = terrain_missing(folder)
+            dated = [] if lacking else _terrain(folder / STAGED_INDEX)
+        elif source.name == "gtfs":
+            loaded = {_feed(name) for schema, name, *_ in rows if schema == source.schema}
+            absent = sorted(set(spec.gtfs) - loaded)
+            lacking = f"not loaded: {', '.join(absent)}" if absent else None
+        if not dated and not {"gtfs": spec.gtfs, "nhd": spec.huc4}.get(source.name, True):
+            continue  # The spec asks for none.
+        oldest = min((day for day, _ in dated), default=None)
+        out.append(
+            Age(
+                source=source.name,
+                as_of=oldest,
+                days=(now - oldest).days if oldest else 0,
+                cadence_days=source.cadence_days,
+                vintages=tuple(vintage for _, vintage in dated),
+                lacking=lacking,
             )
+        )
     return out
+
+
+def _feed(name: str) -> str:
+    return str(name).removeprefix("gtfs_")
 
 
 def _as_of(source: str, name: str, vintage: str, loaded_at: datetime, spec: RegionSpec) -> date:
@@ -150,7 +183,7 @@ def _terrain(index: Path) -> list[tuple[date, str]]:
 
 
 def resolve(names: list[str], known: list[Age]) -> list[str]:
-    """`--refresh`'s value as source names: `stale` is what is past its cadence, `all` is all.
+    """`--refresh`'s value as source names: `stale` is all that is not current, `all` is all.
 
     A name nothing here knows is an error rather than a no-op, because a refresh that renewed
     nothing looks exactly like one that worked.
@@ -158,7 +191,7 @@ def resolve(names: list[str], known: list[Age]) -> list[str]:
     if names == ["all"]:
         return [source.name for source in SOURCES]
     if names == ["stale"]:
-        return [age.source for age in known if age.stale]
+        return [age.source for age in known if age.state != CURRENT]
     unknown = sorted(set(names) - set(BY_NAME))
     if unknown:
         raise ValueError(

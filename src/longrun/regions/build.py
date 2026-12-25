@@ -43,10 +43,12 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
+from longrun.core.data.ddl import EmptyAnswer
 from longrun.core.data.gtfs import FeedSource, read_feed_records
 from longrun.core.data.jurisdictions import PLACE_COUNTY_SHARE, from_padus_row, from_tiger_row
 from longrun.core.models.jurisdiction import Jurisdiction
 from longrun.regions.freshness import BY_NAME, ages
+from longrun.regions.state import graph_state, loaded_osm
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable
@@ -94,8 +96,9 @@ STEPS: tuple[str, ...] = (
 )
 
 #: What a step can end as. `blocked` is the one that earns its place: it means the step is
-#: implemented and its input does not exist, which is a different thing from failing.
-STATUSES: tuple[str, ...] = ("done", "blocked", "failed", "skipped")
+#: implemented and its input does not exist, which is a different thing from failing. `pending`
+#: is a step that was done and is to run again: what a build that dies half way leaves.
+STATUSES: tuple[str, ...] = ("done", "blocked", "failed", "skipped", "pending")
 
 
 class RegionSpec(BaseModel):
@@ -199,6 +202,8 @@ class StepRecord(BaseModel):
     elapsed_s: float = 0.0
     at: str = ""
     counts: dict[str, int] = Field(default_factory=dict)
+    #: The extract whose streets this step read, for a step whose result does not say.
+    built_from: str | None = None
 
     @property
     def complete(self) -> bool:
@@ -209,6 +214,10 @@ class StepRecord(BaseModel):
         progress. `--force` is how you re-ask.
         """
         return self.status in ("done", "blocked")
+
+    @property
+    def done(self) -> bool:
+        return self.status == "done"
 
 
 class BuildManifest(BaseModel):
@@ -232,7 +241,9 @@ class BuildManifest(BaseModel):
     def save(self, path: Path) -> None:
         self.updated_at = _now()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        partial = path.with_name(f"{path.name}.part")
+        partial.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        partial.replace(path)
 
     def record(self, step: str, record: StepRecord) -> None:
         record.at = _now()
@@ -262,12 +273,15 @@ class BuildContext:
     refresh: frozenset[str] = frozenset()
     #: States the region touches, filled by the layers step and read by jurisdictions.
     states: list[str] = field(default_factory=list)
+    #: Whether every source was loaded when this build began. None asks the manifest.
+    whole: bool | None = None
 
     def wants(self, source: str) -> bool:
         """Whether `step_layers` should load a source: all of them, unless this is a refresh
         of others over a layers step that already finished."""
         before = self.manifest.steps.get("layers")
         whole = before is not None and before.status == "done"
+        whole = whole if self.whole is None else self.whole
         return not self.refresh or not whole or source in self.refresh
 
 
@@ -382,23 +396,35 @@ def step_layers(ctx: BuildContext) -> StepRecord:
             ).values()
         )
 
+    def load(count: str, loader: Callable[[], int]) -> None:
+        """Count what a source loaded, or say it answered nothing and leave what it had."""
+        try:
+            counts[count] = loader()
+        except EmptyAnswer as exc:
+            ctx.connection.rollback()
+            counts.pop(count, None)
+            blocked.append(f"{count.replace('_', ' ')} ({exc}; what was loaded before stays)")
+
     if ctx.spec.huc4 and not ctx.wants("nhd"):
         pass
     elif ctx.spec.huc4:
-        counts["nhd_flowlines"] = sum(
-            load_nhd(
-                ctx.connection,
-                ctx.spec.name,
-                ctx.spec.huc4,
-                into=ctx.spec.downloads,
-                bounds=ctx.spec.bounds(),
-                refresh="nhd" in ctx.refresh,
-            ).values()
+        load(
+            "nhd_flowlines",
+            lambda: sum(
+                load_nhd(
+                    ctx.connection,
+                    ctx.spec.name,
+                    ctx.spec.huc4,
+                    into=ctx.spec.downloads,
+                    bounds=ctx.spec.bounds(),
+                    refresh="nhd" in ctx.refresh,
+                ).values()
+            ),
         )
     else:
         blocked.append("nhd (no huc4 in the spec)")
 
-    from longrun.core.data.gtfs import load_gtfs, usable_feeds
+    from longrun.core.data.gtfs import drop_feeds, load_gtfs, usable_feeds
 
     # A feed that is not a zip is named and skipped, and the rest still load (M26.1).
     feeds: dict[str, Path] = {}
@@ -407,6 +433,8 @@ def step_layers(ctx: BuildContext) -> StepRecord:
         blocked.extend(fetch_feeds(ctx.spec, refresh="gtfs" in ctx.refresh, log=ctx.log))
         feeds, refused = usable_feeds({name: feed.path for name, feed in ctx.spec.gtfs.items()})
         blocked.extend(refused)
+        if dropped := drop_feeds(ctx.connection, ctx.spec.name, ctx.spec.gtfs):
+            notes.append(f"gtfs {', '.join(dropped)}: not in the spec any more, removed")
     if feeds:
         counts["gtfs_stops"] = sum(
             load_gtfs(
@@ -422,17 +450,21 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     west, south, east, north = ctx.spec.bounds()
     box = BBox(min_lon=west, min_lat=south, max_lon=east, max_lat=north)
     if ctx.wants("padus"):
-        counts["padus_units"] = load_padus(ctx.connection, ctx.spec.name, box)
+        load("padus_units", lambda: load_padus(ctx.connection, ctx.spec.name, box))
 
     # `duckdb` is in the `ingest` extra, and Overture is the one source only it can read.
     try:
         from longrun.core.data.overture import load_buildings
 
         if ctx.wants("buildings"):
-            buildings = load_buildings(ctx.connection, ctx.spec.name, box)
-            counts["buildings"] = buildings.count
-            ctx.log(f"  overture: {buildings.count:,} building(s)")
-            notes.append(buildings.licence_line())
+
+            def footprints() -> int:
+                buildings = load_buildings(ctx.connection, ctx.spec.name, box)
+                ctx.log(f"  overture: {buildings.count:,} building(s)")
+                notes.append(buildings.licence_line())
+                return buildings.count
+
+            load("buildings", footprints)
     except ImportError as exc:
         blocked.append(f"overture ({exc}; `uv sync --extra ingest`)")
 
@@ -456,7 +488,7 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     # refusal is a named line like the rest: services still answer from OSM without it.
     if ctx.wants("places"):
         try:
-            counts["overture_places"] = load_places(ctx.connection, ctx.spec.name, box)
+            load("overture_places", lambda: load_places(ctx.connection, ctx.spec.name, box))
         except Exception as exc:  # noqa: BLE001 - S3 down is one layer short, not no region
             ctx.connection.rollback()
             blocked.append(f"overture places ({type(exc).__name__}: could not be read)")
@@ -819,22 +851,28 @@ def step_graph(ctx: BuildContext) -> StepRecord:
     """§13 step 1's last clause: the routing graph, built from the levels `way_lts` wrote.
 
     `blocked`, with the one thing to supply, when there is no registry entry, JDK, jar or
-    wrapper. A graph already built from the same extract, rules, surveys and volumes is kept. One
-    nothing recorded - built by hand, before ADR 0088 - is kept too unless the build is forced or
-    refreshed: it may be serving, and what it is of cannot be told from here.
+    wrapper; `failed` when the importer ran and left no graph. A graph already built from the same
+    extract, rules, surveys, volumes and ground is kept. One nothing recorded - built by hand,
+    before ADR 0088 - is kept too unless the build is forced or refreshed: it may be serving, and
+    what it is of cannot be told from here.
     """
     from longrun.core.data.rasters import terrain_root
     from longrun.regions import lts as lts_table
     from longrun.regions import routers
     from longrun.regions.graphhopper import (
+        ImportFailed,
         LaunchError,
         build_graph,
         graph_elevation,
         graph_identity,
         graph_location,
+        is_finished,
         require_importer,
+        settle,
+        tagged_as,
         wants_ground,
     )
+    from longrun.regions.state import levels_behind
     from longrun.regions.tags import tag_extract
     from longrun.regions.terrain import graph_ground
 
@@ -847,12 +885,16 @@ def step_graph(ctx: BuildContext) -> StepRecord:
     identity = lts_table.recorded_vintage(ctx.connection, ctx.spec.name)
     if extract is None or not extract.exists() or identity is None:
         return StepRecord(status="blocked", detail="no scored extract to build a graph from")
+    if behind := levels_behind(ctx.spec, ctx.connection):
+        # Streets of one day with another day's levels: a new street would have none.
+        return StepRecord(status="failed", detail=f"{behind}; run the way_lts step first")
     if not entry.config_path.exists():
         return StepRecord(
             status="blocked",
             detail=f"no {entry.config_path}; run `longrun region-config` for this region",
         )
     graph = graph_location(entry.config_path)
+    settle(graph)
     ground = None
     if wants_ground(entry.config_path):
         ground = graph_ground(
@@ -864,10 +906,15 @@ def step_graph(ctx: BuildContext) -> StepRecord:
         )
     elevation = ground[1] if ground else None
     held = graph_identity(graph)
-    if graph.exists() and not ctx.force:
+    # A refresh that got no further than asking for the graph is still asking.
+    before = ctx.manifest.steps.get("graph")
+    asked = ctx.refresh or (before is not None and before.status in ("pending", "failed"))
+    if is_finished(graph) and not ctx.force:
         if held == identity and graph_elevation(graph) == elevation:
+            # Again, because a build can die between the graph and this.
+            record_elevation(ctx.connection, ctx.spec.name, elevation)
             return StepRecord(status="done", detail=f"{graph} is already built from {identity}")
-        if held is None and not ctx.refresh:
+        if held is None and not asked:
             return StepRecord(
                 status="done",
                 detail=f"{graph} exists and records no source, so it was left; --force rebuilds it",
@@ -878,8 +925,13 @@ def step_graph(ctx: BuildContext) -> StepRecord:
         # Nothing below reads the database for up to half an hour, and a transaction left open
         # that long keeps every other region's load waiting on the table it read.
         ctx.connection.rollback()
+        named = tagged_as(Path(entry.pbf))
+        named.unlink(missing_ok=True)
         tagged = tag_extract(extract, Path(entry.pbf), levels, log=ctx.log)
+        named.write_text(identity + "\n", encoding="utf-8")
         build_graph(entry, identity, java=java, ground=ground)
+    except ImportFailed as exc:
+        return StepRecord(status="failed", detail=str(exc))
     except LaunchError as exc:
         return StepRecord(status="blocked", detail=str(exc))
     record_elevation(ctx.connection, ctx.spec.name, elevation)
@@ -1039,6 +1091,7 @@ def coverage_report(ctx: BuildContext) -> list[str]:
     )
     lines.extend(terrain_lines(ctx.spec.name))
     lines.extend(f"age of {age.line()}" for age in ages(ctx.connection, ctx.spec))
+    lines.append("routing graph: {}, {}".format(*graph_state(ctx.spec, ctx.connection)))
     found = jurisdictions_in(ctx) if _table_exists(ctx, "tiger", "boundaries") else []
     lines.extend(uncovered_lines(found))
     return lines
@@ -1116,6 +1169,47 @@ def _extract_arrived(step: str, previous: StepRecord, spec: RegionSpec) -> bool:
     )
 
 
+def _reopen(manifest: BuildManifest, step: str, why: str) -> bool:
+    """Mark a finished step as one to run again, before anything it depends on is touched."""
+    record = manifest.steps.get(step)
+    if record is None or not record.done:
+        return False
+    record.status, record.detail = "pending", why
+    return True
+
+
+def behind(ctx: BuildContext, step: str, record: StepRecord) -> str | None:
+    """Why a finished step has to run again, or None: what it was built from has moved on.
+
+    `regions.state` says how each is told. The manifest alone cannot: a step's record is true of
+    the day it ran, and the thing it read may have been renewed by a build that then died.
+    """
+    from longrun.core.data.rasters import terrain_root
+    from longrun.regions import state
+
+    if step == "graph":
+        # Asked of a blocked one too: the graph there is may have fallen behind since.
+        word, why = state.graph_state(ctx.spec, ctx.connection)
+        return why if word == state.STALE or (word == state.MISSING and record.done) else None
+    if not record.done:
+        return None
+    if step == "layers":
+        return state.layers_behind(ctx.spec, ctx.connection)
+    if step == "way_lts":
+        return state.levels_behind(ctx.spec, ctx.connection)
+    if step == "terrain":
+        return state.terrain_missing(terrain_root() / ctx.spec.name)
+    if step in _RECORDS_THE_EXTRACT and record.built_from:
+        now = state.loaded_osm(ctx.connection, ctx.spec.name)
+        if now != record.built_from:
+            return f"it read the streets of {record.built_from} and those loaded are of {now}"
+    return None
+
+
+#: Steps that match something onto `osm.ways` and keep only the result.
+_RECORDS_THE_EXTRACT = ("speed_surveys", "hpms")
+
+
 def build_region(
     spec: RegionSpec,
     connection: Any,
@@ -1131,6 +1225,8 @@ def build_region(
 
     `refresh` names sources to renew (`freshness.SOURCES`): they are fetched again, the steps
     that read them run again whatever the manifest says, and so does any step not yet finished.
+    The manifest says so before the first of them starts, so a refresh that dies is taken up by
+    the next build. A finished step runs again too when what it read has changed (`behind`).
 
     A step that raises is recorded as `failed` and the build stops there rather than
     carrying on: steps 2 and 4 depend on step 2's TIGER load, and a coverage report written
@@ -1150,22 +1246,43 @@ def build_region(
     for name in refresh or ():
         again.update(BY_NAME[name].steps)
 
+    def selected(step: str) -> bool:
+        return (not only or step in only) and step not in skip
+
+    before = manifest.steps.get("layers")
+    ctx.whole = before is not None and before.status == "done"
+    asked = "asked for by --force" if force else f"to renew {', '.join(refresh or ())}"
     for step in STEPS:
-        if (only and step not in only) or step in skip:
+        if step in again or (force and selected(step)):
+            _reopen(manifest, step, asked)
+    if again or force:
+        manifest.save(manifest_path)
+
+    moved = False
+    for step in STEPS:
+        if not selected(step):
             continue
         previous = manifest.steps.get(step)
         if previous is not None and previous.complete and not force and step not in again:
             if _extract_arrived(step, previous, spec):
                 log(f"{step}: was blocked on a missing extract, which now exists")
-            else:
+            elif why := behind(ctx, step, previous):
+                log(f"{step}: {why}")
+            elif not (step == "coverage_report" and moved):
                 log(f"{step}: already {previous.status} at {previous.at}, skipping")
                 continue
 
         log(f"{step}: running")
+        moved = True
+        if _reopen(manifest, step, "started and not finished"):
+            manifest.save(manifest_path)
         started = time.perf_counter()
         try:
             record = STEP_FUNCTIONS[step](ctx)
         except Exception as exc:  # noqa: BLE001 - the manifest is the report
+            if connection is not None:
+                # The CLI commits what it is left with, and this is half of something.
+                connection.rollback()
             record = StepRecord(status="failed", detail=f"{type(exc).__name__}: {exc}")
             record.elapsed_s = time.perf_counter() - started
             manifest.record(step, record)
@@ -1174,6 +1291,8 @@ def build_region(
             return manifest
 
         record.elapsed_s = time.perf_counter() - started
+        if step in _RECORDS_THE_EXTRACT and connection is not None:
+            record.built_from = loaded_osm(connection, spec.name)
         manifest.record(step, record)
         manifest.save(manifest_path)
         log(f"{step}: {record.status} in {record.elapsed_s:.0f}s - {record.detail}")

@@ -352,10 +352,12 @@ def region_status(
 ) -> None:
     """How old each region's sources are, against scope 5's refresh cadence. Changes nothing.
 
-    Exits 1 when any source is past its cadence, so a scheduled job can act on it.
+    Exits 1 unless everything was looked for, found, and is within its cadence, so a scheduled
+    job can act on it. What is missing, or cannot be told, is not current.
     """
     from longrun.regions.build import RegionSpec
     from longrun.regions.freshness import ages
+    from longrun.regions.state import CURRENT, UNKNOWN, graph_state
 
     folder = Path("deploy/regions")
     paths = (
@@ -363,7 +365,7 @@ def region_status(
         if region
         else sorted(p for p in folder.glob("*.yaml") if p.name != "routers.yaml")
     )
-    stale = False
+    behind = False
     with _connect(dsn) as connection:
         for path in paths:
             if not path.exists():
@@ -371,14 +373,19 @@ def region_status(
                 raise typer.Exit(code=2)
             spec = RegionSpec.load(path)
             known = ages(connection, spec)
-            typer.echo(f"{spec.name}:" + ("" if known else " nothing loaded"))
+            graph, why = graph_state(spec, connection)
+            typer.echo(f"{spec.name}:")
             for age in known:
                 typer.echo(f"  {age.line()}")
-            late = [age.source for age in known if age.stale]
-            if late:
-                stale = True
-                typer.echo(f"  renew: uv run longrun build-region {path} --refresh stale")
-    if stale:
+            typer.echo(f"  graph: {graph}, {why}")
+            late = [age.source for age in known if age.state != CURRENT]
+            if late or graph != CURRENT:
+                behind = True
+                # A build leaves a graph alone that does not say what it is of (ADR 0088).
+                only = " --only graph --force" if graph == UNKNOWN else ""
+                renew = " --refresh stale" if late else only
+                typer.echo(f"  renew: uv run longrun build-region {path}{renew}")
+    if behind:
         raise typer.Exit(code=1)
 
 

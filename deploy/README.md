@@ -58,7 +58,7 @@ There are no pre-built tiles for the whole country; regions are stood up on dema
 ```bash
 uv run longrun build-region deploy/regions/boston.yaml   # a spec, or any polygon: my-town.geojson
 uv run longrun router-serve boston                       # on its port in routers.yaml
-uv run longrun region-status boston                      # each source's age; exits 1 if any is stale
+uv run longrun region-status boston                      # each source's age, and the graph; exits 1 unless all are current
 uv run longrun build-region deploy/regions/boston.yaml --refresh stale   # or: all, or names
 ```
 
