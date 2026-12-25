@@ -5,7 +5,7 @@ manager one id. And `padus.units` was there before the manager's name was read, 
 add the column without touching a region nobody reloaded. In a database of this file's own,
 dropped afterwards.
 
-    uv run pytest tests/contract/test_park_managers.py -m network
+    uv run pytest tests/contract/test_padus_managers.py -m network
 """
 
 from __future__ import annotations
