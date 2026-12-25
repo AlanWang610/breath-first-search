@@ -4,7 +4,7 @@ Scope 8.3 sets the thresholds: an unsignalized crossing of a secondary road is a
 flag, and an unsignalized crossing of a primary or trunk road posted above
 `CROSSING_HARD_SPEED_KPH` is a hard one — the same condition `gpx_verify` check 8 fails on.
 
-Five things this scorer refuses to do:
+Six things this scorer refuses to do:
 
 * **Leave out a road for being the one run along.** It is that only where the route is on it.
   Which roads were crossed is asked of the ground, by which side the route was on and is on
@@ -22,6 +22,11 @@ Five things this scorer refuses to do:
   other side can cross at any signal on the way, and counts as crossing at one only when the
   plan says which (`_signal_for`): "cross Main Street at the signal at km 4.20". The signal has
   to be on that road: one on the next street stops nobody on this one.
+* **Call a road fast on a record that may be another road's.** Where OSM has no `maxspeed` the
+  limit HPMS has for the way is quoted, and named as HPMS's. It makes no crossing hard and none
+  milder: it came to the way by geometry (ADR 0088), and of the ten crossings on real lines it
+  would have made hard, five had another road's speed. Those were slip roads, which are given the
+  speed of the road they leave, so for one of them it is not quoted at all.
 * **Attach a sign.** A signalized crossing is counted and reported. Whether stopping at it
   is a cost is `stop_density` plus the profile's business, not this scorer's.
 
@@ -56,7 +61,7 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.preferences.floors import CROSSING_HARD_SPEED_KPH
-from longrun.core.routing.lts import parse_maxspeed
+from longrun.core.routing.lts import hpms_speed_of, parse_maxspeed
 from longrun.core.scorers._common import (
     ON_LINE_M,
     ONE_CROSSING_M,
@@ -268,7 +273,10 @@ class _Crossing:
 
     meetings: tuple[Meeting, ...]
     tags: dict[str, Any]
+    #: What OSM has the road signed at.
     speed_kph: float | None
+    #: What HPMS has for it where OSM has nothing: for the reader, and not for `code`.
+    recorded_kph: float | None
     code: str
     #: The two are at different heights, and nothing is crossed.
     apart: bool
@@ -287,7 +295,16 @@ class _Crossing:
 
     @property
     def badness(self) -> tuple[float, float]:
-        return SEVERITY_BY_CODE[self.code], self.speed_kph or 0.0
+        return SEVERITY_BY_CODE[self.code], self.speed_kph or self.recorded_kph or 0.0
+
+    @property
+    def speed(self) -> str:
+        """The road's speed and who says so, as the end of a flag's sentence."""
+        if self.speed_kph is not None:
+            return f", posted {self.speed_kph:.0f} kph"
+        if self.recorded_kph is not None:
+            return f", {self.recorded_kph:.0f} kph by the state's record (HPMS), no sign in OSM"
+        return ""
 
 
 def _crossing(
@@ -308,7 +325,9 @@ def _crossing(
         speed_kph = parse_maxspeed(tags.get("maxspeed"))
         code = classify(CLASS_RANK[_class(tags["highway"])], speed_kph, floor_kph)
         apart = not meeting.own and (overhead or all(grade_separated(each, tags) for each in on))
-        found.append(_Crossing((meeting,), tags, speed_kph, code, apart))
+        slip = _class(tags["highway"]).endswith("_link")
+        recorded = None if slip or speed_kph is not None else hpms_speed_of(tags)
+        found.append(_Crossing((meeting,), tags, speed_kph, recorded, code, apart))
     met = [each for each in found if not each.apart]
     return max(met or found, key=lambda each: each.badness)
 
@@ -538,7 +557,6 @@ def crossings(
 
         unsignalized[segment.id] += 1
         hard = crossing.code == "unsignalized_primary_crossing"
-        speed_kph = crossing.speed_kph
         result.flags.append(
             Flag(
                 scorer=name,
@@ -549,8 +567,7 @@ def crossings(
                 reason_code=crossing.code,
                 detail=(
                     f"unsignalized crossing of {crossing.tags.get('highway')} at "
-                    f"{crossing.cum_m / 1000:.2f} km"
-                    + (f", posted {speed_kph:.0f} kph" if speed_kph is not None else "")
+                    f"{crossing.cum_m / 1000:.2f} km{crossing.speed}"
                 ),
                 ground_m=tuple(
                     joined([g for m in crossing.meetings for g in route_frame.passes_at(m.x, m.y)])

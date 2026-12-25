@@ -545,3 +545,16 @@ def test_a_line_out_at_the_kerb_for_a_step_has_not_taken_that_side() -> None:
     result = _run((A, line), (SIDE, off), ways=[ROAD, (SIDE, STREET, off)])
 
     assert _count(result) == 0
+
+
+def test_the_state_s_speed_is_read_from_beside_the_tags_as_postgis_gives_it() -> None:
+    """A live row has OSM's tags in one column and what a build merged onto the way in others."""
+    road = {"tags": {"highway": "primary"}, "hpms_speed_limit_kph": 56.3}
+    street = (SIDE, {"tags": STREET}, [(500, -300), (500, 300)])
+    result = _run(
+        (SIDE, [(500, -300), (500, 300)]), ways=[(A, road, [(0.0, 0.0), (1000.0, 0.0)]), street]
+    )
+
+    [flag] = result.flags
+    assert flag.kind is FlagKind.SOFT
+    assert flag.detail.endswith(", 56 kph by the state's record (HPMS), no sign in OSM")

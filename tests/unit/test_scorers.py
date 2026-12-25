@@ -663,6 +663,39 @@ def test_a_primary_with_no_posted_speed_is_soft_not_hard(
     assert flag.segment_id == segments[9].id
 
 
+def test_a_speed_only_hpms_has_is_quoted_as_its_own_and_makes_nothing_hard(
+    tmp_path: Path,
+) -> None:
+    """ADR 0088: it came to the way by geometry, and a hard flag it could be wrong about is worse
+    than an unknown. A slip road is given the speed of the road beside it, so it quotes none."""
+    route = _route(21)
+    hpms = "hpms_speed_limit_kph"
+    roads = {
+        3: {"highway": "primary", hpms: 88.5},
+        7: {"highway": "primary", "maxspeed": "80", hpms: 40.2},
+        11: {"highway": "motorway_link", hpms: 104.6},
+        15: {"highway": "secondary", hpms: 56.3},
+        19: {"highway": "primary", hpms: 24.1},
+    }
+    extra = [(10 + at, tags, _crossing_way(route, at)) for at, tags in roads.items()]
+    _write_ways(tmp_path, route, [1] * 21, {1: {"highway": "footway"}}, extra=extra)
+    _write_points(tmp_path, [{"kind": "gate"}], [Point(LON, _lat(route, 0))])
+    segments = _segments(route, [1] * 21, max_len_m=250.0)
+
+    flags = crossings(route, segments, _ctx(tmp_path)).flags
+
+    record = "by the state's record (HPMS), no sign in OSM"
+    said = [(f.reason_code, f.kind, f.detail.partition(" km")[2]) for f in flags]
+    unknown = "unsignalized_primary_crossing_unknown_speed"
+    assert said == [
+        (unknown, FlagKind.SOFT, f", 88 kph {record}"),
+        ("unsignalized_primary_crossing", FlagKind.HARD, ", posted 80 kph"),
+        (unknown, FlagKind.SOFT, ""),
+        ("unsignalized_secondary_crossing", FlagKind.SOFT, f", 56 kph {record}"),
+        (unknown, FlagKind.SOFT, f", 24 kph {record}"),
+    ]
+
+
 def test_the_route_own_ways_are_not_reported_as_crossings(
     crossing_corridor: tuple[Path, Route, list[Segment]],
 ) -> None:
