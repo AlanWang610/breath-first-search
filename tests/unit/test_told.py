@@ -128,7 +128,7 @@ def test_a_name_several_regions_have_is_said_after_a_refresh_and_an_edit() -> No
     """The run stays where the name was taken to be, so what was settled is still so."""
     here, there = LatLon(lat=42.37, lon=-71.12), LatLon(lat=37.73, lon=-122.43)
     named = Named("stop:Civic", {"boston": Match("A", here, 0), "bayarea": Match("B", there, 0)})
-    doubt = Choice("boston", ["bayarea"]).doubt(named)
+    doubt = Choice("boston", ["bayarea"]).doubt(named, named.by_region["boston"])
     assert doubt is not None and "There is also B in bayarea" in doubt
     assert still_told([doubt], [], edited=False) == [doubt]
     assert still_told([doubt], [], edited=True) == [doubt]

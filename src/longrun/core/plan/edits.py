@@ -101,7 +101,7 @@ def unlock_range(
     would reopen them to the next round's reroute - which is the failure scope 8.4's
     auto-lock exists to prevent, arriving through the undo button. Each surviving piece
     keeps the original `reason` and `source`: narrowing a range the loop wrote does not
-    make it the runner's.
+    make it the runner's. One under `_LEAST_LOCK_M` does not survive.
 
     `source` selects whose locks may be taken apart, which is what `LockedRange.source`
     exists for. `None` means any, the honest reading of "free this range"; the UI's "unlock
@@ -627,7 +627,14 @@ def rejoin(
     near, back_m = _run_along(path, before)
     far, on_m = _run_along(path[::-1], after)
     path_m = replacement.length_m
-    if near + far >= path_m - RETRACE_EVERY_M:
+    if max(near, far) >= path_m - RETRACE_EVERY_M and not min(near, far):
+        # Past a turn-round, all it does is join the way out to the way home. The line turns
+        # where it was left, and does not go on to the other pin and back.
+        if near:
+            near, back_m = path_m, min(back_m + path_m - near, start_m - max(low_m, 0.0))
+        else:
+            far, on_m = path_m, min(on_m + path_m - far, min(high_m, route.length_m) - end_m)
+    elif near + far >= path_m - RETRACE_EVERY_M:
         # Nothing would be left of it: it goes round by the rest of the line, both ways.
         near = back_m = far = on_m = 0.0
 

@@ -460,6 +460,30 @@ def test_a_detour_that_runs_back_at_both_ends_still_turns_at_the_corner() -> Non
     assert _passes(out, 2700, 0) == 1 and _passes(out, 2801, 75) == 1
 
 
+def test_a_detour_that_only_joins_the_two_ways_past_a_turn_leaves_no_spur() -> None:
+    """The line runs out to 1400 m and back. Asked from 1000 m on the way out to 1100 m on the way
+    home, the router goes straight from one to the other, and the line went those 100 m out and
+    back for nothing: 93 m each way in the Ozarks, where a gap was at the turn."""
+    line = _drawn(_street((0, 0), (1400, 0), (0, 0), way=1))
+    joins = _drawn(_street((1000, 0), (1100, 0), way=1))
+
+    out, start_m, end_m = rejoin(line, _index(line, 1000), _index(line, 1700), joins)
+    assert (start_m, end_m) == pytest.approx((1000, 1800), abs=1)
+    assert out.length_m == pytest.approx(2000, abs=1)
+    assert _passes(out, 950, 0) == 2 and _passes(out, 1050, 0) == 0
+
+    # The same from the far side of it: 1100 m going out, and 1000 m coming home.
+    joins = _drawn(_street((1100, 0), (1000, 0), way=1))
+    out, start_m, end_m = rejoin(line, _index(line, 1100), _index(line, 1800), joins)
+    assert (start_m, end_m) == pytest.approx((1000, 1800), abs=1)
+    assert out.length_m == pytest.approx(2000, abs=1)
+
+    # And as far as somewhere the line has to go, which it still goes to and back from.
+    joins = _drawn(_street((1000, 0), (1100, 0), way=1))
+    out, _, end_m = rejoin(line, _index(line, 1000), _index(line, 1700), joins, high_m=1740.0)
+    assert end_m <= 1740.0 and out.length_m == pytest.approx(2120, abs=12)
+
+
 # --- locks when the line under them moves ------------------------------------
 
 
@@ -469,6 +493,20 @@ def _line(lats: list[float], step: float = 0.001) -> Route:
     return Route(
         id="r", points=normalize([(lat, -94.6 + i * step, None) for i, lat in enumerate(lats)])
     )
+
+
+def test_an_unlock_in_the_figures_shown_leaves_nothing_locked() -> None:
+    """Every message gives a lock in whole metres. Unlocked by them, 0.4 m of it stayed, and the
+    sheet said that a gap was left open "because you locked 9140-9140 m"."""
+    from longrun.core.plan.edits import unlock_range
+
+    for start, end in ((9139.6, 9339.6), (1000.4, 2000.4), (999.5, 2000.5), (10.0, 20.0)):
+        lock = LockedRange(start_m=start, end_m=end)
+        shown = [float(each) for each in f"{start:.0f}-{end:.0f}".split("-")]
+        assert unlock_range([lock], *shown) == ([], [lock]), (start, end)
+    # What is really left of one is still locked.
+    kept, _ = unlock_range([LockedRange(start_m=1000.0, end_m=2000.0)], 1002.0, 1998.0)
+    assert [(k.start_m, k.end_m) for k in kept] == [(1000.0, 1002.0), (1998.0, 2000.0)]
 
 
 def test_a_lock_after_a_splice_moves_with_its_ground() -> None:

@@ -670,7 +670,10 @@ class Places:
             full, placed[text] = match
             at = f"{placed[text].lat:.5f},{placed[text].lon:.5f}"
             self.report(f"stop {stops[text]!r} -> {full} ({at})")
-            if doubt := choice.doubt(named[text]):
+            used = replace(
+                named[text].by_region[str(choice.region)], label=full, point=placed[text]
+            )
+            if doubt := choice.doubt(named[text], used):
                 self.doubts.append(doubt)
         return [placed[text] for text in texts]
 
@@ -1407,17 +1410,19 @@ def read_say(
     budget: Budget,
     report: Report,
     settled: list[str] | None = None,
+    region: str | None = None,
 ) -> dict[str, Any]:
     """Scope 8.1 step 1: a sentence becomes `build_request`'s fields.
 
     Everything understood is reported before anything is routed, because a misread sentence
     produces a confident plan for the wrong run, and the runner is the only one who can see
     that it was misread. Anything the sentence said that no field holds is reported as not
-    acted on, never dropped silently. `settled` takes what the sheet should say of the places.
+    acted on, never dropped silently. `settled` takes what the sheet should say of the places,
+    which are looked for in `region` where one was asked for.
     """
     from longrun.agent.sentence import read_sentence
 
-    reading = read_sentence(text, today=today, cache=cache, budget=budget)
+    reading = read_sentence(text, today=today, cache=cache, budget=budget, region=region)
     if reading.intent is None:
         raise BadRequest(f"could not read the sentence: {reading.reason}")
     intent = reading.intent
