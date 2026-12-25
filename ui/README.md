@@ -134,6 +134,17 @@ names the axes and offers to score the plan again. The safety floors are listed 
 They are not in the profile, so there is nothing to edit, and a value that would reach past one
 is refused with the reason.
 
+An entry moved by what you said after a run says so under it, with the runs, and **Undo what was
+inferred** sets that aside. Stating the entry does too.
+
+## After a run (ADR 0095)
+
+"Say how it went" under a stored plan is closed until you open it, and nothing asks. Each line is a
+direction, and pressing it again takes it off. It can be about the selected stretch only. A finish time
+or a GPX or FIT moves the pace, a note goes to your place notes, and words are read by a model if
+there is one, into a proposal with its own Save. The reply prints what moved and what did not. None
+of it is a verdict, and none of it goes to the ledger below.
+
 ## What it records about you (M23)
 
 The **Judge** panel records whether you would run the plan on screen — a verdict, into your
@@ -233,6 +244,7 @@ scores for itself from `tests/golden/routes/` (ADR 0041 — nothing is committed
 | **overlays, places, alternatives** | each is off or on as its switch says, read back through the hover off the rendered frame; an option seeded beside the plan is labelled, used, locked, and gone once the line has moved; a line passed over comes out as long as its card says |
 | **a slow basemap, small screens** | the plan is drawn while tiles are still coming, and every key and tick beside the strip can be read at 1280 and 390 px |
 | **the strip** | every series read out at the cursor against the plan's own measurements; a drag selects; the same with the keyboard alone, through to a lock |
+| **after a run** | "fewer hills" on the selected stretch moves the hills entry the server would plan with and writes no label; one press on the profile undoes it |
 | **the start slider** | an hour's outcomes against the sweep's row, and using it moves the plan's start, carrying what does not read the clock |
 | **the form** | a loop, a window, a range of distances, vias, streets and limits in the body as the server spells them; a validation refusal shown as its sentence |
 | **a phone** | 390 px wide: map first, nothing off the side, a tap selects |

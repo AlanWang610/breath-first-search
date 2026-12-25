@@ -191,6 +191,15 @@ details > :not(summary) { margin-top: 0.5rem; }
 .differs { margin-top: 0.75rem; padding: 0.6rem; border: 1px solid var(--physio);
   border-radius: 8px; }
 .differs p { margin: 0 0 0.4rem; }
+.inferred { margin-top: 0.35rem; }
+.inferred button { margin-top: 0.35rem; }
+
+.feedback form > * { margin: 0.5rem 0 0; }
+.topic { display: grid; grid-template-columns: 5.5rem 1fr 1fr; gap: 0.4rem; align-items: center; }
+.topic button { font-size: 0.8rem; padding: 0.3rem 0.4rem; }
+.topic button[aria-pressed="true"] { border-color: var(--comfort); color: var(--comfort); }
+.feedback ul { margin: 0.25rem 0 0.5rem; padding-left: 1.1rem; overflow-wrap: anywhere; }
+
 .preferences h3 { margin: 0.75rem 0 0.25rem; color: var(--muted); font-weight: 600; }
 
 .region-layers { width: 100%; border-collapse: collapse; }
