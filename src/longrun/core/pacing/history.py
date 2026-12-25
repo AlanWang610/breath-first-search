@@ -581,7 +581,7 @@ def match_runs(
     from longrun.core.models.geometry import Route, RoutePoint
 
     runs: list[MatchedRun] = []
-    reasons: list[str] = []
+    unmatched: dict[str, list[str]] = {}
     detailed = getattr(router, "matched_classes", None)
     for activity in activities:
         points = _trimmed(activity.points)
@@ -600,10 +600,16 @@ def match_runs(
             else:
                 (route, way_ids), classes = router.map_match(track), None
         except Exception as exc:  # noqa: BLE001 - one bad activity is not the whole history
-            reasons.append(f"{activity.activity_id}: {type(exc).__name__}")
+            why = f"{type(exc).__name__}: {exc}".removeprefix("RouterUnavailable: ")
+            unmatched.setdefault(why, []).append(activity.activity_id)
             continue
         runs.append(MatchedRun(activity, route, list(way_ids), classes))
-    return runs, reasons
+    # By reason: an export holds hundreds of runs, and a router that is down fails them all.
+    return runs, [
+        f"{len(ids)} run(s) not matched to the map ({', '.join(ids[:3])}"
+        f"{', ...' if len(ids) > 3 else ''}): {why}"
+        for why, ids in unmatched.items()
+    ]
 
 
 def ways_run(

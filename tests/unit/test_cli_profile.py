@@ -290,6 +290,27 @@ def test_ingesting_prints_and_saves_only_when_asked(archive: Path) -> None:
     assert load_standing().accepted == {7: 6}
 
 
+def test_a_history_is_matched_by_the_region_each_run_is_in(
+    archive: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Known roads (scope 6.2) needed a router's address typed in, and only one city's."""
+    import longrun.regions.routers as routers
+
+    asked: list[str] = []
+
+    def in_region(points: Any, _specs: Any) -> Any:
+        asked.append(points[0])
+        if len(asked) > 4:
+            return routers.RegionMatch(None, [], "no built region contains these waypoints")
+        return routers.RegionMatch("kcmetro", ["kcmetro"], "inside")
+
+    monkeypatch.setattr(routers, "region_for", in_region)
+    out = _longrun("ingest-history", str(archive))
+
+    assert "accepted roads: 1" in out
+    assert "2 run(s) not matched to the map (run4, run5): no built region contains the run" in out
+
+
 def test_ingesting_leaves_what_was_stated_alone(archive: Path) -> None:
     _longrun("profile", "set", "surface", "dirt")
     before = load_profile().surface

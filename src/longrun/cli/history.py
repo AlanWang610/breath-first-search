@@ -9,7 +9,8 @@ at where it was.
 unless asked, as it is for `repair` and `plan`: it reads 3DEP over the network, so which
 one-degree tiles a history covers, and which blocks of them, reach USGS's public bucket.
 It is worth asking for, because a watch's altimeter understates hills and a plan grades
-on terrain.
+on terrain. Known roads are matched by each run's own region's router, which is on this
+machine unless a `LONGRUN_GRAPHHOPPER_URL_<REGION>` says it is elsewhere.
 
 Writes nothing unless asked. A derivation printed and not saved is the useful default for
 the first run, when what a person wants to know is whether the numbers look like them.
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import typer
 
@@ -39,7 +40,9 @@ def ingest_history(
     ),
     profile_path: Path | None = typer.Option(None, "--profile", help="Preference profile YAML."),
     router_url: str | None = typer.Option(
-        None, "--router", help="GraphHopper base URL, for the accepted-road set."
+        None,
+        "--router",
+        help="GraphHopper base URL, for the accepted-road set. Default: each run's region's own.",
     ),
     remote_rasters: bool = typer.Option(
         False,
@@ -83,11 +86,10 @@ def ingest_history(
             "--remote-rasters to grade on the 3DEP terrain a plan is scored on"
         )
 
-    router = None
-    if router_url is not None:
-        from longrun.core.routing.graphhopper import GraphHopperRouter
+    from longrun.core.routing.graphhopper import GraphHopperRouter
+    from longrun.regions.routers import RegionRouters
 
-        router = GraphHopperRouter(router_url)
+    router: Any = RegionRouters() if router_url is None else GraphHopperRouter(router_url)
 
     history = ingest(activities, router=router, elevation=elevation, races=race)
     curves = history.curves

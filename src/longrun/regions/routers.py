@@ -260,6 +260,31 @@ def router_along(
     return CachedRouter(GraphHopperRouter(chosen.url), ctx.cache, ctx.budget, graph=graph)
 
 
+class RegionRouters:
+    """The router of whichever region a track is in, for a history that spans several.
+
+    It answers `matched_classes` alone, the one question `ingest-history` asks. A run outside
+    every region is refused by name: the default router is some other city's.
+    """
+
+    def __init__(self, specs_dir: Path | None = None) -> None:
+        self._specs = region_specs(specs_dir)
+        self._routers: dict[str, Any] = {}
+
+    def matched_classes(self, track: Route) -> Any:
+        from longrun.core.models.geometry import LatLon
+        from longrun.core.routing.base import RouterUnavailable
+        from longrun.core.routing.graphhopper import GraphHopperRouter
+
+        ends = [LatLon(lat=p.lat, lon=p.lon) for p in (track.points[0], track.points[-1])]
+        match = region_for(ends, self._specs)
+        if match.region is None:
+            raise RouterUnavailable(match.reason.replace("these waypoints", "the run"))
+        if match.region not in self._routers:
+            self._routers[match.region] = GraphHopperRouter(router_url(match.region))
+        return self._routers[match.region].matched_classes(track)
+
+
 def region_specs(specs_dir: Path | None = None) -> dict[str, Any]:
     """Every region with a router entry and a spec that parses - what `region_for` is asked."""
     return _load_specs(specs_dir, load_registry())
