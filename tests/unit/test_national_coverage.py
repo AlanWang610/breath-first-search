@@ -243,7 +243,7 @@ def test_tier_four_is_reported_beside_coverage_and_never_counted_in_it() -> None
         refused=[
             PageRefusal(
                 status="refused",
-                jurisdiction="padus:PVT:29",
+                jurisdiction="padus:PVT:29:ewing-marion-kauffman",
                 kind="access_hours",
                 reason="private_land",
                 checked=["PAD-US"],

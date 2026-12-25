@@ -126,6 +126,8 @@ def trail_status(
                     kind=name,
                     checked=False,
                     jurisdiction=f"{agency.name} ({agency.id})",
+                    parks=agency.parks,
+                    beside=agency.beside,
                     reason="no adapter registry configured for this plan",
                 )
             )

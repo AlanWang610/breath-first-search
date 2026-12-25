@@ -22,15 +22,14 @@ answer for San Diego.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from longrun.adapters.base import AdapterResult
+from longrun.adapters.base import AdapterResult, Covers
 from longrun.adapters.keys import SF_BAY_511
 from longrun.adapters.wzdx.client import fetch_feed, replay_or_refuse
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext
 
 URL = "https://api.511.org/traffic/wzdx"
@@ -56,6 +55,18 @@ class SfBay511Closures:
     tier = 1
     scope = "feed"
     jurisdictions = BAY_AREA_COUNTIES
+    covers = Covers(
+        roads="both",
+        said=(
+            "road closures and detours for local streets and highways related to planned "
+            "work, for all participating jurisdictions in the San Francisco Bay Area"
+        ),
+        at="https://511.org/open-data",
+        read_on=date(2026, 12, 25),
+        without=(
+            "cities and counties that do not take part, and the publisher does not list which do"
+        ),
+    )
     source = "wzdx_sfbay"
     key = SF_BAY_511
     vintage: str | None = None

@@ -15,8 +15,10 @@ worth generalising.
 
 **The agency columns are the point, not decoration.** `Mang_Name` is what resolves a park to
 a managing agency and therefore to an adapter; §13 step 4's "look up which adapters exist"
-has nothing to look up without it. They are loaded now, months before the registry that
-reads them, because a reload costs a region build and adding a column does not.
+has nothing to look up without it. It is a code, and for a park that is not federal the code
+says only what sort of body that is: `Loc_Mang` says which (ADR 0121). A table loaded before
+that column was read gains it, empty, at the next load of any region, and each region's names
+when that region is loaded again; until then its city parks are asked about as a class.
 """
 
 from __future__ import annotations
@@ -24,7 +26,8 @@ from __future__ import annotations
 import hashlib
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.national import NationalSource
+from longrun.core.data.national import WGS84, NationalSource
+from longrun.core.models.jurisdiction import padus_id
 
 if TYPE_CHECKING:  # pragma: no cover
     from geopandas import GeoDataFrame
@@ -51,6 +54,7 @@ FIELDS: tuple[str, ...] = (
     "Unit_Nm",  # the park's name, for the plan sheet
     "Mang_Name",  # managing agency - what M4 resolves an adapter from
     "Mang_Type",  # federal / state / local / private
+    "Loc_Mang",  # who that is by name: `Mang_Name` says only that it is a city
     "Des_Tp",  # designation: national park, local park, wilderness area
     "Own_Type",
     "Loc_Ds",  # the agency's own designation, where it differs
@@ -66,6 +70,7 @@ PADUS = NationalSource(
         "name": "text",
         "agency": "text",
         "agency_type": "text",
+        "manager": "text",
         "designation": "text",
         "owner_type": "text",
         "local_designation": "text",
@@ -187,6 +192,7 @@ def _normalise(properties: dict[str, Any], piece: Any) -> dict[str, Any]:
         "name": name,
         "agency": agency,
         "agency_type": properties.get("Mang_Type"),
+        "manager": str(properties.get("Loc_Mang") or "").strip() or None,
         "designation": properties.get("Des_Tp"),
         "owner_type": properties.get("Own_Type"),
         "local_designation": properties.get("Loc_Ds"),
@@ -207,6 +213,33 @@ def load_padus(connection: Any, region: str, bbox: BBox) -> int:
     )
 
 
+def managers_of(
+    connection: Any, jurisdiction: str, box: tuple[float, float, float, float], park: str | None
+) -> list[str]:
+    """The ids PAD-US gives, inside a west, south, east, north box, for one class of manager.
+
+    For an id from before a manager was named in it: `padus:OTHS:20` and `Shawnee Indian Mission`
+    are the Kansas State Historical Society. Of the parks called `park` where there are any, or
+    of every one the class has in the box. Ground nobody names a manager for keeps the class's id,
+    so an answer with one in it is not one manager either.
+    """
+    _, code, statefp = jurisdiction.split(":")
+    asked = (
+        "SELECT DISTINCT u.agency_type, u.manager FROM padus.units u WHERE u.agency = %s "
+        f"AND ST_Intersects(u.geom, ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})) "
+        "AND EXISTS (SELECT 1 FROM tiger.boundaries c WHERE c.level = 'county' "
+        "AND c.statefp = %s AND ST_Intersects(c.geom, u.geom))"
+    )
+    values = (code, *box, statefp)
+    rows = (
+        connection.execute(f"{asked} AND lower(u.name) = lower(%s)", (*values, park)).fetchall()
+        if park
+        else []
+    )
+    rows = rows or connection.execute(asked, values).fetchall()
+    return sorted({padus_id(code, statefp, kind, manager) for kind, manager in rows})
+
+
 __all__ = [
     "FIELDS",
     "MAX_PAGES",
@@ -215,5 +248,6 @@ __all__ = [
     "PAGE_SIZE",
     "fetch_units",
     "load_padus",
+    "managers_of",
     "query_params",
 ]

@@ -6,13 +6,13 @@ The cases of review 44, each through the real registry, the real `closures` scor
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from longrun.adapters.base import AdapterResult
+from longrun.adapters.base import AdapterResult, Covers
 from longrun.adapters.registry import AdapterRegistry
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
@@ -85,6 +85,14 @@ def _shut(*places: tuple[float, float], detail: str = "works") -> Feature:
 class Feed:
     kind: Any = "closures"
     tier: Any = 1
+    #: Of every road here, so that what clears a route is who answered.
+    covers = Covers(
+        roads="both",
+        said="every road",
+        at="https://example.gov/feed",
+        read_on=date(2026, 12, 25),
+        places=(CA.id, SF.id),
+    )
 
     def __init__(self, name: str, where: Jurisdiction, records: list[Feature]) -> None:
         self.name, self.source, self.jurisdictions = name, name.replace(".", "_"), (where.id,)

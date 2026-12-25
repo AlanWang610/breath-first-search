@@ -38,6 +38,12 @@ def _entry(**overrides: Any) -> CatalogEntry:
         "category": {"kind": "const", "value": "road-closure"},
         "start": {"kind": "field", "field": "start_date", "format": "date"},
         "end": {"kind": "field", "field": "end_date", "format": "date"},
+        "covers": {
+            "roads": "local",
+            "said": "Street closures the city has permitted",
+            "at": "https://data.example.gov/x",
+            "read_on": "2026-10-28",
+        },
         "licence": {"id": None, "read_on": "2026-10-28", "from": "https://data.example.gov/x"},
         "survey": {
             "read_on": "2026-10-28",

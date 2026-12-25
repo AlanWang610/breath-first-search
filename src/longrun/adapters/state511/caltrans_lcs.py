@@ -44,14 +44,12 @@ also tested against a shape fixture written from the field description (ADR 0055
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
-from longrun.adapters.base import AdapterResult, describe, local_to_utc
+from longrun.adapters.base import AdapterResult, Covers, describe, local_to_utc
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext
     from longrun.core.models.coverage import Tier
     from longrun.core.models.features import Feature
@@ -275,6 +273,15 @@ class CaltransLaneClosures:
     tier: Tier = CALTRANS_TIER
     scope = "polygon"
     jurisdictions = ("tiger:state:06",)
+    covers = Covers(
+        roads="state",
+        said=(
+            "The Department has standardized its road and lane closure reporting into a "
+            "statewide Lane Closure System"
+        ),
+        at=DOCS_URL,
+        read_on=date(2026, 12, 25),
+    )
     source = "state511_caltrans"
     vintage: str | None = None
 

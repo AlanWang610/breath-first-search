@@ -61,3 +61,11 @@ unverified (ADR 0080). A page a person adopted or refused is handled as before.
 (a scan), locked, or damaged, it is refused with a reason and never cut. `pypdf` is in the
 `agent` extra: BSD-3, no dependencies, and useful only beside a model. No refused row in
 `pages.yaml` was refused as `pdf_only`, so no decision there is reopened.
+
+## Addendum, 2026-12-25: the id names the manager
+
+Rule 1's id was a class of managers and the box was all that told one from another. A box round
+Kansas City holds a dozen cities' parks, and Roeland Park's refusal was read out over Shawnee's. The id
+has the manager's own name now, a class has no page, and the rows here were filed again under the
+manager each was decided about, with no verdict changed
+([ADR 0121](0121-a-park-is-its-own-managers.md)).

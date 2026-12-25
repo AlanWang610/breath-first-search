@@ -489,7 +489,7 @@ def promote_adapter(
     bbox: str | None = typer.Option(
         None,
         "--bbox",
-        help="W,S,E,N the page answers for; required for a PAD-US class like padus:NGO:29.",
+        help="W,S,E,N the page answers for; required for a park manager that is not federal.",
     ),
 ) -> None:
     """Draft an adapter for a jurisdiction, for a human to finish (scope 7.10).
@@ -499,13 +499,13 @@ def promote_adapter(
     about a URL become a source of record, which inverts the point of tiers.
     """
     from longrun.adapters.base import valid_jurisdiction_id
-    from longrun.adapters.promote import draft_adapter, drafts_parse
+    from longrun.adapters.promote import draft_adapter, drafts_parse, needs_extent
     from longrun.core.models.jurisdiction import Jurisdiction
 
     if not valid_jurisdiction_id(jurisdiction_id):
         typer.echo(
             f"error: {jurisdiction_id!r} is not a jurisdiction id. Expected "
-            f"tiger:{{state|county|place}}:{{geoid}} or padus:{{CODE}}[:{{statefp}}].",
+            f"tiger:{{state|county|place}}:{{geoid}} or padus:{{CODE}}[:{{statefp}}:{{manager}}].",
             err=True,
         )
         raise typer.Exit(code=2)
@@ -537,7 +537,8 @@ def promote_adapter(
             extent=extent,
         )
     except ValueError as exc:
-        typer.echo(f"error: {exc}; pass --bbox W,S,E,N", err=True)
+        wanted = "; pass --bbox W,S,E,N" if extent is None and needs_extent(jurisdiction_id) else ""
+        typer.echo(f"error: {exc}{wanted}", err=True)
         raise typer.Exit(code=2) from exc
     if not drafts_parse(draft):
         typer.echo("error: the draft did not parse; this is a bug in promote.py", err=True)
@@ -671,6 +672,11 @@ def adapter_coverage(
             f"  population in a covered county: {s['county_population_share']:.1%}; "
             f"places covered: {s['places_covered']} of {s['places_total']}"
         )
+        if own := s.get("own_roads"):
+            typer.echo(
+                f"  with a source for their own roads, and not only a state's: "
+                f"{own['county']} counties, {own['place']} places"
+            )
         if largest:
             for row in largest_places(rows, k, largest):  # type: ignore[arg-type]
                 decided = decided_by.get((row.id, k))

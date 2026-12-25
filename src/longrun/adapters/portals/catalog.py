@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from longrun.adapters.base import LoadFailure, local_to_utc, valid_jurisdiction_id
+from longrun.adapters.base import Covers, LoadFailure, local_to_utc, valid_jurisdiction_id
 from longrun.core.models.features import FeatureKind
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -81,6 +81,8 @@ RefusalReason = Literal[
     "platform_unbuilt",
     # Published behind a login or a token: a dataset nobody can ask without an account.
     "not_public",
+    # The publisher's site turns an automated reader away, which is its answer.
+    "refused_us",
     # A better tier already answers for this place from the same publisher.
     "covered",
 ]
@@ -236,6 +238,9 @@ class CatalogEntry(BaseModel):
     #: `portal.<platform>.<slug>`: the adapter name and cache scope, so stable forever.
     name: str
     jurisdiction: str
+    #: Other ids of the same body: PAD-US writes one parks department's name several ways, and
+    #: each is an id of its own (ADR 0121). Only a park manager has them.
+    also: tuple[str, ...] = ()
     kind: FeatureKind
     platform: Platform
     #: The portal's host.
@@ -286,12 +291,13 @@ class CatalogEntry(BaseModel):
     complete: bool = True
     #: The box (west, south, east, north) the dataset covers, where that is less than the
     #: jurisdiction it claims (ADR 0077). `padus:USFS` is every national forest and a
-    #: Forest Service region publishes its own; `padus:CITY:37` is every city park in North
-    #: Carolina and Raleigh publishes Raleigh's. Outside it the row says so and asks
+    #: Forest Service region publishes its own. Outside it the row says so and asks
     #: nothing, because "no closures" from a dataset about elsewhere is a false all-clear.
     extent: tuple[float, float, float, float] | None = None
     facet: str | None = None
     confidence: float | None = Field(default=None, gt=0.5, le=1.0)
+    #: Whose streets these closures are on, in the publisher's words (ADR 0120). Closures only.
+    covers: Covers | None = None
     licence: Licence
     survey: Survey
     note: str | None = None
@@ -301,6 +307,7 @@ class CatalogEntry(BaseModel):
         from zoneinfo import ZoneInfo
 
         from longrun.core.models.features import SPEED_85
+        from longrun.core.models.jurisdiction import is_class
 
         if not _SLUG.match(self.name):
             raise ValueError(f"name {self.name!r} is not portal.<platform>.<slug>")
@@ -308,6 +315,13 @@ class CatalogEntry(BaseModel):
             raise ValueError(f"name {self.name!r} does not name its platform {self.platform}")
         if not valid_jurisdiction_id(self.jurisdiction):
             raise ValueError(f"malformed jurisdiction id {self.jurisdiction!r}")
+        for claimed in (self.jurisdiction, *self.also):
+            if is_class(claimed):
+                raise ValueError(f"{claimed} is every manager of its kind, not one")
+        if bad := [
+            i for i in self.also if not i.startswith("padus:") or not valid_jurisdiction_id(i)
+        ]:
+            raise ValueError(f"also lists other names of a park manager, not {', '.join(bad)}")
         if not _SOURCE.match(self.source):
             raise ValueError(f"source {self.source!r} is not portal_<publisher>")
         if self.platform == "socrata" and not _SOCRATA_ID.match(self.dataset):
@@ -344,6 +358,8 @@ class CatalogEntry(BaseModel):
                 raise ValueError("every measure states its unit")
         elif self.measures:
             raise ValueError(f"only a speed survey maps measures, not {self.kind}")
+        if (self.covers is not None) != (self.kind == "closures"):
+            raise ValueError("a closures dataset, and no other, says whose roads it covers")
         if self.kind == "access_hours" and self.hours is None:
             raise ValueError("an access_hours dataset maps hours")
         if self.hours is not None and self.kind not in ("access_hours", "park_facility"):
@@ -480,11 +496,15 @@ class CatalogAdapter:
         self.entry = entry
         self.name = entry.name
         self.kind = entry.kind
-        self.jurisdictions = (entry.jurisdiction,)
+        # And any other body whose own roads are in it: Nashville is Davidson County, and a route
+        # there crosses both.
+        others = entry.covers.places if entry.covers else ()
+        self.jurisdictions = tuple(dict.fromkeys((entry.jurisdiction, *entry.also, *others)))
         self.source = entry.source
         self.scope = entry.scope
         self.complete = entry.complete
         self.facet = entry.facet
+        self.covers = entry.covers
         self.vintage: str | None = None
 
     def reaches(self, polygon: Any) -> bool:

@@ -269,6 +269,7 @@ def check_5_no_illegal_ways(
 def check_6_no_active_closures(
     closure_offenders: list[str] | None,
     unanswered: list[str] | None = None,
+    shut: list[str] | None = None,
 ) -> CheckResult:
     """No overlap with active closures.
 
@@ -282,13 +283,23 @@ def check_6_no_active_closures(
     route where two of four jurisdictions have no adapter has not been cleared either, and
     reporting `passed` there is the vacuous pass this check exists to avoid. Nor has one where
     a feed that covers it gave no answer: `unanswered` is what was not heard, and from whom.
+
+    `shut` is what a source that may not fail a route says is closed along the line during the
+    run. It does not fail the check, and the check does not pass over it.
     """
     if closure_offenders:
         return _result(6, "no_active_closures", list(closure_offenders))
+    short = ""
     if unanswered:
         # What it is short of, whether that is one feed of several or all there are.
         how = "every closure" if closure_offenders is not None else "any closure"
-        return _skip(6, "no_active_closures", f"not checked for {how}: {'; '.join(unanswered)}")
+        short = f"not checked for {how}: {'; '.join(unanswered)}"
+    if shut:
+        said = f"closed on this line, by a source that may not fail it: {'; '.join(shut)}"
+        found = _skip(6, "no_active_closures", f"{said}. Also {short}" if short else said)
+        return found.model_copy(update={"undecided": True})
+    if short:
+        return _skip(6, "no_active_closures", short)
     if closure_offenders is None:
         return _skip(6, "no_active_closures", "nobody has looked for closures on this line")
     return _result(6, "no_active_closures", [])

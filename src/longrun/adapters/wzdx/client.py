@@ -27,10 +27,18 @@ registry's entire budget story.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
 from longrun.adapters.base import AdapterResult, describe
-from longrun.adapters.wzdx.feed import feed_publisher, feed_version, parse_wzdx
+from longrun.adapters.wzdx.feed import (
+    ENVELOPE_KEYS,
+    feed_publisher,
+    feed_version,
+    parse_timestamp,
+    parse_wzdx,
+)
 
 #: Which specification a feed publishes. CWZ 1.0 reads through the same parser (ADR 0058);
 #: what differs is the vintage it is reported under, so `cwz-1.0` is never mistaken for
@@ -38,6 +46,7 @@ from longrun.adapters.wzdx.feed import feed_publisher, feed_version, parse_wzdx
 Spec = Literal["wzdx", "cwz"]
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Mapping
     from datetime import date
 
     from longrun.adapters.base import AdapterContext
@@ -50,6 +59,16 @@ HTTP_TIMEOUT_S = 20.0
 
 #: How many bytes of a WZDx feed are read before it is refused (M18, `adapters.http`).
 MAX_FEED_BYTES = 32 * 1024 * 1024
+
+#: How long ago one publisher of a shared feed may last have sent it anything, by the feed's own
+#: `update_date` for it, and still speak for its own streets.
+#:
+#: Maricopa County's feed has ten. On 2026-12-25 eight had been updated within three days, over
+#: Christmas; Peoria's date was a year old and Tempe's two, and neither had a record in force. A
+#: fortnight is several times the longest quiet spell of one that is alive, and a city with
+#: street works and none begun, changed or ended in it is rare. Too short costs a skipped check
+#: and too long a check passed over streets nobody has reported on, so it errs short.
+SOURCE_LAPSES_AFTER = timedelta(days=14)
 
 
 def wzdx_args(adapter: str, day: date | str) -> dict[str, Any]:
@@ -73,8 +92,11 @@ def fetch_feed(
     timeout_s: float = HTTP_TIMEOUT_S,
     max_bytes: int = MAX_FEED_BYTES,
     spec: Spec = "wzdx",
+    sources: Mapping[str, tuple[str, ...]] | None = None,
 ) -> AdapterResult:
     """One WZDx feed, cached, parsed, and never raised out of.
+
+    `sources` are the places whose own records it carries, as `Covers.sources` has them.
 
     Read through `adapters.http.get_json` (M18): streamed, refused past `max_bytes` rather
     than truncated, and on the plan's clock.
@@ -99,7 +121,52 @@ def fetch_feed(
         payload = fetch(ctx.cache, f"adapter.{adapter}", wzdx_args(adapter, day), day, produce)
     except Exception as exc:  # noqa: BLE001 - a feed that is down is a reason, not a crash
         return AdapterResult(reason=describe(exc), source_url=url)
-    return _result(payload, url, kind, spec)
+    result = _result(payload, url, kind, spec)
+    if not sources:
+        return result
+    return replace(result, lapsed=lapsed(payload, sources, _read_at(ctx.cache, adapter, day)))
+
+
+def _read_at(cache: Any, adapter: str, day: date) -> datetime | None:
+    """When the feed being read was fetched, which is not now for one replayed or kept."""
+    from longrun.core.data.cache import args_hash
+
+    stored_at = getattr(cache, "stored_at", None)
+    if stored_at is None:
+        return None
+    return parse_timestamp(
+        stored_at(f"adapter.{adapter}", args_hash(wzdx_args(adapter, day)), str(day))
+    )
+
+
+def lapsed(
+    payload: Any, sources: Mapping[str, tuple[str, ...]], read_at: datetime | None
+) -> dict[str, str]:
+    """The places whose own source in a shared feed has stopped sending, and since when.
+
+    Held against when the feed was read, so that one frozen whole is seen as well, or against
+    the feed's own date where nobody kept that. A source with no date is taken at the feed's
+    word: `update_date` is optional, and a feed that leaves it out has not said it is old.
+    """
+    info: dict[str, Any] = next(
+        (payload[k] for k in ENVELOPE_KEYS if isinstance(payload.get(k), dict)), {}
+    )
+    asked = read_at or parse_timestamp(info.get("update_date")) or datetime.now(UTC)
+    listed = info.get("data_sources")
+    named = {
+        str(each.get("data_source_id")): parse_timestamp(each.get("update_date"))
+        for each in (listed if isinstance(listed, list) else [])
+        if isinstance(each, dict)
+    }
+    out: dict[str, str] = {}
+    for place, wanted in sources.items():
+        if missing := [name for name in wanted if name not in named]:
+            out[place] = f"no longer sent to this feed as {', '.join(missing)}"
+            continue
+        last = min((when for name in wanted if (when := named[name])), default=None)
+        if last is not None and asked.replace(tzinfo=None) - last > SOURCE_LAPSES_AFTER:
+            out[place] = f"last sent to this feed on {last:%Y-%m-%d}"
+    return out
 
 
 def replay_or_refuse(
@@ -157,4 +224,12 @@ def _result(payload: Any, url: str, kind: FeatureKind, spec: Spec = "wzdx") -> A
     )
 
 
-__all__ = ["HTTP_TIMEOUT_S", "Spec", "fetch_feed", "replay_or_refuse", "wzdx_args"]
+__all__ = [
+    "HTTP_TIMEOUT_S",
+    "SOURCE_LAPSES_AFTER",
+    "Spec",
+    "fetch_feed",
+    "lapsed",
+    "replay_or_refuse",
+    "wzdx_args",
+]

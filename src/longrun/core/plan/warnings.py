@@ -26,12 +26,13 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from longrun.core.models.coverage import CoverageManifest
+from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.models.routing import CueSheet
 from longrun.core.plan.lengths import SHUT_SCORERS
 from longrun.core.plan.unverified import sentences, unverified
+from longrun.core.scorers.closures import closed_on_line
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -83,6 +84,7 @@ def explicit_warnings(
         *closed_to_runners(results, segments),
         *private_ends(results, segments),
         *heat_unread(results, segments),
+        *_shut_by_the_city(results, segments),
         *_old(results),
         *sentences(unverified(results, segments)),
         *_sidewalks(results, segments),
@@ -93,6 +95,9 @@ def explicit_warnings(
 
 #: How the line that comes before every other begins. The web page looks for it too.
 CLOSED_SAID = "DO NOT RUN THIS LINE AS IT IS."
+
+#: How the one after it begins: a road shut by the word of a source that may not fail a plan.
+SHUT_SAID = "This line runs along a road said to be closed"
 
 #: And how the one about heat nobody read does.
 HEAT_SAID = "HEAT WAS NOT CHECKED"
@@ -128,9 +133,9 @@ OFFLINE_SAID = "MADE OFFLINE:"
 
 
 def closed_first(warnings: Iterable[str]) -> list[str]:
-    """Warnings with how old they are first, then closed ground, then heat that nobody read, then
-    the checks that failed, whoever added theirs last."""
-    first = (OFFLINE_SAID, CLOSED_SAID, HEAT_SAID, CHECK_SAID)
+    """Warnings with how old they are first, then closed ground, then a road that a city says is
+    shut, then heat that nobody read, then the checks that failed, whoever added theirs last."""
+    first = (OFFLINE_SAID, CLOSED_SAID, SHUT_SAID, HEAT_SAID, CHECK_SAID)
 
     def place(text: str) -> int:
         return next((at for at, said in enumerate(first) if text.startswith(said)), len(first))
@@ -604,8 +609,46 @@ def _lighting(results: Sequence[ScorerResult]) -> list[str]:
     ]
 
 
+def _shut_by_the_city(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
+    """What to say of a road shut along the line where only a source that may not fail it says so
+    (ADR 0013, gate 5). Among a hundred soft flags it is one, and it is the way that is shut."""
+    at = {segment.id: segment.cum_start_m for segment in segments}
+    found = [
+        (flag.ground_m[0][0] if flag.ground_m else at.get(flag.segment_id, 0.0), said)
+        for flag, said in closed_on_line(results)
+    ]
+    if not found:
+        return []
+    named = [f"km {start / 1000:.1f}, {said}" for start, said in sorted(found)]
+    more = f"; and {len(named) - _NAMED} more" if len(named) > _NAMED else ""
+    return [
+        f"{SHUT_SAID} while you are on it: "
+        f"{'; '.join(named[:_NAMED])}{more}. That source's word does not fail a plan. Look "
+        "before you go."
+    ]
+
+
+def _where(missing: Sequence[CoverageEntry]) -> str:
+    """The ground nobody answered for, by name: every park the line goes into, the one it ends in
+    first, then the towns, then how many parks it goes past. Who runs them is in the coverage."""
+    parks = list(dict.fromkeys(park for e in missing for park in e.parks))
+    towns = sorted(
+        {(e.jurisdiction or "").partition(" (")[0] for e in missing if not (e.parks or e.beside)}
+    )
+    beside = sum(len(e.beside) for e in missing)
+    named = [*parks, *towns[:_NAMED]]
+    if len(towns) > _NAMED:
+        named.append(f"{len(towns) - _NAMED} more")
+    if beside:
+        named.append(f"{beside} park{'' if beside == 1 else 's'} beside the line")
+    return f"{', '.join(named[:-1])} and {named[-1]}" if len(named) > 1 else named[0]
+
+
 def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) -> list[str]:
     out = []
+    # What was not checked, by where: trail conditions and opening hours are asked of one lot of
+    # managers, and most often the same ones are silent about both.
+    nobody: dict[str, list[str]] = {}
     # "Nobody checked" is about this pass; what an earlier one found is still on the sheet.
     kept = {r.name for r in results if r.kept}
     for source, asked in _ASKED.items():
@@ -616,16 +659,17 @@ def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) 
             continue
         again = " for this start" if source in kept else ""
         # The id in brackets is for the coverage section; a warning names the place.
-        places = sorted({e.jurisdiction.partition(" (")[0] for e in missing if e.jurisdiction})
-        if places:
-            named = ", ".join(places[:_NAMED])
-            rest = f" and {len(places) - _NAMED} more" if len(places) > _NAMED else ""
-            out.append(f"Nobody checked {asked} in {named}{rest}{again}. Coverage says why.")
+        if placed := [e for e in missing if e.jurisdiction]:
+            nobody.setdefault(f"{_where(placed)}{again}", []).append(asked)
         elif not answered:
             out.append(
                 f"Nobody checked {asked} anywhere on this route{again}: {missing[0].reason}."
             )
-    return out
+    said = [
+        f"Nobody checked {' or '.join(asked)} in {where}. Coverage says why."
+        for where, asked in nobody.items()
+    ]
+    return said + out
 
 
 def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
@@ -661,6 +705,7 @@ __all__ = [
     "PAST_SAID",
     "REFUSED_SAID",
     "SEVERAL_SAID",
+    "SHUT_SAID",
     "SKIPPED_SAID",
     "STOPPED_SAID",
     "clock_change",

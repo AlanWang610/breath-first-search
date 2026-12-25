@@ -22,13 +22,13 @@ See `nddot.py`.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
+from longrun.adapters.base import Covers
 from longrun.adapters.wzdx.client import fetch_feed
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext, AdapterResult
 
 #: Confirmed live and keyless on 2026-09-23: WZDx 4.0, no declared licence, 1,088 features.
@@ -41,6 +41,15 @@ class IowaDotClosures:
     tier = 1
     scope = "feed"
     jurisdictions = ("tiger:state:19",)
+    covers = Covers(
+        roads="state",
+        said=(
+            "511 covers interstates, U.S. routes and state highways. It does not include "
+            "county roads or city streets."
+        ),
+        at="https://iowadot.gov/travel-tools/iowa-511/faqs",
+        read_on=date(2026, 12, 25),
+    )
     source = "wzdx_iowadot"
     vintage: str | None = None
 

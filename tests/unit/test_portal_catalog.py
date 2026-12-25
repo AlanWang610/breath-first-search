@@ -39,6 +39,12 @@ def _row(**overrides: Any) -> dict[str, Any]:
         "end": {"kind": "field", "field": "end_date", "format": "date"},
         "detail": {"kind": "template", "template": "{street} from {cross_a} to {cross_b}"},
         "ref": {"kind": "field", "field": "permit"},
+        "covers": {
+            "roads": "local",
+            "said": "Street closures the city has permitted",
+            "at": "https://data.example.gov/x",
+            "read_on": "2026-10-28",
+        },
         "licence": {"id": None, "read_on": "2026-10-28", "from": "https://data.example.gov/x"},
         "survey": {
             "read_on": "2026-10-28",
@@ -48,6 +54,8 @@ def _row(**overrides: Any) -> dict[str, Any]:
         },
     }
     row.update(overrides)
+    if row["kind"] != "closures":
+        row.pop("covers", None)
     return row
 
 

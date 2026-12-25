@@ -24,14 +24,12 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
-from longrun.adapters.base import POINTS_NOTE, AdapterResult, describe, local_to_utc
+from longrun.adapters.base import POINTS_NOTE, AdapterResult, Covers, describe, local_to_utc
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext
     from longrun.core.models.coverage import Tier
     from longrun.core.models.features import Feature
@@ -135,6 +133,15 @@ class NmRoads:
     tier: Tier = NMROADS_TIER
     scope = "feed"
     jurisdictions = ("tiger:state:35",)
+    covers = Covers(
+        roads="state",
+        said=(
+            "the event service behind NMDOT's own road map, which names no other source of "
+            "its records"
+        ),
+        at=SITE,
+        read_on=date(2026, 12, 25),
+    )
     source = "state511_nmroads"
     vintage: str | None = None
 

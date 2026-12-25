@@ -40,6 +40,8 @@ from longrun.core.scorers._closure_said import Teller
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_at, vertices
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Sequence
+
     from longrun.core.data.features import RouteFeatures
     from longrun.core.geo.unmoved import Span
     from longrun.core.models.context import ScorerContext
@@ -72,6 +74,10 @@ STANDING_CONDITION_DAYS = 180
 #: WZDx `vehicle_impact` values, and the categories, that mean the way is actually shut.
 IMPASSABLE_IMPACTS = frozenset({"all-lanes-closed", "all-lanes-closed-merge-left"})
 IMPASSABLE_CATEGORIES = frozenset({"full-closure", "road-closure", "sidewalk-closed", "closure"})
+
+#: The code of a closure that clears every gate but the last: a road shut along the line, while
+#: the runner is on it, by the word of a source that may not fail a route.
+CLOSED_ON_LINE = "closed_on_the_line"
 
 #: Severity for a closure that does not clear all five gates. Scaled by confidence.
 SOFT_SEVERITY = 0.5
@@ -173,8 +179,8 @@ def is_standing_condition(feature: Feature) -> bool:
     return (feature.end - feature.start) > timedelta(days=STANDING_CONDITION_DAYS)
 
 
-def is_hard(feature: Feature, parallel: bool, when: datetime | None) -> bool:
-    """All five of ADR 0013's gates, in one place so the rule is readable.
+def is_shut(feature: Feature, parallel: bool, when: datetime | None) -> bool:
+    """The first four of ADR 0013's gates: what was published shuts the line to this run.
 
     `when` is the arrival as a naive **UTC** instant - the frame a feature's window is
     stored in (ADR 0046) - or `None` when it cannot be established, which does not excuse a
@@ -185,6 +191,13 @@ def is_hard(feature: Feature, parallel: bool, when: datetime | None) -> bool:
         and parallel
         and (when is None or feature.active_at(when))
         and not is_standing_condition(feature)
+    )
+
+
+def is_hard(feature: Feature, parallel: bool, when: datetime | None) -> bool:
+    """All five gates. The last is of the source: whether its word may fail a route."""
+    return (
+        is_shut(feature, parallel, when)
         and feature.tier <= MIN_HARD_FLAG_TIER
         and feature.confidence >= HARD_FLAG_CONFIDENCE
     )
@@ -287,6 +300,12 @@ def closures(
                 points.setdefault(segment_id, []).append((offset_m, feature, ground))
             continue
         hard = is_hard(feature, parallel, when)
+        if not hard and is_shut(feature, parallel, when):
+            held = counts.setdefault(segment_id, {})
+            held[CLOSED_ON_LINE] = held.get(CLOSED_ON_LINE, 0) + 1
+            ground = frame.ground(feature.geometry, CLOSURE_BUFFER_M, cum_m)
+            result.flags.append(_shut_flag(segment_id, feature, teller, offset_m, ground))
+            continue
 
         counts.setdefault(segment_id, {})
         code = "closed_to_pedestrians" if hard else "closure_nearby"
@@ -444,6 +463,45 @@ def _flag(
     )
 
 
+def _shut_flag(
+    segment_id: str,
+    feature: Feature,
+    teller: Teller,
+    offset_m: float,
+    ground: tuple[Span, ...],
+) -> Flag:
+    """A road shut along the line in a source whose word may not fail a route (gate 5).
+
+    Soft, so it fails nothing, and with a code of its own, because check 6 may not pass over it
+    and the runner has to be told (ADR 0013, third addendum).
+    """
+    return Flag(
+        scorer=name,
+        segment_id=segment_id,
+        kind=FlagKind.SOFT,
+        tier=Tier.COMFORT,
+        severity=round(SOFT_SEVERITY * feature.confidence, 3),
+        reason_code=CLOSED_ON_LINE,
+        detail=f"{teller.said(feature)} ({offset_m:.0f} m from the route, tier {feature.tier})",
+        ground_m=ground,
+        sources=feature.sources,
+        about=feature.identity,
+    )
+
+
+def closed_on_line(results: Sequence[ScorerResult]) -> list[tuple[Flag, str]]:
+    """Every such closure a plan has, with what is closed, when, and by whose word."""
+    return [
+        (flag, f"{said}, by {' and '.join(flag.sources) or 'a source not recorded'}")
+        for result in results
+        if result.name == name
+        for flag in result.flags
+        if flag.reason_code == CLOSED_ON_LINE
+        # How far off and which tier are for the list of flags.
+        for said in [(flag.detail or "a closure").rpartition(" (")[0] or flag.detail]
+    ]
+
+
 def _summarise(
     result: ScorerResult,
     segments: list[Segment],
@@ -491,6 +549,7 @@ def _summarise(
 score = closures
 
 __all__ = [
+    "CLOSED_ON_LINE",
     "CLOSURE_BUFFER_M",
     "HARD_FLAG_CONFIDENCE",
     "MIN_HARD_FLAG_TIER",
@@ -498,8 +557,10 @@ __all__ = [
     "POINT_REACH_M",
     "STANDING_CONDITION_DAYS",
     "blocks_pedestrians",
+    "closed_on_line",
     "closures",
     "is_hard",
+    "is_shut",
     "is_standing_condition",
     "name",
     "runs_along",

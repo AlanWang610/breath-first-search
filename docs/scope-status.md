@@ -216,8 +216,8 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.4 `lighting` | met | MCP; BOS has minutes in the dark. The sheet says how much dark ground is tagged lit, tagged unlit and not tagged, and the last is a warning (ADR 0119) |
 | 7.5 `services_along` | met | MCP and CLI: every kind, "in Boston Common" for park fountains |
 | 7.5 `resupply_schedule` | met | MCP; SF: 42 min without water, 420 ml |
-| 7.6 `closures`, four tiers, per jurisdiction | met | SF flags tier-3 street permits; BOS names seven places whose closures nobody could check. A nearby one says its road, distance and dates (ADR 0119) |
-| 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. Tides: `test_scorer_access.py` |
+| 7.6 `closures`, four tiers, per jurisdiction | met | SF flags tier-3 street permits; BOS names seven places whose closures nobody could check. A nearby one says its road, distance and dates (ADR 0119). Every source says whose roads it covers, and a town where only a state's feed was read says `state roads only`, as does one that has stopped sending to a feed it shares (ADR 0120) |
+| 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. A park is asked about under its own manager, and every park the line enters is named (ADR 0121, `test_park_managers.py`). Tides: `test_scorer_access.py` |
 | 7.6 `legality` | met | MCP. A flag on a supplied line is checked against the router's match first; what that does with a noisy one is measured below |
 | 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and red-flag warnings, and no other kind of warning (item 3). A Warning in force during the run is hard, wherever on the line it is; silence counts for three days ahead (ADR 0110): `test_weather_warnings`. A railway in its own tunnel or on its own bridge is not a crossing |
 | 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston; Kansas City says it has no timetable |
@@ -236,7 +236,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 1 valid, 2 near a way, 3 no gaps | met | BOS passes |
 | 4 heights agree with the ground | met | LIVE: passes in all twelve |
 | 5 nothing illegal | met | BOS passes, and its bare GPX now does too. A supplied line that may be on such a way or beside it is skipped, with the places named (ADR 0096) |
-| 6 no active closure | met | `skipped`, naming the place, the feed or the key, until every feed that covers the line has answered (ADR 0013, addendum). Of the twelve LIVE plans it passes in Phoenix and Kansas City, and is skipped for a key in the other four regions. A detour may go into a place no adapter covers, and both sheets name it (ADR 0090, `test_loop.py`) |
+| 6 no active closure | met | `skipped`, naming the place, the feed or the key, until every feed that covers the line has answered, and for a place whose own roads no source publishes (ADR 0013, addenda; ADR 0120). It is `skipped` too where a city's portal has a road shut along the line, which it names. So it passes only on a line whose every town, county and manager of a park it enters publishes its own closures, which is rare: Phoenix and five cities round it do, and in Kansas City the Kansas side of it. The LIVE plans in both from before this say `passed`; Kansas City's no longer would, nor would one through a park whose manager publishes nothing. A detour may go into a place no adapter covers, and both sheets name it (ADR 0090, `test_loop.py`) |
 | 7 distance | met | SF passes |
 | 8 no dangerous crossing | met | BOS fails it, by name, at 1.63 km |
 | 9 time limits | met | see 6.4 |
@@ -340,7 +340,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 
 | Clause | State | Evidence |
 |---|---|---|
-| Steps 1 to 5, from a polygon to a region that plans | met | `region-init` stood up Portland; `build-region` ran to the end on Columbia, Missouri. `region-status` lists what each holds, how old it is and who can be asked: closures have an adapter for 187 of the Bay Area's 187 jurisdictions, 23 of Boston's 23, 54 of Phoenix's 54, 9 of the Ozarks' 9, 51 of Kansas City's 56 and 14 of Portland's 27 |
+| Steps 1 to 5, from a polygon to a region that plans | met | `region-init` stood up Portland; `build-region` ran to the end on Columbia, Missouri. `region-status` lists what each holds, how old it is and who can be asked: with no key set, a closure source answers for every state, county and town of the Bay Area (167), Kansas City (50), Phoenix (40) and the Ozarks (5), for 5 of Portland's 13 and for none of Boston's 13. One of the place's own roads answers for 8 of them in Phoenix, 4 in Kansas City, and for the state alone in the Bay Area, the Ozarks and Portland (counted 25 December, ADR 0120) |
 | California-only code lives in adapters | met | checked by reading every module for place names, coordinates and state codes, not by a text search only. The form opened on San Francisco with a fixed date, three messages named `bayarea`, and departures read one region's feed. All fixed. `test_jurisdiction_code_stays_in_adapters.py` holds it. Credits naming a Californian agency remain in `attribution.py` |
 
 ## 14. Licensing

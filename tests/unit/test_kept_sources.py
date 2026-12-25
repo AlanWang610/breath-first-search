@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from itertools import combinations
 from pathlib import Path
 from typing import Any
@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from longrun.adapters.base import AdapterResult
+from longrun.adapters.base import AdapterResult, Covers
 from longrun.adapters.registry import AdapterRegistry
 from longrun.cli.main import app
 from longrun.core.data.cache import SqliteCache
@@ -94,6 +94,14 @@ class Feed:
 
     kind: Any = "closures"
     tier: Any = 1
+    #: Of every road here, so that what clears a route is who answered.
+    covers = Covers(
+        roads="both",
+        said="every road",
+        at="https://example.gov/feed",
+        read_on=date(2026, 12, 25),
+        places=(CA.id, SF.id),
+    )
 
     def __init__(self, world: World, name: str, where: str) -> None:
         self.world, self.name, self.source = world, name, name.replace(".", "_")

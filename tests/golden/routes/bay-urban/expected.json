@@ -178,8 +178,16 @@
     },
     {
       "checked": false,
-      "jurisdiction": "Pier (padus:CITY)",
+      "jurisdiction": "state not known (padus:CITY)",
       "kind": "closures",
+      "parks": [
+        "Ferry Plaza",
+        "Pier 1/2",
+        "Pier",
+        "Northeast Wharf",
+        "Pier 29 Walkway",
+        "Herb Caen Way"
+      ],
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "closures",
       "tier": null,
@@ -187,7 +195,7 @@
     },
     {
       "checked": false,
-      "jurisdiction": "101 California Plaza (padus:PVT)",
+      "jurisdiction": "state not known (padus:PVT)",
       "kind": "closures",
       "reason": "padus:PVT names every such manager in the country, so no page may be matched to it",
       "source": "closures",
@@ -205,8 +213,16 @@
     },
     {
       "checked": false,
-      "jurisdiction": "Pier (padus:CITY)",
+      "jurisdiction": "state not known (padus:CITY)",
       "kind": "trail_status",
+      "parks": [
+        "Ferry Plaza",
+        "Pier 1/2",
+        "Pier",
+        "Northeast Wharf",
+        "Pier 29 Walkway",
+        "Herb Caen Way"
+      ],
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "trail_status",
       "tier": null,
@@ -214,7 +230,7 @@
     },
     {
       "checked": false,
-      "jurisdiction": "101 California Plaza (padus:PVT)",
+      "jurisdiction": "state not known (padus:PVT)",
       "kind": "trail_status",
       "reason": "padus:PVT names every such manager in the country, so no page may be matched to it",
       "source": "trail_status",
@@ -232,8 +248,16 @@
     },
     {
       "checked": false,
-      "jurisdiction": "Pier (padus:CITY)",
+      "jurisdiction": "state not known (padus:CITY)",
       "kind": "access_hours",
+      "parks": [
+        "Ferry Plaza",
+        "Pier 1/2",
+        "Pier",
+        "Northeast Wharf",
+        "Pier 29 Walkway",
+        "Herb Caen Way"
+      ],
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "access_hours",
       "tier": null,
@@ -241,7 +265,7 @@
     },
     {
       "checked": false,
-      "jurisdiction": "101 California Plaza (padus:PVT)",
+      "jurisdiction": "state not known (padus:PVT)",
       "kind": "access_hours",
       "reason": "padus:PVT names every such manager in the country, so no page may be matched to it",
       "source": "access_hours",

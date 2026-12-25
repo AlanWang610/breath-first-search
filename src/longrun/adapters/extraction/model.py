@@ -777,8 +777,8 @@ def _notice_feature(
         # only place one can come from. `None` when the page named none, which is the
         # honest state and the one a promotion refuses rather than filling in.
         source_url=closure.source_url,
-        # Who said it, first: a jurisdiction-wide note reads "all of padus:CITY:29", and the
-        # publisher is what tells a reader which of Missouri's city park departments spoke.
+        # Who said it, first: a note about a whole jurisdiction names it by its id, and the
+        # publisher is what tells a reader who that is.
         detail=one_line(
             f"{publisher}: {_describe(closure)}" if publisher else _describe(closure),
             4 * READING_TEXT_LIMIT,

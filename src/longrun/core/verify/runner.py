@@ -7,15 +7,19 @@ when three of them never ran is worse than one that admits the gap.
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 
 from longrun.core.data.jurisdictions import UNQUALIFIED
 from longrun.core.geo.unmoved import LEFT_M
+from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.features import is_a_reading
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import FlagKind, ScorerResult
 from longrun.core.models.request import PlanRequest
 from longrun.core.models.verification import VerifyReport
+from longrun.core.scorers.closures import closed_on_line
 from longrun.core.scorers.hazards import WARNING_CODES
 from longrun.core.verify import checks
 
@@ -58,6 +62,70 @@ def _silent(result: ScorerResult, kind: str) -> bool:
     return any(entry.kind == kind and not entry.checked for entry in result.coverage)
 
 
+#: What check 6 says of a plan from before each answer said whose roads it was about.
+UNRECORDED = "whose roads were read was not recorded"
+
+#: Bodies of one sort, or closures, that a reason names before it counts the rest. The coverage
+#: section lists them all, with their ids.
+_NAMED = 6
+
+
+def _only_passed(entry: CoverageEntry) -> bool:
+    """Whether this is about a manager whose parks are all beside the line: nothing the runner
+    stands on is theirs, so what they did not say is a coverage line and no more."""
+    return bool(entry.beside) and not entry.parks
+
+
+def _bodies(labels: Iterable[str], of: Sequence[CoverageEntry]) -> str:
+    """The bodies some coverage labels are of, by name and by what each looks after.
+
+    `Kansas City (tiger:place:2938000)` is "Kansas City", and "Kansas City (Missouri)" on a line
+    through the one in Kansas as well.
+    """
+    every = {entry.jurisdiction for entry in of if entry.jurisdiction}
+    states = {
+        place.rsplit(":", 1)[1]: name
+        for name, place in map(_label, every)
+        if place.startswith("tiger:state:")
+    }
+    called = Counter(name for name, _ in map(_label, every))
+    sorts: dict[str, set[str]] = {"place": set(), "county": set(), "park": set()}
+    for label in labels:
+        name, place = _label(label)
+        scheme, _, rest = place.partition(":")
+        parts = rest.split(":")
+        state = states.get(parts[1][:2]) if len(parts) > 1 else None
+        sort = "park" if scheme == "padus" else "county" if parts[0] == "county" else "place"
+        sorts[sort].add(f"{name} ({state})" if state and called[name] > 1 else name)
+    said = [_listed(sorts["place"])] if sorts["place"] else []
+    if sorts["county"]:
+        said.append(f"the count{'y' if len(sorts['county']) == 1 else 'ies'} of ")
+        said[-1] += _listed(sorts["county"])
+    if sorts["park"]:
+        said.append(f"the parks of {_listed(sorts['park'])}")
+    return ", and ".join(said)
+
+
+def _label(label: str) -> tuple[str, str]:
+    """The name and the id of a coverage label."""
+    name, _, place = label.partition(" (")
+    return name, place.removesuffix(")")
+
+
+def _listed(names: Iterable[str]) -> str:
+    shown = sorted(names)
+    if len(shown) > _NAMED + 1:
+        shown = [*shown[:_NAMED], f"{len(shown) - _NAMED} more"]
+    return shown[0] if len(shown) == 1 else f"{', '.join(shown[:-1])} and {shown[-1]}"
+
+
+def _shut(results: list[ScorerResult]) -> list[str]:
+    """The closures on the line that no source may fail it for: what, when, and who says so."""
+    found = list(dict.fromkeys(said for _, said in closed_on_line(results)))
+    more = [f"{len(found) - _NAMED} more"] if len(found) > _NAMED else []
+    return [*found[:_NAMED], *more]
+
+
 def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str]:
     """What a scorer was not told, as the parts of a skip reason (ADR 0013).
 
@@ -76,13 +144,28 @@ def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str
     either: "checked, nothing closed" from a reading would turn check 6 from skipped into
     passed on the strength of an unverified tier. So it is named, apart from the places nobody
     answered for: somebody did.
+
+    **Nor does a state's feed answer for a town's streets** (ADR 0120). It covers the place and
+    holds the state's roads, so its silence is not news of any other. A place whose own roads no
+    source publishes is named beside whose roads were read.
+
+    **Nor is a park beside the line what the runner stands on.** The parks within 500 m are asked
+    about, and only the managers of those the line enters count here. In Phoenix and the cities
+    round it, 32 of 120 lines were skipped for a park they went past and for nothing else.
     """
     result = next((r for r in results if r.name == scorer), None)
     if result is None:
         return []
-    entries = [entry for entry in result.coverage if entry.kind == kind]
+    asked = [entry for entry in result.coverage if entry.kind == kind]
+    entries = [entry for entry in asked if not _only_passed(entry)]
     places = {e.jurisdiction for e in entries if e.jurisdiction and not e.checked}
     read_only = {e.jurisdiction or "" for e in entries if e.checked and e.tier == 4} - places
+    # Whose roads were read, where the place's own were not. A plan stored before this was asked
+    # does not say, which is not the same as having been told that they were.
+    others: dict[str, set[str]] = {}
+    for entry in entries:
+        if entry.checked and entry.tier != 4 and entry.jurisdiction and not entry.own_roads:
+            others.setdefault(entry.limit or UNRECORDED, set()).add(entry.jurisdiction)
     keyless = {name for entry in entries for name in entry.keyless if not is_a_reading(name)}
     silent = {name for entry in entries for name in entry.silent if not is_a_reading(name)}
     needed = {name: key for entry in entries for name, key in entry.needs_key.items()}
@@ -97,7 +180,8 @@ def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str
         and not (places and UNQUALIFIED in (entry.reason or ""))
     }
     # And one that answered an earlier pass and was not even asked in this one.
-    for entry in (entry for entry in result.unrenewed if entry.kind == kind):
+    unrenewed = [e for e in result.unrenewed if e.kind == kind and not _only_passed(e)]
+    for entry in unrenewed:
         # Plans stored before `answered` do not always say which feed it was.
         known = {name for name in entry.heard if name != entry.subject and not is_a_reading(name)}
         silent |= known
@@ -107,9 +191,12 @@ def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str
         why.add(f"nothing was asked again: {result.not_renewed or 'it did not run'}")
     if result.regrounded is not None and result.regrounded.new_ground_m > LEFT_M:
         why.add(f"{result.regrounded.new_ground_m:.0f} m of the line is new and was not looked at")
-    parts = (
+    of = [
         ("no source answered for", places),
         ("only a page was read, and by a model, for", read_only),
+        *((f"{limit} for", named) for limit, named in sorted(others.items())),
+    ]
+    feeds = (
         ("no answer from", silent - keyless),
         (
             "switched off, with no key set for it:",
@@ -117,7 +204,10 @@ def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str
         ),
         ("", why),
     )
-    return [f"{said} {', '.join(sorted(names))}".strip() for said, names in parts if names]
+    return [
+        *(f"{said} {_bodies(named, [*asked, *unrenewed])}" for said, named in of if named),
+        *(f"{said} {', '.join(sorted(names))}".strip() for said, names in feeds if names),
+    ]
 
 
 def _weather(results: list[ScorerResult]) -> tuple[list[str], str | None] | None:
@@ -184,6 +274,7 @@ def gpx_verify(
             checks.check_6_no_active_closures(
                 _offenders_from(scorer_results, "closures"),
                 _unanswered(scorer_results, "closures", "closures"),
+                _shut(scorer_results),
             ),
             checks.check_7_distance_in_tolerance(
                 route, request.target_distance_km, request.distance_tolerance_pct

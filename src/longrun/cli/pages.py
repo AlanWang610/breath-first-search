@@ -157,7 +157,7 @@ def route_targets(
 
     What a plan would ask, found the way a plan finds it: the route's jurisdictions from its
     fixtures, the kinds each scorer asks, and the production registry's claimants. A
-    stateless PAD-US code is skipped - no page may answer for it - and so is anything a
+    park whose manager is not named is skipped - no page may answer for it - and so is anything a
     keyless tier 1-3 adapter covers, or `pages.yaml` already decides. The National Park
     Service is searched per park unit the corridor meets, because one page per park is how
     the parks publish.
@@ -218,7 +218,9 @@ def route_targets(
                         extent=extent,
                         state=state,
                         places=places,
-                        parks=[extent["nps_unit"]] if "nps_unit" in extent else [],
+                        parks=[extent["nps_unit"]]
+                        if "nps_unit" in extent
+                        else [*found.parks, *found.beside],
                     )
     return list(targets.values())
 
@@ -385,6 +387,7 @@ def _picked(
         )
         raise typer.Exit(code=2)
     entry = entries[target]
+    entry["target"]["jurisdiction"] = _named(entry["target"])
     if candidate is None:
         return entry["target"], None, entry
     found = entry.get("candidates") or []
@@ -392,6 +395,43 @@ def _picked(
         typer.echo(f"error: target {target} has no --candidate {candidate}", err=True)
         raise typer.Exit(code=2)
     return entry["target"], found[candidate], entry
+
+
+def _named(target: dict[str, Any]) -> str:
+    """A waiting target's id, with its manager's name in it where PAD-US has the one.
+
+    A candidate waits for a person for as long as it takes, and those found before ADR 0121 are
+    filed under every such manager in a state, which no page may be adopted for. Who runs the
+    park is looked up and nothing else is changed: not the page, its ground, or the file. Where
+    PAD-US has several managers there, or none, the id stays and why is said.
+    """
+    from longrun.core.data.padus import managers_of
+    from longrun.core.data.postgis import dsn_from_env
+    from longrun.core.models.jurisdiction import is_class
+
+    was = str(target["jurisdiction"])
+    box = (target.get("extent") or {}).get("bbox")
+    if not is_class(was) or len(was.split(":")) != 3 or not box:
+        return was
+    try:
+        import psycopg
+
+        with psycopg.connect(dsn_from_env(), connect_timeout=10) as connection:
+            found = managers_of(connection, was, tuple(box), target.get("name"))
+    except Exception as exc:  # noqa: BLE001 - no database is a reason, and there is hand mode
+        why = f"PAD-US could not be asked ({type(exc).__name__})"
+    else:
+        named = [each for each in found if not is_class(each)]
+        if len(found) == 1 and named:
+            typer.echo(f"{was} is {named[0]}: PAD-US names who runs {target.get('name')}")
+            return named[0]
+        why = (
+            f"PAD-US has {len(found)} managers there: {', '.join(found)}"
+            if named
+            else "PAD-US names no manager there, or its region was loaded before the name was read"
+        )
+    typer.echo(f"{was} names every such manager in the state, and {why}", err=True)
+    return was
 
 
 def _extent(bbox: str | None, nps_unit: str | None) -> dict[str, Any] | None:

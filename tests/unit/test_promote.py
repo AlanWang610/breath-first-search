@@ -31,7 +31,9 @@ KCMO = Jurisdiction(
 
 #: The Nelson-Atkins' grounds, west, south, east, north: the ground M31's promotion run was for.
 NELSON_ATKINS = (-94.584, 39.042, -94.578, 39.047)
-NGO_MO = Jurisdiction(id="padus:NGO:29", level="park", name="The Nelson-Atkins Museum of Art")
+NGO_MO = Jurisdiction(
+    id="padus:NGO:29:nelson-gallery-foundation", level="park", name="Nelson Gallery Foundation"
+)
 
 
 def _tree(source: str) -> ast.Module:
@@ -76,7 +78,7 @@ def test_a_hostile_jurisdiction_name_still_drafts(name: str) -> None:
     """A tier-4 extraction gets its names from a model reading a web page. A triple quote
     ends the generated docstring early and produces a module nobody can open, which is the
     one failure that makes a draft worthless rather than merely wrong."""
-    jurisdiction = Jurisdiction(id="padus:CITY:29", level="park", name=name)
+    jurisdiction = Jurisdiction(id="padus:CITY:29:city-of-kansas-city", level="park", name=name)
     draft = draft_adapter(jurisdiction, "trail_status", "https://example.gov", extent=NELSON_ATKINS)
     assert drafts_parse(draft)
 
@@ -167,7 +169,7 @@ def test_the_module_name_is_importable_as_written() -> None:
     name does not import is a draft nobody can review."""
     for jurisdiction in (
         KCMO,
-        Jurisdiction(id="padus:CITY:29", level="park", name="Kansas City"),
+        Jurisdiction(id="padus:CITY:29:city-of-kansas-city", level="park", name="Kansas City"),
         Jurisdiction(id="padus:NPS", level="park", name="NPS"),
     ):
         draft = draft_adapter(jurisdiction, "closures", "https://x.gov", extent=NELSON_ATKINS)
@@ -233,12 +235,18 @@ def test_region_step_four_says_which_coverage_waits_on_a_key() -> None:
 # --- M31: a shared id is drafted with its ground ------------------------------
 
 
-def test_a_class_of_managers_is_not_drafted_without_the_ground_it_answers_for() -> None:
-    """`padus:NGO:29` is every nonprofit-managed parcel in Missouri - the Nelson-Atkins and
-    an Ozark land trust's "Current River Fee" alike. A draft keyed on the id alone answers
-    for all of them with one page."""
-    with pytest.raises(ValueError, match="every such manager"):
+def test_a_park_manager_is_not_drafted_without_the_ground_it_answers_for() -> None:
+    """The museum's page is about its own grounds, and a manager may hold others."""
+    with pytest.raises(ValueError, match="anywhere in its state"):
         draft_adapter(NGO_MO, "access_hours", "https://nelson-atkins.org/visit/")
+
+
+def test_a_class_of_managers_is_never_drafted() -> None:
+    """`padus:NGO:29` is every nonprofit in Missouri, and nothing may answer for all of them:
+    the registry would refuse to load what this wrote (ADR 0121)."""
+    every_one = Jurisdiction(id="padus:NGO:29", level="park", name="manager not named")
+    with pytest.raises(ValueError, match="every manager of a kind"):
+        draft_adapter(every_one, "access_hours", "https://x.gov", extent=NELSON_ATKINS)
 
 
 def test_a_bounded_draft_declines_a_corridor_outside_its_ground() -> None:

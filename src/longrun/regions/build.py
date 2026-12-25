@@ -746,6 +746,7 @@ def step_jurisdictions(ctx: BuildContext) -> StepRecord:
     counts = dict(by_level)
     counts["with_adapter"] = len(covered)
     counts["key_missing"] = len(keyless)
+    counts["own_roads"] = own = own_roads_coverage(covered)
     for tier, n in sorted(by_tier.items()):
         counts[f"tier_{tier}"] = n
     # The other three kinds, prefixed so the closure counts every existing build manifest
@@ -760,7 +761,8 @@ def step_jurisdictions(ctx: BuildContext) -> StepRecord:
     tiers = ", ".join(f"{n} at tier {tier}" for tier, n in sorted(by_tier.items()))
     waiting = f"; {len(keyless)} of those wait on a key that is not set" if keyless else ""
     adapters = (
-        f"{len(covered)} of {len(found)} have a closure adapter ({tiers}){waiting}"
+        f"{len(covered)} of {len(found)} have a closure adapter ({tiers}){waiting}; "
+        f"{own} of them for their own roads"
         if covered
         else f"no closure adapter for any of {len(found)}"
     )
@@ -828,6 +830,22 @@ def keyless_coverage(
             if best is not None and not any(i.key_present for i in infos if int(i.tier) == best):
                 out.append(jurisdiction)
     return out
+
+
+def own_roads_coverage(covered: list[Jurisdiction]) -> int:
+    """How many have a source for the closures of their own roads that can be asked. A state's
+    feed covers every town in it and holds the state's roads, so check 6 passes over none of the
+    others, and one with no key set is read by nobody."""
+    from longrun.adapters.registry import AdapterRegistry
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.models.context import Budget
+
+    with SqliteCache() as cache:
+        registry = AdapterRegistry(cache, Budget(), offline=True)
+        return sum(
+            any(i.own_roads and i.key_present for i in registry.adapters_for("closures", j))
+            for j in covered
+        )
 
 
 def record_elevation(connection: Any, region: str, vintage: str | None) -> None:
@@ -1037,14 +1055,25 @@ def jurisdictions_in(ctx: BuildContext) -> list[Jurisdiction]:
     only_state = states[0] if len(states) == 1 else None
 
     if _table_exists(ctx, "padus", "units"):
+        # A table no region has been loaded into since ADR 0121 has no managers' names, and its
+        # city parks are a class: no adapter claims them, which is what a plan would find too.
+        manager = "manager" if _has_column(ctx, "padus", "units", "manager") else "NULL::text"
+        # The state a park is in, as `core.data.jurisdictions` finds it: from the ground, by the
+        # counties it meets, and only where that is one state.
+        state = (
+            "COALESCE(%s, (SELECT CASE WHEN count(DISTINCT c.statefp) = 1 "
+            "THEN min(c.statefp) END FROM tiger.boundaries c "
+            "WHERE c.level = 'county' AND ST_Intersects(c.geom, u.geom)))"
+        )
         with ctx.connection.cursor() as cursor:
             cursor.execute(
-                "SELECT DISTINCT agency, agency_type FROM padus.units "
-                "WHERE ST_Intersects(geom, ST_GeomFromText(%s, 4326))",
-                (polygon,),
+                f"SELECT DISTINCT agency, agency_type, {manager}, {state} FROM padus.units u "
+                "WHERE ST_Intersects(geom, ST_GeomFromText(%s, 4326)) "
+                "ORDER BY 1, 2, 3, 4",
+                (only_state, polygon),
             )
-            for agency, agency_type in cursor.fetchall():
-                park = from_padus_row(agency, agency or "", agency_type, only_state)
+            for agency, agency_type, name, statefp in cursor.fetchall():
+                park = from_padus_row(agency, name, agency_type, statefp)
                 if park is not None:
                     found.setdefault(park.id, park)
 
@@ -1058,6 +1087,16 @@ def _table_exists(ctx: BuildContext, schema: str, table: str) -> bool:
         cursor.execute("SELECT to_regclass(%s)", (f"{schema}.{table}",))
         row = cursor.fetchone()
     return bool(row and row[0])
+
+
+def _has_column(ctx: BuildContext, schema: str, table: str, column: str) -> bool:
+    with ctx.connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = %s AND column_name = %s",
+            (schema, table, column),
+        )
+        return cursor.fetchone() is not None
 
 
 def coverage_report(ctx: BuildContext) -> list[str]:

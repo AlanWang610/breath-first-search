@@ -69,8 +69,8 @@ def worst_case(targets: int) -> tuple[int, int]:
     return attempts, attempts * MAX_SEARCHES_PER_TARGET
 
 
-#: What a PAD-US manager code means, for the prompt. A code is opaque to a search engine and
-#: `padus:CITY:29`'s `name` is only the first park PAD-US listed under it.
+#: What a PAD-US manager code means, for the prompt: a code is opaque to a search engine, and
+#: "City of Shawnee" does not say that its parks department is meant.
 MANAGER_CLASSES: dict[str, str] = {
     "CITY": "the city's parks department",
     "CNTY": "the county's parks department",
@@ -164,7 +164,7 @@ def prompt_for(target: Target) -> str:
         where.append("around " + ", ".join(target.places[:4]))
     lines = [
         f"Manager: {target.manager()} ({target.jurisdiction})"
-        + (f", which manages land including {target.name}" if target.name else ""),
+        + (f": {target.name}" if target.name else ""),
         "Where: " + " ".join(w for w in where if w).strip(),
     ]
     if target.parks:
@@ -430,6 +430,7 @@ class PlanSearcher:
                 name=request.jurisdiction.name,
                 kinds=list(TIER_FOUR_KINDS),
                 extent={"bbox": extent},
+                parks=[*request.jurisdiction.parks, *request.jurisdiction.beside],
             ),
             self._agent,
             own,

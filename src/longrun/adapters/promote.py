@@ -20,13 +20,12 @@ claim whatever tier it was drafted at.
 So the drafted tier is the tier the *extraction* had, never better. A human raising it is a
 human taking responsibility for the endpoint.
 
-**A shared id is drafted with its ground, or not at all (M31).** The first promotion run was
-the Nelson-Atkins' visit page, read for `padus:NGO:29` - and `padus:NGO:29` is every
-nonprofit-managed parcel in Missouri, the Ozark land trust's "Current River Fee" among them.
-A draft keyed on the id alone would have answered for that parcel with a museum's hours. A
-`pages.yaml` row is matched by id *and* extent for exactly this reason, so a draft for a
-PAD-US class within a state carries the extent too, and its `fetch` declines any corridor
-outside it.
+**A park manager is drafted with its ground, or not at all (M31).** The first promotion run was
+the Nelson-Atkins' visit page, read for `padus:NGO:29`, which was then every nonprofit-managed
+parcel in Missouri, the Ozark land trust's "Current River Fee" among them. The id names the
+manager now (ADR 0121), and one that does not cannot be drafted. But a manager can hold ground
+anywhere in its state, and the page is about some of it, so a draft carries the extent its
+`pages.yaml` row has, and its `fetch` declines any corridor outside it.
 """
 
 from __future__ import annotations
@@ -36,6 +35,8 @@ import keyword
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from longrun.core.models.jurisdiction import FEDERAL_AGENCY_CODES, is_class
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.coverage import Tier
@@ -92,11 +93,10 @@ def _identifier(value: str) -> str:
     return cleaned
 
 
-def shared_class(jurisdiction_id: str) -> bool:
-    """Whether an id names a class of manager rather than one: `padus:NGO:29` is every
-    nonprofit in Missouri, where `padus:NPS` is the National Park Service."""
+def needs_extent(jurisdiction_id: str) -> bool:
+    """Whether an id is a park manager's within a state, whose ground can be anywhere in it."""
     parts = jurisdiction_id.split(":")
-    return parts[0] == "padus" and len(parts) == 3
+    return parts[0] == "padus" and len(parts) > 2 and parts[1] not in FEDERAL_AGENCY_CODES
 
 
 def draft_adapter(
@@ -116,12 +116,15 @@ def draft_adapter(
     obvious blank.
 
     `extent` is west, south, east, north: the ground the page answers for. Required for a
-    `shared_class` id, which names many managers - raises `ValueError` without one.
+    `needs_extent` id - raises `ValueError` without one, and for an id that names no one
+    manager, which nothing may be registered to answer for.
     """
-    if extent is None and shared_class(jurisdiction.id):
+    if is_class(jurisdiction.id):
+        raise ValueError(f"{jurisdiction.id} names every manager of a kind, not one")
+    if extent is None and needs_extent(jurisdiction.id):
         raise ValueError(
-            f"{jurisdiction.id} names every such manager in its state, not one; give the "
-            "extent the page answers for (west, south, east, north), as its pages.yaml row has"
+            f"{jurisdiction.id} can hold ground anywhere in its state; give the extent the "
+            "page answers for (west, south, east, north), as its pages.yaml row has"
         )
     if extent is not None:
         west, south, east, north = (float(v) for v in extent)
@@ -240,4 +243,4 @@ def drafts_parse(draft: DraftedAdapter) -> bool:
     return True
 
 
-__all__ = ["DRAFT_TIER", "DraftedAdapter", "draft_adapter", "drafts_parse", "shared_class"]
+__all__ = ["DRAFT_TIER", "DraftedAdapter", "draft_adapter", "drafts_parse", "needs_extent"]
