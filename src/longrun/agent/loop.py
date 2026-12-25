@@ -1760,8 +1760,9 @@ def _verify_rounds(
     if router is None:
         return scored
     asked: set[_Place] = set()
+    had: set[int] = set()
     for spent in range(MAX_VERIFY_ROUNDS):
-        found = _failing_stretch(pad, scored, asked, MAX_VERIFY_ROUNDS - spent)
+        found = _failing_stretch(pad, scored, asked, had, MAX_VERIFY_ROUNDS - spent)
         if found is None or search.spent is not None:
             break
         if not search.time_for(ctx.budget, 1):
@@ -1769,6 +1770,7 @@ def _verify_rounds(
             break
         check, stretch = found
         number = check.number
+        had.add(number)
         asked |= _places_in(pad, check, stretch)
         middle = sum(stretch.widest) / 2
         looked = search.has_tried(middle, shut=not stretch.runnable)
@@ -1882,7 +1884,11 @@ def _verify_rounds(
                     passed_over=[line, *passed, *dropped],
                 ),
             ]
-            asked |= _places_in(pad, check, stretch)
+            if number == GAPS_CHECK:
+                # Closed, and the same one further on, on another lap, is still to be.
+                asked -= _places_in(pad, check, stretch)
+            else:
+                asked |= _places_in(pad, check, stretch)
             _adopt(pad, tried)
             scored = tried
             pad.round += 1
@@ -1916,12 +1922,26 @@ def _among(way: Route, known: Iterable[Route]) -> bool:
 
 #: A check, and a point of the line in a segment that fails it. Not the segment: a round before it
 #: on the route cuts the rest of the line at other points, and numbers it again.
-type _Place = tuple[int, float, float]
+type _Place = tuple[float, ...]
 
 
 def _places(route: Route, check: CheckResult, segment: Segment) -> set[_Place]:
+    """Its points, or its gaps where the check is of those. A gap is a step one way: an
+    out-and-back has the same two points at another gap, going home."""
+    gaps = _gaps_of(route, segment) if check.number == GAPS_CHECK else []
+    if gaps:
+        return {_gap_place(route, at) for at in gaps}
     points = route.points[segment.start_idx : segment.end_idx + 1]
     return {(check.number, round(p.lat, 6), round(p.lon, 6)) for p in points}
+
+
+def _gaps_of(route: Route, segment: Segment) -> list[int]:
+    return [at for at in gap_indices(route) if segment.start_idx < at <= segment.end_idx]
+
+
+def _gap_place(route: Route, at: int) -> _Place:
+    a, b = route.points[at - 1], route.points[at]
+    return (GAPS_CHECK, *(round(each, 6) for each in (a.lat, a.lon, b.lat, b.lon)))
 
 
 def _places_in(pad: Scratchpad, check: CheckResult, stretch: _Stretch) -> set[_Place]:
@@ -1933,6 +1953,15 @@ def _places_in(pad: Scratchpad, check: CheckResult, stretch: _Stretch) -> set[_P
         first, last = segment.cum_start_m, segment.cum_end_m
         if segment.id in ids and first < end - TOUCH_M and last > start + TOUCH_M:
             found |= _places(pad.route, check, segment)
+    if check.number == GAPS_CHECK:
+        # Of two in one segment, only what was within the stretch was asked about.
+        points = pad.route.points
+        found -= {
+            _gap_place(pad.route, at)
+            for at in gap_indices(pad.route)
+            if points[at - 1].cum_dist_m >= end - TOUCH_M
+            or points[at].cum_dist_m <= start + TOUCH_M
+        }
     return found
 
 
@@ -1972,13 +2001,14 @@ def _failing(scored: ScoredRoute, number: int) -> tuple[int, float]:
 
 
 def _failing_stretch(
-    pad: Scratchpad, scored: ScoredRoute, asked: set[_Place], rounds_left: int
+    pad: Scratchpad, scored: ScoredRoute, asked: set[_Place], had: set[int], rounds_left: int
 ) -> tuple[CheckResult, _Stretch] | None:
     """The next place that fails a check, less what is locked and what has been asked about.
 
     Prohibited and closed ground first, as the rounds before have it, for as long as there is a
     round left for every other kind of failure that has had none (ADR 0123): four places with no
-    way off them took all four rounds, and a gap was never asked about.
+    way off them took all four rounds, and a gap was never asked about. `had` is the checks that
+    have had one.
     """
     if scored.verify is None or pad.route is None:
         return None
@@ -1990,7 +2020,7 @@ def _failing_stretch(
         if flag.kind is FlagKind.HARD
     }
     locked = locked_segment_ids(pad.segments, pad.locked)
-    gaps = _open_gaps(pad)
+    gaps = _open_gaps(pad, asked)
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
     waiting: list[tuple[CheckResult, int]] = []
     for check in sorted(scored.verify.results, key=lambda c: c.number not in SHUT_CHECKS):
@@ -1999,18 +2029,20 @@ def _failing_stretch(
             continue
         if check.number == CROSSINGS_CHECK:
             # The rounds before have been over these by their flags. One more look, at the first.
-            at = [] if any(number == CROSSINGS_CHECK for number, *_ in asked) else at[:1]
+            at = [] if CROSSINGS_CHECK in had else at[:1]
         open_to = [
             i
             for i in at
-            if (pad.segments[i].id not in locked or check.number == GAPS_CHECK and i in gaps)
-            and not _been_asked(pad.route, check, pad.segments[i], asked)
+            if (
+                check.number == GAPS_CHECK and i in gaps
+                if pad.segments[i].id in locked
+                else not _been_asked(pad.route, check, pad.segments[i], asked)
+            )
         ]
         if open_to:
             waiting.append((check, open_to[0]))
     if not waiting:
         return None
-    had = {number for number, *_ in asked}
     owed = [each for each in waiting if each[0].number not in had]
     check, first = owed[0] if owed and rounds_left <= len(owed) else waiting[0]
     line_is_wrong = check.number != CROSSINGS_CHECK
@@ -2028,13 +2060,15 @@ def _failing_stretch(
     return check, _Stretch(worst, scorer, True, Tier.SAFETY, spans)
 
 
-def _open_gaps(pad: Scratchpad) -> dict[int, _Span]:
-    """The gaps of the line that no lock is on, by the index of the segment each is in. A gap and
-    not its segment, which can begin on ground that an earlier round locked."""
+def _open_gaps(pad: Scratchpad, asked: set[_Place]) -> dict[int, _Span]:
+    """The first gap of each segment that no lock is on and nobody has asked about. A gap and not
+    its segment, which can begin on ground that an earlier round locked."""
     assert pad.route is not None
     points = pad.route.points
     out: dict[int, _Span] = {}
     for at in gap_indices(pad.route):
+        if _gap_place(pad.route, at) in asked:
+            continue
         gap = _Span(points[at - 1].cum_dist_m, points[at].cum_dist_m)
         if not any(lock.holds(gap.start_m, gap.end_m) for lock in pad.locked):
             within = (i for i, s in enumerate(pad.segments) if s.start_idx < at <= s.end_idx)

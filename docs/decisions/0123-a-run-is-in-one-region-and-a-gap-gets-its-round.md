@@ -41,7 +41,8 @@ figure is what a sheet prints, far below any point spacing and far above any rou
 
 **A gap is one step of the line, and is judged as one.** Check 3 names the segment with that step and
 not the one after it. A gap is locked if a lock is on the gap, not if one is on the start of its
-segment. The runner's own lock on a gap is respected: no round is spent on it, and check 3 gives the
+segment. It is remembered as a step one way, and forgotten once it is closed: the two points of a gap
+are at another gap on the way home, and on the next lap. The runner's own lock on a gap is respected: no round is spent on it, and check 3 gives the
 lock and says that unlocking it lets the gap be closed.
 
 **A way across a gap is not turned down for a timetable.** ADR 0090 lets a way off closed ground pass

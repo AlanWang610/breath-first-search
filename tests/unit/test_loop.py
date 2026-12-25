@@ -2942,6 +2942,49 @@ def test_a_lock_that_ends_where_a_gap_begins_does_not_hold_the_gap(
     assert 0 < max(past) < 1e-6, "no lock here ends a rounding past the gap, so nothing was tried"
 
 
+@pytest.mark.parametrize("back", [True, False], ids=["out and back", "two laps"])
+def test_a_gap_run_over_twice_is_closed_both_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, back: bool
+) -> None:
+    """The second has the very points of the first, and was taken for one asked about: an
+    out-and-back in the Ozarks kept the gap at 11.6 km that it had at 0.0 km."""
+    from longrun.core.verify.checks import gap_indices
+
+    _really_checked(monkeypatch)
+    once = [(p.lat, p.lon, None) for p in _line_with_gaps(0.0, range(100, 106)).points[:200]]
+    east, up = once[-1][1], [STREET + i * 0.0004 for i in range(1, 6)]
+    whole = [(up[-1], LON0 + (east - LON0) * i / 220, None) for i in range(220, -1, -1)]
+    round_it = [(lat, east, None) for lat in up] + whole + [(lat, LON0, None) for lat in up[::-1]]
+    raw = [*once, *once[-2::-1]] if back else [*once, *round_it, *once]
+    line = Route(id="r", points=normalize(raw))
+    outcome = plan_route(
+        _request(), _ctx(tmp_path), start_at=START, route=line, router=_RoundOrAcross()
+    )
+    assert len(gap_indices(line)) == 2 and outcome.plan is not None
+    assert gap_indices(outcome.plan.route) == []
+
+
+def test_two_gaps_in_one_locked_stretch_are_each_asked_about_once() -> None:
+    from longrun.core.models.request import LockedRange
+    from longrun.core.verify.checks import gap_indices
+    from longrun.core.verify.runner import gpx_verify
+
+    line = _line_with_gaps(0.0, range(200, 206), range(207, 213))
+    scored = _scored(line, [])
+    ends = [line.points[i].cum_dist_m for i in gap_indices(line)]
+    pad = Scratchpad(plan_id="p", request=_request(), route=line, segments=scored.segments)
+    pad.locked = [LockedRange(start_m=0.0, end_m=ends[0] - 320.0, source="loop")]
+    scored = replace(scored, verify=gpx_verify(line, _request(), scored.segments))
+    asked: set[Any] = set()
+    spans = []
+    while (found := loop._failing_stretch(pad, scored, asked, {3}, 1)) is not None:
+        check, stretch = found
+        assert check.number == 3 and len(spans) < 2
+        spans.append(stretch.widest)
+        asked |= loop._places_in(pad, check, stretch)
+    assert [round(end) for _, end in spans] == [round(end) for end in ends]
+
+
 def test_a_wall_a_hair_off_its_point_is_at_its_point() -> None:
     from longrun.core.models.geometry import LatLon
     from longrun.core.models.request import LockedRange
