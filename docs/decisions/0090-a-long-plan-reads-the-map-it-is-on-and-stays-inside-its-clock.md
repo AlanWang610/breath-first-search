@@ -160,7 +160,8 @@ places whose hours were already in the cache. NWS answered in its place, with th
 * **It has to be as much of an answer.** Sources are compared one by one: a jurisdiction with a feed
   that has since failed has lost what that feed publishes, however many flags the line has from
   the others. The ground both lines take is compared segment by segment. And a forecast, the air
-  and the shade could be read all along any line, so one read less far does not replace.
+  and the shade could be read all along any line, so one read less far does not replace. Ground
+  the surface model does not cover is not unread in this sense: no line could be given shade there.
 * **What stops at a provider that has gone is the asking.** The cache is read first.
 * **An answer past its three hours that nobody will renew is used, and dated on the sheet.** It was
   dropped, which made a service that is down worse than one that was never asked again.
@@ -214,6 +215,25 @@ and no line taken on less evidence (load 27 to 41). Each cue sheet was checked:
 | `pdx-50-loop` | 52.4 km | 155 s | 830 MB | 1 | 140 | 12 |
 | `bay-80-p2p` | 82.2 km | 120 s | 1445 MB | 0 | 91 | 12 |
 
+And again with every hour's weather, road-and-sidewalk dead ends trimmed and evidence compared by
+source and segment. The upper rows ran at the usual load, the lower ones on a machine with two to
+five times as much to do as it has cores:
+
+| Run | Line | Wall | Peak memory | Rounds that moved it | External calls | Hard flags | Load |
+|---|---|---|---|---|---|---|---|
+| `pdx-50-loop`, three times | 52.3 km | 151 to 160 s | 834 MB | 3 | 128 | 6 | 22-29 |
+| `kc-100-loop` | 103.4 km | 161 s | 817 MB | 5 | 181 | 68 | 30-31 |
+| `kc-100-p2p` | 97.2 km | 137 s | 764 MB | 4 | 132 | 36 | 34-46 |
+| `bay-80-p2p` | 82.2 km | **198 s** | 1348 MB | 0 | 71 | 12 | 53-119 |
+| `bay-80-p2p` | 82.2 km | 179 s | 1403 MB | 0 | 91 | 12 | 57-94 |
+| `kc-50-loop` | 51.0 km | 158 s | 574 MB | 2 | 83 | 12 | 93-124 |
+| `pdx-50-p2p` | 66.6 km | 152 s | 881 MB | 2 | 68 | 21 | 90 |
+| `pdx-50-loop` | 51.8 km | 169 s | 831 MB | 1 | 118 | 12 | 98-106 |
+| `kc-100-loop` | 99.1 km | 169 s | 757 MB | 2 | 160 | 77 | 90-107 |
+
+One run of these was late: `bay-80-p2p` took 198 s of its 180 when the load doubled under it, with
+two scorers not run and half the shade not worked out. Its sheet said all three.
+
 An 80 km plan made again from its own cache took 139 s of CPU where it had taken 156, but the same
 160 s of wall time, with the load at 28 to 46. With hills avoided, which asks the router twice as much, `kc-20-p2p` took 157 s and `kc-32-loop` 130 s.
 With every outside service hanging, a 30 km loop took 131 s, where it had taken 328 s.
@@ -226,7 +246,8 @@ With every outside service hanging, a 30 km loop took 131 s, where it had taken 
   fails; a wider region is the fix.
 * A long plan stops because of the clock, not because it has converged. Scope 8.2 expects 2 to 3
   rounds; these made 1 to 5, and up to 67 hard flags are left at 100 km. Each is on the sheet.
-* A machine twice as busy gets fewer rounds, not a later plan.
+* A machine twice as busy gets fewer rounds, and more hard flags left on the line for it. At four
+  times its cores an 80 km plan can also be late, by 18 s in the one run that was.
 
 ## Revisit when
 
