@@ -17,7 +17,7 @@ exercised. This one starts from what a runner would type:
   museum at 39.04497,-94.58096. Both answers are in the cassette (ODbL, with their licence
   line).
 - **The avoid:** Ward Parkway resolves to its ways in kc-stateline's own layer, near the
-  run's endpoints, buffered 20 m - not to Nominatim's best answer, which was a
+  run's endpoints, each stretch of it closed and the crossings left open - not to Nominatim's best answer, which was a
   *neighbourhood* of that name five kilometres south. That was the M28 finding: the first
   recording closed the neighbourhood, and the route missed the boulevard by luck. This
   run's route passes 170 m from the nearest Ward Parkway way, so the closure does not
@@ -37,6 +37,10 @@ exercised. This one starts from what a runner would type:
   leaves the line at the last corner the two share. Round 1 clears an unsignalized crossing of
   a primary road between 0.1 and 1.0 km; round 2 finds no other line and stops. 3.86 km, where
   the recording before it went 1.2 km round for the same crossing and took 4.87.
+- **And once more that day**, when an avoided street became one that can be crossed: the area
+  sent to the router is another, so every route is asked for under a new key. Eleven router
+  answers, one of them the line without the avoid, which is what the cost of avoiding is
+  measured against. The plan came back the same to the byte, and `expected.json` is unchanged.
 - **Timing:** 14 s wall-clock for the plan, one round, against scope 6.4's ~180 s; no scorer
   took longer than 1.1 s, on a machine at load 100.
 
