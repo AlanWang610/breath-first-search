@@ -187,11 +187,12 @@ def _feed_source(root: Path, value: Any) -> dict[str, Any]:
 
 
 def _resolve(root: Path, value: str | Path) -> Path:
-    """A spec path, taken relative to the spec unless it is already absolute or exists."""
-    path = Path(value)
-    if path.is_absolute() or path.exists():
-        return path
-    return (root / path).resolve()
+    """A spec path, relative to the spec, wherever the build is run from.
+
+    One that existed from the current folder was taken from there: a build run from a copy of
+    `deploy/` two folders below a checkout fetched its feeds over that checkout's (results/89).
+    """
+    return (root / value).resolve()
 
 
 class StepRecord(BaseModel):

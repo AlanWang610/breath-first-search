@@ -7,6 +7,7 @@ the vintages that are here now. Everything else has a word of its own and an exi
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -282,3 +283,21 @@ def test_a_graph_is_never_built_with_another_days_levels(region: dict[str, Any])
     )
     record = build.step_graph(ctx)
     assert record.status == "failed" and "run the way_lts step first" in record.detail
+
+
+def test_a_specs_paths_are_its_own_and_not_the_current_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build of a copy of `deploy/` inside a checkout wrote its feeds over the checkout's."""
+    regions = tmp_path / "checkout/data/copy/deploy/regions"
+    regions.mkdir(parents=True)
+    for name in ("kcmetro.yaml", "kcmetro.geojson"):
+        shutil.copy(Path("deploy/regions") / name, regions / name)
+    live = tmp_path / "checkout/data/osm/kcmetro.osm.pbf"
+    live.parent.mkdir()
+    live.touch()
+    at = tmp_path / "checkout/data/copy"
+    monkeypatch.chdir(at)
+    spec = RegionSpec.load(Path("deploy/regions/kcmetro.yaml"))
+    assert spec.osm_extract == at / "data/osm/kcmetro.osm.pbf"
+    assert all(feed.path.is_relative_to(at) for feed in spec.gtfs.values())
