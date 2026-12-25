@@ -88,7 +88,7 @@ def gpx_verify(
             checks.check_1_valid_gpx(route),
             checks.check_2_on_network(route, snapped_distances_m),
             checks.check_3_no_gaps(route),
-            checks.check_4_elevation_sane(elevations),
+            checks.check_4_elevation_sane(elevations, route),
             checks.check_5_no_illegal_ways(_offenders_from(scorer_results, "legality")),
             checks.check_6_no_active_closures(
                 _offenders_from(scorer_results, "closures"),

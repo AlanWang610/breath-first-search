@@ -20,6 +20,8 @@ from pydantic import BaseModel, Field
 from longrun.core.models.geometry import Route
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Sequence
+
     from longrun.core.data.base import RasterStore
 
 #: Below this the profile is noise, not terrain; used for gain/loss accumulation.
@@ -30,6 +32,9 @@ DEFAULT_SMOOTH_M = 50.0
 
 #: A step larger than this between adjacent samples is a DEM artifact, not terrain.
 SPIKE_THRESHOLD_M = 30.0
+
+#: The most samples in a row that jump away and back together and are still one artifact.
+SPIKE_SAMPLES = 5
 
 #: Bin width for the grade histogram reported in the plan sheet (scope 9).
 GRADE_BIN_PCT = 2.0
@@ -108,25 +113,68 @@ def _sample_window(
     return out
 
 
-def strip_spikes(
-    elevations: list[float | None], threshold_m: float = SPIKE_THRESHOLD_M
-) -> list[float | None]:
-    """Replace single-sample jumps that exceed `threshold_m` and come straight back.
+def spikes(
+    elevations: Sequence[float | None],
+    route: Route | None = None,
+    threshold_m: float = SPIKE_THRESHOLD_M,
+) -> list[tuple[int, int]]:
+    """Runs of samples, `(first, last)`, that jump away from the ground and straight back.
 
-    This is the same defect scope 7.9 check 4 tests for; removing it here keeps a DEM
-    artifact from being reported as several hundred metres of climbing.
+    Up to `SPIKE_SAMPLES` of them: a hole in a DEM is as often two cells as one. At an end of
+    the line there is nothing to come back to, so with `route` a jump there counts when it is
+    steeper than one in one, which no way a runner is sent down is.
     """
-    if len(elevations) < 3:
-        return list(elevations)
-
-    out = list(elevations)
-    for i in range(1, len(out) - 1):
-        prev, cur, nxt = out[i - 1], out[i], out[i + 1]
-        if prev is None or cur is None or nxt is None:
+    found: list[tuple[int, int]] = []
+    steps: dict[int, float] = {}
+    for i in range(1, len(elevations)):
+        before, here = elevations[i - 1], elevations[i]
+        if before is not None and here is not None and abs(here - before) > threshold_m:
+            steps[i] = here - before
+    after = 0
+    for i, step in steps.items():
+        if i < after:
             continue
-        if abs(cur - prev) > threshold_m and abs(nxt - cur) > threshold_m:
-            if abs(nxt - prev) < threshold_m:
-                out[i] = (prev + nxt) / 2.0
+        start = elevations[i - 1]
+        for j in range(i + 1, min(i + SPIKE_SAMPLES, len(elevations) - 1) + 1):
+            back, end = steps.get(j), elevations[j]
+            if back is None or end is None or start is None or (back > 0) == (step > 0):
+                continue
+            if abs(end - start) < threshold_m:
+                found.append((i, j - 1))
+                after = j + 1
+                break
+        else:
+            if route is None:
+                continue
+            run_m = route.points[i].cum_dist_m - route.points[i - 1].cum_dist_m
+            if abs(step) <= run_m:
+                continue
+            if i <= SPIKE_SAMPLES and i < len(elevations) / 2:
+                found.append((0, i - 1))
+            elif i >= len(elevations) - SPIKE_SAMPLES:
+                found.append((i, len(elevations) - 1))
+    return found
+
+
+def strip_spikes(
+    elevations: list[float | None],
+    threshold_m: float = SPIKE_THRESHOLD_M,
+    route: Route | None = None,
+) -> list[float | None]:
+    """Replace jumps that exceed `threshold_m` and come straight back with the ground between.
+
+    This is the same defect scope 7.9 check 4 tests for, found by the same function; removing
+    it here keeps a DEM artifact from being reported as several hundred metres of climbing.
+    """
+    out = list(elevations)
+    for first, last in spikes(elevations, route, threshold_m):
+        before = elevations[first - 1] if first else None
+        after = elevations[last + 1] if last + 1 < len(elevations) else None
+        for i in range(first, last + 1):
+            if before is None or after is None:
+                out[i] = after if before is None else before
+            else:
+                out[i] = before + (after - before) * (i - first + 1) / (last - first + 2)
     return out
 
 
@@ -175,7 +223,7 @@ def elevation_profile(
     smooth_m: float = DEFAULT_SMOOTH_M,
 ) -> ElevationProfile:
     """Summarize a route's vertical profile (scope 9)."""
-    cleaned = strip_spikes(elevations)
+    cleaned = strip_spikes(elevations, route=route)
     known = [e for e in cleaned if e is not None]
     if not known:
         return ElevationProfile(samples_missing=len(cleaned))

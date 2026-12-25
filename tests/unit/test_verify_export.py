@@ -11,6 +11,8 @@ import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from longrun.core.export import attribution
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.dem import ElevationProfile, SustainedRun
@@ -146,6 +148,15 @@ def test_elevation_spike_fails_check_four() -> None:
     elevations[5] = 900.0
     report = gpx_verify(_route(n=10), _request(), elevations=elevations)
     assert next(c for c in report.results if c.number == 4).status == "failed"
+
+
+@pytest.mark.parametrize("bad", [(4, 5), (0,), (9,)])
+def test_a_wide_spike_or_one_at_an_end_fails_check_four_too(bad: tuple[int, ...]) -> None:
+    elevations: list[float | None] = [100.0] * 10
+    for index in bad:
+        elevations[index] = 900.0
+    report = gpx_verify(_route(n=10), _request(), elevations=elevations)
+    assert _check(report, 4).status == "failed"  # type: ignore[attr-defined]
 
 
 def test_a_route_off_the_terrain_is_not_told_its_elevation_is_sane() -> None:

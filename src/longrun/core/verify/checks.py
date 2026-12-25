@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from longrun.core.geo.dem import SPIKE_THRESHOLD_M
+from longrun.core.geo.dem import spikes
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import Route
 from longrun.core.models.request import LockedRange, TimeConstraints
@@ -95,24 +95,19 @@ def check_3_no_gaps(route: Route) -> CheckResult:
     return _result(3, "no_gaps", offenders)
 
 
-def check_4_elevation_sane(elevations: list[float | None] | None) -> CheckResult:
+def check_4_elevation_sane(
+    elevations: list[float | None] | None, route: Route | None = None
+) -> CheckResult:
     """Elevation consistent with the DEM: no interpolation artifacts, no spikes."""
     if elevations is None:
         return _skip(4, "elevation_sane", "no elevation sampled")
     if elevations and all(each is None for each in elevations):
         # Nothing to be insane is not sane: a line off the edge of its terrain passed this.
         return _skip(4, "elevation_sane", "the terrain model covers none of the route")
-    offenders = []
-    for i in range(1, len(elevations) - 1):
-        prev, cur, nxt = elevations[i - 1], elevations[i], elevations[i + 1]
-        if prev is None or cur is None or nxt is None:
-            continue
-        if (
-            abs(cur - prev) > SPIKE_THRESHOLD_M
-            and abs(nxt - cur) > SPIKE_THRESHOLD_M
-            and abs(nxt - prev) < SPIKE_THRESHOLD_M
-        ):
-            offenders.append(f"elevation spike at point {i}: {cur:.0f} m")
+    offenders = [
+        f"elevation spike at point {first}: {elevations[first]:.0f} m"
+        for first, _ in spikes(elevations, route)
+    ]
     return _result(4, "elevation_sane", offenders)
 
 
