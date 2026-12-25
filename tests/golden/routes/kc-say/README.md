@@ -64,3 +64,7 @@ graph, with the areas the avoid now sends. The four they replace are gone. The p
 **What it does not show:** a close call. The route met no same-tier conflict, so the loop
 adopted one round with `status: complete` and `trade_offs` is empty; a close call being
 settled and recorded (ADR 0067) is exercised in `tests/unit/test_loop.py`, not here.
+
+**Weather warnings (2026-12-25, ADR 0110).** Check 12 is a skip here. The recording held NWS's answer
+to an older question, which was what had been *sent* that day, and never showed that no warning was in
+force. NWS says only what is in force now, so a day that is past cannot be recorded again.

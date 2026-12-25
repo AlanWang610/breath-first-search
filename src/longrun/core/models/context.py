@@ -256,8 +256,11 @@ class ScorerContext:
     #: this county" are different claims and the sheet has to be able to make both.
     features: FeatureSource | None = None
     #: The day the plan is being made, which `clock` is not: that one stands at the run's own
-    #: start. For a source that only knows about now. `None` in a replay, which has no today.
+    #: start. For a source that only knows about now. `None` in a replay of a recording, which has
+    #: no today; a plan made offline from the runner's own cache does.
     made_on: date | None = None
+    #: The moment of it, with its zone, for how old an answer nobody can renew has become.
+    made_at: datetime | None = None
     #: Hours **from** UTC, in `datetime.utcoffset`'s sense: -7 for Pacific Daylight Time.
     #: Subtracted from a naive plan time to reach UTC, never added - this said "hours to
     #: add ... to get UTC" until ADR 0045, which is the opposite sign from every reader of it

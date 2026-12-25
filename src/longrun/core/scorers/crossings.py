@@ -20,7 +20,8 @@ Five things this scorer refuses to do:
   evidence, "never looked" is not.
 * **Count a signal nobody is told to use.** A route that follows a road and leaves it on the
   other side can cross at any signal on the way, and counts as crossing at one only when the
-  plan says which (`_signal_for`): "cross Main Street at the signal at km 4.20".
+  plan says which (`_signal_for`): "cross Main Street at the signal at km 4.20". The signal has
+  to be on that road: one on the next street stops nobody on this one.
 * **Attach a sign.** A signalized crossing is counted and reported. Whether stopping at it
   is a cost is `stop_density` plus the profile's business, not this scorer's.
 
@@ -33,6 +34,7 @@ rather than something that outranks every comfort consideration on the route.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -101,6 +103,10 @@ SIGNAL_KINDS: tuple[str, ...] = ("traffic_signals", "crossing", "level_crossing"
 #: crossing's signal. Wider than an intersection is deep, narrower than a city block.
 SIGNAL_RADIUS_M = 30.0
 
+#: How near a road's own line a signal is to be on that road. OSM puts one at a point of the way
+#: it stops, so it is on the line but for rounding.
+ON_ROAD_M = 2.0
+
 #: How far from the route a way is worth having, to say which side of it the route is on.
 SEARCH_M = 50.0
 
@@ -166,9 +172,16 @@ def is_signalized(tags: dict[str, Any]) -> bool:
     return "traffic_signals" in str(tags.get("crossing", "")).strip().lower()
 
 
-def _signals(
-    route: Route, ctx: ScorerContext, frame: RouteFrame
-) -> list[tuple[float, LatLon]] | None:
+@dataclass(frozen=True)
+class _Signal:
+    """One signal as the route goes by it: how far along, and where in the route's own metres."""
+
+    cum_m: float
+    position: LatLon
+    at: Any
+
+
+def _signals(route: Route, ctx: ScorerContext, frame: RouteFrame) -> list[_Signal] | None:
     """Signalized nodes by distance along the route, or None when nobody was asked.
 
     One for each time the route goes by it: the signal is there on the way back too.
@@ -182,13 +195,14 @@ def _signals(
         )
     except LayerNotFound:
         return None
-    found: list[tuple[float, LatLon]] = []
+    found: list[_Signal] = []
     for tags, geometry in tagged_rows(points):
         if not is_signalized(tags) or geometry is None or geometry.is_empty:
             continue
         here = LatLon(lat=geometry.y, lon=geometry.x)
         found += [
-            (cum_m, here) for cum_m in frame.going_by(geometry.x, geometry.y, SIGNAL_RADIUS_M)
+            _Signal(cum_m, here, frame.local(geometry))
+            for cum_m in frame.going_by(geometry.x, geometry.y, SIGNAL_RADIUS_M)
         ]
     return found
 
@@ -389,7 +403,10 @@ def classify(rank: int, speed_kph: float | None, floor_kph: float = CROSSING_HAR
 
 
 def _signal_for(
-    meeting: Meeting, crossing: _Crossing, signals: list[tuple[float, LatLon]]
+    meeting: Meeting,
+    crossing: _Crossing,
+    signals: list[_Signal],
+    roads: Sequence[tuple[Any, dict[str, Any]]],
 ) -> list[PlanWaypoint] | None:
     """What a runner is told of the signal they cross at, or `None` when there is none.
 
@@ -398,29 +415,47 @@ def _signal_for(
     they know to: a line drawn down the road does not say which. So the crossing counts as
     signalized **by the line that names the signal**, and never without one. Going by twice,
     they have to have one each time.
+
+    `roads` is each way that could be crossed, and its tags. The signal has to be on one of the
+    road's own: the next street's is as near where blocks are short, and stops none of the
+    traffic here. It is named as the road is there, which may not be its name further on.
     """
     out = []
     for first, last in meeting.within_m:
         there = [
-            each for each in signals if first - SIGNAL_RADIUS_M <= each[0] <= last + SIGNAL_RADIUS_M
+            each
+            for each in signals
+            if first - SIGNAL_RADIUS_M <= each.cum_m <= last + SIGNAL_RADIUS_M
         ]
-        if not there:
-            return None
         if first == last:
+            if not there:
+                return None
             continue
-        cum_m, position = min(there, key=lambda each: abs(each[0] - last))
-        road = crossing.tags.get("name") or crossing.tags.get("ref")
+        usual = _called(crossing.tags)
+        on_it = [
+            (abs(each.cum_m - last), called != usual, called, each)
+            for each in there
+            for way in meeting.road
+            if roads[way][0].distance(each.at) <= ON_ROAD_M
+            for called in [_called(roads[way][1])]
+        ]
+        if not on_it:
+            return None
+        *_, called, signal = min(on_it, key=lambda each: each[:3])
         out.append(
             PlanWaypoint(
-                position=position,
+                position=signal.position,
                 kind="crossing",
-                label=f"cross {road or 'the ' + _class(crossing.tags['highway']) + ' road'}"
-                " at the signal",
-                cum_dist_m=min(max(cum_m, first), last),
+                label=f"cross {called} at the signal",
+                cum_dist_m=min(max(signal.cum_m, first), last),
                 scorer=name,
             )
         )
     return out
+
+
+def _called(tags: dict[str, Any]) -> str:
+    return str(tags.get("name") or tags.get("ref") or f"the {_class(tags['highway'])} road")
 
 
 def crossings(
@@ -455,6 +490,7 @@ def crossings(
         on_way,
     )
     signals = _signals(route, ctx, route_frame)
+    ground = [(lines[i], tags) for i, tags in zip(roads, road_tags, strict=True)]
 
     counts: dict[str, int] = {s.id: 0 for s in segments}
     unsignalized: dict[str, int] = {s.id: 0 for s in segments}
@@ -489,7 +525,7 @@ def crossings(
         if signals is None:
             unknown_signal.add(segment.id)
             continue
-        at_signals = [_signal_for(each, crossing, signals) for each in crossing.meetings]
+        at_signals = [_signal_for(each, crossing, signals, ground) for each in crossing.meetings]
         if all(named is not None for named in at_signals):
             result.waypoints += [each for named in at_signals for each in named or ()]
             continue

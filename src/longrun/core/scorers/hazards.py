@@ -26,7 +26,7 @@ saying why, rather than as a claim the ground has been checked.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
@@ -60,7 +60,7 @@ from longrun.core.scorers.crossings import NODES_LAYER, wgs84_line
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable, Sequence
 
-    from longrun.core.data.alerts import Alert, SiteAlerts
+    from longrun.core.data.alerts import Alert, RouteAlerts, Unread
     from longrun.core.geo.unmoved import Span
     from longrun.core.models.context import ScorerContext
 
@@ -124,6 +124,8 @@ SEVERITY_BY_CODE: dict[str, float] = {
 #: they have named. A watch or an advisory says less, and stays soft.
 WARNING_CODES = frozenset({"flood_warning", "fire_weather_warning"})
 PICK_ANOTHER = "pick another day or another place"
+#: The same, where the warning leaves some of the day alone.
+PICK_ANOTHER_HOUR = "pick another hour, another day or another place"
 
 #: Confidence for a water crossing inferred from two independently digitised datasets.
 CONFLATION_CONFIDENCE = 0.5
@@ -229,29 +231,53 @@ def _flag(
     )
 
 
-def in_force(flag: Flag, etas: Sequence[datetime]) -> Flag | None:
+def in_force(
+    flag: Flag, etas: Sequence[datetime], could_be: tuple[datetime, datetime] | None = None
+) -> Flag | None:
     """A weather alert as this run meets it: hard, soft, or `None` when it is not on the day.
 
     Asked again of one an earlier pass raised, since a later start can run into a warning the
     first was clear of, and a run moved to next week has left one that ends tonight.
+
+    `could_be` is every hour some start in the runner's window would be out. One in force then is
+    told of too, whatever its day, or the hour would be chosen without it.
     """
     if flag.holds is None or not etas:
         return flag
     start, end = flag.holds
-    meets = not (start is not None and start > etas[-1]) and not (end is not None and end < etas[0])
-    if not meets:
+    meets = _overlap(flag.holds, etas[0], etas[-1])
+    if not meets and not (could_be and _overlap(flag.holds, *could_be)):
         # The day of the run is told of it, softly: a start an hour later would be in it.
         begins_later = start is not None and start.date() > etas[-1].date()
         if begins_later or (end is not None and end.date() < etas[0].date()):
             return None
     hard = meets and flag.reason_code in WARNING_CODES
     detail = (flag.detail or "").removesuffix(f"; {PICK_ANOTHER}")
+    detail = detail.removesuffix(f"; {PICK_ANOTHER_HOUR}")
+    advice = PICK_ANOTHER_HOUR if _leaves_an_hour(flag.holds, etas) else PICK_ANOTHER
     return flag.model_copy(
         update={
             "kind": FlagKind.HARD if hard else FlagKind.SOFT,
             "tier": Tier.SAFETY if hard else Tier.COMFORT,
-            "detail": f"{detail}; {PICK_ANOTHER}" if hard else detail,
+            "detail": f"{detail}; {advice}" if hard else detail,
         }
+    )
+
+
+def _overlap(holds: tuple[datetime | None, datetime | None], out: datetime, home: datetime) -> bool:
+    start, end = holds
+    return (start is None or start <= home) and (end is None or end >= out)
+
+
+def _leaves_an_hour(
+    holds: tuple[datetime | None, datetime | None], etas: Sequence[datetime]
+) -> bool:
+    """Whether a run as long as this could be clear of a warning on the day it starts: home
+    before it begins, or out after it ends."""
+    start, end = holds
+    midnight = datetime.combine(etas[0].date(), datetime.min.time())
+    return (start is not None and start - (etas[-1] - etas[0]) > midnight) or (
+        end is not None and end < midnight + timedelta(days=1)
     )
 
 
@@ -747,15 +773,16 @@ def _alerts(
 
     A Warning in force while the runner is out is hard (ADR 0011).
 
-    An alert is issued over a county or a fire-weather zone, so it belongs to the whole
-    route. `arbitrate` gives a flag whose segment id it does not recognise the base
-    position weight of 1.0, which is exactly right for a condition with no position.
+    An alert is issued over a creek's banks, a county or a fire-weather zone, and it is about
+    whether to go at all, so it belongs to the whole route. `arbitrate` gives a flag whose
+    segment id it does not recognise the base position weight of 1.0, which is exactly right
+    for a condition with no position.
     """
     from longrun.core.data.alerts import covers_day, route_alerts, window
     from longrun.core.geo.solar import utc_offset_for
 
     try:
-        found = route_alerts(route, ctx, day)
+        found = route_alerts(route, ctx, day, etas[-1].date() if etas else None)
     except Exception as exc:  # noqa: BLE001 - alerts must not take the scorer down
         result.coverage.append(
             CoverageEntry(
@@ -767,25 +794,12 @@ def _alerts(
         )
         return
 
-    if found.beyond_horizon:
-        result.coverage.append(
-            CoverageEntry(
-                source="nws_alerts",
-                kind="warnings",
-                checked=False,
-                reason=(
-                    f"the run is more than {found.horizon_days} days out; NWS publishes "
-                    f"active alerts, not forecasts of them"
-                ),
-            )
-        )
-        return
-
     first = route.points[0]
     offset, _ = utc_offset_for(
         first.lat, first.lon, etas[0] if etas else ctx.clock.now(), ctx.utc_offset_hours
     )
-    for alert in found.all_alerts:
+    could_be = _any_start(ctx, etas)
+    for alert in found.alerts:
         # An alert whose window cannot be read is not placed. Raising it anyway would put a
         # flood warning on a day it may not touch.
         holds = window(alert, offset)
@@ -798,36 +812,67 @@ def _alerts(
                 f"{alert.family}_{said}",
                 f"{alert.event}: {alert.headline}",
                 (),
-                sources=tuple(_site(site) for site in found.sites if _gave(site, alert)),
+                sources=_said_by(alert),
                 about=alert.identity,
                 holds=holds,
             ),
             etas or (),
+            could_be,
         )
         if raised is not None:
             raise_flag(raised)
 
-    # A warning is issued for a zone, and the point that did not answer may be in another one.
-    # So each point is a source of its own, and speaks for the warnings it was given. One whose
-    # last word is old is silent now: what it warned of is flagged above, and it clears nothing.
-    result.coverage.append(
+    # What NWS drew an outline for is one source, and each zone the line is in is another, which
+    # speaks for the warnings that name it. An answer that is too old, or was given too soon to
+    # be about this run, is silent now: what it warned of is flagged above, and it clears nothing.
+    result.coverage += _alert_coverage(found)
+
+
+def _alert_coverage(found: RouteAlerts) -> list[CoverageEntry]:
+    if not found.answered:
+        return [_unheard(found, "; ".join(found.reasons))]
+    out = [
         CoverageEntry(
             source="nws_alerts",
             kind="warnings",
-            checked=found.answered,
-            reason="; ".join(found.reasons) or (None if found.answered else "no site answered"),
-            answered=tuple(dict.fromkeys(_site(s) for s in found.sites if s.answered)),
-            silent=tuple(dict.fromkeys(_site(s) for s in found.sites if not s.answered)),
+            checked=True,
+            answered=(_DRAWN, *(part_of("warnings", zone) for zone in found.zones)),
+            silent=tuple(_place(each) for each in found.unread),
         )
+    ]
+    if found.unread:
+        # Beside the one that was, or the sheet says "checked" of a line that was not all of it.
+        out.append(_unheard(found, "for part of the line, " + "; ".join(found.reasons)))
+    return out
+
+
+def _unheard(found: RouteAlerts, reason: str) -> CoverageEntry:
+    silent = (_DRAWN,) if not found.answered else tuple(_place(each) for each in found.unread)
+    return CoverageEntry(
+        source="nws_alerts", kind="warnings", checked=False, reason=reason, silent=silent
     )
 
 
-def _gave(asked: SiteAlerts, alert: Alert) -> bool:
-    return any(each.identity == alert.identity for each in asked.alerts)
+#: The alerts NWS drew on a map itself, which need nobody to say what zone the line is in.
+_DRAWN = part_of("warnings", "drawn")
 
 
-def _site(asked: SiteAlerts) -> str:
-    return part_of("warnings", f"{asked.site.lat},{asked.site.lon}")
+def _said_by(alert: Alert) -> tuple[str, ...]:
+    return tuple(part_of("warnings", zone) for zone in alert.zones) or (_DRAWN,)
+
+
+def _place(unread: Unread) -> str:
+    return part_of("warnings", f"{unread.lat:.4f},{unread.lon:.4f}")
+
+
+def _any_start(
+    ctx: ScorerContext, etas: Sequence[datetime] | None
+) -> tuple[datetime, datetime] | None:
+    """The first and last moments a run in the runner's window could be out, if they gave one."""
+    if ctx.start_window is None or not etas:
+        return None
+    first, last = ctx.start_window.on(ctx.start_window.day_of(etas[0]))
+    return first, last + (etas[-1] - etas[0])
 
 
 score = hazards
@@ -835,6 +880,8 @@ score = hazards
 __all__ = [
     "BRIDGE_ROAD_CLASSES",
     "CONFLATION_CONFIDENCE",
+    "PICK_ANOTHER",
+    "PICK_ANOTHER_HOUR",
     "SEVERITY_BY_CODE",
     "SNOW_ELEVATION_M",
     "SNOW_MONTHS",

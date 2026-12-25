@@ -184,12 +184,12 @@ def went_silent(
     """
     answered = heard(now)
     missed = {name for entry in now.coverage for name in entry.silent}
-    said = {(e.kind, e.reason) for e in was.coverage if not e.checked}
+    said = {_failure(e) for e in was.coverage if not e.checked}
     # An unchecked entry about nowhere in particular is the lookup of places failing. One that
     # was there when a source answered did not stop it answering. For a source that has been
     # quiet since, the same failure over again is not news and is still the reason.
     unplaced = [e for e in now.coverage if not e.checked and e.jurisdiction is None]
-    blind = {e.kind for e in unplaced if (e.kind, e.reason) not in said}
+    blind = {e.kind for e in unplaced if _failure(e) not in said}
     still_blind = {e.kind for e in unplaced}
     asked: dict[str, list[CoverageEntry]] = {}
     for entry in now.coverage:
@@ -210,6 +210,14 @@ def went_silent(
         if in_vain or entry.kind in unasked or missed & set(quiet) or (unmoved and not here):
             out.setdefault((entry.subject, quiet), _only(entry, quiet))
     return list(out.values())
+
+
+def _failure(entry: CoverageEntry) -> tuple[str, tuple[str, ...] | str | None]:
+    """Which failure an entry is about: by who was silent, and by its words when it names nobody.
+
+    One silence is told in other words when a plan has stopped asking, and at other kilometres of
+    a line that goes round something before it."""
+    return entry.kind, entry.silent or entry.reason
 
 
 def _less_heard(entry: CoverageEntry, here: Sequence[CoverageEntry]) -> bool:

@@ -136,7 +136,8 @@ def _weather(results: list[ScorerResult]) -> tuple[list[str], str | None] | None
     entries = [entry for entry in result.coverage if entry.kind == "warnings"]
     unheard = [entry.reason or "no reason given" for entry in entries if not entry.checked]
     for entry in entries:
-        if entry.checked and entry.silent:
+        if entry.checked and entry.silent and not unheard:
+            # A plan stored before each silence had an entry of its own.
             some = f"{len(entry.silent)} weather point(s) on the route did not answer"
             unheard.append(f"{some} ({entry.reason})" if entry.reason else some)
     if result.kept or any(entry.kind == "warnings" for entry in result.unrenewed) or not entries:

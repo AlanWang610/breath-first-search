@@ -28,6 +28,7 @@ import typer
 
 from longrun.core.data.air import route_air_quality
 from longrun.core.data.airnow import route_airnow
+from longrun.core.data.alerts import route_alerts
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.fcc_lte import route_lte
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore, _resolution_m
@@ -555,6 +556,9 @@ def freeze_cassette(
         air = route_air_quality(route, ctx, date.date(), etas=whole_day)
         airnow = route_airnow(route, ctx, date.date(), air.utc_offset_hours)
         lte = route_lte(route, ctx)
+        # What is in force now, so only for a run NWS can speak for: a past day records nothing.
+        ctx.made_on = datetime.now().date()
+        warnings = route_alerts(route, ctx, date.date())
         adapters = (
             _record_adapters(route, ctx, date, readings=with_extraction) if with_adapters else None
         )
@@ -570,6 +574,10 @@ def freeze_cassette(
         + "".join(f"; {r}" for r in (airnow.forecast_reason, airnow.observed_reason) if r)
     )
     typer.echo(f"  lte map: {'; '.join(lte.reasons) or 'read for every carrier'}")
+    typer.echo(
+        f"  weather warnings: {len(warnings.alerts)} on the line, {len(warnings.zones)} zone(s)"
+        + "".join(f"; {reason}" for reason in warnings.reasons)
+    )
     for line in [*(adapters or []), *(routes or [])]:
         typer.echo(f"  {line}")
     typer.echo(f"wrote {out}: {recorded} key(s), {ctx.budget.api_calls_used} API call(s)")

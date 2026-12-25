@@ -102,6 +102,8 @@ class Meeting:
     beside: tuple[int, ...]
     #: Which ways of the road are there, by their place in the list asked about.
     ways: tuple[int, ...]
+    #: Every way of the road, from one end of it to the other.
+    road: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -158,7 +160,8 @@ def _with_what_ends_there(through: list[Meeting], ending: list[Meeting]) -> list
                 for start, end in each.within_m
             ):
                 ways = tuple(dict.fromkeys(had.ways + each.ways))
-                out[i] = replace(had, own=had.own or each.own, ways=ways)
+                road = tuple(dict.fromkeys(had.road + each.road))
+                out[i] = replace(had, own=had.own or each.own, ways=ways, road=road)
                 break
         else:
             out.append(each)
@@ -389,6 +392,7 @@ class _Road:
             own=followed and bool(matched[between].any()),
             beside=tuple(int(way) for way in walk.way[[low, high]] if way != _UNKNOWN),
             ways=self._there(x, y),
+            road=tuple(self.held),
         )
 
     def _mouths(
@@ -417,7 +421,8 @@ class _Road:
                 )
                 if ran_on or any(math.hypot(m.x - x, m.y - y) <= ROAD_M for m in met):
                     continue
-                out.append(Meeting(cum, x, y, ((cum, cum),), False, (), self._there(x, y)))
+                there, road = self._there(x, y), tuple(self.held)
+                out.append(Meeting(cum, x, y, ((cum, cum),), False, (), there, road))
         return out
 
     def _runs(self, walk: _Walk, i: int, x: float, y: float) -> bool:

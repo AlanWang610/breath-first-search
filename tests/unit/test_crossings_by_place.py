@@ -317,6 +317,54 @@ def test_a_road_run_along_can_be_crossed_at_a_signal_on_the_way(
         assert (waypoint.position.lon, waypoint.position.lat) == pytest.approx(_at(*signal))
 
 
+@pytest.mark.parametrize(
+    "signal",
+    [
+        (400.0, 28.0),  # on a street beside the primary
+        (300.0, 29.0),  # up the side street the route came in by
+    ],
+)
+def test_a_signal_on_another_road_is_not_this_roads(signal: Place) -> None:
+    """Troost Avenue's signal was named as Gillham Road's, a block away, and the flag cleared."""
+    result = _run(
+        (SIDE, [(300, 300), (300, 0)]),
+        (A, [(300, 0), (500, 0)]),
+        (C, [(500, 0), (500, -300)]),
+        ways=[
+            ROAD,
+            (SIDE, STREET, [(300, 0), (300, 300)]),
+            (C, STREET, [(500, 0), (500, -300)]),
+            (B, {"highway": "secondary", "name": "Next Street"}, [(320, 28), (480, 28)]),
+        ],
+        signals=[signal],
+    )
+
+    assert not result.waypoints
+    assert "unsignalized_primary_crossing" in {flag.reason_code for flag in result.flags}
+
+
+def test_a_road_that_changes_name_is_called_what_it_is_at_the_signal() -> None:
+    ways = [
+        (A, {**PRIMARY, "name": "Main Street"}, [(0, 0), (450, 0)]),
+        (B, {**PRIMARY, "name": "Broadway"}, [(450, 0), (1000, 0)]),
+        (SIDE, STREET, [(300, 0), (300, 300)]),
+        (C, STREET, [(600, 0), (600, -300)]),
+    ]
+    legs: list[tuple[int | None, list[Place]]] = [
+        (SIDE, [(300, 300), (300, 0)]),
+        (A, [(300, 0), (450, 0)]),
+        (B, [(450, 0), (600, 0)]),
+        (C, [(600, 0), (600, -300)]),
+    ]
+
+    result = _run(*legs, ways=ways, signals=[(400.0, 0.0)])
+
+    assert not result.flags
+    assert [w.label for w in result.waypoints] == ["cross Main Street at the signal"]
+    result = _run(*legs, ways=ways, signals=[(500.0, 0.0)])
+    assert [w.label for w in result.waypoints] == ["cross Broadway at the signal"]
+
+
 def test_a_road_followed_twice_is_crossed_at_a_signal_each_time_or_it_is_not() -> None:
     """On from the north and off to the south, home the same way, and one signal between."""
     there: list[tuple[int | None, list[Place]]] = [

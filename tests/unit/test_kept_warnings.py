@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -9,10 +10,9 @@ from typing import Any
 import pytest
 
 from longrun.core.data import alerts
-from longrun.core.data.alerts import Alert, RouteAlerts, SiteAlerts
+from longrun.core.data.alerts import Alert, RouteAlerts, Unread
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
-from longrun.core.data.forecast import ForecastSite
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
@@ -37,11 +37,13 @@ def _alert(zone: str, event: str = "Flood Warning") -> Alert:
         headline=f"{event} for {zone}",
         onset="2026-09-12T00:00:00",
         expires="2026-09-12T23:00:00",
+        zones=(f"forecast/{zone}",),
     )
 
 
 class Weather:
-    """What each of the line's two sites says: its alerts, or `None` for no answer."""
+    """What is in force in each of the line's two zones, or `None` where nobody could say
+    whose ground it is."""
 
     def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.tmp, self.result = tmp, None
@@ -49,17 +51,23 @@ class Weather:
         monkeypatch.setattr(alerts, "route_alerts", self._route_alerts)
 
     def _route_alerts(self, *_: Any) -> RouteAlerts:
+        if all(said is None for said in self.said):
+            return RouteAlerts(unknown="HTTP 500")
+        zones = ("forecast/A", "forecast/B")
+        found: dict[str, Alert] = {}
+        for zone, said in zip(zones, self.said, strict=True):
+            for alert in said or []:
+                before = found.get(alert.identity)
+                here = (*(before.zones if before else ()), zone)
+                found[alert.identity] = replace(alert, zones=here)
         return RouteAlerts(
-            sites=[
-                SiteAlerts(
-                    site=ForecastSite(
-                        index=i, route_index=i, lat=37.0 + i, lon=-122.0, cum_dist_m=i
-                    ),
-                    alerts=said or [],
-                    reason="HTTP 500" if said is None else None,
-                )
+            alerts=list(found.values()),
+            zones=tuple(z for z, said in zip(zones, self.said, strict=True) if said is not None),
+            unread=[
+                Unread((i * 1000.0, i * 1000.0 + 1000.0), 37.0 + i, -122.0, "HTTP 500")
                 for i, said in enumerate(self.said)
-            ]
+                if said is None
+            ],
         )
 
     def ask(self, *said: list[Alert] | None) -> list[str]:
@@ -88,8 +96,8 @@ class Weather:
         )
 
 
-A, B = _alert("zone A"), _alert("zone B")
-BOTH = ["Flood Warning for zone A", "Flood Warning for zone B"]
+A, B = _alert("A"), _alert("B")
+BOTH = ["Flood Warning for A", "Flood Warning for B"]
 
 
 @pytest.fixture
@@ -110,7 +118,7 @@ def test_a_zone_that_answered_clears_its_own_warning(weather: Weather) -> None:
     assert weather.ask(None, []) == []
 
 
-def test_a_warning_both_sites_gave_waits_for_both(weather: Weather) -> None:
+def test_a_warning_for_both_zones_waits_for_both(weather: Weather) -> None:
     assert weather.ask([A], [A]) == BOTH[:1]
     assert weather.ask(None, [A]) == BOTH[:1]
     assert weather.ask(None, []) == BOTH[:1]

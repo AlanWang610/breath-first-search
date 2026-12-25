@@ -29,12 +29,18 @@ def _row(start: str, **values: Any) -> dict[str, Any]:
     } | values
 
 
-def _pick(rows: list[dict[str, Any]], limits: TimeConstraints | None = None, **profile: Any) -> Any:
+def _pick(
+    rows: list[dict[str, Any]],
+    limits: TimeConstraints | None = None,
+    warned: tuple[tuple[datetime | None, datetime | None], ...] = (),
+    **profile: Any,
+) -> Any:
     return choose_start(
         rows,
         etas=ETAS,
         profile=PreferenceProfile.model_validate(profile),
         constraints=limits or TimeConstraints(),
+        warned=warned,
     )
 
 
@@ -204,3 +210,34 @@ def test_an_arrive_by_time_is_the_clock_on_the_wall_when_the_clocks_change(
     assert ("no start in the window meets" in choice.reason) is bool(late_min)
     said = clock_change(LINE, etas)
     assert [f"The clocks go {way}" in line for line in said] == ([True] if way else [])
+
+
+def test_a_start_clear_of_a_weather_warning_comes_before_everything() -> None:
+    """Three hours out under a warning from 11:00 to 14:00. ADR 0112."""
+    noon = (DAY.replace(hour=11), DAY.replace(hour=14))
+    early, late = _row("07:00", peak_wbgt_c=29.0), _row("09:00", peak_wbgt_c=18.0)
+    choice = _pick([early, late], warned=(noon,))
+    assert choice.start.hour == 7 and choice.considered == 2
+    assert "clear of the weather warning that other starts would be out in" in choice.reason
+    # Before a time limit too, and it says which limit it could not meet as it always did.
+    limits = TimeConstraints(earliest_start=DAY.replace(hour=8))
+    choice = _pick([early, late], limits, warned=(noon,))
+    assert choice.start.hour == 7 and "meets every time limit" in choice.reason
+
+
+def test_when_every_start_is_warned_the_best_of_them_is_taken_and_it_says_so() -> None:
+    rows = [_row("07:00", peak_wbgt_c=29.0), _row("09:00", peak_wbgt_c=18.0)]
+    choice = _pick(rows, warned=((None, None),))
+    assert choice.start.hour == 9
+    assert "a weather warning is in force at every start in the window" in choice.reason
+    # Two of them can leave no hour that either alone would.
+    halves = ((None, DAY.replace(hour=8)), (DAY.replace(hour=11), None))
+    assert "every start in the window" in _pick(rows, warned=halves).reason
+
+
+def test_a_clear_hour_with_less_measured_is_not_set_aside_for_a_warned_one() -> None:
+    """The only hours the forecast reaches are the ones under the warning."""
+    warned, clear = _row("07:00", peak_wbgt_c=18.0), _row("13:00", peak_wbgt_c=None)
+    choice = _pick([warned, clear], warned=((None, DAY.replace(hour=12)),))
+    assert choice.start.hour == 13 and choice.considered == 2
+    assert "clear of the weather warning" in choice.reason

@@ -1324,7 +1324,10 @@ def _choose_start(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute) ->
         return None
     from longrun.core.plan.constraints import start_of
     from longrun.core.plan.start_time import candidate_rows, choose_start
+    from longrun.core.scorers.hazards import WARNING_CODES
 
+    hazards = pad.result("hazards")
+    flags = [] if hazards is None else hazards.flags
     rows = candidate_rows(pad.result("start_time_optimizer"))
     return choose_start(
         rows,
@@ -1333,6 +1336,7 @@ def _choose_start(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute) ->
         constraints=request.time_constraints,
         window=request.start_window,
         place=start_of(scored.route),
+        warned=[f.holds for f in flags if f.holds and f.reason_code in WARNING_CODES],
     )
 
 

@@ -288,6 +288,26 @@ def test_a_feed_that_was_silent_already_is_not_lost_for_being_silent_in_other_wo
     assert _pair(was, now) == ["closures"]
 
 
+def test_ground_left_beside_a_place_nobody_answers_for_is_not_a_source_lost() -> None:
+    """A line that runs into Mexico, where NWS has no zone, and a way round further back that
+    leaves one zone's ground: the same silence, at other kilometres."""
+    segments = segment_route(_route(), max_len_m=1000.0)
+
+    def heard(place: str, km: str, *zones: str) -> ScorerResult:
+        result = _answer("closures", segments, set())
+        result.coverage = [
+            _entry("warnings", answered=("warnings@drawn", *zones), silent=(place,)),
+            _entry("warnings", checked=False, silent=(place,), reason=f"{km}: no zone there"),
+        ]
+        return result
+
+    was = heard("warnings@32.5,-117.0", "km 6.6-13.6", "warnings@CAZ043", "warnings@CAZ552")
+    assert _pair(was, heard("warnings@32.5,-117.0", "km 6.8-13.8", "warnings@CAZ043")) == []
+    # Somewhere else nobody answered for may be that zone's own ground.
+    elsewhere = heard("warnings@32.7,-117.1", "km 2.0-13.8", "warnings@CAZ043")
+    assert _pair(was, elsewhere) == ["closures"]
+
+
 def test_what_was_kept_for_want_of_an_answer_is_no_answer() -> None:
     segments = segment_route(_route(), max_len_m=1000.0)
     was = _answer("closures", segments, {"s00001"})

@@ -82,6 +82,10 @@ ground, so it is set a step below the force at which walking becomes hard.
 
 ## Addendum, 2026-12-25: a weather warning is hard
 
+*(How NWS is asked, how far ahead its silence counts, and when a warning ends are now
+[ADR 0110](0110-one-question-about-weather-warnings-for-the-whole-country.md)'s. A start window and
+the advice about another hour are [ADR 0112](0112-a-start-window-keeps-clear-of-weather-warnings.md)'s.)*
+
 Scope §8.3 lists "hazards: hard, any". **An NWS flood or red-flag Warning in force while the runner
 is out is now a hard flag in the safety tier. Everything else here stays soft**, for the reason
 above: a cattle grid, a level crossing, a tunnel, a ford or a windy bridge is accepted or run
@@ -102,7 +106,7 @@ plan verified.
   text, which is issued again every few hours. A river in flood until Saturday is on a bulletin
   that expires tonight. `ends` is read, and a null one is "until further notice".
 * **The last word.** A message that was cancelled, replaced or a test is not a warning.
-* **NWS is asked about the place and not the time.** `/alerts` takes `start` and `end` and reads them
+* **NWS is asked what is in force and not what was sent.** `/alerts` takes `start` and `end` and reads them
   as when a warning was *sent*, so asking for tomorrow got nothing under a warning in force until
   the day after.
 * **An answer is good for half an hour.** "No warnings" is about the minute it was given. For a run
@@ -110,7 +114,7 @@ plan verified.
   Where nobody answers, what the old one warned of is still said, with how old it is; that it
   warned of nothing is not taken for an all-clear, and the check is a skip. Offline, and for a
   golden, a recording is what there is, and it is dated.
-* **Nobody answering is a skip**, and so is a date beyond the week NWS can speak for, counted from
+* **Nobody answering is a skip**, and so is a date further ahead than NWS warns, counted from
   the day the plan is made (`ScorerContext.made_on`) and not from its own start. A warning that
   could not be asked about again is kept as ADR 0092 says, and read against the new hours: a run
   moved past its end is not failed by it.

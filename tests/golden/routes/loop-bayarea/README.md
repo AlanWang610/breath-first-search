@@ -77,3 +77,7 @@ close call being settled and recorded (ADR 0067) is exercised by `tests/unit/tes
 rather than here. Moving the route until it produced one would make the golden a test of
 one week's traffic — the same judgement `kc-stateline` made about closures, and for the
 same reason.
+
+**Weather warnings (2026-12-25, ADR 0110).** Check 12 is a skip here. The recording held NWS's answer
+to an older question, which was what had been *sent* that day, and never showed that no warning was in
+force. NWS says only what is in force now, so a day that is past cannot be recorded again.

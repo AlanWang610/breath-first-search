@@ -945,7 +945,7 @@ def test_an_nws_that_hangs_or_breaks_is_asked_once_a_plan(
         alerts = route_alerts(route, ctx, DAY)
 
         # Once for the forecast and once for the alerts, which are a service of their own.
-        assert len(asked) == 2 and asked[1].endswith("/alerts")
+        assert len(asked) == 2 and asked[1].endswith("/alerts/active")
         assert len(forecasts[0].sites) > 2
         for forecast in forecasts:
             assert forecast.providers == {"open-meteo": len(forecast.sites)}
@@ -967,7 +967,7 @@ def test_a_broken_gridpoint_does_not_silence_the_alerts(
         request = httpx.Request("GET", url)
         if request.url.host != "api.weather.gov":
             return httpx.Response(200, json=_open_meteo_answer(), request=request)
-        if url.endswith("/alerts"):
+        if url.endswith(("/alerts/active", "/zones")):
             return httpx.Response(200, json={"features": []}, request=request)
         return httpx.Response(500, request=request)
 
@@ -976,6 +976,7 @@ def test_a_broken_gridpoint_does_not_silence_the_alerts(
     route = _route(points=30, step_m=1000.0)
     with SqliteCache() as cache:
         ctx = _ctx(tmp_path, cache)
+        ctx.made_on = DAY
         route_forecast(route, ctx, DAY)
         assert route_alerts(route, ctx, DAY).answered
 

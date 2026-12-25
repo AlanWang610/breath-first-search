@@ -7,17 +7,16 @@ the runner is out, so most of what is here is about which message counts, and wh
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from longrun.core.data import alerts
-from longrun.core.data.alerts import RouteAlerts, SiteAlerts, covers_day, parse_alerts
+from longrun.core.data.alerts import RouteAlerts, covers_day, parse_alerts
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
-from longrun.core.data.forecast import ForecastSite
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
@@ -70,11 +69,12 @@ def _ctx(tmp: Path, **more: Any) -> ScorerContext:
         profile=load_defaults(),
         budget=Budget(),
         made_on=more.pop("made_on", None),
+        made_at=more.pop("made_at", None),
     )
 
 
 class Weather:
-    """NWS at one point of the line: what it says, or `None` when it does not answer."""
+    """NWS about the line: what it says is in force, or `None` when it does not answer."""
 
     def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.tmp, self.said, self.start = tmp, None, START
@@ -82,10 +82,9 @@ class Weather:
         monkeypatch.setattr(alerts, "route_alerts", self._route_alerts)
 
     def _route_alerts(self, *_: Any) -> RouteAlerts:
-        site = ForecastSite(index=0, route_index=0, lat=37.0, lon=-122.0, cum_dist_m=0.0)
         if self.said is None:
-            return RouteAlerts(sites=[SiteAlerts(site=site, reason="HTTP 500")])
-        return RouteAlerts(sites=[SiteAlerts(site=site, alerts=parse_alerts(_payload(*self.said)))])
+            return RouteAlerts(unknown="HTTP 500")
+        return RouteAlerts(alerts=parse_alerts(_payload(*self.said)))
 
     def ask(self, *said: dict[str, Any] | None, start: datetime = START) -> list[Flag]:
         """The warnings and watches on a run of twenty minutes that starts then."""
@@ -130,7 +129,8 @@ def weather(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Weather:
 def test_a_warning_in_force_during_the_run_fails_the_plan(weather: Weather, event: str) -> None:
     (flag,) = weather.ask(_said(event))
     assert (flag.kind, flag.tier) == (FlagKind.HARD, Tier.SAFETY)
-    assert flag.detail is not None and flag.detail.endswith("pick another day or another place")
+    assert flag.detail is not None
+    assert flag.detail.endswith("; pick another hour, another day or another place")
     check = weather.check()
     assert check.status == "failed" and event in check.offenders[0]
 
@@ -160,11 +160,13 @@ def test_a_flood_is_over_when_it_ends_and_not_when_the_bulletin_expires(weather:
     (flag,) = weather.ask(_said())
     assert flag.kind is FlagKind.HARD
     # Until further notice, which NWS says with an `ends` of null.
-    assert weather.ask(_said(ends=None), start=START + timedelta(days=2))[0].kind is FlagKind.HARD
-    # An answer recorded without the field has only the other to go by.
+    river = _said(ends=None, **_vtec("/O.CON.KMTR.FL.W.0029.000000T0000Z-000000T0000Z/"))
+    assert weather.ask(river, start=START + timedelta(days=2))[0].kind is FlagKind.HARD
+    # With no end given anywhere there is only the other to go by.
     old = _said()
     del old["ends"]
     assert weather.ask(old)[0].kind is FlagKind.SOFT
+    assert weather.ask(_said(ends=None))[0].kind is FlagKind.SOFT
 
 
 def test_a_warning_with_no_hours_at_all_is_not_placed(weather: Weather) -> None:
@@ -180,6 +182,10 @@ def test_a_warning_with_no_hours_at_all_is_not_placed(weather: Weather) -> None:
         {"messageType": "Cancel"},
         {"status": "Test"},
         {"replacedBy": "urn:2"},
+        # As NWS sent it for a river in Louisiana: an `Alert`, headed "The Flood Warning has been
+        # cancelled.", with only this line to say so to a machine.
+        {"parameters": {"VTEC": ["/O.CAN.KLIX.FL.W.0096.261225T0600Z-261225T0548Z/"]}},
+        {"parameters": {"VTEC": ["/O.UPG.KCRP.FW.A.0002.261223T1200Z-261224T0000Z/"]}},
     ],
 )
 def test_a_message_that_is_not_in_force_is_not_a_warning(
@@ -239,44 +245,308 @@ def test_a_plan_nobody_scored_hazards_for_has_no_such_check() -> None:
     assert 12 not in {c.number for c in report.results}
 
 
+# --- which hours, by the message -------------------------------------------------------------
+
+
+def _vtec(line: str) -> dict[str, Any]:
+    return {"parameters": {"VTEC": [line]}}
+
+
+def test_a_warning_about_to_expire_stands_until_it_does(weather: Weather) -> None:
+    """NWS says so up to an hour ahead, in an `Update` that names the end."""
+    said = _said(
+        messageType="Update",
+        ends="2026-09-12T07:10:00-07:00",
+        **_vtec("/O.EXP.KMTR.FA.W.0043.000000T0000Z-260912T1410Z/"),
+    )
+    assert weather.ask(said)[0].kind is FlagKind.HARD
+    assert weather.ask(said, start=START.replace(hour=8))[0].kind is FlagKind.SOFT
+
+
+def test_a_run_over_midnight_meets_a_warning_that_starts_after_it(weather: Weather) -> None:
+    """Out at 23:50 and home at 00:10, under one from midnight, sent in another time zone."""
+    after = _said(onset="2026-09-13T02:05:00-05:00", ends="2026-09-13T08:00:00-05:00")
+    late = START.replace(hour=23, minute=50)
+    (flag,) = weather.ask(after, start=late)
+    assert flag.kind is FlagKind.HARD and weather.check().status == "failed"
+    assert not weather.ask(after, start=START)
+
+
+@pytest.mark.parametrize(
+    ("onset", "ends", "advice"),
+    [
+        ("11T00:00", "13T23:00", "pick another day or another place"),
+        ("12T06:00", "13T23:00", "pick another hour, another day or another place"),
+        ("11T00:00", "12T10:00", "pick another hour, another day or another place"),
+        # Fifteen minutes of the day are clear, and the run takes twenty.
+        ("12T00:15", "13T23:00", "pick another day or another place"),
+    ],
+)
+def test_another_hour_is_advised_where_the_day_has_one(
+    weather: Weather, onset: str, ends: str, advice: str
+) -> None:
+    said = _said(onset=f"2026-09-{onset}:00-07:00", ends=f"2026-09-{ends}:00-07:00")
+    (flag,) = weather.ask(said)
+    assert str(flag.detail).endswith(f"; {advice}")
+    # Read again on a later pass it says it once, and still the right one.
+    (flag,) = weather.ask(None)
+    assert str(flag.detail).count("pick another") == 1 and str(flag.detail).endswith(advice)
+
+
 # --- the question ----------------------------------------------------------------------------
 
+#: NWS's land and water by longitude, for a line that runs east along one latitude: the kinds of
+#: zone it has there, and where each begins and ends.
+Zones = dict[str, tuple[float, float]]
+WEST, EAST = ROUTE.points[0].lon, ROUTE.points[-1].lon
+MIDDLE = (WEST + EAST) / 2
+ONE_ZONE: Zones = {"forecast/CAZ006": (WEST - 1, EAST + 1), "county/CAC075": (WEST - 1, EAST + 1)}
 
-def _asked(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[dict[str, Any]]:
-    seen: list[dict[str, Any]] = []
 
-    def get(url: str, params: dict[str, Any], headers: dict[str, str]) -> Any:
-        seen.append(params)
-        return answer
+def _box(west: float, east: float, south: float = 37.0, north: float = 38.0) -> dict[str, Any]:
+    ring = [[west, south], [east, south], [east, north], [west, north], [west, south]]
+    return {"type": "Polygon", "coordinates": [ring]}
 
-    monkeypatch.setenv(alerts.USER_AGENT_ENV_VAR, "longrun tests")
-    monkeypatch.setattr(alerts, "_get_json", get)
-    return seen
+
+class Nws:
+    """api.weather.gov, by its documented shapes: what is in force, whose ground, what outline."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.alerts: list[dict[str, Any]] = []
+        self.zones: Zones = ONE_ZONE
+        self.down: tuple[str, ...] = ()
+        self.asked: list[tuple[str, dict[str, Any]]] = []
+        monkeypatch.setenv(alerts.USER_AGENT_ENV_VAR, "longrun tests")
+        monkeypatch.setattr(alerts, "_get_json", self._get)
+
+    def say(self, *said: dict[str, Any], shape: dict[str, Any] | None = None) -> None:
+        """In force: drawn on the map when there is a shape, or else for the zones it names."""
+        self.alerts = [{"geometry": shape, "properties": each} for each in said]
+
+    def of(self, end: str) -> list[dict[str, Any]]:
+        return [params for url, params in self.asked if url.endswith(end)]
+
+    def _get(self, url: str, params: dict[str, Any], headers: dict[str, str]) -> Any:
+        self.asked.append((url, params))
+        if any(each in url for each in self.down):
+            raise RuntimeError("HTTP 500")
+        if url.endswith("/alerts/active"):
+            return {"type": "FeatureCollection", "features": self.alerts}
+        if url.endswith("/zones"):
+            lon = float(params["point"].split(",")[1])
+            here = [name for name, (west, east) in self.zones.items() if west <= lon <= east]
+            address = "https://api.weather.gov/zones/"
+            return {"features": [{"properties": {"@id": address + name}} for name in here]}
+        return {"geometry": _box(*self.zones["/".join(url.split("/")[-2:])])}
+
+
+@pytest.fixture
+def nws(monkeypatch: pytest.MonkeyPatch) -> Nws:
+    return Nws(monkeypatch)
+
+
+def _in(*zones: str, **more: Any) -> dict[str, Any]:
+    return _said(affectedZones=[f"https://api.weather.gov/zones/{z}" for z in zones], **more)
+
+
+def _find(tmp: Path, route: Route = ROUTE, day: date = DAY, **more: Any) -> RouteAlerts:
+    more.setdefault("made_on", day)
+    more.setdefault("cache", SqliteCache())
+    return alerts.route_alerts(route, _ctx(tmp, **more), day)
 
 
 def _events(found: RouteAlerts) -> Sequence[str]:
-    return [alert.event for alert in found.all_alerts]
+    return [alert.event for alert in found.alerts]
 
 
-def test_nws_is_asked_about_the_place_and_not_about_when_it_was_sent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _east(km: float) -> Route:
+    """A line that far due east, a point every hundred metres."""
+    points = [
+        RoutePoint(lat=37.7749, lon=WEST + i * 0.00114, cum_dist_m=i * 100.0)
+        for i in range(int(km * 10) + 1)
+    ]
+    return Route(id="r", points=points)
+
+
+def test_nws_is_asked_what_is_in_force_and_not_when_it_was_sent(tmp_path: Path, nws: Nws) -> None:
     """Its `start` and `end` are when a warning was *sent*. Asked for tomorrow it gave nothing,
     under a flood warning in force until the day after."""
-    seen = _asked(monkeypatch, _payload(_said()))
-    ctx = _ctx(tmp_path, cache=SqliteCache(tmp_path / "c.sqlite"))
-    found = alerts.route_alerts(ROUTE, ctx, DAY)
-    assert _events(found) == ["Flood Warning"] and covers_day(found.all_alerts[0], DAY)
-    assert seen and all(set(params) == {"point"} for params in seen)
+    nws.say(_said(sent="2026-09-09T08:00:00-07:00"), shape=_box(WEST - 1, EAST + 1))
+    found = _find(tmp_path)
+    assert _events(found) == ["Flood Warning"] and covers_day(found.alerts[0], DAY)
+    ((url, params), *_) = nws.asked
+    assert url == "https://api.weather.gov/alerts/active" and set(params) == {"status", "event"}
+    assert {"Flood Warning", "Flash Flood Warning", "Red Flag Warning"} <= set(
+        params["event"].split(",")
+    )
+
+
+def test_a_warning_drawn_round_any_part_of_the_line_is_found(tmp_path: Path, nws: Nws) -> None:
+    """Sixty metres of a two-kilometre line, and neither its ends nor its middle."""
+    at = WEST + 0.3 * (EAST - WEST)
+    nws.say(_said(), shape=_box(at, at + 0.0007))
+    assert _events(_find(tmp_path)) == ["Flood Warning"]
+    nws.say(_said(), shape=_box(at, at + 0.0007, south=37.78))
+    assert not _events(_find(tmp_path)), "five hundred metres north of it"
+
+
+def test_a_warning_for_a_zone_the_line_enters_is_found(tmp_path: Path, nws: Nws) -> None:
+    """A red-flag warning has no outline. The zone here is the last tenth of the line."""
+    edge = EAST - 0.1 * (EAST - WEST)
+    nws.zones = {
+        "forecast/CAZ006": (WEST - 1, EAST + 1),
+        "fire/CAZ006": (WEST - 1, edge),
+        "fire/CAZ508": (edge, EAST + 1),
+    }
+    nws.say(_in("fire/CAZ508", event="Red Flag Warning"))
+    found = _find(tmp_path)
+    assert _events(found) == ["Red Flag Warning"] and found.alerts[0].zones == ("fire/CAZ508",)
+    # The same code is another outline as another kind of zone.
+    nws.say(_in("forecast/CAZ508", event="Red Flag Warning"))
+    assert not _events(_find(tmp_path))
+    nws.say(_in("county/CAC001"))
+    assert not _events(_find(tmp_path)) and not _find(tmp_path).unread
+
+
+def test_how_many_questions_a_long_line_takes(tmp_path: Path, nws: Nws) -> None:
+    """Eighty kilometres over four counties: what is in force, whose ground, and the outlines."""
+    route = _east(80.0)
+    step = (route.points[-1].lon - WEST) / 4
+    nws.zones = {
+        f"{kind}/CAZ{i:03}": (WEST + i * step, WEST + (i + 1) * step)
+        for i in range(4)
+        for kind in ("forecast", "county")
+    }
+    nws.say(_in("county/CAZ003"))
+    cache = SqliteCache()
+    found = _find(tmp_path, route, cache=cache)
+    assert _events(found) == ["Flood Warning"] and not found.unread and len(found.zones) == 8
+    assert len(nws.of("/alerts/active")) == 1
+    assert len(nws.of("/zones")) <= 6 and len(nws.asked) <= 15
+    # Another line of the same plan, and the same line tomorrow, ask for no zone again.
+    before = len(nws.of("/zones"))
+    assert _events(_find(tmp_path, route, cache=cache)) == ["Flood Warning"]
+    assert len(nws.of("/zones")) == before
+
+
+def test_ground_nobody_could_name_is_said_and_is_no_all_clear(tmp_path: Path, nws: Nws) -> None:
+    """The rest of the line is over the border, where NWS warns of nothing."""
+    nws.zones = {"forecast/CAZ006": (WEST - 1, WEST + 0.6 * (EAST - WEST))}
+    found = _find(tmp_path)
+    assert found.answered and found.zones == ("forecast/CAZ006",)
+    (reason,) = found.reasons
+    assert reason == "km 1.2-2.0: NWS has no zone there, so it warns of nothing"
+
+    result, check = _scored(tmp_path, SqliteCache())
+    assert check.status == "skipped" and "km 1.2-2.0" in str(check.detail)
+    said = [str(entry) for entry in result.coverage if entry.source == "nws_alerts"]
+    assert said[0] == "nws_alerts: checked"
+    assert said[1].startswith("nws_alerts: NOT CHECKED - for part of the line, km 1.2-2.0")
+
+
+@pytest.mark.parametrize("down", ["/zones", "/zones/"])
+def test_a_drawn_warning_is_found_with_no_word_of_zones(
+    tmp_path: Path, nws: Nws, down: str
+) -> None:
+    nws.down = (down,)
+    nws.say(_said(), shape=_box(WEST - 1, EAST + 1))
+    found = _find(tmp_path)
+    assert _events(found) == ["Flood Warning"] and not found.zones
+    assert [each.span for each in found.unread] == [(0.0, 2000.0)]
+
+
+def test_a_bridge_over_the_bay_is_nobodys_gap(tmp_path: Path, nws: Nws) -> None:
+    """The water is in a marine zone and in none on land, and NWS has answered for it."""
+    nws.zones = {"forecast/CAZ006": (WEST - 1, MIDDLE), "forecast/PZZ530": (MIDDLE, EAST + 1)}
+    assert not _find(tmp_path).reasons
+
+
+def _scored(tmp: Path, cache: SqliteCache, day: date = DAY, **more: Any) -> tuple[Any, CheckResult]:
+    """The scorer's word on a run at nine that day, and check 12's."""
+    from longrun.core.models.plan import PlanRequest
+
+    start = datetime.combine(day, datetime.min.time().replace(hour=9))
+    etas = [start + timedelta(seconds=30 * i) for i in range(41)]
+    ctx = _ctx(tmp, cache=cache, now=start, **{"made_on": day, **more})
+    found = run_scorers(ROUTE, SEGMENTS, ctx, etas, only={"hazards"})
+    result = next(r for r in found if r.name == "hazards")
+    request = PlanRequest(mode="repair", date=day)
+    report = gpx_verify(ROUTE, request, segments=SEGMENTS, results=[result], etas=etas)
+    return result, next(c for c in report.results if c.number == 12)
+
+
+# --- how old, and how far ahead --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("ahead", "status"), [(0, "passed"), (3, "passed"), (4, "skipped")])
+def test_silence_is_an_all_clear_no_further_ahead_than_nws_warns(
+    tmp_path: Path, nws: Nws, ahead: int, status: str
+) -> None:
+    """The plan's clock is its start, so how far ahead is counted from the day it is made."""
+    result, check = _scored(tmp_path, SqliteCache(), made_on=DAY - timedelta(days=ahead))
+    assert check.status == status and nws.asked
+    if status == "skipped":
+        assert "look again from 2026-09-09" in str(check.detail)
+
+
+def test_a_warning_already_in_force_counts_further_ahead_than_silence(
+    tmp_path: Path, nws: Nws
+) -> None:
+    """A river in flood until Saturday is one on Saturday, said on the Sunday before."""
+    nws.say(_said(), shape=_box(WEST - 1, EAST + 1))
+    _, check = _scored(tmp_path, SqliteCache(), made_on=DAY - timedelta(days=6))
+    assert check.status == "failed"
+
+
+@pytest.mark.parametrize(("ahead", "why"), [(21, "more than 7 days out"), (-1, "the run is over")])
+def test_a_run_nws_cannot_speak_of_is_not_asked_about(
+    tmp_path: Path, nws: Nws, ahead: int, why: str
+) -> None:
+    _, check = _scored(tmp_path, SqliteCache(), made_on=DAY - timedelta(days=ahead))
+    assert check.status == "skipped" and why in str(check.detail)
+    assert not nws.asked
+
+
+def test_a_replay_is_read_as_of_the_day_it_was_recorded(tmp_path: Path, nws: Nws) -> None:
+    """Whatever day it is replayed on. One recorded after the run never knew."""
+    path = tmp_path / "c.sqlite"
+    with SqliteCache(path) as cache:
+        _find(tmp_path, cache=cache)
+    for recorded, status in (("2026-09-11", "passed"), ("2026-09-01", "skipped")):
+        _stored(path, f"{recorded} 20:00:00")
+        with SqliteCache(path, offline=True) as cache:
+            assert _scored(tmp_path, cache, made_on=None)[1].status == status
+    _stored(path, "2026-09-20 20:00:00")
+    with SqliteCache(path, offline=True) as cache:
+        assert "the run is over" in str(_scored(tmp_path, cache, made_on=None)[1].detail)
+
+
+def test_offline_with_ones_own_cache_an_old_answer_is_an_old_answer(
+    tmp_path: Path, nws: Nws
+) -> None:
+    path = tmp_path / "c.sqlite"
+    with SqliteCache(path) as cache:
+        _find(tmp_path, day=TODAY, cache=cache)
+    with SqliteCache(path, offline=True) as cache:
+        assert _scored(tmp_path, cache, TODAY, made_at=datetime.now(UTC))[1].status == "passed"
+    _stored(path, f"{datetime.now(UTC) - timedelta(hours=2):%Y-%m-%d %H:%M:%S}")
+    with SqliteCache(path, offline=True) as cache:
+        _, check = _scored(tmp_path, cache, TODAY, made_at=datetime.now(UTC))
+    assert check.status == "skipped" and "its last word is from" in str(check.detail)
+
+
+def _stored(path: Path, when: str) -> None:
+    with SqliteCache(path) as cache:
+        cache._conn.execute("UPDATE cache SET stored_at = ?", (when,))
+        cache._conn.commit()
 
 
 TODAY = datetime.now().date()
 
 
-def _about(day: date, *said: dict[str, Any]) -> dict[str, Any]:
+def _about(day: date, event: str = "Flood Warning") -> dict[str, Any]:
     """In force all of that day."""
-    hours = {"onset": f"{day}T00:00:00-07:00", "ends": f"{day}T23:59:00-07:00"}
-    return _payload(*({**each, **hours} for each in said))
+    return _said(event, onset=f"{day}T00:00:00-07:00", ends=f"{day}T23:59:00-07:00")
 
 
 def _aged(cache: SqliteCache, minutes: int) -> None:
@@ -284,82 +554,40 @@ def _aged(cache: SqliteCache, minutes: int) -> None:
 
 
 @pytest.mark.parametrize("ahead", [0, 1])
-def test_no_warning_is_believed_for_half_an_hour(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ahead: int
-) -> None:
+def test_no_warning_is_believed_for_half_an_hour(tmp_path: Path, nws: Nws, ahead: int) -> None:
     """NWS can issue one at any minute, and what it said this morning is not this evening's."""
     day = TODAY + timedelta(days=ahead)
     cache = SqliteCache(tmp_path / "c.sqlite")
-    _asked(monkeypatch, _payload())
-    assert not _events(alerts.route_alerts(ROUTE, _ctx(tmp_path, cache=cache, made_on=TODAY), day))
+    assert not _events(_find(tmp_path, day=day, cache=cache, made_on=TODAY))
 
+    nws.say(_about(day), shape=_box(WEST - 1, EAST + 1))
     _aged(cache, 20)
-    seen = _asked(monkeypatch, _about(day, _said()))
-    assert (
-        not _events(alerts.route_alerts(ROUTE, _ctx(tmp_path, cache=cache, made_on=TODAY), day))
-        and not seen
-    )
-
+    assert not _events(_find(tmp_path, day=day, cache=cache, made_on=TODAY))
     _aged(cache, 31)
-    found = alerts.route_alerts(ROUTE, _ctx(tmp_path, cache=cache, made_on=TODAY), day)
-    assert seen and _events(found) == ["Flood Warning"] and found.answered
+    found = _find(tmp_path, day=day, cache=cache, made_on=TODAY)
+    assert _events(found) == ["Flood Warning"] and found.answered
+    assert len(nws.of("/alerts/active")) == 2
 
 
-@pytest.mark.parametrize("said", [(), ("Flood Warning",)])
+@pytest.mark.parametrize("warned", [False, True])
 def test_an_old_answer_nobody_will_renew_is_no_all_clear(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, said: tuple[str, ...]
+    tmp_path: Path, nws: Nws, warned: bool
 ) -> None:
     """What it warned of still stands. That there was nothing to warn of does not."""
-    from longrun.core.models.plan import PlanRequest
-
     cache = SqliteCache(tmp_path / "c.sqlite")
-    _asked(monkeypatch, _about(TODAY, *(_said(event) for event in said)))
-    alerts.route_alerts(ROUTE, _ctx(tmp_path, cache=cache, made_on=TODAY), TODAY)
+    if warned:
+        nws.say(_about(TODAY), shape=_box(WEST - 1, EAST + 1))
+    _find(tmp_path, day=TODAY, cache=cache)
     _aged(cache, 31)
-
-    def down(*_: Any) -> Any:
-        raise TimeoutError("no answer")
-
-    monkeypatch.setattr(alerts, "_get_json", down)
-    start = datetime.combine(TODAY, datetime.min.time().replace(hour=9))
-    etas = [start + timedelta(seconds=30 * i) for i in range(41)]
-    ctx = _ctx(tmp_path, cache=cache, made_on=TODAY, now=start)
-    [result] = [
-        r for r in run_scorers(ROUTE, SEGMENTS, ctx, etas, only={"hazards"}) if r.name == "hazards"
-    ]
-    report = gpx_verify(
-        ROUTE,
-        PlanRequest(mode="repair", date=TODAY),
-        segments=SEGMENTS,
-        results=[result],
-        etas=etas,
-    )
-    check = next(c for c in report.results if c.number == 12)
+    nws.down = ("/alerts",)
+    result, check = _scored(tmp_path, cache, TODAY)
     [entry] = [e for e in result.coverage if e.source == "nws_alerts"]
     assert not entry.checked
     assert "NWS did not answer again; its last word is from" in str(entry.reason)
-    if said:
+    if warned:
         assert check.status == "failed" and "Flood Warning" in check.offenders[0]
     else:
         assert check.status == "skipped" and "did not answer again" in str(check.detail)
-
-
-def test_how_far_ahead_is_counted_from_the_day_the_plan_is_made(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The plan's clock is its start, so a run three weeks out was looked at as today's was."""
-    seen = _asked(monkeypatch, _payload())
-    cache = SqliteCache(tmp_path / "c.sqlite")
-
-    def asked(days_before: int) -> RouteAlerts:
-        made_on = DAY - timedelta(days=days_before)
-        ctx = _ctx(tmp_path, cache=cache, now=START, made_on=made_on)
-        return alerts.route_alerts(ROUTE, ctx, DAY)
-
-    far = asked(21)
-    assert far.beyond_horizon and not far.answered and not seen
-    near = asked(3)
-    assert near.answered and seen
 
 
 def test_a_plan_made_online_knows_what_day_it_is_made(tmp_path: Path) -> None:
@@ -376,4 +604,47 @@ def test_a_plan_made_online_knows_what_day_it_is_made(tmp_path: Path) -> None:
             offline=offline,
             cache_path=tmp_path / "c.sqlite",
         ) as ctx:
-            assert ctx.made_on == made_on
+            assert ctx.made_on == made_on and (ctx.made_at is None) == offline
+
+
+def test_a_plan_made_offline_from_ones_own_cache_is_made_today(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.core.models.plan import SnapshotPins
+    from longrun.runtime import open_context
+
+    monkeypatch.setenv("LONGRUN_CACHE_DIR", str(tmp_path))
+    with open_context(
+        route=ROUTE,
+        root=tmp_path,
+        snapshot=SnapshotPins(),
+        start_at=START,
+        profile=load_defaults(),
+        offline=True,
+    ) as ctx:
+        assert ctx.made_on == TODAY and ctx.made_at is not None
+
+
+def test_a_warning_at_another_hour_of_the_window_is_told_of(tmp_path: Path, nws: Nws) -> None:
+    """Out at 22:00, in a window that runs to 02:00 and a warning from 01:00 the next day: the
+    hour is chosen from what is flagged, so it has to be there to be kept clear of."""
+    from datetime import time
+
+    from longrun.core.models.request import TimeWindow
+
+    nws.say(
+        _said(onset="2026-09-13T01:00:00-07:00", ends="2026-09-13T05:00:00-07:00"),
+        shape=_box(WEST - 1, EAST + 1),
+    )
+    start = START.replace(hour=22)
+    etas = [start + timedelta(seconds=30 * i) for i in range(41)]
+    for window, kinds in (
+        (None, []),
+        (TimeWindow(earliest=time(22), latest=time(2)), [FlagKind.SOFT]),
+        (TimeWindow(earliest=time(21), latest=time(23)), []),
+    ):
+        ctx = _ctx(tmp_path, cache=SqliteCache(), now=start, made_on=DAY)
+        ctx.start_window = window
+        found = run_scorers(ROUTE, SEGMENTS, ctx, etas, only={"hazards"})
+        flags = [f for r in found for f in r.flags if f.reason_code == "flood_warning"]
+        assert [f.kind for f in flags] == kinds
