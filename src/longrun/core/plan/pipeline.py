@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import CacheMiss
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.frames import frame_tags
 from longrun.core.geo.dem import elevation_profile, sample_elevation
 from longrun.core.geo.matching import assign_way_ids
 from longrun.core.geo.segments import corridor, segment_route
@@ -440,11 +441,11 @@ def walkable_distances(route: Route, ctx: ScorerContext, match: Any) -> list[flo
     used = {way for way in match.way_ids if way is not None}
     if not used or "way_id" not in ways.columns:
         return list(match.distances_m)
-    columns = [c for c in ("highway", "railway", "foot", "access") if c in ways.columns]
+    tags = frame_tags(ways, only=("highway", "railway", "foot", "access"))
     barred = {
-        row["way_id"]
-        for row in ways[["way_id", *columns]].to_dict("records")
-        if violation_of({c: row[c] for c in columns if isinstance(row[c], str)}) is not None
+        way_id
+        for way_id, each in zip(ways["way_id"], tags, strict=True)
+        if violation_of({key: value for key, value in each.items() if isinstance(value, str)})
     }
     if not used & barred:
         return list(match.distances_m)
