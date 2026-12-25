@@ -232,6 +232,31 @@ def test_a_database_that_goes_away_leaves_what_was_read_and_says_so_once(
     assert not board.checked and said in str(board.reason)
 
 
+def test_the_stops_a_line_is_about_to_ask_for_are_read_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An hour's edit read 106 stops of Portland one at a time, seven queries to each."""
+    from longrun.core.data.timetable import SliceStop, TimetableSlice
+
+    reads: list[list[str]] = []
+
+    def sliced(_connection: Any, stop_keys: Any) -> TimetableSlice:
+        reads.append(list(stop_keys))
+        place = {"station": "t:S", "name": "A stop", "lat": 45.5, "lon": -122.6}
+        return TimetableSlice(stops={key: SliceStop(**place) for key in stop_keys})
+
+    monkeypatch.setattr("longrun.core.data.gtfs.timetable_slice", sliced)
+    timetable = RegionTimetable(None, present=True)
+    timetable.hold(["t:2", "t:1", "t:2"])
+    timetable.hold(["t:1", "t:3"])
+    for key in ("t:1", "t:2", "t:3"):
+        timetable.board(key, datetime(2026, 9, 5, 9), utc_offset_hours=-7)
+    assert reads == [["t:1", "t:2"], ["t:3"]]
+
+    RegionTimetable(None, present=False).hold(["t:9"])
+    assert len(reads) == 2, "a region with no timetable is not asked"
+
+
 @pytest.mark.parametrize("broken", [False, True])
 def test_a_database_without_the_region_in_it_is_said_and_not_a_traceback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: bool
