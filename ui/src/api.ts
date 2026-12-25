@@ -165,6 +165,7 @@ export interface FoundAlternatives {
     tiers: { tier: number; hard: number; severity: number }[];
     changes: string[];
     better: boolean;
+    without?: string[];
   }[];
   notes: string[];
 }

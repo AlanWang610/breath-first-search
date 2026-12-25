@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { TIER, type FoundAlternatives, type Plan, type ScorerResult } from "../api";
+import PASSED_OVER from "./fixtures/passed-over.json";
 import { askedOptions, compareTiers, deltaText, headline, passedOver, signed } from "./alternatives";
 import { countPlaces, hostilityColour, overlayColours, placeText, sunColour, UNKNOWN_COLOUR } from "./layers";
 import { refusalText, requestBody, type RequestForm } from "./request";
@@ -20,6 +21,18 @@ import {
   stepPath,
   tableMarks,
 } from "./timeline";
+
+/** Length of a line of (lat, lon), by the sphere the server measures on. */
+function measured(points: [number, number][]): number {
+  const rad = Math.PI / 180;
+  return points.slice(1).reduce((sum, [lat, lon], index) => {
+    const [lat0, lon0] = points[index];
+    const a =
+      Math.sin(((lat - lat0) * rad) / 2) ** 2 +
+      Math.cos(lat0 * rad) * Math.cos(lat * rad) * Math.sin(((lon - lon0) * rad) / 2) ** 2;
+    return sum + 2 * 6_371_000 * Math.asin(Math.sqrt(a));
+  }, 0);
+}
 
 function scored(name: string, rows: Record<string, Record<string, unknown>>): ScorerResult {
   return {
@@ -189,6 +202,7 @@ describe("alternatives", () => {
   });
 
   it("draws a passed-over line only while its stretch is still on the route", () => {
+    const [first, , , last] = plan([]).route.points;
     const attempt = {
       round: 1,
       segment_id: "s00001",
@@ -197,7 +211,7 @@ describe("alternatives", () => {
       options: [
         {
           option: "C",
-          points: [[37, -122], [37.1, -122]] as [number, number][],
+          points: [[first.lat, first.lon], [last.lat, last.lon + 0.0001], [last.lat, last.lon]] as [number, number][],
           length_delta_m: 10,
           score_deltas: [{ scorer: "crossings", tier: TIER.SAFETY, hard: 1, soft: 0, severity: 0.9 }],
         },
@@ -208,6 +222,31 @@ describe("alternatives", () => {
     expect(options[0].changes).toEqual(["crossings: +1 hard, ±0 soft"]);
     expect(options[0].better).toBe(false);
     expect(passedOver(plan([]))).toEqual([]);
+    const elsewhere = { ...attempt.options[0], points: [[37.5, -122], [37.6, -122]] as [number, number][] };
+    expect(passedOver(plan([], { attempts: [{ ...attempt, options: [elsewhere] }] }))).toEqual([]);
+  });
+
+  // Records the loop's own `attempt()` made: `tests/unit/test_passed_over_fixture.py`.
+  it.each(PASSED_OVER)("splices a passed-over line where it leaves the route: $name", (made) => {
+    const kept = plan([], { route: made.route, attempts: made.attempts } as unknown as Partial<Plan>);
+    const [option, ...others] = passedOver(kept);
+    expect(others).toEqual([]);
+    const { points } = kept.route;
+    const total = points[points.length - 1].cum_dist_m;
+    const own = measured(option.points);
+    // What `core.plan.edits.splice` builds: the head, the option, the tail.
+    const chosen = option.startM + own + (total - option.endM);
+    expect(Math.abs(chosen - made.passed_over_length_m)).toBeLessThan(5);
+    // And the card promises the length that choosing it gives.
+    expect(Math.abs(total + option.lengthDeltaM - chosen)).toBeLessThan(1);
+    const [flagged] = made.attempts;
+    expect(option.startM).toBeLessThan(flagged.start_m);
+    expect(option.endM).toBeGreaterThan(flagged.end_m);
+  });
+
+  it("does not call a half-compared option better or worse", () => {
+    const found = { options: [{ option: "B", tiers: [], without: ["closures"] }] } as unknown as FoundAlternatives;
+    expect(askedOptions(found)[0].without).toEqual(["closures"]);
   });
 });
 
