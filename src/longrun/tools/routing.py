@@ -140,7 +140,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.routing.base import RouterUnavailable
         from longrun.core.routing.detour import variants
         from longrun.core.routing.graphhopper import GraphHopperRouter
-        from longrun.core.routing.spurs import without_spurs
+        from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 
         line = read_route(gpx_path)
         if segment_idx is not None:
@@ -157,7 +157,8 @@ def register(server: Any, settings: ToolSettings) -> None:
             return unavailable("alternatives", str(exc))
         if around is None:
             drawn = router.alternatives(line, None, k=k, custom_model=model)
-            found = [without_spurs(each) for each in drawn]
+            join = joiner(router, None, model)
+            found = [without_doubling(without_spurs(each), join) for each in drawn]
         else:
             found = variants(router, line, *around, k=k, custom_model=model)
         return {

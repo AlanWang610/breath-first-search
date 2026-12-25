@@ -27,7 +27,7 @@ from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
 from longrun.core.routing.base import RouterUnavailable
-from longrun.core.routing.spurs import without_spurs
+from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.scorers.evidence import unanswered
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -883,7 +883,10 @@ def run_plan(
             if shared["drawn_with"] is not None:
                 shared["drawn_with"] = checked.settled(drawn)
             wanted = _places_wanted(outcome.scratchpad)
-            for candidate in (without_spurs(line, wanted) for line in lines[:alternatives]):
+            policy = outcome.scratchpad.policy
+            join = joiner(checked, policy.areas, policy.costing())
+            for line in lines[:alternatives]:
+                candidate = without_doubling(without_spurs(line, wanted), join, wanted)
                 other = plan_route(
                     request,
                     ctx,

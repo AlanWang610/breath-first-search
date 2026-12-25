@@ -6,7 +6,8 @@ import pytest
 
 from longrun.core.geo.gpx import densify, normalize, off_line_m
 from longrun.core.models.geometry import LatLon, Route
-from longrun.core.routing.spurs import without_spurs
+from longrun.core.routing.base import NoRouteError
+from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 
 M = 1 / 111_195.0
 
@@ -112,3 +113,90 @@ def test_a_dead_end_somebody_asked_for_stays() -> None:
 def test_what_is_not_a_dead_end_is_left_alone(places: list[tuple[float, float]]) -> None:
     line = _line(*places)
     assert without_spurs(line) is line
+
+
+#: 900 m up the road that is way 2, over it, and 900 m back down its sidewalk, way 4.
+UP_AND_BACK = _line(
+    (0, 0), (0, 1000), (900, 1000), (900, 1012), (0, 1012), (0, 3000), ways=(1, 2, 3, 4, 5)
+)
+
+
+def _across(a: LatLon, b: LatLon, *, ways: tuple[int, int] = (1, 5)) -> Route:
+    """The router's way past the foot of it: along the street and nothing else."""
+    corner = (0.0, 1006.0)
+    places = ((a.lat / M, a.lon / M), corner, (b.lat / M, b.lon / M))
+    return _line(*places, ways=ways)
+
+
+def test_up_a_road_and_back_on_its_sidewalk_is_one_needless_dead_end() -> None:
+    assert without_spurs(UP_AND_BACK) is UP_AND_BACK, "they are two ways"
+    cut = without_doubling(UP_AND_BACK, _across)
+    assert cut.length_m == pytest.approx(3000, abs=15)
+    assert max(p.lat for p in cut.points) < 10 * M
+    assert (cut.points[0].lon, cut.points[-1].lon) == (
+        UP_AND_BACK.points[0].lon,
+        UP_AND_BACK.points[-1].lon,
+    )
+
+
+def test_a_switchback_has_no_shorter_way_and_stays() -> None:
+    """Its legs are as near as a road and its sidewalk. The router has only the climb itself."""
+
+    def the_same(a: LatLon, b: LatLon) -> Route:
+        def near(at: LatLon) -> int:
+            return min(
+                range(len(UP_AND_BACK.points)),
+                key=lambda i: (
+                    abs(UP_AND_BACK.points[i].lat - at.lat)
+                    + abs(UP_AND_BACK.points[i].lon - at.lon)
+                ),
+            )
+
+        some = UP_AND_BACK.points[near(a) : near(b) + 1]
+        first = some[0].cum_dist_m
+        return Route(
+            id="w",
+            points=[p.model_copy(update={"cum_dist_m": p.cum_dist_m - first}) for p in some],
+        )
+
+    assert without_doubling(UP_AND_BACK, the_same) is UP_AND_BACK
+    assert without_doubling(UP_AND_BACK, lambda a, b: None) is UP_AND_BACK
+
+
+def test_a_way_that_begins_on_the_bridge_overhead_is_not_taken() -> None:
+    """The router starts from the nearest way, and under a bridge there are two."""
+    for ways in ((99, 5), (1, 99)):
+        cut = without_doubling(UP_AND_BACK, lambda a, b, w=ways: _across(a, b, ways=w))
+        assert cut is UP_AND_BACK
+
+
+def test_an_out_and_back_somebody_wants_stays() -> None:
+    def never(a: LatLon, b: LatLon) -> Route:
+        raise AssertionError("there is nothing to ask")
+
+    fountain = LatLon(lat=895 * M, lon=1004 * M)
+    assert without_doubling(UP_AND_BACK, never, [fountain]) is UP_AND_BACK
+    # All of the run: 5 km up the road and home along the path beside it.
+    run = _line((0, 0), (5000, 0), (5000, 12), (0, 12), ways=(1, 2, 3))
+    assert without_doubling(run, never) is run
+    # On the way up, and not at the top: cutting it off would miss it.
+    part = LatLon(lat=400 * M, lon=1000 * M)
+    assert without_doubling(UP_AND_BACK, _across, [part]) is UP_AND_BACK
+
+
+def test_what_the_router_is_asked_with_and_what_it_cannot_say() -> None:
+    asked = []
+
+    class Router:
+        held = "hills"
+
+        def route(self, waypoints: list[LatLon], **how: object) -> Route:
+            asked.append(how)
+            self.held = None  # type: ignore[assignment]
+            raise NoRouteError(*waypoints)
+
+    router = Router()
+    join = joiner(router, [{"id": "a"}], {"speed": 1})  # type: ignore[arg-type]
+    assert join(LatLon(lat=0, lon=0), LatLon(lat=0, lon=1)) is None
+    assert asked == [{"avoid_polygons": [{"id": "a"}], "custom_model": {"speed": 1}}]
+    assert router.held == "hills", "that is about the line, and not about this"

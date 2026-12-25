@@ -51,7 +51,7 @@ from longrun.core.plan.scratchpad import Scratchpad
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
 from longrun.core.routing.hills import CheckedHills
-from longrun.core.routing.spurs import without_spurs
+from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.scorers.evidence import unanswered
 from longrun.core.verify.checks import MAX_MISS_M
 
@@ -677,11 +677,16 @@ def _shaped(
     assert request.target_distance_km is not None
     target_m = request.target_distance_km * 1000.0
     shaped = shape_to_distance(
-        draw, waypoints, target_m, target_m * request.distance_tolerance_pct / 100.0
+        draw,
+        waypoints,
+        target_m,
+        target_m * request.distance_tolerance_pct / 100.0,
+        joiner(router, pad.policy.areas, pad.policy.costing()),
     )
     if isinstance(router, CheckedHills):
         # The line kept, which is seldom the last one drawn.
-        router.held = next((why for line, why in held if line is shaped.route), None)
+        kept = shaped.drawn or shaped.route
+        router.held = next((why for line, why in held if line is kept), None)
     if shaped.note:
         pad.manifest.degradation.append(shaped.note)
     pad.request = request.model_copy(update={"shape_via": shaped.shape_via})
@@ -855,7 +860,8 @@ def _propose(
             # The line in hand is scored and is a plan. What is over is the looking.
             search.spent = str(exc)
             break
-        for path in map(without_spurs, paths):
+        join = joiner(router, areas, pad.policy.costing())
+        for path in (without_doubling(without_spurs(path), join) for path in paths):
             if not _meets(between, path):
                 continue
             line, start_m, end_m = rejoin(pad.route, a, b, path, low_m=low, high_m=high)

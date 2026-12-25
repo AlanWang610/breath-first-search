@@ -15,17 +15,29 @@ no way runs, in 37 of 1,000 lines that had no dead end at all.
 
 The line is cut at the mouth of the dead end, which is a place on both halves. Every metre left
 is still the router's. A place the runner asked to pass is never cut off.
+
+**Out along a road and back on its sidewalk is a dead end too, and only the router can say so.**
+Those are two ways a few metres apart, and so are the legs of a switchback. The difference is
+whether there is a shorter way from one to the other, so that is what is asked, with the costs
+the line was drawn with (`without_doubling`). On a line that was the shortest already the answer
+is the line itself.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from longrun.core.geo.gpx import joined, off_line_m
+from longrun.core.geo.gpx import haversine_m, joined, off_line_m
+from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
+from longrun.core.routing.base import NoRouteError, RouterUnavailable
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.routing.base import CostingModel, Router
 
 #: A dead end this long each way is worth cutting. A shorter one is a corner, or a crossing.
 SPUR_M = 60.0
@@ -47,6 +59,20 @@ MISS_M = 5.0
 #: Dead ends off dead ends come out one at a time.
 MOST = 40
 
+#: How far apart the two halves of an out-and-back can be and be one street: a road and the
+#: sidewalk across it.
+BESIDE_M = 30.0
+#: How far either side of a place is looked at to see that the line turned back beside itself.
+TURNED_M = 40.0
+#: How far before and after the two halves the router is asked from and to, so that where it
+#: crosses is its own choice.
+LEAD_M = 100.0
+#: Router questions one line may cost.
+MOST_ASKED = 6
+
+#: The way the router has from one place to another, or `None` when it has none.
+Join = Callable[[LatLon, LatLon], Route | None]
+
 
 def without_spurs(line: Route, keep: Sequence[LatLon] = ()) -> Route:
     """`line` with its dead ends cut out, or `line` itself when it has none.
@@ -60,6 +86,87 @@ def without_spurs(line: Route, keep: Sequence[LatLon] = ()) -> Route:
             break
         line = shorter
     return line
+
+
+def joiner(
+    router: Router,
+    avoid_polygons: list[dict[str, Any]] | None = None,
+    custom_model: CostingModel | None = None,
+) -> Join:
+    """`Join` as the line itself was drawn: the same costs, and closed to the same ground."""
+
+    def join(a: LatLon, b: LatLon) -> Route | None:
+        # What a hills router says of the line it was last asked for is the caller's to read.
+        held = getattr(router, "held", None)
+        try:
+            return router.route([a, b], avoid_polygons=avoid_polygons, custom_model=custom_model)
+        except (NoRouteError, RouterUnavailable, BudgetExceeded):
+            # The line stands as it is, and whoever spends next says the budget is gone.
+            return None
+        finally:
+            if held is not None:
+                router.held = held  # type: ignore[attr-defined]
+
+    return join
+
+
+def without_doubling(line: Route, join: Join, keep: Sequence[LatLon] = ()) -> Route:
+    """`line` with each stretch it runs up and back beside itself replaced by the router's own
+    way between the two ends, where that is shorter.
+
+    Not one that is most of the line: that is an out-and-back, and somebody means to run it.
+    """
+    looked: set[tuple[float, float]] = set()
+    for _ in range(MOST_ASKED):
+        found = _double(line, keep, looked)
+        if found is None:
+            break
+        from_m, to_m = found
+        ground = _Ground(line)
+        way = join(ground.place(from_m), ground.place(to_m))
+        if way is None or way.length_m > to_m - from_m - SPUR_M:
+            continue
+        if not ground.meets(way, from_m, to_m):
+            continue
+        before = [p for p in line.points if p.cum_dist_m < from_m - 0.01]
+        points = joined([*before, *way.points, *ground.onward(to_m)])
+        cut = line.model_copy(update={"points": points})
+        if len(points) >= 2 and not _misses(line, cut, keep):
+            # The router may have gone back a little way to where it can cross.
+            line = without_spurs(cut, keep)
+    return line
+
+
+def _double(
+    line: Route, keep: Sequence[LatLon], looked: set[tuple[float, float]]
+) -> tuple[float, float] | None:
+    """The first stretch not `looked` at that goes up and back beside itself, in metres along."""
+    ground = _Ground(line)
+    for at_m in ground.doublings():
+        tip = ground.place(at_m)
+        if (tip.lat, tip.lon) in looked:
+            continue
+        looked.add((tip.lat, tip.lon))
+        out_m, back_m = ground.beside(at_m)
+        if min(out_m, back_m) < SPUR_M or out_m + back_m > line.length_m / 2:
+            continue
+        # The runner wants to be there, and there is nothing to ask.
+        near = [p for p in line.points if at_m - TURNED_M <= p.cum_dist_m <= at_m + TURNED_M]
+        if near and any(off_line_m(near, p.lat, p.lon) <= BESIDE_M for p in keep):
+            continue
+        begin_m, end_m = at_m - out_m, at_m + back_m
+        return ground.along_an_edge(begin_m - LEAD_M, begin_m), ground.along_an_edge(
+            end_m, end_m + LEAD_M
+        )
+    return None
+
+
+def _misses(line: Route, cut: Route, keep: Sequence[LatLon]) -> bool:
+    """Whether a place the runner asked for is further from `cut` than it was from `line`."""
+    return any(
+        off_line_m(cut.points, p.lat, p.lon) > off_line_m(line.points, p.lat, p.lon) + MISS_M
+        for p in keep
+    )
 
 
 def _cut_one(line: Route, keep: Sequence[LatLon], kept: set[tuple[float, float]]) -> Route | None:
@@ -81,10 +188,7 @@ def _cut_one(line: Route, keep: Sequence[LatLon], kept: set[tuple[float, float]]
         if len(points) < 2:
             continue
         cut = line.model_copy(update={"points": points})
-        if any(
-            off_line_m(cut.points, p.lat, p.lon) > off_line_m(line.points, p.lat, p.lon) + MISS_M
-            for p in keep
-        ):
+        if _misses(line, cut, keep):
             kept.add((here.lat, here.lon))
             continue
         return cut
@@ -206,6 +310,60 @@ class _Ground:
         first, last = np.searchsorted(self.cum, (at_m - reach_m, at_m + reach_m), side="right")
         return {p.way_id for p in self.points[max(int(first) - 1, 0) : int(last)]}
 
+    def place(self, at_m: float) -> LatLon:
+        lat, lon = (
+            float(np.interp(at_m, self.cum, [getattr(p, axis) for p in self.points]))
+            for axis in ("lat", "lon")
+        )
+        return LatLon(lat=round(lat, 6), lon=round(lon, 6))
+
+    def along_an_edge(self, from_m: float, to_m: float) -> float:
+        """The middle of the longest edge between two distances: a corner is on several ways."""
+        from_m, to_m = max(from_m, 0.0), min(to_m, float(self.cum[-1]))
+        inside = self.cum[(self.cum > from_m) & (self.cum < to_m)]
+        marks = np.array([from_m, *inside, to_m])
+        longest = int(np.argmax(np.diff(marks)))
+        return float(marks[longest] + marks[longest + 1]) / 2
+
+    def meets(self, way: Route, from_m: float, to_m: float) -> bool:
+        """Whether a way begins and ends on the line, and not on a bridge over it: the router
+        starts from the nearest way to a place, and there two are as near."""
+        ends = ((way.points[0], way.points[0], from_m), (way.points[-1], way.points[-2], to_m))
+        for at, on, mark_m in ends:
+            here = self.place(mark_m)
+            if haversine_m(here.lat, here.lon, at.lat, at.lon) > SAME_GROUND_M:
+                return False
+            if on.way_id not in self._ways(mark_m, 0.0):
+                return False
+        return True
+
+    def doublings(self) -> list[float]:
+        """Where the line turns and goes back beside itself, one place to a turn."""
+        length = float(self.cum[-1])
+        marks = np.arange(TURNED_M, length - TURNED_M, EVERY_M)
+        if not len(marks):
+            return []
+        ax, ay = self.at(marks - TURNED_M)
+        bx, by = self.at(marks + TURNED_M)
+        apart = np.hypot(ax - bx, ay - by)
+        turned = np.flatnonzero(apart <= BESIDE_M)
+        runs = np.split(turned, np.flatnonzero(np.diff(turned) > 1) + 1)
+        return [float(marks[run[np.argmin(apart[run])]]) for run in runs if len(run)]
+
+    def beside(self, at_m: float) -> tuple[float, float]:
+        """How far the line runs up to a turn and back within a street's width of itself."""
+        out_m = back_m = 0.0
+        while out_m + EVERY_M <= at_m:
+            x, y = self.at(np.array([at_m - out_m - EVERY_M]))
+            nearest = self._nearest(
+                float(x[0]), float(y[0]), at_m + back_m, at_m + back_m + 2 * BESIDE_M
+            )
+            if nearest is None or nearest[0] > BESIDE_M:
+                break
+            out_m += EVERY_M
+            back_m = max(back_m, nearest[1] - at_m)
+        return out_m, back_m
+
     def onward(self, at_m: float) -> list[RoutePoint]:
         """The line from there to its end, beginning on the way it is on there."""
         after = int(np.searchsorted(self.cum, at_m - 1.0))
@@ -219,4 +377,4 @@ class _Ground:
         return [here, *self.points[after:]]
 
 
-__all__ = ["SPUR_M", "without_spurs"]
+__all__ = ["SPUR_M", "Join", "joiner", "without_doubling", "without_spurs"]

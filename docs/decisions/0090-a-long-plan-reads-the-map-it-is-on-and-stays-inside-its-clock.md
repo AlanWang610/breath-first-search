@@ -66,7 +66,16 @@ It is one way run out and straight back, by the ground it is on: two legs of a s
 metres apart are two ways, and so are the two sidewalks of a street. (Decided by distance at first,
 it cut 74 of 798 plain shortest paths, which have no dead end. It now cuts none of 1,040.) The line
 is joined on the way itself. A dead end that leads to a place the runner named or a stretch they
-locked stays. A line that still repeats more than a tenth of itself says so.
+locked stays.
+
+**Out along a road and back on its sidewalk is one too, and the router is asked.** Those are two
+ways nine metres apart, as the legs of a switchback are, and what tells them from one is whether
+there is a shorter way between the two ends of it, with the costs the line was drawn with. If so
+that is taken. A join that would begin or end on a bridge over the line is refused. On 1,040 plain
+paths the router was asked about 92 stretches and none was changed; a 670 m one in Kansas City and
+a 405 m one in Phoenix go. Left in, 200 m of SE 47th Avenue put a 50 km loop at its longest
+allowed, so that no detour fitted, and cost it six hard flags. An out-and-back that is most of the
+line, or that a place the runner asked for is at the end of, is not looked at. A line that still repeats more than a tenth of itself says so.
 
 **An unnamed way is described**: "sidewalk along State Line Road", "crossing of Wornall Road".
 14 of the 260 are left.
