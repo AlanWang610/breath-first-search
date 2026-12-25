@@ -1944,3 +1944,56 @@ def test_a_way_dropped_for_the_target_distance_is_a_way_there_was(
     sheet = render_markdown(plan)
     assert "off the distance asked for" in sheet and "the router had no other" not in sheet
     assert "not scored" in sheet
+
+
+def test_a_crossing_is_not_mended_with_more_of_a_hostile_road(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In Phoenix the rounds left a way with one crossing less and five hostile stretches more,
+    and the round after the failed check took it."""
+    _checked(monkeypatch, 8, 10_000, 11_000)
+    crossing_only = loop.score_once
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = crossing_only(route, *args, **kwargs)
+        hostile = [hard(_flag(s.id, 1.0)) for s in made.segments if not _on_the_street(route, s)]
+        read = [SegmentMeasurement(segment_id=s.id, values=_READ) for s in made.segments]
+        other = ScorerResult(name="segment_hostility", flags=hostile, measurements=read)
+        return replace(made, results=[*made.results, other])
+
+    def hard(flag: Flag) -> Flag:
+        return flag.model_copy(update={"kind": FlagKind.HARD, "tier": Tier.SAFETY})
+
+    monkeypatch.setattr(loop, "score_once", fake)
+    for run in (_verified, _repaired):
+        outcome = run(tmp_path, _TwoWays(far=300, near=None))
+        assert outcome.plan is not None and outcome.scratchpad.round == 0
+        assert outcome.plan.verify is not None
+        assert outcome.plan.verify.results[0].status == "failed"
+        assert [a.outcome for a in outcome.plan.attempts] == ["kept"], "and tried once"
+
+
+def test_a_way_that_leaves_the_gap_is_not_said_to_score_no_better(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One had seventeen hard flags fewer, and the line was still off the network elsewhere."""
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        gap = CheckResult(
+            number=3, name="no_gaps", status="failed", segment_ids=[made.segments[8].id]
+        )
+        return replace(made, verify=VerifyReport(results=[gap]))
+
+    monkeypatch.setattr(loop, "score_once", fake)
+    plan = _verified(tmp_path, StubRouter()).plan
+    assert plan is not None
+    [attempt] = plan.attempts
+    assert (attempt.outcome, attempt.scorer, attempt.reason_code) == (
+        "kept",
+        "gpx_verify",
+        "no_gaps",
+    )
+    sheet = render_markdown(plan)
+    assert "no alternative passed every check" in sheet and "scored better" not in sheet

@@ -502,8 +502,8 @@ class _Search:
     first_hard: list[tuple[float, float]] = field(default_factory=list)
     #: Ways the last `_propose` left out because they take the run off its target distance.
     off_target: list[Route] = field(default_factory=list)
-    #: Ways left for their length or for the target since the line last changed. A check that
-    #: fails on the same ground is offered them again.
+    #: Ways round that were weighed against the line as it stands and left. A check that fails
+    #: on the same ground is offered them again.
     refused: list[Route] = field(default_factory=list)
     timed: bool = False
     tried: list[tuple[float, float]] = field(default_factory=list)
@@ -1374,6 +1374,7 @@ def _arbitrate(
         aside=aside,
     )
     if adopted is None:
+        search.refused += [each.route for each in scoredby.values()]
         pad.attempts.append(record)
         return None, scored
 
@@ -1510,8 +1511,9 @@ def _verify_rounds(
     network or jumps a gap was reported and never repaired. Each failure with a place gets
     one try, over what the rounds may already have used, up to `MAX_VERIFY_ROUNDS` more.
 
-    A line that cannot be followed is mended at any length. A dangerous crossing has to be
-    worth the way round it here as it had to be there, or the check stays failed (ADR 0097).
+    A line that cannot be followed is mended at any length. A way round a dangerous crossing
+    has to score better here as it had to there, and be worth its length, or the check stays
+    failed (ADR 0097): one took five stretches of hostile road for a crossing.
     """
     if router is None:
         return scored
@@ -1532,7 +1534,7 @@ def _verify_rounds(
         ways_round = _propose(
             pad, router, stretch, search, avoid=number not in (2, 3), layers=ctx.layers
         )
-        # What the rounds left for its length costs the same now, and is on record.
+        # What the rounds weighed and left weighs the same now, and is on record.
         known = list(search.refused)
         search.off_target = [w for w in search.off_target if not _among(w, known)]
         if stretch.runnable:
@@ -1568,11 +1570,16 @@ def _verify_rounds(
             if tried is None:
                 continue
             fails, failed = _failed_checks(tried), _failed_checks(scored)
-            if number in fails or fails - failed:
+            # A crossing is weighed by its flags, so one of two is worth leaving. A line with a
+            # gap still in it has not been mended.
+            if fails - failed or (number in fails and not stretch.runnable):
                 passed.append((label, tried.route, tried.results))
                 continue
             if silent := unanswered(scored, tried):
                 ctx.budget.note(_unchecked(stretch.widest, silent))
+                continue
+            if stretch.runnable and not _scores_better(pad, tried):
+                passed.append((label, tried.route, tried.results))
                 continue
             if _costs_too_much(pad, search, stretch, tried):
                 passed.append((label, tried.route, tried.results))
@@ -1592,9 +1599,16 @@ def _verify_rounds(
             break
         else:
             # Nothing new about ground the rounds have an attempt for is not a second one.
-            if passed or dropped or not (looked or search.spent):
-                pad.attempts.append(record(kept=line, passed_over=[*passed, *dropped]))
+            made = record(kept=line, passed_over=[*passed, *dropped])
+            if made.options or not (looked or search.spent):
+                pad.attempts.append(made)
     return scored
+
+
+def _scores_better(pad: Scratchpad, made: ScoredRoute) -> bool:
+    now = score_candidate("original", pad.results, pad.segments, _total(pad))
+    then = score_candidate("other", made.results, made.segments, made.route.length_m)
+    return then.tier_key() < now.tier_key()
 
 
 def _among(way: Route, known: Iterable[Route]) -> bool:

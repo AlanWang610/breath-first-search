@@ -262,6 +262,7 @@
     "end_m": 980.0,
     "scorer": null,
     "reason_code": null,
+    "tier": null,
     "outcome": "kept",
     "kept": "original",
     "options": [
@@ -348,7 +349,9 @@
       ],
       "length_delta_m": 500.35234826660076,
       "score_deltas": [],
-      "not_compared": []
+      "not_compared": [],
+      "aside": null,
+      "goes_round": []
      }
     ]
    }
@@ -618,6 +621,7 @@
     "end_m": 980.0,
     "scorer": null,
     "reason_code": null,
+    "tier": null,
     "outcome": "kept",
     "kept": "original",
     "options": [
@@ -704,7 +708,9 @@
       ],
       "length_delta_m": 470.6205185989454,
       "score_deltas": [],
-      "not_compared": []
+      "not_compared": [],
+      "aside": null,
+      "goes_round": []
      }
     ]
    }
@@ -1214,6 +1220,7 @@
     "end_m": 2980.0,
     "scorer": null,
     "reason_code": null,
+    "tier": null,
     "outcome": "kept",
     "kept": "original",
     "options": [
@@ -1300,7 +1307,9 @@
       ],
       "length_delta_m": 500.3523482665978,
       "score_deltas": [],
-      "not_compared": []
+      "not_compared": [],
+      "aside": null,
+      "goes_round": []
      }
     ]
    }
@@ -2314,6 +2323,7 @@
     "end_m": 5777.590101760281,
     "scorer": null,
     "reason_code": null,
+    "tier": null,
     "outcome": "kept",
     "kept": "original",
     "options": [
@@ -2400,7 +2410,9 @@
       ],
       "length_delta_m": 500.35234826660235,
       "score_deltas": [],
-      "not_compared": []
+      "not_compared": [],
+      "aside": null,
+      "goes_round": []
      }
     ]
    }

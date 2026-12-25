@@ -484,7 +484,10 @@ def _tried_section(plan: Plan) -> list[str]:
             else "ground this line no longer covers"
         )
         why = f" for `{each.reason_code}` ({each.scorer})" if each.reason_code else ""
-        out.append(f"- **Round {each.round}**, {where}{why}: {_OUTCOMES[each.outcome]}.")
+        ended = _OUTCOMES[each.outcome]
+        if each.scorer == "gpx_verify" and each.outcome == "kept":
+            ended = "kept the line; no alternative passed every check it has to"
+        out.append(f"- **Round {each.round}**, {where}{why}: {ended}.")
         for option in each.options:
             name = "the line as it was" if option.label == "original" else option.label
             out.append(

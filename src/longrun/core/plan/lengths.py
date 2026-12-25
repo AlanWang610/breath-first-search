@@ -180,19 +180,34 @@ def not_taken(
                     said.add(at_m)
                     held.setdefault(index, []).append(at_m)
 
-    left = sorted((min(at), max(at), refused[index][1]) for index, at in held.items())
-    out = [_left_for(start, end, option) for start, end, option in left[:_WAYS_NAMED]]
+    left = sorted(
+        ((_where(at), refused[index][1]) for index, at in held.items()), key=lambda each: each[0]
+    )
+    out = [_left_for(where, option) for where, option in left[:_WAYS_NAMED]]
     if len(left) > _WAYS_NAMED:
-        rest = {option.aside for *_, option in left[_WAYS_NAMED:]}
+        rest = {option.aside for _, option in left[_WAYS_NAMED:]}
         said_as = OFF_TARGET_SAID if rest == {"target"} else TOO_LONG_SAID
         out.append(f"{said_as}{len(left) - _WAYS_NAMED} more, under what was tried.")
     return out
 
 
-def _left_for(start_m: float, end_m: float, option: Alternative) -> str:
-    where = f"{start_m / 1000:.1f} to {end_m / 1000:.1f}"
-    if where.split(" to ")[0] == where.split(" to ")[1]:
-        where = where.split(" to ")[0]
+def _where(at_m: Iterable[float]) -> list[Span]:
+    """Marks along a line as the stretches they are of."""
+    out: list[Span] = []
+    for at in sorted(at_m):
+        if out and at - out[-1][1] <= MARK_EVERY_M + ONE_PLACE_M:
+            out[-1] = (out[-1][0], at)
+        else:
+            out.append((at, at))
+    return out
+
+
+def _left_for(ground: Sequence[Span], option: Alternative) -> str:
+    ends = [(f"{start / 1000:.1f}", f"{end / 1000:.1f}") for start, end in ground]
+    named = [start if start == end else f"{start} to {end}" for start, end in ends[:_WAYS_NAMED]]
+    if len(ends) > _WAYS_NAMED:
+        named.append(f"{len(ends) - _WAYS_NAMED} more")
+    where = " and ".join(filter(None, [", ".join(named[:-1]), named[-1]]))
     more = option.length_delta_m
     adds = f"{abs(more):.0f} m" if abs(more) < 1000 else f"{abs(more) / 1000:.1f} km"
     if option.aside == "target":
