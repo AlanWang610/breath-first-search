@@ -484,7 +484,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "3c912aca52ba6ab59ee50b57ae7ea7fe3621907c88d4e5b7c86655b7fe4ac0c0",
+  "measurements_sha256": "426367a091e6a7b0c6dea3a0ca2cee849823144ab2995334846ff00f7ba1b973",
   "pacing": {
     "duration_s": 2334.2,
     "finish": "2026-07-15T12:38:54"

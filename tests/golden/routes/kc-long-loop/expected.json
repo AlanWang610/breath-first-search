@@ -218,7 +218,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "pm2_5_observed",
-      "reason": "nearest monitor at 2026-12-24 21:00 UTC; preliminary, not a forecast",
+      "reason": "nearest monitor, up to 1.0 ug/m3 at 2026-12-24 21:00 UTC; preliminary, not a forecast",
       "source": "airnow",
       "tier": null,
       "vintage": null
@@ -582,7 +582,7 @@
       }
     ]
   },
-  "measurements_sha256": "b5428a24b7fec79cb02709f980d7d95fdd895e8d29c6017067e23a08ea2fd5d0",
+  "measurements_sha256": "4de7b1bea381befc7f256b2023151c4a03c11937d34fbf65fe24b3d67e33c23a",
   "pacing": {
     "duration_s": 8515.1,
     "finish": "2026-12-26T09:21:55"
@@ -1234,7 +1234,8 @@
         "reporting_area": null,
         "sites": 4,
         "sites_answered": 4,
-        "source": "Open-Meteo (CAMS model)"
+        "source": "Open-Meteo (CAMS model)",
+        "worst_forecast_category": null
       },
       "waypoints": {},
       "worst": []
