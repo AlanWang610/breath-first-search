@@ -274,7 +274,7 @@ def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_p
 
     # A live plan asks the tables whether a stop is served, and is told what the file says
     # (ADR 0113): on a Saturday, on the one taken away, and outside the calendar.
-    from longrun.core.data.gtfs import departure_times, feed_calendars
+    from longrun.core.data.gtfs import departure_times, feed_calendars, stop_services
     from longrun.core.data.timetable import _Index, service_runs
 
     index = _Index(feed_calendars(conn, {"four"}, schema=SCHEMA))
@@ -287,6 +287,8 @@ def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_p
         assert {k: [f"{t:%H:%M}" for t in v] for k, v in read.items()} == {"four:P1": times}
         filed = FileTimetable(tmp_path).leaving(["four:P1"], start, end, utc_offset_hours=-7.0)
         assert list(filed["four:P1"].times) == read["four:P1"]
+    called = stop_services(conn, ["four:P1", "four:END", "four:NOPE"], schema=SCHEMA)
+    assert called == {"four:P1": {"four:SAT"}}, "END is each trip's last stop, where nobody boards"
 
 
 def test_a_feed_the_spec_no_longer_names_goes_with_its_date(conn: Any, tmp_path: Path) -> None:

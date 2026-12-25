@@ -1371,6 +1371,24 @@ def departure_times(
     return found
 
 
+def stop_services(
+    connection: Any, stop_keys: Collection[str], *, schema: str = "gtfs"
+) -> dict[str, set[str]]:
+    """The services that call at each stop, on whatever date, as "feed:service_id"."""
+    found: dict[str, set[str]] = {}
+    if not stop_keys:
+        return found
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT DISTINCT stop_key, feed || ':' || service_id FROM {schema}.departures "
+            "WHERE stop_key = ANY(%s)",
+            (sorted(set(stop_keys)),),
+        )
+        for key, service in cursor.fetchall():
+            found.setdefault(key, set()).add(service)
+    return found
+
+
 def _slice_feeds(
     cursor: Any, feeds: list[str], schema: str, there: set[tuple[str, str]]
 ) -> dict[str, SliceFeed]:

@@ -24,6 +24,11 @@ between is read, and the board carries the declared window as a caveat.
 times things leave many stops, from the same services on the same dates a board reads, so "in
 service" and the board under it are one answer. A date outside the feed's calendar is not known,
 and is never read as service.
+
+**Outside the calendar is judged at the stop** (ADR 0122). One route with dates to 15 January keeps
+the calendar of a feed whose other routes end on 31 December, and on 4 January "nothing runs" at
+their stops would be a guess about a timetable nobody has published yet. A stop all of whose
+services have ended, or none of whose has begun, is not known for that date.
 """
 
 from __future__ import annotations
@@ -236,6 +241,22 @@ class _Index:
             (service, day): added for service, day, added in timetable.exceptions
         }
         self._active: dict[tuple[str, date], set[str]] = {}
+        self._spans: dict[str, tuple[date, date]] | None = None
+
+    def spans(self) -> dict[str, tuple[date, date]]:
+        """The first and the last day each service can run on. One with no day at all has none."""
+        if self._spans is None:
+            spans = {
+                service: (spec.start or date.min, spec.end or date.max)
+                for service, spec in self.slice.services.items()
+                if "1" in spec.days
+            }
+            for (service, day), added in self.exceptions.items():
+                if added:
+                    first, last = spans.get(service, (day, day))
+                    spans[service] = (min(first, day), max(last, day))
+            self._spans = spans
+        return self._spans
 
     def active(self, feed: str, day: date) -> set[str]:
         """The services of `feed` that run on `day`.
@@ -295,6 +316,38 @@ def _why_unread(
             f"{feed.vintage} keeps {clock} and the route is UTC{utc_offset_hours:+g}",
         )
     return None
+
+
+def _span(index: _Index, services: Iterable[str]) -> tuple[date, date] | None:
+    """From the first day any of these services can run to the last, or `None` with no day."""
+    spans = index.spans()
+    held = [spans[service] for service in services if service in spans]
+    return (min(first for first, _ in held), max(last for _, last in held)) if held else None
+
+
+def why_out_of_dates(
+    index: _Index, feed: SliceFeed, services: Iterable[str], day: date
+) -> str | None:
+    """Why nothing is known on `day` of a stop these services call at, or `None`.
+
+    Between the first of them and the last, a day with none is a day nothing runs: the agency has
+    published both sides of it.
+    """
+    span = _span(index, services)
+    if span is None or span[0] <= day <= span[1]:
+        return None
+    if day > span[1]:
+        return f"{feed.vintage}'s services at this stop ended {span[1]}, before {day}"
+    return f"{feed.vintage}'s services at this stop begin {span[0]}, after {day}"
+
+
+def stop_unread_days(
+    index: _Index, feed: SliceFeed, services: Iterable[str], start: datetime, end: datetime
+) -> dict[date, str]:
+    """Each date from `start` to `end` that a stop's own services do not reach, and why."""
+    held = tuple(services)
+    days = (start.date() + timedelta(days=n) for n in range((end.date() - start.date()).days + 1))
+    return {day: why for day in days if (why := why_out_of_dates(index, feed, held, day))}
 
 
 def _why_partial(feed: SliceFeed) -> tuple[UnreadReason, str] | None:
@@ -406,7 +459,12 @@ def leaving(
             if low <= seconds <= high
         )
         partial = _why_partial(feed)
-        found[key] = StopTimes(times, unread[name], None if partial is None else partial[1])
+        services = {service for service, *_ in index.by_stop.get(key, ())}
+        found[key] = StopTimes(
+            times,
+            stop_unread_days(index, feed, services, start, end) | unread[name],
+            None if partial is None else partial[1],
+        )
     return found
 
 
@@ -466,6 +524,10 @@ def board(
     day = arrive_at.date()
 
     cluster = _cluster(index, feed_name, stop_key, stop)
+    services = {service for key in cluster for service, *_ in index.by_stop.get(key, ())}
+    gone = why_out_of_dates(index, feed, services, day)
+    if gone is not None:
+        return no("date_outside_calendar", gone)
     departures = _candidates(index, feed_name, cluster, day)
     amended: dict[str, Any] = {}
     if live is not None and utc_offset_hours is not None:
@@ -476,13 +538,14 @@ def board(
     candidates = [(d.when, d.pattern) for d in departures]
     horizon = arrive_at + timedelta(minutes=HORIZON_MIN)
     tonight = datetime.combine(day + timedelta(days=1), NIGHT_ENDS)
-    caveat = None
+    caveats = _ended_lines(index, cluster, day)
     if (feed.declared_start is not None and day < feed.declared_start) or (
         feed.declared_end is not None and day > feed.declared_end
     ):
-        caveat = (
+        caveats.insert(
+            0,
             f"outside the window {feed.vintage} declares, {feed.declared_start} to "
-            f"{feed.declared_end}; read from its calendar"
+            f"{feed.declared_end}; read from its calendar",
         )
     after = sorted(t for t, _ in candidates if t > arrive_at)
     answered = DepartureBoard(
@@ -490,7 +553,7 @@ def board(
         station=stop.name,
         arrive_at=arrive_at,
         checked=True,
-        caveat=caveat,
+        caveat="; ".join(caveats) or None,
         vintage=feed.vintage,
         licence=feed.licence,
         attribution=feed.attribution,
@@ -569,6 +632,24 @@ def _cluster(index: _Index, feed: str, stop_key: str, stop: SliceStop) -> list[s
             and haversine_m(stop.lat, stop.lon, other.lat, other.lon) <= CLUSTER_M
         )
     ]
+
+
+def _ended_lines(index: _Index, cluster: list[str], day: date) -> list[str]:
+    """The routes at a cluster of stops whose every service has ended by `day`, by the day it did.
+
+    Said beside the times there are: they are the other routes', and what takes over from these is
+    not published here.
+    """
+    routes: dict[str, set[str]] = defaultdict(set)
+    for key in cluster:
+        for service, _seconds, pattern, _trip in index.by_stop.get(key, ()):
+            routes[index.slice.patterns[pattern][0]].add(service)
+    ended: dict[date, list[str]] = defaultdict(list)
+    for route, services in sorted(routes.items()):
+        span = _span(index, services)
+        if span is not None and span[1] < day:
+            ended[span[1]].append(route or "an unnamed line")
+    return [f"no times after {last} for {', '.join(ended[last])}" for last in sorted(ended)]
 
 
 def _candidates(index: _Index, feed: str, cluster: list[str], day: date) -> list[_Departure]:
