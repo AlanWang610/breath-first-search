@@ -90,10 +90,15 @@ def _quieter(
     if _lost_a_source(was, now):
         return True
     judged = _judged(was, standing, other)
+    # The same hour ends both. Counted whole, each metre the standing line runs after it would
+    # excuse a metre of the other that a forecast did reach and nobody read.
+    together = [*standing.etas[:1]] == [*other.etas[:1]]
+    ran = _judged(was, standing, standing) if together else {s.id for s in standing.segments}
+    was_on = [segment for segment in standing.segments if segment.id in ran]
     return (
         _lost_a_reading(was, now, [pair for pair in shared if pair[1] in judged])
-        or _less_far(was, standing.segments, now, other.segments, judged)
-        or _hidden(was, standing.segments, now, other.segments, judged, shared)
+        or _less_far(was, was_on, now, other.segments, judged)
+        or _hidden(was, was_on, now, other.segments, judged, shared)
     )
 
 

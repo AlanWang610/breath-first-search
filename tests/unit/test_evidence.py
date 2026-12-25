@@ -346,6 +346,54 @@ def test_a_longer_way_past_the_end_of_the_forecast_is_not_less_checked_for_its_l
     assert unanswered(read(300, 3.0), longer) == [name]
 
 
+@pytest.mark.parametrize("name", sorted(ALL_ALONG))
+@pytest.mark.parametrize("hours", [3.0, 4.9])
+def test_the_end_of_the_forecast_excuses_nothing_before_it(name: str, hours: float) -> None:
+    """Heat read to km 15 of 25, ten hard flags, and a way round them with no reading on any of
+    its 5 km: taken, for the 10 km the standing line ran after the forecast (results/82)."""
+    line = _route(n=600)
+    etas = [START + timedelta(seconds=30 * n) for n in range(600)]
+    segments = segment_route(line, max_len_m=200.0)
+    until = START + timedelta(hours=hours)
+    in_time = [s for s in segments if etas[s.end_idx] <= until]
+    assert 40 < len(in_time) < len(segments)
+    around = range(20, 400)
+    off = [s for s in in_time if s.start_idx in around and s.end_idx in around]
+    hot = {s.id for s in off[:10]}
+
+    def plan(blank: set[str], hard: set[str], moved: float = 0.0) -> Plan:
+        """`blank` is ground in time that has no reading, and the ground after it has none."""
+        rows = [
+            SegmentMeasurement(segment_id=s.id, values={ALL_ALONG[name]: 1.0})
+            for s in in_time
+            if s.id not in blank
+        ]
+        flags = [
+            Flag(
+                scorer=name,
+                segment_id=each,
+                kind=FlagKind.HARD,
+                tier=Tier.PHYSIOLOGICAL,
+                severity=1.0,
+                reason_code="hot",
+            )
+            for each in sorted(hard)
+        ]
+        points = [
+            p.model_copy(update={"lat": p.lat + moved * (n in around)})
+            for n, p in enumerate(line.points)
+        ]
+        on = line.model_copy(update={"points": points})
+        return Plan(on, segments, [ScorerResult(name=name, measurements=rows, flags=flags)], etas)
+
+    standing = plan(set(), hot)
+    assert unanswered(standing, plan(set(), set(), moved=0.01)) == []
+    assert unanswered(standing, plan(hot, set(), moved=0.01)) == [name]
+    # What was unread in time on the standing line is still no better read there.
+    patchy = {s.id for s in off[20:30]}
+    assert unanswered(plan(patchy, hot), plan(patchy, set(), moved=0.01)) == []
+
+
 def test_a_map_with_no_tag_for_a_street_has_answered() -> None:
     """Two streets in five say nothing of their surface, and one lamp in a hundred is mapped."""
     segments = segment_route(_route(), max_len_m=1000.0)

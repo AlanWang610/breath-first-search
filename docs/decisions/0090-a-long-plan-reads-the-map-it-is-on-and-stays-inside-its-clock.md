@@ -165,7 +165,8 @@ places whose hours were already in the cache. NWS answered in its place, with th
   compared segment by segment. And a forecast, the air and the shade could be read all along any
   line, so one read less far does not replace. Ground the surface model does not cover is not
   unread in this sense: no line could be given shade there. Nor is what a longer line runs after
-  the hour the standing one was last read at, which is where the forecast ends for both.
+  the hour the standing one was last read at, which is where the forecast ends for both. That hour
+  is set for both lines: what the standing one runs after it excuses no gap in the other before it.
 * **Where the runner did the asking, it is said and not refused.** An edit, a chosen way round and a
   refresh are kept, with "Less was checked" and by whom on the sheet, and another way offered for a
   stretch is not marked as better.

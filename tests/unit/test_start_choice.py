@@ -241,3 +241,12 @@ def test_a_clear_hour_with_less_measured_is_not_set_aside_for_a_warned_one() -> 
     choice = _pick([warned, clear], warned=((None, DAY.replace(hour=12)),))
     assert choice.start.hour == 13 and choice.considered == 2
     assert "clear of the weather warning" in choice.reason
+
+
+def test_a_choice_is_made_when_no_clear_hour_has_all_that_another_has() -> None:
+    """The scored hour was the warned one, and each hour left lacks something the other has."""
+    warned = _row("07:00", peak_wbgt_c=18.0, mean_temp_c=12.0)
+    one, other = _row("13:00", peak_wbgt_c=None, mean_temp_c=12.0), _row("14:00", peak_wbgt_c=20.0)
+    other["mean_temp_c"] = None
+    choice = _pick([warned, one, other], warned=((None, DAY.replace(hour=12)),))
+    assert choice is not None and choice.start.hour in (13, 14)

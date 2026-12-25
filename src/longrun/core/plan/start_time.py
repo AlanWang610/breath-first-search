@@ -116,7 +116,8 @@ def _measured_alike(rows: Sequence[dict[str, Any]], standing: str | None) -> lis
     """The hours that were measured on everything any hour was.
 
     An hour past the end of the forecast has no heat, which is not the coolest hour (ADR 0090).
-    Where none has everything, those with at least what the standing hour has.
+    Where none has everything, those with at least what the standing hour has, and where the
+    standing hour is itself set aside, any of them.
     """
 
     def known(row: dict[str, Any]) -> set[str]:
@@ -126,7 +127,7 @@ def _measured_alike(rows: Sequence[dict[str, Any]], standing: str | None) -> lis
     if full := [row for row in rows if known(row) == every]:
         return full
     here = next((known(row) for row in rows if row["start"] == standing), every)
-    return [row for row in rows if known(row) >= here]
+    return [row for row in rows if known(row) >= here] or list(rows)
 
 
 def _at(row: dict[str, Any], scored: datetime, window: TimeWindow | None) -> datetime:
