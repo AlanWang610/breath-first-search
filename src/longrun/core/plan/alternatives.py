@@ -93,6 +93,12 @@ class ScoredAlternative(BaseModel):
     #: while there are any the option is never marked better.
     without: list[str] = Field(default_factory=list)
 
+    @property
+    def verdict(self) -> str:
+        if self.without:
+            return f"was compared without {', '.join(self.without)}"
+        return "scores better" if self.better else "scores no better"
+
 
 class StretchAlternatives(BaseModel):
     """What was found for one stretch, or why nothing was."""
@@ -336,8 +342,7 @@ def score_alternatives(
             )
         )
         made = found.options[-1]
-        verdict = "scores better" if made.better else "scores no better"
-        report(f"{option} is {made.length_delta_m / 1000:+.2f} km and {verdict}")
+        report(f"{option} is {made.length_delta_m / 1000:+.2f} km and {made.verdict}")
     return found
 
 

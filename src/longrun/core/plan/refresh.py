@@ -48,12 +48,11 @@ from longrun.core.plan.avoided import (
 )
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
+from longrun.core.plan.lengths import LONGER_SAID, not_taken
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON
 from longrun.core.plan.pipeline import ScoredRoute, build_plan, score_once
 from longrun.core.plan.unverified import sentences, unverified_in
 from longrun.core.plan.warnings import (
-    LONGER_SAID,
-    TOO_LONG_SAID,
     kept_line,
     less_checked,
     said_of_the_start,
@@ -464,7 +463,7 @@ def rescore_plan(
     if policy is not None:
         said, notes = said_of_drawing(policy), policy.notes
     else:
-        still = (OPENED_SAID,) if edited else (OPENED_SAID, COST_SAID, LONGER_SAID, TOO_LONG_SAID)
+        still = (OPENED_SAID,) if edited else (OPENED_SAID, COST_SAID, LONGER_SAID)
         said = [w for w in stored.warnings if w.startswith(still)]
         notes = [n for n in stored.manifest.degradation if n.startswith(AVOID_SAID)]
     manifest.degradation.extend(notes)
@@ -521,6 +520,10 @@ def rescore_plan(
             "verify": still_failing(stored, built),
         }
     )
+
+    # Of this line and these flags, whatever moved: an edit at km 2 says nothing about a road at
+    # km 6 that was left for its length.
+    plan.warnings.extend(not_taken(plan.route, plan.results, plan.segments, plan.attempts))
 
     if start_at == as_of:
         plan.warnings[:0] = said_of_the_start(stored.warnings)

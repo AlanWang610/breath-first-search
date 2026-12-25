@@ -206,10 +206,19 @@ class Alternative(BaseModel):
     score_deltas: list[ScoreDelta] = Field(default_factory=list)
     #: Scorers that did not measure both lines, so `score_deltas` says nothing about them.
     not_compared: list[str] = Field(default_factory=list)
+    #: Why it was left although it may be the safer line. `length`: it scored better, and adds
+    #: more to a run already as long as it may be than what it takes off is worth. `target`: it
+    #: takes the run off the distance asked for, and was never scored.
+    aside: Literal["length", "target"] | None = None
+    #: `[lat, lon]` of the hard-flagged ground this way leaves, on the line as it then stood. What
+    #: of it the final line still has is what the runner is told of (`core.plan.lengths`).
+    goes_round: list[tuple[float, float]] = Field(default_factory=list)
 
     @property
     def difference(self) -> str:
         """What the scorers said of it against the line kept, on one line."""
+        if self.aside == "target":
+            return "not scored, because it takes the run off the distance asked for"
         said = "; ".join(d.line() for d in self.score_deltas)
         if not self.not_compared:
             return said or "no scorer differs"
@@ -235,11 +244,13 @@ class Attempt(BaseModel):
     end_m: float | None = None
     scorer: str | None = None
     reason_code: str | None = None
+    #: The tier of the flags it was for.
+    tier: Tier | None = None
     #: `rerouted`: an alternative was adopted. `kept`: alternatives were scored and none was
     #: better. `too_long`: the first option was better, and adds more metres to a run already as
-    #: long as it may be than it takes off hard-flagged ground. `no_alternative`: the router had
-    #: none to offer.
-    outcome: Literal["rerouted", "kept", "too_long", "no_alternative"]
+    #: long as it may be than what it takes off is worth. `off_target`: every way there was takes
+    #: the run off the distance asked for. `no_alternative`: the router had none to offer.
+    outcome: Literal["rerouted", "kept", "too_long", "off_target", "no_alternative"]
     #: Which line was kept, by its loop label.
     kept: str = "original"
     options: list[Alternative] = Field(default_factory=list)

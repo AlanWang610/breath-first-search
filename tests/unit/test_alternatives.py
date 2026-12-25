@@ -562,6 +562,7 @@ def test_what_the_plan_still_holds_against_the_old_line_is_not_a_point_for_the_n
     found = score_alternatives(plan, 900.0, 1100.0, lines, _timed(tmp_path, None, None))
     (option,) = found.options
     assert "legality" in option.without and not option.better
+    assert "compared without" in option.verdict and "no better" not in option.verdict
     assert all(tier.hard == 0 for tier in option.tiers)
     assert any("legality" in n and "could not be scored again here" in n for n in found.notes)
 

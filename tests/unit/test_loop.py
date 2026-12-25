@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -42,9 +43,14 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.plan import Observation, Plan
 from longrun.core.models.request import PlanRequest
+from longrun.core.plan.lengths import (
+    LONGER_SAID,
+    OFF_TARGET_SAID,
+    TOO_LONG_SAID,
+    hard_ground,
+)
 from longrun.core.plan.pipeline import ScoredRoute
 from longrun.core.plan.scratchpad import Scratchpad
-from longrun.core.plan.warnings import LONGER_SAID, TOO_LONG_SAID
 from longrun.core.preferences.floors import SafetyFloors
 from longrun.core.preferences.standing import Standing
 from longrun.core.preferences.store import load_defaults
@@ -1567,7 +1573,7 @@ class _TwoWays(StubRouter):
 
     def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
         self.asked += 1
-        area = kw["avoid_polygons"][-1]
+        area = (kw["avoid_polygons"] or [{"properties": {}}])[-1]
         self.areas.append(area)
         extra = self.ways["dear" if area["properties"].get("multiply_by") else "closed"]
         if extra is None:
@@ -1577,6 +1583,10 @@ class _TwoWays(StubRouter):
         ends = [(p.lat, p.lon, None) for p in (gpx.points[0], gpx.points[-1])]
         between = [(p.lat + up, p.lon, None) for p in gpx.points]
         return [Route(id=f"alt-{self.asked}", points=normalize([ends[0], *between, ends[1]]))]
+
+
+#: What each stand-in scorer has read of every segment.
+_READ = {"lts": 1, "unsignalized": 0}
 
 
 def _hard_ground(
@@ -1601,7 +1611,7 @@ def _hard_ground(
             and route.points[s.end_idx].lon <= lon[1] + 1e-9
         ]
         made = _scored(route, flags)
-        read = [SegmentMeasurement(segment_id=s.id, values={"lts": 1}) for s in made.segments]
+        read = [SegmentMeasurement(segment_id=s.id, values=_READ) for s in made.segments]
         return replace(made, results=[ScorerResult(name=scorer, flags=flags, measurements=read)])
 
     monkeypatch.setattr(loop, "score_once", fake)
@@ -1627,7 +1637,7 @@ def test_a_repair_does_not_double_a_run_for_a_little_less_bad_road(
     assert plan.attempts[0].options[0].length_delta_m > 25_000, "the way is there to be chosen"
     [said] = [w for w in plan.warnings if w.startswith(TOO_LONG_SAID)]
     assert "adds 26." in said and "still on this line" in said
-    assert "too much longer" in render_markdown(plan)
+    assert "adds more than it is worth" in render_markdown(plan)
 
 
 def test_the_runners_own_tolerance_lets_the_long_way_be_taken_and_the_sheet_says_so(
@@ -1694,3 +1704,243 @@ def test_a_target_distance_still_holds_a_repair_to_it(
     _hard_ground(monkeypatch, 10_000, 13_000)
     outcome = _repaired(tmp_path, _TwoWays(far=2_900, near=None), target_distance_km=25.0)
     assert outcome.scratchpad.round == 0
+
+
+def _checked(
+    monkeypatch: pytest.MonkeyPatch,
+    number: int,
+    start_m: float,
+    end_m: float,
+    scorer: str | None = "crossings",
+) -> None:
+    """Check `number` fails where the line still runs along the street between the two, and
+    `scorer` has a hard flag there."""
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    if scorer is not None:
+        _hard_ground(monkeypatch, start_m, end_m, scorer=scorer)
+    flagged = loop.score_once if scorer is not None else None
+    lon = [_route().points[int(m / 100)].lon for m in (start_m, end_m)]
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, []) if flagged is None else flagged(route, *args, **kwargs)
+        broken = [
+            s.id
+            for s in made.segments
+            if _on_the_street(route, s)
+            and lon[0] - 1e-9 <= route.points[s.start_idx].lon
+            and route.points[s.end_idx].lon <= lon[1] + 1e-9
+        ]
+        check = CheckResult(
+            number=number,
+            name=f"check_{number}",
+            status="failed" if broken else "passed",
+            segment_ids=broken,
+        )
+        return replace(made, verify=VerifyReport(results=[check]))
+
+    monkeypatch.setattr(loop, "score_once", fake)
+
+
+def _verified(tmp_path: Path, router: Any, **asked: Any) -> LoopOutcome:
+    """The verification rounds alone."""
+    return plan_route(
+        _request().model_copy(update=asked),
+        _ctx(tmp_path),
+        start_at=START,
+        route=_route(),
+        router=router,
+        max_rounds=0,
+    )
+
+
+def test_a_failed_crossing_check_does_not_double_a_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """9.5 km in the Ozarks came back as 16.5 km from `check 8 failed here`, after the rounds
+    had refused the same way for its length."""
+    _checked(monkeypatch, 8, 10_000, 11_000)
+    for run, rounds in ((_verified, "verification"), (_repaired, "both")):
+        outcome = run(tmp_path, _TwoWays(far=26_000, near=None))
+        plan = outcome.plan
+        assert plan is not None and plan.verify is not None
+        assert outcome.scratchpad.round == 0, rounds
+        assert plan.verify.results[0].status == "failed"
+        [attempt] = plan.attempts
+        assert (attempt.outcome, attempt.scorer) == ("too_long", "crossings")
+        [said] = [w for w in plan.warnings if w.startswith(TOO_LONG_SAID)]
+        assert "adds 26." in said
+
+
+def test_a_crossing_worth_its_way_round_is_still_mended_by_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _checked(monkeypatch, 8, 10_000, 11_000)
+    outcome = _verified(tmp_path, _TwoWays(far=900, near=None), distance_tolerance_pct=0.0)
+    assert outcome.plan is not None and outcome.plan.verify is not None
+    assert outcome.scratchpad.round == 1
+    assert outcome.plan.verify.results[0].status == "passed"
+    [attempt] = outcome.plan.attempts
+    assert attempt.outcome == "rerouted" and attempt.options[0].label == "original"
+
+
+@pytest.mark.parametrize(
+    ("number", "scorer"), [(3, None), (2, "segment_hostility"), (8, "closures")]
+)
+def test_a_line_that_cannot_be_followed_is_mended_at_any_length(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: int, scorer: str | None
+) -> None:
+    _checked(monkeypatch, number, 10_000, 11_000, scorer)
+    outcome = _verified(tmp_path, _TwoWays(far=26_000, near=None))
+    assert outcome.plan is not None and outcome.scratchpad.round == 1
+    [attempt] = outcome.plan.attempts
+    assert attempt.outcome == "rerouted" and attempt.reason_code
+    assert [w for w in outcome.plan.warnings if w.startswith(LONGER_SAID)]
+
+
+def _crossings_at(monkeypatch: pytest.MonkeyPatch, *at_m: float) -> None:
+    """Crossings of 20 m, each flagged, on the street."""
+
+    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        flags = []
+        for at in at_m:
+            here = _route().points[0].lon + at / 100 * 0.001139
+            for a, b in pairwise(route.points):
+                if a.lat == b.lat == STREET and a.lon <= here < b.lon:
+                    cum = a.cum_dist_m + (here - a.lon) / (b.lon - a.lon) * (
+                        b.cum_dist_m - a.cum_dist_m
+                    )
+                    segment = next(s for s in made.segments if s.cum_end_m > cum)
+                    flags.append(
+                        Flag(
+                            scorer="crossings",
+                            segment_id=segment.id,
+                            kind=FlagKind.HARD,
+                            tier=Tier.SAFETY,
+                            severity=1.0,
+                            reason_code="unsignalized_primary_crossing",
+                            ground_m=((cum - 10, cum + 10),),
+                        )
+                    )
+        read = [SegmentMeasurement(segment_id=s.id, values=_READ) for s in made.segments]
+        crossings = ScorerResult(name="crossings", flags=flags, measurements=read)
+        return replace(made, results=[crossings])
+
+    monkeypatch.setattr(loop, "score_once", fake)
+
+
+@pytest.mark.parametrize(
+    ("at_m", "adds_m", "taken"),
+    [
+        ((10_510,), 150, True),  # one crossing, 20 m of it, is worth 200
+        ((10_510,), 250, False),
+        ((10_510, 10_540), 250, False),  # both halves of one road
+        ((10_510, 10_810), 350, True),  # two places
+        ((10_510, 10_810), 450, False),
+    ],
+)
+def test_a_dangerous_place_is_worth_two_hundred_metres_of_way_round(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    at_m: tuple[float, ...],
+    adds_m: float,
+    taken: bool,
+) -> None:
+    """Ways of 136 and 289 m past three places in San Jose were called too much longer."""
+    _crossings_at(monkeypatch, *at_m)
+    router = _TwoWays(far=adds_m, near=None)
+    outcome = _repaired(tmp_path, router, distance_tolerance_pct=0.0)
+    assert outcome.plan is not None
+    assert outcome.scratchpad.round == int(taken)
+    said = [w for w in outcome.plan.warnings if w.startswith(TOO_LONG_SAID)]
+    assert len(said) == int(not taken)
+
+
+class _HalfOrAll(StubRouter):
+    """Two ways: `all_m` longer past every flagged metre, `half_m` longer past the first half."""
+
+    def __init__(self, *, half_m: float, all_m: float) -> None:
+        super().__init__()
+        self.half_m, self.all_m = half_m, all_m
+
+    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
+        self.asked += 1
+        points, out = gpx.points, []
+        for number, (extra, upto) in enumerate(
+            ((self.half_m, len(points) // 2), (self.all_m, len(points)))
+        ):
+            up = extra / 2 / 111_195
+            ends = [(p.lat, p.lon, None) for p in points]
+            line = [ends[0], *((lat + up, lon, None) for lat, lon, _ in ends[:upto])]
+            line += [*ends[upto:], *([ends[-1]] if upto == len(points) else [])]
+            out.append(Route(id=f"alt-{self.asked}-{number}", points=normalize(line)))
+        return out
+
+
+def test_what_half_a_way_round_leaves_is_said_when_the_whole_one_was_too_long(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The half was taken and the attempt read as mended, with the rest still flagged."""
+    _hard_ground(monkeypatch, 10_000, 13_000)
+    outcome = plan_route(
+        _request(),
+        _ctx(tmp_path),
+        start_at=START,
+        route=_route(),
+        router=_HalfOrAll(half_m=300, all_m=25_700),
+        max_rounds=1,
+    )
+    plan = outcome.plan
+    assert plan is not None and outcome.scratchpad.round == 1
+    assert plan.attempts[0].outcome == "rerouted"
+    assert any(option.aside == "length" for option in plan.attempts[0].options)
+    left = hard_ground(plan.results, plan.segments)
+    assert left, "the stand-in leaves some of it"
+    [said] = [w for w in plan.warnings if w.startswith(TOO_LONG_SAID)]
+    assert "still on this line" in said
+
+
+def test_a_road_left_for_its_length_is_said_after_an_edit_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`edit choose` at km 2 took the sentence about km 6 off, and left both flags."""
+    from longrun.core.plan import refresh
+    from longrun.core.plan.edits import splice
+
+    _hard_ground(monkeypatch, 10_000, 12_000)
+    monkeypatch.setattr(refresh, "score_once", loop.score_once)
+    plan = _repaired(tmp_path, _TwoWays(far=26_000, near=None)).plan
+    assert plan is not None
+
+    def said_after(start_m: float, end_m: float) -> list[str]:
+        assert plan is not None
+        old = [p for p in plan.route.points if start_m <= p.cum_dist_m <= end_m]
+        beside = [(p.lat + 0.002, p.lon, None) for p in old]
+        other = splice(plan.route, start_m, end_m, Route(id="x", points=normalize(beside)))
+        made = refresh.rescore_plan(plan, _ctx(tmp_path), start_at=START, route=other).plan
+        return [w for w in made.warnings if w.startswith(TOO_LONG_SAID)]
+
+    [before] = [w for w in plan.warnings if w.startswith(TOO_LONG_SAID)]
+    [after] = said_after(2_000, 3_000)
+    assert "km 10.0 to 12.0" in before and "km 10.9 to 11.8" in after
+    assert said_after(9_500, 12_500) == [], "and not once the road is off the line"
+
+
+def test_a_way_dropped_for_the_target_distance_is_a_way_there_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record said that the router had no other, of ways 8 and 38 m over the limit."""
+    _hard_ground(monkeypatch, 10_000, 13_000)
+    outcome = _repaired(tmp_path, _TwoWays(far=2_900, near=None), target_distance_km=25.0)
+    plan = outcome.plan
+    assert plan is not None and outcome.scratchpad.round == 0
+    assert plan.attempts and {a.outcome for a in plan.attempts} == {"off_target"}
+    for option in plan.attempts[0].options:
+        assert option.aside == "target" and option.score_deltas == []
+        assert 2_800 < option.length_delta_m < 3_000
+    [said] = [w for w in plan.warnings if w.startswith(OFF_TARGET_SAID)]
+    assert "adds 2.9 km" in said
+    sheet = render_markdown(plan)
+    assert "off the distance asked for" in sheet and "the router had no other" not in sheet
+    assert "not scored" in sheet

@@ -522,7 +522,7 @@ def test_an_extractor_with_no_page_for_a_place_spends_no_fetch_slot() -> None:
     found = registry.fetch("closures", crossed, CORRIDOR, DAY)
 
     assert all("ceiling" not in (a.reason or "") for a in found.answers)
-    assert registry._fetches.get("closures", 0) == 0
+    assert registry._budget.fetches_used.get("closures", 0) == 0
 
 
 def test_an_extraction_with_no_key_is_a_skip_that_spends_nothing(
@@ -539,7 +539,7 @@ def test_an_extraction_with_no_key_is_a_skip_that_spends_nothing(
     assert not answer.checked
     assert [a.outcome for a in answer.attempts] == ["skipped"]
     assert answer.reason == f"{PAGE_URL} is adopted for closures; no key"
-    assert registry._fetches.get("closures", 0) == 0
+    assert registry._budget.fetches_used.get("closures", 0) == 0
 
 
 class _Run:
@@ -713,7 +713,7 @@ def test_tier_four_refuses_a_kind_prose_cannot_hold_and_charges_nothing(
     found = registry.fetch(kind, [UNCOVERED], CORRIDOR, DAY)
 
     assert said in (found.answers[0].reason or "")
-    assert registry._fetches.get("speed_survey", 0) == 0
+    assert registry._budget.fetches_used.get("speed_survey", 0) == 0
 
 
 def test_the_page_is_framed_as_data_after_who_published_it() -> None:
@@ -738,7 +738,7 @@ def test_a_jurisdiction_with_no_adopted_page_says_so_and_costs_nothing() -> None
     answer = registry.fetch("closures", [UNCOVERED], CORRIDOR, DAY).answers[0]
 
     assert answer.reason == "no page in pages.yaml covers padus:OTHF where this route crosses it"
-    assert registry._fetches.get("closures", 0) == 0
+    assert registry._budget.fetches_used.get("closures", 0) == 0
 
 
 def test_a_page_answers_only_where_its_extent_meets_the_corridor() -> None:

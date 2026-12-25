@@ -119,6 +119,9 @@ class Budget:
     #: pool for `extraction_calls_max`'s reason, and the same ten as the tiles it looks at.
     spot_checks_max: int = 10
     spot_checks_used: int = 0
+    #: Feeds and pages asked about this line, by kind. The registry's own ceiling (scope 6.4),
+    #: counted here because it is of one line and the registry may answer for several.
+    fetches_used: dict[str, int] = field(default_factory=dict)
     api_calls_used: int = 0
     imagery_tiles_used: int = 0
     raster_windows_used: int = 0

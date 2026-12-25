@@ -222,6 +222,10 @@ describe("alternatives", () => {
     expect(options[0].changes).toEqual(["crossings: +1 hard, ±0 soft"]);
     expect(options[0].better).toBe(false);
     expect(passedOver(plan([]))).toEqual([]);
+    const unscored = { ...attempt.options[0], score_deltas: [], aside: "target" as const };
+    const [left] = passedOver(plan([], { attempts: [{ ...attempt, options: [unscored] }] }));
+    expect(deltaText(left)).toContain("not scored");
+    expect(headline(left)).toContain("not scored");
     const elsewhere = { ...attempt.options[0], points: [[37.5, -122], [37.6, -122]] as [number, number][] };
     expect(passedOver(plan([], { attempts: [{ ...attempt, options: [elsewhere] }] }))).toEqual([]);
   });

@@ -280,7 +280,6 @@ class AdapterRegistry:
                 self._claims.setdefault((adapter.kind, claimed), []).append(adapter)
         self._max_jurisdictions = max_jurisdictions
         self._max_fetches = max_fetches
-        self._fetches: dict[str, int] = {}
         self._memo: dict[tuple[Any, ...], AdapterResult] = {}
         self._extracted_memo: dict[tuple[str, ...], AdapterResult] = {}
 
@@ -483,13 +482,13 @@ class AdapterRegistry:
         # asked - but it can only peek, so it spends no slot and meets no ceiling.
         credential = key_of(adapter)
         if credential is None or credential.value() is not None:
-            spent = self._fetches.get(kind, 0)
+            spent = self._budget.fetches_used.get(kind, 0)
             if self._max_fetches is not None and spent >= self._max_fetches:
                 note = f"adapter fetch ceiling ({self._max_fetches} per kind) reached for {kind}"
                 if note not in self._budget.degradation:
                     self._budget.degradation.append(note)
                 return AdapterResult(reason=_ceiling_reason())
-            self._fetches[kind] = spent + 1
+            self._budget.fetches_used[kind] = spent + 1
         try:
             result = adapter.fetch(polygon, day, ctx)
         except Exception as exc:  # noqa: BLE001 - one feed's failure is not the route's
@@ -634,12 +633,12 @@ class AdapterRegistry:
             charged = bool(getattr(self._extractor, "live", True)) and (
                 wants is None or bool(wants(request))
             )
-            spent = self._fetches.get(kind, 0)
+            spent = self._budget.fetches_used.get(kind, 0)
             if charged and self._max_fetches is not None and spent >= self._max_fetches:
                 result = AdapterResult(reason=_ceiling_reason())
             else:
                 if charged:
-                    self._fetches[kind] = spent + 1
+                    self._budget.fetches_used[kind] = spent + 1
                 try:
                     result = self._extractor.extract(
                         request,
@@ -656,7 +655,7 @@ class AdapterRegistry:
                 if charged and result.key_missing:
                     # Nothing was tried, so nothing was spent (ADR 0047 §4) - the rule a
                     # keyed adapter with no key already follows in `_ask`.
-                    self._fetches[kind] = spent
+                    self._budget.fetches_used[kind] = spent
                 self._extracted_memo[memo] = result
 
         attempts = (
