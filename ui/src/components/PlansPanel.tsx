@@ -190,6 +190,7 @@ function Compare({
                 <option key={version.number} value={`v${version.number}`}>
                   version {version.number}: {version.date}, {km(version.length_m)}, {version.hard}{" "}
                   hard, {version.soft} soft
+                  {version.unverified ? `, ${version.unverified} unverified` : ""}
                 </option>
               ))}
               {others.map((other) => (

@@ -317,6 +317,8 @@ export interface PlanVersion {
   length_m: number | null;
   hard: number;
   soft: number;
+  /** Segments nobody could place: not flagged, and not clear either. */
+  unverified: number;
   readable: boolean;
 }
 

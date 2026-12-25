@@ -26,6 +26,7 @@ from longrun.core.export.formats import export_plan
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan, SnapshotPins
+from longrun.core.plan.unverified import sentences, unverified_in
 from longrun.core.plan.versions import store_plan
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
@@ -198,6 +199,9 @@ def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Pla
         chose = plan.start_choice
         when = "%H:%M" if chose.start.date() == plan.request.date else "%Y-%m-%d %H:%M"
         typer.echo(f"start {chose.start:{when}}: {chose.reason}", err=out is None)
+
+    for doubt in sentences(unverified_in(plan)):
+        typer.echo(doubt, err=out is None)
 
     sheet = render_markdown(plan)
     if out is None:

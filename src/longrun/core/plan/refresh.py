@@ -38,6 +38,7 @@ from longrun.core.plan.attempts import carried
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.plan.unverified import sentences, unverified_in
 from longrun.core.plan.warnings import said_of_the_start
 from longrun.core.plan.ways import ways_for, with_way_ids
 from longrun.core.scorers.freshness import rescore_set
@@ -84,6 +85,8 @@ class RefreshDelta:
     #: Scorers a changed floor, preference or note made due, and what changed or that it could
     #: not be applied. Whatever their freshness: none of these is a question of the date.
     judged_again: tuple[tuple[str, str], ...] = ()
+    #: What the plan could not settle about its line, as it stands after this pass.
+    unverified: tuple[str, ...] = ()
 
     @property
     def new_hard_flags(self) -> tuple[str, ...]:
@@ -122,6 +125,7 @@ class RefreshDelta:
             out.append(f"line: {self.geometry.summary()}")
         for scorer, lost in self.regrounded:
             out.append(f"{scorer}: {lost}")
+        out.extend(self.unverified)
         return out
 
 
@@ -416,6 +420,7 @@ def rescore_plan(
             if result.regrounded is not None and result.regrounded.lost_anything
         ),
         judged_again=_judged_again(due, plan, ctx),
+        unverified=tuple(sentences(unverified_in(plan))),
     )
     return Refreshed(
         plan=plan, delta=delta, cut_short=tuple(sorted(unreached(plan) - unreached(stored)))
@@ -450,6 +455,7 @@ def _unmoved(stored: Plan) -> RefreshDelta:
         finish_before=stored.finish_time,
         finish_after=stored.finish_time,
         geometry=RouteDiff(length_delta_m=0.0),
+        unverified=tuple(sentences(unverified_in(stored))),
     )
 
 

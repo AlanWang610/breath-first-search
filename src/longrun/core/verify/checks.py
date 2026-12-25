@@ -132,7 +132,7 @@ def check_5_no_illegal_ways(
     if legality_offenders is None:
         return _skip(5, "no_illegal_ways", "legality scorer did not run")
     if unverified and not legality_offenders:
-        return _skip(5, "no_illegal_ways", unverified)
+        return _skip(5, "no_illegal_ways", unverified).model_copy(update={"undecided": True})
     return _result(5, "no_illegal_ways", list(legality_offenders))
 
 

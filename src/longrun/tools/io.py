@@ -33,6 +33,7 @@ def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(name="gpx_verify", description="Scope 7.9: the ten checks.")
     def gpx_verify_tool(gpx_path: str, date: str, start: str = "07:00") -> dict[str, Any]:
         from longrun.core.plan.pipeline import score_once
+        from longrun.core.plan.unverified import sentences, unverified
         from longrun.tools.base import scoring_context
 
         route = read_route(gpx_path)
@@ -46,10 +47,18 @@ def register(server: Any, settings: ToolSettings) -> None:
         return {
             "summary": report.summary(),
             "passed": report.passed,
+            # What no check covers either: a road past the runner's floor that the line may be on.
+            "unverified": sentences(unverified(scored.results, scored.segments)),
             # Every check, in all three states. A caller that sees only failures cannot
             # tell a check that ran clean from one that never ran - scope 12's subject.
             "checks": [
-                {"number": c.number, "name": c.name, "status": c.status, "offenders": c.offenders}
+                {
+                    "number": c.number,
+                    "name": c.name,
+                    "status": c.status,
+                    "offenders": c.offenders,
+                    "detail": c.detail,
+                }
                 for c in report.results
             ],
         }

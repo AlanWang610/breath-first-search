@@ -17,6 +17,7 @@ from datetime import datetime
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import ScorerResult
+from longrun.core.plan.unverified import sentences, unverified
 
 #: What each jurisdiction-scoped source would have told the runner, in a reader's words.
 _ASKED: dict[str, str] = {
@@ -48,46 +49,9 @@ def explicit_warnings(
 ) -> list[str]:
     """Everything a runner must be told that no flag can say, because no scorer measured it."""
     return [
-        *_unverified(results, segments),
+        *sentences(unverified(results, segments)),
         *_sidewalks(results, segments),
         *_jurisdictions(coverage),
-    ]
-
-
-def unverified_ways(
-    results: Sequence[ScorerResult], segments: Sequence[Segment]
-) -> list[tuple[float, float]]:
-    """Where a supplied line may be on a way closed to runners or on the one beside it, as
-    `(from_m, to_m)`. `legality` could not tell, so there is no flag to say it."""
-    found = next((r for r in results if r.name == "legality"), None)
-    if found is None:
-        return []
-    doubted = {m.segment_id for m in found.measurements if m.values.get("unverified")}
-    out: list[tuple[float, float]] = []
-    for segment in segments:
-        if segment.id not in doubted:
-            continue
-        if out and segment.cum_start_m <= out[-1][1]:
-            out[-1] = (out[-1][0], segment.cum_end_m)
-        else:
-            out.append((segment.cum_start_m, segment.cum_end_m))
-    return out
-
-
-def told(places: Sequence[tuple[float, float]]) -> str:
-    """Those places for a sentence: the first few by kilometre, and how many more."""
-    named = ", ".join(f"km {start / 1000:.2f}" for start, _ in places[:_NAMED])
-    rest = f" and {len(places) - _NAMED} more" if len(places) > _NAMED else ""
-    return named + rest
-
-
-def _unverified(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
-    places = unverified_ways(results, segments)
-    if not places:
-        return []
-    return [
-        f"Your line may be on a way closed to runners at {told(places)}, or on the one beside "
-        f"it: the router's match fits it as well. Nothing was moved for it. Look before you run."
     ]
 
 
@@ -163,6 +127,4 @@ __all__ = [
     "explicit_warnings",
     "next_day",
     "said_of_the_start",
-    "told",
-    "unverified_ways",
 ]

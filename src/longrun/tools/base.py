@@ -138,6 +138,7 @@ def score_with(
     a CLI command.
     """
     from longrun.core.plan.pipeline import score_once
+    from longrun.core.plan.unverified import sentences, unverified
     from longrun.core.scorers.registry import SCORERS, load_scorer
 
     module_path = SCORERS.get(scorer)
@@ -153,7 +154,9 @@ def score_with(
     result = next((r for r in scored.results if r.name == scorer), None)
     if result is None:  # pragma: no cover
         return unavailable(scorer, "the pass produced no result for this scorer")
-    return result.model_dump(mode="json")
+    doubts = sentences(unverified([result], scored.segments))
+    answer: dict[str, Any] = result.model_dump(mode="json")
+    return {**answer, "unverified": doubts} if doubts else answer
 
 
 def _request(route: Route, start_at: datetime) -> Any:

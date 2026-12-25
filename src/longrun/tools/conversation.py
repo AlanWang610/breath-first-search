@@ -134,6 +134,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "length_m": plan.route.length_m,
             "locked": [lock.model_dump(mode="json") for lock in plan.request.locked],
             "events": said,
+            "warnings": list(plan.warnings),
         }
 
     @server.tool(

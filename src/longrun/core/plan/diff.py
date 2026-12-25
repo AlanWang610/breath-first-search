@@ -36,6 +36,7 @@ from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import ScoreDelta
+from longrun.core.plan.unverified import UNVERIFIED
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.plan import Plan
@@ -170,13 +171,18 @@ class ScorerDelta:
     #: Reason codes flagged after and not before, and vice versa.
     appeared: tuple[str, ...] = ()
     resolved: tuple[str, ...] = ()
+    #: Segments the scorer could not place (`plan.unverified`). Not flags, and a flag that turned
+    #: into one of these is not gone.
+    unverified_before: int = 0
+    unverified_after: int = 0
 
     @property
     def moved(self) -> bool:
         return bool(self.appeared or self.resolved) or (
             self.hard_before,
             self.soft_before,
-        ) != (self.hard_after, self.soft_after)
+            self.unverified_before,
+        ) != (self.hard_after, self.soft_after, self.unverified_after)
 
     def line(self) -> str:
         parts: list[str] = []
@@ -184,6 +190,8 @@ class ScorerDelta:
             parts.append(f"{self.hard_after - self.hard_before:+d} hard")
         if self.soft_after != self.soft_before:
             parts.append(f"{self.soft_after - self.soft_before:+d} soft")
+        if self.unverified_after != self.unverified_before:
+            parts.append(f"{self.unverified_after - self.unverified_before:+d} unverified")
         if self.appeared:
             parts.append(f"new: {', '.join(self.appeared)}")
         if self.resolved:
@@ -240,9 +248,16 @@ def result_diff(before: Sequence[ScorerResult], after: Sequence[ScorerResult]) -
                 soft_after=_count(now, FlagKind.SOFT),
                 appeared=tuple(sorted(codes_after - codes_before)),
                 resolved=tuple(sorted(codes_before - codes_after)),
+                unverified_before=_unsettled(was),
+                unverified_after=_unsettled(now),
             )
         )
     return ResultDiff(scorers=tuple(deltas))
+
+
+def _unsettled(result: ScorerResult | None) -> int:
+    held = result.measurements if result else ()
+    return sum(1 for m in held if m.values.get(UNVERIFIED) is not None)
 
 
 def score_deltas(kept: Sequence[Flag], option: Sequence[Flag]) -> list[ScoreDelta]:

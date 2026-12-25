@@ -257,6 +257,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "changed": out.delta.lines(),
             "residual_flags": len(out.plan.residual_flags),
             "verify": out.plan.verify.summary() if out.plan.verify else None,
+            "warnings": list(out.plan.warnings),
             "written": plan_path if write else None,
         }
 

@@ -22,6 +22,7 @@ from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
+from longrun.core.plan.unverified import unverified_in
 
 WORST_N = 5
 
@@ -190,7 +191,16 @@ def _metrics_section(plan: Plan) -> list[str]:
     out.append(
         "- Length at LTS 3 or worse: " + ("not measured" if fraction is None else f"{fraction:.1%}")
     )
-    out.append("- LTS 4 segments: " + ("not measured" if count is None else str(count)))
+    doubted = sum(
+        len(each.segment_ids)
+        for each in unverified_in(plan)
+        if each.scorer == "segment_hostility" and each.reason_code == "lts_4"
+    )
+    out.append(
+        "- LTS 4 segments: "
+        + ("not measured" if count is None else str(count))
+        + (f", and {doubted} more not verified" if doubted else "")
+    )
     if ratio is None or shortest is None:
         out.append("- Detour vs shortest legal route: not measured")
     else:
@@ -292,6 +302,12 @@ def _flags_section(plan: Plan) -> list[str]:
         any_flags = True
         out.append(f"- **{result.name}** ({len(result.flags)} flagged)")
         out.extend(_flag_line(plan, flag) for flag in worst)
+    doubts = unverified_in(plan)
+    if doubts:
+        out.append(f"- **not verified** ({len(doubts)} stretch(es), neither flagged nor cleared)")
+        out.extend(f"  - {each.line}" for each in doubts[:WORST_N])
+        if len(doubts) > WORST_N:
+            out.append(f"  - and {len(doubts) - WORST_N} more")
     if not any_flags:
         out.append("No segment was flagged by any scorer that ran.")
     silent = sorted(r.name for r in plan.results if not established(plan, r.name))

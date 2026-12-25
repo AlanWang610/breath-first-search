@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.core.export.attribution import render as render_attribution
 from longrun.core.models.measurement import FlagKind, Tier
+from longrun.core.plan.unverified import unverified_in
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -180,14 +181,23 @@ def _route_svg(plan: Plan) -> str:
         f'<polyline points="{line}" fill="none" stroke="currentColor" stroke-width="3" '
         'stroke-opacity="0.35" stroke-linejoin="round" stroke-linecap="round"/>',
     ]
+    doubts = {sid: each for each in unverified_in(plan) for sid in each.segment_ids}
     for segment in plan.segments:
-        flag = worst.get(segment.id)
-        if flag is None:
+        flag, doubt = worst.get(segment.id), doubts.get(segment.id)
+        if flag is None and doubt is None:
             continue
         span = " ".join(
             f"{x:.1f},{y:.1f}"
             for x, y in (place(i) for i in range(segment.start_idx, segment.end_idx + 1))
         )
+        if doubt is not None:
+            parts.append(
+                f'<polyline points="{span}" fill="none" stroke="{TIER_COLOUR[Tier.SAFETY]}" '
+                f'stroke-width="7" stroke-dasharray="2 5"><title>{_e(segment.id)}: '
+                f"{_e(doubt.line)}</title></polyline>"
+            )
+        if flag is None:
+            continue
         parts.append(
             f'<polyline points="{span}" fill="none" stroke="{TIER_COLOUR[flag.tier]}" '
             f'stroke-width="5" stroke-linecap="round"><title>{_e(segment.id)}: '
@@ -340,6 +350,15 @@ def _flags_table(plan: Plan) -> str:
                 f"<td class='num'>{flag.severity:.2f}</td>"
                 f"<td><code>{_e(flag.reason_code)}</code><br>{_e(flag.detail or '')}</td></tr>"
             )
+    for doubt in unverified_in(plan):
+        ids = doubt.segment_ids[0] + (
+            f" to {doubt.segment_ids[-1]}" if len(doubt.segment_ids) > 1 else ""
+        )
+        rows.append(
+            f"<tr><td class='num'><code>{_e(ids)}</code></td>"
+            f'<td><span class="pill unverified">unverified</span></td><td></td>'
+            f"<td><code>{_e(doubt.reason_code)}</code><br>{_e(doubt.line)}</td></tr>"
+        )
     if not rows:
         return "<p>No segment was flagged by any scorer that ran.</p>"
     return (

@@ -66,6 +66,8 @@ class VersionView(BaseModel):
     length_m: float | None = None
     hard: int = 0
     soft: int = 0
+    #: Segments a scorer could not place, which are no flags and must not read as none.
+    unverified: int = 0
     readable: bool = True
 
 
@@ -251,6 +253,7 @@ def _version_view(version: PlanVersion) -> VersionView:
     """Read as JSON, not as a `Plan`: a list of twenty is not worth twenty validations, and
     a version some earlier build wrote may no longer be one."""
     from longrun.api.app import _length_of, _read_json
+    from longrun.core.plan.unverified import UNVERIFIED
 
     view = VersionView(
         number=version.number,
@@ -260,6 +263,11 @@ def _version_view(version: PlanVersion) -> VersionView:
     try:
         data = _read_json(version.path)
         kinds = [flag["kind"] for result in data["results"] for flag in result["flags"]]
+        view.unverified = sum(
+            m["values"].get(UNVERIFIED) is not None
+            for result in data["results"]
+            for m in result.get("measurements", [])
+        )
         view.date = data["request"]["date"]
         view.length_m = _length_of(data)
     except (OSError, ValueError, KeyError, TypeError):
