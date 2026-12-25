@@ -73,7 +73,27 @@ what a cron line would act on.
 | quarterly | Overture buildings |
 | yearly | HPMS, PAD-US, NHD, TIGER, 3DEP and canopy |
 
-<!-- COSTS -->
+What the shipped regions cost in December 2026, on one 24-core machine that was busy with other
+work, so every time is an upper bound:
+
+| | Ozarks | Boston | Phoenix | Bay Area |
+|---|---|---|---|---|
+| OSM ways loaded | 1,657 | 72,045 | 641,638 | 962,605 |
+| buildings loaded | 2,511 | 84,155 | 1,601,854 | 2,075,518 |
+| layers, downloads included | 4 min | 6 min | 37 min | 32 min |
+| traffic counts (HPMS) | 19 s | 66 s | 27 min | 9 min |
+| level of traffic stress | 2 s | 8 s | 4 min | 2 min |
+| terrain, canopy and lidar | 2 min | not timed | 11 min | 20 min |
+| router graph | seconds | 2 min | 25 min | 34 min |
+| graph on disk | 10 MB | 33 MB | 262 MB | 396 MB |
+| terrain on disk | 548 MB | 37 MB | 1.4 GB | 2.8 GB |
+| router's heap | 1 GB | 2 GB | 4 GB | 6 GB |
+
+Before any of that the region is clipped out of its state's extract, which reads the whole state:
+13 minutes for a 2 MB town, 33 for the Bay Area. A bare polygon with no spec (Columbia, Missouri)
+took 18 minutes from the polygon to a graph, 13 of them that clip. State extracts, basins and
+county files stay under `data/` (2.1 GB and 2.6 GB for these six regions), so the next region in
+the same state starts from them.
 
 ## The one errand a build cannot run for you
 

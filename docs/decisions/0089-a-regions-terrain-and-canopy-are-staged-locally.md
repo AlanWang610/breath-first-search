@@ -84,8 +84,8 @@ snapshot it was frozen with and replays as before.
   Portland are the same line, and over 117 more in Kansas City a different line never cost more
   than 0.09% extra.
 * `deploy/graphhopper/scripts/verify_slopes.py` reads the staged ground under both ends of every
-  stretch of the verify pairs. 330 of 330 match in the Ozarks, Kansas City and Portland, and a term
-  that avoids 6% steers every city pair.
+  stretch of the verify pairs. 330 of 330 match in the Ozarks, Kansas City and Portland, 360 of 360 in
+  the Bay Area and 82 of 82 in Phoenix, and a term that avoids 6% steers every city pair.
 * Remote reads keep ADR 0007's rules, and now name every tile the route has a point in.
 * A staged region is refreshed yearly (ADR 0088). 3DEP is rewritten in place, so its vintage is
   the newest `Last-Modified` among its tiles.
