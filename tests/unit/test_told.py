@@ -1,0 +1,294 @@
+"""What a plan tells the runner, and what it only writes down (ADR 0117, 0118, 0119)."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from longrun.core.export.sheet_html import render_html
+from longrun.core.export.sheet_md import render_markdown
+from longrun.core.export.worst import worst_stretches
+from longrun.core.models.coverage import CoverageManifest
+from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
+from longrun.core.models.measurement import (
+    Flag,
+    FlagKind,
+    ScorerResult,
+    SegmentMeasurement,
+    Tier,
+)
+from longrun.core.models.plan import Attempt, Plan
+from longrun.core.models.request import LockedRange, PlanRequest
+from longrun.core.models.verification import CheckResult, VerifyReport
+from longrun.core.plan.avoided import GAVE_WAY_SAID
+from longrun.core.plan.edits import unlock_range
+from longrun.core.plan.refresh import checked_for_request
+from longrun.core.plan.warnings import (
+    CHECK_SAID,
+    CLOSED_SAID,
+    explicit_warnings,
+    failed_checks,
+    runner_must_know,
+    still_told,
+    told_apart,
+    with_failed_checks,
+)
+from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+
+START = datetime(2026, 3, 15, 5, 30)
+SEGMENTS = [
+    Segment(
+        id=f"s{i:05d}",
+        index=i,
+        start_idx=i * 5,
+        end_idx=i * 5 + 5,
+        cum_start_m=i * 500.0,
+        length_m=500.0,
+    )
+    for i in range(4)
+]
+
+
+def _plan(**update: Any) -> Plan:
+    points = [
+        RoutePoint(lat=37.77 + i * 0.0009, lon=-122.4, cum_dist_m=i * 100.0) for i in range(21)
+    ]
+    ends = [LatLon(lat=p.lat, lon=p.lon) for p in (points[0], points[-1])]
+    fields: dict[str, Any] = {
+        "id": "p1",
+        "request": PlanRequest(date=date(2026, 3, 15), start=ends[0], end=ends[1]),
+        "route": Route(id="r", points=points),
+        "segments": SEGMENTS,
+        "etas": [START + timedelta(seconds=36 * i) for i in range(21)],
+        **update,
+    }
+    return Plan(**fields)
+
+
+# --- which notes are warnings -----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "a preference for this run was refused: sun.hot = 5. Input should be at most 1",
+        "avoid 'Ward Parkwy' was not honoured: no street called Ward Parkwy was found near this "
+        "route, so it was not avoided",
+        "nothing longer than 9.1 km was found",
+        "scored as given, not improved: no router is running",
+        "the way round km 1.0 to 2.0 was taken for the ground it leaves, and less is known of it",
+        "a start at 07:00 scores better, but there was no time left to score it",
+        "your floor dry_gap_hard_min is 60 min, and the plan was held to it",
+    ],
+)
+def test_what_was_asked_for_and_not_had_is_a_warning(note: str) -> None:
+    told, rest = told_apart([note])
+    assert runner_must_know(note) and rest == []
+    assert told[0][0].isupper() and told[0].endswith(".") and not told[0].endswith("..")
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "step 8 skipped: no model is available to look at imagery",
+        "avoid 'Main Street': closed to running along it, not to crossing it (1 piece)",
+        "stopped improving after 3 round(s): nothing left to try",
+        "a way round km 1.0 to 2.0 was found and not taken, because it could not be checked",
+    ],
+)
+def test_how_a_plan_came_about_stays_a_note(note: str) -> None:
+    assert told_apart([note]) == ([], [note])
+
+
+def test_what_was_asked_outlives_an_edit_and_what_the_line_was_does_not() -> None:
+    asked = "Avoid 'Nowhere Lane' was not honoured: no street called Nowhere Lane was found."
+    line = "Nothing longer than 9.1 km was found."
+    assert still_told([asked, line], [], edited=False) == [asked, line]
+    assert still_told([asked, line], [], edited=True) == [asked]
+
+
+# --- failed checks ----------------------------------------------------------
+
+
+def _report(*failed: CheckResult) -> VerifyReport:
+    return VerifyReport(results=list(failed))
+
+
+def test_a_failed_check_is_a_warning_by_what_it_is_for_and_where() -> None:
+    check = CheckResult(
+        number=8, name="no_dangerous_crossing", status="failed", offenders=["s00002", "s00001"]
+    )
+    assert failed_checks(_report(check), SEGMENTS) == [
+        "Failed check 8, no dangerous crossing: at km 0.5, 1.0."
+    ]
+
+
+def test_the_failed_checks_named_are_the_ones_that_failed_last() -> None:
+    old = f"{CHECK_SAID}9, the time limits: 15 min over."
+    plan = _plan(warnings=["Something else.", f"{CLOSED_SAID} Motorway.", old])
+    seven = CheckResult(number=7, name="distance", status="failed", detail="2 km short")
+    again = with_failed_checks(plan.model_copy(update={"verify": _report(seven)}))
+    assert again.warnings == [
+        f"{CLOSED_SAID} Motorway.",
+        "Failed check 7, the distance asked for: 2 km short.",
+        "Something else.",
+    ]
+    for sheet in (render_markdown(again), render_html(again)):
+        assert "Failed check 7, the distance asked for" in sheet
+
+
+# --- a point and a lock -----------------------------------------------------
+
+
+def test_a_point_added_beside_the_line_fails_the_check_that_looks_for_it() -> None:
+    """It was "same line", with the report of a request that had no such point."""
+    away = LatLon(lat=37.775, lon=-122.41)
+    was = CheckResult(number=11, name="waypoints_passed", status="passed")
+    plan = _plan(verify=_report(was))
+    asked = plan.request.model_copy(update={"via": [away]})
+    again = checked_for_request(plan.model_copy(update={"request": asked}))
+    assert again.verify is not None and [c.number for c in again.verify.failures] == [11]
+    assert any(w.startswith(f"{CHECK_SAID}11") and "via point 1" in w for w in again.warnings)
+
+
+def test_a_conflict_is_not_said_once_there_is_no_lock_to_have_it_with() -> None:
+    said = f"{GAVE_WAY_SAID}a locked stretch, and via point 1 (37.77500, -122.41000)."
+    plan = _plan(warnings=[said])
+    point = [LatLon(lat=37.775, lon=-122.41)]
+    held = {"via": point, "locked": [LockedRange(start_m=200.0, end_m=600.0)]}
+    both = plan.model_copy(update={"request": plan.request.model_copy(update=held)})
+    assert checked_for_request(both).warnings == [said]
+    free = both.request.model_copy(update={"locked": []})
+    assert checked_for_request(both.model_copy(update={"request": free})).warnings == []
+
+
+def test_a_lock_a_redraw_moved_by_a_hair_is_released_whole() -> None:
+    """Released "200 to 600", it left one from 600 to 600.0000002 that no redraw could keep."""
+    lock = LockedRange(start_m=199.99999998, end_m=600.0000001737915)
+    kept, freed = unlock_range([lock], 200.0, 600.0)
+    assert kept == [] and freed == [lock]
+
+
+# --- dark ground ------------------------------------------------------------
+
+
+def _lighting(**values: float) -> ScorerResult:
+    summary = {"starts_in_daylight": False, "finishes_in_daylight": False, **values}
+    return ScorerResult(
+        name="lighting",
+        measurements=[SegmentMeasurement(segment_id=ROUTE_SUMMARY_ID, values=summary)],
+    )
+
+
+def _of_light(result: ScorerResult) -> list[str]:
+    said = explicit_warnings([result], SEGMENTS, CoverageManifest())
+    return [text for text in said if "ighting" in text]
+
+
+def test_dark_ground_nobody_says_is_lit_is_a_warning_and_a_line() -> None:
+    """0.00 km "tagged unlit" of 13 km in the dark, with no tag on 12.9 of them."""
+    lighting = _lighting(dark_m=2000.0, unlit_dark_m=100.0, unknown_lit_dark_m=1500.0)
+    [warning] = _of_light(lighting)
+    assert warning.startswith("Lighting is unknown on 1.5 of the 2.0 km run in the dark (75%)")
+    sheet = render_markdown(_plan(results=[lighting]))
+    assert (
+        "2.00 km is run in darkness: 0.40 km on ways tagged lit, 0.10 km on ways tagged unlit, "
+        "and 1.50 km where the map does not say." in sheet
+    )
+
+
+def test_dark_ground_that_is_all_tagged_is_no_warning_nor_an_older_plan_a_guess() -> None:
+    lit = _lighting(dark_m=2000.0, unlit_dark_m=0.0, unknown_lit_dark_m=0.0)
+    assert _of_light(lit) == []
+    older = _lighting(dark_m=2000.0, unlit_dark_m=100.0)
+    assert _of_light(older) == []
+    assert "of which 0.10 km is on ways tagged unlit" in render_markdown(_plan(results=[older]))
+
+
+# --- the sheet's lists ------------------------------------------------------
+
+
+def _flag(segment_id: str, severity: float = 0.5, **update: Any) -> Flag:
+    fields: dict[str, Any] = {
+        "scorer": "stop_density",
+        "segment_id": segment_id,
+        "kind": FlagKind.SOFT,
+        "tier": Tier.COMFORT,
+        "severity": severity,
+        "reason_code": "stops_per_km_above_tolerance",
+        "detail": f"{severity * 20:.0f} stops/km",
+        **update,
+    }
+    return Flag(**fields)
+
+
+def test_ground_that_runs_on_is_one_line_with_the_worst_of_it() -> None:
+    # As the pipeline stores them, with the segment's own ground, and as a scorer makes them.
+    busy = [
+        _flag("s00000", ground_m=((0.0, 500.0),)),
+        _flag("s00001", 0.9, ground_m=((500.0, 1000.0),)),
+        _flag("s00003", 0.7),
+    ]
+    result = ScorerResult(name="stop_density", flags=busy)
+    first, second = worst_stretches(result, SEGMENTS, 5)
+    assert (first.label, first.worst.severity) == ("s00000 to s00001", 0.9)
+    assert second.ids == ("s00003",)
+    sheet = render_markdown(_plan(results=[result]))
+    assert "`s00000 to s00001` at 0.0 to 1.0 km" in sheet and "(3 flagged)" in sheet
+    assert "s00000 to s00001" in render_html(_plan(results=[result]))
+
+
+def test_two_things_beside_each_other_stay_two() -> None:
+    """A crossing says where it is, a note is about its own place, and a hard flag is not soft."""
+    for apart in (
+        [_flag(s, ground_m=((1.0, 2.0),)) for s in ("s00000", "s00001")],
+        [_flag(s, reason_code="place_note", detail=s) for s in ("s00000", "s00001")],
+        [_flag("s00000", kind=FlagKind.HARD), _flag("s00001")],
+        [_flag("route"), _flag("s00001")],
+    ):
+        result = ScorerResult(name="stop_density", flags=apart)
+        assert [len(each.ids) for each in worst_stretches(result, SEGMENTS)] == [1, 1]
+
+
+def test_overlapping_stretches_one_round_found_nothing_for_are_one_line() -> None:
+    def tried(start_m: float, end_m: float, round_: int = 1) -> Attempt:
+        return Attempt(
+            round=round_,
+            segment_id="s00001",
+            start_m=start_m,
+            end_m=end_m,
+            scorer="stop_density",
+            reason_code="stops",
+            outcome="no_alternative",
+        )
+
+    windows = [
+        tried(0, 900),
+        tried(600, 1500),
+        tried(1400, 1700),
+        tried(1800, 2000),
+        tried(0, 9, 2),
+    ]
+    sheet = render_markdown(_plan(attempts=windows))
+    [joined] = [line for line in sheet.splitlines() if "overlapping" in line]
+    assert "**Round 1**, 0.0-1.7 km" in joined and "(3 overlapping stretches)" in joined
+    assert "1.8-2.0 km" in sheet and "**Round 2**, 0.0-0.0 km" in sheet
+
+
+def test_the_carry_with_water_bought_on_the_way_is_said_where_it_is_much_less() -> None:
+    def resupply(food: float | None) -> ScorerResult:
+        values = {"max_dry_gap_min": 12.0, "suggested_carry_ml": 120.0, "carry_capacity_ml": 500.0}
+        each = {"minutes_to_open_water": None, "minutes_to_open_food": food}
+        return ScorerResult(
+            name="resupply_schedule",
+            measurements=[
+                *(SegmentMeasurement(segment_id=s.id, values=each) for s in SEGMENTS),
+                SegmentMeasurement(segment_id=ROUTE_SUMMARY_ID, values=values),
+            ],
+        )
+
+    said = "With water bought at the places selling food on the way: about **30 ml**"
+    assert said in render_markdown(_plan(results=[resupply(3.0)]))
+    assert "With water bought" not in render_markdown(_plan(results=[resupply(None)]))
