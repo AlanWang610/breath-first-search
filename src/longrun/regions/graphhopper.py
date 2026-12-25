@@ -36,6 +36,8 @@ import json
 import os
 import re
 import shutil
+import socket
+import sys
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -381,12 +383,13 @@ def run_import(
     graph = launch.graph
     settle(graph)
     # A folder of its own for each run: an importer whose build was killed may still be writing.
+    # The config beside it says whose it is, so that the next build can tell (`_is_over`).
     beside = graph.with_name(f"{graph.name}{BUILDING}{os.getpid()}")
     config = beside.with_name(f"{beside.name}.yml")
     graph.parent.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(beside, ignore_errors=True)
     try:
-        config.write_text(_relocated(launch.config, beside), encoding="utf-8")
+        config.write_text(_owned(_relocated(launch.config, beside)), encoding="utf-8")
         code = run([str(config) if arg == str(launch.config) else arg for arg in launch.argv])
         if code or not is_finished(beside):
             stays = ". The graph before it stays" if is_finished(graph) else ""
@@ -404,8 +407,8 @@ def run_import(
         beside.replace(graph)
         shutil.rmtree(previous, ignore_errors=True)
     finally:
-        config.unlink(missing_ok=True)
         shutil.rmtree(beside, ignore_errors=True)
+        config.unlink(missing_ok=True)
     return graph
 
 
@@ -428,19 +431,67 @@ BUILDING, PREVIOUS = ".building-", ".previous"
 
 
 def settle(graph: Path) -> None:
-    """Put back the graph an interrupted replacement moved aside, and clear what it left."""
+    """Put back the graph an interrupted replacement moved aside, and clear what it left.
+
+    A build killed outright leaves a folder as big as the graph. It goes at the next build of
+    that graph, unless the process that was making it is still there.
+    """
     previous = graph.with_name(f"{graph.name}{PREVIOUS}")
     if is_finished(previous) and not is_finished(graph):
         shutil.rmtree(graph, ignore_errors=True)
         previous.replace(graph)
-    for left in graph.parent.glob(f"{graph.name}{BUILDING}*"):
+    # A folder before the config that says whose it is.
+    for left in sorted(graph.parent.glob(f"{graph.name}{BUILDING}*")):
         if _is_over(left):
-            shutil.rmtree(left) if left.is_dir() else left.unlink(missing_ok=True)
+            # One an orphaned importer has open cannot go on Windows, and does the next time.
+            shutil.rmtree(left, ignore_errors=True) if left.is_dir() else left.unlink(
+                missing_ok=True
+            )
+
+
+_OWNER = "# made by process {pid} on {host}, whose import this is\n"
+
+
+def _owned(config: str) -> str:
+    return _OWNER.format(pid=os.getpid(), host=socket.gethostname()) + config
 
 
 def _is_over(left: Path) -> bool:
-    """Whether the build that made this has gone. A day is longer than any import takes."""
+    """Whether the build that made this has gone: its process, or, where nothing says which that
+    was or it is another machine's, a day. No import takes that long."""
+    config = left if left.suffix == ".yml" else left.with_name(f"{left.name}.yml")
+    if config.exists():
+        said = re.match(
+            _OWNER.format(pid=r"(\d+)", host=re.escape(socket.gethostname())),
+            config.read_text(encoding="utf-8"),
+        )
+        # An import of this process's own has not begun when this is asked.
+        if said and (int(said[1]) == os.getpid() or not is_running(int(said[1]))):
+            return True
     return datetime.now(UTC).timestamp() - left.stat().st_mtime > 86_400
+
+
+def is_running(pid: int) -> bool:
+    """Whether there is a process of this number on this machine."""
+    if sys.platform == "win32":  # pragma: no cover - `os.kill(pid, 0)` ends a process there
+        import ctypes
+
+        kernel = ctypes.windll.kernel32
+        # SYNCHRONIZE, and a wait of nothing: it times out while the process runs.
+        handle = kernel.OpenProcess(0x00100000, False, pid)
+        if not handle:
+            return bool(kernel.GetLastError() == 5)  # Access denied: somebody else's.
+        try:
+            return bool(kernel.WaitForSingleObject(handle, 0) == 0x102)
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def _relocated(config: Path, graph: Path) -> str:

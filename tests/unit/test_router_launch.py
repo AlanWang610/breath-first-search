@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -416,6 +419,74 @@ def test_a_kill_between_the_two_renames_is_put_right(tree: Path) -> None:
     with pytest.raises(LaunchError, match="exited 1"):
         build_graph(_entry(), "new", java=Path("java"), run=_fake_import(1, []))
     assert graph_identity(graph) == "old"
+
+
+def _ended() -> int:
+    """The number of a process that has been and gone."""
+    child = subprocess.Popen([sys.executable, "-c", ""])
+    child.wait()
+    return child.pid
+
+
+def test_what_a_killed_build_left_goes_at_the_next_build(tree: Path) -> None:
+    """Review #55, minor 3. A killed build left a folder as big as the graph for a day, and its
+    config for ever."""
+    from longrun.regions.graphhopper import build_graph
+
+    running = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    made_by: dict[str, tuple[int | None, str]] = {
+        "dead": (_ended(), socket.gethostname()),
+        "alive": (running.pid, socket.gethostname()),
+        "elsewhere": (_ended(), "another-machine"),
+        "unsaid": (None, ""),
+    }
+    graph = build_graph(_entry(), "old", java=Path("java"), run=_fake_import(0, []))
+    graphs, name = graph.parent, graph.name
+
+    def leave() -> None:
+        for number, (pid, host) in enumerate(made_by.values()):
+            left = graphs / f"{name}.building-{number}"
+            left.mkdir(exist_ok=True)
+            (left / "edges").write_bytes(b"half")
+            owner = graphhopper._OWNER.format(pid=pid, host=host) if pid else ""
+            left.with_name(f"{left.name}.yml").write_text(f"{owner}graphhopper:\n", "utf-8")
+
+    def there() -> list[str]:
+        kinds = list(made_by)
+        found = {p.name.removeprefix(f"{name}.building-") for p in graphs.glob(f"{name}.b*")}
+        assert {f"{n.removesuffix('.yml')}.yml" for n in found} <= found, "a config goes last"
+        return [kinds[int(n)] for n in sorted(found) if not n.endswith(".yml")]
+
+    try:
+        leave()
+        assert there() == list(made_by)
+        build_graph(_entry(), "new", java=Path("java"), run=_fake_import(0, []))
+        assert there() == ["alive", "elsewhere", "unsaid"]
+        # Whose it is cannot be told, or is still running: a day is longer than any import.
+        for left in graphs.glob(f"{name}.building-*"):
+            os.utime(left, (0, 0))
+        build_graph(_entry(), "newer", java=Path("java"), run=_fake_import(0, []))
+        assert there() == []
+    finally:
+        running.kill()
+        running.wait()
+
+
+def test_another_build_of_the_same_region_leaves_a_running_one_be(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.regions.graphhopper import build_graph, settle
+
+    def run(argv: list[str], log: Path) -> int:
+        code = int(_fake_import(0, [])(argv, log))
+        making = graphhopper.graph_location(Path(argv[-1]))
+        with monkeypatch.context() as other:
+            other.setattr(graphhopper.os, "getpid", lambda: 0)
+            settle(making.with_name(making.name.split(".building-")[0]))
+        assert graphhopper.is_finished(making) and Path(argv[-1]).exists()
+        return code
+
+    build_graph(_entry(), "new", java=Path("java"), run=run)
 
 
 def test_a_graph_with_nothing_in_a_value_it_was_built_for_is_not_put_in_place(tree: Path) -> None:
