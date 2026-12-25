@@ -57,6 +57,14 @@ class RoutingPolicy(BaseModel):
     #: how far. Said on the plan, like the cost.
     opened: str | None = None
 
+    #: Names that nothing here has and were read as the one they can only be (ADR 0117). Said on
+    #: the plan for as long as it stays off that street.
+    read_as: list[str] = Field(default_factory=list)
+
+    #: What of the runner's own gave way when the line was drawn again: a point beside a locked
+    #: stretch, a lock an area was laid over (ADR 0118).
+    gave_way: list[str] = Field(default_factory=list)
+
     @property
     def areas(self) -> list[dict[str, Any]] | None:
         """The avoid list in the shape the router protocol takes: `None` when empty."""

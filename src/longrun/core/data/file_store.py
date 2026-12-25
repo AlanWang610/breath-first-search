@@ -114,6 +114,10 @@ class FileLayerStore:
         ]
         return ways[np.array(held, dtype=bool)]
 
+    def street_names(self, corridor: Corridor) -> list[str]:
+        ways = self.ways_in_corridor(corridor)
+        return sorted(set(ways["name"].dropna().astype(str))) if "name" in ways.columns else []
+
     def ways_beside(self, lines: Any, reach_deg: float) -> GeoDataFrame:
         frame = self._load("ways")
         found = frame.sindex.query(lines, predicate="dwithin", distance=reach_deg)[1]

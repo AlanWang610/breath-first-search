@@ -209,6 +209,18 @@ class PostGISLayerStore:
             ],
         )
 
+    def street_names(self, corridor: Corridor) -> list[str]:
+        """Every name a way in the corridor has, once each. A second or two for a metro area."""
+        table = self._require_table("ways")
+        with self._conn.cursor() as cur:
+            cur.execute(
+                f"SELECT DISTINCT tags->>'name' FROM {table} "
+                f"WHERE ST_Intersects({GEOM_COLUMN}, ST_GeomFromText(%s, {WGS84})) "
+                "AND tags->>'name' IS NOT NULL",
+                [corridor_polygon(corridor).wkt],
+            )
+            return sorted(name for (name,) in cur.fetchall())
+
     def ways_beside(self, lines: Any, reach_deg: float) -> GeoDataFrame:
         """Ways within reach of any line, by a lookup in the index for each.
 

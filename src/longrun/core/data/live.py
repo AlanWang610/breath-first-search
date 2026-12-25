@@ -190,6 +190,9 @@ class RegionLayerStore:
         be most of a metro area."""
         return self._ways().ways_named(corridor, words)
 
+    def street_names(self, corridor: Corridor) -> list[str]:
+        return self._ways().street_names(corridor)
+
     def ways_beside(self, lines: Any, reach_deg: float) -> GeoDataFrame:
         return self._ways().ways_beside(lines, reach_deg)
 

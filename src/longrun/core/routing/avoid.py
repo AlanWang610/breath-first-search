@@ -48,6 +48,10 @@ are, the frontage roads beside them included, and `core/data/street_names` how a
 spelled. All of them are closed, in every town between the start and the finish, and the plan
 says which: the note is how a runner who meant one of them finds out.
 
+**A name spelled wrong is read as the one it can only be** (ADR 0117). Where nothing here has the
+name, and one street does within a letter or two of it (`street_near`), that street is closed
+and the plan says so; otherwise the note names the nearest there are.
+
 Rounding is `detour.round_coordinates` at `AREA_PRECISION`, and sharing it is not cosmetic:
 an avoid-area travels inside `custom_model`, which `CachedRouter` hashes into its key, and
 M5.13 is the milestone that was spent finding out what unrounded coordinates do to a cache
@@ -90,6 +94,13 @@ MAX_STREET_KM = 600.0
 #: along as far (`plan.avoided.reach_m`).
 NAME_SEARCH_M = 3000.0
 
+
+#: How far around the run the names are read for one that is spelled wrong. Past it a street is not
+#: one of "here", and every name of a whole metro area is a question of seconds.
+NAMES_READ_M = 20_000.0
+
+#: How the statement begins that a name was read as another.
+READ_AS_SAID = "Avoiding "
 
 #: What Nominatim calls ground that has a name of its own, so that a street called after it does
 #: not make a street of it.
@@ -155,10 +166,63 @@ def polygons_for_names(
                 said = f"{close.said}. That is within {NAME_SEARCH_M / 1000:g} km: {said}"
         if found is None and said is None:
             found, said = _place_area(name, ctx, near, reach_m, id_, streets=searched)
+            if found is None and searched and said.startswith(_NOT_HERE):
+                other, why = _read_as(name, ctx, near, reach_m, id_, home)
+                if other is not None:
+                    found, said = other.areas, other.said
+                    notes.append(why)
+                    name = other.name
+                else:
+                    said += why
         unhonoured = " was not honoured" if found is None else ""
         notes.append(f"avoid {name!r}{unhonoured}: {said}")
         areas.extend(found or [])
     return areas, notes
+
+
+class _ReadAs(NamedTuple):
+    name: str
+    areas: list[dict[str, Any]]
+    said: str
+
+
+def _read_as(
+    name: str,
+    ctx: ScorerContext,
+    near: Sequence[LatLon],
+    reach_m: float,
+    area_id: str,
+    home: Sequence[LatLon],
+) -> tuple[_ReadAs | None, str]:
+    """The street `name` can only be, closed, and the sentence that says so; or None, and which
+    names here are the nearest to it.
+
+    Each area says the name it was read as in `asked`, which is what the plan goes by from then
+    on (`plan.avoided.as_on_the_map`), and the runner's own in `typed`.
+    """
+    from longrun.core.routing.street_near import meant, nearest
+
+    here = ctx.layers.street_names(ground(near, min(reach_m, NAMES_READ_M)))
+    if (one := meant(name, here)) is not None:
+        found = street_area(one.name, ctx, near, area_id=area_id, reach_m=reach_m, home=home)
+        if found.areas:
+            areas = [
+                {**area, "properties": {**area["properties"], "typed": name}}
+                for area in found.areas
+            ]
+            how = (
+                "and that is the same name written another way"
+                if one.letters == 0
+                else "and that is the only name here within a letter or two of it"
+            )
+            return _ReadAs(one.name, areas, str(found.said)), (
+                f"{READ_AS_SAID}{name!r} was read as {one.name}: no street near this run has the "
+                f"name you gave, {how}."
+            )
+    like = nearest(name, here)
+    if not like:
+        return None, ". No street here has a name like it"
+    return None, f". The nearest names here are {', '.join(like)}"
 
 
 def not_honoured(name: str, policy: RoutingPolicy) -> str | None:
@@ -166,7 +230,8 @@ def not_honoured(name: str, policy: RoutingPolicy) -> str | None:
 
     Asked of the areas and not of the notes: a name past the lookup cap has neither.
     """
-    if any((a.get("properties") or {}).get("asked") == name for a in policy.avoid_polygons):
+    closed = [a.get("properties") or {} for a in policy.avoid_polygons]
+    if any(name in (each.get("asked"), each.get("typed")) for each in closed):
         return None
     said = [note for note in policy.notes if note.startswith(f"avoid {name!r}")]
     return said[0] if said else f"avoid {name!r} was not honoured: it was not looked up"
@@ -184,6 +249,10 @@ def ground(near: Sequence[LatLon], buffer_m: float) -> Corridor:
 def _title(place: Place) -> str:
     """What a place is called, without where it is."""
     return place.name.partition(",")[0].strip()
+
+
+#: How the reason begins where no street and no place here has the name.
+_NOT_HERE = "no street called "
 
 
 def _place_area(
@@ -211,7 +280,7 @@ def _place_area(
 
     if not near:
         return None, "the run has no point yet for it to be near, so it was not avoided"
-    none = f"no street called {name} was found near this route, so it was not avoided"
+    none = f"{_NOT_HERE}{name} was found near this route, so it was not avoided"
     if streets and says_a_street(name):
         return None, none
     if not streets:
@@ -542,6 +611,7 @@ __all__ = [
     "ground",
     "loosened",
     "not_honoured",
+    "READ_AS_SAID",
     "polygons_for_names",
     "street_area",
     "without_streets",
