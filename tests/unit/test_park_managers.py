@@ -154,7 +154,12 @@ def test_two_names_are_two_managers_even_where_a_reader_knows_better() -> None:
 
 
 @pytest.mark.parametrize(
-    "said", [None, "", " ", "Unknown", "Unknown Joint Holder", "Private", "12"]
+    "said",
+    [
+        *(None, "", " ", "Unknown", "Unknown Joint Holder", "Private", "12"),
+        # A kind of ground, or a department of any city: PAD-US has each in these six regions.
+        *("DPW", "RPD", "Mixed Ownership", "PRIVATE LANDOWNER", "County Parks", "Library"),
+    ],
 )
 def test_a_manager_nobody_names_leaves_a_class_that_nothing_may_answer_for(
     said: str | None,

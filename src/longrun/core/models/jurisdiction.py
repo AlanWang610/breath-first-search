@@ -81,19 +81,25 @@ FEDERAL_AGENCY_TYPE = "FED"
 #: park managed by nobody-in-particular must not become a jurisdiction an adapter can claim.
 UNKNOWN_AGENCY_CODES = frozenset({"", "UNK", "UNKL", "UNKN", "OTHR", "UNKNOWN"})
 
-#: What `Loc_Mang` holds where it says what sort of owner a park has and not who. Read off the
-#: six built regions and the federal rows (2026-12-25); `Unknown ...` in any form is matched by
-#: its first word.
+#: What `Loc_Mang` holds where it says what sort of owner a park has and not who, or which
+#: department and not whose: `DPW` would be the same body in every city that has one. Read off
+#: the six built regions and the federal rows (2026-12-25); `Unknown ...` in any form is matched
+#: by its first word.
 UNNAMED_MANAGERS = frozenset(
     {
         "city",
         "commonwealth",
         "community-group-nonprofit",
         "county",
+        "county-parks",
+        "dpw",
         "federal",
         "joint",
+        "library",
         "local",
         "local-government",
+        "mixed",
+        "mixed-ownership",
         "n-a",
         "na",
         "nan",
@@ -102,8 +108,13 @@ UNNAMED_MANAGERS = frozenset(
         "other",
         "private",
         "private-individual",
+        "private-landowner",
         "private-owner",
+        "prns",
         "public",
+        "public-works",
+        "recreation-and-park",
+        "rpd",
         "state",
         "u-s-federal-government",
         "unk",
