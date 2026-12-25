@@ -53,7 +53,12 @@ WAYS: list[dict[str, Any]] = [
     {
         "way_id": 1,
         "geometry": LineString([(-122.3937, 37.7955), (-122.3900, 37.7955)]),
-        "tags": {"highway": "residential", "maxspeed": "25 mph", "sidewalk": "both"},
+        "tags": {
+            "highway": "residential",
+            "maxspeed": "25 mph",
+            "sidewalk": "both",
+            "name": "Pier St.",
+        },
     },
     {
         "way_id": 2,
@@ -244,6 +249,31 @@ def test_the_same_ways_are_in_the_corridor(
     # or two stores that both return nothing would agree perfectly and prove nothing.
     assert {1, 2, 3} <= from_db
     assert 9 not in from_db
+
+
+def test_the_same_ways_are_found_by_name(
+    postgis_store: PostGISLayerStore, file_store: FileLayerStore, route: Route
+) -> None:
+    window = corridor(route)
+    stores = (postgis_store, file_store)
+
+    def found(*words: str) -> list[set[int]]:
+        return [_ids(store.ways_named(window, words), "way_id") for store in stores]
+
+    assert found("pier") == found("pier", "st") == [{1}, {1}]
+    assert found("pier", "avenue") == [set(), set()], "every word, not any"
+
+
+def test_the_same_ways_are_beside_a_line(
+    postgis_store: PostGISLayerStore, file_store: FileLayerStore
+) -> None:
+    lines = [WAYS[0]["geometry"], WAYS[2]["geometry"]]
+    beside = [
+        _ids(store.ways_beside(lines, 0.0001), "way_id") for store in (postgis_store, file_store)
+    ]
+
+    assert beside[0] == beside[1]
+    assert {1, 3} <= beside[0] and 9 not in beside[0]
 
 
 def test_way_tags_survive_the_jsonb_round_trip(

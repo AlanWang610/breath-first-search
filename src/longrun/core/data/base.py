@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from datetime import date, datetime
 
     from geopandas import GeoDataFrame
+    from numpy.typing import NDArray
 
     from longrun.core.models.features import FeatureKind, FeatureSet
     from longrun.core.models.geometry import BBox, Corridor, Route
@@ -32,6 +33,18 @@ class LayerStore(Protocol):
 
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         """OSM ways with tags intersecting the corridor."""
+        ...
+
+    def ways_named(self, corridor: Corridor, words: Sequence[str]) -> GeoDataFrame:
+        """OSM ways in the corridor that could be called something with all of `words` in it.
+
+        At least those: a store may give more, and the caller compares the names. For a street
+        looked for over a whole region, where every way in it is a million rows (scope 6.4).
+        """
+        ...
+
+    def ways_beside(self, lines: NDArray[Any], reach_deg: float) -> GeoDataFrame:
+        """OSM ways that come within `reach_deg` degrees of any of these WGS84 lines."""
         ...
 
     def points_in_corridor(

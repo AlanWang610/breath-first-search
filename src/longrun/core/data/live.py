@@ -29,6 +29,7 @@ from longrun.core.data.timetable import TimetableSlice, _Index, board
 from longrun.core.geo.segments import corridor_polygon
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Sequence
     from datetime import datetime
 
     from geopandas import GeoDataFrame
@@ -75,6 +76,19 @@ class RegionLayerStore:
 
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._clip("ways", corridor_polygon(corridor))
+
+    def ways_named(self, corridor: Corridor, words: Sequence[str]) -> GeoDataFrame:
+        """Asked of the database each time and not held: a few hundred rows of a box that may
+        be most of a metro area."""
+        return self._ways().ways_named(corridor, words)
+
+    def ways_beside(self, lines: Any, reach_deg: float) -> GeoDataFrame:
+        return self._ways().ways_beside(lines, reach_deg)
+
+    def _ways(self) -> PostGISLayerStore:
+        if not self.has_layer("ways"):
+            raise LayerNotFound(f"region {self.region!r} loaded no 'ways' layer")
+        return self._db
 
     def points_in_corridor(
         self, corridor: Corridor, kinds: list[str], layer: str = "amenities"

@@ -43,7 +43,7 @@ from longrun.core.routing.lts import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from geopandas import GeoDataFrame
 
@@ -177,6 +177,40 @@ class PostGISLayerStore:
 
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._intersecting("ways", corridor_polygon(corridor).wkt)
+
+    def ways_named(self, corridor: Corridor, words: Sequence[str]) -> GeoDataFrame:
+        """The corridor's ways whose name or ref has every one of `words` in it somewhere."""
+        table = self._require_table("ways")
+        # Full stops out and case aside, which is how the caller will compare what comes back.
+        said = "replace(lower(concat_ws(' ', tags->>'name', tags->>'ref')), '.', '')"
+        return self._rows(
+            f"SELECT way_id, tags, ST_AsBinary({GEOM_COLUMN}) AS wkb FROM {table} "
+            f"WHERE ST_Intersects({GEOM_COLUMN}, ST_GeomFromText(%s, {WGS84}))"
+            + f" AND strpos({said}, %s) > 0" * len(words)
+            + " ORDER BY way_id",
+            [corridor_polygon(corridor).wkt, *(word.lower() for word in words)],
+        )
+
+    def ways_beside(self, lines: Any, reach_deg: float) -> GeoDataFrame:
+        """Ways within reach of any line, by a lookup in the index for each.
+
+        Lateral, because the server cannot guess how few that finds: joined, it read the whole
+        table instead and took five seconds for what takes a quarter of one.
+        """
+        table = self._require_table("ways")
+        return self._rows(
+            "WITH line AS MATERIALIZED "
+            f"(SELECT ST_GeomFromWKB(wkb, {WGS84}) AS geom FROM unnest(%s::bytea[]) AS given(wkb)) "
+            "SELECT DISTINCT ON (way_id) found.* FROM line CROSS JOIN LATERAL "
+            f"(SELECT way_id, tags, ST_AsBinary(w.{GEOM_COLUMN}) AS wkb FROM {table} w "
+            f"WHERE ST_DWithin(w.{GEOM_COLUMN}, line.geom, %s) OFFSET 0) found ORDER BY way_id",
+            [[bytes(line) for line in shapely.to_wkb(lines)], reach_deg],
+        )
+
+    def _rows(self, sql: str, params: list[Any]) -> GeoDataFrame:
+        with self._conn.cursor() as cur:
+            cur.execute(sql, params)
+            return _to_geodataframe(cur.fetchall(), ["way_id", "tags", "wkb"], spread=False)
 
     def points_in_corridor(
         self, corridor: Corridor, kinds: list[str], layer: str = "amenities"

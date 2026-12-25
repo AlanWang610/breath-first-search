@@ -94,6 +94,22 @@ class FileLayerStore:
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._clip("ways", corridor_polygon(corridor))
 
+    def ways_named(self, corridor: Corridor, words: Sequence[str]) -> GeoDataFrame:
+        """The corridor's ways whose name or ref has every one of `words` in it somewhere."""
+        ways = self.ways_in_corridor(corridor)
+        said = np.full(len(ways), "", dtype=object)
+        for column in ("name", "ref"):
+            if column in ways.columns:
+                said = said + " " + ways[column].fillna("").astype(str).to_numpy(dtype=object)
+        folded = [text.lower().replace(".", "") for text in said]
+        held = [all(word.lower() in text for word in words) for text in folded]
+        return ways[np.array(held, dtype=bool)]
+
+    def ways_beside(self, lines: Any, reach_deg: float) -> GeoDataFrame:
+        frame = self._load("ways")
+        found = frame.sindex.query(lines, predicate="dwithin", distance=reach_deg)[1]
+        return frame.iloc[np.unique(found)]
+
     def points_in_corridor(
         self, corridor: Corridor, kinds: list[str], layer: str = "amenities"
     ) -> GeoDataFrame:
