@@ -78,6 +78,9 @@ class ToolCall(BaseModel):
     elapsed_s: float = Field(ge=0)
     args_hash: str | None = None
     cached: bool = False
+    #: When a cached answer was given (UTC), where it is past the age it is believed for and was
+    #: used because nobody would give another. `None` on every other call.
+    as_of: str | None = None
 
 
 class Manifest(BaseModel):

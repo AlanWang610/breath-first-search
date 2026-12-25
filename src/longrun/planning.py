@@ -28,6 +28,7 @@ from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraint
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
 from longrun.core.routing.base import RouterUnavailable
 from longrun.core.routing.spurs import without_spurs
+from longrun.core.scorers.evidence import unanswered
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
@@ -881,16 +882,27 @@ def run_plan(
             if shared["drawn_with"] is not None:
                 shared["drawn_with"] = checked.settled(drawn)
             for candidate in (without_spurs(line, request.via) for line in lines[:alternatives]):
-                others.append(
-                    plan_route(
-                        request,
-                        ctx,
-                        route=candidate,
-                        snapshot=where.snapshot,
-                        max_rounds=0,
-                        **shared,
-                    )
+                other = plan_route(
+                    request,
+                    ctx,
+                    route=candidate,
+                    snapshot=where.snapshot,
+                    max_rounds=0,
+                    **shared,
                 )
+                if other.plan is not None and (
+                    silent := unanswered(
+                        outcome.plan.results,
+                        outcome.plan.segments,
+                        other.plan.results,
+                        other.plan.segments,
+                    )
+                ):
+                    other.plan.manifest.degradation.append(
+                        "not to be compared with the main line on "
+                        f"{', '.join(silent)}: no answer for this one, or less of one"
+                    )
+                others.append(other)
     return Ran(outcome, drawn, others)
 
 

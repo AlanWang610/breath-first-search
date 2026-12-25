@@ -162,6 +162,13 @@ class SqliteCache:
         """`get`, however old the answer is: for `peek`, whose caller will not ask again."""
         return self._read(tool, key, day, any_age=True)
 
+    def stored_at(self, tool: str, key: str, day: str) -> str | None:
+        """When an answer was put here, in UTC, for one that is used past its age."""
+        row = self._conn.execute(
+            "SELECT stored_at FROM cache WHERE tool=? AND args_hash=? AND day=?", (tool, key, day)
+        ).fetchone()
+        return None if row is None else str(row[0])
+
     def _read(self, tool: str, key: str, day: str, *, any_age: bool) -> Any | None:
         # Days are ISO dates, so they compare as text; `STATIC_DAY` sorts after every one and
         # is excluded by name.
@@ -252,6 +259,10 @@ class RoutedCache:
         room = self._to(tool)
         return getattr(room, "kept", room.get)(tool, args_hash, day)
 
+    def stored_at(self, tool: str, args_hash: str, day: str) -> str | None:
+        found = getattr(self._to(tool), "stored_at", None)
+        return None if found is None else found(tool, args_hash, day)
+
     def put(self, tool: str, args_hash: str, day: str, value: Any) -> None:
         self._to(tool).put(tool, args_hash, day, value)
 
@@ -270,6 +281,9 @@ def fetch(cache: Cache, tool: str, args: Any, day: date | str, producer: Callabl
     producer would be re-called on every subsequent request — spending budget and, offline,
     raising `CacheMiss` for a key that was recorded. Callers that mean "no data here" return
     a structured empty payload, which is also what makes the absence reportable.
+
+    An answer too old to be believed is still the last one there is when nobody will give
+    another: it is used, and the call is logged with when it was given, for the sheet to say.
     """
     key = args_hash(args)
     day_str = day.isoformat() if isinstance(day, date) else str(day)
@@ -278,7 +292,14 @@ def fetch(cache: Cache, tool: str, args: Any, day: date | str, producer: Callabl
     if hit is not None:
         _record(cache, tool, key, started, cached=True)
         return hit
-    value = producer()
+    try:
+        value = producer()
+    except Exception:
+        old = _aged(cache, tool, key, day_str)
+        if old is None:
+            raise
+        _record(cache, tool, key, started, cached=True, as_of=old[1])
+        return old[0]
     if value is None:
         raise ValueError(
             f"{tool} producer returned None; return a structured empty payload instead, "
@@ -287,6 +308,15 @@ def fetch(cache: Cache, tool: str, args: Any, day: date | str, producer: Callabl
     cache.put(tool, key, day_str, value)
     _record(cache, tool, key, started, cached=False)
     return value
+
+
+def _aged(cache: Cache, tool: str, key: str, day: str) -> tuple[Any, str] | None:
+    """An answer past its age and when it was given, or `None` when there never was one."""
+    kept, stored_at = (getattr(cache, name, None) for name in ("kept", "stored_at"))
+    if cache.offline or kept is None or stored_at is None:
+        return None
+    value, when = kept(tool, key, day), stored_at(tool, key, day)
+    return None if value is None or when is None else (value, when)
 
 
 @dataclass(frozen=True)
@@ -362,8 +392,14 @@ def answer(
     args: Any,
     day: date | str,
     producer: Callable[[], Any],
+    through: Callable[[Callable[[], Any]], Any] = lambda call: call(),
 ) -> Any:
-    """`fetch`, after `fetch_ahead`: a request that failed there fails here, unasked again."""
+    """`fetch`, after `fetch_ahead`: a request that failed there fails here, unasked again.
+
+    `through` is what stands between the plan and the service, and may refuse to ask it. Only
+    what the cache does not hold goes through it: a service that has gone does not take back
+    what it said.
+    """
     key = (tool, args_hash(args), day.isoformat() if isinstance(day, date) else str(day))
 
     def produce() -> Any:
@@ -371,7 +407,7 @@ def answer(
             raise failed[key]
         return producer()
 
-    return fetch(cache, tool, args, day, produce)
+    return fetch(cache, tool, args, day, lambda: through(produce))
 
 
 def peek(cache: Cache, tool: str, args: Any, day: date | str) -> Any | None:
@@ -401,7 +437,9 @@ def peek(cache: Cache, tool: str, args: Any, day: date | str) -> Any | None:
     return hit
 
 
-def _record(cache: Cache, tool: str, key: str, started: float, *, cached: bool) -> None:
+def _record(
+    cache: Cache, tool: str, key: str, started: float, *, cached: bool, as_of: str | None = None
+) -> None:
     """Log one trip through the door, hit or miss.
 
     A miss that *raised* - an offline `CacheMiss`, a dead endpoint, a budget refusal - is
@@ -419,5 +457,6 @@ def _record(cache: Cache, tool: str, key: str, started: float, *, cached: bool) 
             elapsed_s=time.perf_counter() - started,
             args_hash=key,
             cached=cached,
+            as_of=as_of,
         )
     )

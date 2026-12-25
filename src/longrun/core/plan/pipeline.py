@@ -339,9 +339,21 @@ def record_spend(manifest: Manifest, budget: Budget) -> None:
         ),
         **({"seconds": budget.latency_budget_s} if budget.latency_budget_s else {}),
     }
-    for note in budget.degradation:
+    for note in (*budget.degradation, *_past_their_age(manifest)):
         if note not in manifest.degradation:
             manifest.degradation.append(note)
+
+
+def _past_their_age(manifest: Manifest) -> list[str]:
+    """A line for each service whose old answers this plan had to go by, with their date."""
+    given: dict[str, list[str]] = {}
+    for call in manifest.tool_calls:
+        if call.as_of is not None:
+            given.setdefault(call.tool, []).append(call.as_of)
+    return [
+        f"{tool} did not answer this time; used what it said on {min(when)[:16]} UTC"
+        for tool, when in sorted(given.items())
+    ]
 
 
 def build_plan(

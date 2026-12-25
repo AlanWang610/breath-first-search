@@ -540,7 +540,12 @@ def _hung(exc: Exception) -> bool:
 
 
 def ask[T](ctx: ScorerContext, provider: str, call: Callable[[], T]) -> T:
-    """`call()`, unless `provider` has already gone silent `MAX_SILENCES` times this plan."""
+    """`call()`, unless `provider` has already gone silent `MAX_SILENCES` times this plan.
+
+    For what `fetch` is about to ask and never around it. Around it, a provider that failed two
+    new places took back what it had said of all the others, and the next line scored had no
+    weather at all (ADR 0090).
+    """
     failures, why = ctx.budget.silences.get(provider, (0, ""))
     if silent(ctx, provider):
         raise ProviderSilent(f"{provider} stopped answering during this plan ({why})")
@@ -784,6 +789,7 @@ def _nws_site(
         _producer(
             ctx, lambda: _get_json(f"{NWS_ROOT}/points/{site.lat},{site.lon}", None, headers)
         ),
+        lambda call: ask(ctx, "nws", call),
     )
     properties = (grid or {}).get("properties") or {}
     office = properties.get("gridId")
@@ -801,6 +807,7 @@ def _nws_site(
             ctx,
             lambda: _get_json(f"{NWS_ROOT}/gridpoints/{office}/{grid_x},{grid_y}", None, headers),
         ),
+        lambda call: ask(ctx, "nws", call),
     )
     # Five scorers ask for the forecast in every pass, and a gridpoint is a week of hours in
     # a dozen fields.
@@ -892,7 +899,13 @@ def _open_meteo_site(
         one = _open_meteo_day(site, ctx, day)
         try:
             payload = answer(
-                ctx.cache, missed or {}, one.tool, one.args, day, _producer(ctx, one.call)
+                ctx.cache,
+                missed or {},
+                one.tool,
+                one.args,
+                day,
+                _producer(ctx, one.call),
+                lambda call: ask(ctx, "open_meteo", call),
             )
         except BudgetExceeded:
             raise
@@ -970,6 +983,7 @@ def window_gap_entry(
         return None
     hours = [h.time for site in forecast.sites for h in site.hours]
     offset = timedelta(hours=forecast.utc_offset_hours)
+    failed = "; ".join(sorted({site.reason for site in forecast.sites if site.reason}))
     return CoverageEntry(
         source="open_meteo" if forecast.providers.get("open-meteo") else "nws",
         kind="forecast",
@@ -977,9 +991,33 @@ def window_gap_entry(
         reason=(
             f"hours were fetched but do not cover {missing} of {len(readings)} segments' "
             f"arrival times: they run local {min(hours) + offset:%Y-%m-%d %H:%M} to "
-            f"{max(hours) + offset:%Y-%m-%d %H:%M}"
+            f"{max(hours) + offset:%Y-%m-%d %H:%M}" + (f" ({failed})" if failed else "")
         ),
     )
+
+
+def _without_other_days(
+    sites: list[SiteForecast], window: tuple[datetime, datetime] | None
+) -> list[SiteForecast]:
+    """`sites`, less any hours that miss the plan entirely where another site's do not.
+
+    Each place on the line is read from the nearest site that has hours, and this week's at
+    that site hid the plan's own at the next one along.
+    """
+    if window is None or not any(site.hours and site.covers(window) for site in sites):
+        return sites
+    first, last = window
+    return [
+        site
+        if not site.hours
+        or any(first <= hour.time <= last for hour in site.hours)
+        or site.covers(window)
+        else SiteForecast(
+            site=site.site,
+            reason=site.reason or f"{site.provider} has no hours for the day of the plan",
+        )
+        for site in sites
+    ]
 
 
 def route_forecast(
@@ -1021,7 +1059,7 @@ def route_forecast(
     missed: Failed | None = None
 
     def from_nws(site: ForecastSite) -> SiteForecast:
-        return ask(ctx, "nws", lambda: _nws_site(site, ctx, day, refused))
+        return _nws_site(site, ctx, day, refused)
 
     def from_open_meteo(site: ForecastSite) -> SiteForecast:
         nonlocal missed
@@ -1035,7 +1073,7 @@ def route_forecast(
                 if not _held_by_nws(each, ctx, day, window)
             ]
             missed = fetch_ahead(ctx.cache, ahead, ctx.budget.spend_api_call)
-        return ask(ctx, "open_meteo", lambda: _open_meteo_site(site, ctx, days, missed))
+        return _open_meteo_site(site, ctx, days, missed)
 
     providers = (from_nws, from_open_meteo)
     results: list[SiteForecast] = []
@@ -1071,14 +1109,15 @@ def route_forecast(
                 continue
             reasons.append(candidate.reason or "no hours returned")
 
+        why = "; ".join(dict.fromkeys(reasons))
         results.append(
-            answered
+            answered.model_copy(update={"reason": why or answered.reason})
             if answered is not None
-            else SiteForecast(site=site, reason="; ".join(reasons) or "no provider answered")
+            else SiteForecast(site=site, reason=why or "no provider answered")
         )
 
     return RouteForecast(
-        sites=results,
+        sites=_without_other_days(results, window),
         spacing_m=spacing_m,
         utc_offset_hours=offset,
         utc_offset_source=how,

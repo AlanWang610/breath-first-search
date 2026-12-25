@@ -113,6 +113,29 @@ first objection was the right one, so an entry is filed under every raster's nam
 time, the buildings' vintage, the grid and the settings, and nothing is kept where one of those
 cannot be named.
 
+### A line is never taken for one nobody could check (2026-12-25)
+
+A Phoenix loop at noon on 15 July had 693 hard heat flags. Round 4 took a detour with none, because
+the detour had no weather. Open-Meteo had failed at two places the detour had moved to, and a
+provider that fails twice was not asked again in that plan, *for anything*: not for the eight
+places whose hours were already in the cache. NWS answered in its place, with this week's hours.
+
+* **A line, a detour or a start hour replaces the one that stands only if every scorer that
+  answered for that one answered for it too** (`core/scorers/evidence.py`). One that has no result,
+  no reading of any segment, or a question it was asked and got nothing for has not answered. Nor
+  has one whose whole gain in hard flags is ground it could not read. Where nothing qualifies the
+  line stays, and the sheet says a way round was found that could not be checked, and by whom.
+* **What stops at a provider that has gone is the asking.** The cache is read first.
+* **An answer past its three hours that nobody will renew is used, and dated on the sheet.** It was
+  dropped, which made a service that is down worse than one that was never asked again.
+* **An hour the forecast does not reach is not a cool hour.** The start-time sweep gave it no heat,
+  and the choice took no heat for 0 C. Hours are compared where all of them were measured.
+* `--alternatives` scores its lines and compares nothing. One that was measured on less says so.
+
+`core/scorers/kept.py` holds the same rule for one line scored twice, by a refresh or an edit: what
+raised a flag has to have answered again before the flag goes. It keeps the flag, because the
+ground is the same; here the ground is not, so what is kept is the line.
+
 ## What was measured
 
 On 2026-12-25, on a 24-core machine that other work kept at a load of 17 to 39. Each run is a new

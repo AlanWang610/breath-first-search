@@ -131,3 +131,34 @@ def test_an_old_answer_about_a_day_to_come_is_asked_for_again(tmp_path: Path) ->
     with SqliteCache(path) as cache:
         assert fetch(cache, "t", {}, ahead, lambda: "new") == "new"
         assert fetch(cache, "t", {}, ahead, lambda: "newer") == "new"
+
+
+def test_an_old_answer_nobody_will_renew_is_used_and_dated(tmp_path: Path) -> None:
+    """The service is down, and what it said this morning is still the last thing it said."""
+    from longrun.core.data.cache import args_hash
+    from longrun.core.models.context import Budget
+    from longrun.core.models.plan import Manifest
+    from longrun.core.plan.pipeline import record_spend
+
+    ahead = datetime.now(UTC).date() + timedelta(days=5)
+
+    def down() -> Any:
+        raise ConnectionError("down")
+
+    with SqliteCache(tmp_path / "cache.sqlite") as cache:
+        fetch(cache, "nws.gridpoints", {}, ahead, lambda: "this morning's")
+        when = "2026-12-20 03:30:00"
+        cache._conn.execute("UPDATE cache SET stored_at = ?", (when,))
+        cache.calls.clear()
+        failed = fetch_ahead(cache, [Ahead("nws.gridpoints", {}, ahead, down)], lambda: None)
+        assert answer(cache, failed, "nws.gridpoints", {}, ahead, _never) == "this morning's"
+        assert [(c.cached, c.as_of) for c in cache.calls] == [(True, when)]
+        # Not renewed, so it is still old and is asked for again by the next plan.
+        assert cache.stored_at("nws.gridpoints", args_hash({}), ahead.isoformat()) == when
+        with pytest.raises(ConnectionError):
+            fetch(cache, "nws.gridpoints", {"other": 1}, ahead, down)
+        manifest = Manifest(tool_calls=list(cache.calls))
+    record_spend(manifest, Budget())
+    assert manifest.degradation == [
+        "nws.gridpoints did not answer this time; used what it said on 2026-12-20 03:30 UTC"
+    ]

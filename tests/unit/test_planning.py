@@ -276,7 +276,13 @@ def _gpx(tmp_path: Path) -> Path:
 
 def _flag_the_middle(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every scorer as it is, and one more complaint about the street `_gpx` runs along."""
-    from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+    from longrun.core.models.measurement import (
+        Flag,
+        FlagKind,
+        ScorerResult,
+        SegmentMeasurement,
+        Tier,
+    )
     from longrun.core.plan import pipeline
 
     real = pipeline.run_scorers
@@ -300,7 +306,9 @@ def _flag_the_middle(monkeypatch: pytest.MonkeyPatch) -> None:
             )
             for s in on_it
         ]
-        return [*results, ScorerResult(name="street", flags=flags)]
+        # It looked at all of it, so a line it has nothing to say of is a clean one (ADR 0090).
+        rows = [SegmentMeasurement(segment_id=s.id, values={"on_it": s in on_it}) for s in segments]
+        return [*results, ScorerResult(name="street", flags=flags, measurements=rows)]
 
     monkeypatch.setattr(pipeline, "run_scorers", flagged)
 

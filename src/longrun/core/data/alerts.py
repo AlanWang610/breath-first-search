@@ -206,10 +206,14 @@ def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date, failed: Fail
         return one.call()
 
     try:
-        payload = ask(
-            ctx,
-            "nws_alerts",
-            lambda: answer(ctx.cache, failed, one.tool, one.args, day, produce),
+        payload = answer(
+            ctx.cache,
+            failed,
+            one.tool,
+            one.args,
+            day,
+            produce,
+            lambda call: ask(ctx, "nws_alerts", call),
         )
     except Exception as exc:  # noqa: BLE001 - one site's failure is not the route's
         return SiteAlerts(site=site, reason=_describe(exc))

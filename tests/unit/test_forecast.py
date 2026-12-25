@@ -745,3 +745,54 @@ def test_a_provider_with_nothing_for_one_place_is_still_asked_about_the_next(
         forecast = route_forecast(_route(points=60), _ctx(tmp_path, cache), DAY)
 
     assert sum("weather.gov" in url for url in asked) == len(forecast.sites)
+
+
+def test_a_provider_that_goes_does_not_take_back_what_it_said(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two new places Open-Meteo would not answer for took the weather off the whole line, and
+    693 hard heat flags with it. NWS had hours, for this week and not for July (ADR 0090)."""
+    import httpx
+
+    up = True
+
+    def get(url: str, params: Any, headers: Any) -> Any:
+        if "/points/" in url:
+            return {"properties": {"gridId": "PSR", "gridX": 1, "gridY": len(url)}}
+        if "weather.gov" in url:
+            hours = [{"validTime": "2026-12-25T00:00:00+00:00/PT24H", "value": 10.0}]
+            return {"properties": {"temperature": {"uom": "wmoUnit:degC", "values": hours}}}
+        if not up:
+            raise httpx.ConnectError("gone")
+        times = [f"2026-09-12T{hour:02d}:00" for hour in range(24)]
+        return {"hourly": {"time": times, "temperature_2m": [41.0] * 24}}
+
+    monkeypatch.setattr("longrun.core.data.forecast._get_json", get)
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "test agent")
+    line = _route(points=60)
+    # The same line with its second half two kilometres north: some places held, some new.
+    half = len(line.points) // 2
+    detour = line.model_copy(
+        update={
+            "points": [
+                p if i < half else p.model_copy(update={"lat": p.lat + 0.02})
+                for i, p in enumerate(line.points)
+            ]
+        }
+    )
+    with SqliteCache() as cache:
+        ctx = _ctx(tmp_path, cache)
+        ctx.utc_offset_hours = -7.0
+        etas = [NOON - timedelta(hours=2), NOON]
+        assert route_forecast(line, ctx, DAY, etas=etas).providers.keys() == {"open-meteo"}
+        up = False
+        forecast = route_forecast(detour, ctx, DAY, etas=etas)
+
+    held = [s for s in forecast.sites if s.provider == "open-meteo"]
+    assert len(held) >= 3 and len(forecast.sites) - len(held) >= MAX_SILENCES
+    # This week's hours at the new places do not stand between them and the plan's own.
+    for point in detour.points:
+        reading = forecast.at_distance(point.cum_dist_m, NOON)
+        assert reading is not None and reading.temp_c == 41.0
+    said = " ".join(str(entry) for entry in forecast.coverage())
+    assert "ConnectError" in said and f"{len(held)} of {len(forecast.sites)} sites" in said

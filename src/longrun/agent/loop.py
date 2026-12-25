@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -52,6 +52,7 @@ from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
 from longrun.core.routing.hills import CheckedHills
 from longrun.core.routing.spurs import without_spurs
+from longrun.core.scorers.evidence import unanswered
 from longrun.core.verify.checks import MAX_MISS_M
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -309,6 +310,12 @@ def plan_route(
                 original=None,
                 otherwise=late,
             )
+            if moved is not None and (silent := _silent(scored, moved)):
+                ctx.budget.note(
+                    f"a start at {choice.start:%H:%M} was not taken, because it could not be "
+                    f"checked: {', '.join(silent)} had no answer for it"
+                )
+                moved = None
         if moved is None:
             search.start_choice = None
             return False
@@ -1049,6 +1056,7 @@ def _arbitrate(
         score_candidate("original", pad.results, pad.segments, total),
     ]
     scoredby: dict[str, ScoredRoute] = {}
+    unchecked: dict[str, None] = {}
     before = _failed_checks(scored)
     for index, candidate in enumerate(candidates):
         label = f"alternative {index + 1}"
@@ -1063,16 +1071,22 @@ def _arbitrate(
             standing=scored,
             original=pad.route,
         )
-        # Scope 7.9: a line that fails a check this one passes is not an improvement, and
-        # one whose scorers ran out of time or calls only *looks* clean.
+        # Scope 7.9: a line that fails a check this one passes is not an improvement.
         if pass_result is None or _failed_checks(pass_result) - before:
             continue
-        scoredby[label] = pass_result
-        field.append(
-            score_candidate(
-                label, pass_result.results, pass_result.segments, pass_result.route.length_m
-            )
+        entry = score_candidate(
+            label, pass_result.results, pass_result.segments, pass_result.route.length_m
         )
+        # And one that a scorer got no answer for only *looks* clean.
+        if silent := _silent(scored, pass_result):
+            if entry.tier_key() < field[0].tier_key():
+                unchecked.update(dict.fromkeys(silent))
+            continue
+        scoredby[label] = pass_result
+        field.append(entry)
+
+    if unchecked and len(field) == 1:
+        ctx.budget.note(_unchecked(span, unchecked))
 
     if len(field) == 1:
         assert pad.route is not None
@@ -1163,7 +1177,8 @@ def _score_in_time(
             manifest=manifest,
             original=original,
         )
-        if not _half_scored(standing, scored, ctx):
+        spent = ctx.budget.time_left_s <= 0 or ctx.budget.api_calls_used >= ctx.budget.api_calls_max
+        if not (spent and _silent(standing, scored)):
             return scored
     finally:
         ctx.budget.reserve_s = 0.0
@@ -1178,21 +1193,17 @@ def _failed_checks(scored: ScoredRoute) -> frozenset[int]:
     return frozenset(c.number for c in scored.verify.results if c.status == "failed")
 
 
-def _half_scored(before: ScoredRoute, after: ScoredRoute, ctx: ScorerContext) -> bool:
-    """Whether a spent budget, rather than a better line, is why `after` has fewer flags.
-
-    A scorer that ran and found nothing answered too: a line nobody checked for closures is
-    not as good as one that was checked and has none.
-    """
-    budget = ctx.budget
-    if budget.time_left_s > 0 and budget.api_calls_used < budget.api_calls_max:
-        return False
-    answered = {r.name for r in after.results if _answered(r)}
-    return any(_answered(r) and r.name not in answered for r in before.results)
+def _unchecked(span: tuple[float, float], silent: Iterable[str]) -> str:
+    start, end = (m / 1000.0 for m in span)
+    return (
+        f"a way round km {start:.1f} to {end:.1f} was found and not taken, because it could not "
+        f"be checked: {', '.join(silent)} had an answer for this line and none for that one"
+    )
 
 
-def _answered(result: ScorerResult) -> bool:
-    return bool(result.measurements or result.flags or any(c.checked for c in result.coverage))
+def _silent(standing: ScoredRoute, other: ScoredRoute) -> list[str]:
+    """Who answered for the line that stands and not for the one that would replace it."""
+    return unanswered(standing.results, standing.segments, other.results, other.segments)
 
 
 def _adopted(winner: str | None, field: list[Candidate]) -> str | None:
@@ -1270,6 +1281,9 @@ def _verify_rounds(
                 continue
             fails, failed = _failed_checks(tried), _failed_checks(scored)
             if number in fails or fails - failed:
+                continue
+            if silent := _silent(scored, tried):
+                ctx.budget.note(_unchecked(stretch.widest, silent))
                 continue
             assert pad.route is not None
             pad.attempts = carried(pad.attempts, pad.route, tried.route)

@@ -953,7 +953,7 @@ def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line
     empty = SimpleNamespace(
         name="closures", measurements=[], flags=[], coverage=[SimpleNamespace(checked=False)]
     )
-    standing = SimpleNamespace(results=[measured])
+    standing = SimpleNamespace(results=[measured], segments=[])
     budget = Budget(latency_budget_s=loop.WRITE_UP_S - 1.0)
     manifest = Manifest(degradation=["kept from before"])
     seen: list[float] = []
@@ -961,7 +961,7 @@ def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line
     def score_once(*args: Any, **kwargs: Any) -> Any:
         seen.append(budget.time_left_s)
         kwargs["manifest"].degradation.append("stopped scoring after 0 of 21")
-        return SimpleNamespace(results=[empty])
+        return SimpleNamespace(results=[empty], segments=[])
 
     monkeypatch.setattr(loop, "score_once", score_once)
     monkeypatch.setattr(loop, "_with_locks", lambda request, pad: request)

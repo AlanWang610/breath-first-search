@@ -219,10 +219,14 @@ def _site_hours(
             return one.call()
 
         try:
-            payload = ask(
-                ctx,
-                "open_meteo.air_quality",
-                partial(answer, ctx.cache, failed, one.tool, one.args, day, producer),
+            payload = answer(
+                ctx.cache,
+                failed,
+                one.tool,
+                one.args,
+                day,
+                producer,
+                partial(ask, ctx, "open_meteo.air_quality"),
             )
         except BudgetExceeded:
             raise
