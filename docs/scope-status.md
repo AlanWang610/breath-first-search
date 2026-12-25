@@ -92,7 +92,7 @@ the 180 s, which it no longer does (ADR 0090).
 | A sentence becomes a verified route and a sheet | person | `plan --say` with no key says why and stops. `kc-say` replays a recorded reading |
 | A supplied GPX becomes one | met | FIX |
 | The example itself | met | SFSJ kept off the street by name, but 12 of 23 scorers ran. It now takes 138 s with all of them (ADR 0090), and "South El Camino Real" and its kind are avoided too |
-| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). An 80 km loop in Portland comes out at 73 km, for want of a wider graph |
+| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). Since Kansas City and Portland were widened (ADR 0122), 42 to 102 km between two places and an 80 km loop in each: ten runs, 125 to 171 s. At 80 and 100 km between two places no time is left to improve the first line, and each of the ten keeps a crossing of a busy road with no signal, named on its sheet. Boston is too small: a 40 km loop there comes out at 37 and one of 80 at 52 |
 | Anywhere in the United States | met | the default sources are national. A place in no region is refused, and told `longrun build-region AREA.geojson` |
 
 ## 2. Non-goals
@@ -140,12 +140,12 @@ refresh the scope sets.
 | Store | State | Evidence |
 |---|---|---|
 | Graph with LTS, foot and car profiles, weekly | met | six routers answer; crew drive times use the car profile |
-| OSM ways and tags, weekly | met | 1.7 million ways in the six regions, of 24 December. pyosmium, not osm2pgsql (ADR 0010) |
+| OSM ways and tags, weekly | met | 2.1 million ways in the six regions, of 24 December. pyosmium, not osm2pgsql (ADR 0010) |
 | HPMS volume, class, posted speed, yearly | met | 2025, six states. LIVE: "40 mph by the state's record (HPMS), no sign in OSM". Ozarks and slip roads take no speed from it, for want of signs to check it by |
 | Overture buildings, quarterly | met | all six regions, release of 16 December |
 | Places, weekly | met | all six, 23 thousand, the same release |
-| PAD-US, NHD, TIGER, yearly | met | 27 thousand, 85 thousand and 288 rows in the six regions |
-| GTFS, weekly | met | the Ozarks have none to load. Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
+| PAD-US, NHD, TIGER, yearly | met | 42 thousand, 113 thousand and 395 rows in the six regions |
+| GTFS, weekly | met | the Ozarks have none to load. Every active feed without a key that has trips in a region was looked for in the Mobility Database on 25 December, and each spec lists what it leaves out (ADR 0122). Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
 | DEM, canopy | met | staged by region (ADR 0089); LIVE: gain on every sheet, canopy checked |
 | Sky view factor tiles | changed | ADR 0005; kept as skylines per point |
 | Weather, air, closures cache | met | forecasts, AirNow and closures in SF's manifest: 173 calls |
@@ -221,7 +221,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. Tides: `test_scorer_access.py` |
 | 7.6 `legality` | met | MCP. A flag on a supplied line is checked against the router's match first; what that does with a noisy one is measured below |
 | 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and red-flag warnings, and no other kind of warning (item 3). A Warning in force during the run is hard, wherever on the line it is; silence counts for three days ahead (ADR 0110): `test_weather_warnings`. A railway in its own tunnel or on its own bridge is not a crossing |
-| 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston; Kansas City says it has no timetable |
+| 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston, Johnson County until 31 December; Kansas City's own buses from 3 January, and until then it says so |
 | 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible. LIVE: next departures at each |
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router |
 | 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |

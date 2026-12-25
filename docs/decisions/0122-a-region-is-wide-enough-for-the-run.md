@@ -63,9 +63,25 @@ golden is recorded in it; a runner who wants 40 km there builds a wider one with
 * Both regions still build and serve in the heap they had, 2 GB. Clipping the
   state extracts takes 18 and 33 minutes, terrain besides, and the rest 24 and 45. The costs are in
   `deploy/README.md`.
-* Terrain went from 0.3 to 1.2 GB in Kansas City and from 0.1 to 0.8 in Portland, most of it lidar.
-* 57 of Portland's 82 closure sources wait on Oregon's key, as before; the box holds more of them.
+* What they hold, planned live on 25 December 2026, two at a time on a busy machine, against the
+  budget of 180 s (scope 6.4):
 
+  | Kansas City | km drawn | s | Portland | km drawn | s |
+  |---|---|---|---|---|---|
+  | Olathe to North Kansas City | 42 | 156 | Hillsboro to Gresham | 50 | 149 |
+  | Olathe to Liberty | 64 | 157 | Oregon City to Battle Ground | 58 | 149 |
+  | Gardner to Liberty | 80 | 155 | Hillsboro, Gresham, Vancouver | 80 | 171 |
+  | Gardner, Independence, Liberty | 102 | 168 | Hillsboro, Oregon City, Gresham, Vancouver | 99 | 125 |
+  | 80 km loop | 77 | 163 | 80 km loop | 78 | 165 |
+
+  At 80 and 100 km between two places the first line is the last: scoring it takes the time that
+  rounds would need. Every one of these ten keeps a crossing of a busy road with no signal, and
+  its sheet names each.
+* Terrain went from 0.3 to 1.2 GB in Kansas City and from 0.1 to 0.8 in Portland, most of it lidar.
+* The planner reads every folder in `data/terrain` that has an index, and takes the smaller box when
+  two hold a route. So an old copy of a region's terrain may not be kept in there: for 13 minutes of
+  the swap one was, and Kansas City was planned on it.
+* 57 of Portland's 82 closure sources wait on Oregon's key, as before; the box holds more of them.
 * A row of a region's old box that is still true is the same row: loads are upserts on the source's
   own id (ADR 0010), so nothing outside these two boxes moved.
 * Eight of Johnson County's nine routes end on 31 December 2026 in the file published on 3 December,
