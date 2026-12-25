@@ -21,19 +21,26 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from longrun.core.labels.pairs import MAX_SHARED_FRACTION, PairTask
 from longrun.core.labels.review import route_of
 from longrun.core.labels.seeding import shared_fraction
 from longrun.core.models.geometry import LatLon
-from longrun.core.routing.base import RouterUnavailable, RoutingError
+from longrun.core.routing.base import Router, RouterUnavailable, RoutingError
+from longrun.core.routing.custom_model import KnowsItsGraph, costing, with_hills
+from longrun.core.routing.hills import CheckedHills
 
 if TYPE_CHECKING:  # pragma: no cover
-    from longrun.core.routing.base import CostingModel, Router
+    from longrun.core.models.profile import PreferenceProfile
+    from longrun.core.routing.custom_model import DrawnWith
     from longrun.core.routing.tuning import PreferencePair
 
 Outcome = Literal["chosen", "rejected", "neither", "refused"]
+
+
+class GraphRouter(Router, KnowsItsGraph, Protocol):
+    """A router that can also say what its graph holds."""
 
 
 @dataclass(frozen=True)
@@ -117,12 +124,15 @@ class RerouteReport:
 def reroute(
     pairs: Sequence[PreferencePair],
     tasks: Sequence[PairTask],
-    router_for: Callable[[PairTask], Router],
-    custom_model: CostingModel | None,
-    *,
-    tolerance_pct: float = 10.0,
+    router_for: Callable[[PairTask], GraphRouter],
+    drawn: DrawnWith,
+    profile: PreferenceProfile | None = None,
 ) -> RerouteReport:
-    """Route each pair's ends once with `custom_model` and say where the line landed.
+    """Draw each pair's ends once with `drawn` and say where the line landed.
+
+    Drawn as `longrun plan` would for this runner, hills preference and its traffic check
+    included (ADR 0072): the question is where their own plans will go. Whether hills reach
+    the router is that graph's to say, so it is asked once of each.
 
     A pair finds its task by its two candidate ids, which is all a published pair carries
     (ADR 0049). `RouterUnavailable` is raised rather than counted: a router that is not
@@ -130,7 +140,10 @@ def reroute(
     blame the fit for a stopped container.
     """
     by_ids = {frozenset((task.a.id, task.b.id)): task for task in tasks}
-    report = RerouteReport(tolerance_pct=tolerance_pct)
+    report = RerouteReport(
+        tolerance_pct=10.0 if profile is None else float(profile.detour_tolerance_pct.value)
+    )
+    on_graph: dict[int, tuple[Router, DrawnWith]] = {}
     for pair in pairs:
         task = by_ids.get(frozenset((pair.a.name, pair.b.name)))
         if task is None:
@@ -138,7 +151,13 @@ def reroute(
             continue
         ends = [LatLon(lat=lat, lon=lon) for lat, lon in task.ends]
         try:
-            line = router_for(task).route(ends, custom_model=custom_model)
+            router = router_for(task)
+            if id(router) not in on_graph:
+                on_graph[id(router)] = (router, with_hills(drawn, profile, router))
+            here = on_graph[id(router)][1]
+            line = CheckedHills(router, here, profile).route(
+                ends, custom_model=costing(here, profile)
+            )
         except RouterUnavailable:
             raise
         except RoutingError as exc:

@@ -219,6 +219,20 @@ It beats neutral, which is the bar, and does not separate from avoid-high-stress
 below 50% says this runner chose the longer line more often than not. `lts4` is the thinnest
 evidence, and its 0.5 being milder than `lts3`'s 0.25 is more likely that than a preference.
 
+**The same 50 pairs refitted, 2026-12-25, after hills reached the router and the way-id fix.**
+
+| Held out, 5 folds | fitted | neutral | avoid-high-stress |
+|---|---|---|---|
+| 2026-10-21 | 64.9% (95% 51.1%-76.7%) | 37.7% | 55.8% |
+| 2026-12-25 | 64.9% (95% 51.1%-76.7%) | 37.7% | 55.8% |
+
+The vector, the in-sample agreement and the evidence are the same too, and that is not a
+second opinion. A pair keeps the metres of each road class it was drawn with, so a fix to how
+a line is measured cannot reach pairs that already exist. Measuring them again needs their
+lines, which are in the runner's own ledger and not in a published pair. The re-route check,
+which does route, now draws each pair as `longrun plan` would for that runner, hills
+preference and its traffic check included (ADR 0072).
+
 **Saving a fit (M24, ADR 0051).** `tune --labeler NAME --save` writes the fit into that
 runner's own profile as `routing`, and `longrun plan`, the API and the MCP `route` tool draw
 with it from then on; each sheet's manifest says which vector drew it. It refuses unless six

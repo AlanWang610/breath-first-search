@@ -23,9 +23,9 @@ from longrun.core.labels.pairs import Candidate, PairTask
 from longrun.core.labels.reroute import reroute
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.profile import Provenance
-from longrun.core.preferences.store import load_profile
+from longrun.core.preferences.store import load_defaults, load_profile, state_entry
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
-from longrun.core.routing.custom_model import NEUTRAL, CustomModelParams
+from longrun.core.routing.custom_model import NEUTRAL, CustomModelParams, DrawnWith, costing
 from longrun.core.routing.tuning import (
     Holdout,
     PreferencePair,
@@ -130,6 +130,9 @@ class Drawing:
         return self.line
 
 
+FITTED = DrawnWith(params=CustomModelParams(path_bonus=2.0), source="fitted")
+
+
 # --- the re-route check ---------------------------------------------------------------
 
 
@@ -137,17 +140,18 @@ def test_a_line_redrawn_onto_the_chosen_route_counts_for_the_fit() -> None:
     tasks = [_task(f"{i:012x}") for i in range(1, 4)]
     router = Drawing(TRAIL_LINE)
 
-    report = reroute(_pairs(tasks), tasks, lambda task: router, {"priority": []})
+    report = reroute(_pairs(tasks), tasks, lambda task: router, FITTED)
 
     assert [row.outcome for row in report.rows] == ["chosen"] * 3
-    assert router.models == [{"priority": []}] * 3, "every call carries the fitted model"
+    assert router.models == [costing(FITTED, None)] * 3, "every call carries the fitted model"
+    assert router.models[0]
     assert report.passed, report.problems()
 
 
 def test_landing_on_the_rejected_line_as_often_is_not_agreement() -> None:
     tasks = [_task(f"{i:012x}") for i in range(1, 3)]
 
-    report = reroute(_pairs(tasks), tasks, lambda task: Drawing(STREET_LINE), None)
+    report = reroute(_pairs(tasks), tasks, lambda task: Drawing(STREET_LINE), DrawnWith())
 
     assert report.count("rejected") == 2
     assert not report.passed
@@ -163,7 +167,7 @@ def test_a_third_line_is_neither_and_a_refusal_fails_the_check() -> None:
         [Drawing(TRAIL_LINE), Drawing(THIRD_LINE), Drawing(refuse=NoRouteError(START, END))]
     )
 
-    report = reroute(_pairs(tasks), tasks, lambda task: next(routers), None)
+    report = reroute(_pairs(tasks), tasks, lambda task: next(routers), DrawnWith())
 
     assert [row.outcome for row in report.rows] == ["chosen", "neither", "refused"]
     assert not report.passed
@@ -173,7 +177,7 @@ def test_a_third_line_is_neither_and_a_refusal_fails_the_check() -> None:
 def test_a_redrawn_detour_beyond_tolerance_fails_the_check() -> None:
     tasks = [_task("000000000001")]
 
-    report = reroute(_pairs(tasks), tasks, lambda task: Drawing(DETOUR_LINE), None)
+    report = reroute(_pairs(tasks), tasks, lambda task: Drawing(DETOUR_LINE), DrawnWith())
 
     assert len(report.over_tolerance) == 1
     assert any("detour tolerance" in problem for problem in report.problems())
@@ -189,13 +193,13 @@ def test_a_pair_with_no_task_here_is_counted_and_not_routed() -> None:
     )
     router = Drawing(TRAIL_LINE)
 
-    report = reroute([*_pairs(tasks), stranger], tasks, lambda task: router, None)
+    report = reroute([*_pairs(tasks), stranger], tasks, lambda task: router, DrawnWith())
 
     assert (len(report.rows), report.unchecked, len(router.models)) == (1, 1, 1)
 
 
 def test_no_pair_with_its_ends_here_is_not_a_pass() -> None:
-    assert reroute([], [], lambda task: Drawing(), None).problems() == [
+    assert reroute([], [], lambda task: Drawing(), DrawnWith()).problems() == [
         "no pair has its ends in this ledger, so none could be re-drawn"
     ]
 
@@ -204,7 +208,47 @@ def test_a_stopped_router_is_raised_and_never_blamed_on_the_vector() -> None:
     tasks = [_task("000000000001")]
 
     with pytest.raises(RouterUnavailable):
-        reroute(_pairs(tasks), tasks, lambda task: Drawing(refuse=RouterUnavailable("down")), None)
+        reroute(
+            _pairs(tasks),
+            tasks,
+            lambda task: Drawing(refuse=RouterUnavailable("down")),
+            DrawnWith(),
+        )
+
+
+class Hilly(Drawing):
+    """A graph with slopes, whose hills line is the trail and is `busy` where it goes."""
+
+    def __init__(self, busy: bool) -> None:
+        super().__init__(STREET_LINE)
+        self.busy, self.infos = busy, 0
+
+    def encoded_values(self) -> frozenset[str]:
+        self.infos += 1
+        return frozenset({"lts", "average_slope"})
+
+    def route_summaries(self, waypoints: list[LatLon], **kwargs: Any) -> list[Any]:
+        model = kwargs.get("custom_model")
+        self.models.append(model)
+        hills = "average_slope" in str(model)
+        line = TRAIL_LINE if hills else STREET_LINE
+        way = WayClass(lts=4) if hills and self.busy else STREET
+        return [(line, RouteSummary.from_ways(line.id, [(way, line.length_m)]))]
+
+
+@pytest.mark.parametrize(("busy", "outcome"), [(False, "chosen"), (True, "rejected")])
+def test_a_pair_is_redrawn_with_the_runners_hills_as_their_plans_are(
+    busy: bool, outcome: str
+) -> None:
+    """It was drawn without them, so the check passed a line `longrun plan` would not draw."""
+    profile = state_entry(load_defaults(), "grade", {"hills": 1.0})
+    tasks = [_task(f"{i:012x}") for i in range(1, 4)]
+    router = Hilly(busy)
+
+    report = reroute(_pairs(tasks), tasks, lambda task: router, FITTED, profile)
+
+    assert [row.outcome for row in report.rows] == [outcome] * 3
+    assert router.infos == 1, "the graph is asked once what it knows, not once a pair"
 
 
 # --- the gates before any routing -----------------------------------------------------
@@ -259,7 +303,7 @@ def test_each_gate_refuses_in_words(
 
 def test_a_saved_fit_is_inferred_and_carries_its_record() -> None:
     tasks = [_task("000000000001")]
-    report = reroute(_pairs(tasks), tasks, lambda task: Drawing(TRAIL_LINE), None)
+    report = reroute(_pairs(tasks), tasks, lambda task: Drawing(TRAIL_LINE), DrawnWith())
 
     entry = fitted_entry(
         _result(), labeler="r1", holdout=_holdout(), report=report, today=date(2026, 10, 23)
@@ -392,3 +436,16 @@ def test_reroute_alone_reports_and_saves_nothing(tmp_path: Path, drawing: Drawin
     assert result.exit_code == 0, result.output
     assert "re-drawn 14 pair(s)" in result.output and "passes" in result.output
     assert not (tmp_path / "profile.yaml").exists()
+
+
+def test_an_edited_route_that_is_not_a_gpx_is_refused_in_words(tmp_path: Path) -> None:
+    broken = tmp_path / "edited.gpx"
+    broken.write_text("not a gpx", encoding="utf-8")
+    pairs = tmp_path / "pairs"
+
+    result = CliRunner().invoke(
+        app, ["tune", "--pairs", str(pairs), "--edit", str(broken), str(broken)]
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "error:" in result.output and not pairs.exists()

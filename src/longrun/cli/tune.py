@@ -128,6 +128,7 @@ def tune(
     no detours, and the router re-drawing each pair lands on your choice more often than
     not - and it is yours to run: adopting a fit is a decision about your routes.
     """
+    from longrun.core.geo.gpx import GpxError
     from longrun.core.labels.adopt import fitted_entry, refusals
     from longrun.core.preferences.store import ProfileError, load_profile, save_entry
     from longrun.core.routing.preferences import pairs_from_edit
@@ -139,10 +140,14 @@ def tune(
             if not candidate.is_file():
                 typer.echo(f"error: no such GPX: {candidate}", err=True)
                 raise typer.Exit(code=2)
-        recorded = pairs_from_edit(
-            _summarise_gpx(original, original.stem, fixtures, snapshot_path),
-            _summarise_gpx(edited, edited.stem, fixtures, snapshot_path),
-        )
+        try:
+            recorded = pairs_from_edit(
+                _summarise_gpx(original, original.stem, fixtures, snapshot_path),
+                _summarise_gpx(edited, edited.stem, fixtures, snapshot_path),
+            )
+        except GpxError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from exc
         if not recorded:
             typer.echo("the two routes use the same ways; nothing was preferred, so no pair")
             raise typer.Exit(code=0)
@@ -306,7 +311,7 @@ def _reroute(pairs: list[Any], params: Any, profile: Any, router_url: str | None
     from longrun.core.labels.reroute import reroute
     from longrun.core.models.geometry import LatLon
     from longrun.core.routing.base import RouterUnavailable
-    from longrun.core.routing.custom_model import to_custom_model
+    from longrun.core.routing.custom_model import DrawnWith
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.regions.routers import resolve
 
@@ -331,8 +336,8 @@ def _reroute(pairs: list[Any], params: Any, profile: Any, router_url: str | None
             pairs,
             Ledger(labels_dir_from_env()).tasks(),
             router_for,
-            to_custom_model(params, profile) or None,
-            tolerance_pct=float(profile.detour_tolerance_pct.value),
+            DrawnWith(params=params, source="fitted"),
+            profile,
         )
     except RouterUnavailable as exc:
         typer.echo(f"error: the re-route check needs the router: {exc}", err=True)
