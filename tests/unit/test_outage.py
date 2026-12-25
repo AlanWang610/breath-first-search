@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Lock
@@ -19,6 +20,7 @@ import respx
 from longrun.adapters.base import AdapterContext, describe
 from longrun.adapters.http import FeedRefused, get_json, get_public_bytes
 from longrun.core.data.cache import AHEAD_AT_ONCE, SqliteCache
+from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.data.outage import (
     ENOUGH_S,
     MAX_SILENCES,
@@ -30,7 +32,8 @@ from longrun.core.data.outage import (
 )
 from longrun.core.geo.gpx import normalize
 from longrun.core.geo.segments import segment_route
-from longrun.core.models.context import DEADLINE_REASON, Budget
+from longrun.core.models.context import DEADLINE_REASON, Budget, FrozenClock, ScorerContext
+from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
 from longrun.core.models.measurement import ScorerResult
 from longrun.core.models.plan import SnapshotPins
@@ -248,3 +251,98 @@ def test_a_page_from_the_open_web_is_given_up_on_too(
         with pytest.raises(ServiceDown):
             get_public_bytes("https://pages.example.gov/another", ctx)
     assert len(asked) == MAX_SILENCES
+
+
+def _tides(ctx: ScorerContext, n: int) -> str:
+    from longrun.core.data.tides import station_tides
+
+    return str(station_tides(ctx, 37.7 + n, -122.5, DAY).reason)
+
+
+def _parks(ctx: ScorerContext, n: int) -> str:
+    from longrun.adapters.portals import nps
+
+    asked = AdapterContext(cache=ctx.cache, budget=ctx.budget)
+    found = nps.per_park("portal.nps", nps.URL, [f"pk{n}"], DAY, asked)
+    assert not isinstance(found, list)
+    return str(found.reason)
+
+
+def _departures(ctx: ScorerContext, n: int) -> str:
+    """One agency's feeds, which share a host."""
+    from longrun.core.data.realtime import LiveTransit
+
+    live = LiveTransit(ctx.cache, ctx.budget, now=lambda: datetime(2026, 9, 15, 7))
+    return str(live.trips(f"https://realtime.example.gov/{n}", ["s1"]).reason)
+
+
+def _imagery(ctx: ScorerContext, n: int) -> str:
+    from longrun.core.data.tiles import fetch_tile, provider_from_env
+
+    provider = provider_from_env({})
+    assert provider is not None
+    with pytest.raises((httpx.ReadTimeout, ServiceDown)) as raised:
+        fetch_tile(provider, 37.7 + n, -122.5, 16, cache=ctx.cache, budget=ctx.budget)
+    return describe(raised.value)
+
+
+def _names(ctx: ScorerContext, n: int) -> str:
+    from longrun.core.data.geocode import geocode
+
+    return str(geocode(f"Main Street {n}", ctx).reason)
+
+
+def _canopy(ctx: ScorerContext, n: int) -> str:
+    from longrun.core.data.rasters import canopy_tile_for
+
+    with pytest.raises((httpx.ReadTimeout, ServiceDown)) as raised:
+        canopy_tile_for(37.7 + n, -122.5, ctx)
+    return describe(raised.value)
+
+
+def _sensors(ctx: ScorerContext, n: int) -> str:
+    from longrun.core.data.purpleair import route_purpleair
+
+    line = normalize([(37.7 + n, -122.5, None), (37.7 + n, -122.4, None)])
+    return str(route_purpleair(Route(id="r", points=line), ctx, DAY).reason)
+
+
+DAY = datetime(2026, 9, 15).date()
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [_tides, _parks, _departures, _imagery, _names, _canopy, _sensors],
+    ids=["tides", "parks", "departures", "imagery", "names", "canopy", "sensors"],
+)
+def test_a_service_a_plan_only_sometimes_asks_is_given_up_on_too(
+    monkeypatch: pytest.MonkeyPatch, ask: Callable[[ScorerContext, int], str]
+) -> None:
+    """The ones that wait for a key, a database, a tide or a look at the imagery.
+
+    A different question each time, so nothing is answered by the failure before it.
+    """
+    given: list[float] = []
+
+    def hang(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        given.append(request.extensions["timeout"]["read"])
+        raise httpx.ReadTimeout("hung", request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", hang)
+    monkeypatch.setattr("longrun.core.data.geocode._wait_a_turn", lambda: None)
+    for key in ("LONGRUN_NPS_API_KEY", "LONGRUN_PURPLEAIR_API_KEY"):
+        monkeypatch.setenv(key, "a key")
+    monkeypatch.setenv("LONGRUN_NOMINATIM_USER_AGENT", "a test")
+    with SqliteCache() as cache:
+        ctx = ScorerContext(
+            layers=FileLayerStore(Path("nowhere")),
+            rasters=FileRasterStore(Path("nowhere")),
+            cache=cache,
+            clock=FrozenClock(datetime(2026, 9, 15, 7)),
+            coverage=CoverageManifest(),
+            profile=load_defaults(),
+        )
+        reasons = [ask(ctx, n) for n in range(MAX_SILENCES + 2)]
+        assert 1 <= len(given) <= MAX_SILENCES
+        assert all(0 < each <= 60.0 for each in given), "and none waits for ever"
+    assert all("ReadTimeout" in each or "ServiceDown" in each for each in reasons), reasons
