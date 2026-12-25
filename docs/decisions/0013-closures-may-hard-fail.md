@@ -203,7 +203,7 @@ Gates 4 and 5 say what may fail a route, and a city's portal and a closure of mo
 not. They stay. But check 6 passed as well. On 28 December, North 12th Street in Kansas City, Kansas is
 shut from 30 November to 11 January, by the Unified Government's own layer. A line along it had that as
 one soft flag among others, and `no closure on this line` beside it. Three of the layer's seven full
-closures in force that day had been for longer than 180 days.
+closures in force that day run for longer than 180 days.
 
 **Where a closure clears the first three gates and not the last two, check 6 is `skipped` and names it**:
 where on the line, what is closed, from when to when, how long it will have been shut when the runner
@@ -225,7 +225,8 @@ Gate 2 compared one bearing of the route with one of the closure, at the one pla
 nearest. A run 138 m up that same North 12th Street that then turned off it crossed the closure's line at
 the corner, and it was the next street's bearing that was compared: a cross-street, and check 6 passed. So
 did a state's tier-1 feed, on a run 880 m along a shut street, and an L-shaped closure exactly under an
-L-shaped run.
+L-shaped run. Missouri has Benton Boulevard shut for a bridge, and a run from one end of that to the other
+passed as well: at the one place compared, the drawn line steps from the pavement to the road.
 
 **The two are compared every 2 m, wherever they are within 20 m of each other** (`_alongside.py`): the way
 the line goes there against the way the nearest piece of the closure does, within the same 30°. Either may
