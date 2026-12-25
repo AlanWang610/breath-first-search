@@ -1,2 +1,1 @@
-{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"name": "Portland-Vancouver core, across the Columbia"},
- "geometry": {"type": "Polygon", "coordinates": [[[-122.76, 45.48], [-122.60, 45.48], [-122.60, 45.66], [-122.76, 45.66], [-122.76, 45.48]]]}}]}
+{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"name": "Portland-Vancouver metro, across the Columbia: Hillsboro, Gresham, Oregon City, Camas"}, "geometry": {"type": "Polygon", "coordinates": [[[-123.05, 45.3], [-122.35, 45.3], [-122.35, 45.8], [-123.05, 45.8], [-123.05, 45.3]]]}}]}
