@@ -7,6 +7,7 @@ control: both call `tools.resupply.services`, so the two cannot answer different
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -42,7 +43,10 @@ def services(
             f"{place['cum_dist_m'] / 1000:6.1f} km  {place['kind']:<8} {place['label']}, "
             f"{place['offset_m']:.0f} m off{note}"
         )
-    summary = next(m["values"] for m in found["measurements"] if m["segment_id"] == "route")
+    # Absent where nothing was measured: with no amenities layer the coverage below is all of it.
+    summary: dict[str, Any] = next(
+        (m["values"] for m in found["measurements"] if m["segment_id"] == "route"), {}
+    )
     for category in ("water", "toilet", "food"):
         gap = summary.get(f"max_{category}_gap_m")
         if gap is not None:

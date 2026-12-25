@@ -27,7 +27,7 @@ import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from longrun.adapters.base import AdapterResult, describe, local_to_utc
+from longrun.adapters.base import POINTS_NOTE, AdapterResult, describe, local_to_utc
 
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import date
@@ -151,7 +151,10 @@ class NmRoads:
         if not isinstance(payload, dict) or not isinstance(payload.get("events"), list):
             return AdapterResult(reason="the service carried no `events` list", source_url=SITE)
         return AdapterResult(
-            features=parse_events(payload, source_url=SITE), vintage="nmroads", source_url=SITE
+            features=parse_events(payload, source_url=SITE),
+            vintage="nmroads",
+            source_url=SITE,
+            note=POINTS_NOTE,
         )
 
 

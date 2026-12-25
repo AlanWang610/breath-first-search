@@ -41,6 +41,10 @@ ALERTS_TOOL = "gtfs_rt.alerts"
 #: How far ahead a trip update can say anything. Agencies predict one to two hours.
 LIVE_HORIZON = timedelta(hours=2)
 
+#: How far from its schedule a run may be and still be the one an undated update is about.
+#: Under half a day, so that of a daily trip's runs at most one qualifies.
+UNDATED_REACH = timedelta(hours=6)
+
 #: How far ahead alerts are asked for. Planned work is posted one to two weeks out.
 ALERT_LEAD_DAYS = 14
 
@@ -271,9 +275,15 @@ class LiveTrips:
     reason: str | None = None
 
     def of(self, trip_id: str, service_day: date) -> dict[str, Any] | None:
-        """The update for one trip on one service day. A feed may leave the day out."""
-        dated = self.trips.get(f"{trip_id}|{service_day:%Y%m%d}")
-        return dated if dated is not None else self.trips.get(f"{trip_id}|")
+        """The update for one trip on one service day, where the feed names the day."""
+        found: dict[str, Any] | None = self.trips.get(f"{trip_id}|{service_day:%Y%m%d}")
+        return found
+
+    def undated(self, trip_id: str) -> dict[str, Any] | None:
+        """The update for a trip whose service day the feed left out, as all of BART's are.
+        It is about one run of the trip, and which one is the caller's to work out."""
+        found: dict[str, Any] | None = self.trips.get(f"{trip_id}|")
+        return found
 
 
 class LiveTransit:
@@ -446,6 +456,7 @@ __all__ = [
     "EFFECTS",
     "LIVE_HORIZON",
     "TRIPS_TOOL",
+    "UNDATED_REACH",
     "LiveTransit",
     "LiveTrips",
     "NotAFeed",

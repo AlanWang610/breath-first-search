@@ -68,6 +68,13 @@ class AdapterContext:
     jurisdictions: tuple[Jurisdiction, ...] = ()
 
 
+#: The `note` of a source that gives a closure as one coordinate. "Checked" beside such a
+#: source would otherwise claim more than was looked at.
+POINTS_NOTE = (
+    "it gives each closure as one point, so one that reaches the route from further off is not seen"
+)
+
+
 @dataclass(frozen=True)
 class AdapterResult:
     """One adapter's answer. Never an exception.
@@ -86,6 +93,9 @@ class AdapterResult:
     #: to replay (M17). Distinct from a failure because nothing was tried: the registry
     #: records it as a skipped attempt, charges no fetch slot, and falls through.
     key_missing: bool = False
+    #: What the sheet must say beside an answer that stands: that nobody reviewed the page
+    #: it came from, or that its records are points. Not a `reason`, which would unanswer it.
+    note: str | None = None
 
     @property
     def answered(self) -> bool:

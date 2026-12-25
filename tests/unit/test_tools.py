@@ -550,3 +550,15 @@ def test_alternatives_takes_a_segment_by_its_number_on_the_sheet(
 
     assert none["checked"] is False
     assert none["reason"] == f"no segment 99: the route has {len(drawn['ways'])}"
+
+
+def test_the_services_command_with_no_layers_says_so_and_does_not_crash(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+
+    result = CliRunner().invoke(
+        app, ["services", str(KC / "route.gpx"), "--fixtures", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.exception
+    assert "not checked: no amenities layer: services not established" in result.output

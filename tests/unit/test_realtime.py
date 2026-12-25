@@ -320,3 +320,41 @@ def test_a_message_that_is_not_gtfs_realtime_is_refused() -> None:
     for body in (b"\x08", b"\x0a\xff", b"\x0b\x01", _field(1, "")):
         with pytest.raises(NotAFeed):
             decode_trips(body, ["P1"])
+
+
+# --- an update that names no service day ---------------------------------------------------
+
+
+def _daily_board(tmp_path: Path, *entities: bytes) -> Any:
+    daily = _slice()
+    daily.services["t:SAT"] = daily.services["t:SAT"].model_copy(update={"days": "1111111"})
+    write_slice(daily, tmp_path / SLICE_FILE)
+    live = LiveTransit(
+        SqliteCache(), Budget(), now=lambda: NOW, get=_Agency(trips=_feed(*entities))
+    )
+    return FileTimetable(tmp_path, live=live).board("t:P1", HERE, utc_offset_hours=OFFSET)
+
+
+def test_an_undated_update_is_about_one_run_and_not_three(tmp_path: Path) -> None:
+    """All of BART's updates leave `start_date` out. The board holds yesterday's, today's and
+    tomorrow's runs of a trip, and each took today's prediction."""
+    predicted = datetime(2026, 9, 13, 1, 34, tzinfo=UTC)
+    (line,) = _daily_board(tmp_path, _update("A", _stop("P1", time=predicted), day="")).lines
+    assert [f"{t:%H:%M}" for t in line.next] == ["18:34", "18:48", "19:08"]
+    assert line.late_min == [6.0, None, None]
+
+
+def test_an_undated_delay_or_cancellation_is_about_the_run_nearest_now(tmp_path: Path) -> None:
+    board = _daily_board(
+        tmp_path, _update("A", _stop("P1", delay=300), day=""), _update("B", relation=3, day="")
+    )
+    (line,) = board.lines
+    assert [f"{t:%H:%M}" for t in line.next] == ["18:33", "19:08"]
+    assert board.cancelled == ["18:48 Red to Millbrae"]
+
+
+def test_an_undated_update_about_a_run_that_is_not_here_amends_nothing(tmp_path: Path) -> None:
+    morning = datetime(2026, 9, 13, 15, 0, tzinfo=UTC)
+    board = _daily_board(tmp_path, _update("A", _stop("P1", time=morning), day=""))
+    assert [f"{t:%H:%M}" for t in board.lines[0].next] == ["18:28", "18:48", "19:08"]
+    assert board.live_at is None

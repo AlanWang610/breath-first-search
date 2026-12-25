@@ -8,6 +8,7 @@
  * that printed `0`, or omitted the row, would throw all of it away at the last step.
  */
 import type { CoverageEntry, Plan, TradeOff } from "../api";
+import { isUnverified, notedEntries } from "../lib/coverage";
 import { drawnWithLine } from "../lib/vector";
 
 function fmt(value: number | null | undefined, digits = 1, suffix = ""): string {
@@ -93,8 +94,13 @@ export function TradeOffsPanel({ tradeOffs }: { tradeOffs: TradeOff[] }) {
   );
 }
 
+/**
+ * What was not checked, and what was checked with something to say about it: a page read by a
+ * model and reviewed by nobody (UNVERIFIED), or a source that gives a closure as one point.
+ */
 export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
   const unchecked = entries.filter((entry) => !entry.checked);
+  const noted = notedEntries(entries);
   return (
     <section className="panel">
       <h2>
@@ -113,6 +119,21 @@ export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
             </li>
           ))}
         </ul>
+      )}
+      {noted.length > 0 && (
+        <>
+          <h3>Answered, with a note</h3>
+          <ul className="coverage">
+            {noted.map((entry) => (
+              <li key={`${entry.source}-${entry.reason}`}>
+                <strong>{entry.source}</strong>
+                {entry.jurisdiction ? <span className="muted"> · {entry.jurisdiction}</span> : null}
+                {entry.tier ? <span className="muted"> · tier {entry.tier}</span> : null}
+                <div className={isUnverified(entry) ? "unverified small" : "muted small"}>{entry.reason}</div>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );

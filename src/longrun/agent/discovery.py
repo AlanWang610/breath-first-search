@@ -414,7 +414,7 @@ class PlanSearcher:
         return None
 
     def _search(self, request: ExtractionRequest, ctx: AdapterContext) -> SearchedPages:
-        from longrun.adapters.extraction.model import TIER_FOUR_KINDS, SearchedPage
+        from longrun.adapters.extraction.model import TIER_FOUR_KINDS, SearchedPage, one_line
         from longrun.core.models.context import Budget
 
         extent = _search_box(request.polygon)
@@ -446,9 +446,9 @@ class PlanSearcher:
         )
         if pages and zone is not None:
             return SearchedPages(pages=pages)
-        return SearchedPages(
-            reason=f"searched the web and found no page to read: {found.reason or 'none proposed'}"
-        )
+        # `reason` may be the model's own sentence, and it is printed on the sheet.
+        why = one_line(found.reason or "none proposed")
+        return SearchedPages(reason=f"searched the web and found no page to read: {why}")
 
 
 def plan_searcher(settings: ModelSettings | None = None) -> PlanSearcher | None:

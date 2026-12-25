@@ -37,7 +37,7 @@ from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.transit import BoardLine, DepartureBoard
 
 if TYPE_CHECKING:  # pragma: no cover
-    from longrun.core.data.realtime import LiveTransit
+    from longrun.core.data.realtime import LiveTransit, LiveTrips
 
 #: The file a freeze writes beside a fixture's GeoPackages.
 SLICE_FILE = "transit_timetable.json"
@@ -501,8 +501,11 @@ def _amend(
                 said["live_at"] = told.at
                 kept: list[_Departure] = []
                 cancelled: list[tuple[datetime, str]] = []
+                runs = _undated_runs(departures, told, prefix, live.now(), offset)
                 for one in departures:
                     update = told.of(one.trip, one.service_day)
+                    if update is None and runs.get(one.trip) == one.service_day:
+                        update = told.undated(one.trip)
                     at_stop = (update or {}).get("stops", {}).get(one.stop_key[len(prefix) :], {})
                     if update is not None and (update["cancelled"] or at_stop.get("skipped")):
                         route, _mode, headsign = index.slice.patterns[one.pattern]
@@ -551,6 +554,36 @@ def _amend(
             offset_hours=offset_hours,
         )
     return departures, said
+
+
+def _undated_runs(
+    departures: list[_Departure],
+    told: LiveTrips,
+    prefix: str,
+    now: datetime,
+    offset: timedelta,
+) -> dict[str, date]:
+    """Which service day each undated update is about: trip to day.
+
+    The candidates hold three service days, and an update with no `start_date` matches a
+    daily trip on all of them. Applied to each, tomorrow's 18:28 took today's prediction and
+    left the board. It describes one run: the one scheduled nearest to the time it predicts,
+    or nearest to now where it gives a delay or a cancellation. With none within
+    `UNDATED_REACH` it is about a run that is not here, and amends nothing.
+    """
+    from longrun.core.data.realtime import UNDATED_REACH
+
+    nearest: dict[str, tuple[timedelta, date]] = {}
+    for one in departures:
+        update = told.undated(one.trip)
+        if update is None:
+            continue
+        said = update["stops"].get(one.stop_key[len(prefix) :], {}).get("time")
+        about = now if said is None else datetime.fromtimestamp(said, tz=UTC)
+        apart = abs((one.when - offset).replace(tzinfo=UTC) - about)
+        if apart <= UNDATED_REACH and (one.trip not in nearest or apart < nearest[one.trip][0]):
+            nearest[one.trip] = (apart, one.service_day)
+    return {trip: day for trip, (_, day) in nearest.items()}
 
 
 def _offset(zone: str | None, when: datetime) -> float | None:

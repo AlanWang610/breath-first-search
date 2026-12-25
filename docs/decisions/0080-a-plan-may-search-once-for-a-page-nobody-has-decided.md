@@ -30,6 +30,24 @@ jurisdiction's own page and reads one.**
 - **Off without a key, off offline, and off in a cassette recording.** What the plan says then
   is word for word what it said before, so no golden moves.
 
+## Corrected after review (2026-12-24)
+
+- **The mark is on the sheet.** It was only in the vintage, which no sheet prints, so the line
+  read "checked (tier 4)". It is now the coverage line's own reason, and each record's name and
+  detail begin "Unverified web page".
+- **Silence is not checked.** A page a person adopted that states no closure is an answer. The
+  same silence from a page nobody has looked at may only mean it was the wrong page, so the
+  kind stays "not checked" and says why.
+- **Readings have a pool of their own**, three a plan, and a search takes no fetch slot. Read
+  first in route order, searched pages had left none for a page a person adopted.
+- **Only our words stand outside the data markers.** The publisher's name comes from a model
+  that has just read web results, so it goes inside with the page. Bracket runs that could
+  close the markers are thinned, and names, details and reasons are cut to one line, so none
+  can start a heading on the sheet.
+- **Every redirect is checked**, not only the first address: https, no credentials, and a host
+  whose every address is public. The connection goes to the address that was checked, under the
+  host's own certificate name. So tier 4 ignores a proxy set in the environment.
+
 ## Not verified
 
 No live search has been made from a plan: this machine has no key. The tests use pydantic-ai's

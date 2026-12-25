@@ -109,6 +109,7 @@ ul, ol { margin: 0; padding-left: 1.1rem; }
 .plans, .regions, .coverage, .events { list-style: none; padding: 0; }
 .plans li, .regions > li, .coverage li { padding: 0.25rem 0; border-bottom: 1px solid var(--line); }
 .coverage li:last-child, .plans li:last-child, .regions > li:last-child { border-bottom: none; }
+.coverage .unverified { color: var(--text); font-weight: 600; }
 .events li { color: var(--muted); font-size: 0.82rem; padding: 0.1rem 0; }
 
 .tradeoff { border-left: 3px solid var(--physio); padding-left: 0.6rem; margin-bottom: 0.6rem; }
@@ -131,6 +132,7 @@ ul, ol { margin: 0; padding-left: 1.1rem; }
 .judge .stack { display: flex; flex-direction: column; gap: 0.25rem; margin: 0.5rem 0; }
 .judge .bound { align-items: center; margin-bottom: 0.35rem; }
 .judge .bound input { width: 5rem; }
+.coverage + h3 { margin: 0.75rem 0 0.25rem; color: var(--muted); font-weight: 600; }
 .judge h3 { margin: 0.75rem 0 0.25rem; color: var(--muted); font-weight: 600; }
 .judge .choice { display: inline-flex; align-items: center; gap: 0.2rem; }
 .problems { padding-left: 1rem; margin: 0.5rem 0; }

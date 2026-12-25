@@ -750,3 +750,42 @@ def test_adapters_for_says_whether_a_claimant_can_be_asked(registry_factory: Any
     infos = {i.name: i for i in registry_factory(keyed, open_feed).adapters_for("closures", KCMO)}
     assert not infos["wzdx.keyed"].key_present
     assert infos["wzdx.open"].key_present
+
+
+def test_an_adapter_that_does_not_reach_the_corridor_is_not_asked_or_charged() -> None:
+    """A dozen forests' layers claim `padus:USFS`. Asking the ones that are elsewhere would
+    spend the plan's fetches on sentences about other forests."""
+
+    @dataclass
+    class Elsewhere(FakeAdapter):
+        def reaches(self, polygon: Any) -> bool:
+            return False
+
+    far = [Elsewhere(f"portal.far{n}", ("tiger:state:29",)) for n in range(3)]
+    here = FakeAdapter("wzdx.here", ("tiger:state:29",))
+    registry = AdapterRegistry(SqliteCache(), Budget(), adapters=[*far, here], max_fetches=1)
+    (answer,) = registry.fetch("closures", [MISSOURI], None, DAY).answers
+    assert answer.checked and answer.adapter == "wzdx.here" and answer.reason is None
+    assert not any(a.calls for a in far)
+
+
+def test_what_a_source_says_about_itself_is_on_the_line_the_sheet_prints() -> None:
+    points = FakeAdapter(
+        "state511.points", ("tiger:state:29",), result=AdapterResult(note="only points")
+    )
+    registry = AdapterRegistry(SqliteCache(), Budget(), adapters=[points])
+    (answer,) = registry.fetch("closures", [MISSOURI], None, DAY).answers
+    assert answer.checked and "only points" in str(answer.coverage("closures"))
+
+
+def test_a_tier_four_reading_carries_its_note_to_the_same_line() -> None:
+    class Reader:
+        def wants(self, request: Any) -> bool:
+            return True
+
+        def extract(self, request: Any, ctx: Any) -> AdapterResult:
+            return AdapterResult(note="read with care")
+
+    registry = AdapterRegistry(SqliteCache(), Budget(), adapters=[], extractor=Reader())
+    (answer,) = registry.fetch("closures", [MISSOURI], None, DAY).answers
+    assert answer.checked and "read with care" in (answer.reason or "")

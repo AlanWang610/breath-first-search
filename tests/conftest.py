@@ -78,6 +78,27 @@ def _block_network(request: pytest.FixtureRequest) -> Iterator[None]:
         socket.getaddrinfo = real_getaddrinfo
 
 
+#: The address `public_dns` gives every name: public, and nothing connects to it.
+PUBLIC_ADDRESS = "93.184.215.14"
+
+
+@pytest.fixture
+def public_dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """A resolver a test controls: names it adds, and `PUBLIC_ADDRESS` for every other.
+
+    A page from the open web is fetched at the address its host resolved to
+    (`http.get_public_bytes`), so a mocked response is registered under the address.
+    """
+    names: dict[str, str] = {}
+
+    def resolve(host: str, port: int, *args: object, **kwargs: object) -> list[tuple]:
+        address = names.get(host, PUBLIC_ADDRESS)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in address.split()]
+
+    monkeypatch.setattr("longrun.adapters.http.socket.getaddrinfo", resolve)
+    return names
+
+
 @pytest.fixture(autouse=True)
 def _block_model(request: pytest.FixtureRequest) -> Iterator[None]:
     """Fail non-`network` tests that reach a language model (ADR 0015).
