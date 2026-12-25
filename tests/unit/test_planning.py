@@ -709,6 +709,22 @@ def test_a_cap_reached_at_the_alternatives_keeps_the_plan(
     assert any("no alternatives were drawn" in line for line in plan.manifest.degradation)
 
 
+@pytest.mark.parametrize(
+    ("asked", "why"),
+    [
+        (("--from", FERRY, "--loop", "--target-km", "5"), "a loop has one"),
+        ((*STREET, "--via", "37.7749,-122.3994"), "would miss the via points"),
+    ],
+)
+def test_alternatives_of_a_run_with_more_than_two_ends_do_not_cost_the_plan(
+    engine: Any, tmp_path: Path, asked: tuple[str, ...], why: str
+) -> None:
+    """Asked for a loop's, the router gave a path of no length and the whole plan was lost."""
+    plan, said = _plan(tmp_path, *asked, "--alternatives", "2", "--rounds", "0")
+    assert plan is not None and why in said
+    assert any(why in line for line in plan.manifest.degradation)
+
+
 def test_one_thing_where_a_list_is_wanted_is_a_list_of_one() -> None:
     """`avoid_names: Ward Parkway` was eight lookups, for 'W' and 'a' and 'r'."""
     asked = _ask(avoid_names="Ward Parkway", via="37.7900,-122.4000", locked="0-1000").request

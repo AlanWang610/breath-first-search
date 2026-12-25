@@ -871,19 +871,29 @@ def run_plan(
 
         others: list[LoopOutcome] = []
         if alternatives > 0 and checked is not None:
-            # `max_paths` is a total, not an extra: GraphHopper returns the primary path
-            # first, so asking for one more and skipping it is what makes them alternatives.
-            try:
-                lines = checked.alternatives(
-                    outcome.plan.route,
-                    None,
-                    k=alternatives + 1,
-                    avoid_polygons=outcome.scratchpad.policy.areas,
-                    custom_model=outcome.scratchpad.policy.costing(),
-                )[1:]
-            except BudgetExceeded as exc:
-                lines = []
-                outcome.plan.manifest.degradation.append(f"no alternatives were drawn: {exc}")
+            lines: list[Route] = []
+            if request.loop or request.via:
+                # Asked for two ends, the router draws between them: a loop has one, and a
+                # line it drew past a via point is not the run that was asked for.
+                why = "the router's other lines run between two ends" + (
+                    ", and a loop has one" if request.loop else " and would miss the via points"
+                )
+            else:
+                # `max_paths` is a total, not an extra: GraphHopper returns the primary path
+                # first, so asking for one more and skipping it is what makes them alternatives.
+                why = "the router has no other line between these ends"
+                try:
+                    lines = checked.alternatives(
+                        outcome.plan.route,
+                        None,
+                        k=alternatives + 1,
+                        avoid_polygons=outcome.scratchpad.policy.areas,
+                        custom_model=outcome.scratchpad.policy.costing(),
+                    )[1:]
+                except BudgetExceeded as exc:
+                    why = str(exc)
+            if not lines:
+                outcome.plan.manifest.degradation.append(f"no alternatives were drawn: {why}")
                 report(outcome.plan.manifest.degradation[-1])
             if shared["drawn_with"] is not None:
                 shared["drawn_with"] = checked.settled(drawn)
