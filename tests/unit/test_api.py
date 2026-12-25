@@ -643,7 +643,18 @@ def test_a_via_goes_in_in_route_order_and_the_line_is_left_where_it_was(
     ]
     assert after.route.points == before.points, "nothing here routes"
     messages = " ".join(event.message for event in runner.events(job_id))
-    assert "re-route to honour it" in messages, "a via nobody has routed through says so"
+    assert "drawn without it" in messages, "a via nobody has routed through says so"
+    # And a repaired line cannot be re-routed, which this told its runner to do.
+    assert "replace the stretch beside the point" in messages and "re-route" not in messages
+
+
+def test_a_point_or_an_area_on_a_plan_that_can_be_drawn_again_says_to_do_that(
+    client: Any, runner: Any, routable: Path
+) -> None:
+    at = f"{EDIT_LAT},{EDIT_LON + 4 * EDIT_STEP}"
+    for gesture, body in (("via", {"at": at}), ("avoid", {"polygon": _ring(0.002)})):
+        job_id = _applied(runner, client.post(f"/api/plans/editable/{gesture}", json=body))
+        assert "; re-route to " in " ".join(event.message for event in runner.events(job_id))
 
 
 def test_a_via_that_does_not_read_as_a_coordinate_is_refused(client: Any, scored: Path) -> None:
@@ -681,6 +692,7 @@ def test_a_drawn_polygon_is_rounded_server_side(client: Any, runner: Any, scored
     assert all(value == round(value, 6) for point in ring for value in point)
     messages = " ".join(event.message for event in runner.events(job_id))
     assert "drawn without it" in messages, "the frozen policy is admitted, not papered over"
+    assert "ask for other ways past the stretch" in messages and "re-route" not in messages
 
 
 def test_two_drawn_areas_get_two_ids(client: Any, runner: Any, scored: Path) -> None:
@@ -742,6 +754,10 @@ def test_choosing_an_alternative_splices_locks_and_rescores_in_one_request(
     assert (lock.start_m, lock.source) == (800.0, "user")
     grew = after.route.length_m - before.route.length_m
     assert lock.end_m == pytest.approx(1300.0 + grew), "the lock covers the line that was chosen"
+    # It runs 200 m north of the line and nothing leads to it. Only the command line said so.
+    [jumps] = [said for said in after.warnings if said.startswith("The line jumps ")]
+    assert "at km 0.80 and " in jumps
+    assert jumps in [event.message for event in runner.events(response.json()["job_id"])]
 
 
 def test_the_new_stretch_of_an_edited_line_has_no_elevation_and_the_plan_says_so(

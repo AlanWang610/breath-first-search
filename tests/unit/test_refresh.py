@@ -7,6 +7,7 @@ they land in the same commit as the write-back.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, time
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import pytest
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.export.sheet_md import render_markdown
+from longrun.core.geo.gpx import normalize
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
@@ -328,6 +330,41 @@ def test_the_refreshed_plan_round_trips_through_json(tmp_path: Path) -> None:
 
     reloaded = Plan.model_validate_json(out.plan.model_dump_json())
     assert {r.name for r in reloaded.results if r.carried} == TIME_INDEPENDENT
+
+
+def test_a_line_drawn_by_its_corners_has_no_gap_along_a_street(tmp_path: Path) -> None:
+    """`edit choose` with a GPX of the corners failed check 3 on the streets it ran along, and
+    `repair` of the same file did not."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    stored = _stored_plan(tmp_path)
+    up = [(p.lon, p.lat + 0.0018) for p in stored.route.points]
+    on = [(p.lon, p.lat) for p in stored.route.points]
+    streets = [LineString(on), LineString(up), LineString([on[5], up[5]])]
+    streets += [LineString([on[12], up[12]])]
+    gpd.GeoDataFrame(
+        {"way_id": [1, 2, 3, 4], "highway": ["residential"] * 4}, geometry=streets, crs="EPSG:4326"
+    ).to_file(tmp_path / "ways.geojson", driver="GeoJSON")
+    corners = [*on[:6], up[5], up[12], *on[12:]]
+    line = Route(id="refresh", points=normalize([(lat, lon, None) for lon, lat in corners]))
+
+    out = rescore_plan(stored, _ctx(tmp_path, MADE_AT), start_at=MADE_AT, route=line).plan
+
+    assert out.verify is not None
+    [gaps] = [check for check in out.verify.results if check.number == 3]
+    assert gaps.status == "passed", gaps.offenders
+    assert out.route.length_m == pytest.approx(line.length_m)
+
+
+def test_a_plan_that_was_not_looked_at_to_the_end_warns_of_it(tmp_path: Path) -> None:
+    """It was a note after the last section, and fewer flags read as a better line."""
+    ctx = replace(_ctx(tmp_path, MADE_AT), budget=Budget(latency_budget_s=0.0))
+    line = _moved(_route())
+    out = rescore_plan(_stored_plan(tmp_path), ctx, start_at=MADE_AT, route=line).plan
+    [said] = [text for text in out.warnings if text.startswith("Stopped scoring after 0 of ")]
+    assert "not looked at this time: legality, " in said and "heat stress" in said
+    assert not any("topped scoring" in note for note in out.manifest.degradation)
 
 
 # --- only the affected scorers (scope 10.3) -----------------------------------

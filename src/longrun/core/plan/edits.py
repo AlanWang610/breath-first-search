@@ -31,6 +31,7 @@ from longrun.core.geo.follow import Track
 from longrun.core.geo.gpx import haversine_m, joined, off_line_m
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.request import LockedRange, LockSource, PlanRequest
+from longrun.core.plan.warnings import JUMPS_SAID
 from longrun.core.routing.base import NoRouteError
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -505,13 +506,81 @@ def splice(route: Route, start_m: float, end_m: float, replacement: Route) -> Ro
     )
 
 
-def jump_m(line: Route, start_m: float, end_m: float, replacement: Route) -> float:
-    """How far the worse end of `replacement` is from the place on `line` it is to join."""
-    ends = ((start_m, replacement.points[0]), (end_m, replacement.points[-1]))
-    return max(
-        haversine_m(at.lat, at.lon, end.lat, end.lon)
-        for metres, end in ends
-        for at in [_at(line.points, metres)]
+#: Farther than this from the line, and a chosen stretch does not join it.
+JUMP_M = 50.0
+
+
+def with_chosen(
+    plan: Plan, start_m: float, end_m: float, replacement: Route, reason: str
+) -> tuple[Plan, Route, list[str]]:
+    """`plan` asking for a stretch replaced and locked, its new line, and what to warn of.
+
+    The lock covers the new stretch, as the runner's own, and every other lock is moved to where
+    its ground now is: `splice` changes every distance after the cut (`locks_after_splice`).
+    """
+    line = splice(plan.route, start_m, end_m, replacement)
+    delta_m = line.length_m - plan.route.length_m
+    locked = lock_range(
+        locks_after_splice(plan.request.locked, start_m, end_m, delta_m),
+        start_m,
+        end_m + delta_m,
+        reason=reason,
+        source="user",
+    )
+    request = plan.request.model_copy(update={"locked": locked})
+    warned = jumps(plan.route, start_m, end_m, replacement, end_m + delta_m)
+    return plan.model_copy(update={"request": request}), line, warned
+
+
+def jumps(
+    line: Route, start_m: float, end_m: float, replacement: Route, ends_at_m: float
+) -> list[str]:
+    """What to say where `replacement` does not start or end on `line`, at the new line's metres.
+
+    `splice` leaves the join to whoever drew the stretch. Only `longrun edit choose` looked at
+    it, so 3.5 km through houses went into a plan from the map or a chat client with no word of
+    how it came about or what to do (ADR 0117).
+    """
+    joins = (
+        (start_m, start_m, replacement.points[0]),
+        (end_m, ends_at_m, replacement.points[-1]),
+    )
+    found = []
+    for was_m, is_m, end in joins:
+        at = _at(line.points, was_m)
+        if (gap := haversine_m(at.lat, at.lon, end.lat, end.lon)) > JUMP_M:
+            found.append(f"{gap:.0f} m at km {is_m / 1000:.2f}")
+    if not found:
+        return []
+    return [
+        f"{JUMPS_SAID}{' and '.join(found)}: the stretch that was chosen there does not start and "
+        f"end on it. Replace {start_m:.0f} to {ends_at_m:.0f} m with a line that does."
+    ]
+
+
+#: What a plan with no start and end is, where something would have to be routed between them.
+OWN_LINE = "this plan is your own line, with no start and end to route between"
+
+
+def has_ends(request: PlanRequest) -> bool:
+    """Whether a line can be drawn again for `request`: a repaired one cannot be."""
+    return request.start is not None and request.end is not None
+
+
+def how_to_pass(request: PlanRequest) -> str:
+    """How the line comes to go through a point that was added to `request`."""
+    if has_ends(request):
+        return "re-route to draw through it"
+    return f"{OWN_LINE}, so replace the stretch beside the point with a line that goes there"
+
+
+def how_to_stay_out(request: PlanRequest) -> str:
+    """How the line comes to stay out of an area that was added to `request`."""
+    if has_ends(request):
+        return "re-route to honour it"
+    return (
+        f"{OWN_LINE}, so ask for other ways past the stretch that is in the area, and choose one: "
+        "they stay out of it"
     )
 
 
@@ -781,14 +850,19 @@ def redraw(
 
 
 __all__ = [
+    "JUMP_M",
     "LOCK_PIN_M",
+    "OWN_LINE",
     "NotAnEdit",
     "avoid_areas",
     "carrier",
     "distance_along",
     "freed_note",
+    "has_ends",
+    "how_to_pass",
+    "how_to_stay_out",
     "insert_via",
-    "jump_m",
+    "jumps",
     "keep_locks",
     "lock_range",
     "locks_after_splice",
@@ -800,4 +874,5 @@ __all__ = [
     "scored_at",
     "splice",
     "unlock_range",
+    "with_chosen",
 ]

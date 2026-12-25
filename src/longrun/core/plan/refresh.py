@@ -52,7 +52,7 @@ from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.lengths import LONGER_SAID, SHORTER_SAID, not_taken
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON
-from longrun.core.plan.pipeline import ScoredRoute, build_plan, score_once
+from longrun.core.plan.pipeline import ScoredRoute, build_plan, filled_along_roads, score_once
 from longrun.core.plan.unverified import sentences, unverified_in
 from longrun.core.plan.warnings import (
     closed_first,
@@ -385,6 +385,7 @@ def rescore_plan(
     resample_elevation: bool = False,
     router: object | None = None,
     policy: RoutingPolicy | None = None,
+    warned: Sequence[str] = (),
 ) -> Refreshed:
     """Re-score the scorers that need it; carry the rest, and say which was which.
 
@@ -427,6 +428,8 @@ def rescore_plan(
     was to stay off. Without it the line is the stored one, or that with a stretch replaced, and
     what the stored plan said still holds - except what avoiding them cost, which was of one
     line.
+
+    `warned` is what whoever drew `route` has to say of it to the runner.
     """
     if router is not None and ctx.router is None and stored.manifest.drawn_with is not None:
         ctx.router = router
@@ -447,7 +450,8 @@ def rescore_plan(
             again = checked_for_request(again)
             return Refreshed(plan=again, delta=_unmoved(stored, again))
     edited = route is not None
-    line = route if route is not None else stored.route
+    # A line somebody drew by its corners has nothing between them, as a supplied one has (repair).
+    line = filled_along_roads(route, ctx) if route is not None else stored.route
     if only is None:
         only = set(SCORERS) if edited else rescore_set()
     wanted = closure({*only, *due})
@@ -523,7 +527,12 @@ def rescore_plan(
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
         cues=_cues(stored, scored.route, router, ctx.layers),
-        warnings=[*along_avoided(scored.route, request.avoid_names, ctx.layers), *said, *told],
+        warnings=[
+            *along_avoided(scored.route, request.avoid_names, ctx.layers),
+            *warned,
+            *said,
+            *told,
+        ],
     )
     plan = built.model_copy(
         # `build_plan` writes what a scoring pass knows and the loop patches the rest

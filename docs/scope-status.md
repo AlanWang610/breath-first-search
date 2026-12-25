@@ -393,7 +393,10 @@ On LIVE and OPS, with a test each:
 * New York's and North Carolina's closure feeds had closed to anyone without a key, and the live test called
   that "unreachable". It now fails for a feed that answers with something else, and a plan says "a web page and
   not a feed" and no longer "JSONDecodeError".
-* `edit choose` took an alternative that does not reach the line, without a word.
+* `edit choose` took an alternative that does not reach the line, without a word, and so did the map and MCP
+  after it. All of them have the warning now (ADR 0117).
+* `edit via` and `edit avoid` on a repaired plan said to re-route, which such a plan cannot. They say what works.
+* A line given to `edit choose` by its corners failed check 3 along straight streets.
 
 Before that:
 

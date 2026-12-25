@@ -634,7 +634,7 @@ def create_app(
 
         The line is left where it is, and the job says so. Drawing one through the new
         point is a routing call against a policy that was frozen when the plan began, and
-        that is `/reroute` - see the note on `_line_was_drawn_without`.
+        that is `/reroute` - see the note on `_drawn_without`.
         """
         path = _writable(plan_id)
         try:
@@ -645,12 +645,12 @@ def create_app(
             ) from exc
 
         def change(plan: Any) -> tuple[Any, str]:
-            from longrun.core.plan.edits import insert_via
+            from longrun.core.plan.edits import how_to_pass, insert_via
 
             via, index = insert_via(plan.request.via, point, plan.route, edit.at_m)
             return (
                 _with_request(plan, via=via),
-                f"via {index + 1} of {len(via)}; {_line_was_drawn_without}",
+                f"via {index + 1} of {len(via)}; {_drawn_without}; {how_to_pass(plan.request)}",
             )
 
         return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))
@@ -677,11 +677,14 @@ def create_app(
             raise HTTPException(status_code=422, detail=refusal or "the polygon is not an area")
 
         def change(plan: Any) -> tuple[Any, str]:
+            from longrun.core.plan.edits import how_to_stay_out
+
             numbered = {**area, "id": f"avoid-{len(plan.request.avoid_polygons)}"}
             polygons = [*plan.request.avoid_polygons, numbered]
             return (
                 _with_request(plan, avoid_polygons=polygons),
-                f"{len(polygons)} avoid area(s) on this plan; {_line_was_drawn_without}",
+                f"{len(polygons)} avoid area(s) on this plan; {_drawn_without}; "
+                f"{how_to_stay_out(plan.request)}",
             )
 
         return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))
@@ -832,8 +835,9 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
 #: half of a line was already drawn under would cost that invariant and buy a line that is
 #: half one thing and half another. The honest option is a whole re-route, which is a
 #: routing call: `POST /api/plans/{id}/reroute` from the map (M32), `longrun edit reroute`
-#: from a shell.
-_line_was_drawn_without = "the stored line was drawn without it; re-route to honour it"
+#: from a shell. A repaired line has nothing to route between, and is told what works there
+#: (`edits.how_to_pass`).
+_drawn_without = "the stored line was drawn without it"
 
 
 def _rounded_area(

@@ -20,6 +20,18 @@ notes. `build_plan` moves them, so the terminal, both sheets, the page, the API 
 them from `Plan.warnings`, and each is said once. The terminal prints every warning, not a chosen
 few. The page has a panel for the notes that are left.
 
+A note is text, on plans stored years apart, so a warning is known by its words. A mark on the note
+itself would be lost when the plan is saved, and old plans would have none. What a mark would have
+given is that nobody forgets to decide: `tests/unit/test_notes.py` reads every note out of the source
+and fails for one that is on neither side. Going through them moved one: "stopped scoring after 9 of
+23" was a note, and a plan that was looked at less has fewer flags, so it is a warning and names what
+was not looked at.
+
+**A stretch that does not reach the line is a warning,** wherever it was chosen. Only `longrun edit
+choose` looked, so the map and a chat client could store a line with 3.5 km through houses. It says how
+far and where, and which metres to replace. It stays until the line is edited again. A gap over 100 m
+fails check 3 for as long as it is there.
+
 **A failed check is a warning,** by what the check is for and where it failed. It comes after closed
 ground and unread heat and before the rest.
 

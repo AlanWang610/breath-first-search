@@ -25,6 +25,7 @@ exists to prevent.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime
 from datetime import time as time_type
 from pathlib import Path
@@ -42,16 +43,18 @@ from longrun.core.models.plan import TOO_SMALL_TO_SAY, Plan
 from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.alternatives import ScoredAlternative
 from longrun.core.plan.edits import (
+    OWN_LINE,
     NotAnEdit,
     freed_note,
+    has_ends,
+    how_to_pass,
+    how_to_stay_out,
     insert_via,
-    jump_m,
     lock_range,
-    locks_after_splice,
     on_line,
     scored_at,
-    splice,
     unlock_range,
+    with_chosen,
 )
 from longrun.core.plan.refresh import checked_for_request, rescore_plan
 from longrun.core.plan.versions import OutOfTime, store_plan, store_rescored
@@ -65,6 +68,10 @@ edit = typer.Typer(
     help="Scope 10.3's direct manipulation, against a stored plan.",
     no_args_is_help=True,
 )
+
+
+#: What replaces a stretch by a line the runner drew.
+_CHOOSE = "longrun edit choose {plan} --from-m M --to-m M --alternative LINE.gpx"
 
 
 def _load(path: Path) -> Plan:
@@ -160,7 +167,11 @@ def via_command(
     via, index = insert_via(plan.request.via, _point(at), plan.route, at_m)
     edited = plan.model_copy(update={"request": plan.request.model_copy(update={"via": via})})
     typer.echo(f"via {index + 1} of {len(via)}; the stored line still runs where it did")
-    typer.echo("re-route to draw through it: longrun edit reroute")
+    if has_ends(plan.request):
+        typer.echo(f"re-route to draw through it: longrun edit reroute {plan_path}")
+    else:
+        typer.echo(how_to_pass(plan.request))
+        typer.echo(f"   {_CHOOSE.format(plan=plan_path)}")
     _write(edited, plan_path)
 
 
@@ -196,7 +207,11 @@ def avoid_command(
     # `RoutingPolicy` is frozen and resolved once, persisted so an edit in another process
     # cannot compute a different one. The honest answer to "avoid this now" is a re-route,
     # not a patch to a policy the first half of the line was already drawn without.
-    typer.echo("the stored line was drawn without it; re-route to honour it")
+    typer.echo(f"the stored line was drawn without it; {how_to_stay_out(plan.request)}")
+    if has_ends(plan.request):
+        typer.echo(f"   longrun edit reroute {plan_path}")
+    else:
+        typer.echo(f"   longrun edit alternatives {plan_path} --from-m M --to-m M --out DIR")
     _write(edited, plan_path)
 
 
@@ -280,10 +295,6 @@ def alternatives_command(
             )
 
 
-#: Farther than this from the line, and an alternative does not join it.
-JUMP_M = 50.0
-
-
 @edit.command("choose")
 def choose_command(
     plan_path: Path = typer.Argument(..., help="Stored plan (plan.json)."),
@@ -314,33 +325,30 @@ def choose_command(
     """
     plan = _load(plan_path)
     try:
-        chosen = gpx_read(str(alternative))
-        line = splice(plan.route, start_m, end_m, chosen)
+        stored, line, warned = with_chosen(
+            plan, start_m, end_m, gpx_read(str(alternative)), "chose an alternative"
+        )
     except (NotAnEdit, GpxError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
-    if (jump := jump_m(plan.route, start_m, end_m, chosen)) > JUMP_M:
-        typer.echo(
-            f"warning: the alternative is {jump:.0f} m from the line at {start_m:.0f} or "
-            f"{end_m:.0f} m, so the new line jumps there. Give the --from-m and --to-m where it "
-            "leaves the line and rejoins it"
-        )
-    delta_m = line.length_m - plan.route.length_m
-    # The lock covers the new stretch, and locks after it move with the ground they hold.
-    locked = lock_range(
-        locks_after_splice(plan.request.locked, start_m, end_m, delta_m),
-        start_m,
-        end_m + delta_m,
-        reason="chose an alternative",
-        source="user",
-    )
-    stored = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": locked})})
     typer.echo(
         f"spliced {start_m:.0f}-{end_m:.0f} m: "
         f"{plan.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km, and locked it"
     )
-    _rescore(stored, line, plan_path, date, start, only, fixtures, cache_path, offline, out)
+    _rescore(
+        stored,
+        line,
+        plan_path,
+        date,
+        start,
+        only,
+        fixtures,
+        cache_path,
+        offline,
+        out,
+        warned=warned,
+    )
 
 
 @edit.command("reroute")
@@ -382,7 +390,8 @@ def reroute_command(
 
     plan = _load(plan_path)
     if plan.request.start is None or plan.request.end is None:
-        typer.echo("error: this plan's request has no start and end to route between", err=True)
+        typer.echo(f"error: {OWN_LINE}. Replace a stretch of it instead:", err=True)
+        typer.echo(f"   {_CHOOSE.format(plan=plan_path)}", err=True)
         raise typer.Exit(code=2)
 
     waypoints = [plan.request.start, *plan.request.via, plan.request.end]
@@ -471,6 +480,7 @@ def _rescore(
     region: str | None = None,
     router_url: str | None = None,
     policy: RoutingPolicy | None = None,
+    warned: Sequence[str] = (),
 ) -> None:
     """Score the edited line against the stored plan, and say what the carry cost.
 
@@ -515,6 +525,7 @@ def _rescore(
             only=wanted,
             router=router,
             policy=policy,
+            warned=warned,
         )
 
     destination = out or plan_path

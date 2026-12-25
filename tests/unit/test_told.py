@@ -23,7 +23,7 @@ from longrun.core.models.plan import Attempt, Plan
 from longrun.core.models.request import LockedRange, PlanRequest
 from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.avoided import GAVE_WAY_SAID
-from longrun.core.plan.edits import unlock_range
+from longrun.core.plan.edits import unlock_range, with_chosen
 from longrun.core.plan.refresh import checked_for_request
 from longrun.core.plan.warnings import (
     CHECK_SAID,
@@ -107,6 +107,37 @@ def test_what_was_asked_outlives_an_edit_and_what_the_line_was_does_not() -> Non
     line = "Nothing longer than 9.1 km was found."
     assert still_told([asked, line], [], edited=False) == [asked, line]
     assert still_told([asked, line], [], edited=True) == [asked]
+
+
+def _beside(line: Route, start_m: float, end_m: float, off_deg: float) -> Route:
+    on = [p for p in line.points if start_m <= p.cum_dist_m <= end_m]
+    return Route(
+        id="b",
+        points=[
+            RoutePoint(lat=p.lat, lon=p.lon + off_deg, cum_dist_m=i * 100.0)
+            for i, p in enumerate(on)
+        ],
+    )
+
+
+def test_a_stretch_that_joins_the_line_says_nothing_and_one_that_does_not_says_where() -> None:
+    plan = _plan()
+    near = _beside(plan.route, 500.0, 900.0, 0.0002)  # 18 m: the other side of the street
+    assert with_chosen(plan, 500.0, 900.0, near, "mine")[2] == []
+
+    half = _beside(plan.route, 500.0, 900.0, 0.0)
+    last = half.points[-1].model_copy(update={"lon": half.points[-1].lon + 0.001})
+    half = half.model_copy(update={"points": [*half.points[:-1], last]})
+    stored, line, [said] = with_chosen(plan, 500.0, 900.0, half, "mine")
+    [lock] = stored.request.locked
+    assert lock.end_m == pytest.approx(900.0 + line.length_m - plan.route.length_m)
+    assert said.startswith(f"The line jumps 88 m at km {lock.end_m / 1000:.2f}: ")
+
+
+def test_a_jump_is_said_for_as_long_as_it_is_that_line() -> None:
+    said = "The line jumps 88 m at km 0.94: the stretch that was chosen there does not end on it."
+    assert still_told([said], [], edited=False) == [said]
+    assert still_told([said], [], edited=True) == []
 
 
 # --- failed checks ----------------------------------------------------------
