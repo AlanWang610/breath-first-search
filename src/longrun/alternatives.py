@@ -35,9 +35,9 @@ def alternatives_for(
 ) -> StretchAlternatives:
     """Other ways past `start_m`-`end_m` of a stored plan, each scored against the line.
 
-    Raises `RouterUnavailable` when nothing answers. `Router.alternatives` turns an outage
-    into the same empty list a stretch with no detour gives, which is right inside the loop
-    and wrong here: "there is no other way" is a claim about the city.
+    Raises a `RoutingError` when nothing answers for this ground. `Router.alternatives` turns
+    an outage into the same empty list a stretch with no detour gives, which is right inside
+    the loop and wrong here: "there is no other way" is a claim about the city.
     """
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
@@ -47,7 +47,7 @@ def alternatives_for(
     from longrun.core.routing.cached import CachedRouter
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.regions.routers import resolve
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S, open_context
+    from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
 
     ends = [LatLon(lat=p.lat, lon=p.lon) for p in (stored.route.points[0], stored.route.points[-1])]
     chosen = resolve(ends, region=region, explicit=router_url)
@@ -55,7 +55,7 @@ def alternatives_for(
         router = CachedRouter(
             GraphHopperRouter(chosen.url),
             cache,
-            Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S),
+            Budget(latency_budget_s=RESCORE_LATENCY_BUDGET_S),
             graph=stored.manifest.snapshot.graph_identity,
         )
         report(f"asking {chosen.note} for other ways past {start_m:.0f}-{end_m:.0f} m")
@@ -71,6 +71,7 @@ def alternatives_for(
                 offline=offline,
                 utc_offset=stored.request.utc_offset_hours,
                 start_window=stored.request.start_window,
+                latency_budget_s=RESCORE_LATENCY_BUDGET_S,
                 cache=cache,
             )
 
@@ -85,19 +86,17 @@ def lines_past(
     """The router's other lines past a stretch, unscored. Raises when it did not answer.
 
     `Router.alternatives` gives an empty list for an outage and for a stretch with no way
-    round alike, so an empty one is checked by asking for something the router must know.
+    round alike, so an empty one is checked by asking for something the router must know. It
+    must: the stored line already runs between these two points. A router that has no route
+    there is on another city's graph, and its `NoRouteError` says so rather than "no other way".
     """
     from longrun.core.models.geometry import LatLon
     from longrun.core.plan.alternatives import propose, stretch_of
-    from longrun.core.routing.base import NoRouteError
 
     lines = propose(stored, start_m, end_m, router, k=k)
     if not lines:
         cut, _ = stretch_of(stored.route, start_m, end_m)
-        try:
-            router.route([LatLon(lat=p.lat, lon=p.lon) for p in (cut.points[0], cut.points[-1])])
-        except NoRouteError:
-            pass
+        router.route([LatLon(lat=p.lat, lon=p.lon) for p in (cut.points[0], cut.points[-1])])
     return lines
 
 

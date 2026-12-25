@@ -21,10 +21,10 @@ from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.plan import Plan
 from longrun.core.plan.refresh import rescore_plan
-from longrun.core.plan.versions import store_plan
+from longrun.core.plan.versions import OutOfTime, store_rescored
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, StalePrior, UnknownScorer, closure
-from longrun.runtime import open_context
+from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
 
 
 def refresh(
@@ -129,6 +129,7 @@ def refresh(
         # would make `longrun refresh` quietly answer a different question from the one
         # `longrun plan` answered about the same route.
         start_window=stored.request.start_window,
+        latency_budget_s=RESCORE_LATENCY_BUDGET_S,
     ) as ctx:
         refreshed = rescore_plan(
             stored,
@@ -139,7 +140,11 @@ def refresh(
         )
 
     destination = out or plan_path
-    store_plan(refreshed.plan, destination)
+    try:
+        store_rescored(refreshed, destination)
+    except OutOfTime as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
     if out:
         (out.parent / "sheet.md").write_text(render_markdown(refreshed.plan), encoding="utf-8")
 

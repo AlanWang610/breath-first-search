@@ -104,6 +104,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.agent.chat import CannotDo, Proposal, apply
         from longrun.core.data.cache import CacheMiss
         from longrun.core.plan.edits import NotAnEdit
+        from longrun.core.plan.versions import OutOfTime
         from longrun.core.routing.base import RoutingError
 
         said: list[str] = []
@@ -124,7 +125,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             plan = apply(proposal, Path(plan_path), settings, said.append)
         except ValidationError as exc:
             return unavailable("edit_plan", "; ".join(e["msg"] for e in exc.errors()))
-        except (CannotDo, NotAnEdit, RoutingError, CacheMiss, ValueError) as exc:
+        except (CannotDo, NotAnEdit, OutOfTime, RoutingError, CacheMiss, ValueError) as exc:
             return unavailable("edit_plan", str(exc))
         return {
             "name": "edit_plan",

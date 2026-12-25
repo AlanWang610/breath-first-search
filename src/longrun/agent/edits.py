@@ -29,7 +29,7 @@ from longrun.core.plan.edits import (
     scored_at,
     splice,
 )
-from longrun.core.plan.versions import store_plan
+from longrun.core.plan.versions import store_plan, store_rescored
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import LatLon, Route
@@ -189,7 +189,7 @@ def refresh(
     """
     from longrun.core.plan.refresh import rescore_plan
     from longrun.core.scorers.registry import SCORERS
-    from longrun.runtime import open_context
+    from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
 
     stored = load_plan(path)
     if profile is not None:
@@ -205,6 +205,7 @@ def refresh(
         cache_path=settings.cache_path,
         utc_offset=stored.request.utc_offset_hours,
         start_window=stored.request.start_window,
+        latency_budget_s=RESCORE_LATENCY_BUDGET_S,
     ) as ctx:
         refreshed = rescore_plan(
             stored,
@@ -212,9 +213,9 @@ def refresh(
             start_at=start_at,
             only=set(SCORERS) if every or profile is not None else None,
         )
+    store_rescored(refreshed, path)
     for line in refreshed.delta.lines():
         report(line)
-    store_plan(refreshed.plan, path)
     return refreshed.plan
 
 
@@ -231,7 +232,7 @@ def rescore_into(
     from longrun.core.plan.refresh import rescore_plan
     from longrun.core.scorers.registry import closure
     from longrun.regions.routers import router_along
-    from longrun.runtime import open_context
+    from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
 
     wanted = closure(only) if only is not None else None
     if only is not None and wanted is not None and (added := sorted(set(wanted) - only)):
@@ -252,6 +253,7 @@ def rescore_into(
         cache_path=settings.cache_path,
         utc_offset=stored.request.utc_offset_hours,
         start_window=stored.request.start_window,
+        latency_budget_s=RESCORE_LATENCY_BUDGET_S,
     ) as ctx:
         rescored = rescore_plan(
             stored,
@@ -267,9 +269,9 @@ def rescore_into(
                 explicit=settings.router_url,
             ),
         )
+    store_rescored(rescored, path)
     for note in rescored.delta.lines():
         report(note)
-    store_plan(rescored.plan, path)
     return rescored.plan
 
 

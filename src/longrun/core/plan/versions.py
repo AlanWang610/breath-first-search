@@ -25,10 +25,15 @@ from pydantic import BaseModel, ConfigDict
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.plan import Plan
+    from longrun.core.plan.refresh import Refreshed
 
 #: How many superseded versions are kept. A stored 100 km plan is megabytes, and an evening
 #: of locks and unlocks writes one per click; twenty is further back than a person compares.
 KEEP = 20
+
+
+class OutOfTime(RuntimeError):
+    """A re-score stopped before it had answered what the stored plan already answers."""
 
 
 class PlanVersion(BaseModel):
@@ -71,6 +76,22 @@ def store_plan(plan: Plan, path: Path) -> Path:
     return path
 
 
+def store_rescored(refreshed: Refreshed, path: Path) -> Path:
+    """Write a re-scored plan over the stored one, unless it knows less than what is there.
+
+    A scorer the clock stopped flags nothing, so written over the plan it reads as ground with
+    nothing wrong - and the start-time sweep, which runs last, goes first, which leaves the
+    slider nothing to move the start back with. The stored plan is still true at its own hour.
+    A plan that was itself cut short may be replaced by one that got as far.
+    """
+    if refreshed.cut_short and path.exists():
+        raise OutOfTime(
+            f"ran out of time before {', '.join(refreshed.cut_short)}, so the stored plan was "
+            "left as it was. Trying again is quicker: what was fetched is kept"
+        )
+    return store_plan(refreshed.plan, path)
+
+
 def list_versions(path: Path) -> list[PlanVersion]:
     """Every version of the plan at `path`, oldest first; the last one is the current plan."""
     directory = versions_dir(path)
@@ -104,4 +125,13 @@ def _written_at(path: Path) -> datetime:
     return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).replace(microsecond=0)
 
 
-__all__ = ["KEEP", "PlanVersion", "find_version", "list_versions", "store_plan", "versions_dir"]
+__all__ = [
+    "KEEP",
+    "OutOfTime",
+    "PlanVersion",
+    "find_version",
+    "list_versions",
+    "store_plan",
+    "store_rescored",
+    "versions_dir",
+]

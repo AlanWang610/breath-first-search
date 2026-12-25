@@ -29,7 +29,7 @@ from datetime import datetime, time
 from typing import Any
 
 from longrun.core.geo.dem import sample_elevation
-from longrun.core.models.context import ScorerContext
+from longrun.core.models.context import DEADLINE_REASON, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Manifest, Plan
@@ -123,6 +123,17 @@ class RefreshDelta:
 class Refreshed:
     plan: Plan
     delta: RefreshDelta
+    #: Scorers and feeds the stored plan has an answer from and this pass had no time to ask.
+    cut_short: tuple[str, ...] = ()
+
+
+def unreached(plan: Plan) -> set[str]:
+    """The scorers and feeds a plan has no answer from because its time ran out."""
+    return {
+        entry.source
+        for entry in plan.coverage.entries
+        if not entry.checked and DEADLINE_REASON in (entry.reason or "")
+    }
 
 
 def _answered(coverage: CoverageManifest) -> set[str]:
@@ -312,7 +323,7 @@ def rescore_plan(
         # So an edit preserves the profile of the untouched two-thirds of a route, and the
         # stretch it replaced is read from the terrain model here (`_heights`).
         elevations=None if resample_elevation else _heights(line, ctx, fill=edited),
-        ways=ways_for(stored, line, ctx, router),
+        ways=ways_for(stored, line, ctx, router, carrying=not wanted >= set(SCORERS)),
     )
 
     plan = build_plan(
@@ -367,7 +378,9 @@ def rescore_plan(
             if result.regrounded is not None and result.regrounded.lost_anything
         ),
     )
-    return Refreshed(plan=plan, delta=delta)
+    return Refreshed(
+        plan=plan, delta=delta, cut_short=tuple(sorted(unreached(plan) - unreached(stored)))
+    )
 
 
 def _heights(line: Route, ctx: ScorerContext, *, fill: bool) -> list[float | None]:
@@ -407,4 +420,5 @@ __all__ = [
     "affected_scorers",
     "line_moved",
     "rescore_plan",
+    "unreached",
 ]

@@ -200,7 +200,7 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         from longrun.core.models.plan import Plan
         from longrun.core.plan.refresh import rescore_plan
-        from longrun.core.plan.versions import store_plan
+        from longrun.core.plan.versions import OutOfTime, store_rescored
 
         stored = Plan.model_validate_json(_Path(plan_path).read_text(encoding="utf-8"))
         start_at = start_of(date, start)
@@ -208,7 +208,10 @@ def register(server: Any, settings: ToolSettings) -> None:
         with scoring_context(pinned, stored.route, start_at) as ctx:
             out = rescore_plan(stored, ctx, start_at=start_at)
         if write:
-            store_plan(out.plan, _Path(plan_path))
+            try:
+                store_rescored(out, _Path(plan_path))
+            except OutOfTime as exc:
+                return unavailable("refresh_plan", str(exc))
         return {
             "plan_id": out.plan.id,
             "was": stored.request.date.isoformat(),
