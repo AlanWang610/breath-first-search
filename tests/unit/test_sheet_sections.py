@@ -218,15 +218,17 @@ def test_the_manifest_holds_what_was_spent_beside_what_was_allowed() -> None:
     budget.spend_api_call(3)
     budget.spend_model_call()
     budget.extraction_calls_used = 2
+    budget.search_calls_used = 1
+    budget.searched_readings_used = 1
     budget.degradation.append("ran out of time for closures")
     manifest = Manifest()
     record_spend(manifest, budget)
     record_spend(manifest, budget)  # a later reading replaces, and repeats no note
 
-    assert manifest.model_calls_used == 3, "a tier-4 reading is a model call the plan made"
+    assert manifest.model_calls_used == 5, "tier 4's readings and searches are model calls too"
     assert manifest.degradation == ["ran out of time for closures"]
     sheet = render_markdown(_plan(manifest=manifest))
-    assert "3 of 200 external API call(s), 0 of 10 imagery tile(s), 3 of 18 model call(s)" in sheet
+    assert "3 of 200 external API call(s), 0 of 10 imagery tile(s), 5 of 24 model call(s)" in sheet
 
 
 def test_a_plan_stored_before_the_caps_still_renders() -> None:

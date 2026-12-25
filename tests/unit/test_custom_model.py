@@ -104,16 +104,10 @@ def test_the_server_profile_still_carries_the_hard_excludes(config: Path) -> Non
     assert "road_class == MOTORWAY" in text
 
 
-@pytest.mark.parametrize("config", sorted(CONFIGS.glob("config-*.yml")))
-def test_no_slope_term_because_no_deployed_graph_has_elevation(config: Path) -> None:
-    """`graph.elevation.provider` is commented out everywhere, so `average_slope` is not an
-    encoded value and a model naming it is rejected - which surfaces as "no route exists",
-    the wrong answer to "wrong graph". Hills are scored from the DEM, never routed."""
-    text = config.read_text(encoding="utf-8")
-    active = [line for line in text.splitlines() if not line.strip().startswith("#")]
-
-    assert not any("graph.elevation.provider" in line for line in active)
-
+def test_no_slope_is_named_to_a_graph_that_may_not_have_one() -> None:
+    """A graph has slopes only where its build was given heights (ADR 0089), and one without
+    rejects a model that names them - which surfaces as "no route exists", the wrong answer to
+    "wrong graph". So the model on its own never does."""
     profile = load_defaults().model_copy(
         update={"grade": PreferenceEntry(value=load_defaults().grade.value, weight=1.0)}
     )
