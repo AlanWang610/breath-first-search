@@ -515,6 +515,47 @@ def test_a_redraw_is_pinned_to_a_locked_stretch() -> None:
     assert lons == sorted(lons)
 
 
+def test_a_redraw_that_goes_round_a_block_between_two_pins_keeps_the_locked_street() -> None:
+    """Phoenix, 28 December: 260 m of a locked street came back as 870, and the lock was dropped."""
+    from typing import Any
+
+    from longrun.core.geo.gpx import normalize
+    from longrun.core.plan.edits import redraw, relocate_locks
+    from longrun.core.plan.scratchpad import Scratchpad
+
+    line = _line([39.0] * 41)
+    first, last = line.points[0], line.points[-1]
+    lock = LockedRange(start_m=0, end_m=line.points[20].cum_dist_m)
+    request = PlanRequest(
+        date=date(2026, 9, 1),
+        start=LatLon(lat=first.lat, lon=first.lon),
+        end=LatLon(lat=last.lat, lon=last.lon),
+        locked=[lock],
+    )
+
+    class RoundTheBlock:
+        def route(self, points: list[LatLon], **_: Any) -> Route:
+            on = [(p.lat, p.lon, None) for p in line.points]
+            lap = [(39.004, on[12][1], None), (39.004, on[8][1], None), on[8]]
+            return Route(id="new", points=normalize([*on[:13], *lap, *on[9:]]))
+
+    def drawn(**asked: Any) -> Route:
+        made = request.model_copy(update=asked)
+        pad = Scratchpad(plan_id="p", request=made, route=line)
+        return redraw(pad, RoundTheBlock())  # type: ignore[arg-type]
+
+    kept = drawn()
+    assert kept.length_m == pytest.approx(line.length_m, abs=1.0)
+    assert relocate_locks([lock], line, kept)[1] == []
+
+    # An area drawn over the lock is the newer wish: the line is the router's, and it is said.
+    west, east = line.points[4].lon, line.points[6].lon
+    ring = [[west, 38.9], [east, 38.9], [east, 39.1], [west, 39.1], [west, 38.9]]
+    shut = drawn(avoid_polygons=[{"type": "Polygon", "coordinates": [ring]}])
+    assert shut.length_m > line.length_m + 500
+    assert len(relocate_locks([lock], line, shut)[1]) == 1
+
+
 def test_locks_follow_a_redrawn_line_and_a_lost_one_is_named() -> None:
     from longrun.core.plan.edits import relocate_locks
 

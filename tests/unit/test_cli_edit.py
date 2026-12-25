@@ -261,6 +261,8 @@ def test_choosing_an_alternative_splices_locks_and_rescores_in_one_command(
     assert after.route.source == "edited"
     assert after.route.length_m != before.route.length_m
     assert after.id == before.id, "the same plan with a different line"
+    # The alternative runs 200 m north of the line, and nothing leads to it.
+    assert "so the new line jumps there" in result.output  # type: ignore[attr-defined]
     (lock,) = after.request.locked
     assert (lock.start_m, lock.source) == (800.0, "user")
     grew = after.route.length_m - before.route.length_m

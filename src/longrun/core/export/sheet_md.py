@@ -561,6 +561,11 @@ def _untried(plan: Plan) -> list[str]:
     )
     ended = next((n for n in plan.manifest.degradation if n.startswith(_STOPPED)), None)
     why = f": {ended.partition(': ')[2]}" if ended else ""
+    if not ended and (done := sum(a.outcome == "rerouted" for a in plan.attempts)):
+        why = (
+            f": {done} other stretch(es) were rerouted first. "
+            "`longrun repair plan.json` goes on from here"
+        )
     return [f"**Hard flags with no way round looked for**, at km {shown}{why}.", ""]
 
 

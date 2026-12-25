@@ -262,6 +262,11 @@ def redraw_waypoints(request: PlanRequest, line: Route | None) -> list[LatLon]:
         raise NotAnEdit("a redraw needs a start and an end; this request has neither")
     if line is None or not request.locked:
         return [request.start, *request.via, request.end]
+    return [request.start, *(point for _, point in _marks(request, line)), request.end]
+
+
+def _marks(request: PlanRequest, line: Route) -> list[tuple[float, LatLon]]:
+    """The vias and the pins of every lock, each at its distance along `line`, in order."""
     marks = _via_marks(line, request.via)
     for lock in request.locked:
         inside = [p for p in line.points if lock.start_m <= p.cum_dist_m <= lock.end_m]
@@ -270,8 +275,58 @@ def redraw_waypoints(request: PlanRequest, line: Route | None) -> list[LatLon]:
             if point.cum_dist_m >= due or point is inside[-1]:
                 marks.append((point.cum_dist_m, LatLon(lat=point.lat, lon=point.lon)))
                 due = point.cum_dist_m + LOCK_PIN_M
-    ordered = [point for _, point in sorted(marks, key=lambda mark: mark[0])]
-    return [request.start, *ordered, request.end]
+    return sorted(marks, key=lambda mark: mark[0])
+
+
+def _hold_locks(
+    drawn: Route, before: Route | None, request: PlanRequest, areas: Sequence[dict[str, Any]]
+) -> Route:
+    """`drawn`, with every locked stretch it does not run along put back as it was.
+
+    A pin holds the router to a place and not to the way there. Phoenix, 28 December: it went
+    round a block between two pins 260 m apart, on the locked street itself, and the lock was
+    dropped. An area the runner laid over a lock is newer than the lock and wins; `relocate_locks`
+    names that lock as lost.
+    """
+    from shapely.geometry import LineString, shape
+
+    if before is None:
+        return drawn
+    for lock in sorted(request.locked, key=lambda lock: lock.start_m):
+        held = _stretch_points(before, lock.start_m, lock.end_m)
+        if len(held) < 2 or _held_again(Track(drawn), held, drawn.length_m - before.length_m):
+            continue
+        ground = LineString([(p.lon, p.lat) for p in held])
+        if any(shape(area).intersects(ground) for area in areas):
+            continue
+        marks = _marks(request, before)
+        reached = _via_marks(drawn, [point for _, point in marks])
+        pins = [
+            now
+            for (was, _), (now, _) in zip(marks, reached, strict=True)
+            if lock.start_m <= was <= lock.end_m
+        ]
+        if pins:
+            begins, ends = _around(drawn, held, pins[0], pins[-1])
+            head = [p for p in drawn.points if p.cum_dist_m < begins]
+            tail = [p for p in drawn.points if p.cum_dist_m > ends]
+            drawn = drawn.model_copy(update={"points": joined([*head, *held, *tail])})
+    return drawn
+
+
+def _around(
+    line: Route, held: Sequence[RoutePoint], first_m: float, last_m: float
+) -> tuple[float, float]:
+    """Where `line` comes to `held` and leaves it, given where it passes its first and last pin.
+
+    A pin stands on a sampled point, which can be a point spacing inside the lock.
+    """
+    from longrun.core.plan.diff import SAME_LINE_M
+
+    track = Track(line)
+    comes = [at for at in track.passes(held[0], SAME_LINE_M) if at <= first_m]
+    leaves = [at for at in track.passes(held[-1], SAME_LINE_M) if at >= last_m]
+    return max(comes, default=first_m), min(leaves, default=last_m)
 
 
 def _via_marks(line: Route, vias: Sequence[LatLon]) -> list[tuple[float, LatLon]]:
@@ -398,6 +453,16 @@ def splice(route: Route, start_m: float, end_m: float, replacement: Route) -> Ro
         points=joined([*head, *middle, *tail]),
         name=route.name,
         source="edited",
+    )
+
+
+def jump_m(line: Route, start_m: float, end_m: float, replacement: Route) -> float:
+    """How far the worse end of `replacement` is from the place on `line` it is to join."""
+    ends = ((start_m, replacement.points[0]), (end_m, replacement.points[-1]))
+    return max(
+        haversine_m(at.lat, at.lon, end.lat, end.lon)
+        for metres, end in ends
+        for at in [_at(line.points, metres)]
     )
 
 
@@ -656,7 +721,7 @@ def redraw(
             # way. Their points never do.
             return draw(list(request.via), under)
 
-    drawn = draw_staying_off(pad, shaped, ctx)
+    drawn = _hold_locks(draw_staying_off(pad, shaped, ctx), pad.route, request, areas)
     price_avoiding(pad, router, drawn, points(list(request.via)))
     return drawn.model_copy(
         update={"id": pad.route.id if pad.route else drawn.id, "source": "edited"}
@@ -671,6 +736,7 @@ __all__ = [
     "distance_along",
     "freed_note",
     "insert_via",
+    "jump_m",
     "lock_range",
     "locks_after_splice",
     "on_line",

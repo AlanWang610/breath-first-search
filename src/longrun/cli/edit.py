@@ -45,6 +45,7 @@ from longrun.core.plan.edits import (
     NotAnEdit,
     freed_note,
     insert_via,
+    jump_m,
     lock_range,
     locks_after_splice,
     on_line,
@@ -272,6 +273,10 @@ def alternatives_command(
             )
 
 
+#: Farther than this from the line, and an alternative does not join it.
+JUMP_M = 50.0
+
+
 @edit.command("choose")
 def choose_command(
     plan_path: Path = typer.Argument(..., help="Stored plan (plan.json)."),
@@ -302,11 +307,18 @@ def choose_command(
     """
     plan = _load(plan_path)
     try:
-        line = splice(plan.route, start_m, end_m, gpx_read(str(alternative)))
+        chosen = gpx_read(str(alternative))
+        line = splice(plan.route, start_m, end_m, chosen)
     except (NotAnEdit, GpxError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
+    if (jump := jump_m(plan.route, start_m, end_m, chosen)) > JUMP_M:
+        typer.echo(
+            f"warning: the alternative is {jump:.0f} m from the line at {start_m:.0f} or "
+            f"{end_m:.0f} m, so the new line jumps there. Give the --from-m and --to-m where it "
+            "leaves the line and rejoins it"
+        )
     delta_m = line.length_m - plan.route.length_m
     # The lock covers the new stretch, and locks after it move with the ground they hold.
     locked = lock_range(
