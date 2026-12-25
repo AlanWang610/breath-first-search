@@ -866,7 +866,14 @@ def _open_meteo_site(
         if failed is not None:
             raise failed
         return SiteForecast(site=site, reason="Open-Meteo returned no hours")
-    return SiteForecast(site=site, provider="open-meteo", provider_detail="open-meteo", hours=hours)
+    return SiteForecast(
+        site=site,
+        provider="open-meteo",
+        provider_detail="open-meteo",
+        hours=hours,
+        # Of the day that is missing. The runner is told when to ask again for it.
+        reason=None if failed is None else describe_failure(failed),
+    )
 
 
 def route_offset(route: Route, ctx: ScorerContext) -> tuple[float | None, str | None]:
@@ -1048,6 +1055,8 @@ def route_forecast(
                 # Hours, but not all of the plan's. Kept in case the next provider has fewer.
                 if answered is None or candidate.reach(window) > answered.reach(window):
                     answered = candidate
+                if candidate.reason:
+                    reasons.append(candidate.reason)
                 continue
             reasons.append(candidate.reason or "no hours returned")
 

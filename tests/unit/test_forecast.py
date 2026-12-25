@@ -796,6 +796,21 @@ class TestADayAServiceDoesNotHave:
         assert "so refresh this plan on or after 2027-02-19" in str(entry.reason)
         assert "does not reach 2027-03-06 yet (it goes 6 days ahead)" in str(air.coverage())
 
+    def test_a_run_into_a_day_past_them_all_says_when_to_ask_again(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+    ) -> None:
+        """To 23:00 on the last day there is, and its last hours are on the next one in UTC."""
+        self._serve(monkeypatch)
+        ctx = _ctx(tmp_path, SqliteCache())
+        ctx.made_on, last = self.TODAY, date(2027, 1, 9)
+        etas = [datetime.combine(last, time(12)), datetime.combine(last, time(23))]
+        forecast = route_forecast(_route(), ctx, last, etas=etas)
+        assert forecast.answered
+        entry = window_gap_entry(forecast, [forecast.at_distance(0.0, eta) for eta in etas])
+        assert entry is not None and "do not cover 1 of 2" in str(entry.reason)
+        assert "Open-Meteo does not reach 2027-01-10 yet" in str(entry.reason)
+        assert "refresh this plan on or after 2026-12-26" in str(entry.reason)
+
     @pytest.mark.parametrize("says", [None, "no such day"])
     def test_a_refusal_is_remembered_for_the_plan(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, says: str | None
