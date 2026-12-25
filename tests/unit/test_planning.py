@@ -432,6 +432,15 @@ def test_a_repair_nobody_can_reroute_says_so_on_the_sheet(
     assert "Scored as given, not improved" in (out / "sheet.md").read_text(encoding="utf-8")
 
 
+def test_a_plan_that_fails_a_check_is_not_only_complete(tmp_path: Path) -> None:
+    """The terminal's word for a plan two checks had failed was "status complete"."""
+    args = ["repair", str(_gpx(tmp_path)), "--date", DAY, "--fixtures", str(tmp_path / "empty")]
+    fine = runner.invoke(app, [*args, "--out", str(tmp_path / "a")])
+    late = runner.invoke(app, [*args, "--total-budget", "0:01", "--out", str(tmp_path / "b")])
+    assert "status complete\n" in fine.output, fine.output
+    assert "status complete, with 1 failed check(s)\n" in late.output, late.output
+
+
 def test_the_mcp_plan_tool_makes_a_plan(engine: Any, tmp_path: Path) -> None:
     from longrun.tools.server import build_server
 

@@ -215,7 +215,9 @@ def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Pla
     plan, pad = outcome.plan, outcome.scratchpad
     assert plan is not None
     if rounds > 0:
-        typer.echo(f"loop: {pad.round} round(s), status {pad.status}", err=out is None)
+        failed = len(plan.verify.failures) if plan.verify else 0
+        less = f", with {failed} failed check(s)" if failed else ""
+        typer.echo(f"loop: {pad.round} round(s), status {pad.status}{less}", err=out is None)
     if plan.start_choice is not None:
         chose = plan.start_choice
         when = "%H:%M" if chose.start.date() == plan.request.date else "%Y-%m-%d %H:%M"
