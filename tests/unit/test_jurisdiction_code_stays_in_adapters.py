@@ -19,7 +19,8 @@ ROOT = Path(__file__).parents[2]
 SOURCE = ROOT / "src" / "longrun"
 CALIFORNIA = re.compile(
     r"caltrans|511[ _.-]?sf|sfbay|sf bay|bay ?area|california|calfire|datasf|sfmta|san francisco"
-    r"|oakland|los_angeles|tiger:\w+:06",
+    r"|oakland|los[ _]angeles|san (?:jose|diego|mateo)|sacramento|berkeley|\bmarin\b|yosemite"
+    r"|\bbart\b|caltrain|muni_|ca\.gov|tiger:\w+:06",
     re.I,
 )
 #: A point between San Diego and the Oregon line, however a page writes one.
@@ -88,3 +89,6 @@ def test_the_check_would_see_one() -> None:
     assert [text for text in seen if CALIFORNIA.search(text)] == [
         "https://cwwp2.dot.ca.gov/caltrans"
     ]
+    for each in ("e.g. bart=data/gtfs/bart.zip", "https://data.ca.gov/x", "Los Angeles", "Marin"):
+        assert CALIFORNIA.search(each)
+    assert not CALIFORNIA.search("a submarine Bartlett community_center")
