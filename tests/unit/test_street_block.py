@@ -30,6 +30,8 @@ def _state(found: Block, *points: tuple[float, float]) -> str:
     edge = _line(*points)
     if shapely.intersects(found.closed, edge):
         return "closed"
+    if dear := [cost for cost, area in found.partly.items() if shapely.intersects(area, edge)]:
+        return f"{max(dear):.1f} times"
     return "corner" if shapely.intersects(found.corners, edge) else "open"
 
 
@@ -125,10 +127,26 @@ def test_a_trail_that_comes_near_for_a_few_metres_is_open() -> None:
     assert _state(_found([_street()], [trail]), *trail.coords) == "open"
 
 
-def test_a_path_that_joins_the_street_and_then_follows_it_is_closed() -> None:
+def test_a_path_that_follows_the_street_for_part_of_its_length_costs_for_that_part() -> None:
+    """An edge has one price from end to end. 41 m beside Broadway shut 3.3 km of trail: the
+    metres beside the street cost twenty times their length and the rest what they are."""
     path = _line((100, 300), (100, 15), (100 + 2 * RUN_M, 15), (100 + 2 * RUN_M, 300))
+    found = _found([_street()], [path])
 
-    assert _state(_found([_street()], [path]), *path.coords) == "closed"
+    # 60 m of 630, to the nearest halving: one part in eight.
+    assert _state(found, *path.coords) == "3.4 times"
+    mostly = _line((100, 40), (100, 15), (100 + 3 * RUN_M, 15), (100 + 3 * RUN_M, 40))
+    assert _state(_found([_street()], [mostly]), *mostly.coords) == "closed"
+
+
+def test_a_long_way_with_a_few_metres_by_a_crossing_is_not_twenty_times_dear() -> None:
+    """589 m of service road, never nearer than 17 m to Camelback Road, cost 11.8 km for the 8 m
+    of it that ran with the street, and a 589 m trip went 1,532 m round."""
+    road = _line((320, 500), (320, 17), (328, 17), (328, 120))
+    found = _found([_street(300)], [_line((300, -200), (300, 0), (300, 200)), road])
+
+    assert _state(found, *road.coords) == "1.3 times"
+    assert _state(found, (300, -200), (300, 0)) == "open"
 
 
 @pytest.mark.parametrize("ways", [[], [_line((300, 0), (300, 0.0))]])

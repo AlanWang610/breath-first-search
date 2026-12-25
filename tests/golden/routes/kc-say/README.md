@@ -41,6 +41,10 @@ exercised. This one starts from what a runner would type:
   sent to the router is another, so every route is asked for under a new key. Eleven router
   answers, one of them the line without the avoid, which is what the cost of avoiding is
   measured against. The plan came back the same to the byte, and `expected.json` is unchanged.
+- **A third time**, when a piece of way that is only partly along the avoided street came to cost
+  for that part instead of being closed: the areas are others again. Seven router answers are new
+  and the ones nothing asks for any more are gone; every other row is as it was, and so is
+  `expected.json`.
 - **Timing:** 14 s wall-clock for the plan, one round, against scope 6.4's ~180 s; no scorer
   took longer than 1.1 s, on a machine at load 100.
 

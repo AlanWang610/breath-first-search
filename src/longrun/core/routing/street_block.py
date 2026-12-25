@@ -7,7 +7,7 @@ from Palo Alto station to Stanford went 10.9 km round the end of the street.
 That rule is also the way out. An edge runs from one junction to the next, so touching it
 anywhere closes all of it, and the area need not cover the street - only touch each stretch
 that runs *along* it. So the street and whatever lies within `pad_m` of it is cut at its
-junctions, as the router's graph is, and each piece is one of three things:
+junctions, as the router's graph is, and each piece is one of four things:
 
 * **along** - `RUN_M` or more of it is parallel to the street: the carriageways, and the
   sidewalks and paths beside them. The area touches it and it is closed.
@@ -15,6 +15,11 @@ junctions, as the router's graph is, and each piece is one of three things:
   few metres of sidewalk from a side street to its crosswalk. Open at `CORNER_COST` times
   its length, so a crossing can be reached and a chain of them is no way down the street.
   Away from a crossing it is one more piece of a sidewalk cut up by driveways, and closed.
+* **partly along** - less than half of it is parallel: a trail that comes in from the river,
+  follows the street for forty metres and leaves again. An edge has one price from end to end,
+  so it gets the one that makes the metres beside the street cost `CORNER_COST` times their
+  length and the rest nothing. Closed or `CORNER_COST` times dear, 3.3 km of path was lost for
+  41 m of it, and 589 m for 8.
 * **across** - everything else: side streets, crosswalks, driveways, bridges and underpasses.
   The area keeps clear of it.
 
@@ -47,6 +52,9 @@ CORNER_COST = 20
 #: and the reach of its crosswalks.
 CORNER_REACH_M = 40.0
 
+#: The least share of a piece that is told apart, as a power of a half: one part in 64.
+_LEAST_SHARE = 6
+
 #: A dot's radius: more than the metre or so by which a graph's own geometry is simplified.
 #: Smaller where an open way is close, down to where rounding would decide what it touches.
 _DOT_M = 3.0
@@ -64,10 +72,12 @@ NOT_WALKED = frozenset(
 
 
 class Block(NamedTuple):
-    """Two areas in the caller's metres, either of which may be empty."""
+    """Areas in the caller's metres, any of which may be empty."""
 
     closed: Any
     corners: Any
+    #: How many times its length each area's pieces cost, for those only partly along.
+    partly: dict[float, Any]
 
 
 class _Pieces(NamedTuple):
@@ -107,16 +117,27 @@ def block(street: Sequence[Any], ways: Sequence[Any], *, pad_m: float) -> Block:
         minlength=len(pieces.lines),
     )
     # The step a corner turns in is parallel by accident, and a crosswalk is not a corner.
-    short = (along_m > _STEP_M) & (along_m < RUN_M)
     across = along_m <= _STEP_M
-    corner = short & _by_a_crossing(pieces, across, own)
+    short = ~across & (along_m < RUN_M)
+    partly = ~across & (along_m < shapely.length(pieces.lines) / 2)
+    crossing = _by_a_crossing(pieces, across, own)
     # A trail that passes and has ten metres beside the street is not a piece of its sidewalk.
-    across |= short & ~corner & (along_m < shapely.length(pieces.lines) / 2)
-    along = ~across & ~corner
+    across |= short & partly & ~crossing
+    partly &= ~across
+    corner = short & crossing & ~partly
+    along = ~across & ~corner & ~partly
 
     closed = _dots(steps, along, ~along)
-    corners = _dots(steps, corner, across)
-    return Block(closed, corners.difference(closed))
+    share = along_m / np.maximum(shapely.length(pieces.lines), _STEP_M)
+    # To the nearest halving, so there are a few areas and not one for every piece.
+    halvings = np.round(-np.log2(np.maximum(share, 2.0**-_LEAST_SHARE))).astype(int)
+    dear: dict[float, Any] = {}
+    for level in np.unique(halvings[partly]).tolist():
+        these = partly & (halvings == level)
+        area = _dots(steps, these, ~these & ~along).difference(closed)
+        if not area.is_empty:
+            dear[1 + (CORNER_COST - 1) * 0.5**level] = area
+    return Block(closed, _dots(steps, corner, across | partly).difference(closed), dear)
 
 
 def _dots(steps: _Steps, chosen: NDArray[np.bool_], clear_of: NDArray[np.bool_]) -> Any:

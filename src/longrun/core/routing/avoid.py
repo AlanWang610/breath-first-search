@@ -171,7 +171,8 @@ def street_area(
     a detour they can read about, and one left open is the road they asked to stay off.
 
     The areas touch what runs along the street and leave open what crosses it
-    (`street_block`). The second, where there is one, is the corners beside its crossings.
+    (`street_block`). Those after the first, where there are any, are what is dear: the corners
+    beside its crossings, and longer ways that are partly along it.
     """
     if not near:
         return None, None
@@ -243,6 +244,8 @@ def street_area(
         areas.append(feature(found.closed, "", {}))
     if not found.corners.is_empty:
         areas.append(feature(found.corners, "-corners", {"multiply_by": 1 / CORNER_COST}))
+    for level, (cost, area) in enumerate(sorted(found.partly.items())):
+        areas.append(feature(area, f"-partly-{level}", {"multiply_by": round(1 / cost, 4)}))
     return areas, f"closed to running along it, not to crossing it: {said}"
 
 
