@@ -171,11 +171,16 @@ def ages(
 
 
 def _not_running(connection: Any, spec: RegionSpec, today: date) -> tuple[str, ...]:
-    """Each of the spec's feeds that has no service on this date, by its own calendar."""
+    """Each of the spec's feeds that has no service on this date, by its own calendar, or most of
+    whose routes have none after a day that is near."""
     from longrun.core.data.gtfs import read_feed_records
 
     records = [r for r in read_feed_records(connection, spec.name) if r.feed in spec.gtfs]
-    return tuple(f"for {r.feed} {why}" for r in records if (why := r.not_running(today)))
+    return tuple(
+        f"for {r.feed} {why}"
+        for r in records
+        if (why := r.not_running(today) or r.routes_ending(today))
+    )
 
 
 def _feed(name: str) -> str:
