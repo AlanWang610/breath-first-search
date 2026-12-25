@@ -113,7 +113,7 @@ ordinary city runs drawn on foot:
 |---|---|---|---|---|
 | `bayarea-san-jose` | 7.7 → 8.3 (+9%) | 2 (357 m) → 2 (137 m) | 0 → 0 | 0.0 → 0.0 |
 | `bayarea-san-jose-every-25m` (1) | 7.5 → 8.2 (+9%) | 2 (358 m) → 2 (139 m) | 0 → 0 | 0.0 → 0.0 |
-| `kcmetro-leawood-midtown` | 12.0 → 12.1 (+1%) | 4 (3194 m) → 3 (1086 m) | 0 → 0 | 0.0 → 0.0 |
+| `kcmetro-leawood-midtown` | 12.0 → 12.6 (+5%) | 4 (3194 m) → 2 (975 m) | 0 → 0 | 0.0 → 0.0 |
 | `kcmetro-north-out-back` | 17.7 → 18.8 (+6%) | 2 (16079 m) → 4 (490 m) | 9500 → 0 | 4.7 → 3.8 |
 | `kcmetro-raytown-independence` | 11.6 → 12.9 (+12%) | 2 (896 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
 | `ordinary-bayarea-golden-gate-park` | 5.3 → 5.3 (+0%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
