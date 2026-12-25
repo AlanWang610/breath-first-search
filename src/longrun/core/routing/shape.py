@@ -387,14 +387,17 @@ class _Fit:
 
         A shaping point is a place on a map, not a place to visit: when the nearest street to
         it is a cul-de-sac the line runs in and straight back out, for nothing. With them it is
-        still an answer, for ground where nothing else is long enough.
+        still an answer where nothing else is the length asked for.
         """
         self.ground.drawn += 1
         route, stress = self.draw(_threaded(self.points, self.layout.leg, shape))
-        self._consider(route, stress, shape)
         cut = without_spurs(route, self.points)
         if cut is not route:
             self._consider(cut, stress, _onto(cut, shape))
+        meets = abs(route.length_m - self.target_m) <= self.tolerance_m
+        # Not to come nearer to a length it misses anyway, unless the dead end is most of it.
+        if cut is route or meets or cut.length_m < route.length_m / 2:
+            self._consider(route, stress, shape)
         return cut.length_m
 
     def _consider(self, route: Route, stress: float, shape: list[LatLon]) -> None:

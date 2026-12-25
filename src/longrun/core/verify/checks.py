@@ -225,6 +225,8 @@ def check_10_locks_intact(
     """
     if original is None:
         return _skip(10, "locks_intact", "no pre-edit route to compare against")
+    # The loop's own locks keep one round from undoing another. Nobody was promised that ground.
+    locked = [lock for lock in locked if lock.source != "loop"]
     if not locked:
         return _result(10, "locks_intact", [])
 
