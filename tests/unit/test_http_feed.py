@@ -10,9 +10,17 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from tests.conftest import PUBLIC_ADDRESS
 
 from longrun.adapters.base import AdapterContext, describe
-from longrun.adapters.http import FeedTooLarge, get_json
+from longrun.adapters.http import (
+    FeedRefused,
+    FeedTooLarge,
+    UnsafeAddress,
+    get_json,
+    get_public_bytes,
+    is_public,
+)
 from longrun.core.data.cache import SqliteCache
 from longrun.core.models.context import (
     DEADLINE_REASON,
@@ -92,3 +100,85 @@ def test_a_wzdx_feed_whose_records_all_fail_to_parse_is_a_reason_not_an_empty_an
         result = fetch_feed(URL, "wzdx.example", date(2026, 9, 15), _ctx(cache))
     assert not result.answered
     assert result.reason == "the feed carried 1 record(s) and none read as WZDx"
+
+
+# --- a page from the open web: every hop is checked ---------------------------
+
+PAGE = "https://parks.example.gov/alerts"
+
+
+def _at(url: str, address: str = PUBLIC_ADDRESS) -> str:
+    return str(httpx.URL(url).copy_with(host=address))
+
+
+@respx.mock
+def test_a_page_is_read_at_the_address_that_was_checked(public_dns: dict[str, str]) -> None:
+    """The connection goes to the checked address under the host's own name: resolving the
+    name a second time is how a public one is pointed at a private machine."""
+    asked = respx.get(_at(PAGE)).mock(return_value=httpx.Response(200, html="open"))
+    body, kind = get_public_bytes(PAGE, _ctx(SqliteCache()))
+    request = asked.calls[0].request
+    assert (body, kind.partition(";")[0]) == (b"open", "text/html")
+    assert request.headers["host"] == "parks.example.gov"
+    assert request.extensions["sni_hostname"] == "parks.example.gov"
+
+
+@respx.mock
+def test_a_redirect_to_another_public_https_page_is_followed(public_dns: dict[str, str]) -> None:
+    public_dns["www.example.gov"] = "8.8.8.8"
+    respx.get(_at(PAGE)).mock(
+        return_value=httpx.Response(301, headers={"location": "https://www.example.gov/a"})
+    )
+    respx.get("https://8.8.8.8/a").mock(return_value=httpx.Response(302, headers={"location": "b"}))
+    respx.get("https://8.8.8.8/b").mock(return_value=httpx.Response(200, html="moved"))
+    assert get_public_bytes(PAGE, _ctx(SqliteCache()))[0] == b"moved"
+
+
+@pytest.mark.parametrize(
+    ("location", "why"),
+    [
+        ("http://parks.example.gov/alerts", "not served over https"),
+        ("https://inside.example/admin", "not a public address"),
+        ("https://mixed.example/", "not a public address"),
+        ("https://169.254.169.254/latest/meta-data", "not a public address"),
+        ("https://user:pw@parks.example.gov/", "credentials"),
+        ("file:///etc/passwd", "not served over https"),
+    ],
+)
+@respx.mock
+def test_a_redirect_somewhere_unsafe_is_refused_before_it_is_asked(
+    public_dns: dict[str, str], location: str, why: str
+) -> None:
+    public_dns.update(
+        {
+            "inside.example": "10.0.0.5",
+            # One public address among private ones is still a way in.
+            "mixed.example": f"{PUBLIC_ADDRESS} 127.0.0.1",
+            "169.254.169.254": "169.254.169.254",
+        }
+    )
+    respx.get(_at(PAGE)).mock(return_value=httpx.Response(302, headers={"location": location}))
+    with pytest.raises(UnsafeAddress, match=why):
+        get_public_bytes(PAGE, _ctx(SqliteCache()))
+    assert len(respx.calls) == 1
+
+
+@respx.mock
+def test_a_page_that_redirects_for_ever_or_fails_is_a_reason(public_dns: dict[str, str]) -> None:
+    respx.get(_at(PAGE)).mock(return_value=httpx.Response(302, headers={"location": PAGE}))
+    with pytest.raises(UnsafeAddress, match="redirects"):
+        get_public_bytes(PAGE, _ctx(SqliteCache()))
+    respx.get(_at(PAGE)).mock(return_value=httpx.Response(404))
+    with pytest.raises(FeedRefused, match=r"HTTP 404 from parks\.example\.gov/alerts"):
+        get_public_bytes(PAGE, _ctx(SqliteCache()))
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["127.0.0.1", "10.1.1.1", "172.16.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "0.0.0.0"]
+    + ["224.0.0.1", "240.0.0.1", "::1", "fe80::1", "fe80::1%eth0", "fd00::1", "::ffff:10.0.0.1"]
+    + ["64:ff9b::a00:1", "2002:7f00:1::", "not an address"],
+)
+def test_an_address_that_is_not_on_the_internet_is_not_public(address: str) -> None:
+    assert not is_public(address)
+    assert is_public("8.8.8.8") and is_public("2606:4700::1111")

@@ -134,7 +134,7 @@ def fetch_portal(
     entry: CatalogEntry, polygon: Any, day: date, ctx: AdapterContext
 ) -> AdapterResult:
     """One dataset's answer for one corridor and day, cached, mapped and never raised out of."""
-    from longrun.adapters.base import AdapterResult, describe
+    from longrun.adapters.base import POINTS_NOTE, AdapterResult, describe
     from longrun.adapters.portals.catalog import to_features
     from longrun.core.data.cache import CacheMiss, fetch
 
@@ -161,6 +161,8 @@ def fetch_portal(
             source_url=entry.page,
         )
     updated = _date(meta.get("updated") if isinstance(meta, dict) else None)
+    if updated is None and entry.dated_by == "survey":
+        updated = entry.survey.read_on
     stale = stale_reason(entry, updated, day)
     if stale is not None:
         return AdapterResult(reason=stale, source_url=entry.page)
@@ -184,7 +186,7 @@ def fetch_portal(
         return AdapterResult(reason=describe(exc), source_url=entry.page)
 
     records = client.rows(payload)
-    mapped = to_features(entry, records)
+    mapped = to_features(entry, records, day)
     reason = None
     if records and not mapped.features:
         # Every record failing is one wrong column name far more often than many bad rows,
@@ -198,6 +200,7 @@ def fetch_portal(
         reason=reason,
         vintage=f"{entry.platform}-{updated.isoformat()}" if updated else None,
         source_url=entry.page,
+        note=POINTS_NOTE if entry.points_only else None,
     )
 
 

@@ -35,6 +35,12 @@ for the next hour or two, and an alert posted days ahead that the station will b
   Metro feed refuse every board. A headway line's times are approximate, so its headsign says
   "about every 4-8 min".
 
+- **An update that names no service day is about one run.** `start_date` is optional, and all
+  of BART's updates leave it out. A board holds yesterday's, today's and tomorrow's runs, and
+  the first version amended all three, so tomorrow's train took today's prediction and left
+  the board. It now goes to the run scheduled nearest the time it predicts, or nearest to now
+  for a delay or a cancellation. With none within six hours it amends nothing.
+
 ## Limits, stated
 
 - A trip the feed mentions without this stop keeps its scheduled time: a feed drops the stops a

@@ -183,6 +183,8 @@ _SLOTS: dict[str, tuple[str, ...]] = {
     "geometry": ("field", "point"),
     "start": ("field",),
     "end": ("field",),
+    "season": ("field",),
+    "until": ("field",),
     "category": ("const", "map", "field"),
     "detail": ("template", "field"),
     "ref": ("field", "template"),
@@ -248,6 +250,13 @@ class CatalogEntry(BaseModel):
     category: Mapping
     start: FieldMapping | None = None
     end: FieldMapping | None = None
+    #: A column naming a yearly season in words, `December 1 - April 30`, instead of dates.
+    #: Read as the season the plan's day is in, or the next one. Words that are not a season
+    #: leave the record undated.
+    season: FieldMapping | None = None
+    #: A column whose prose may say `until July 29, 2026`, for a dataset with no end column.
+    #: The order is over after that day. Prose with no such date leaves the record undated.
+    until: FieldMapping | None = None
     detail: Mapping | None = None
     ref: Mapping | None = None
     #: What the record calls its street or gate (`Feature.name`).
@@ -266,6 +275,12 @@ class CatalogEntry(BaseModel):
     #: map service that publishes no `editingInfo`. Without one such a layer cannot say
     #: whether anybody still maintains it, and is refused like any dataset that cannot.
     freshness_field: str | None = None
+    #: What an answer's age is counted from. `survey` is for a layer that never says when it
+    #: was edited and holds standing yearly rules: it is trusted for `max_staleness_days` from
+    #: the day a person read it, and then somebody has to read it again.
+    dated_by: Literal["publisher", "survey"] = "publisher"
+    #: Each closure is one coordinate, however long the road it shuts. Said on the sheet.
+    points_only: bool = False
     #: `feed` reads the whole dataset once a day (a survey); `polygon` asks per corridor.
     scope: Literal["feed", "polygon"] = "polygon"
     complete: bool = True
@@ -311,6 +326,12 @@ class CatalogEntry(BaseModel):
             mapping = getattr(self, slot)
             if mapping is not None and mapping.kind not in allowed:
                 raise ValueError(f"{slot} takes {'/'.join(allowed)}, not {mapping.kind}")
+        if self.season is not None and (self.start or self.end):
+            raise ValueError("a dataset gives dates or a season, not both")
+        if self.until is not None and (self.end or self.season):
+            raise ValueError("a dataset gives an end date, a season or an until, not two of them")
+        if self.dated_by == "survey" and self.season is None:
+            raise ValueError("only a dataset of yearly seasons may be dated by its survey")
         for slot in ("start", "end", "observed_on"):
             mapping = getattr(self, slot)
             if mapping is not None and mapping.format is None:
@@ -466,6 +487,12 @@ class CatalogAdapter:
         self.facet = entry.facet
         self.vintage: str | None = None
 
+    def reaches(self, polygon: Any) -> bool:
+        """Whether this corridor meets the ground the row says it covers."""
+        from longrun.adapters.portals.client import outside_reason
+
+        return outside_reason(self.entry, polygon) is None
+
     def fetch(self, polygon: Any, day: date, ctx: AdapterContext) -> AdapterResult:
         from longrun.adapters.portals.client import fetch_portal
 
@@ -489,14 +516,17 @@ class Mapped:
     first_problem: str | None = None
 
 
-def to_features(entry: CatalogEntry, records: list[dict[str, Any]]) -> Mapped:
-    """Records, flattened to one dict each, as `Feature`s. Never raises."""
+def to_features(
+    entry: CatalogEntry, records: list[dict[str, Any]], day: date | None = None
+) -> Mapped:
+    """Records, flattened to one dict each, as `Feature`s. Never raises. `day` is the plan's,
+    and only a row with a `season` needs it."""
     from longrun.core.models.features import Feature
 
     out = Mapped()
     for record in records:
         try:
-            values = _values(entry, record)
+            values = _values(entry, record, day)
             out.features.append(Feature(**values))
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             out.dropped += 1
@@ -506,7 +536,7 @@ def to_features(entry: CatalogEntry, records: list[dict[str, Any]]) -> Mapped:
     return out
 
 
-def _values(entry: CatalogEntry, record: dict[str, Any]) -> dict[str, Any]:
+def _values(entry: CatalogEntry, record: dict[str, Any], day: date | None) -> dict[str, Any]:
     geometry = _geometry(entry.geometry, record)
     if geometry is None:
         raise ValueError("no geometry")
@@ -526,6 +556,15 @@ def _values(entry: CatalogEntry, record: dict[str, Any]) -> dict[str, Any]:
         values["start"] = _instant(entry.start, record, entry.zone, end=False)
     if entry.end is not None:
         values["end"] = _instant(entry.end, record, entry.zone, end=True)
+    if entry.season is not None and day is not None:
+        season = season_on(_text(entry.season, record), day)
+        if season is not None:
+            values["start"] = _whole_day(season[0], entry.zone, end=False)
+            values["end"] = _whole_day(season[1], entry.zone, end=True)
+    if entry.until is not None:
+        last = until_date(_text(entry.until, record))
+        if last is not None:
+            values["end"] = _whole_day(last, entry.zone, end=True)
     for slot, target in (("detail", "detail"), ("ref", "ref"), ("label", "name")):
         mapping = getattr(entry, slot)
         if mapping is not None:
@@ -636,6 +675,51 @@ def _instant(
     return moment
 
 
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_SEASON = re.compile(
+    r"\s*([a-z]{3,9})\.? +(\d{1,2}) *(?:-|\u2013|to) *([a-z]{3,9})\.? +(\d{1,2})\s*"
+)
+
+
+def season_on(words: str | None, day: date) -> tuple[date, date] | None:
+    """The first and last day of the yearly season `day` is in, or of the next one.
+
+    `December 1 - April 30` on 2027-01-04 began last year. `None` for words that are not a
+    season this can read, which is not the same as a season that is over.
+    """
+    found = _SEASON.fullmatch((words or "").lower())
+    if found is None:
+        return None
+    try:
+        first = (_MONTHS.index(found.group(1)[:3]) + 1, int(found.group(2)))
+        last = (_MONTHS.index(found.group(3)[:3]) + 1, int(found.group(4)))
+        for year in (day.year - 1, day.year, day.year + 1):
+            ends = date(year + (last < first), *last)
+            if ends >= day:
+                return date(year, *first), ends
+    except ValueError:  # not a month, or not a day in it
+        return None
+    return None
+
+
+_UNTIL = re.compile(r"\buntil ([a-z]{3,9})\.? +(\d{1,2}),+ *(\d{4})\b")
+
+
+def until_date(words: str | None) -> date | None:
+    """The last day an order's own words give it: `in effect until July 29, 2026`.
+
+    The latest one named, because an extension is written after what it extends. `None` when
+    there is none to read: "Effective until terminated" is still in force.
+    """
+    days = []
+    for month, day, year in _UNTIL.findall((words or "").lower()):
+        try:
+            days.append(date(int(year), _MONTHS.index(month[:3]) + 1, int(day)))
+        except ValueError:  # not a month, or not a day in it
+            continue
+    return max(days, default=None)
+
+
 def _whole_day(day: date, zone: str, *, end: bool) -> datetime:
     """A calendar date as the instant it starts or, for an end, the last second it lasts."""
     clock = time(23, 59, 59) if end else time(0)
@@ -662,5 +746,7 @@ __all__ = [
     "decisions",
     "load",
     "read",
+    "season_on",
     "to_features",
+    "until_date",
 ]

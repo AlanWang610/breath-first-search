@@ -13,6 +13,7 @@ import httpx
 import pytest
 import respx
 import yaml
+from tests.conftest import PUBLIC_ADDRESS
 from typer.testing import CliRunner
 
 from longrun.adapters.extraction.pages import PAGES, read
@@ -160,9 +161,11 @@ def test_a_target_is_refused_once_per_kind_with_what_was_checked(
 
 
 @respx.mock
-def test_show_reads_a_page_the_way_a_plan_would_and_hints_at_its_licence() -> None:
+def test_show_reads_a_page_the_way_a_plan_would_and_hints_at_its_licence(
+    public_dns: dict[str, str],
+) -> None:
     page = "<main>" + "<p>The north gate opens at 6 am and closes at 10 pm daily.</p>" * 6
-    respx.get(URL).mock(
+    respx.get(str(httpx.URL(URL).copy_with(host=PUBLIC_ADDRESS))).mock(
         return_value=httpx.Response(200, html=page, headers={"content-type": "text/html"})
     )
 

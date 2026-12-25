@@ -368,3 +368,14 @@ def test_a_map_service_without_edit_dates_is_dated_by_its_newest_record() -> Non
         undated = fetch_portal(_arcgis(), CORRIDOR, DAY, _ctx(cache))
     assert dated.answered and dated.vintage == "arcgis-2026-10-27"
     assert "does not say when it was last updated" in (undated.reason or "")
+
+
+@respx.mock
+def test_a_dataset_of_single_points_says_so() -> None:
+    from longrun.adapters.base import POINTS_NOTE
+
+    _socrata_routes([ROW])
+    with SqliteCache() as cache:
+        plain = fetch_portal(_entry(), CORRIDOR, DAY, _ctx(cache))
+        points = fetch_portal(_entry(points_only=True), CORRIDOR, DAY, _ctx(cache))
+    assert plain.note is None and points.note == POINTS_NOTE
