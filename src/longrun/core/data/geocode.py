@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import STATIC_DAY, CacheMiss, args_hash, fetch, peek
+from longrun.core.data.outage import MAX_SILENCES, ask
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
@@ -192,8 +193,7 @@ def geocode(query: str, ctx: Lookups, *, limit: int = 5) -> Geocoded:
     def producer(args: Any = args) -> Any:
         if contact is None:  # peeked a recording a moment ago; never send an empty contact
             raise CacheMiss("nominatim.search", args_hash(args), STATIC_DAY)
-        ctx.budget.spend_api_call()
-        return _get(args, contact)
+        return ask(ctx, NOMINATIM_ROOT, lambda: _get(args, contact), patience=MAX_SILENCES)
 
     try:
         payload = fetch(ctx.cache, "nominatim.search", args, STATIC_DAY, producer)

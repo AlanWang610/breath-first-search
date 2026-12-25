@@ -5,7 +5,8 @@ it could not stay. The agent loop, the MCP tool layer and the CLI all need the s
 and `core/` may not import `cli/` (scope 4.1) - so a registry owned by a CLI command would
 have forced every consumer to invert the one arrow `test_layering.py` exists to protect.
 
-The order is dependency order rather than alphabetical, and two entries rely on it. Nothing
+The order is dependency order rather than alphabetical, and two entries rely on it. It is also
+the order results are listed in; the safety scorers run ahead of it (`SAFETY_FIRST`). Nothing
 here decides anything: a scorer that is missing is reported, never skipped, because a plan
 sheet must not imply a scorer ran clean when it does not exist (scope 3.6).
 """
@@ -61,6 +62,11 @@ SCORERS: dict[str, str] = {
     "start_time_optimizer": "longrun.core.scorers.start_time_optimizer",
     "cell_coverage": "longrun.core.scorers.cell_coverage",
 }
+
+#: Run before the others, which is not where they are listed: the clock stops a plan wherever it
+#: has got to, and what goes unscored then must be the weather and the view, not whether the
+#: road is legal, open and safe to be on. None of them reads another scorer's result.
+SAFETY_FIRST = ("legality", "segment_hostility", "crossings", "hazards", "closures")
 
 #: Scorers the scope calls for whose milestone has not arrived. Named explicitly so the
 #: coverage manifest can say they were not run, instead of the sheet staying silent.
@@ -303,8 +309,8 @@ def run_scorers(
 
     **The merge happens here rather than in a caller, and that is the load-bearing choice.**
     Two things force it. `prior` is assembled from the list under construction, so a carried
-    result is only visible to a later scorer if it already sits at its registry position when
-    that scorer runs - no post-hoc merge can achieve that, and both real `prior` readers scan
+    result is only visible to a later scorer if it is already in the list when that scorer
+    runs - no post-hoc merge can achieve that, and both real `prior` readers scan
     by name, so an incomplete list does not raise but silently finds nothing. And the coverage
     drain at the bottom of this function iterates `results`, so carried results seeded here
     drain with no new code; merging outside means either losing their coverage entries or
@@ -327,7 +333,8 @@ def run_scorers(
     #: manifest, which is the field scope 6.4 asks for and nothing wrote until M5.2.
     exhausted: str | None = None
 
-    for name, module_path in SCORERS.items():
+    run_order = sorted(SCORERS, key=lambda name: name not in SAFETY_FIRST)
+    for name in run_order:
         # Above the deadline check, deliberately: a carried scorer costs no latency, so an
         # exhausted budget must not convert it into "not scored". That would take a result
         # the pass already had and throw it away for want of time it never spent.
@@ -352,7 +359,7 @@ def run_scorers(
             results.append(unavailable(name, f"not scored: {exhausted}"))
             continue
         ran += 1
-        func = load_scorer(module_path)
+        func = load_scorer(SCORERS[name])
         if func is None:
             results.append(unavailable(name, "scorer not implemented yet"))
             continue
@@ -364,6 +371,8 @@ def run_scorers(
         if manifest is not None:
             manifest.record(ToolCall(tool=name, elapsed_s=time.perf_counter() - started))
 
+    ran_as = dict(zip(run_order, results, strict=True))
+    results = [ran_as[name] for name in SCORERS]
     for name, reason in NOT_YET_IMPLEMENTED.items():
         results.append(unavailable(name, reason))
 

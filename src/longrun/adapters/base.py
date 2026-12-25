@@ -206,6 +206,7 @@ def describe(exc: BaseException) -> str:
     deduplicated. `forecast.py` settled this and the wording is deliberately identical.
     """
     from longrun.core.data.cache import CacheMiss
+    from longrun.core.data.outage import ServiceDown
     from longrun.core.models.context import BudgetExceeded, DeadlineExceeded
 
     if isinstance(exc, CacheMiss):
@@ -216,6 +217,8 @@ def describe(exc: BaseException) -> str:
         return str(exc)
     if isinstance(exc, BudgetExceeded):
         return "API call budget exhausted"
+    if isinstance(exc, ServiceDown):
+        return f"not asked again, after {exc}"
     return f"{type(exc).__name__}: {exc}"
 
 

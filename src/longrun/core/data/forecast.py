@@ -78,7 +78,14 @@ from weakref import WeakKeyDictionary
 import numpy as np
 from pydantic import BaseModel, Field, PrivateAttr
 
-from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, fetch
+from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, fetch
+from longrun.core.data.outage import (
+    MAX_SILENCES,
+    ServiceDown,
+    ask,
+    describe_failure,
+    went_silent,
+)
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
@@ -482,10 +489,6 @@ def sample_points(
 #: every later site by a street cost two calls a site to be told so (ADR 0090).
 SAME_PLACE_M = 1000.0
 
-#: Failures to answer at all, in one plan, after which a service with nothing standing behind
-#: it is not asked again. One that has another source behind it is asked once (`ask`).
-MAX_SILENCES = 2
-
 
 def sites_for(
     route: Route, ctx: ScorerContext, provider: str, *, spacing_m: float, max_points: int
@@ -508,15 +511,6 @@ def sites_for(
             asked.append((site.lat, site.lon))
             out.append(site)
     return out
-
-
-def went_silent(exc: Exception) -> bool:
-    """Whether a provider failed to answer, as opposed to answering that it has nothing."""
-    import httpx
-
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code == 429 or exc.response.status_code >= 500
-    return isinstance(exc, httpx.TransportError)
 
 
 # --- parsing ----------------------------------------------------------------
@@ -672,34 +666,6 @@ def _get_json(url: str, params: dict[str, Any] | None, headers: dict[str, str]) 
     return response.json()
 
 
-class ServiceDown(RuntimeError):
-    """A service that already hung or broke during this plan, and was not asked again."""
-
-
-def ask[T](ctx: ScorerContext, service: str, call: Callable[[], T], *, patience: int = 1) -> T:
-    """One external call, unless this service has already failed the plan (ADR 0075).
-
-    A timeout, a refused connection, a 5xx or a 429 is the service's state and not the
-    question's, so the next question would meet it too. Ten seconds each across a long route's
-    sites and five scorers is the whole latency budget, and what goes unscored at the end of it
-    is hazards and closures. Any other 4xx is about the question and stops nothing.
-
-    `patience` is how many such failures it takes: one where another source stands behind the
-    service, `MAX_SILENCES` where nothing does. Called inside `fetch`'s producer, so what the
-    cache holds is still served after the service has gone.
-    """
-    failures, why = ctx.budget.silences.get(service, (0, ""))
-    if failures >= patience:
-        raise ServiceDown(why)
-    ctx.budget.spend_api_call()
-    try:
-        return call()
-    except Exception as exc:
-        if went_silent(exc):
-            ctx.budget.silences[service] = (failures + 1, describe_failure(exc))
-        raise
-
-
 #: Gridpoints already parsed, per cache - so per plan.
 _PARSED: WeakKeyDictionary[Any, dict[tuple[Any, ...], list[HourlyPoint]]] = WeakKeyDictionary()
 
@@ -772,7 +738,7 @@ def open_meteo_root(day: date, today: date | None = None) -> str:
     )
 
 
-def _open_meteo_fetch(root: str, args: dict[str, Any]) -> Any:
+def _open_meteo_fetch(ctx: ScorerContext, root: str, args: dict[str, Any]) -> Any:
     """One site's hours, falling back to the archive when the forecast endpoint refuses.
 
     The endpoint choice is deliberately **not** in the cache key: a cassette recorded from the
@@ -790,13 +756,36 @@ def _open_meteo_fetch(root: str, args: dict[str, Any]) -> Any:
 
     Asking is better than a wall clock here regardless: it needs no clock at all, so the
     no-implicit-clock rule stands, and it cannot drift as the provider changes its window.
+
+    The two are different hosts and are given up on apart: one that hangs is not asked a third
+    time, and the other goes on answering.
     """
+
+    def one(url: str) -> Any:
+        return ask(
+            ctx,
+            url,
+            lambda: _get_json(url, args, {"Accept": "application/json"}),
+            patience=MAX_SILENCES,
+        )
+
     try:
-        return _get_json(root, args, {"Accept": "application/json"})
-    except Exception:
+        return one(root)
+    except BudgetExceeded:
+        raise
+    except Exception as exc:
         if root == OPEN_METEO_ARCHIVE_ROOT:
             raise
-        return _get_json(OPEN_METEO_ARCHIVE_ROOT, args, {"Accept": "application/json"})
+        try:
+            return one(OPEN_METEO_ARCHIVE_ROOT)
+        except BudgetExceeded:
+            raise
+        except Exception as second:
+            # The archive has no tomorrow to give, so its refusal says nothing of why there is
+            # no weather when the forecast hung.
+            if went_silent(exc) or isinstance(exc, ServiceDown):
+                raise exc from second
+            raise
 
 
 def _open_meteo_site(site: ForecastSite, ctx: ScorerContext, days: Sequence[date]) -> SiteForecast:
@@ -808,12 +797,7 @@ def _open_meteo_site(site: ForecastSite, ctx: ScorerContext, days: Sequence[date
         query = {**args, "hourly": ",".join(OPEN_METEO_FIELDS)}
 
         def call(root: str = root, query: dict[str, Any] = query) -> Any:
-            return ask(
-                ctx,
-                OPEN_METEO_ROOT,
-                lambda: _open_meteo_fetch(root, query),
-                patience=MAX_SILENCES,
-            )
+            return _open_meteo_fetch(ctx, root, query)
 
         try:
             payload = fetch(ctx.cache, "open_meteo.forecast", args, day, call)
@@ -828,25 +812,6 @@ def _open_meteo_site(site: ForecastSite, ctx: ScorerContext, days: Sequence[date
             raise failed
         return SiteForecast(site=site, reason="Open-Meteo returned no hours")
     return SiteForecast(site=site, provider="open-meteo", provider_detail="open-meteo", hours=hours)
-
-
-def describe_failure(exc: Exception) -> str:
-    """A short cause, fit for a coverage line in a plan sheet.
-
-    Deliberately without the cache key or the request URL: two sites missing from the same
-    cassette, or refused by the same service, are one fact for a reader, and a string with
-    each one's coordinates in it is two that cannot be deduplicated.
-    """
-    if isinstance(exc, CacheMiss):
-        return "not in the cassette"
-    if isinstance(exc, BudgetExceeded):
-        return "external API budget exhausted"
-    if isinstance(exc, ServiceDown):
-        return str(exc)
-    status = getattr(getattr(exc, "response", None), "status_code", None)
-    if status is not None:
-        return f"HTTP {status} from {exc.response.url.host}"  # type: ignore[attr-defined]
-    return f"{type(exc).__name__}: {exc}"
 
 
 def route_offset(route: Route, ctx: ScorerContext) -> tuple[float | None, str | None]:

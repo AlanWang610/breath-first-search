@@ -226,7 +226,7 @@ def test_the_manifest_holds_what_was_spent_beside_what_was_allowed() -> None:
     assert manifest.model_calls_used == 3, "a tier-4 reading is a model call the plan made"
     assert manifest.degradation == ["ran out of time for closures"]
     sheet = render_markdown(_plan(manifest=manifest))
-    assert "3 of 200 external API call(s), 0 of 10 imagery tile(s), 3 of 18 model call(s)" in sheet
+    assert "3 of 200 external API call(s), 0 of 10 imagery tile(s), 3 of 24 model call(s)" in sheet
 
 
 def test_a_plan_stored_before_the_caps_still_renders() -> None:

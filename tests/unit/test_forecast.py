@@ -623,17 +623,17 @@ class TestTheArchiveFallback:
 
     QUERY = {"latitude": 42.37, "longitude": -71.13, "start_date": "2026-01-15"}
 
-    def test_the_forecast_endpoint_is_tried_first(self, monkeypatch: Any) -> None:
+    def test_the_forecast_endpoint_is_tried_first(self, monkeypatch: Any, tmp_path: Any) -> None:
         from longrun.core.data import forecast as module
 
         asked: list[str] = []
         monkeypatch.setattr(
             module, "_get_json", lambda root, *_a, **_k: asked.append(root) or {"ok": 1}
         )
-        module._open_meteo_fetch(module.OPEN_METEO_ROOT, self.QUERY)
+        module._open_meteo_fetch(_ctx(tmp_path, SqliteCache()), module.OPEN_METEO_ROOT, self.QUERY)
         assert asked == [module.OPEN_METEO_ROOT]
 
-    def test_a_refusal_falls_back_to_the_archive(self, monkeypatch: Any) -> None:
+    def test_a_refusal_falls_back_to_the_archive(self, monkeypatch: Any, tmp_path: Any) -> None:
         from longrun.core.data import forecast as module
 
         asked: list[str] = []
@@ -645,10 +645,12 @@ class TestTheArchiveFallback:
             return {"hourly": {}}
 
         monkeypatch.setattr(module, "_get_json", fake)
-        module._open_meteo_fetch(module.OPEN_METEO_ROOT, self.QUERY)
+        module._open_meteo_fetch(_ctx(tmp_path, SqliteCache()), module.OPEN_METEO_ROOT, self.QUERY)
         assert asked == [module.OPEN_METEO_ROOT, module.OPEN_METEO_ARCHIVE_ROOT]
 
-    def test_the_archive_refusing_is_raised_rather_than_looped(self, monkeypatch: Any) -> None:
+    def test_the_archive_refusing_is_raised_rather_than_looped(
+        self, monkeypatch: Any, tmp_path: Any
+    ) -> None:
         """A day neither endpoint covers is a reason on the coverage line, not a retry storm."""
         from longrun.core.data import forecast as module
 
@@ -660,7 +662,9 @@ class TestTheArchiveFallback:
 
         monkeypatch.setattr(module, "_get_json", always_fails)
         with pytest.raises(RuntimeError):
-            module._open_meteo_fetch(module.OPEN_METEO_ARCHIVE_ROOT, self.QUERY)
+            module._open_meteo_fetch(
+                _ctx(tmp_path, SqliteCache()), module.OPEN_METEO_ARCHIVE_ROOT, self.QUERY
+            )
         assert calls == [module.OPEN_METEO_ARCHIVE_ROOT]
 
 

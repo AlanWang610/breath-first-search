@@ -24,11 +24,18 @@ keeps every recorded key. The start-time sweep widens the days, not the choice o
 
 **A service that hangs or breaks is asked once a plan.** A timeout, a refused connection or a 5xx
 from NWS, AirNow, the FCC's tiles or PurpleAir is remembered on the plan's budget and the service
-is not asked again until the next plan (`forecast.ask`). Asked by default and hanging, NWS cost ten
+is not asked again until the next plan (`outage.ask`). Asked by default and hanging, NWS cost ten
 seconds a site for every scorer that wanted weather, and a 95 km plan ran out of time with hazards
 and closures unscored. A 429 counts with these; any other 4xx is about one place and stops nothing.
 Nothing stands behind Open-Meteo, so its forecast and its air quality are each asked twice before
 they are given up. What the cache already holds is served either way.
+
+The rule holds for every live source, not only the weather (`core/data/outage.py`). An agency's
+feed is counted by its host, because one portal serves many agencies, and Open-Meteo's forecast
+and archive are two hosts given up on apart. And the scorers a runner's safety rests on -
+legality, traffic, crossings, hazards and closures - run before the rest, so what a plan runs out
+of time for is the weather and the view. With every service hanging at once, a 22 km plan in San
+Francisco still scored all five.
 
 **4. AirNow is read from its files.** `files.airnowtech.org` publishes, with no key, the
 reporting-area forecasts and observations (`reportingarea.dat`) and every monitor's hourly

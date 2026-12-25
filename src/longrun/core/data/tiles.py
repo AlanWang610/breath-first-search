@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
 from longrun.core.data.cache import STATIC_DAY, fetch
+from longrun.core.data.outage import MAX_SILENCES, guarded
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache
@@ -254,7 +255,12 @@ def fetch_tile(
         budget.spend_imagery_tile()
         import httpx
 
-        response = httpx.get(url, timeout=HTTP_TIMEOUT_S, follow_redirects=True)
+        response = guarded(
+            budget,
+            httpx.URL(url).host,
+            lambda: httpx.get(url, timeout=HTTP_TIMEOUT_S, follow_redirects=True),
+            patience=MAX_SILENCES,
+        )
         if response.status_code == 404:
             return {"status": 404}
         response.raise_for_status()

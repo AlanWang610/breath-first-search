@@ -281,7 +281,10 @@ def test_a_pass_cut_short_is_compared_on_what_both_lines_were_asked(
         return scorer
 
     real = registry.load_scorer
-    stubs = {"segment_hostility": flags("segment_hostility", 1), "closures": flags("closures", 3)}
+    stubs = {
+        "segment_hostility": flags("segment_hostility", 1),
+        "access_hours": flags("access_hours", 3),
+    }
     monkeypatch.setattr(
         registry,
         "load_scorer",
@@ -295,9 +298,9 @@ def test_a_pass_cut_short_is_compared_on_what_both_lines_were_asked(
     (option,) = found.options
     (safety,) = [t for t in option.tiers if t.tier == int(Tier.SAFETY)]
     assert safety.hard == -1, "hostility was asked on both lines"
-    assert not any("closures" in change for change in option.changes), "closures was not"
-    assert any("B was compared without" in n and "closures" in n for n in found.notes)
-    assert "closures" in option.without
+    assert not any("access_hours" in change for change in option.changes), "access_hours was not"
+    assert any("B was compared without" in n and "access_hours" in n for n in found.notes)
+    assert "access_hours" in option.without
     assert not option.better, "no line is called better on half the evidence"
 
 

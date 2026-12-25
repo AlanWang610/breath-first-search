@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.adapters.base import AdapterResult, describe
 from longrun.adapters.keys import NPS
+from longrun.core.data.outage import MAX_SILENCES, guarded
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable
@@ -128,19 +129,24 @@ def _pages(
     def produce() -> Any:
         import httpx
 
-        records: list[Any] = []
-        total: int | None = None
-        for _ in range(MAX_PAGES):
-            ctx.budget.spend_api_call()
+        def one(start: int) -> Any:
             response = httpx.get(
                 url,
-                params={"parkCode": code, "limit": PAGE_SIZE, "start": len(records), **params},
+                params={"parkCode": code, "limit": PAGE_SIZE, "start": start, **params},
                 headers={"X-Api-Key": key},
                 timeout=HTTP_TIMEOUT_S,
                 follow_redirects=True,
             )
             response.raise_for_status()
-            page = response.json()
+            return response.json()
+
+        records: list[Any] = []
+        total: int | None = None
+        for _ in range(MAX_PAGES):
+            ctx.budget.spend_api_call()
+            page = guarded(
+                ctx.budget, httpx.URL(url).host, lambda: one(len(records)), patience=MAX_SILENCES
+            )
             data = page.get("data") if isinstance(page, dict) else None
             if not isinstance(data, list):
                 break

@@ -27,6 +27,8 @@ import ssl
 from typing import TYPE_CHECKING, Any
 from urllib.request import getproxies, proxy_bypass
 
+from longrun.core.data.outage import MAX_SILENCES, guarded
+
 if TYPE_CHECKING:  # pragma: no cover
     import httpx
 
@@ -105,13 +107,19 @@ def get_bytes(
     Split out of `get_json` for tier 4's pages (M22.9), which are HTML: the same ceiling,
     the same deadline per chunk, the same refusal that names a host and never a query
     string. A page needs its content type besides, to be refused when it is a PDF.
+
+    A host that has hung or broken twice in this plan is not asked again: one portal serves
+    a dozen agencies' feeds, and each would wait out the timeout in turn.
     """
     import httpx
 
-    with httpx.stream(
-        "GET", url, params=params, headers=headers, timeout=timeout_s, follow_redirects=True
-    ) as response:
-        return _body(response, ctx, max_bytes)
+    def read() -> tuple[bytes, str]:
+        with httpx.stream(
+            "GET", url, params=params, headers=headers, timeout=timeout_s, follow_redirects=True
+        ) as response:
+            return _body(response, ctx, max_bytes)
+
+    return guarded(ctx.budget, httpx.URL(url).host, read, patience=MAX_SILENCES)
 
 
 def _body(response: httpx.Response, ctx: AdapterContext, max_bytes: int) -> tuple[bytes, str]:
