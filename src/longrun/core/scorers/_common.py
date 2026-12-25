@@ -137,8 +137,9 @@ class RouteFrame:
         """`locate`, once for every time the route comes within `within_m` of the point.
 
         An out-and-back or a lap meets the same signal again, and `locate` can only say where
-        it met it first. A visit is an unbroken stretch inside the distance, so turning round
-        beside a signal is one.
+        it met it first. A visit is over once the line has been twice that far away: a corner
+        whose own middle is just outside the distance is one visit, and so is turning round
+        beside the signal.
         """
         x, y = self._to_local.transform(lon, lat)
         here = np.array([x, y])
@@ -149,11 +150,18 @@ class RouteFrame:
         gaps = np.hypot(*(self._starts + steps * along[:, None] - here).T)
         at = np.concatenate([[0.0], np.cumsum(lengths)[:-1]]) + along * lengths
 
+        # A straight piece is inside a circle in one stretch, so the line leaves it either
+        # between two pieces or at the corner they share. That corner may be the turn of an
+        # out-and-back, half a kilometre away.
+        gone_m = 2.0 * within_m
+        near = np.flatnonzero(gaps <= gone_m)
+        corners = np.hypot(*(self._ends - here).T)
+        apart = (np.diff(near) > 1) | (corners[near[:-1]] > gone_m)
         found: list[tuple[float, float]] = []
-        near = np.flatnonzero(gaps <= within_m)
-        for visit in np.split(near, np.flatnonzero(np.diff(near) > 1) + 1) if len(near) else []:
+        for visit in np.split(near, np.flatnonzero(apart) + 1) if len(near) else []:
             closest = visit[np.argmin(gaps[visit])]
-            found.append((float(at[closest]) * self._scale, float(gaps[closest])))
+            if gaps[closest] <= within_m:
+                found.append((float(at[closest]) * self._scale, float(gaps[closest])))
         return found
 
     def locate_path(self, coords: list[tuple[float, float]]) -> tuple[float, float]:
