@@ -247,3 +247,54 @@ open, and only pieces of the street itself have been closed since the addendum a
 drawn polygon keeps the 4 km².
 
 `kc-say`'s plan gained the one line that says this. Its area, and so its cassette, did not change.
+
+## Addendum, 2026-12-25: every line drawn for a plan stays off what it named
+
+A review of the three addenda above drew more trips and found seven faults.
+
+**A redraw forgot the names.** A plan stores the names and not the areas they became, so
+`edit reroute`, on the command line and in the app, drew as if none had been given: 868 m of West
+Burnside on a plan made to stay off it. One place now turns names into areas and draws under them
+(`core/plan/avoided`), for the loop and for a redraw alike, and what it had to do goes on the sheet
+either way. A refresh draws nothing, so it keeps what the stored line's drawing said. The MCP tool
+`alternatives` takes a `plan.json`, or names, and stays off them too.
+
+**A piece that is partly along the street.** Pieces were closed, dear or open whole. 3.3 km of
+trail was closed for the 41 m of it beside Broadway in Kansas City, and a 589 m trip in Phoenix went
+1,532 m round a piece that was twenty times dear for 8 m. A piece with less than half of its length along the street now
+costs twenty times for that part and nothing for the rest. GraphHopper prices an edge as a whole, so
+it is one price that comes to the same, to the nearest halving. That trip is 589 m again.
+
+**Only the street in the way is opened, and only where it is in the way.** When no line existed,
+every named street was opened from end to end. Now each is tried alone, those that shut the run in
+are opened within 500 m of its own points, and further only if that is not enough. The sheet names
+the street and says how far. One Phoenix trip with thirteen such metres: 2,080 m with the street
+open, 3,599 m staying off the rest of it.
+
+**The names a cost is put down to** are the ones that were honoured.
+
+**How far a name is looked for.** It was 3 km around the start and the finish. A run of an asked-for
+length is now looked over as far as it can go, half of what it has to spare. Any other line is looked
+along once it is drawn, and drawn again if a street of that name turns out to be in its way. The
+database answers by name, so this costs little: 2.4 s for 25 km around Kansas City, 3.7 s for "Main
+Street" over 50 km. Where that is more street than can be closed, what is within 3 km is closed and
+the sheet says so.
+
+**The metres on the sheet.** Steps along the street less than 10 m apart are one stretch, so a kink
+no longer hides the rest. Held against PostGIS on lines between random points, measured there every
+5 m without this code:
+
+| Region | Median difference | Range |
+|---|---|---|
+| Bay Area, Boston, Kansas City, Portland, Phoenix (46 lines with metres along) | -0.1% to 0.0% | -41 m to +24 m, -1.5% to +1.6% |
+
+One line in Boston is outside that: 35 m by PostGIS, and on the sheet no stretch of the 30 m it
+takes to be listed.
+
+**Still open.** The two sidewalks of Commonwealth Avenue in Boston are 21 to 25 m from its
+centreline, past the 20 m that is closed. A line can use them, for 413 m in the worst trip, and the
+sheet says that it does. Of the 66 trips drawn for the table, five more had 32 to 66 m left along the
+street with nothing opened.
+
+A request that names nothing sends what it sent before: no golden but `kc-say` changed a key.
+`kc-say` was recorded again and its plan is the same.
