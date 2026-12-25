@@ -17,6 +17,7 @@ The four properties that matter, and what each prevents:
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -24,18 +25,26 @@ from typing import Any
 import pytest
 
 from longrun.agent import loop
-from longrun.agent.loop import NO_MODEL, CallSites, plan_route
+from longrun.agent.loop import NO_MODEL, CallSites, LoopOutcome, plan_route
 from longrun.core.data.cache import SqliteCache
+from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import normalize
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
-from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+from longrun.core.models.measurement import (
+    Flag,
+    FlagKind,
+    ScorerResult,
+    SegmentMeasurement,
+    Tier,
+)
 from longrun.core.models.plan import Observation, Plan
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.pipeline import ScoredRoute
 from longrun.core.plan.scratchpad import Scratchpad
+from longrun.core.plan.warnings import LONGER_SAID, TOO_LONG_SAID
 from longrun.core.preferences.store import load_defaults
 
 START = datetime(2026, 3, 15, 7, 30)
@@ -207,7 +216,6 @@ def test_a_plan_says_which_vector_drew_it_on_both_sheets(tmp_path: Path, improvi
     no sheet did. The record rides on the manifest, which the scratchpad persists, so an
     edit in another process reports what the plan was drawn with."""
     from longrun.core.export.sheet_html import render_html
-    from longrun.core.export.sheet_md import render_markdown
     from longrun.core.routing.custom_model import CustomModelParams, DrawnWith, to_custom_model
 
     drawn = DrawnWith(
@@ -239,7 +247,6 @@ def test_a_plan_nobody_said_was_drawn_says_nothing_about_a_vector(
     tmp_path: Path, improving: None
 ) -> None:
     """`None` is "not recorded", and the sheet does not fill it in with a guess."""
-    from longrun.core.export.sheet_md import render_markdown
 
     outcome = plan_route(
         _request(), _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
@@ -302,7 +309,6 @@ def test_a_street_that_is_not_there_is_said_on_the_sheet_and_in_the_plans_notes(
     """Review #55, item 1. The notes are what `plan` answers over MCP as well."""
     from longrun.core.data.geocode import USER_AGENT_ENV_VAR
     from longrun.core.export.sheet_html import render_html
-    from longrun.core.export.sheet_md import render_markdown
 
     monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
     abroad = {"display_name": "Broadway", "lat": "-37.8931", "lon": "144.62"}
@@ -633,7 +639,6 @@ def test_a_close_call_is_settled_and_recorded_rather_than_asked(tmp_path: Path, 
     """ADR 0067: the runner decided the planner never asks. The detour is ahead by less than
     the margin, so the loop takes it - the better by the tier key - and says on the sheet
     that the call was close and what it passed over."""
-    from longrun.core.export.sheet_md import render_markdown
 
     outcome = plan_route(
         _request(), _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
@@ -1514,3 +1519,146 @@ def test_a_lock_a_detour_ran_back_over_ends_with_the_new_line() -> None:
         (19_500.0, 20_500.0),
         (10_000.0, 12_500.0),
     ]
+
+
+# --- the length of a run (ADR 0097) -----------------------------------------------
+
+
+class _TwoWays(StubRouter):
+    """A way round a closed stretch that is `far` longer, and one `near` longer where the
+    stretch is only dear. `None` is no such way."""
+
+    def __init__(self, *, far: float | None, near: float | None) -> None:
+        super().__init__()
+        self.ways = {"closed": far, "dear": near}
+        self.areas: list[dict[str, Any]] = []
+
+    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
+        self.asked += 1
+        area = kw["avoid_polygons"][-1]
+        self.areas.append(area)
+        extra = self.ways["dear" if area["properties"].get("multiply_by") else "closed"]
+        if extra is None:
+            return []
+        # Out from the first point and back in at the last: `extra` is what it adds.
+        up = extra / 2 / 111_195
+        ends = [(p.lat, p.lon, None) for p in (gpx.points[0], gpx.points[-1])]
+        between = [(p.lat + up, p.lon, None) for p in gpx.points]
+        return [Route(id=f"alt-{self.asked}", points=normalize([ends[0], *between, ends[1]]))]
+
+
+def _hard_ground(
+    monkeypatch: pytest.MonkeyPatch, start_m: float, end_m: float, scorer: str = "segment_hostility"
+) -> None:
+    """The street is hard-flagged from `start_m` to `end_m`, and nowhere else."""
+    lon = [_route().points[int(m / 100)].lon for m in (start_m, end_m)]
+
+    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
+        flags = [
+            Flag(
+                scorer=scorer,
+                segment_id=s.id,
+                kind=FlagKind.HARD,
+                tier=Tier.SAFETY,
+                severity=1.0,
+                reason_code="lts_4",
+            )
+            for s in segment_route(route, max_len_m=1000.0)
+            if _on_the_street(route, s)
+            and lon[0] - 1e-9 <= route.points[s.start_idx].lon
+            and route.points[s.end_idx].lon <= lon[1] + 1e-9
+        ]
+        made = _scored(route, flags)
+        read = [SegmentMeasurement(segment_id=s.id, values={"lts": 1}) for s in made.segments]
+        return replace(made, results=[ScorerResult(name=scorer, flags=flags, measurements=read)])
+
+    monkeypatch.setattr(loop, "score_once", fake)
+
+
+def _repaired(tmp_path: Path, router: Any, **asked: Any) -> LoopOutcome:
+    request = _request().model_copy(update=asked)
+    return plan_route(request, _ctx(tmp_path), start_at=START, route=_route(), router=router)
+
+
+def test_a_repair_does_not_double_a_run_for_a_little_less_bad_road(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """9.9 km on Highway 19 at Eminence came back as 21.0 km, with 3.8 km of the highway left,
+    and nothing on the sheet said that the run had doubled."""
+    _hard_ground(monkeypatch, 10_000, 12_000)
+    outcome = _repaired(tmp_path, _TwoWays(far=26_000, near=None))
+
+    plan = outcome.plan
+    assert plan is not None and outcome.scratchpad.round == 0
+    assert plan.route.length_m == _route().length_m
+    assert {a.outcome for a in plan.attempts} == {"too_long"}
+    assert plan.attempts[0].options[0].length_delta_m > 25_000, "the way is there to be chosen"
+    [said] = [w for w in plan.warnings if w.startswith(TOO_LONG_SAID)]
+    assert "adds 26." in said and "still on this line" in said
+    assert "too much longer" in render_markdown(plan)
+
+
+def test_the_runners_own_tolerance_lets_the_long_way_be_taken_and_the_sheet_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hard_ground(monkeypatch, 10_000, 12_000)
+    outcome = _repaired(tmp_path, _TwoWays(far=26_000, near=None), distance_tolerance_pct=150.0)
+    assert outcome.plan is not None and outcome.scratchpad.round == 1
+    assert not [w for w in outcome.plan.warnings if w.startswith(TOO_LONG_SAID)]
+
+
+def test_a_dangerous_road_is_left_for_as_many_metres_as_it_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Past the tolerance (2.5 km of 25), 2.9 km more for 3 km less is taken, and said."""
+    _hard_ground(monkeypatch, 10_000, 13_000)
+    outcome = _repaired(tmp_path, _TwoWays(far=2_900, near=None))
+
+    assert outcome.plan is not None and outcome.scratchpad.round == 1
+    [said] = [w for w in outcome.plan.warnings if w.startswith(LONGER_SAID)]
+    assert "27.9 km, from a first line of 25.0 km (+12%)" in said and "3.0 km less" in said
+
+
+def test_a_road_with_no_short_way_round_it_closed_is_asked_about_dear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The quiet road beside a highway is reached along a little of the highway."""
+    _hard_ground(monkeypatch, 10_000, 12_000)
+    for far in (26_000, None):
+        router = _TwoWays(far=far, near=600)
+        outcome = _repaired(tmp_path, router)
+
+        assert outcome.plan is not None and outcome.scratchpad.round == 1
+        assert 500 < outcome.plan.route.length_m - _route().length_m < 700
+        assert router.areas[-1]["properties"] == {"multiply_by": loop.DEAR}
+        assert not [w for w in outcome.plan.warnings if w.startswith((LONGER_SAID, TOO_LONG_SAID))]
+
+
+def test_a_short_way_round_is_not_asked_about_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hard_ground(monkeypatch, 10_000, 12_000)
+    router = _TwoWays(far=600, near=600)
+    _repaired(tmp_path, router)
+    assert not [area for area in router.areas if area["properties"]]
+
+
+def test_a_closed_road_is_gone_round_however_far_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody can run through a closure, so there is no weighing its length."""
+    _hard_ground(monkeypatch, 10_000, 12_000, scorer="closures")
+    router = _TwoWays(far=26_000, near=600)
+    outcome = _repaired(tmp_path, router)
+
+    assert outcome.plan is not None and outcome.scratchpad.round == 1
+    assert not [area for area in router.areas if area["properties"]], "dear is still through it"
+    assert [w for w in outcome.plan.warnings if w.startswith(LONGER_SAID)]
+
+
+def test_a_target_distance_still_holds_a_repair_to_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hard_ground(monkeypatch, 10_000, 13_000)
+    outcome = _repaired(tmp_path, _TwoWays(far=2_900, near=None), target_distance_km=25.0)
+    assert outcome.scratchpad.round == 0
