@@ -34,6 +34,7 @@ TIME_DEPENDENT = frozenset(
         "air_quality",  # hourly AQI at arrival
         "resupply_schedule",  # opening_hours at arrival; reads heat_stress through `prior`
         "hazards",  # seasonal snow only, via etas[0].date() - but that is enough
+        "services_along",  # a city's own fountain list, fetched on the clock's date
         "closures",  # adapter fetch on the clock's date; flag timing on the ETA
         "trail_status",  # adapter fetch on the clock's date
         "access_hours",  # adapter fetch on the clock's date; gates open at an hour
@@ -57,7 +58,6 @@ TIME_INDEPENDENT = frozenset(
         "crossings",
         "stop_density",
         "surface_profile",
-        "services_along",
         "cell_coverage",
     }
 )
