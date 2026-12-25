@@ -18,7 +18,7 @@ from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import Route
 from longrun.core.models.routing import NO_ROUTER, Cue, CueSheet, flag_ambiguity
 from longrun.core.plan.diff import SAME_LINE_M
-from longrun.core.plan.ways import describe_ways
+from longrun.core.plan.unnamed import describe_ways
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.scorers._common import RouteFrame
 

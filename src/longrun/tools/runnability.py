@@ -55,7 +55,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.models.geometry import LatLon
         from longrun.core.models.plan import Plan
         from longrun.core.plan.cues import cues_for
-        from longrun.core.plan.ways import describe_ways
+        from longrun.core.plan.unnamed import describe_ways
         from longrun.core.routing.base import NoRouteError, RouterUnavailable
         from longrun.core.routing.graphhopper import GraphHopperRouter
 

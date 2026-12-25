@@ -106,7 +106,7 @@ class Cue(BaseModel):
     #: name the extract does not carry are different facts.
     street_name: str | None = None
     #: What an unnamed way is, as somebody standing there would say it: "sidewalk along State
-    #: Line Road". From the map and not the router (`core.plan.ways`), and None where the map
+    #: Line Road". From the map and not the router (`core.plan.unnamed`), and None where the map
     #: was not read or does not say.
     way: str | None = None
     lat: float = 0.0

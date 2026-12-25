@@ -13,7 +13,7 @@ from longrun.core.export.course import course_points
 from longrun.core.geo.gpx import densify, normalize
 from longrun.core.models.geometry import Route
 from longrun.core.models.routing import Cue, CueSheet, flag_ambiguity
-from longrun.core.plan.ways import describe_ways, way_kind
+from longrun.core.plan.unnamed import describe_ways, way_kind
 
 
 def _at(north: float, east: float = 0.0) -> tuple[float, float]:
