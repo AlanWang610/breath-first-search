@@ -103,7 +103,9 @@ export class App {
 
   /** The plan as the server holds it right now — the only witness to what a write did. */
   async stored(): Promise<StoredPlan> {
-    const response = await this.page.request.get(`/api/plans/${this.planId}`);
+    // The server closes a connection left idle for 5 s, and a gesture can take longer than that.
+    // Playwright retries a reset only; an answer, whatever it says, is still the first one.
+    const response = await this.page.request.get(`/api/plans/${this.planId}`, { maxRetries: 2 });
     expect(response.status(), "the seeded plan should be readable").toBe(200);
     return (await response.json()) as StoredPlan;
   }
