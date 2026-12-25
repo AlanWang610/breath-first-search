@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import tempfile
 from bisect import bisect_right
+from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -130,8 +132,13 @@ def register(server: Any, settings: ToolSettings) -> None:
         k: int = 3,
         neutral: bool = False,
         segment_idx: int | None = None,
+        avoid_names: list[str] | None = None,
     ) -> dict[str, Any]:
         """Other lines for one part of a route, each the whole route with that part replaced.
+
+        `gpx_path` may be a stored plan.json: what that plan was to stay off, each of these
+        stays off too. `avoid_names` are streets or places to stay off besides; `notes` says
+        what each name was taken for, or that it could not be honoured.
 
         Name the part in metres (`start_m`, `end_m`) or as `segment_idx`, the number in a
         segment's id on the plan sheet. With neither, whole-route alternatives between the
@@ -142,7 +149,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.routing.graphhopper import GraphHopperRouter
         from longrun.core.routing.spurs import without_spurs
 
-        line = read_route(gpx_path)
+        line, areas, notes = _staying_off(settings, gpx_path, avoid_names or [])
         if segment_idx is not None:
             segments = _segments_of(settings, line)
             if not 0 <= segment_idx < len(segments):
@@ -156,15 +163,18 @@ def register(server: Any, settings: ToolSettings) -> None:
         except RouterUnavailable as exc:
             return unavailable("alternatives", str(exc))
         if around is None:
-            drawn = router.alternatives(line, None, k=k, custom_model=model)
+            drawn = router.alternatives(
+                line, None, k=k, avoid_polygons=areas or None, custom_model=model
+            )
             found = [without_spurs(each) for each in drawn]
         else:
-            found = variants(router, line, *around, k=k, custom_model=model)
+            found = variants(router, line, *around, k=k, custom_model=model, avoid_polygons=areas)
         return {
             "count": len(found),
             "around_m": around,
             "candidates": [{"id": each.id} | _line(settings, each, None) for each in found],
             "drawn_with": router.settled(vector).text,
+            "notes": notes,
         }
 
     @server.tool(name="map_match", description="Scope 7.1: snap a track to the graph.")
@@ -213,6 +223,30 @@ def register(server: Any, settings: ToolSettings) -> None:
             # gets times without the extrapolation warning has the least useful half.
             "caveats": list(etas.caveats),
         }
+
+
+def _staying_off(
+    settings: ToolSettings, path: str, names: list[str]
+) -> tuple[Route, list[dict[str, Any]], list[str]]:
+    """The line at `path`, the areas another line for it must stay out of, and what was said of
+    the names among them. A GPX says nothing of its own; a plan has a request behind it."""
+    from longrun.core.models.plan import Plan
+    from longrun.core.models.request import PlanRequest
+    from longrun.core.plan.avoided import policy_for
+    from longrun.tools.base import scoring_context
+
+    if path.lower().endswith(".json"):
+        plan = Plan.model_validate_json(Path(path).read_text(encoding="utf-8"))
+        line, request = plan.route, plan.request
+        settings = replace(settings, snapshot=plan.manifest.snapshot.model_copy(deep=True))
+    else:
+        line, request = read_route(path), PlanRequest(mode="repair", date=date.today())
+    request = request.model_copy(update={"avoid_names": [*request.avoid_names, *names]})
+    if not request.avoid_names:
+        return line, list(request.avoid_polygons), []
+    with scoring_context(settings, line, start_of(request.date.isoformat())) as ctx:
+        policy = policy_for(request, None, ctx, line)
+    return line, policy.avoid_polygons, policy.notes
 
 
 def _line(

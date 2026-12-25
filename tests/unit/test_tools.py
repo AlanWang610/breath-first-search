@@ -552,6 +552,50 @@ def test_alternatives_takes_a_segment_by_its_number_on_the_sheet(
     assert none["reason"] == f"no segment 99: the route has {len(drawn['ways'])}"
 
 
+def test_alternatives_stay_off_what_the_plan_behind_the_line_was_to_stay_off(
+    routing_tools: dict[str, Any], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A GPX says nothing of what the runner asked for, so other lines came back along it."""
+    from datetime import date
+
+    from longrun.core.geo.gpx import gpx_read
+    from longrun.core.models.plan import Manifest, Plan
+    from longrun.core.models.request import PlanRequest
+    from longrun.core.preferences.store import load_defaults
+
+    asked: list[Any] = []
+
+    def alternatives(self: Any, line: Any, *around: Any, **kwargs: Any) -> list[Any]:
+        asked.append(kwargs["avoid_polygons"])
+        return []
+
+    monkeypatch.setattr(_Graph, "alternatives", alternatives, raising=False)
+    out = tmp_path / "mine.gpx"
+    routing_tools["route"](points=[[39.0, -94.6], [39.003, -94.6]], destination=str(out))
+    request = PlanRequest(mode="repair", date=date(2026, 3, 15), avoid_names=["Main Street"])
+    plan = Plan(
+        id="p",
+        request=request,
+        route=gpx_read(out),
+        segments=[],
+        results=[],
+        manifest=Manifest(),
+        profile=load_defaults(),
+    )
+    stored = tmp_path / "plan.json"
+    stored.write_text(plan.model_dump_json(), encoding="utf-8")
+
+    from_plan = routing_tools["alternatives"](gpx_path=str(stored))
+    from_name = routing_tools["alternatives"](gpx_path=str(out), avoid_names=["Main Street"])
+    routing_tools["alternatives"](gpx_path=str(out))
+
+    for areas in asked[:2]:
+        assert areas and {area["properties"]["asked"] for area in areas} == {"Main Street"}
+    assert asked[2] is None, "nothing named, nothing said to the router"
+    for answer in (from_plan, from_name):
+        assert "avoid 'Main Street': closed to running along it" in answer["notes"][0]
+
+
 def test_the_services_command_with_no_layers_says_so_and_does_not_crash(tmp_path: Path) -> None:
     from typer.testing import CliRunner
 

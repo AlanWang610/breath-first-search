@@ -20,6 +20,7 @@ which is the same reason `arbitrate.py` takes scored candidates rather than a pr
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.models.geometry import LatLon, Route
@@ -162,9 +163,10 @@ def variants(
     *,
     k: int,
     custom_model: CostingModel | None = None,
+    avoid_polygons: Sequence[dict[str, Any]] = (),
 ) -> list[Route]:
     """Up to `k` other lines for one stretch, each the whole route with that stretch replaced
-    (scope 7.1).
+    (scope 7.1). `avoid_polygons` are what the route is to stay off, beside the stretch itself.
 
     The router joins the two pins and nothing else. Asked for the whole route through them it
     can answer with one line only, since its search for alternatives takes two points, and
@@ -190,7 +192,7 @@ def variants(
         between,
         None,
         k=k,
-        avoid_polygons=[detour_area(route, start_m, end_m)],
+        avoid_polygons=[*avoid_polygons, detour_area(route, start_m, end_m)],
         custom_model=custom_model,
     )
     return [
