@@ -30,7 +30,6 @@ from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.gtfs import (
     BOARDABLE_LOCATION_TYPES,
-    day_types,
     parse_time,
     summaries_to_frame,
     summarise_feed,
@@ -169,7 +168,7 @@ def test_a_saturday_added_by_exception_is_a_saturday(tmp_path: Path) -> None:
 
 
 def test_a_removal_defines_no_service_on_its_own(tmp_path: Path) -> None:
-    """`exception_type=2` is read and dropped. A feed of nothing but removals adds nothing,
+    """A feed of nothing but removals adds nothing,
     so the stop stays unreadable rather than becoming a confident zero."""
     feed = _dates_only_feed(tmp_path, "service_id,date,exception_type\nHOL,20260914,2\n")
     assert summarise_feed(feed, "t") == []
@@ -209,40 +208,104 @@ def test_a_calendar_row_that_names_no_day_leaves_its_dates_to_say(tmp_path: Path
     assert summarise_feed(_feed(tmp_path, **{"calendar.txt": never}), "t") == [], "and with none"
 
 
+def _runs(first: date, last: date, days: str = "1111100") -> tuple[str, date | None, date | None]:
+    return days, first, last
+
+
+def _added(service: str, *days: date) -> dict[tuple[str, date], bool]:
+    return {(service, day): True for day in days}
+
+
 def test_a_holiday_with_a_service_of_its_own_says_nothing_of_an_ordinary_day() -> None:
     """New Year's Eve's runs into the small hours, and 205 of C-TRAN's stops were served at 01:30
     on any weekday; its Sunday service, run on Christmas, was weekday service too (results/92)."""
-    from longrun.core.data.gtfs import merge_service_days
+    from longrun.core.data.gtfs import service_day_types
 
     first = date(2026, 10, 1)
     days = [first + timedelta(days=n) for n in range(120)]
     eve, christmas = date(2026, 12, 31), date(2026, 12, 25)
-    added = {
-        "WEEK": {d for d in days if d.weekday() < 5} - {eve, christmas},
-        "SUN": {d for d in days if d.weekday() == 6} | {christmas},
-        "NYE": {eve},
+    never = ("0000000", None, None)
+    added = (
+        _added("WEEK", *({d for d in days if d.weekday() < 5} - {eve, christmas}))
+        | _added("SUN", *({d for d in days if d.weekday() == 6} | {christmas}))
+        | _added("NYE", eve)
+    )
+    assert service_day_types({"NYE": never}, added) == {
+        "WEEK": {"weekday"},
+        "SUN": {"sunday"},
+        "NYE": set(),
     }
-    by_date = merge_service_days({"NYE": set()}, added)
-    assert by_date == {"WEEK": {"weekday"}, "SUN": {"sunday"}, "NYE": set()}
-    # Beside a calendar that covers the weekdays, over the days that calendar runs for.
-    span = (days[0], days[-1])
-    assert merge_service_days({"W": {"weekday"}}, {"NYE": {eve}}, span)["NYE"] == set()
     # What nothing else covers is still said: a feed with a service for each date, and one day's.
-    each = {f"{d}": {d} for d in days}
-    assert all(merge_service_days({}, each)[f"{d}"] for d in days)
-    assert merge_service_days({"W": {"weekday"}}, {"FAIR": {date(2026, 10, 3)}}, span) == {
+    each = {(f"{d}", d): True for d in days}
+    assert all(service_day_types({}, each)[f"{d}"] for d in days)
+    week = {"W": _runs(days[0], days[-1])}
+    assert service_day_types(week, _added("FAIR", date(2026, 10, 3))) == {
         "W": {"weekday"},
         "FAIR": {"saturday"},
     }
-    # A row to 2099 does not make every service a rare one.
-    endless = (date(2026, 1, 1), date(2099, 12, 31))
-    winter = {"WEEK": added["WEEK"]}
-    assert merge_service_days({"W": {"weekday"}}, winter, endless)["WEEK"] == {"weekday"}
+
+
+def test_a_calendar_row_of_one_day_is_a_holiday_too() -> None:
+    """VTA writes New Year's Eve as a `calendar.txt` row for Thursdays that starts and ends on it,
+    and 91 stops were served at 00:20 on any weekday (results/90). Both files count alike."""
+    from longrun.core.data.gtfs import service_day_types
+
+    first, last, eve = date(2026, 10, 26), date(2027, 1, 10), date(2026, 12, 31)
+    week = {"W": _runs(first, last)}
+    assert service_day_types(week | {"NYE": _runs(eve, eve, "0001000")}, {}) == {
+        "W": {"weekday"},
+        "NYE": set(),
+    }
+    # A Friday service every week of it is on a fifth of the weekdays, and is an ordinary one.
+    fridays = service_day_types(week | {"FRI": _runs(first, last, "0000100")}, {})
+    assert fridays["FRI"] == {"weekday"}
+    # The dates taken away count as well: all but one of those Fridays are cancelled.
+    gone = {("FRI", first + timedelta(days=4 + 7 * n)): False for n in range(1, 11)}
+    assert service_day_types(week | {"FRI": _runs(first, last, "0000100")}, gone)["FRI"] == set()
+    # And the ones put in: a weekday line that runs on every Saturday of the calendar by date.
+    saturdays = _added("W", *(first + timedelta(days=5 + 7 * n) for n in range(11)))
+    assert service_day_types(week, saturdays)["W"] == {"weekday", "saturday"}
+
+
+def test_a_calendar_to_2099_does_not_make_every_service_a_rare_one() -> None:
+    from longrun.core.data.gtfs import service_day_types
+
+    endless = {"W": _runs(date(2026, 1, 1), date(2099, 12, 31))}
+    winter = {"WINTER": _runs(date(2026, 10, 1), date(2027, 1, 28))}
+    assert service_day_types(endless | winter, {}) == {"W": {"weekday"}, "WINTER": {"weekday"}}
+
+
+def test_a_service_whose_every_day_is_cancelled_is_no_service() -> None:
+    from longrun.core.data.gtfs import service_day_types
+
+    day = date(2026, 9, 14)
+    assert service_day_types({"W": _runs(day, day)}, {("W", day): False}) == {}
+
+
+def test_a_stop_only_a_holiday_calls_at_is_kept_with_no_ordinary_service(tmp_path: Path) -> None:
+    """Its date's timetable has a departure there, and a plan finds a stop in this table."""
+    path = _feed(
+        tmp_path,
+        **{
+            "calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            "start_date,end_date\nWEEK,1,1,1,1,1,0,0,20261001,20270128\n"
+            "NYE,0,0,0,1,0,0,0,20261231,20261231\n",
+            "stops.txt": f"stop_id,stop_name,stop_lat,stop_lon\nS1,One,{LAT},{LON}\n"
+            f"S9,Fireworks,{LAT},{LON}\nX,End,{LAT},{LON}\n",
+            "trips.txt": "trip_id,route_id,service_id\nT1,R1,WEEK\nT9,R1,NYE\n",
+            "stop_times.txt": "trip_id,stop_id,arrival_time,departure_time,stop_sequence\n"
+            "T1,S1,06:00:00,06:00:00,1\nT1,X,06:20:00,06:20:00,2\n"
+            "T9,S9,24:25:00,24:25:00,1\nT9,X,24:40:00,24:40:00,2\n",
+        },
+    )
+    summaries = {s.stop_id: s for s in summarise_feed(path, "t")}
+    assert set(summaries) == {"S1", "S9"}
+    assert not summaries["S9"].departures and not summaries["S9"].span
 
 
 def test_a_removal_does_not_narrow_a_day_type(tmp_path: Path) -> None:
-    """The other direction of the same asymmetry. A summary keyed on day type cannot say
-    "not this one Tuesday", and dropping weekday for it would under-claim the other 260."""
+    """A summary keyed on day type cannot say "not this one Tuesday", and dropping weekday for it
+    would under-claim the other 260."""
     path = _feed(
         tmp_path,
         **{"calendar_dates.txt": "service_id,date,exception_type\nWEEK,20260914,2\n"},
@@ -296,13 +359,10 @@ def test_a_byte_order_mark_does_not_hide_the_first_column(tmp_path: Path) -> Non
 
 def test_weekday_means_any_weekday_not_all_five() -> None:
     """A Monday-to-Thursday commute service is weekday service, and a runner asking about
-    a Tuesday is not helped by an all-five test."""
-    row = dict.fromkeys(("monday", "tuesday", "wednesday", "thursday"), "1") | {
-        "friday": "0",
-        "saturday": "0",
-        "sunday": "0",
-    }
-    assert day_types(row) == {"weekday"}
+    a Tuesday is not helped by an all-five test. A row with no dates is taken at its word."""
+    from longrun.core.data.gtfs import service_day_types
+
+    assert service_day_types({"W": ("1111000", None, None)}, {}) == {"W": {"weekday"}}
 
 
 def test_a_missing_optional_member_is_an_empty_table_not_an_error(tmp_path: Path) -> None:
@@ -817,6 +877,17 @@ def test_a_lagging_declared_window_and_an_ending_calendar_are_both_warned_about(
     assert ended.startswith("its calendar ended 2027-01-10")
 
 
+def test_a_feed_whose_calendar_has_not_begun_says_so(tmp_path: Path) -> None:
+    """BART's file of 25 December runs from 11 January: new, and nothing of today in it."""
+    record = _described(tmp_path)
+    (early,) = [w for w in record.warnings(date(2026, 8, 1)) if "begins" in w]
+    assert early == "its calendar begins 2026-08-10; a plan before that has no times from it"
+    assert record.not_running(date(2026, 8, 1)) == "its calendar begins 2026-08-10"
+    assert record.not_running(date(2026, 8, 10)) is None
+    assert record.not_running(date(2027, 1, 10)) is None
+    assert record.not_running(date(2027, 1, 11)) == "its calendar ended 2027-01-10"
+
+
 def test_the_coverage_report_shows_the_calendar_and_its_warnings(tmp_path: Path) -> None:
     from longrun.regions.build import feed_lines
 
@@ -953,6 +1024,10 @@ class _Timetable:
 
     def hold(self, stop_keys: Any) -> None:
         self.held = sorted(set(stop_keys))
+
+    def leaving(self, stop_keys: Any, *_: Any, **__: Any) -> dict[str, Any]:
+        """No stop's times are at hand, so the layer's summary says which are served."""
+        return {}
 
     def vintage(self) -> str | None:
         return "gtfs-t@1"
@@ -1098,6 +1173,9 @@ def test_a_no_service_alert_at_the_finish_is_a_flag() -> None:
         def has_timetable(self) -> bool:
             return True
 
+        def leaving(self, *_: object, **__: object) -> dict[str, object]:
+            return {}
+
         def vintage(self) -> str | None:
             return None
 
@@ -1121,3 +1199,159 @@ def test_a_no_service_alert_at_the_finish_is_a_flag() -> None:
         [MONDAY] * len(route.points),
     )
     assert "finish_no_service_alert" in [flag.reason_code for flag in result.flags]
+
+
+# --- what is said of a stop on a date comes from that date (ADR 0113) ------------------
+
+
+def _christmas(tmp_path: Path, *, begins: date = date(2026, 12, 21)) -> Any:
+    """Valley Metro's shape: one stop by the finish on a weekday line that has Christmas off, and
+    one a little further on whose own line runs every day."""
+    from longrun.core.data.timetable import (
+        SLICE_FILE,
+        FileTimetable,
+        SliceFeed,
+        SliceService,
+        SliceStop,
+        TimetableSlice,
+        write_slice,
+    )
+
+    ends = date(2027, 4, 25)
+    feeds = {
+        name: SliceFeed(
+            feed=name,
+            version="1",
+            calendar_start=begins if name == "v" else date(2026, 1, 1),
+            calendar_end=ends,
+            timezone="America/Los_Angeles",
+            untimed_rows=0,
+        )
+        for name in ("v", "w")
+    }
+    place = {"lat": LAT, "lon": LON}
+    hours = [h * 3600 for h in range(6, 22)]
+    slice_ = TimetableSlice(
+        feeds=feeds,
+        stops={
+            "v:NEAR": SliceStop(station="v:NEAR", name="McDowell Rd", **place),
+            "w:FAR": SliceStop(station="w:FAR", name="The Other", **place),
+        },
+        services={
+            "v:WK": SliceService(days="1111100", start=begins, end=ends),
+            "w:ALL": SliceService(days="1111111", start=date(2026, 1, 1), end=ends),
+        },
+        exceptions=[("v:WK", date(2026, 12, 25), False)],
+        patterns=[("17", "bus", "East")],
+        departures=[("v:NEAR", "v:WK", s, 0) for s in hours]
+        + [("w:FAR", "w:ALL", s, 0) for s in hours],
+    )
+    write_slice(slice_, tmp_path / SLICE_FILE)
+    return FileTimetable(tmp_path)
+
+
+def _near_and_far(route: Route) -> Any:
+    """Both stops by the finish, the nearer the one with a holiday, both served any weekday."""
+    end = route.points[-1]
+    weekday = {"weekday_departures": 16, "weekday_first_s": 21600, "weekday_last_s": 75600}
+    return _stops_frame(
+        [
+            _stop(**weekday) | {"stop_id": "NEAR", "stop_key": "v:NEAR", "name": "McDowell Rd"},
+            _stop(**weekday) | {"stop_id": "FAR", "stop_key": "w:FAR", "name": "The Other"},
+        ],
+        [Point(end.lon, end.lat), Point(end.lon + 0.002, end.lat)],
+    )
+
+
+def test_a_finish_on_christmas_day_is_what_its_board_says(tmp_path: Path) -> None:
+    """Phoenix, 25 December: "nothing runs at McDowell Rd", and `finish_served` was true with no
+    flag, because a Friday is a weekday (results/90)."""
+    route = _route()
+    ctx = _ctx_with(_Layers(transit_stops=_near_and_far(route)), _christmas(tmp_path))
+    christmas = datetime(2026, 12, 25, 17, 0)
+    result = transit_mod.transit(route, _segments(route), ctx, [christmas] * len(route.points))
+
+    assert _summary(result)["finish_served"] is False
+    (flag,) = [f for f in result.flags if f.reason_code == "finish_after_last_departure"]
+    said = "nothing runs at McDowell Rd on Fri 2026-12-25"
+    assert (flag.detail or "").endswith(said) and result.departures[0].nothing() == said
+
+    monday = [datetime(2026, 12, 28, 17, 0)] * len(route.points)
+    ordinary = transit_mod.transit(route, _segments(route), ctx, monday)
+    assert _summary(ordinary)["finish_served"] is True
+    assert "finish_after_last_departure" not in [f.reason_code for f in ordinary.flags]
+
+
+def test_a_finish_before_the_feeds_calendar_is_not_known_and_says_why(tmp_path: Path) -> None:
+    """Kansas City, 28 December: a feed that begins on 3 January, and a finish called served."""
+    route = _route()
+    timetable = _christmas(tmp_path, begins=date(2027, 1, 3))
+    ctx = _ctx_with(_Layers(transit_stops=_near_and_far(route)), timetable)
+    when = [datetime(2026, 12, 28, 17, 0)] * len(route.points)
+    result = transit_mod.transit(route, _segments(route), ctx, when)
+
+    assert _summary(result)["finish_served"] is None
+    assert "finish_after_last_departure" not in [f.reason_code for f in result.flags]
+    (entry,) = [e for e in result.coverage if e.kind == "transit_service"]
+    assert not entry.checked and "2026-12-28 is outside it" in (entry.reason or "")
+
+
+@pytest.mark.parametrize(
+    ("begins", "why"), [(date(2026, 12, 21), None), (date(2027, 1, 3), "2026-12-25 is outside it")]
+)
+def test_a_bailout_on_christmas_day_is_the_stop_that_runs(
+    tmp_path: Path, begins: date, why: str | None
+) -> None:
+    """The nearer stop is passed over, as shut or as not known, and never marked as an exit."""
+    route = _route()
+    ctx = _ctx_with(
+        _Layers(transit_stops=_near_and_far(route)), _christmas(tmp_path, begins=begins)
+    )
+    when = [datetime(2026, 12, 25, 17, 0)] * len(route.points)
+    result = bailouts_mod.bailouts(route, _segments(route), ctx, when)
+
+    assert [w.label for w in result.waypoints if w.kind == "bailout"] == ["The Other"]
+    assert all(board.lines for board in result.departures)
+    (entry,) = [e for e in result.coverage if e.kind == "bailout_transit"]
+    assert entry.checked is (why is None) and (why or "") in (entry.reason or "")
+
+
+def test_the_start_time_sweep_asks_what_the_sheet_will_say(tmp_path: Path) -> None:
+    from longrun.core.scorers.start_time_optimizer import _finish_served, _finish_stop
+
+    route = _route()
+    ctx = _ctx_with(_Layers(transit_stops=_near_and_far(route)), _christmas(tmp_path))
+    stop = _finish_stop(route, ctx)
+    asked = [
+        datetime(2026, 12, 24, 17, 0),
+        datetime(2026, 12, 24, 21, 30),
+        datetime(2026, 12, 25, 17),
+    ]
+    assert [_finish_served(route, ctx, stop, at)[0] for at in asked] == [True, False, False]
+    assert _finish_served(route, _ctx(_Layers()), None, asked[0]) == (None, None)
+
+
+def test_a_night_run_reads_every_stop_once_and_finds_none(tmp_path: Path) -> None:
+    """More stops than are asked about first, and nothing leaves any of them."""
+    route = _route()
+    end = route.points[-1]
+    asked: list[list[str]] = []
+
+    class _Night(_Timetable):
+        def leaving(self, stop_keys: Any, *_: Any, **__: Any) -> dict[str, Any]:
+            from longrun.core.data.timetable import StopTimes
+
+            asked.append(list(stop_keys))
+            return {key: StopTimes(()) for key in stop_keys}
+
+    frame = _stops_frame(
+        [_stop() | {"stop_id": f"{n}", "stop_key": f"t:{n}"} for n in range(50)],
+        [Point(end.lon + n * 1e-4, end.lat) for n in range(50)],
+    )
+    when = [datetime(2026, 9, 14, 3, 0)] * len(route.points)
+    ctx = _ctx_with(_Layers(transit_stops=frame), _Night())
+    result = bailouts_mod.bailouts(route, _segments(route), ctx, when)
+    assert [m.values["transit_stop_m"] for m in result.measurements[:-1]] == [None] * (
+        len(result.measurements) - 1
+    )
+    assert sorted(key for keys in asked for key in keys) == sorted(f"t:{n}" for n in range(50))

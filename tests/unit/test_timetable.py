@@ -8,13 +8,14 @@ the real BART one is pinned by the goldens that carry it.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from longrun.core.data.base import Timetable
 from longrun.core.data.timetable import (
+    HORIZON_MIN,
     SLICE_FILE,
     FileTimetable,
     SliceFeed,
@@ -247,3 +248,85 @@ def test_a_slice_of_another_format_is_refused_by_name(tmp_path: Path) -> None:
     path.write_text('{"format": 99}', encoding="utf-8")
     with pytest.raises(ValueError, match="timetable format 99"):
         read_slice(path)
+
+
+# --- one trip once (ADR 0113) ------------------------------------------------------------
+
+
+def test_a_bus_that_calls_at_two_of_a_stations_stops_is_on_the_board_once(tmp_path: Path) -> None:
+    """Phoenix, km 2.3: "17:37, 17:37" was trip 24732068 on both sides of a junction."""
+    hour = 18 * 3600
+    departures = [
+        ("t:P1", "t:SAT", hour + 28 * 60, 0),
+        ("t:P2", "t:SAT", hour + 27 * 60, 0),
+        ("t:P1", "t:SAT", hour + 48 * 60, 0),
+        ("t:P2", "t:SAT", hour + 58 * 60, 0),
+    ]
+    at = datetime(2026, 9, 12, 18, 9)
+
+    def times(trips: list[str], when: datetime = at) -> list[str]:
+        board = _board(tmp_path, when, departures=departures, trips=trips)
+        return [f"{t:%H:%M}" for line in board.lines for t in line.next]
+
+    assert times(["A", "A", "B", "C"]) == ["18:28", "18:48", "18:58"], "at the stop asked about"
+    # Gone from the asked stop and not yet at the next: the one that can still be caught.
+    assert times(["A", "A", "B", "B"], at.replace(minute=50)) == ["18:58"]
+    # With no trip ids nothing says they are one bus, except one line at one minute.
+    departures[1] = ("t:P2", "t:SAT", hour + 28 * 60, 0)
+    assert times([]) == ["18:28", "18:48", "18:58"]
+
+
+# --- whether a stop is served, asked of the date (ADR 0113) ------------------------------
+
+
+def _leaving(tmp_path: Path, at: datetime, stop: str = "t:P1", **override: object):  # type: ignore[no-untyped-def]
+    offset = override.pop("offset", PACIFIC_DAYLIGHT)
+    timetable = _timetable(tmp_path, _slice(**override) if override else None)
+    end = at + timedelta(minutes=HORIZON_MIN)
+    return timetable.leaving([stop], at, end, utc_offset_hours=offset).get(stop)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("at", "served"),
+    [
+        (datetime(2026, 9, 12, 18, 9), True),
+        (datetime(2026, 9, 12, 21, 0), False),
+        (datetime(2026, 9, 14, 6, 30), True),
+        (datetime(2026, 9, 7, 6, 30), False),  # Labor Day: a Monday with no service.
+    ],
+)
+def test_a_stop_is_served_when_its_board_has_a_time_on_it(
+    tmp_path: Path, at: datetime, served: bool
+) -> None:
+    times = _leaving(tmp_path, at)
+    assert times is not None and times.served(at) is served
+    # The station's other platform is on the board, and P1 alone is what was asked.
+    if served:
+        assert _board(tmp_path, at).lines
+
+
+def test_last_nights_service_is_asked_after_midnight(tmp_path: Path) -> None:
+    """00:30 on Sunday belongs to Saturday's 24:57, and 00:30 on Saturday to nothing."""
+    sunday, saturday = datetime(2026, 9, 13, 0, 30), datetime(2026, 9, 12, 0, 30)
+    after = _leaving(tmp_path, sunday, "t:P2")
+    before = _leaving(tmp_path, saturday, "t:P2")
+    assert after is not None and after.served(sunday) is True
+    assert before is not None and before.served(saturday) is False
+
+
+def test_a_date_outside_the_calendar_is_not_known_and_never_served(tmp_path: Path) -> None:
+    at = datetime(2027, 1, 11, 7, 0)
+    for stop in ("t:P1", "t:NOPE"):
+        times = _leaving(tmp_path, at, stop, offset=-8.0)
+        assert times is not None and times.served(at) is None
+        assert "and 2027-01-11 is outside it" in (times.why(at) or "")
+    assert _leaving(tmp_path, datetime(2026, 9, 14, 6, 30), "t:NOPE") is None, "not at hand"
+
+
+def test_a_feed_with_untimed_stops_can_say_yes_and_not_no(tmp_path: Path) -> None:
+    feed = _slice().feeds["t"].model_copy(update={"untimed_rows": 14})
+    early, late = datetime(2026, 9, 14, 6, 30), datetime(2026, 9, 14, 12, 0)
+    yes = _leaving(tmp_path, early, feeds={"t": feed})
+    no = _leaving(tmp_path, late, feeds={"t": feed})
+    assert yes is not None and yes.served(early) is True
+    assert no is not None and no.served(late) is None and "14 stop times" in (no.why(late) or "")

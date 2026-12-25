@@ -208,7 +208,8 @@ small hours, and Sunday's runs on Christmas. Read as weekday service, they had 2
 and 138 of TriMet's served at 01:30 on any weekday. A service run by date speaks for weekdays,
 Saturdays or Sundays when it is on a tenth of them (`gtfs.ORDINARY_SHARE`), or when no other does.
 Over the 33 loaded feeds the holidays are on 1 to 5 in a hundred, and the least regular service, one
-for each day of the week, on 20. Six stops that only school or fair days serve are left out.
+for each day of the week, on 20. (Since ADR 0113 a `calendar.txt` row is counted the same way, and a
+stop that only such days serve is kept.)
 
 **The routers' start script is in the repository**, `deploy/graphhopper/start.sh`, and runs from a
 copy in `data/routers/`. It says "up" only of a router that answered `/health`.

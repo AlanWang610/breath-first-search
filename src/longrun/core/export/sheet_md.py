@@ -1025,6 +1025,29 @@ def _departures_lines(plan: Plan) -> list[str]:
     return out
 
 
+def _urgent_care_line(plan: Plan) -> list[str]:
+    """The nearest place to be taken to, by name and distance, beside the ways to get out."""
+    from longrun.core.scorers.services import MEDICAL_REACH_M
+
+    within = f"within {MEDICAL_REACH_M / 1000:.0f} km of the route"
+    read = _summary_of(plan, "services_along")
+    if read is None or "medical_count" not in read:
+        return ["Urgent care: not established."]
+    near = min(
+        (w for w in plan.waypoints if w.kind == "medical" and w.offset_m is not None),
+        key=lambda w: (w.offset_m or 0.0, w.cum_dist_m),
+        default=None,
+    )
+    if near is None or near.offset_m is None:
+        return [f"No urgent care was found {within}."]
+    others = int(read["medical_count"] or 0) - 1
+    more = f"; {others} more {within}" if others > 0 else ""
+    return [
+        f"**Nearest urgent care:** {near.label}, {near.offset_m:.0f} m from the route "
+        f"at {near.cum_dist_m / 1000:.1f} km{more}."
+    ]
+
+
 def _logistics_section(plan: Plan) -> list[str]:
     """Scope 9: bailouts and crew points, with times.
 
@@ -1067,7 +1090,7 @@ def _logistics_section(plan: Plan) -> list[str]:
                 out.append(f"- {where}{when} - {flag.detail or flag.reason_code}")
             if len(stranded) > WORST_N:
                 out.append(f"- ...and {len(stranded) - WORST_N} more, in `plan.json`")
-    out.append("")
+    out += ["", *_urgent_care_line(plan), ""]
     out += _departures_lines(plan)
 
     crew = plan.result("crew_points")

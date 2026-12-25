@@ -18,7 +18,7 @@ from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import gpx_string
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
-from longrun.core.models.measurement import ScorerResult
+from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
 from longrun.core.models.plan import Plan
 from longrun.core.models.request import PlanRequest
 from longrun.core.models.transit import BoardLine, DepartureBoard
@@ -108,6 +108,37 @@ def test_the_markdown_sheet_lists_every_bailout_with_its_time_and_walk() -> None
 
     assert "| km | at the stop | station | walk | next departures |" in sheet
     assert "| 1.2 | 17:53 | Embarcadero | 240 m | Blue-S to Daly City 17:55, 18:12 |" in sheet
+
+
+def test_the_sheet_names_the_nearest_urgent_care_with_its_distance() -> None:
+    """Boston's plan found eighteen within 2 km and the text sheet named none (results/90)."""
+    from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+
+    def sheet(count: int | None, *places: tuple[str, float]) -> str:
+        plan = _plan()
+        values = {} if count is None else {"medical_count": count}
+        summary = SegmentMeasurement(segment_id=ROUTE_SUMMARY_ID, values=values)
+        plan.results.append(ScorerResult(name="services_along", measurements=[summary]))
+        plan.waypoints += [
+            PlanWaypoint(
+                position=LatLon(lat=37.79, lon=-122.4),
+                kind="medical",
+                label=label,
+                cum_dist_m=900.0,
+                scorer="services_along",
+                offset_m=away,
+            )
+            for label, away in places
+        ]
+        return render_markdown(plan)
+
+    said = sheet(18, ("Further", 700.0), ("Mass General", 412.4))
+    assert (
+        "**Nearest urgent care:** Mass General, 412 m from the route at 0.9 km; "
+        "17 more within 2 km of the route." in said
+    )
+    assert "No urgent care was found within 2 km of the route." in sheet(0)
+    assert "Urgent care: not established." in sheet(None)
 
 
 def test_a_board_nobody_could_read_is_said_rather_than_left_out() -> None:

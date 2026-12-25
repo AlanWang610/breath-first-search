@@ -71,7 +71,13 @@ from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.heat import segment_wbgt
 from longrun.core.scorers.services import find_services
 from longrun.core.scorers.sun import irradiance
-from longrun.core.scorers.transit import STOPS_LAYER, in_service
+from longrun.core.scorers.transit import (
+    ENDPOINT_REACH_M,
+    STOPS_LAYER,
+    departure_board,
+    nearest_stop,
+    served_at,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -187,13 +193,16 @@ def start_time_optimizer(
     latest = max(starts) + (etas[-1] - etas[0])
     forecast = route_forecast(route, ctx, day, etas=etas, also=[min(starts), latest])
     water = _water_points(route, ctx)
-    stops = _stops(route, ctx)
+    last_stop = _finish_stop(route, ctx)
 
     result = ScorerResult(name=name)
     rows: list[dict[str, Any]] = []
+    unread: str | None = None
     for start in starts:
         shifted = _shift(etas, start)
-        row = _evaluate(route, segments, shifted, horizons, offset, forecast, water, stops)
+        row = _evaluate(route, segments, shifted, horizons, offset, forecast, water)
+        served, unread = _finish_served(route, ctx, last_stop, shifted[-1])
+        row["finish_served"] = served
         if not horizons.coverage.answered:
             # An open sky is what the heat is worked out under with no surface to go on, and
             # not a thing to claim about the shade.
@@ -249,13 +258,14 @@ def start_time_optimizer(
                 reason="no amenities layer: opening hours not compared across start times",
             )
         )
-    if stops is None:
+    if all(row["finish_served"] is None for row in rows):
+        why = "no transit stops layer" if last_stop is None else unread
         result.coverage.append(
             CoverageEntry(
                 source=STOPS_LAYER,
                 kind="start_time_transit",
                 checked=False,
-                reason="no transit stops layer: the finish is not compared across start times",
+                reason=f"{why}: the finish is not compared across start times",
             )
         )
     result.coverage.append(
@@ -316,7 +326,6 @@ def _evaluate(
     offset: float,
     forecast: Any,
     water: list[tuple[float, str | None]] | None,
-    stops: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
     """One row of the table. Everything here is a lookup against work already done."""
     lat, lon = route.points[0].lat, route.points[0].lon
@@ -341,10 +350,6 @@ def _evaluate(
             if is_open(hours, eta_at(route, etas, cum_m), sun) is not False
         )
 
-    finish_served = None
-    if stops is not None:
-        finish_served = any(in_service(stop, etas[-1]) is True for stop in stops)
-
     return {
         "start": etas[0].strftime("%H:%M"),
         "finish": etas[-1].strftime("%H:%M"),
@@ -353,7 +358,7 @@ def _evaluate(
         "dark_minutes": round(float(np.mean(dark)) * minutes, 1),
         "peak_wbgt_c": None if peak_wbgt is None else round(peak_wbgt, 2),
         "water_open": open_now,
-        "finish_served": finish_served,
+        "finish_served": None,
     }
 
 
@@ -417,7 +422,9 @@ def _water_points(route: Route, ctx: ScorerContext) -> list[tuple[float, str | N
     return out
 
 
-def _stops(route: Route, ctx: ScorerContext) -> list[dict[str, Any]] | None:
+def _finish_stop(route: Route, ctx: ScorerContext) -> tuple[dict[str, Any] | None, float] | None:
+    """The stop nearest the finish and how far it is, as `transit` finds it. `None` where there
+    is no layer to look in, and no stop where the layer has none."""
     from longrun.core.scorers.transit import SEARCH_BUFFER_M
 
     try:
@@ -426,7 +433,23 @@ def _stops(route: Route, ctx: ScorerContext) -> list[dict[str, Any]] | None:
         )
     except (LayerNotFound, FileNotFoundError):
         return None
-    return list(frame.drop(columns=frame.geometry.name).to_dict("records"))
+    finish = route.points[-1]
+    return nearest_stop(frame, finish.lat, finish.lon, route) or (None, 0.0)
+
+
+def _finish_served(
+    route: Route, ctx: ScorerContext, stop: tuple[dict[str, Any] | None, float] | None, at: datetime
+) -> tuple[bool | None, str | None]:
+    """`transit`'s own answer for a finish at this hour, so the hour chosen for its last train is
+    one the sheet then says has a train (ADR 0113)."""
+    if stop is None:
+        return None, None
+    row, distance_m = stop
+    if row is None or distance_m > ENDPOINT_REACH_M:
+        return False, None
+    finish = route.points[-1]
+    board = departure_board(ctx, row, at, distance_m, finish.lat, finish.lon)
+    return served_at(ctx, row, at, board, finish.lat, finish.lon)
 
 
 score = start_time_optimizer

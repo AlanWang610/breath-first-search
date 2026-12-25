@@ -69,6 +69,10 @@ class Age:
 
     `current` is only ever said of one that was looked for and found. `lacking` is what a source
     is missing, and one that is here with no date anybody recorded is unknown.
+
+    `but` is what is true of it today whatever its age: a feed fetched this morning whose calendar
+    begins in January. It does not make the source stale, because fetching it again gives the
+    same file.
     """
 
     source: str
@@ -77,6 +81,7 @@ class Age:
     cadence_days: int
     vintages: tuple[str, ...]
     lacking: str | None = None
+    but: tuple[str, ...] = ()
 
     @property
     def state(self) -> str:
@@ -97,8 +102,9 @@ class Age:
         shown = ", ".join(self.vintages[:3]) + (
             f" and {len(self.vintages) - 3} more" if len(self.vintages) > 3 else ""
         )
+        but = f", but {'; '.join(self.but)}" if self.but else ""
         return (
-            f"{self.source}: {state}, as of {self.as_of.isoformat()} ({self.days} day(s) old, "
+            f"{self.source}: {state}{but}, as of {self.as_of.isoformat()} ({self.days} day(s) old, "
             f"refresh every {self.cadence_days}), {shown}"
         )
 
@@ -158,9 +164,18 @@ def ages(
                 cadence_days=source.cadence_days,
                 vintages=tuple(vintage for _, vintage in dated),
                 lacking=lacking,
+                but=_not_running(connection, spec, now) if source.name == "gtfs" else (),
             )
         )
     return out
+
+
+def _not_running(connection: Any, spec: RegionSpec, today: date) -> tuple[str, ...]:
+    """Each of the spec's feeds that has no service on this date, by its own calendar."""
+    from longrun.core.data.gtfs import read_feed_records
+
+    records = [r for r in read_feed_records(connection, spec.name) if r.feed in spec.gtfs]
+    return tuple(f"for {r.feed} {why}" for r in records if (why := r.not_running(today)))
 
 
 def _feed(name: str) -> str:

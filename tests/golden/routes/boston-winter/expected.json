@@ -321,13 +321,13 @@
       "vintage": null
     },
     {
-      "checked": true,
+      "checked": false,
       "jurisdiction": null,
       "kind": "transit_service",
-      "reason": null,
+      "reason": "stops found, and service at the finish not established: gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
       "source": "transit_stops",
       "tier": null,
-      "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
+      "vintage": null
     },
     {
       "checked": false,
@@ -339,13 +339,13 @@
       "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
     },
     {
-      "checked": true,
+      "checked": false,
       "jurisdiction": null,
       "kind": "bailout_transit",
-      "reason": null,
+      "reason": "25 segment(s) had a nearer stop whose service at the ETA is not established: gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
       "source": "transit_stops",
       "tier": null,
-      "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
+      "vintage": null
     },
     {
       "checked": true,
@@ -355,15 +355,6 @@
       "source": "ways",
       "tier": null,
       "vintage": "2026-09-13"
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "bailout_departures",
-      "reason": "8 of 8 stop(s): gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
-      "source": "transit_timetable",
-      "tier": null,
-      "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
     },
     {
       "checked": false,
@@ -420,6 +411,15 @@
       "vintage": null
     },
     {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "start_time_transit",
+      "reason": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it: the finish is not compared across start times",
+      "source": "transit_stops",
+      "tier": null,
+      "vintage": null
+    },
+    {
       "checked": true,
       "jurisdiction": null,
       "kind": "solar_geometry",
@@ -466,7 +466,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "80752c781c277c783a136d8049801c02f668146042d08b941223ffec78499153",
+  "measurements_sha256": "758147e3dc80696210c7e02c5721a030bbaa12e193aa06d7f3012edbbe971686",
   "pacing": {
     "duration_s": 888.6,
     "finish": "2026-01-15T17:14:48"
@@ -541,23 +541,6 @@
       "worst": []
     },
     "bailouts": {
-      "departures": {
-        "boards": 8,
-        "next_in_min": [
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null
-        ],
-        "read": 0,
-        "reasons": {
-          "date_outside_calendar": 8
-        }
-      },
       "flags": {
         "hard": 0,
         "soft": 0
@@ -573,7 +556,7 @@
         "worst_exit_m": 176.0
       },
       "waypoints": {
-        "bailout": 8
+        "bailout": 4
       },
       "worst": []
     },
@@ -922,13 +905,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 1.0,
+      "mean_confidence": 0.5,
       "measured_segments": 1,
       "summary": {
-        "finish_served": true,
+        "finish_served": null,
         "finish_stop": "River St opp Blackstone St (64,70)",
         "finish_stop_m": 309.1,
-        "start_served": true,
+        "start_served": null,
         "start_stop": "Mt Auburn St opp Sparks St (71,73)",
         "start_stop_m": 169.6,
         "stops_in_corridor": 291
@@ -1007,12 +990,12 @@
   ],
   "waypoints": {
     "by_kind": {
-      "bailout": 8
+      "bailout": 4
     },
     "by_scorer": {
-      "bailouts": 8
+      "bailouts": 4
     },
-    "max_offset_m": 402.7,
-    "total": 8
+    "max_offset_m": 176.0,
+    "total": 4
   }
 }

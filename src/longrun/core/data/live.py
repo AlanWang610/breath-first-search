@@ -27,17 +27,25 @@ from __future__ import annotations
 import math
 import socket
 from contextlib import suppress
+from datetime import datetime, timedelta
 from threading import Event, Timer
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, GRAPH_SCHEMA, PostGISLayerStore
-from longrun.core.data.timetable import TimetableSlice, _Index, board
+from longrun.core.data.timetable import (
+    StopTimes,
+    TimetableSlice,
+    _Index,
+    _why_partial,
+    board,
+    service_runs,
+    unread_days,
+)
 from longrun.core.geo.segments import corridor_polygon
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable, Iterable, Sequence
-    from datetime import datetime
 
     from geopandas import GeoDataFrame
 
@@ -269,6 +277,10 @@ def _bounds(frame: GeoDataFrame) -> tuple[float, float, float, float]:
     return (min_x, min_y, max_x, max_y)
 
 
+#: How much more than it was asked `RegionTimetable.leaving` reads, before and after.
+HOURS_SPARE = timedelta(hours=1)
+
+
 class RegionTimetable:
     """The `Timetable` a live plan reads: each asked stop's departures, sliced on demand.
 
@@ -289,6 +301,11 @@ class RegionTimetable:
         self._present = present
         self._live = live
         self._held: dict[str, _Index] = {}
+        #: Which services run on a date, for each feed a stop has been asked about.
+        self._calendars: dict[str, _Index] = {}
+        #: The hours `leaving` has read, and what it read of each stop in them.
+        self._hours: tuple[datetime, datetime, float | None] | None = None
+        self._times: dict[str, StopTimes | None] = {}
 
     def has_timetable(self) -> bool:
         return self._present
@@ -310,7 +327,9 @@ class RegionTimetable:
         if new:
             from longrun.core.data.gtfs import timetable_slice
 
-            found = self._source.ask(lambda: timetable_slice(self._connection, new))
+            found = self._source.ask(
+                lambda: timetable_slice(self._connection, new, every_trip=True)
+            )
             index = _Index(found if found.stops else TimetableSlice())
             self._held.update(dict.fromkeys(new, index))
 
@@ -327,6 +346,73 @@ class RegionTimetable:
             unread = board(None, stop_key, arrive_at, utc_offset_hours=utc_offset_hours)
             return unread.model_copy(update={"reason": str(exc)})
         return board(held, stop_key, arrive_at, utc_offset_hours=utc_offset_hours, live=self._live)
+
+    def leaving(
+        self,
+        stop_keys: Iterable[str],
+        start: datetime,
+        end: datetime,
+        *,
+        utc_offset_hours: float | None,
+    ) -> dict[str, StopTimes]:
+        """`timetable.leaving` for a region's stops, without holding their timetables.
+
+        A plan asks this of every stop near it and a board of a dozen, so it reads times and
+        no lines. The hours are read a little wide, because a scorer is asked again each round
+        with arrivals a few minutes on.
+        """
+        asked = sorted(set(stop_keys))
+        if not self._present:
+            return {}
+        held = self._hours
+        if held is None or start < held[0] or end > held[1] or utc_offset_hours != held[2]:
+            held = self._hours = (start - HOURS_SPARE, end + HOURS_SPARE, utc_offset_hours)
+            self._times = {}
+        new = [key for key in asked if key not in self._times]
+        if new:
+            try:
+                self._times.update(self._source.ask(lambda: self._read_times(new, *held)))
+            except LayerNotFound as exc:
+                # Not the same as no timetable: there is one, and nobody could read it.
+                days = range((end.date() - start.date()).days + 1)
+                lost = StopTimes((), {start.date() + timedelta(days=n): str(exc) for n in days})
+                return {key: self._times.get(key) or lost for key in asked}
+        return {key: times for key in asked if (times := self._times[key]) is not None}
+
+    def _read_times(
+        self, keys: list[str], start: datetime, end: datetime, utc_offset_hours: float | None
+    ) -> dict[str, StopTimes | None]:
+        from longrun.core.data.gtfs import departure_times, feed_calendars
+
+        feeds = {key.partition(":")[0] for key in keys}
+        if unknown := feeds - set(self._calendars):
+            index = _Index(feed_calendars(self._connection, unknown))
+            self._calendars.update(dict.fromkeys(unknown, index))
+        terms = {name: self._calendars[name].slice.feeds.get(name) for name in feeds}
+        runs = [
+            run
+            for name in sorted(feeds)
+            if terms[name] is not None
+            for run in service_runs(self._calendars[name], name, start, end)
+        ]
+        times = departure_times(self._connection, keys, runs)
+        unread = {
+            name: unread_days(feed, start, end, utc_offset_hours)
+            for name, feed in terms.items()
+            if feed is not None
+        }
+        found: dict[str, StopTimes | None] = {}
+        for key in keys:
+            name = key.partition(":")[0]
+            feed = terms[name]
+            if feed is None or key not in times:
+                found[key] = None
+                continue
+            partial = _why_partial(feed)
+            found[key] = StopTimes(
+                times[key], unread[name], None if partial is None else partial[1]
+            )
+        return found
 
 
 def pin_region(snapshot: SnapshotPins, connection: Any, region: str) -> SnapshotPins:
@@ -347,6 +433,9 @@ def pin_region(snapshot: SnapshotPins, connection: Any, region: str) -> Snapshot
             pins.layer_vintages[layer] = vintage
     if pins.osm_extract_date is None:
         pins.osm_extract_date = pins.layer_vintages.get("ways")
+    if pins.hpms_vintage is None:
+        # The traffic counts and posted speeds a way's level and a crossing's speed come from.
+        pins.hpms_vintage = store.schema_vintage("hpms")
     if pins.graph is None:
         pins.graph = PostGISLayerStore(
             connection, tables={"way_lts": "osm_lts.way_lts"}, region=region

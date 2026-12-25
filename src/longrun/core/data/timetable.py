@@ -19,13 +19,19 @@ obstacle does not arise).
 **The calendar decides validity, not `feed_info.txt`** (ADR 0065). BART's version 72
 declares 2026-01-12 to 2026-08-30 and its own calendar rows run to 2027-01-10; a date in
 between is read, and the board carries the declared window as a caveat.
+
+**Whether a stop is served is asked of the date too** (ADR 0113). `leaving` gives a scorer the
+times things leave many stops, from the same services on the same dates a board reads, so "in
+service" and the board under it are one answer. A date outside the feed's calendar is not known,
+and is never read as service.
 """
 
 from __future__ import annotations
 
 import json
+from bisect import bisect_left
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -34,10 +40,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field
 
 from longrun.core.geo.gpx import haversine_m
-from longrun.core.models.transit import BoardLine, DepartureBoard
+from longrun.core.models.transit import BoardLine, DepartureBoard, UnreadReason
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from longrun.core.data.realtime import LiveTransit, LiveTrips
 
@@ -259,6 +265,151 @@ class _Index:
         return self._active[key]
 
 
+def _why_unread(
+    feed: SliceFeed, arrive_at: datetime, utc_offset_hours: float | None
+) -> tuple[UnreadReason, str] | None:
+    """Why nothing can be said of this feed's stops on this date and clock, or `None`."""
+    day = arrive_at.date()
+    if (feed.calendar_start is not None and day < feed.calendar_start) or (
+        feed.calendar_end is not None and day > feed.calendar_end
+    ):
+        return (
+            "date_outside_calendar",
+            f"{feed.vintage}'s calendar runs {feed.calendar_start} to {feed.calendar_end}, "
+            f"and {day} is outside it",
+        )
+    if utc_offset_hours is None:
+        return (
+            "route_clock_unresolved",
+            "the route's UTC offset is unknown, so an arrival cannot be put on the agency's clock",
+        )
+    agency_offset = _offset(feed.timezone, arrive_at)
+    if agency_offset is None or abs(agency_offset - utc_offset_hours) > 1e-6:
+        clock = (
+            f"{feed.timezone} (UTC{agency_offset:+g})"
+            if agency_offset is not None
+            else f"{feed.timezone or 'no stated timezone'}"
+        )
+        return (
+            "timezone_mismatch",
+            f"{feed.vintage} keeps {clock} and the route is UTC{utc_offset_hours:+g}",
+        )
+    return None
+
+
+def _why_partial(feed: SliceFeed) -> tuple[UnreadReason, str] | None:
+    """Why this feed's times are not all of its departures, or `None` when they are."""
+    if feed.uses_frequencies:
+        return (
+            "frequency_based",
+            f"{feed.vintage} defines trips by headway that are not expanded in this timetable",
+        )
+    if feed.untimed_rows:
+        return (
+            "untimed_departures",
+            f"{feed.vintage} has {feed.untimed_rows} stop times with no time, "
+            "which this reader does not interpolate",
+        )
+    return None
+
+
+@dataclass(frozen=True)
+class StopTimes:
+    """When things leave one stop, over the hours somebody asked about."""
+
+    #: Local wall-clock times, earliest first.
+    times: Sequence[datetime]
+    #: The dates in those hours that this feed says nothing of, and why.
+    unread: dict[date, str] = field(default_factory=dict)
+    #: Why the times are not all there are. One of them is still a departure; none is not a no.
+    partial: str | None = None
+
+    def served(self, arrive_at: datetime) -> bool | None:
+        """Whether something leaves within a board's horizon of `arrive_at`; `None`: not known.
+
+        The board's own question, so a stop called served has a board with a time on it.
+        """
+        if arrive_at.date() in self.unread:
+            return None
+        at = bisect_left(self.times, arrive_at)
+        if at < len(self.times):
+            if self.times[at] <= arrive_at + timedelta(minutes=HORIZON_MIN):
+                return True
+        return None if self.partial else False
+
+    def why(self, arrive_at: datetime) -> str | None:
+        return self.unread.get(arrive_at.date()) or self.partial
+
+
+def unread_days(
+    feed: SliceFeed, start: datetime, end: datetime, utc_offset_hours: float | None
+) -> dict[date, str]:
+    """Each date from `start` to `end` that `feed` cannot answer for, and why."""
+    found: dict[date, str] = {}
+    for n in range((end.date() - start.date()).days + 1):
+        noon = datetime.combine(start.date() + timedelta(days=n), time(12))
+        # The clock is asked at an hour on the route, not at a noon it may not reach.
+        why = _why_unread(feed, min(max(noon, start), end), utc_offset_hours)
+        if why is not None:
+            found[noon.date()] = why[1]
+    return found
+
+
+def service_runs(
+    index: _Index, feed: str, start: datetime, end: datetime
+) -> list[tuple[str, datetime, int, int]]:
+    """What of `feed` runs between two times: each service with its day's midnight, and the
+    seconds after it that lie between them. The day before counts, for GTFS's 24:57."""
+    found: list[tuple[str, datetime, int, int]] = []
+    for n in range(-1, (end.date() - start.date()).days + 1):
+        midnight = datetime.combine(start.date() + timedelta(days=n), time())
+        low, high = (int((edge - midnight).total_seconds()) for edge in (start, end))
+        found += [(s, midnight, low, high) for s in sorted(index.active(feed, midnight.date()))]
+    return found
+
+
+def leaving(
+    index: _Index | None,
+    stop_keys: Iterable[str],
+    start: datetime,
+    end: datetime,
+    *,
+    utc_offset_hours: float | None,
+) -> dict[str, StopTimes]:
+    """When things leave each stop between two times. A stop not in the timetable is absent."""
+    found: dict[str, StopTimes] = {}
+    if index is None:
+        return found
+    runs: dict[str, dict[str, list[tuple[datetime, int, int]]]] = {}
+    unread: dict[str, dict[date, str]] = {}
+    for key in stop_keys:
+        name = key.partition(":")[0]
+        feed = index.slice.feeds.get(name)
+        if feed is None:
+            continue
+        if name not in runs:
+            runs[name] = defaultdict(list)
+            for service, midnight, low, high in service_runs(index, name, start, end):
+                runs[name][service].append((midnight, low, high))
+            unread[name] = unread_days(feed, start, end, utc_offset_hours)
+        if key not in index.slice.stops:
+            # A date outside the calendar is outside it for every stop of the feed, in the
+            # slice or not. Otherwise a stop the slice left out is not at hand.
+            if unread[name]:
+                left_out = f"{key} is not in the frozen timetable"
+                found[key] = StopTimes((), unread[name], left_out)
+            continue
+        times = sorted(
+            midnight + timedelta(seconds=seconds)
+            for service, seconds, _pattern, _trip in index.by_stop.get(key, ())
+            for midnight, low, high in runs[name].get(service, ())
+            if low <= seconds <= high
+        )
+        partial = _why_partial(feed)
+        found[key] = StopTimes(times, unread[name], None if partial is None else partial[1])
+    return found
+
+
 def board(
     index: _Index | None,
     stop_key: str,
@@ -309,51 +460,19 @@ def board(
     def no(code: Any, reason: str) -> DepartureBoard:
         return unread(code, reason, station=stop.name).model_copy(update=terms)
 
-    if feed.uses_frequencies:
-        return no(
-            "frequency_based",
-            f"{feed.vintage} defines trips by headway that are not expanded in this timetable",
-        )
-    if feed.untimed_rows:
-        return no(
-            "untimed_departures",
-            f"{feed.vintage} has {feed.untimed_rows} stop times with no time, "
-            "which this reader does not interpolate",
-        )
-    if utc_offset_hours is None:
-        return no(
-            "route_clock_unresolved",
-            "the route's UTC offset is unknown, so an arrival cannot be put on the agency's clock",
-        )
-    agency_offset = _offset(feed.timezone, arrive_at)
-    if agency_offset is None or abs(agency_offset - utc_offset_hours) > 1e-6:
-        clock = (
-            f"{feed.timezone} (UTC{agency_offset:+g})"
-            if agency_offset is not None
-            else f"{feed.timezone or 'no stated timezone'}"
-        )
-        return no(
-            "timezone_mismatch",
-            f"{feed.vintage} keeps {clock} and the route is UTC{utc_offset_hours:+g}",
-        )
-
+    why = _why_unread(feed, arrive_at, utc_offset_hours) or _why_partial(feed)
+    if why is not None:
+        return no(*why)
     day = arrive_at.date()
-    if (feed.calendar_start is not None and day < feed.calendar_start) or (
-        feed.calendar_end is not None and day > feed.calendar_end
-    ):
-        return no(
-            "date_outside_calendar",
-            f"{feed.vintage}'s calendar runs {feed.calendar_start} to {feed.calendar_end}, "
-            f"and {day} is outside it",
-        )
 
     cluster = _cluster(index, feed_name, stop_key, stop)
     departures = _candidates(index, feed_name, cluster, day)
     amended: dict[str, Any] = {}
-    if live is not None:
+    if live is not None and utc_offset_hours is not None:
         departures, amended = _amend(
             index, feed, cluster, departures, arrive_at, utc_offset_hours, live
         )
+    departures = _each_trip_once(departures, stop_key, arrive_at)
     candidates = [(d.when, d.pattern) for d in departures]
     horizon = arrive_at + timedelta(minutes=HORIZON_MIN)
     tonight = datetime.combine(day + timedelta(days=1), NIGHT_ENDS)
@@ -394,7 +513,8 @@ def board(
         late[departure.pattern, departure.when] = departure.late_min
     lines: list[BoardLine] = []
     for pattern, times in by_line.items():
-        ordered = sorted(t for t in times if t >= arrive_at)
+        # Two vehicles of one line at one minute read as one time.
+        ordered = sorted({t for t in times if t >= arrive_at})
         upcoming = [t for t in ordered if t <= horizon][:PER_LINE]
         if not upcoming:
             continue
@@ -471,6 +591,30 @@ def _candidates(index: _Index, feed: str, cluster: list[str], day: date) -> list
                     when = midnight + timedelta(seconds=seconds)
                     found.append(_Departure(when, pattern, key, trip, service_day))
     return found
+
+
+def _each_trip_once(
+    departures: list[_Departure], stop_key: str, arrive_at: datetime
+) -> list[_Departure]:
+    """One stop's calls for a trip that calls at several of the station's.
+
+    A bus that stops on both sides of a junction is on the board of each, and boarded together
+    it was two departures a minute apart. The asked stop's call is kept, which is where the
+    runner is, or the first one they can still catch. A trip with no id - a slice frozen without
+    them, a service by headway - cannot be told from the next one, and stays.
+    """
+    calls: dict[tuple[str, date], dict[str, list[datetime]]] = defaultdict(dict)
+    for one in departures:
+        if one.trip:
+            calls[one.trip, one.service_day].setdefault(one.stop_key, []).append(one.when)
+    kept: dict[tuple[str, date], str] = {}
+    for run, stops in calls.items():
+        ahead = {
+            k: min(t) for k, whens in stops.items() if (t := [w for w in whens if w >= arrive_at])
+        }
+        choice = ahead or {k: min(whens) for k, whens in stops.items()}
+        kept[run] = stop_key if stop_key in choice else min(choice, key=lambda k: (choice[k], k))
+    return [d for d in departures if not d.trip or kept[d.trip, d.service_day] == d.stop_key]
 
 
 def _amend(
@@ -684,6 +828,16 @@ class FileTimetable:
     def hold(self, stop_keys: Iterable[str]) -> None:
         """Nothing to do: the slice is one file."""
 
+    def leaving(
+        self,
+        stop_keys: Iterable[str],
+        start: datetime,
+        end: datetime,
+        *,
+        utc_offset_hours: float | None,
+    ) -> dict[str, StopTimes]:
+        return leaving(self._load(), stop_keys, start, end, utc_offset_hours=utc_offset_hours)
+
     def feeds(self) -> list[SliceFeed]:
         index = self._load()
         return [] if index is None else [index.slice.feeds[k] for k in sorted(index.slice.feeds)]
@@ -712,9 +866,11 @@ __all__ = [
     "SliceFeed",
     "SliceService",
     "SliceStop",
+    "StopTimes",
     "TimetableSlice",
     "board",
     "boards_near",
+    "leaving",
     "read_slice",
     "write_slice",
 ]

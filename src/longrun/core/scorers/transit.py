@@ -16,9 +16,16 @@ The flags are soft and COMFORT, following ADR 0011's reasoning: a run you have t
 a lift home from is a logistics problem, not a safety one, and lexicographic tiers mean
 anything in SAFETY outranks every heat and traffic consideration on the route.
 
-The service test is what `core.data.gtfs` precomputed for. Spans are stored per day type
-because one combined span over-claims — a station running 05:00–24:00 on weekdays and
-08:00–22:00 on Sunday would otherwise report a Sunday 06:00 finish as served.
+**Whether a stop is served is read from the timetable of that date** (`served_at`, ADR 0113):
+the board under the finish and `finish_served` are one answer, so a sheet cannot say that
+nothing runs there on Christmas Day and that the finish is served. A date the feed's calendar
+does not cover is not known, and is said as such.
+
+**The day-type summary answers only where no timetable is at hand** (`in_service`): a corridor
+frozen without one, or a stop its slice left out. It is what `core.data.gtfs` precomputed onto
+the stop, a span per day type because one combined span over-claims — a station running
+05:00–24:00 on weekdays and 08:00–22:00 on Sunday would otherwise report a Sunday 06:00 finish
+as served.
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.timetable import HORIZON_MIN
 from longrun.core.data.timetable import WALK_TO_STOP_M_PER_S as TIMETABLE_WALK_M_PER_S
 from longrun.core.geo.segments import corridor
 from longrun.core.models.coverage import CoverageEntry
@@ -74,6 +82,9 @@ SEVERITY_BY_CODE: dict[str, float] = {
     "finish_no_service_alert": 0.7,
 }
 
+#: Why the day-type summary cannot say, where it is what there is to ask.
+NO_CALENDAR = "the feed carried no calendar"
+
 #: Day-type column prefix per `datetime.weekday()`.
 DAY_TYPES: tuple[str, ...] = (
     "weekday",
@@ -95,7 +106,8 @@ def seconds_of_day(when: datetime) -> int:
 
 
 def in_service(stop: dict[str, Any], when: datetime) -> bool | None:
-    """Whether a stop is served at an instant, or None when the feed does not say.
+    """Whether a stop is served at an instant of an ordinary such day, or None when the feed does
+    not say. For a stop no timetable is at hand for; a date has its own answer in `served_at`.
 
     Three states, and the third is load-bearing: a stop loaded from a feed with no
     `calendar.txt` has an unreadable service pattern, and reporting that as "not served"
@@ -182,6 +194,45 @@ def departure_board(
     return ctx.timetable.board(str(stop["stop_key"]), arrive, utc_offset_hours=offset)
 
 
+def served_at(
+    ctx: ScorerContext,
+    stop: dict[str, Any],
+    at: datetime,
+    board: DepartureBoard | None,
+    lat: float,
+    lon: float,
+) -> tuple[bool | None, str | None]:
+    """Whether something leaves this stop for a runner who gets there when `board` says, and
+    why that is not known when it is not. The board's answer, where there is one."""
+    if board is not None and board.checked:
+        return bool(board.lines), None
+    return stop_served(ctx, stop, at, at if board is None else board.arrive_at, lat, lon)
+
+
+def stop_served(
+    ctx: ScorerContext, stop: dict[str, Any], at: datetime, since: datetime, lat: float, lon: float
+) -> tuple[bool | None, str | None]:
+    """Whether something leaves this very stop within a board's horizon of `since`, on that date,
+    and why that is not known when it is not. `at` is the hour the day-type summary is asked about,
+    for a stop no timetable is at hand for.
+
+    A feed some of whose stop times carry no time has no board, and the times it does carry are
+    still departures: one of them is a yes, and none is not a no.
+    """
+    from longrun.core.geo.solar import utc_offset_for
+
+    key = str(stop.get("stop_key") or "")
+    if ctx.timetable is not None and key:
+        until = since + timedelta(minutes=HORIZON_MIN)
+        offset, _how = utc_offset_for(lat, lon, since, ctx.utc_offset_hours)
+        times = ctx.timetable.leaving([key], since, until, utc_offset_hours=offset).get(key)
+        if times is not None:
+            served = times.served(since)
+            return served, None if served is not None else times.why(since)
+    served = in_service(stop, at)
+    return served, None if served is not None else NO_CALENDAR
+
+
 def record_departures(result: ScorerResult, kind: str) -> None:
     """One coverage line for the boards a scorer read, or none when it read none.
 
@@ -245,6 +296,7 @@ def transit(
     finish_at = etas[-1] if etas else start_at
 
     values: dict[str, Any] = {"stops_in_corridor": int(len(frame))}
+    unknown: str | None = None
     for label, point, when in (("start", start, start_at), ("finish", finish, finish_at)):
         found = nearest_stop(frame, point.lat, point.lon, route)
         if found is None:
@@ -252,18 +304,24 @@ def transit(
             values[f"{label}_served"] = False
             continue
         stop, distance = found
-        served = in_service(stop, when)
         within = distance <= ENDPOINT_REACH_M
+        # The finish's board, at the stop the runner would walk to, however far: "the nearest
+        # station is 1.9 km away and the next train leaves at 18:28" is the answer a runner
+        # deciding whether to walk it wants (M26.9). No start board: nobody arrives at a start
+        # to leave from it. What is asked of a start is whether anything called there in the
+        # two hours before, when a runner could have got off it.
+        if label == "finish":
+            board = departure_board(ctx, stop, when, distance, point.lat, point.lon)
+            served, why = served_at(ctx, stop, when, board, point.lat, point.lon)
+        else:
+            earlier = when - timedelta(minutes=HORIZON_MIN)
+            served, why = stop_served(ctx, stop, when, earlier, point.lat, point.lon)
         values[f"{label}_stop_m"] = round(distance, 1)
         values[f"{label}_stop"] = _describe(stop)
         values[f"{label}_served"] = None if served is None else (served and within)
 
         if label == "finish":
-            # The finish's board, at the stop the runner would walk to, however far: "the
-            # nearest station is 1.9 km away and the next train leaves at 18:28" is the
-            # answer a runner deciding whether to walk it wants (M26.9). No start board:
-            # nobody arrives at a start to leave from it.
-            board = departure_board(ctx, stop, when, distance, point.lat, point.lon)
+            unknown = why
             if board is not None:
                 result.departures.append(board)
                 stopped = [a for a in board.alerts if a.effect == "no service"]
@@ -278,11 +336,14 @@ def transit(
                     )
 
         if label == "finish" and within and served is False:
+            near = f"{_describe(stop)} is {distance:.0f} m from the finish but "
             result.flags.append(
                 _flag(
                     "finish_after_last_departure",
-                    f"{_describe(stop)} is {distance:.0f} m from the finish but has no "
-                    f"service at {when:%H:%M} on a {when:%A}",
+                    # The board's own words, so the flag and the board under it are one answer.
+                    near + board.nothing()
+                    if board is not None and board.checked
+                    else f"{near}has no service at {when:%H:%M} on a {when:%A}",
                     finish.cum_dist_m,
                 )
             )
@@ -306,7 +367,6 @@ def transit(
             )
 
     # Whether the *feed* could answer, distinct from whether the answer was no.
-    unknown = values.get("finish_served") is None and values.get("finish_stop_m") is not None
     result.measurements.append(
         SegmentMeasurement(
             segment_id=ROUTE_SUMMARY_ID,
@@ -320,7 +380,7 @@ def transit(
                 source=STOPS_LAYER,
                 kind="transit_service",
                 checked=False,
-                reason="stops found but the feed carried no calendar; service not established",
+                reason=f"stops found, and service at the finish not established: {unknown}",
             )
         )
     else:
@@ -364,5 +424,7 @@ __all__ = [
     "nearest_stop",
     "score",
     "seconds_of_day",
+    "served_at",
+    "stop_served",
     "transit",
 ]
