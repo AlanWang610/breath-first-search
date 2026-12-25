@@ -2,7 +2,7 @@
   "budget": {
     "api_calls_used": 0,
     "degradation": [
-      "step 8 skipped: no vision call site looks at imagery"
+      "step 8 skipped: no model is available to look at imagery"
     ],
     "imagery_tiles_used": 0
   },
@@ -560,7 +560,7 @@
       {
         "end_m": 1032.3,
         "reason": "round 1: rerouted",
-        "start_m": 146.4
+        "start_m": 187.8
       }
     ],
     "pacing_caveats": [
@@ -573,9 +573,9 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "f88c103f189732ee4c8d7825407ad3761110cc9437fe969495b0a65bca87574a",
+  "measurements_sha256": "a6f3f6aeb8a846a7ff5c440d1aa2acba5ac13be4fb22fa9df0b471bcdd1f4559",
   "pacing": {
-    "duration_s": 1631.3,
+    "duration_s": 1631.2,
     "finish": "2026-12-19T08:27:11"
   },
   "residual_flags": [
@@ -1446,7 +1446,7 @@
       "measured_segments": 95,
       "summary": {
         "hills": 0.0,
-        "hilly_m": 1481.83,
+        "hilly_m": 1485.422,
         "max_climb_pct": 10.0,
         "max_descent_pct": 10.0,
         "sustained_climbs": 0,
@@ -1544,7 +1544,7 @@
       "mean_confidence": 1.0,
       "measured_segments": 95,
       "summary": {
-        "max_temp_c": 0.449,
+        "max_temp_c": 0.448,
         "min_temp_c": -0.556,
         "providers": "nws:2",
         "sites": 2,
@@ -1567,7 +1567,7 @@
         "carry_capacity_ml": 500.0,
         "max_dry_gap_min": 17.514,
         "max_food_gap_min": 5.73,
-        "max_toilet_gap_min": 27.189,
+        "max_toilet_gap_min": 27.187,
         "refills_needed": 0,
         "services_with_unreadable_hours": 0,
         "suggested_carry_ml": 175.14,
@@ -1715,9 +1715,9 @@
       "mean_confidence": 0.473,
       "measured_segments": 95,
       "summary": {
-        "energy_j_m2": 82977.44,
+        "energy_j_m2": 82968.994,
         "mean_sky_view_factor": 0.996,
-        "peak_irradiance_w_m2": 83.435,
+        "peak_irradiance_w_m2": 83.431,
         "raycast_rung": "full",
         "shaded_fraction": 0.0,
         "surface": "shade measured from dem; buildings and canopy unavailable",
@@ -1839,6 +1839,12 @@
     {
       "name": "locks_intact",
       "number": 10,
+      "offenders": 0,
+      "status": "passed"
+    },
+    {
+      "name": "no_weather_warning",
+      "number": 12,
       "offenders": 0,
       "status": "passed"
     }

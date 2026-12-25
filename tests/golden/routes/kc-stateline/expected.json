@@ -493,7 +493,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "1586641e13d0ad1db46409e02761acd7530552ffbebd370d5b151a2887353b01",
+  "measurements_sha256": "064c4e24144a43ba7f2edebadbd23d7ce5b3b7bd884bd1f84d164502d5d90ca1",
   "pacing": {
     "duration_s": 1170.3,
     "finish": "2026-09-15T08:19:30"
@@ -537,6 +537,14 @@
       "scorer": "segment_hostility",
       "segment_id": "s00006",
       "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "unsignalized_secondary_crossing",
+      "scorer": "crossings",
+      "segment_id": "s00006",
+      "severity": 0.5,
       "tier": "comfort"
     }
   ],
@@ -655,16 +663,16 @@
     "crossings": {
       "flags": {
         "hard": 2,
-        "soft": 1
+        "soft": 2
       },
       "mean_confidence": 1.0,
       "measured_segments": 55,
       "summary": {
-        "crossings": 4,
-        "crossings_per_km": 1.252,
+        "crossings": 5,
+        "crossings_per_km": 1.565,
         "grade_separated": 0,
         "signals_checked": true,
-        "unsignalized": 3
+        "unsignalized": 4
       },
       "waypoints": {},
       "worst": [
@@ -681,6 +689,13 @@
           "segment_id": "s00041",
           "severity": 1.0,
           "tier": "safety"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "unsignalized_secondary_crossing",
+          "segment_id": "s00006",
+          "severity": 0.5,
+          "tier": "comfort"
         },
         {
           "kind": "soft",
@@ -1014,7 +1029,7 @@
     {
       "name": "on_network",
       "number": 2,
-      "offenders": 30,
+      "offenders": 31,
       "status": "failed"
     },
     {
@@ -1062,6 +1077,12 @@
     {
       "name": "locks_intact",
       "number": 10,
+      "offenders": 0,
+      "status": "skipped"
+    },
+    {
+      "name": "no_weather_warning",
+      "number": 12,
       "offenders": 0,
       "status": "skipped"
     }

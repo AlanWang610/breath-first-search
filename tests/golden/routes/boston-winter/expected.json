@@ -997,6 +997,12 @@
       "number": 10,
       "offenders": 0,
       "status": "skipped"
+    },
+    {
+      "name": "no_weather_warning",
+      "number": 12,
+      "offenders": 0,
+      "status": "skipped"
     }
   ],
   "waypoints": {

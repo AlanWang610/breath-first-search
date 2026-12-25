@@ -42,8 +42,14 @@ exercised. This one starts from what a runner would type:
 wrong points. With each id on its own ground the loop flags a different stretch and asks for a
 different detour, so that detour and its match were recorded from the same graph - it answers the
 opening request exactly as the recording does. The route is 3.86 km, and its
-174 points all carry a way: one round, locked from 146 to 1,032 m. It also enters a park whose manager PAD-US names only as `CITY`,
+174 points all carry a way: one round, locked from 188 to 1,032 m. It also enters a park whose manager PAD-US names only as `CITY`,
 which no adapter can be tied to, so `no_active_closures` is now `skipped` and says why.
+
+**Four router answers added on 2026-12-25.** A road the route follows is now crossed where the route
+leaves it (ADR 0002, addendum), so the stretch flagged starts at 188 m and not 146 m and the detours
+asked for start there too. Those three routes and one match were recorded from the running kcmetro
+graph; it was asked the six requests already held as well, and answered each exactly as recorded.
+The plan is the same line, 3.86 km. Nothing else was asked again.
 
 **What it does not show:** a close call. The route met no same-tier conflict, so the loop
 adopted one round with `status: complete` and `trade_offs` is empty; a close call being

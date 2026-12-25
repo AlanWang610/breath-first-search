@@ -529,7 +529,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "ab70c446ef1f6a108348d75c3f25e3853dd24d01d2ee54b9990d6e8e1fa5a9a9",
+  "measurements_sha256": "fe41c54a2e8a81ce5209944232a3066be4e0fc18b6268bbb5f5849a6d09c03a8",
   "pacing": {
     "duration_s": 795.6,
     "finish": "2026-09-12T17:43:15"
@@ -940,8 +940,8 @@
       "mean_confidence": 1.0,
       "measured_segments": 47,
       "summary": {
-        "crossings": 1,
-        "crossings_per_km": 0.493,
+        "crossings": 3,
+        "crossings_per_km": 1.48,
         "grade_separated": 0,
         "signals_checked": true,
         "unsignalized": 0
@@ -1369,7 +1369,7 @@
     {
       "name": "on_network",
       "number": 2,
-      "offenders": 64,
+      "offenders": 68,
       "status": "failed"
     },
     {
@@ -1417,6 +1417,12 @@
     {
       "name": "locks_intact",
       "number": 10,
+      "offenders": 0,
+      "status": "skipped"
+    },
+    {
+      "name": "no_weather_warning",
+      "number": 12,
       "offenders": 0,
       "status": "skipped"
     }

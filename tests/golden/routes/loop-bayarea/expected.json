@@ -2,7 +2,7 @@
   "budget": {
     "api_calls_used": 0,
     "degradation": [
-      "step 8 skipped: no vision call site looks at imagery"
+      "step 8 skipped: no model is available to look at imagery"
     ],
     "imagery_tiles_used": 0
   },
@@ -1336,7 +1336,7 @@
       "name": "elevation_sane",
       "number": 4,
       "offenders": 0,
-      "status": "passed"
+      "status": "skipped"
     },
     {
       "name": "no_illegal_ways",
@@ -1373,6 +1373,12 @@
       "number": 10,
       "offenders": 0,
       "status": "passed"
+    },
+    {
+      "name": "no_weather_warning",
+      "number": 12,
+      "offenders": 0,
+      "status": "skipped"
     }
   ],
   "waypoints": {

@@ -1160,7 +1160,7 @@
       "name": "no_active_closures",
       "number": 6,
       "offenders": 0,
-      "status": "passed"
+      "status": "skipped"
     },
     {
       "name": "distance_in_tolerance",
@@ -1183,6 +1183,12 @@
     {
       "name": "locks_intact",
       "number": 10,
+      "offenders": 0,
+      "status": "skipped"
+    },
+    {
+      "name": "no_weather_warning",
+      "number": 12,
       "offenders": 0,
       "status": "skipped"
     }

@@ -2,7 +2,7 @@
   "budget": {
     "api_calls_used": 0,
     "degradation": [
-      "step 8 skipped: no vision call site looks at imagery"
+      "step 8 skipped: no model is available to look at imagery"
     ],
     "imagery_tiles_used": 0
   },
@@ -582,7 +582,7 @@
       }
     ]
   },
-  "measurements_sha256": "4de7b1bea381befc7f256b2023151c4a03c11937d34fbf65fe24b3d67e33c23a",
+  "measurements_sha256": "fdb2442fa4a9fdcf9bc45bfa65cbb53515ed8421fba889192360b0e3a077d5e7",
   "pacing": {
     "duration_s": 8515.1,
     "finish": "2026-12-26T09:21:55"
@@ -862,6 +862,14 @@
     },
     {
       "kind": "soft",
+      "reason_code": "unsignalized_secondary_crossing",
+      "scorer": "crossings",
+      "segment_id": "s00242",
+      "severity": 0.5,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
       "segment_id": "s00144",
@@ -1010,6 +1018,22 @@
       "scorer": "stop_density",
       "segment_id": "s00126",
       "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "unsignalized_secondary_crossing",
+      "scorer": "crossings",
+      "segment_id": "s00181",
+      "severity": 0.5,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "unsignalized_secondary_crossing",
+      "scorer": "crossings",
+      "segment_id": "s00171",
+      "severity": 0.5,
       "tier": "comfort"
     },
     {
@@ -1312,16 +1336,16 @@
     "crossings": {
       "flags": {
         "hard": 2,
-        "soft": 5
+        "soft": 8
       },
       "mean_confidence": 1.0,
       "measured_segments": 244,
       "summary": {
-        "crossings": 18,
-        "crossings_per_km": 0.819,
+        "crossings": 21,
+        "crossings_per_km": 0.955,
         "grade_separated": 0,
         "signals_checked": true,
-        "unsignalized": 7
+        "unsignalized": 10
       },
       "waypoints": {},
       "worst": [
@@ -1830,6 +1854,12 @@
     {
       "name": "locks_intact",
       "number": 10,
+      "offenders": 0,
+      "status": "passed"
+    },
+    {
+      "name": "no_weather_warning",
+      "number": 12,
       "offenders": 0,
       "status": "passed"
     }
