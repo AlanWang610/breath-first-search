@@ -40,6 +40,7 @@ from longrun.core.export.sheet_html import (
     passed_over,
     worst_by_segment,
 )
+from longrun.core.export.worst import worst_stretches
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache
@@ -171,7 +172,11 @@ def render_route(
 
 def sheet_segments(plan: Plan) -> list[str]:
     """The segments the plan sheet lists, in route order: what a person would want to see."""
-    listed = {f.segment_id for r in plan.results for f in r.worst(WORST_N)}
+    listed = {
+        each.worst.segment_id
+        for result in plan.results
+        for each in worst_stretches(result, plan.segments, WORST_N)
+    }
     return [s.id for s in plan.segments if s.id in listed]
 
 

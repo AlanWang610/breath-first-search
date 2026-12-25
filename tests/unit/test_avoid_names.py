@@ -244,6 +244,7 @@ NOT_FOUND = (
     "avoid {0!r} was not honoured: no street called {0} was found near this route, "
     "so it was not avoided"
 )
+NONE_LIKE_IT = NOT_FOUND + ". No street here has a name like it"
 
 
 def _near() -> list[Any]:
@@ -415,7 +416,7 @@ def test_a_road_with_a_number_is_matched_by_its_ref(
 
     assert _closes(areas, line) is (closed is not None)
     if closed is None:
-        assert notes == [NOT_FOUND.format(asked)]
+        assert notes == [NONE_LIKE_IT.format(asked)]
     else:
         assert notes[0].endswith(f"not to crossing it: {closed} (1 piece)")
 
@@ -508,7 +509,7 @@ def test_a_number_alone_is_the_road_and_not_a_house(
         areas, notes = polygons_for_names([asked], _ctx(tmp_path, cache), near=_near())
     assert _closes(areas, line) is same
     if not same:
-        assert notes == [NOT_FOUND.format(asked)]
+        assert notes == [NONE_LIKE_IT.format(asked)]
 
 
 def test_a_road_that_has_only_a_number_can_be_opened_where_there_is_no_other(
@@ -563,7 +564,7 @@ def test_a_place_of_that_name_in_another_country_is_not_called_avoided(
         areas, notes = polygons_for_names([asked], _ctx(tmp_path, cache), near=_near())
 
     assert areas == []
-    assert notes == [NOT_FOUND.format(asked)]
+    assert notes == [NONE_LIKE_IT.format(asked)]
 
 
 def test_the_nearer_of_two_places_is_the_one_meant(

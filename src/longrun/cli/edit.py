@@ -25,6 +25,7 @@ exists to prevent.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime
 from datetime import time as time_type
 from pathlib import Path
@@ -32,7 +33,7 @@ from typing import Any
 
 import typer
 
-from longrun.cli.repair import say_closed
+from longrun.cli.repair import say_warnings
 from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import GpxError, gpx_read
@@ -42,19 +43,22 @@ from longrun.core.models.plan import TOO_SMALL_TO_SAY, Plan
 from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.alternatives import ScoredAlternative
 from longrun.core.plan.edits import (
+    OWN_LINE,
     NotAnEdit,
     freed_note,
+    has_ends,
+    how_to_pass,
+    how_to_stay_out,
     insert_via,
-    jump_m,
     lock_range,
-    locks_after_splice,
     on_line,
     scored_at,
-    splice,
     unlock_range,
+    with_chosen,
 )
-from longrun.core.plan.refresh import rescore_plan
+from longrun.core.plan.refresh import checked_for_request, rescore_plan
 from longrun.core.plan.versions import OutOfTime, store_plan, store_rescored
+from longrun.core.plan.warnings import CHECK_SAID, told_apart
 from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.scorers.registry import SCORERS, StalePrior, UnknownScorer, closure
 from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
@@ -66,6 +70,10 @@ edit = typer.Typer(
 )
 
 
+#: What replaces a stretch by a line the runner drew.
+_CHOOSE = "longrun edit choose {plan} --from-m M --to-m M --alternative LINE.gpx"
+
+
 def _load(path: Path) -> Plan:
     try:
         return Plan.model_validate_json(path.read_text(encoding="utf-8"))
@@ -75,7 +83,13 @@ def _load(path: Path) -> Plan:
 
 
 def _write(plan: Plan, path: Path) -> None:
+    """Store a plan whose request was changed and whose line was not, with what that failed."""
+    before = set(plan.warnings)
+    plan = checked_for_request(plan)
     store_plan(plan, path)
+    for said in plan.warnings:
+        if said.startswith(CHECK_SAID) and said not in before:
+            typer.echo(f"warning: {said}", err=True)
     typer.echo(f"wrote {path}")
 
 
@@ -153,7 +167,11 @@ def via_command(
     via, index = insert_via(plan.request.via, _point(at), plan.route, at_m)
     edited = plan.model_copy(update={"request": plan.request.model_copy(update={"via": via})})
     typer.echo(f"via {index + 1} of {len(via)}; the stored line still runs where it did")
-    typer.echo("re-route to draw through it: longrun edit reroute")
+    if has_ends(plan.request):
+        typer.echo(f"re-route to draw through it: longrun edit reroute {plan_path}")
+    else:
+        typer.echo(how_to_pass(plan.request))
+        typer.echo(f"   {_CHOOSE.format(plan=plan_path)}")
     _write(edited, plan_path)
 
 
@@ -189,7 +207,11 @@ def avoid_command(
     # `RoutingPolicy` is frozen and resolved once, persisted so an edit in another process
     # cannot compute a different one. The honest answer to "avoid this now" is a re-route,
     # not a patch to a policy the first half of the line was already drawn without.
-    typer.echo("the stored line was drawn without it; re-route to honour it")
+    typer.echo(f"the stored line was drawn without it; {how_to_stay_out(plan.request)}")
+    if has_ends(plan.request):
+        typer.echo(f"   longrun edit reroute {plan_path}")
+    else:
+        typer.echo(f"   longrun edit alternatives {plan_path} --from-m M --to-m M --out DIR")
     _write(edited, plan_path)
 
 
@@ -273,10 +295,6 @@ def alternatives_command(
             )
 
 
-#: Farther than this from the line, and an alternative does not join it.
-JUMP_M = 50.0
-
-
 @edit.command("choose")
 def choose_command(
     plan_path: Path = typer.Argument(..., help="Stored plan (plan.json)."),
@@ -307,33 +325,30 @@ def choose_command(
     """
     plan = _load(plan_path)
     try:
-        chosen = gpx_read(str(alternative))
-        line = splice(plan.route, start_m, end_m, chosen)
+        stored, line, warned = with_chosen(
+            plan, start_m, end_m, gpx_read(str(alternative)), "chose an alternative"
+        )
     except (NotAnEdit, GpxError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
-    if (jump := jump_m(plan.route, start_m, end_m, chosen)) > JUMP_M:
-        typer.echo(
-            f"warning: the alternative is {jump:.0f} m from the line at {start_m:.0f} or "
-            f"{end_m:.0f} m, so the new line jumps there. Give the --from-m and --to-m where it "
-            "leaves the line and rejoins it"
-        )
-    delta_m = line.length_m - plan.route.length_m
-    # The lock covers the new stretch, and locks after it move with the ground they hold.
-    locked = lock_range(
-        locks_after_splice(plan.request.locked, start_m, end_m, delta_m),
-        start_m,
-        end_m + delta_m,
-        reason="chose an alternative",
-        source="user",
-    )
-    stored = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": locked})})
     typer.echo(
         f"spliced {start_m:.0f}-{end_m:.0f} m: "
         f"{plan.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km, and locked it"
     )
-    _rescore(stored, line, plan_path, date, start, only, fixtures, cache_path, offline, out)
+    _rescore(
+        stored,
+        line,
+        plan_path,
+        date,
+        start,
+        only,
+        fixtures,
+        cache_path,
+        offline,
+        out,
+        warned=warned,
+    )
 
 
 @edit.command("reroute")
@@ -363,8 +378,7 @@ def reroute_command(
     """
     from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
-    from longrun.core.plan.avoided import said_of_drawing
-    from longrun.core.plan.edits import carrier, redraw, relocate_locks
+    from longrun.core.plan.edits import carrier, keep_locks, redraw
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
     from longrun.core.routing.cached import CachedRouter, stood_in
     from longrun.core.routing.custom_model import drawn_with, hills_again
@@ -376,7 +390,8 @@ def reroute_command(
 
     plan = _load(plan_path)
     if plan.request.start is None or plan.request.end is None:
-        typer.echo("error: this plan's request has no start and end to route between", err=True)
+        typer.echo(f"error: {OWN_LINE}. Replace a stretch of it instead:", err=True)
+        typer.echo(f"   {_CHOOSE.format(plan=plan_path)}", err=True)
         raise typer.Exit(code=2)
 
     waypoints = [plan.request.start, *plan.request.via, plan.request.end]
@@ -432,14 +447,11 @@ def reroute_command(
         plan = plan.model_copy(
             update={"manifest": plan.manifest.model_copy(update={"drawn_with": settled})}
         )
-    for said in [*pad.policy.notes, *said_of_drawing(pad.policy)]:
-        typer.echo(said)
+    plan = keep_locks(plan, pad, line)
+    # What was read as another, or not kept, is a warning on the plan, and printed with them.
+    for note in told_apart(pad.policy.notes)[1]:
+        typer.echo(note)
     typer.echo(f"redrew {plan.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
-    if plan.request.locked:
-        kept, lost = relocate_locks(plan.request.locked, plan.route, line)
-        for text in lost:
-            typer.echo(text)
-        plan = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": kept})})
     _rescore(
         plan,
         line,
@@ -479,6 +491,7 @@ def _rescore(
     region: str | None = None,
     router_url: str | None = None,
     policy: RoutingPolicy | None = None,
+    warned: Sequence[str] = (),
 ) -> None:
     """Score the edited line against the stored plan, and say what the carry cost.
 
@@ -523,6 +536,7 @@ def _rescore(
             only=wanted,
             router=router,
             policy=policy,
+            warned=warned,
         )
 
     destination = out or plan_path
@@ -532,9 +546,10 @@ def _rescore(
         # Before the changes and in place of them: they are of a plan that was not kept.
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
-    for report in rescored.delta.lines():
+    changed = rescored.delta.lines()
+    for report in changed:
         typer.echo(report)
-    say_closed(rescored.plan)
+    say_warnings(rescored.plan, said=changed)
     typer.echo(f"wrote {destination}")
     if out:
         (out.parent / "sheet.md").write_text(render_markdown(rescored.plan), encoding="utf-8")

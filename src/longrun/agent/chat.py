@@ -738,11 +738,13 @@ class _Reader:
         return f"km {start_m / 1000:.2f} to {end_m / 1000:.2f}"
 
     def _needs_ends(self, what: str) -> None:
+        from longrun.core.plan.edits import OWN_LINE
+
         request = self.plan.request
         if request.start is None or request.end is None:
             raise CannotDo(
-                f"I cannot {what}: this plan is your own line, with no start and end to route "
-                "between. Replace a stretch of it on the map instead."
+                f"I cannot {what}: {OWN_LINE}. Ask for another way past a stretch of it instead, "
+                "or replace one on the map."
             )
 
     def _day(self, word: str | None) -> date_type | None:

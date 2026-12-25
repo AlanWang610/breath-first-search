@@ -13,10 +13,12 @@ indistinguishable from a route with no water problems.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
 from longrun.core.export import attribution
+from longrun.core.export.worst import Stretch, worst_stretches
 from longrun.core.geo.dem import ElevationProfile
 from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, Tier
@@ -50,16 +52,21 @@ def _next_day(plan: Plan, start: datetime) -> str:
     return "" if start.date() == plan.request.date else f" on {start:%Y-%m-%d}"
 
 
-def _flag_line(plan: Plan, flag: Flag) -> str:
+def _flag_line(plan: Plan, stretch: Stretch) -> str:
+    flag = stretch.worst
     mark = "HARD" if flag.kind is FlagKind.HARD else "soft"
-    detail = f" — {flag.detail}" if flag.detail else ""
-    segment = next((s for s in plan.segments if s.id == flag.segment_id), None)
-    where = f" at {segment.cum_start_m / 1000:.1f} km" if segment else ""
+    detail = f" — {stretch.detail}" if stretch.detail else ""
+    on = [s for s in plan.segments if s.id in stretch.ids]
+    where = ""
+    if len(on) == 1:
+        where = f" at {on[0].cum_start_m / 1000:.1f} km"
+    elif on:
+        where = f" at {on[0].cum_start_m / 1000:.1f} to {on[-1].cum_end_m / 1000:.1f} km"
     line = (
-        f"  - `{flag.segment_id}`{where} [{mark}/{Tier(flag.tier).name.lower()}] "
+        f"  - `{stretch.label}`{where} [{mark}/{Tier(flag.tier).name.lower()}] "
         f"`{flag.reason_code}` severity {flag.severity:.2f}{detail}{old_mark(plan, flag)}"
     )
-    tried = attempts_for(plan, segment, flag) if segment else []
+    tried = [each for segment in on for each in attempts_for(plan, segment, flag)]
     tries = [str(at) for at, each in enumerate(plan.attempts, 1) if each in tried]
     return line + (f" (try {', '.join(tries)}, below)" if tries else "")
 
@@ -420,12 +427,12 @@ def _flags_section(plan: Plan) -> list[str]:
 
     any_flags = False
     for result in sorted(plan.results, key=lambda r: r.name):
-        worst = result.worst(WORST_N)
+        worst = worst_stretches(result, plan.segments, WORST_N)
         if not worst:
             continue
         any_flags = True
         out.append(f"- **{result.name}** ({len(result.flags)} flagged)")
-        out.extend(_flag_line(plan, flag) for flag in worst)
+        out.extend(_flag_line(plan, each) for each in worst)
     doubts = unverified_in(plan)
     if doubts:
         out.append(f"- **not verified** ({len(doubts)} stretch(es), neither flagged nor cleared)")
@@ -506,7 +513,12 @@ def _tried_section(plan: Plan) -> list[str]:
         )
         return [*out, f"Nothing: {why}.", "", *untried]
     heads = [_tried_head(each) for each in plan.attempts]
+    joined = _windows(plan.attempts)
     for at, each in enumerate(plan.attempts):
+        if (over := joined.get(at)) is not None:
+            if over:
+                out.append(f"{_tried_head(over[0])} ({over[1]} overlapping stretches).")
+            continue
         # Eight stretches with no place left to name and no line to describe read as one.
         if not each.options and heads[at] in heads[:at]:
             continue
@@ -522,6 +534,35 @@ def _tried_section(plan: Plan) -> list[str]:
     count = tries(plan.attempts)
     out += ["", f"{count}. Every change is the passed-over line less the one kept.", ""]
     return [*out, *untried]
+
+
+def _windows(attempts: Sequence[Attempt]) -> dict[int, tuple[Attempt, int] | None]:
+    """The attempts of one round at stretches that overlap, where none found another line, as one.
+
+    The loop asks round a bad stretch with wider and wider margins, and one round in Portland had
+    fifteen lines for the same four kilometres. By their place in `attempts`: the first of each
+    group holds the whole of it and how many there were, and the rest nothing.
+    """
+    alike: dict[tuple[object, ...], list[tuple[float, float, int]]] = {}
+    for at, each in enumerate(attempts):
+        if not each.options and each.start_m is not None and each.end_m is not None:
+            key = (each.round, each.reason_code, each.scorer, each.outcome)
+            alike.setdefault(key, []).append((each.start_m, each.end_m, at))
+    out: dict[int, tuple[Attempt, int] | None] = {}
+    for spans in alike.values():
+        groups: list[tuple[float, float, list[int]]] = []
+        for start, end, at in sorted(spans):
+            if groups and start < groups[-1][1]:
+                first, last, ats = groups[-1]
+                groups[-1] = (first, max(last, end), [*ats, at])
+            else:
+                groups.append((start, end, [at]))
+        for start, end, ats in groups:
+            if len(ats) > 1:
+                out |= dict.fromkeys(ats)
+                whole = attempts[min(ats)].model_copy(update={"start_m": start, "end_m": end})
+                out[min(ats)] = (whole, len(ats))
+    return out
 
 
 def _tried_head(each: Attempt) -> str:
@@ -827,6 +868,40 @@ def _not_run(plan: Plan, scorer: str) -> str:
     return "did not run"
 
 
+#: A carry this much smaller, as a share, is worth a line of its own.
+_BUYING_SAVES = 0.2
+
+
+def _carry_if_bought(plan: Plan, carry_ml: float) -> str | None:
+    """What the carry would be with water bought where food is sold, where that is much less.
+
+    A tap counts as water and a shop does not, because a shop may be shut and sells rather than
+    gives. "Carry 5982 ml" over a street with 178 shops on it still needs the other number.
+    """
+    from longrun.core.scorers.resupply_schedule import ML_PER_MINUTE
+
+    result = plan.result("resupply_schedule")
+    if result is None or not plan.etas:
+        return None
+    values = {m.segment_id: m.values for m in result.measurements}
+    longest = 0.0
+    for segment in plan.segments:
+        here = values.get(segment.id)
+        if here is None:
+            return None
+        ahead = [here.get("minutes_to_open_water"), here.get("minutes_to_open_food")]
+        known = [float(each) for each in ahead if isinstance(each, int | float)]
+        left = (plan.etas[-1] - plan.etas[segment.start_idx]).total_seconds() / 60.0
+        longest = max(longest, min([left, *known]))
+    bought = longest * ML_PER_MINUTE
+    if carry_ml <= 0 or bought > carry_ml * (1 - _BUYING_SAVES):
+        return None
+    return (
+        f"- With water bought at the places selling food on the way: about **{bought:.0f} ml**, "
+        "if they are open and sell it"
+    )
+
+
 def _resupply_section(plan: Plan) -> list[str]:
     """Scope 9: water and toilet gaps **in minutes**, and a suggested carry.
 
@@ -864,6 +939,8 @@ def _resupply_section(plan: Plan) -> list[str]:
                 else:  # a plan stored before the refills were counted
                     line += " - you will need to refill"
         out.append(line)
+        if (bought := _carry_if_bought(plan, float(carry))) is not None:
+            out.append(bought)
     wbgt = values.get("wbgt_used_c")
     if isinstance(wbgt, int | float):
         out.append(
@@ -880,6 +957,36 @@ def _resupply_section(plan: Plan) -> list[str]:
     return out
 
 
+def _dark_line(dark_m: float, lighting: Mapping[str, Any]) -> str:
+    """How much of the ground run in the dark is lit, is not, and is not known to be either."""
+    said = f"{dark_m / 1000:.2f} km is run in darkness"
+    unlit_m = float(lighting.get("unlit_dark_m") or 0.0)
+    unknown_m = lighting.get("unknown_lit_dark_m")
+    if unknown_m is None:  # A plan stored before it was counted.
+        return f"{said}, of which {unlit_m / 1000:.2f} km is on ways tagged unlit."
+    # In whole tens of metres, so that the three come to the figure before them.
+    whole, unlit = round(dark_m / 10), round(unlit_m / 10)
+    unknown = min(round(float(unknown_m) / 10), whole - min(unlit, whole))
+    lit = max(0, whole - unlit - unknown)
+    return (
+        f"{said}: {lit / 100:.2f} km on ways tagged lit, {unlit / 100:.2f} km on ways tagged "
+        f"unlit, and {unknown / 100:.2f} km where the map does not say."
+    )
+
+
+def _light_lines(plan: Plan) -> list[str]:
+    lighting = _summary_of(plan, "lighting")
+    if lighting is None:
+        return []
+    starts = "in daylight" if lighting.get("starts_in_daylight") else "after dark"
+    finishes = "in daylight" if lighting.get("finishes_in_daylight") else "after dark"
+    out = [f"Daylight: starts {starts}, finishes {finishes}."]
+    dark_m = lighting.get("dark_m")
+    if isinstance(dark_m, int | float) and dark_m:
+        out.append(_dark_line(float(dark_m), lighting))
+    return [*out, ""]
+
+
 def _sun_heat_section(plan: Plan) -> list[str]:
     """Scope 9: sun and heat **by hour**, and daylight status, with the air's figures."""
     from longrun.core.plan.by_hour import by_hour
@@ -889,9 +996,15 @@ def _sun_heat_section(plan: Plan) -> list[str]:
         "",
         *_dated(plan, "microclimate", "sun_exposure", "heat_stress", "lighting", "air_quality"),
     ]
-    air = _air_quality_lines(plan)
+    air, light = _air_quality_lines(plan), _light_lines(plan)
     if not established(plan, "heat_stress") and not established(plan, "sun_exposure"):
-        return [*out, "Not established: neither heat stress nor sun exposure ran.", "", *air]
+        return [
+            *out,
+            "Not established: neither heat stress nor sun exposure ran.",
+            "",
+            *light,
+            *air,
+        ]
 
     hours = by_hour(plan)
     if hours:
@@ -924,24 +1037,7 @@ def _sun_heat_section(plan: Plan) -> list[str]:
                 "",
             ]
 
-    lighting = _summary_of(plan, "lighting")
-    if lighting is not None:
-        starts = lighting.get("starts_in_daylight")
-        finishes = lighting.get("finishes_in_daylight")
-        out.append(
-            f"Daylight: starts {'in daylight' if starts else 'after dark'}, "
-            f"finishes {'in daylight' if finishes else 'after dark'}."
-        )
-        dark_m = lighting.get("dark_m")
-        if isinstance(dark_m, int | float) and dark_m:
-            unlit = lighting.get("unlit_dark_m")
-            unlit_km = float(unlit) / 1000 if isinstance(unlit, int | float) else 0.0
-            out.append(
-                f"{float(dark_m) / 1000:.2f} km is run in darkness, of which {unlit_km:.2f} km "
-                f"is on ways tagged unlit."
-            )
-        out.append("")
-    return out + air
+    return [*out, *light, *air]
 
 
 def _air_quality_lines(plan: Plan) -> list[str]:

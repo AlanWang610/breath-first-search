@@ -1150,7 +1150,7 @@ def test_a_plan_made_after_a_remark_uses_it_and_says_so(
 
     (standing_dir() / "remarks.yaml").write_text("- broken\n", encoding="utf-8")
     _, sheet = made("damaged")
-    assert "what you said after earlier runs could not be read and is not counted" in sheet
+    assert "What you said after earlier runs could not be read and is not counted" in sheet
 
 
 def test_a_flag_that_follows_a_finish_time_says_where_the_pace_came_from(

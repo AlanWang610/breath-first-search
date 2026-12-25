@@ -1504,3 +1504,63 @@ def test_two_agencies_saying_the_same_of_all_their_ground_are_two_notices() -> N
     placed = {**said, "geometry": _along()}
     one, other = (_feature(**placed, jurisdiction=place) for place in ("A County", "The state"))
     assert one.identity == other.identity, "one road, published by the county and the state"
+
+
+# --- what is said of a closure: which road, and when ------------------------
+
+
+def _named_ways(directory: Any) -> None:
+    """The street the route is on, and one that crosses it."""
+    import geopandas as gpd
+    from shapely.geometry import shape
+
+    gpd.GeoDataFrame(
+        {"name": ["Kansas Avenue", "Cross Street", None], "highway": ["primary"] * 3},
+        geometry=[shape(_along(-122.40, -122.39)), shape(_across()), shape(_along())],
+        crs="EPSG:4326",
+    ).to_file(directory / "ways.gpkg", driver="GPKG")
+
+
+@pytest.mark.parametrize(
+    ("record", "said"),
+    [
+        (
+            {"start": datetime(2025, 7, 1, 7), "end": None},
+            "Closed, Bridge Construction, on Kansas Avenue by the map, from 2025-07-01 with no "
+            "end given (0 m from the route, tier 1)",
+        ),
+        # Midnight at the end of a day is that day, on the clock of the season it is in.
+        (
+            {"start": datetime(2025, 7, 1, 7), "end": datetime(2026, 12, 1, 8)},
+            "on Kansas Avenue by the map, 2025-07-01 to 2026-11-30 (0 m",
+        ),
+        ({"start": None, "end": None}, "by the map, with no dates given (0 m"),
+        ({"detail": "KANSAS AVE - sign removal"}, "KANSAS AVE - sign removal, 2"),
+        ({"name": "Fairfax Bridge"}, "Bridge Construction, on Fairfax Bridge, 2"),
+        (
+            {"start": None, "end": None, "tier": 4, "confidence": 0.5},
+            "on Kansas Avenue by the map (0 m",
+        ),
+    ],
+)
+def test_a_closure_says_its_road_and_its_dates(
+    tmp_path: Any, ctx_factory: Any, record: dict[str, Any], said: str
+) -> None:
+    """Kansas gave "Closed, Bridge Construction" with no road, and the sheet had no more."""
+    _write_boundaries(tmp_path)
+    _named_ways(tmp_path)
+    works = {"geometry": _along(), "detail": "Closed, Bridge Construction", **record}
+    route = _route()
+    result = cl.closures(route, segment_route(route), ctx_factory([_feature(**works)]))
+    [flag] = result.flags
+    assert said in (flag.detail or "")
+
+
+def test_a_closure_with_no_map_of_the_streets_says_what_it_can(
+    tmp_path: Any, ctx_factory: Any
+) -> None:
+    _write_boundaries(tmp_path)
+    route = _route()
+    works = _feature(geometry=_along(), detail="Closed", end=None)
+    [flag] = cl.closures(route, segment_route(route), ctx_factory([works])).flags
+    assert flag.detail is not None and flag.detail.startswith("Closed, from 20")

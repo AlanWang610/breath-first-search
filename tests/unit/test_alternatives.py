@@ -262,7 +262,8 @@ def test_a_pass_that_never_started_is_named_and_not_compared(stored: Plan, tmp_p
     context = _timed(tmp_path, None, Budget(latency_budget_s=0.0), None)
     found = score_alternatives(stored, 900.0, 1100.0, lines, context)
     assert [o.option for o in found.options] == ["C"]
-    assert any(note.startswith("B was not compared") for note in found.notes)
+    [said] = [note for note in found.notes if note.startswith("B was not compared")]
+    assert ": stopped scoring after 0 of " in said and not said.endswith(".")
 
 
 @pytest.mark.parametrize("late", ["the stored line", "the alternative"])

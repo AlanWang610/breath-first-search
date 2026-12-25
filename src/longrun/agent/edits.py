@@ -22,12 +22,10 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.core.models.plan import Plan
 from longrun.core.plan.edits import (
+    OWN_LINE,
     NotAnEdit,
-    lock_range,
-    locks_after_splice,
-    relocate_locks,
     scored_at,
-    splice,
+    with_chosen,
 )
 from longrun.core.plan.versions import store_plan, store_rescored
 
@@ -80,9 +78,12 @@ def edit_request(path: Path, change: Callable[[Plan], tuple[Plan, str]], report:
     """A gesture that changes only the request: lock, unlock, via, avoid.
 
     The line is not touched and the measurements are not touched, which is what makes these
-    safe to do without a router or a context.
+    safe to do without a router or a context. The checks that read the request are made again.
     """
+    from longrun.core.plan.refresh import checked_for_request
+
     edited, note = change(load_plan(path))
+    edited = checked_for_request(edited)
     store_plan(edited, path)
     report(note)
     return edited
@@ -99,10 +100,8 @@ def choose(
     only: set[str] | None = None,
     reason: str = "chose an alternative",
 ) -> Plan:
-    """Replace a stretch with another line, lock it as the runner's, and re-score.
-
-    The lock covers the *new* stretch, and every other lock is moved to where its ground now
-    is: `splice` changes every distance after the cut (`locks_after_splice`).
+    """Replace a stretch with another line, lock it as the runner's, and re-score
+    (`with_chosen`).
 
     `splice` keeps the heights of the ground it did not touch and leaves the replacement's
     `None`; the re-score reads those from the terrain model, and any it cannot read stay a gap
@@ -117,20 +116,14 @@ def choose(
         points=normalize([(point.lat, point.lon, None) for point in points]),
         source="edited",
     )
-    line = splice(plan.route, start_m, end_m, replacement)
-    delta_m = line.length_m - plan.route.length_m
-    locked = lock_range(
-        locks_after_splice(plan.request.locked, start_m, end_m, delta_m),
-        start_m,
-        end_m + delta_m,
-        reason=reason,
-        source="user",
-    )
+    stored, line, warned = with_chosen(plan, start_m, end_m, replacement, reason)
     report(
         f"spliced {start_m:.0f}-{end_m:.0f} m: {plan.route.length_m / 1000:.2f} -> "
         f"{line.length_m / 1000:.2f} km, and locked it"
     )
-    return rescore_into(path, with_request(plan, locked=locked), line, settings, report, only=only)
+    for text in warned:
+        report(text)
+    return rescore_into(path, stored, line, settings, report, only=only, warned=warned)
 
 
 def reroute(
@@ -159,7 +152,7 @@ def reroute(
     failed to honour is reported and drawn without, as the plan itself was.
     """
     from longrun.core.plan.avoided import said_of_drawing
-    from longrun.core.plan.edits import carrier, redraw
+    from longrun.core.plan.edits import carrier, keep_locks, redraw
     from longrun.core.routing.avoid import not_honoured
     from longrun.core.routing.custom_model import drawn_with, hills_again
     from longrun.core.routing.hills import CheckedHills
@@ -171,7 +164,7 @@ def reroute(
         report(note)
     request = stored.request
     if request.start is None or request.end is None:
-        raise NotAnEdit("this plan's request has no start and end to route between")
+        raise NotAnEdit(f"{OWN_LINE}. Replace a stretch of it instead")
 
     if (last := stored.manifest.drawn_with) is not None:
         stored = _drawn_by(stored, hills_again(last))
@@ -200,14 +193,11 @@ def reroute(
     if (settled := checked.settled(drawn)) != drawn:
         report(f"drawn with {settled.text}")
         stored = _drawn_by(stored, settled)
+    was_km = stored.route.length_m / 1000
+    stored = keep_locks(stored, pad, line)
     for text in [*pad.policy.notes, *said_of_drawing(pad.policy)]:
         report(text)
-    report(f"redrew {stored.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
-    if request.locked:
-        kept, lost = relocate_locks(request.locked, stored.route, line)
-        for text in lost:
-            report(text)
-        stored = with_request(stored, locked=kept)
+    report(f"redrew {was_km:.2f} -> {line.length_m / 1000:.2f} km")
     return rescore_into(path, stored, line, settings, report, only=only, policy=pad.policy)
 
 
@@ -267,11 +257,12 @@ def rescore_into(
     *,
     only: set[str] | None = None,
     policy: RoutingPolicy | None = None,
+    warned: Sequence[str] = (),
 ) -> Plan:
     """Score an edited line against the stored plan, write it, and say what the carry cost.
 
     `policy` is what a redraw drew the line under: what it cost to stay off a street, and
-    which had to be opened, go on the plan.
+    which had to be opened, go on the plan, and so does what `warned` says of the line.
     """
     from longrun.core.plan.refresh import rescore_plan
     from longrun.core.scorers.registry import closure
@@ -313,6 +304,7 @@ def rescore_into(
                 explicit=settings.router_url,
             ),
             policy=policy,
+            warned=warned,
         )
     store_rescored(rescored, path)
     for note in rescored.delta.lines():

@@ -28,9 +28,10 @@ from datetime import datetime, time
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.geo.follow import Track
-from longrun.core.geo.gpx import haversine_m, joined
+from longrun.core.geo.gpx import haversine_m, joined, off_line_m
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.request import LockedRange, LockSource, PlanRequest
+from longrun.core.plan.warnings import JUMPS_SAID
 from longrun.core.routing.base import NoRouteError
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -80,6 +81,12 @@ def on_line(route: Route, start_m: float, end_m: float) -> tuple[float, float]:
     return start_m, min(end_m, length_m)
 
 
+#: What is left of a lock below this is rounding. A lock is moved to the line's own metres at
+#: every redraw, and "200 to 600" released of 200.0 to 600.0000002 left one of no length, which
+#: the next redraw could not keep and said so.
+_LEAST_LOCK_M = 1.0
+
+
 def unlock_range(
     locked: Sequence[LockedRange],
     start_m: float,
@@ -116,9 +123,9 @@ def unlock_range(
         freed.append(lock)
         # Up to two survivors: the head before the released range and the tail after it.
         # Both, for a lock the range falls strictly inside.
-        if lock.start_m < start_m:
+        if start_m - lock.start_m >= _LEAST_LOCK_M:
             kept.append(lock.model_copy(update={"end_m": start_m}))
-        if lock.end_m > end_m:
+        if lock.end_m - end_m >= _LEAST_LOCK_M:
             kept.append(lock.model_copy(update={"start_m": end_m}))
     return kept, freed
 
@@ -128,7 +135,7 @@ def freed_note(lock: LockedRange, start_m: float, end_m: float) -> str:
     low, high = max(lock.start_m, start_m), min(lock.end_m, end_m)
     rest = (
         ""
-        if (low, high) == (lock.start_m, lock.end_m)
+        if low - lock.start_m < _LEAST_LOCK_M and lock.end_m - high < _LEAST_LOCK_M
         else (f" of {lock.start_m:.0f}-{lock.end_m:.0f}")
     )
     return (
@@ -188,6 +195,18 @@ def relocate_locks(
             continue
         kept.append(lock.model_copy(update={"start_m": found[0], "end_m": found[1]}))
     return kept, lost
+
+
+def keep_locks(plan: Plan, pad: Scratchpad, line: Route) -> Plan:
+    """`plan` with each lock where its ground is on `line`. One that was lost goes on `pad.policy`,
+    for the plan to say.
+    """
+    kept, lost = relocate_locks(plan.request.locked, plan.route, line)
+    if lost:
+        said = [f"{text[:1].upper()}{text[1:]}." for text in lost]
+        pad.policy = pad.policy.model_copy(update={"gave_way": [*pad.policy.gave_way, *said]})
+    request = plan.request.model_copy(update={"locked": kept})
+    return plan.model_copy(update={"request": request})
 
 
 def _held_again(
@@ -312,6 +331,41 @@ def _hold_locks(
             tail = [p for p in drawn.points if p.cum_dist_m > ends]
             drawn = drawn.model_copy(update={"points": joined([*head, *held, *tail])})
     return drawn
+
+
+#: A point this much further off for a lock than it would be without is one the lock cost. Less
+#: is the other side of the street.
+_LEFT_BY_M = 25.0
+
+
+def point_said(point: LatLon) -> str:
+    """A point as a warning names it, and as it is found again in one."""
+    return f"({point.lat:.5f}, {point.lon:.5f})"
+
+
+def _points_left(free: Route, held: Route, request: PlanRequest) -> list[str]:
+    """What to say of each point the line leaves because a locked stretch was put back.
+
+    The point is then nearest to the locked street, and the way to it was off that street. The
+    lock wins, as it does over everything but ground closed since. By how much is said, at any
+    distance: check 11 passes a point 100 m off, and that is the next street.
+    """
+    from longrun.core.plan.avoided import GAVE_WAY_SAID
+
+    if held is free:
+        return []
+    out = []
+    for number, via in enumerate(request.via, start=1):
+        misses = off_line_m(held.points, via.lat, via.lon)
+        if misses - off_line_m(free.points, via.lat, via.lon) <= _LEFT_BY_M:
+            continue
+        out.append(
+            f"{GAVE_WAY_SAID}a locked stretch, and via point {number} {point_said(via)}. The "
+            f"lock was kept, and the line passes {misses:.0f} m from the "
+            f"point, at km {(distance_along(held, via) or 0.0) / 1000:.2f}. Unlock that stretch "
+            "and re-route to go there."
+        )
+    return out
 
 
 def _around(
@@ -456,13 +510,81 @@ def splice(route: Route, start_m: float, end_m: float, replacement: Route) -> Ro
     )
 
 
-def jump_m(line: Route, start_m: float, end_m: float, replacement: Route) -> float:
-    """How far the worse end of `replacement` is from the place on `line` it is to join."""
-    ends = ((start_m, replacement.points[0]), (end_m, replacement.points[-1]))
-    return max(
-        haversine_m(at.lat, at.lon, end.lat, end.lon)
-        for metres, end in ends
-        for at in [_at(line.points, metres)]
+#: Farther than this from the line, and a chosen stretch does not join it.
+JUMP_M = 50.0
+
+
+def with_chosen(
+    plan: Plan, start_m: float, end_m: float, replacement: Route, reason: str
+) -> tuple[Plan, Route, list[str]]:
+    """`plan` asking for a stretch replaced and locked, its new line, and what to warn of.
+
+    The lock covers the new stretch, as the runner's own, and every other lock is moved to where
+    its ground now is: `splice` changes every distance after the cut (`locks_after_splice`).
+    """
+    line = splice(plan.route, start_m, end_m, replacement)
+    delta_m = line.length_m - plan.route.length_m
+    locked = lock_range(
+        locks_after_splice(plan.request.locked, start_m, end_m, delta_m),
+        start_m,
+        end_m + delta_m,
+        reason=reason,
+        source="user",
+    )
+    request = plan.request.model_copy(update={"locked": locked})
+    warned = jumps(plan.route, start_m, end_m, replacement, end_m + delta_m)
+    return plan.model_copy(update={"request": request}), line, warned
+
+
+def jumps(
+    line: Route, start_m: float, end_m: float, replacement: Route, ends_at_m: float
+) -> list[str]:
+    """What to say where `replacement` does not start or end on `line`, at the new line's metres.
+
+    `splice` leaves the join to whoever drew the stretch. Only `longrun edit choose` looked at
+    it, so 3.5 km through houses went into a plan from the map or a chat client with no word of
+    how it came about or what to do (ADR 0117).
+    """
+    joins = (
+        (start_m, start_m, replacement.points[0]),
+        (end_m, ends_at_m, replacement.points[-1]),
+    )
+    found = []
+    for was_m, is_m, end in joins:
+        at = _at(line.points, was_m)
+        if (gap := haversine_m(at.lat, at.lon, end.lat, end.lon)) > JUMP_M:
+            found.append(f"{gap:.0f} m at km {is_m / 1000:.2f}")
+    if not found:
+        return []
+    return [
+        f"{JUMPS_SAID}{' and '.join(found)}: the stretch that was chosen there does not start and "
+        f"end on it. Replace {start_m:.0f} to {ends_at_m:.0f} m with a line that does."
+    ]
+
+
+#: What a plan with no start and end is, where something would have to be routed between them.
+OWN_LINE = "this plan is your own line, with no start and end to route between"
+
+
+def has_ends(request: PlanRequest) -> bool:
+    """Whether a line can be drawn again for `request`: a repaired one cannot be."""
+    return request.start is not None and request.end is not None
+
+
+def how_to_pass(request: PlanRequest) -> str:
+    """How the line comes to go through a point that was added to `request`."""
+    if has_ends(request):
+        return "re-route to draw through it"
+    return f"{OWN_LINE}, so replace the stretch beside the point with a line that goes there"
+
+
+def how_to_stay_out(request: PlanRequest) -> str:
+    """How the line comes to stay out of an area that was added to `request`."""
+    if has_ends(request):
+        return "re-route to honour it"
+    return (
+        f"{OWN_LINE}, so ask for other ways past the stretch that is in the area, and choose one: "
+        "they stay out of it"
     )
 
 
@@ -635,13 +757,13 @@ def carrier(plan: Plan, ctx: ScorerContext | None = None) -> Scratchpad:
     from longrun.core.routing.custom_model import costing, drawn_with
 
     drawn = plan.manifest.drawn_with or drawn_with(None)
-    model = costing(drawn, plan.profile)
+    policy = policy_for(plan.request, costing(drawn, plan.profile), ctx, plan.route)
     return Scratchpad(
         plan_id=plan.id,
         request=plan.request,
         route=plan.route,
         profile=plan.profile,
-        policy=policy_for(plan.request, model, ctx, plan.route),
+        policy=policy,
     )
 
 
@@ -721,7 +843,10 @@ def redraw(
             # way. Their points never do.
             return draw(list(request.via), under)
 
-    drawn = _hold_locks(draw_staying_off(pad, shaped, ctx), pad.route, request, areas)
+    free = draw_staying_off(pad, shaped, ctx)
+    drawn = _hold_locks(free, pad.route, request, areas)
+    if said := _points_left(free, drawn, request):
+        pad.policy = pad.policy.model_copy(update={"gave_way": [*pad.policy.gave_way, *said]})
     price_avoiding(pad, router, drawn, points(list(request.via)))
     return drawn.model_copy(
         update={"id": pad.route.id if pad.route else drawn.id, "source": "edited"}
@@ -729,17 +854,24 @@ def redraw(
 
 
 __all__ = [
+    "JUMP_M",
     "LOCK_PIN_M",
+    "OWN_LINE",
     "NotAnEdit",
     "avoid_areas",
     "carrier",
     "distance_along",
     "freed_note",
+    "has_ends",
+    "how_to_pass",
+    "how_to_stay_out",
     "insert_via",
-    "jump_m",
+    "jumps",
+    "keep_locks",
     "lock_range",
     "locks_after_splice",
     "on_line",
+    "point_said",
     "redraw",
     "rejoin",
     "redraw_waypoints",
@@ -747,4 +879,5 @@ __all__ = [
     "scored_at",
     "splice",
     "unlock_range",
+    "with_chosen",
 ]

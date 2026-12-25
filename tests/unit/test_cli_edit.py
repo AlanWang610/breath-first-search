@@ -171,6 +171,42 @@ def test_a_via_point_reaches_the_request_and_the_line_is_left_alone(plan_file: P
     assert "still runs where it did" in result.output  # type: ignore[attr-defined]
 
 
+def _with_ends(plan_file: Path) -> None:
+    plan = _plan(plan_file)
+    first, last = plan.route.points[0], plan.route.points[-1]
+    ends = {
+        "start": LatLon(lat=first.lat, lon=first.lon),
+        "end": LatLon(lat=last.lat, lon=last.lon),
+    }
+    asked = plan.request.model_copy(update=ends)
+    stored = plan.model_copy(update={"request": asked})
+    plan_file.write_text(stored.model_dump_json(), encoding="utf-8")
+
+
+def test_what_to_do_after_a_point_or_an_area_is_something_that_works_on_that_plan(
+    plan_file: Path, tmp_path: Path
+) -> None:
+    """A repaired plan was told to `edit reroute`, which answered that it has no start and end."""
+    at = f"{BASE_LAT},{BASE_LON + 5 * STEP_DEG}"
+    area = str(_polygon(tmp_path / "a.json", 0.002))
+
+    point = _run("via", str(plan_file), "--at", at).output  # type: ignore[attr-defined]
+    shut = _run("avoid", str(plan_file), "--polygon", area).output  # type: ignore[attr-defined]
+    assert "reroute" not in point + shut and "re-route" not in point + shut
+    assert f"longrun edit choose {plan_file} " in point
+    assert f"longrun edit alternatives {plan_file} " in shut
+
+    refused = runner.invoke(app, ["edit", "reroute", str(plan_file)])
+    assert refused.exit_code == 2
+    assert "your own line, with no start and end" in refused.output
+    assert f"longrun edit choose {plan_file} " in refused.output
+
+    _with_ends(plan_file)
+    for args in (("via", "--at", at), ("avoid", "--polygon", area)):
+        said = _run(args[0], str(plan_file), *args[1:]).output  # type: ignore[attr-defined]
+        assert f"longrun edit reroute {plan_file}" in said
+
+
 def test_vias_are_kept_in_route_order_however_they_arrive(plan_file: Path) -> None:
     _run("via", str(plan_file), "--at", f"{BASE_LAT},{BASE_LON + 15 * STEP_DEG}")
     _run("via", str(plan_file), "--at", f"{BASE_LAT},{BASE_LON + 5 * STEP_DEG}")
@@ -262,7 +298,12 @@ def test_choosing_an_alternative_splices_locks_and_rescores_in_one_command(
     assert after.route.length_m != before.route.length_m
     assert after.id == before.id, "the same plan with a different line"
     # The alternative runs 200 m north of the line, and nothing leads to it.
-    assert "so the new line jumps there" in result.output  # type: ignore[attr-defined]
+    said = result.output  # type: ignore[attr-defined]
+    [jumps] = [text for text in after.warnings if text.startswith("The line jumps ")]
+    assert said.count(jumps) == 1, "with the other warnings, and once"
+    begins = after.request.locked[0].end_m
+    assert f"at km 0.80 and 200 m at km {begins / 1000:.2f}" in jumps
+    assert f"Replace 800 to {begins:.0f} m" in jumps, "in the metres of the line it now is"
     (lock,) = after.request.locked
     assert (lock.start_m, lock.source) == (800.0, "user")
     grew = after.route.length_m - before.route.length_m

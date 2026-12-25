@@ -51,7 +51,7 @@ export function PreferencePanel({ profile, plan, busy, onProfile, onApply }: Pro
             </div>
             <p className="muted small">
               {key === "pacing"
-                ? "Measured from your runs by longrun history, or a population curve."
+                ? "Measured from your runs by longrun ingest-history, or a population curve."
                 : `Fitted by longrun tune.${plan ? ` This plan: ${drawnWithLine(plan)}` : ""}`}
             </p>
             <Inferred axis={key} entry={profile[key]} onProfile={onProfile} />

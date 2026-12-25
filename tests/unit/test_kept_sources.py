@@ -277,7 +277,11 @@ def _needs(flag: Flag) -> set[str]:
 
 def _on_moved_ground(flag: Flag, where: str) -> bool:
     span = EDITS[where]
-    place = None if flag.detail is None else float(flag.detail.partition(" at ")[2].split(" ")[0])
+    place = (
+        None
+        if flag.detail is None
+        else float(flag.detail.partition(" at ")[2].split(" ")[0].rstrip(","))
+    )
     return span is not None and place is not None and span[0] <= place <= span[1]
 
 

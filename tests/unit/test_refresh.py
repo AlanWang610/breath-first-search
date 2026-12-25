@@ -7,14 +7,18 @@ they land in the same commit as the write-back.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, time
 from pathlib import Path
 
+import geopandas as gpd
 import pytest
+from shapely.geometry import LineString
 
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.export.sheet_md import render_markdown
+from longrun.core.geo.gpx import normalize
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
@@ -330,6 +334,70 @@ def test_the_refreshed_plan_round_trips_through_json(tmp_path: Path) -> None:
     assert {r.name for r in reloaded.results if r.carried} == TIME_INDEPENDENT
 
 
+def test_a_line_drawn_by_its_corners_has_no_gap_along_a_street(tmp_path: Path) -> None:
+    """`edit choose` with a GPX of the corners failed check 3 on the streets it ran along, and
+    `repair` of the same file did not."""
+    stored = _stored_plan(tmp_path)
+    up = [(p.lon, p.lat + 0.0018) for p in stored.route.points]
+    on = [(p.lon, p.lat) for p in stored.route.points]
+    streets = [LineString(on), LineString(up), LineString([on[5], up[5]])]
+    streets += [LineString([on[12], up[12]])]
+    gpd.GeoDataFrame(
+        {"way_id": [1, 2, 3, 4], "highway": ["residential"] * 4}, geometry=streets, crs="EPSG:4326"
+    ).to_file(tmp_path / "ways.geojson", driver="GeoJSON")
+    corners = [*on[:6], up[5], up[12], *on[12:]]
+    line = Route(id="refresh", points=normalize([(lat, lon, None) for lon, lat in corners]))
+
+    out = rescore_plan(stored, _ctx(tmp_path, MADE_AT), start_at=MADE_AT, route=line).plan
+
+    assert out.verify is not None
+    [gaps] = [check for check in out.verify.results if check.number == 3]
+    assert gaps.status == "passed", gaps.offenders
+    assert out.route.length_m == pytest.approx(line.length_m)
+
+
+def test_a_stretch_put_on_a_street_nobody_found_is_not_said_to_be_far_from_it(
+    tmp_path: Path,
+) -> None:
+    """ "No street called High Street was found near this route", of a line that runs along it. An
+    edit that draws nothing looks no name up, but it can see what its own line is on."""
+    stored = _stored_plan(tmp_path)
+    line = _moved(stored.route)
+    gpd.GeoDataFrame(
+        {"way_id": [1], "highway": ["primary"], "name": ["High Street"], "ref": [None]},
+        geometry=[LineString([(p.lon, p.lat) for p in line.points])],
+        crs="EPSG:4326",
+    ).to_file(tmp_path / "ways.geojson", driver="GeoJSON")
+    names = ["High Street", "Low Street", "High Stret"]
+    missed = {
+        name: f"Avoid {name!r} was not honoured: no street called {name} was found near this "
+        "route, so it was not avoided."
+        for name in names[:2]
+    }
+    request = stored.request.model_copy(update={"avoid_names": names})
+    read = {"High Stret": "High Street"}
+    told = {"request": request, "warnings": [*missed.values()], "avoid_read": read}
+    stored = stored.model_copy(update=told)
+
+    ctx = _ctx(tmp_path, MADE_AT)
+    out = rescore_plan(stored, ctx, start_at=MADE_AT, route=line).plan
+
+    assert missed["High Street"] not in out.warnings and missed["Low Street"] in out.warnings
+    along = [text for text in out.warnings if " of this route run along " in text]
+    assert ["along High Street, " in along[0], "(your 'High Stret'), " in along[1]] == [True] * 2
+    assert out.avoid_read == read
+
+
+def test_a_plan_that_was_not_looked_at_to_the_end_warns_of_it(tmp_path: Path) -> None:
+    """It was a note after the last section, and fewer flags read as a better line."""
+    ctx = replace(_ctx(tmp_path, MADE_AT), budget=Budget(latency_budget_s=0.0))
+    line = _moved(_route())
+    out = rescore_plan(_stored_plan(tmp_path), ctx, start_at=MADE_AT, route=line).plan
+    [said] = [text for text in out.warnings if text.startswith("Stopped scoring after 0 of ")]
+    assert "not looked at this time: legality, " in said and "heat stress" in said
+    assert not any("topped scoring" in note for note in out.manifest.degradation)
+
+
 # --- only the affected scorers (scope 10.3) -----------------------------------
 
 
@@ -432,9 +500,6 @@ def test_less_of_an_answer_than_before_is_said_and_not_only_fewer_flags(
 ) -> None:
     """The map answers and no longer says what three streets are made of. No source is silent, so
     nothing is kept, and the sheet had nothing to say it was less sure of the line."""
-    import geopandas as gpd
-    from shapely.geometry import LineString
-
     points = [(p.lon, p.lat) for p in _route().points]
 
     def mapped(untagged: int) -> None:

@@ -526,6 +526,28 @@ def test_a_chat_client_can_do_all_of_scope_10_2(
     assert profile.read_bytes() == kept
 
 
+def test_a_chat_client_is_told_of_a_stretch_that_does_not_reach_the_line(
+    tools: dict[str, Any], path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`edit_plan` took one 3.5 km off, and only `longrun edit choose` looked (ADR 0117)."""
+    monkeypatch.setenv("LONGRUN_FIXTURES", str(tmp_path))
+    route = Plan.model_validate_json(path.read_text(encoding="utf-8")).route
+    mid = [p for p in route.points if 200 <= p.cum_dist_m <= 700]
+    away = [(p.lat + 0.03, p.lon) for p in mid]
+    done = tools["edit_plan"](
+        str(path),
+        operation="choose",
+        start_m=mid[0].cum_dist_m,
+        end_m=mid[-1].cum_dist_m,
+        points=away,
+    )
+    assert done["checked"], done
+    [jumps] = [said for said in done["warnings"] if said.startswith("The line jumps ")]
+    assert jumps in done["events"]
+    [refused] = [tools["edit_plan"](str(path), operation="reroute")["reason"]]
+    assert "Replace a stretch of it instead" in refused
+
+
 def test_a_lock_past_the_end_of_the_plan_is_refused(client: Any, path: Path) -> None:
     before = path.read_bytes()
     past = {"start_m": 100_000, "end_m": 200_000, "reason": "keep"}

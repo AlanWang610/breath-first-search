@@ -204,6 +204,29 @@ def gpx_verify(
     return _located(report, route, segments or [], snapped_distances_m)
 
 
+def again_for_request(
+    report: VerifyReport, route: Route, request: PlanRequest, etas: list[datetime] | None
+) -> VerifyReport:
+    """`report` with the checks that hold the line against its request made again: the length, the
+    hours and the places to pass. The rest are of the line, which is the one they looked at.
+
+    Not the locks: what was found of them is of the line before this one, and a lock added since
+    is where the line is.
+    """
+    from longrun.core.plan.constraints import start_of
+
+    made = {
+        7: checks.check_7_distance_in_tolerance(
+            route, request.target_distance_km, request.distance_tolerance_pct
+        ),
+        9: checks.check_9_time_constraints(request.time_constraints, etas, start_of(route)),
+        11: checks.check_11_passes_through(route, request),
+    }
+    kept = [each for each in report.results if each.number not in made]
+    results = [*kept, *(each for each in made.values() if each is not None)]
+    return VerifyReport(results=sorted(results, key=lambda each: each.number))
+
+
 #: Checks whose offenders are already segment ids, because a scorer's hard flags are.
 _NAMES_SEGMENTS = frozenset({5, 6, 8})
 

@@ -41,6 +41,7 @@ from longrun.core.data.tiles import USGS_TOPO
 from longrun.core.export.attribution import render as render_attribution
 from longrun.core.export.attribution import sources_of
 from longrun.core.export.sheet_md import WORST_N, old_mark, sections, title_of
+from longrun.core.export.worst import worst_stretches
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.plan.unverified import Unverified, unverified_in
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
@@ -327,7 +328,11 @@ def passed_over(plan: Plan) -> list[dict[str, Any]]:
 def _map_data(plan: Plan) -> str:
     """What `assets/sheet.js` draws, as JSON that cannot end the element it sits in."""
     worst = worst_by_segment(plan)
-    named = {f.segment_id for r in plan.results for f in r.worst(WORST_N)}
+    named = {
+        each.worst.segment_id
+        for result in plan.results
+        for each in worst_stretches(result, plan.segments, WORST_N)
+    }
     doubts = _doubts(plan)
     data = {
         "route": [[round(p.lon, 6), round(p.lat, 6)] for p in plan.route.points],
@@ -574,20 +579,21 @@ def _flags_table(plan: Plan) -> str:
     said = flags_from_pace(plan)
     rows = []
     for result in sorted(plan.results, key=lambda r: r.name):
-        worst = result.worst(WORST_N)
+        worst = worst_stretches(result, plan.segments, WORST_N)
         if not worst:
             continue
         rows.append(
             f'<tr><th colspan="4">{_e(result.name)} — {len(result.flags)} flagged</th></tr>'
         )
-        for flag in worst:
+        for stretch in worst:
+            flag = stretch.worst
             kind = "HARD" if flag.kind is FlagKind.HARD else "soft"
             rows.append(
                 f"<tr><td class='num'><code data-segment=\"{_e(flag.segment_id)}\">"
-                f"{_e(flag.segment_id)}</code></td>"
+                f"{_e(stretch.label)}</code></td>"
                 f'<td><span class="pill {_tier_class(flag.tier)}">{kind}</span></td>'
                 f"<td class='num'>{flag.severity:.2f}</td>"
-                f"<td><code>{_e(flag.reason_code)}</code><br>{_e(flag.detail or '')}"
+                f"<td><code>{_e(flag.reason_code)}</code><br>{_e(stretch.detail)}"
                 f"{_e(old_mark(plan, flag))}</td></tr>"
             )
     for doubt in unverified_in(plan):

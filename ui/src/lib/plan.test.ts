@@ -34,6 +34,7 @@ import {
   tierColour,
   tierName,
   unmeasuredMetres,
+  unsaidRouteFlags,
 } from "./plan";
 
 function point(index: number, ele: number | null): RoutePoint {
@@ -142,6 +143,23 @@ describe("routeFlags", () => {
     const found = routeFlags(plan([{ name: "hazards", flags: [on, placed, warning] }]));
 
     expect(found.map((each) => each.reason_code)).toEqual(["flood_warning", "flood_watch"]);
+  });
+});
+
+describe("unsaidRouteFlags", () => {
+  const over = { scorer: "time_constraints", segment_id: "route", kind: FLAG_KIND.HARD, tier: TIER.SAFETY, severity: 1, reason_code: "budget", detail: "takes 13 min longer than the time budget" };
+  const flood = { ...over, scorer: "hazards", reason_code: "flood_warning", detail: "Flood warning until 18:00." };
+  const both = plan([{ name: "hazards", flags: [flood] }, { name: "time_constraints", flags: [over] }]);
+  const left = (warnings: string[]) => unsaidRouteFlags({ ...both, warnings }).map((flag) => flag.reason_code);
+
+  it("leaves out what a failed check has said in its own words", () => {
+    expect(left(["Failed check 9, the time limits: exceeds the time budget by 13 min."])).toEqual(["flood_warning"]);
+    expect(left(["Failed check 5, no closed ground: Flood warning until 18:00; km 2.0."])).toEqual(["budget"]);
+  });
+
+  it("keeps a flag that no failed check is about", () => {
+    const said = ["Failed check 7, the distance asked for: 2 km short.", "Flood warning until 18:00."];
+    expect(left(said).sort()).toEqual(["budget", "flood_warning"]);
   });
 });
 

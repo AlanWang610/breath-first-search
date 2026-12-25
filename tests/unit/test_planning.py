@@ -431,7 +431,16 @@ def test_a_repair_nobody_can_reroute_says_so_on_the_sheet(
         + ["--fixtures", str(tmp_path / "empty")],
     )
     assert result.exit_code == 0, result.output
-    assert "scored as given, not improved" in (out / "sheet.md").read_text(encoding="utf-8")
+    assert "Scored as given, not improved" in (out / "sheet.md").read_text(encoding="utf-8")
+
+
+def test_a_plan_that_fails_a_check_is_not_only_complete(tmp_path: Path) -> None:
+    """The terminal's word for a plan two checks had failed was "status complete"."""
+    args = ["repair", str(_gpx(tmp_path)), "--date", DAY, "--fixtures", str(tmp_path / "empty")]
+    fine = runner.invoke(app, [*args, "--out", str(tmp_path / "a")])
+    late = runner.invoke(app, [*args, "--total-budget", "0:01", "--out", str(tmp_path / "b")])
+    assert "status complete\n" in fine.output, fine.output
+    assert "status complete, with 1 failed check(s)\n" in late.output, late.output
 
 
 def test_the_mcp_plan_tool_makes_a_plan(engine: Any, tmp_path: Path) -> None:
@@ -1014,7 +1023,7 @@ def test_a_cap_reached_at_the_alternatives_keeps_the_plan(
     _capped(monkeypatch, 1)
     plan, _ = _plan(tmp_path, *STREET, "--alternatives", "2", "--rounds", "0")
     assert plan is not None
-    assert any("no alternatives were drawn" in line for line in plan.manifest.degradation)
+    assert any("No alternatives were drawn" in line for line in plan.warnings)
 
 
 @pytest.mark.parametrize(
@@ -1030,7 +1039,7 @@ def test_alternatives_of_a_run_with_more_than_two_ends_do_not_cost_the_plan(
     """Asked for a loop's, the router gave a path of no length and the whole plan was lost."""
     plan, said = _plan(tmp_path, *asked, "--alternatives", "2", "--rounds", "0")
     assert plan is not None and why in said
-    assert any(why in line for line in plan.manifest.degradation)
+    assert any(why in line for line in plan.warnings)
 
 
 def test_one_thing_where_a_list_is_wanted_is_a_list_of_one() -> None:

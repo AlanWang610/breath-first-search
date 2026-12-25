@@ -48,6 +48,10 @@ are, the frontage roads beside them included, and `core/data/street_names` how a
 spelled. All of them are closed, in every town between the start and the finish, and the plan
 says which: the note is how a runner who meant one of them finds out.
 
+**A name spelled wrong is read as the one it can only be** (ADR 0117). Where nothing here has the
+name, and one street does within a letter or two of it (`street_near`), that street is closed
+and the plan says so; otherwise the note names the nearest there are.
+
 Rounding is `detour.round_coordinates` at `AREA_PRECISION`, and sharing it is not cosmetic:
 an avoid-area travels inside `custom_model`, which `CachedRouter` hashes into its key, and
 M5.13 is the milestone that was spent finding out what unrounded coordinates do to a cache
@@ -90,6 +94,17 @@ MAX_STREET_KM = 600.0
 #: along as far (`plan.avoided.reach_m`).
 NAME_SEARCH_M = 3000.0
 
+
+#: How far around the run the names are read for one that is spelled wrong. Past it a street is not
+#: one of "here", and every name of a whole metro area is a question of seconds.
+NAMES_READ_M = 20_000.0
+
+#: How far from the run the map is read for a name that nothing near it has: all of it. No region
+#: is as wide.
+MAP_M = 200_000.0
+
+#: How the statement begins that a name was read as another.
+READ_AS_SAID = "Avoiding "
 
 #: What Nominatim calls ground that has a name of its own, so that a street called after it does
 #: not make a street of it.
@@ -155,10 +170,97 @@ def polygons_for_names(
                 said = f"{close.said}. That is within {NAME_SEARCH_M / 1000:g} km: {said}"
         if found is None and said is None:
             found, said = _place_area(name, ctx, near, reach_m, id_, streets=searched)
-        unhonoured = " was not honoured" if found is None else ""
+            if found is None and searched and said.startswith(_NOT_HERE):
+                other, why = _read_as(name, ctx, near, reach_m, id_, home)
+                if other is not None:
+                    found, said = other.areas, other.said
+                    notes.append(why)
+                else:
+                    said += why
+        unhonoured = _UNHONOURED if found is None else ""
         notes.append(f"avoid {name!r}{unhonoured}: {said}")
         areas.extend(found or [])
     return areas, notes
+
+
+class _ReadAs(NamedTuple):
+    areas: list[dict[str, Any]]
+    said: str
+
+
+def _read_as(
+    name: str,
+    ctx: ScorerContext,
+    near: Sequence[LatLon],
+    reach_m: float,
+    area_id: str,
+    home: Sequence[LatLon],
+) -> tuple[_ReadAs | None, str]:
+    """The street `name` can only be, closed, and the sentence that says so; or None, and where
+    on the map there is one of that name, and which names here are the nearest to it.
+
+    Only a name that no street on the whole map has is read as another. One that is ten kilometres
+    off is a street the runner knows, and closing the one here that is spelled nearly so was a
+    street they had never named.
+
+    Each area keeps what the runner typed in `asked`, as every other does, and says in `read_as`
+    what that was read as. So the request is as it was typed, and is looked up afresh for the
+    next line (ADR 0117).
+    """
+    from longrun.core.routing.street_near import meant, nearest
+
+    here = ctx.layers.street_names(ground(near, min(reach_m, NAMES_READ_M)))
+    if (away_m := _off_the_run_m(name, ctx, home or near)) is None and (
+        one := meant(name, here)
+    ) is not None:
+        found = street_area(one.name, ctx, near, area_id=area_id, reach_m=reach_m, home=home)
+        if found.areas:
+            areas = [
+                {**area, "properties": {**area["properties"], "asked": name, "read_as": one.name}}
+                for area in found.areas
+            ]
+            how = (
+                "and that is the same name written another way"
+                if one.letters == 0
+                else "and that is the only name near this run within a letter or two of it"
+            )
+            return _ReadAs(areas, str(found.said)), (
+                f"{READ_AS_SAID}{name!r} was read as {one.name}: no street on this map has the "
+                f"name you gave, {how}."
+            )
+    there = (
+        f". The map has a street of that name {away_m / 1000:.0f} km from this run, and it is "
+        "avoided once the line is drawn again near it"
+        if away_m is not None
+        else ""
+    )
+    like = nearest(name, here)
+    if not like:
+        return None, f"{there}. No street here has a name like it"
+    return None, f"{there}. The nearest names here are {', '.join(like)}"
+
+
+def _off_the_run_m(name: str, ctx: ScorerContext, run: Sequence[LatLon]) -> float | None:
+    """How far from the run's own points the nearest street called `name` is, wherever on the
+    whole map; `None` where no street has the name. By the comparison that closes one."""
+    import shapely
+    from shapely.geometry import MultiPoint
+
+    from longrun.core.data.street_names import telling
+    from longrun.core.geo.projections import transformer_to, utm_epsg
+    from longrun.core.routing.street_match import own_rows
+
+    ways = ctx.layers.ways_named(ground(run, MAP_M), telling(name))
+    shapes = ways.geometry.to_numpy()
+    own = own_rows(name, frame_tags(ways, only=("name", "ref")), shapes).rows
+    if not own.any():
+        return None
+    from pyproj import CRS
+
+    to = transformer_to(CRS.from_epsg(utm_epsg(run[0].lat, run[0].lon))).transform
+    points = shapely.transform(MultiPoint([(p.lon, p.lat) for p in run]), to, interleaved=False)
+    street = shapely.transform(shapes[own], to, interleaved=False)
+    return float(shapely.distance(street, points).min())
 
 
 def not_honoured(name: str, policy: RoutingPolicy) -> str | None:
@@ -170,6 +272,11 @@ def not_honoured(name: str, policy: RoutingPolicy) -> str | None:
         return None
     said = [note for note in policy.notes if note.startswith(f"avoid {name!r}")]
     return said[0] if said else f"avoid {name!r} was not honoured: it was not looked up"
+
+
+def not_near(name: str) -> str:
+    """What the note says of a name nothing near the run has, as it says it."""
+    return f"{name!r}{_UNHONOURED}: {_NOT_HERE}"
 
 
 def ground(near: Sequence[LatLon], buffer_m: float) -> Corridor:
@@ -184,6 +291,12 @@ def ground(near: Sequence[LatLon], buffer_m: float) -> Corridor:
 def _title(place: Place) -> str:
     """What a place is called, without where it is."""
     return place.name.partition(",")[0].strip()
+
+
+_UNHONOURED = " was not honoured"
+
+#: How the reason begins where no street and no place here has the name.
+_NOT_HERE = "no street called "
 
 
 def _place_area(
@@ -211,7 +324,7 @@ def _place_area(
 
     if not near:
         return None, "the run has no point yet for it to be near, so it was not avoided"
-    none = f"no street called {name} was found near this route, so it was not avoided"
+    none = f"{_NOT_HERE}{name} was found near this route, so it was not avoided"
     if streets and says_a_street(name):
         return None, none
     if not streets:
@@ -542,6 +655,8 @@ __all__ = [
     "ground",
     "loosened",
     "not_honoured",
+    "not_near",
+    "READ_AS_SAID",
     "polygons_for_names",
     "street_area",
     "without_streets",

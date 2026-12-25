@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -41,7 +41,14 @@ from longrun.core.pacing.on_route import pace_route
 from longrun.core.plan.arbitrate import residual_flags
 from longrun.core.plan.constraints import start_of, time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
-from longrun.core.plan.warnings import clock_change, closed_first, explicit_warnings, no_turns
+from longrun.core.plan.warnings import (
+    clock_change,
+    closed_first,
+    explicit_warnings,
+    no_turns,
+    of_the_checks,
+    told_apart,
+)
 from longrun.core.scorers.registry import run_scorers
 from longrun.core.verify.checks import MAX_SNAP_DISTANCE_M, gap_indices
 from longrun.core.verify.runner import gpx_verify
@@ -391,16 +398,29 @@ def build_plan(
     plan_id: str | None = None,
     cues: CueSheet | None = None,
     warnings: Sequence[str] = (),
+    avoid_read: Mapping[str, str] | None = None,
 ) -> Plan:
     """Assemble the stored plan from one pass's output.
 
     `warnings` are the caller's own, said before what the pass itself could not check. Closed
-    ground comes before both.
+    ground and failed checks come before both. A note on `manifest` that the runner is misled
+    without is said with them, and not kept among the notes as well (ADR 0117).
     """
+    told, notes = told_apart(manifest.degradation)
+    if told:
+        manifest = manifest.model_copy(update={"degradation": notes})
+    beside = [
+        *warnings,
+        *(said for said in told if said not in warnings),
+        *([] if cues is None else no_turns(cues)),
+        *clock_change(scored.route, scored.etas),
+        *explicit_warnings(scored.results, scored.segments, coverage),
+    ]
     return Plan(
         id=plan_id or f"{scored.route.id}-{uuid.uuid4().hex[:8]}",
         request=request,
         route=scored.route,
+        avoid_read=dict(avoid_read or {}),
         drawn_on_ways=all(point.way_id is not None for point in scored.route.points),
         segments=scored.segments,
         results=scored.results,
@@ -413,14 +433,7 @@ def build_plan(
         manifest=manifest,
         pacing_caveats=scored.caveats,
         waypoints=merge_waypoints(scored.results),
-        warnings=closed_first(
-            [
-                *warnings,
-                *([] if cues is None else no_turns(cues)),
-                *clock_change(scored.route, scored.etas),
-                *explicit_warnings(scored.results, scored.segments, coverage),
-            ]
-        ),
+        warnings=closed_first([*of_the_checks(scored.verify, scored.segments, beside), *beside]),
         # `None` means the caller did not say, which is not the same as asking and getting
         # nothing back.
         cues=cues if cues is not None else CueSheet(checked=False, reason=NOT_REQUESTED),

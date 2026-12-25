@@ -425,8 +425,10 @@ def run_scorers(
             except BudgetExceeded as exc:
                 exhausted = str(exc)
                 if manifest is not None:
+                    rest = [n for n in run_order[run_order.index(name) :] if n in wanted]
                     manifest.degradation.append(
-                        f"stopped scoring after {ran} of {len(wanted)}: {exhausted}"
+                        f"stopped scoring after {ran} of {len(wanted)}: {exhausted}; not looked "
+                        f"at this time: {', '.join(rest).replace('_', ' ')}"
                     )
         if exhausted is not None:
             results.append(settle(name, unavailable(name, f"not scored: {exhausted}")))

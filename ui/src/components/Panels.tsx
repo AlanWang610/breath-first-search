@@ -9,7 +9,7 @@
  */
 import type { CoverageEntry, Plan, TradeOff } from "../api";
 import { isUnverified, notedEntries } from "../lib/coverage";
-import { flagText, routeFlags, tierColour } from "../lib/plan";
+import { flagText, tierColour, unsaidRouteFlags } from "../lib/plan";
 import { drawnWithLine } from "../lib/vector";
 
 function fmt(value: number | null | undefined, digits = 1, suffix = ""): string {
@@ -144,8 +144,8 @@ export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
 /** How the warning about closed ground begins (`CLOSED_SAID` in `core/plan/warnings.py`). */
 const CLOSED_SAID = "DO NOT RUN THIS LINE AS IT IS.";
 
-/** How the warning of a plan made offline begins (`OFFLINE_SAID`, in the same place). */
-const OFFLINE_SAID = "MADE OFFLINE:";
+/** What comes before every other warning (`closed_first`, beside it). */
+const SAID_FIRST = ["MADE OFFLINE:", CLOSED_SAID, "HEAT WAS NOT CHECKED", "Failed check "];
 
 const closedGround = (plan: Plan) => (plan.warnings ?? []).filter((text) => text.startsWith(CLOSED_SAID));
 
@@ -158,19 +158,49 @@ export function ClosedBanner({ plan }: { plan: Plan }) {
   ));
 }
 
+/**
+ * How the plan was made: what was settled, left out or not looked at. None of it is needed to run
+ * the line, or it would be a warning; it was on the printed sheet and nowhere on this page.
+ */
+export function NotesPanel({ plan }: { plan: Plan }) {
+  const notes = [...new Set(plan.manifest?.degradation ?? [])];
+  if (notes.length === 0) return null;
+  return (
+    <section className="panel">
+      <h2>How this plan was made</h2>
+      <ul className="small">
+        {notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Said({ lines }: { lines: string[] }) {
+  if (lines.length === 0) return null;
+  return (
+    <ul>
+      {lines.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
+  );
+}
+
 export function WarningsPanel({ plan }: { plan: Plan }) {
-  const closed = closedGround(plan);
-  // How old every answer is comes before what any of them says.
-  const offline = (plan.warnings ?? []).filter((text) => text.startsWith(OFFLINE_SAID));
-  const rest = (plan.warnings ?? []).filter((text) => !closed.includes(text) && !offline.includes(text));
-  const all = [...offline, ...closed, ...(plan.pacing_caveats ?? []), ...rest];
+  // The server's order, which the printed sheet has too; the pacing model's own go after these.
+  const first = (plan.warnings ?? []).filter((text) => SAID_FIRST.some((start) => text.startsWith(start)));
+  const rest = (plan.warnings ?? []).filter((text) => !first.includes(text));
   // On no segment, so there is nothing on the map to hover: a flood warning is said here or
   // nowhere on the page.
-  const whole = routeFlags(plan);
-  if (all.length === 0 && whole.length === 0) return null;
+  const whole = unsaidRouteFlags(plan);
+  const after = [...(plan.pacing_caveats ?? []), ...rest];
+  if (first.length === 0 && after.length === 0 && whole.length === 0) return null;
   return (
     <section className="panel">
       <h2>Warnings</h2>
+      <Said lines={first} />
       {whole.length > 0 && (
         <ul className="reasons">
           {whole.map((flag) => (
@@ -180,11 +210,7 @@ export function WarningsPanel({ plan }: { plan: Plan }) {
           ))}
         </ul>
       )}
-      <ul>
-        {all.map((warning) => (
-          <li key={warning}>{warning}</li>
-        ))}
-      </ul>
+      <Said lines={after} />
     </section>
   );
 }

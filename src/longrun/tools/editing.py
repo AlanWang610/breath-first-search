@@ -34,8 +34,10 @@ def _stored_plan(path: str) -> Plan | None:
 
 
 def _store(plan: Plan, path: str, **request: Any) -> None:
+    from longrun.core.plan.refresh import checked_for_request
+
     edited = plan.model_copy(update={"request": plan.request.model_copy(update=request)})
-    store_plan(edited, Path(path))
+    store_plan(checked_for_request(edited), Path(path))
 
 
 def _route_of(source: Plan | Route) -> Route:
@@ -362,24 +364,25 @@ def register(server: Any, settings: ToolSettings) -> None:
         what says so.
         """
         from longrun.core.models.geometry import LatLon
-        from longrun.core.plan.edits import insert_via
+        from longrun.core.plan.edits import how_to_pass, insert_via
         from longrun.core.plan.scratchpad import Scratchpad
 
         point = LatLon(lat=lat, lon=lon)
         if (plan := _stored_plan(scratchpad_path)) is not None:
             via, index = insert_via(plan.request.via, point, plan.route, at_m)
             _store(plan, scratchpad_path, via=via)
+            request = plan.request
         else:
             pad = Scratchpad.load(scratchpad_path)
             index = pad.add_via(point, at_m=at_m)
             pad.save(scratchpad_path)
-            via = pad.request.via
+            via, request = pad.request.via, pad.request
         return {
             "checked": True,
             "via": [p.model_dump(mode="json") for p in via],
             "inserted_at": index,
             "routed": False,
-            "reason": "the stored line still runs where it did; re-route to draw through it",
+            "reason": f"the stored line still runs where it did; {how_to_pass(request)}",
         }
 
     @server.tool(

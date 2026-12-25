@@ -42,15 +42,20 @@ from longrun.core.plan.attempts import carried
 from longrun.core.plan.avoided import (
     AVOID_SAID,
     COST_SAID,
+    GAVE_WAY_SAID,
+    LOST_LOCK_SAID,
     OPENED_SAID,
     along_avoided,
+    on_the_line,
+    readings,
     said_of_drawing,
 )
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
+from longrun.core.plan.edits import distance_along, point_said
 from longrun.core.plan.lengths import LONGER_SAID, SHORTER_SAID, not_taken
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON
-from longrun.core.plan.pipeline import ScoredRoute, build_plan, score_once
+from longrun.core.plan.pipeline import ScoredRoute, build_plan, filled_along_roads, score_once
 from longrun.core.plan.unverified import sentences, unverified_in
 from longrun.core.plan.warnings import (
     closed_first,
@@ -58,13 +63,19 @@ from longrun.core.plan.warnings import (
     less_checked,
     made_offline,
     past_day,
+    runner_must_know,
     said_of_the_start,
+    still_told,
+    told_apart,
+    with_failed_checks,
 )
 from longrun.core.plan.ways import ways_for, with_way_ids
+from longrun.core.routing.avoid import READ_AS_SAID, not_near
 from longrun.core.scorers.evidence import unanswered
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
 from longrun.core.scorers.rests_on import judged_by, out_of_date
+from longrun.core.verify.runner import again_for_request
 
 
 @dataclass(frozen=True)
@@ -379,6 +390,7 @@ def rescore_plan(
     resample_elevation: bool = False,
     router: object | None = None,
     policy: RoutingPolicy | None = None,
+    warned: Sequence[str] = (),
 ) -> Refreshed:
     """Re-score the scorers that need it; carry the rest, and say which was which.
 
@@ -421,6 +433,8 @@ def rescore_plan(
     was to stay off. Without it the line is the stored one, or that with a stretch replaced, and
     what the stored plan said still holds - except what avoiding them cost, which was of one
     line.
+
+    `warned` is what whoever drew `route` has to say of it to the runner.
     """
     if router is not None and ctx.router is None and stored.manifest.drawn_with is not None:
         ctx.router = router
@@ -438,9 +452,11 @@ def rescore_plan(
         route = None
         if not only:
             again = stored if policy is None else _said_of(stored, policy, ctx.layers)
-            return Refreshed(plan=again, delta=_unmoved(stored))
+            again = checked_for_request(again)
+            return Refreshed(plan=again, delta=_unmoved(stored, again))
     edited = route is not None
-    line = route if route is not None else stored.route
+    # A line somebody drew by its corners has nothing between them, as a supplied one has (repair).
+    line = filled_along_roads(route, ctx) if route is not None else stored.route
     if only is None:
         only = set(SCORERS) if edited else rescore_set()
     wanted = closure({*only, *due})
@@ -471,13 +487,22 @@ def rescore_plan(
         snapshot=stored.manifest.snapshot.model_copy(deep=True),
         drawn_with=stored.manifest.drawn_with,
     )
+    told = still_told(stored.warnings, stored.manifest.degradation, edited=edited)
+    read = stored.avoid_read if policy is None else readings(policy)
     if policy is not None:
         said, notes = said_of_drawing(policy), policy.notes
+        told = [text for text in told if not _of_a_name(text)]
     else:
-        still = (OPENED_SAID,) if edited else (OPENED_SAID, COST_SAID, LONGER_SAID, SHORTER_SAID)
+        of_the_line = () if edited else (COST_SAID, LONGER_SAID, SHORTER_SAID, *_HELD_SAID)
+        still = (OPENED_SAID, READ_AS_SAID, *of_the_line)
         said = [w for w in stored.warnings if w.startswith(still)]
         notes = [n for n in stored.manifest.degradation if n.startswith(AVOID_SAID)]
-    manifest.degradation.extend(notes)
+        notes = [n for n in notes if not runner_must_know(n)]
+        if edited:
+            # "No street near this run is called that", of one the new stretch runs along.
+            on = on_the_line(line, request.avoid_names, ctx.layers)
+            told = [text for text in told if not any(not_near(name) in text for name in on)]
+    manifest.degradation.extend([*notes, *ctx.standing.unread])
 
     if edited:
         keep_calls_for_turns(ctx.budget, router)
@@ -513,12 +538,15 @@ def rescore_plan(
         manifest=manifest,
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
+        avoid_read=read,
         cues=_cues(stored, scored.route, router, ctx),
         warnings=[
             *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
             *made_offline(ctx),
-            *along_avoided(scored.route, request.avoid_names, ctx.layers),
+            *along_avoided(scored.route, request.avoid_names, ctx.layers, read),
+            *warned,
             *said,
+            *told,
         ],
     )
     plan = built.model_copy(
@@ -554,6 +582,8 @@ def rescore_plan(
     less = tuple(name for name in unanswered(stored, plan) if name not in kept)
     if less:
         plan.warnings.append(less_checked(less, edited=edited))
+    # `still_failing` may have put back a failure this pass could not look at again.
+    plan = with_failed_checks(plan)
 
     was, now = _answered(stored.coverage), _answered(plan.coverage)
     pins_before = stored.manifest.snapshot.model_dump()
@@ -592,22 +622,69 @@ def rescore_plan(
     )
 
 
+#: What a drawing says of its locks, which the next drawing says again or has no need to.
+_HELD_SAID = (GAVE_WAY_SAID, LOST_LOCK_SAID)
+
+
+def checked_for_request(plan: Plan) -> Plan:
+    """`plan` with the checks that read its request made again, on the line and the hours it has.
+
+    For a change to what is asked that moved nothing: a point added, a lock taken off, a redraw
+    that came back with the same line. Such a plan was handed back as it was stored, so a point
+    the line passes 646 m from was a point nothing had looked for, and the redraw a success
+    (ADR 0118). Nothing is read for these, so there is no surface that has to wait for them.
+    """
+    said = [t for t in plan.warnings if not t.startswith(GAVE_WAY_SAID) or _gives_way(t, plan)]
+    plan = plan.model_copy(update={"warnings": said})
+    if plan.verify is None:
+        return plan
+    again = again_for_request(plan.verify, plan.route, plan.request, plan.etas)
+    return with_failed_checks(plan.model_copy(update={"verify": again}))
+
+
+#: How far off the end of a lock the line may pass a point that the lock keeps it from.
+_BY_THE_LOCK_M = 50.0
+
+
+def _gives_way(text: str, plan: Plan) -> bool:
+    """Whether the point a warning says gave way to a lock is still asked for, and still held off
+    by one: there is a lock where the line passes it."""
+    for via in plan.request.via:
+        if point_said(via) in text:
+            at_m = distance_along(plan.route, via) or 0.0
+            return any(
+                lock.start_m - _BY_THE_LOCK_M <= at_m <= lock.end_m + _BY_THE_LOCK_M
+                for lock in plan.request.locked
+            )
+    return False
+
+
+def _of_a_name(text: str) -> bool:
+    return text.lower().startswith(AVOID_SAID) or "avoid-by-name" in text
+
+
 def _said_of(stored: Plan, policy: RoutingPolicy, layers: LayerStore) -> Plan:
     """`stored`, whose line came back the same, with what that drawing says of avoided streets.
 
     A street named since the plan was made may not be in the line's way, or may have had to be
     opened, and nothing else on the plan would say which.
     """
-    before = along_avoided(stored.route, stored.request.avoid_names, layers)
+    names, read = stored.request.avoid_names, readings(policy)
+    was = along_avoided(stored.route, names, layers, stored.avoid_read)
+    before = along_avoided(stored.route, names, layers, read)
     kept = [
         line
         for line in stored.warnings
-        if not line.startswith((OPENED_SAID, COST_SAID)) and line not in before
+        if not line.startswith((OPENED_SAID, COST_SAID, READ_AS_SAID, *_HELD_SAID))
+        and not _of_a_name(line)
+        and line not in (*was, *before)
     ]
+    told, noted = told_apart(policy.notes)
     notes = [n for n in stored.manifest.degradation if not n.startswith(AVOID_SAID)]
-    manifest = stored.manifest.model_copy(update={"degradation": [*notes, *policy.notes]})
-    said = closed_first([*before, *said_of_drawing(policy), *kept])
-    return stored.model_copy(update={"warnings": said, "manifest": manifest})
+    manifest = stored.manifest.model_copy(update={"degradation": [*notes, *noted]})
+    said = closed_first([*before, *said_of_drawing(policy), *told, *kept])
+    changed = {"warnings": said, "manifest": manifest, "avoid_read": read}
+    return stored.model_copy(update=changed)
 
 
 def _heights(line: Route, ctx: ScorerContext, *, fill: bool) -> list[float | None]:
@@ -626,15 +703,14 @@ def _heights(line: Route, ctx: ScorerContext, *, fill: bool) -> list[float | Non
     return [new if old is None else old for old, new in zip(known, read, strict=True)]
 
 
-def _unmoved(stored: Plan) -> RefreshDelta:
+def _unmoved(stored: Plan, again: Plan) -> RefreshDelta:
     """The delta of a redraw that drew the same line at the same hour: nothing to re-run."""
-    summary = stored.verify.summary() if stored.verify else None
     return RefreshDelta(
         carried=tuple(r.name for r in stored.results),
         residual_before=len(stored.residual_flags),
         residual_after=len(stored.residual_flags),
-        verify_before=summary,
-        verify_after=summary,
+        verify_before=stored.verify.summary() if stored.verify else None,
+        verify_after=again.verify.summary() if again.verify else None,
         finish_before=stored.finish_time,
         finish_after=stored.finish_time,
         geometry=RouteDiff(length_delta_m=0.0),
@@ -646,6 +722,7 @@ __all__ = [
     "Refreshed",
     "RefreshDelta",
     "affected_scorers",
+    "checked_for_request",
     "line_moved",
     "rescore_plan",
     "standing",

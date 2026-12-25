@@ -180,8 +180,8 @@ refresh the scope sets.
 | 6.3 Floors: raised, never lowered | met | `profile floor` refuses 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here). A refresh applies today's floors to a stored plan by CLI, API and MCP: `test_refresh_settings.py` |
 | 6.3 Ask in context, at most 3; two at first use | changed | ADR 0067 |
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
-| 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT |
-| 6.4 Locks and pins | met | FIX, EDIT |
+| 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117) |
+| 6.4 Locks and pins | met | FIX, EDIT. Where a lock and a via point cannot both be kept the lock is, and a warning says how far off the point is (ADR 0118) |
 | 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114) |
 | 6.4 The ray-cast coarsens before time runs out | test | `test_raycast.py`. No run of 20 to 100 km needed it: shade took 11 to 37 s (ADR 0090) |
 | 6.4 Snapshot pins | met | SF's manifest: OSM date, feed versions, graph |
@@ -213,10 +213,10 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.4 `heat_stress` | met | MCP; WBGT from sun, wind and humidity (ADR 0074) |
 | 7.4 `microclimate`, several points | met | MCP; NWS first |
 | 7.4 `air_quality` | met | MCP; AirNow and Open-Meteo. PurpleAir: person |
-| 7.4 `lighting` | met | MCP; BOS has unlit distance and minutes in the dark |
+| 7.4 `lighting` | met | MCP; BOS has minutes in the dark. The sheet says how much dark ground is tagged lit, tagged unlit and not tagged, and the last is a warning (ADR 0119) |
 | 7.5 `services_along` | met | MCP and CLI: every kind, "in Boston Common" for park fountains |
 | 7.5 `resupply_schedule` | met | MCP; SF: 42 min without water, 420 ml |
-| 7.6 `closures`, four tiers, per jurisdiction | met | SF flags tier-3 street permits; BOS names seven places whose closures nobody could check |
+| 7.6 `closures`, four tiers, per jurisdiction | met | SF flags tier-3 street permits; BOS names seven places whose closures nobody could check. A nearby one says its road, distance and dates (ADR 0119) |
 | 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. Tides: `test_scorer_access.py` |
 | 7.6 `legality` | met | MCP. A flag on a supplied line is checked against the router's match first; what that does with a noisy one is measured below |
 | 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and red-flag warnings, and no other kind of warning (item 3). A Warning in force during the run is hard, wherever on the line it is; silence counts for three days ahead (ADR 0110): `test_weather_warnings`. A railway in its own tunnel or on its own bridge is not a crossing |
@@ -330,7 +330,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 
 | Clause | State | Evidence |
 |---|---|---|
-| Missing tags are unknown, and reported | met | SF: "Sidewalk data is missing on 0.5 of 21.9 km (2%) ... unknown, not safe" |
+| Missing tags are unknown, and reported | met | SF: "Sidewalk data is missing on 0.5 of 21.9 km (2%) ... unknown, not safe". Lighting has the same warning (ADR 0119) |
 | Local streets default to low volume | met | with no volume, a residential street is LTS 1 and a tertiary 2, at confidence 0.55 (`lts_from_tags`); `test_scorers_lts_extra.py` |
 | Unchecked closures reported | met | BOS |
 | Extrapolated pace labelled | met | SF, HIST |
@@ -393,7 +393,10 @@ On LIVE and OPS, with a test each:
 * New York's and North Carolina's closure feeds had closed to anyone without a key, and the live test called
   that "unreachable". It now fails for a feed that answers with something else, and a plan says "a web page and
   not a feed" and no longer "JSONDecodeError".
-* `edit choose` took an alternative that does not reach the line, without a word.
+* `edit choose` took an alternative that does not reach the line, without a word, and so did the map and MCP
+  after it. All of them have the warning now (ADR 0117).
+* `edit via` and `edit avoid` on a repaired plan said to re-route, which such a plan cannot. They say what works.
+* A line given to `edit choose` by its corners failed check 3 along straight streets.
 
 Before that:
 

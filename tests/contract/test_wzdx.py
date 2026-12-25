@@ -370,3 +370,24 @@ def test_the_live_feed_still_answers_at_the_recorded_version(
 
 def _url(short: str) -> str:
     return {"kdot": kdot.URL, "modot": modot.URL, "maricopa": maricopa.URL}[short]
+
+
+def test_a_detour_is_said_to_be_the_way_round_and_of_which_road() -> None:
+    """Kansas, 25 December: the detour of a closed bridge has the bridge's own words and a blank
+    road, and the sheet said "Closed, Bridge Construction" of the street that was open."""
+
+    def record(id_: str, **core: Any) -> dict[str, Any]:
+        said = {"description": "Closed, Bridge Construction", **core}
+        shape = {"type": "LineString", "coordinates": [[-94.65, 39.07], [-94.65, 39.08]]}
+        return {"id": id_, "geometry": shape, "properties": {"core_details": said}}
+
+    detour: dict[str, Any] = {"event_type": "detour", "road_names": [""]}
+    features = [
+        record("1", event_type="work-zone", road_names=["US 69"]),
+        record("D1", **detour, relationship={"parents": ["1", "2"]}),
+        record("D2", **detour),
+    ]
+    works, named, unnamed = parse_wzdx({"features": features})
+    assert works.detail == "US 69 - Closed, Bridge Construction"
+    assert named.detail == "Detour round the works on US 69 - Closed, Bridge Construction"
+    assert unnamed.detail == "Detour round works - Closed, Bridge Construction"

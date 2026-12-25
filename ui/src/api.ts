@@ -208,7 +208,11 @@ export interface Plan {
   /** What each round of the loop tried. Absent on a plan stored before it was recorded. */
   attempts?: Attempt[];
   /** Only the part of `Manifest` the page reads. Optional: a plan's JSON is hand-typed here. */
-  manifest?: { drawn_with?: DrawnWith | null };
+  manifest?: {
+    drawn_with?: DrawnWith | null;
+    /** Notes on how the plan was made. What a runner must know is in `warnings` (ADR 0117). */
+    degradation?: string[];
+  };
   /**
    * Only the part of `PlanRequest` the page reads: whether there is anything to re-route
    * between. A repaired plan has neither end - its line is the runner's own.

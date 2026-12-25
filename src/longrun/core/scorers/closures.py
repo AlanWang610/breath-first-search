@@ -36,6 +36,7 @@ from longrun.core.geo.unmoved import joined
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.pacing.model import eta_at_distance
+from longrun.core.scorers._closure_said import Teller
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_at, vertices
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -259,6 +260,7 @@ def closures(
     result.coverage += found.coverage(name)
 
     frame = RouteFrame(route)
+    teller = Teller(route, frame, ctx)
     counts: dict[str, dict[str, int]] = {}
     wide = 0
     points: dict[str, list[_Near]] = {}
@@ -268,7 +270,7 @@ def closures(
             # A record about a whole jurisdiction ("every trail in the county is closed
             # through the 30th"). It was dropped here as off-route, which made a portal's or
             # a page's answer count as checked while saying nothing (M18).
-            if _note_jurisdiction_wide(feature, clock, etas, result):
+            if _note_jurisdiction_wide(feature, clock, etas, result, teller):
                 wide += 1
             continue
         parallel, offset_m, cum_m = runs_along(feature, frame, route)
@@ -293,9 +295,11 @@ def closures(
         # does not: the works themselves, or as far as they are near enough to be flagged.
         near = CLOSURE_BUFFER_M if offset_m <= CLOSURE_BUFFER_M else CLOSURE_BUFFER_M * 3
         ground = frame.ground(feature.geometry, near, cum_m)
-        result.flags.append(_flag(segment_id, feature, hard, offset_m, ground))
+        result.flags.append(
+            _flag(segment_id, feature, hard, offset_m, ground, teller.said(feature))
+        )
 
-    result.flags += [_point_flag(segment_id, near) for segment_id, near in points.items()]
+    result.flags += [_point_flag(segment_id, near, teller) for segment_id, near in points.items()]
     return _summarise(
         result,
         segments,
@@ -315,7 +319,7 @@ def _is_shut_point(feature: Feature) -> bool:
 _Near = tuple[float, "Feature", "tuple[Span, ...]"]
 
 
-def _point_flag(segment_id: str, near: list[_Near]) -> Flag:
+def _point_flag(segment_id: str, near: list[_Near], teller: Teller) -> Flag:
     """One soft note for the closures a segment has a point near and no more.
 
     Michigan, New Mexico and Oklahoma give a closed highway as one coordinate. A route that
@@ -334,7 +338,7 @@ def _point_flag(segment_id: str, near: list[_Near]) -> Flag:
         tier=Tier.COMFORT,
         severity=round(POINT_SEVERITY * max(f.confidence for _, f, _ in near), 3),
         reason_code="closure_point_nearby",
-        detail=f"{feature.detail or feature.category or 'closure'} (given as one point, "
+        detail=f"{teller.said(feature)} (given as one point, "
         f"{offset_m:.0f} m from the route, tier {feature.tier}; how far the closure runs is "
         f"not stated, so it may or may not reach the route{more})",
         # Of several records, so no one of them is what it is about: it stays until every feed
@@ -345,7 +349,11 @@ def _point_flag(segment_id: str, near: list[_Near]) -> Flag:
 
 
 def _note_jurisdiction_wide(
-    feature: Feature, clock: RouteFeatures, etas: list[datetime] | None, result: ScorerResult
+    feature: Feature,
+    clock: RouteFeatures,
+    etas: list[datetime] | None,
+    result: ScorerResult,
+    teller: Teller,
 ) -> bool:
     """A soft, route-level note for a closure that names a jurisdiction and no place in it.
 
@@ -369,6 +377,8 @@ def _note_jurisdiction_wide(
             ):
                 return False
     detail = feature.detail or feature.category or "closure"
+    if when := teller.dates(feature):
+        detail = f"{detail.rstrip('.')}, {when}"
     result.flags.append(
         Flag(
             scorer=name,
@@ -397,9 +407,13 @@ def _eta_for(route: Route, etas: list[datetime] | None, cum_m: float) -> datetim
 
 
 def _flag(
-    segment_id: str, feature: Feature, hard: bool, offset_m: float, ground: tuple[Span, ...]
+    segment_id: str,
+    feature: Feature,
+    hard: bool,
+    offset_m: float,
+    ground: tuple[Span, ...],
+    detail: str,
 ) -> Flag:
-    detail = feature.detail or feature.category or "closure"
     where = f"{offset_m:.0f} m from the route"
     if hard:
         return Flag(

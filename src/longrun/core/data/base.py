@@ -46,6 +46,10 @@ class LayerStore(Protocol):
         """
         ...
 
+    def street_names(self, corridor: Corridor) -> list[str]:
+        """Every name a way in the corridor has, once each. For a name nothing answers to."""
+        ...
+
     def ways_beside(self, lines: NDArray[Any], reach_deg: float) -> GeoDataFrame:
         """OSM ways that come within `reach_deg` degrees of any of these WGS84 lines."""
         ...
