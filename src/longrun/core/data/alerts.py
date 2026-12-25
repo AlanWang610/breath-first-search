@@ -341,6 +341,10 @@ def _get_zone(name: str, headers: dict[str, str]) -> Any:
 # --- where on the line -----------------------------------------------------------------------
 
 
+#: Said of ground in a zone whose outline NWS gives none of, or one that cannot be read.
+NO_OUTLINE = "NWS gives no outline of the zone there"
+
+
 class _Line:
     """The route by the metre, for asking which of it is inside an outline."""
 
@@ -364,14 +368,18 @@ class _Line:
         lon, lat = (float(np.interp(cum_m, self.cum, self.at[:, axis])) for axis in (0, 1))
         return lat, lon
 
-    def inside(self, geometry: dict[str, Any] | None) -> list[Span]:
-        """The stretches in an outline: a touch counts, and one it cannot read holds none."""
+    def inside(self, geometry: dict[str, Any] | None) -> list[Span] | None:
+        """The stretches in an outline, a touch counting; `None` where there is none to read,
+        which is not the same as an outline somewhere else."""
         import numpy as np
         import shapely
 
-        if not geometry:
-            return []
-        shape = shapely.make_valid(shapely.geometry.shape(geometry))
+        try:
+            shape = shapely.make_valid(shapely.geometry.shape(geometry))
+        except Exception:  # noqa: BLE001 - one bad outline is not every alert's
+            return None
+        if shape.is_empty:
+            return None
         shapely.prepare(shape)
         held = shapely.covers(shape, self.edges)
         spans = [(float(self.cum[i]), self._end(i)) for i in np.flatnonzero(held).tolist()]
@@ -433,11 +441,15 @@ def _zones_along(
             wanted(ZONE_TOOL, {"zone": name}, partial(_get_zone, name, headers)) for name in new
         ]
         for name, found in zip(new, read(wants), strict=True):
-            known[name] = line.inside(found["geometry"]) if isinstance(found, dict) else found
-            if isinstance(found, dict):
+            spans = line.inside(found["geometry"]) if isinstance(found, dict) else found
+            known[name] = spans = NO_OUTLINE if spans is None else spans
+            if not isinstance(spans, str):
                 for kind in (each for each in kinds if _is_of(name, each)):
-                    left[kind] = without(left[kind], line.inside(found["geometry"]))
+                    left[kind] = without(left[kind], spans)
 
+    # What NWS named for a place on the line is a zone of the line, whatever its outline says:
+    # the outlines are for the ground between.
+    named: set[str] = set()
     left: dict[str, list[Span]] = {kind: [line.whole] for kind in kinds}
     unread: list[Unread] = []
     # Another line of this plan has asked already, and what it asked settles most of this one.
@@ -457,6 +469,7 @@ def _zones_along(
             if why is None and place not in asked:
                 asked.append(place)
             if why is None:
+                named.update(name for name in zones["zones"] if name in known)
                 why = next((v for n in zones["zones"] if isinstance(v := known.get(n), str)), None)
             if why is None and not zones["zones"]:
                 why = "NWS has no zone there, so it warns of nothing"
@@ -474,7 +487,7 @@ def _zones_along(
         left[kind] = without([line.whole], inside)
     nowhere = joined([span for spans in left.values() for span in spans])
     rest = [replace(each, span=s) for each in unread for s in shared([each.span], nowhere)]
-    return sorted(name for name, spans in held.items() if spans), _together(rest)
+    return sorted(named | {name for name, spans in held.items() if spans}), _together(rest)
 
 
 def _is_of(name: str, kind: str) -> bool:
@@ -621,22 +634,28 @@ def route_alerts(
 
     alerts = parse_alerts(payload)
     line = _Line(route)
-    named = {zone.partition("/")[0] for a in alerts if a.shape is None for zone in a.zones}
+    # One whose drawing cannot be read is placed by the zones it names, which are wider.
+    drawn = [None if alert.shape is None else line.inside(alert.shape) for alert in alerts]
+    placed = list(zip(alerts, drawn, strict=True))
+    named = {zone.partition("/")[0] for a, spans in placed if spans is None for zone in a.zones}
     zones, unread = _zones_along(line, ctx, day, sorted(named | {LAND}), headers)
     on_line = []
-    for alert in alerts:
-        if alert.shape is not None:
-            if line.inside(alert.shape):
+    for alert, spans in placed:
+        if spans is not None:
+            if spans:
                 on_line.append(replace(alert, zones=()))
         elif here := tuple(zone for zone in zones if zone in alert.zones):
             on_line.append(replace(alert, zones=here))
     old = _old(ctx, args, day)
+    lost = sorted({a.event for a, spans in placed if spans is None and not a.zones})
     return RouteAlerts(
         alerts=sorted(on_line, key=lambda a: _severity_rank(a.severity)),
         zones=tuple(zones),
         unread=unread,
         unknown=f"NWS did not answer again; its last word is from {old[:16]} UTC"
         if old is not None
+        else f"NWS does not say where it is in force: {', '.join(lost)}"
+        if lost
         else None
         if today is None
         else _too_soon(until, today),

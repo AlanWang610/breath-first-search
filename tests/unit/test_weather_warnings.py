@@ -451,8 +451,48 @@ def test_a_drawn_warning_is_found_with_no_word_of_zones(
     nws.down = (down,)
     nws.say(_said(), shape=_box(WEST - 1, EAST + 1))
     found = _find(tmp_path)
-    assert _events(found) == ["Flood Warning"] and not found.zones
+    # A zone NWS named for a place on the line is one of the line's, with or without its outline.
+    assert found.zones == (() if down == "/zones" else ("forecast/CAZ006",))
+    assert _events(found) == ["Flood Warning"]
     assert [each.span for each in found.unread] == [(0.0, 2000.0)]
+
+
+_EMPTY = {"type": "GeometryCollection", "geometries": []}
+_CUT_SHORT = {"type": "Polygon", "coordinates": [[[WEST, 37.0], [EAST, 38.0]]]}
+
+
+@pytest.mark.parametrize("outline", [None, _EMPTY, _CUT_SHORT, _box(EAST + 1, EAST + 2)])
+def test_a_zone_named_on_the_line_is_not_lost_with_its_outline(
+    tmp_path: Path, nws: Nws, monkeypatch: pytest.MonkeyPatch, outline: dict[str, Any] | None
+) -> None:
+    """Null, empty, cut short, or beside the line: NWS had named the zone for a place on it, and
+    a red-flag warning there was dropped with every check passed."""
+    nws.zones = {**ONE_ZONE, "fire/CAZ508": (WEST - 1, EAST + 1)}
+    asked = nws._get
+
+    def get(url: str, params: dict[str, Any], headers: dict[str, str]) -> Any:
+        return {"geometry": outline} if url.endswith("fire/CAZ508") else asked(url, params, headers)
+
+    monkeypatch.setattr(alerts, "_get_json", get)
+    nws.say(_in("fire/CAZ508", event="Red Flag Warning"))
+    found = _find(tmp_path)
+    assert _events(found) == ["Red Flag Warning"]
+    if outline is None or not outline.get("coordinates") or outline is _CUT_SHORT:
+        assert alerts.NO_OUTLINE in str(found.reasons)
+
+
+def test_one_drawing_that_cannot_be_read_does_not_lose_the_others(tmp_path: Path, nws: Nws) -> None:
+    """It is placed by the zones it names; with none, nobody can say it is not here."""
+    here, bad = _box(WEST - 1, EAST + 1), "Flash Flood Warning"
+    good = {"geometry": here, "properties": _said()}
+    nws.alerts = [{"geometry": _CUT_SHORT, "properties": _in("county/CAC075", event=bad)}, good]
+    assert sorted(_events(_find(tmp_path))) == [bad, "Flood Warning"]
+    nws.alerts = [{"geometry": _CUT_SHORT, "properties": _in("county/CAC001", event=bad)}, good]
+    found = _find(tmp_path)
+    assert _events(found) == ["Flood Warning"] and found.answered
+    nws.alerts = [{"geometry": _CUT_SHORT, "properties": _said(bad)}, good]
+    found = _find(tmp_path)
+    assert _events(found) == ["Flood Warning"] and not found.answered and bad in str(found.unknown)
 
 
 def test_a_bridge_over_the_bay_is_nobodys_gap(tmp_path: Path, nws: Nws) -> None:
@@ -645,15 +685,19 @@ def test_a_plan_made_offline_from_ones_own_cache_is_made_today(
     from longrun.runtime import open_context
 
     monkeypatch.setenv("LONGRUN_CACHE_DIR", str(tmp_path))
-    with open_context(
-        route=ROUTE,
-        root=tmp_path,
-        snapshot=SnapshotPins(),
-        start_at=START,
-        profile=load_defaults(),
-        offline=True,
-    ) as ctx:
-        assert ctx.made_on == TODAY and ctx.made_at is not None
+    (tmp_path / "x").mkdir()
+    # The same file, named by hand and spelled another way, is the same file.
+    for named in (None, tmp_path / "x" / ".." / "cache.sqlite"):
+        with open_context(
+            route=ROUTE,
+            root=tmp_path,
+            snapshot=SnapshotPins(),
+            start_at=START,
+            profile=load_defaults(),
+            offline=True,
+            cache_path=named,
+        ) as ctx:
+            assert ctx.made_on == TODAY and ctx.made_at is not None
 
 
 def test_a_warning_at_another_hour_of_the_window_is_told_of(tmp_path: Path, nws: Nws) -> None:

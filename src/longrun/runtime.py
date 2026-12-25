@@ -167,7 +167,9 @@ def _is_own_cache(cache: Cache) -> bool:
     recording is a replay, and has no today.
     """
     path = getattr(cache, "path", None)
-    return path is not None and path == cache_path_from_env()
+    own = cache_path_from_env()
+    # One file has many spellings: `~`, a link, `x/../x`.
+    return path is not None and own != ":memory:" and Path(path).resolve() == Path(own).resolve()
 
 
 #: Set `LONGRUN_POSTGIS_DSN` to this to plan without a database at all.
