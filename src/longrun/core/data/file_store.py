@@ -24,6 +24,7 @@ import geopandas as gpd
 import numpy as np
 
 from longrun.core.data.base import RasterWindow
+from longrun.core.data.street_names import folded
 from longrun.core.geo.segments import corridor_polygon
 from longrun.core.models.geometry import BBox, Corridor, Route
 
@@ -94,15 +95,17 @@ class FileLayerStore:
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._clip("ways", corridor_polygon(corridor))
 
-    def ways_named(self, corridor: Corridor, words: Sequence[str]) -> GeoDataFrame:
-        """The corridor's ways whose name or ref has every one of `words` in it somewhere."""
+    def ways_named(self, corridor: Corridor, words: Sequence[Sequence[str]]) -> GeoDataFrame:
+        """The corridor's ways whose name or ref has one of each of `words` in it somewhere."""
         ways = self.ways_in_corridor(corridor)
         said = np.full(len(ways), "", dtype=object)
         for column in ("name", "ref"):
             if column in ways.columns:
                 said = said + " " + ways[column].fillna("").astype(str).to_numpy(dtype=object)
-        folded = [text.lower().replace(".", "") for text in said]
-        held = [all(word.lower() in text for word in words) for text in folded]
+        held = [
+            all(any(word in text for word in either) for either in words)
+            for text in map(folded, said)
+        ]
         return ways[np.array(held, dtype=bool)]
 
     def ways_beside(self, lines: Any, reach_deg: float) -> GeoDataFrame:

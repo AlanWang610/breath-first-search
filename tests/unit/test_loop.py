@@ -274,29 +274,17 @@ def test_an_avoided_name_reaches_the_router_as_an_area(
 ) -> None:
     """Scope 6.4 admits a must-avoid by *name*, and `avoid_names` was written by
     `agent/intent.py` and read by nothing - so "avoid El Camino" was stored and ignored."""
-    from longrun.core.data.cache import STATIC_DAY, SqliteCache, args_hash
-    from longrun.core.data.geocode import USER_AGENT_ENV_VAR, geocode_args
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.data.geocode import USER_AGENT_ENV_VAR
 
     monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
     request = _request().model_copy(update={"avoid_names": ["El Camino Real"]})
     router = RecordingRouter()
+    at = _route().points[0]
+    beside = {"display_name": "El Camino Real", "lat": str(at.lat), "lon": str(at.lon + 0.005)}
+    monkeypatch.setattr("longrun.core.data.geocode._get", lambda args, contact: [beside])
 
     with SqliteCache() as cache:
-        cache.put(
-            "nominatim.search",
-            args_hash(geocode_args("El Camino Real")),
-            # A place name is not date-dependent (M5.8), so the day column is static.
-            STATIC_DAY,
-            [
-                {
-                    "display_name": "El Camino Real",
-                    "lat": "37.4200",
-                    "lon": "-122.1400",
-                    "type": "primary",
-                    "boundingbox": ["37.4190", "37.4260", "-122.1450", "-122.1380"],
-                }
-            ],
-        )
         ctx = _ctx(tmp_path)
         ctx.cache = cache
         plan_route(request, ctx, start_at=START, route=_route(), router=router)
@@ -304,6 +292,32 @@ def test_an_avoided_name_reaches_the_router_as_an_area(
     assert router.detoured, "the loop asked for no detour at all"
     ids = {area.get("id") for call in router.detoured for area in call.get("avoid_polygons") or []}
     assert any(str(i).startswith("avoid-") for i in ids)
+
+
+def test_a_street_that_is_not_there_is_said_on_the_sheet_and_in_the_plans_notes(
+    tmp_path: Path, improving: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #55, item 1. The notes are what `plan` answers over MCP as well."""
+    from longrun.core.data.geocode import USER_AGENT_ENV_VAR
+    from longrun.core.export.sheet_html import render_html
+    from longrun.core.export.sheet_md import render_markdown
+
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
+    abroad = {"display_name": "Broadway", "lat": "-37.8931", "lon": "144.62"}
+    monkeypatch.setattr("longrun.core.data.geocode._get", lambda args, contact: [abroad])
+    router = RecordingRouter()
+    with SqliteCache() as cache:
+        ctx = _ctx(tmp_path)
+        ctx.cache = cache
+        request = _request().model_copy(update={"avoid_names": ["Broadway"]})
+        plan = plan_route(request, ctx, start_at=START, route=_route(), router=router).plan
+
+    assert plan is not None
+    said = "no street called Broadway was found near this route, so it was not avoided"
+    assert any(said in note for note in plan.manifest.degradation)
+    assert said in render_markdown(plan) and said in render_html(plan)
+    ids = {area.get("id") for call in router.detoured for area in call.get("avoid_polygons") or []}
+    assert not any(str(i).startswith("avoid-") for i in ids)
 
 
 def test_a_start_on_the_avoided_street_still_gets_a_line(

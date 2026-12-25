@@ -258,10 +258,36 @@ def test_the_same_ways_are_found_by_name(
     stores = (postgis_store, file_store)
 
     def found(*words: str) -> list[set[int]]:
-        return [_ids(store.ways_named(window, words), "way_id") for store in stores]
+        # Each word as the ways it may be written, with a bar between them.
+        either = [word.split("|") for word in words]
+        return [_ids(store.ways_named(window, either), "way_id") for store in stores]
 
-    assert found("pier") == found("pier", "st") == [{1}, {1}]
+    assert found("pier") == found("pier", "st") == found("quay|pier") == [{1}, {1}]
     assert found("pier", "avenue") == [set(), set()], "every word, not any"
+    everything = _ids(file_store.ways_in_corridor(window), "way_id")
+    assert found() == [everything, everything]
+
+
+def test_a_name_is_folded_alike_by_the_database_and_here(postgis_store: PostGISLayerStore) -> None:
+    """The database leaves ways out by this before anybody reads their names, so what it folds
+    otherwise is a street that is never found. Its own `lower` knows ASCII alone."""
+    from longrun.core.data.street_names import FOLDS, folded, sql_folded
+
+    names = [
+        "César E. Chávez BLVD",
+        "O\u2019Farrell-Street",
+        "St. Mary's (South) St",
+        "".join(FOLDS),
+    ]
+    said, folds = sql_folded("%s::text")
+    for name in names:
+        # The expression is in the SQL as often as it is named there.
+        held = said.count("%s::text")
+        assert held == 4
+        params = [name, name, name, *folds[:2], name, *folds[2:]]
+        with postgis_store._conn.cursor() as cur:
+            cur.execute(f"SELECT {said}", params)
+            assert cur.fetchone()[0] == folded(name)
 
 
 def test_the_same_ways_are_beside_a_line(

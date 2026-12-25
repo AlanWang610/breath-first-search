@@ -35,11 +35,13 @@ class LayerStore(Protocol):
         """OSM ways with tags intersecting the corridor."""
         ...
 
-    def ways_named(self, corridor: Corridor, words: Sequence[str]) -> GeoDataFrame:
-        """OSM ways in the corridor that could be called something with all of `words` in it.
+    def ways_named(self, corridor: Corridor, words: Sequence[Sequence[str]]) -> GeoDataFrame:
+        """OSM ways in the corridor whose name or ref has one of each of `words` in it.
 
-        At least those: a store may give more, and the caller compares the names. For a street
-        looked for over a whole region, where every way in it is a million rows (scope 6.4).
+        Each of `words` is the ways one word may be written (`street_names.telling`), and the
+        text is folded first (`street_names.folded`). At least those ways: a store may give more,
+        and the caller compares the names. For a street looked for over a whole region, where
+        every way in it is a million rows (scope 6.4).
         """
         ...
 

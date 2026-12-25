@@ -80,6 +80,15 @@ def test_two_stretches_apart_are_two(layers: FileLayerStore) -> None:
     assert said.endswith("from km 0.2, 0.6.")
 
 
+def test_a_kilometre_is_said_once(layers: FileLayerStore) -> None:
+    """Review #55, minor 1: "from km 4.9, 4.9, 5.1, 5.4, 5.4"."""
+    route = _route((200, 470), (200, 10), (240, 10), (240, 30), (240, 10), (280, 10), (280, -300))
+
+    [said] = along_avoided(route, ["Main Street"], layers)
+
+    assert said.startswith("80 m of") and said.endswith("from km 0.5.")
+
+
 def test_no_layer_and_no_such_street_say_nothing(layers: FileLayerStore, tmp_path: Path) -> None:
     route = _route((0, 0), (500, 0))
 

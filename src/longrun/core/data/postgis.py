@@ -34,6 +34,7 @@ import shapely
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.frames import TAGS_COLUMN
+from longrun.core.data.street_names import sql_folded
 from longrun.core.geo.segments import corridor_polygon
 from longrun.core.routing.lts import (
     AADT_CONFLATED_COLUMN,
@@ -178,17 +179,25 @@ class PostGISLayerStore:
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._intersecting("ways", corridor_polygon(corridor).wkt)
 
-    def ways_named(self, corridor: Corridor, words: Sequence[str]) -> GeoDataFrame:
-        """The corridor's ways whose name or ref has every one of `words` in it somewhere."""
+    def ways_named(self, corridor: Corridor, words: Sequence[Sequence[str]]) -> GeoDataFrame:
+        """The corridor's ways whose name or ref has one of each of `words` in it somewhere."""
         table = self._require_table("ways")
-        # Full stops out and case aside, which is how the caller will compare what comes back.
-        said = "replace(lower(concat_ws(' ', tags->>'name', tags->>'ref')), '.', '')"
+        said, folds = sql_folded("concat_ws(' ', tags->>'name', tags->>'ref')")
+        # A name is folded once however many words it is held against.
+        having = " AND ".join(
+            "(" + " OR ".join(["strpos(said, %s) > 0"] * len(either)) + ")" for either in words
+        )
         return self._rows(
             f"SELECT way_id, tags, ST_AsBinary({GEOM_COLUMN}) AS wkb FROM {table} "
             f"WHERE ST_Intersects({GEOM_COLUMN}, ST_GeomFromText(%s, {WGS84}))"
-            + f" AND strpos({said}, %s) > 0" * len(words)
+            + (f" AND EXISTS (SELECT FROM (SELECT {said} OFFSET 0) way(said) WHERE {having})")
+            * bool(words)
             + " ORDER BY way_id",
-            [corridor_polygon(corridor).wkt, *(word.lower() for word in words)],
+            [
+                corridor_polygon(corridor).wkt,
+                *(folds if words else ()),
+                *(word for either in words for word in either),
+            ],
         )
 
     def ways_beside(self, lines: Any, reach_deg: float) -> GeoDataFrame:

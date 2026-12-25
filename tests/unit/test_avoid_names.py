@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from longrun.core.data.cache import STATIC_DAY, SqliteCache, args_hash
@@ -32,9 +33,9 @@ from longrun.core.routing.avoid import (
     MAX_AREA_KM2,
     MAX_STREET_KM,
     area_for,
-    own_rows,
     polygons_for_names,
 )
+from longrun.core.routing.street_match import own_rows
 
 START = datetime(2026, 3, 15, 7, 30)
 
@@ -58,8 +59,25 @@ def _ctx(tmp_path: Path, cache: SqliteCache) -> ScorerContext:
     )
 
 
-def _record(cache: SqliteCache, query: str, rows: list[dict[str, Any]]) -> None:
-    cache.put("nominatim.search", args_hash(geocode_args(query)), DAY, rows)
+#: The ground the runs below can use, a tenth of a degree outward: what a place is asked for in.
+VIEW = (-94.7, 39.0, -94.5, 39.1)
+
+
+def _record(cache: SqliteCache, query: str, rows: list[dict[str, Any]], view: Any = VIEW) -> None:
+    cache.put("nominatim.search", args_hash(geocode_args(query, viewbox=view)), DAY, rows)
+
+
+#: Beside the run, where the real one is: a match in another state is not the park meant.
+def _loose_park(**overrides: Any) -> dict[str, Any]:
+    return (
+        _row(
+            display_name="Loose Park",
+            lat="39.0333",
+            lon="-94.5953",
+            boundingbox=["39.0300", "39.0365", "-94.5985", "-94.5915"],
+        )
+        | overrides
+    )
 
 
 def _row(**overrides: Any) -> dict[str, Any]:
@@ -126,10 +144,10 @@ def test_an_extent_too_large_to_close_is_refused(
         _record(
             cache,
             "a whole expressway",
-            [_row(display_name="x", boundingbox=["37.0", "37.6", "-122.5", "-122.0"])],
+            [_row(display_name="x", boundingbox=["39.0", "39.6", "-94.9", "-94.4"])],
         )
         ctx = _ctx(tmp_path, cache)
-        areas, notes = polygons_for_names(["a whole expressway"], ctx)
+        areas, notes = polygons_for_names(["a whole expressway"], ctx, near=_near())
 
     assert areas == []
     assert notes and f"{MAX_AREA_KM2:g} km2" in notes[0]
@@ -147,7 +165,7 @@ def test_without_a_contact_string_nothing_is_fetched_and_the_variable_is_named(
 
     with SqliteCache(offline=True) as cache:
         ctx = _ctx(tmp_path, cache)
-        areas, notes = polygons_for_names(["El Camino Real"], ctx)
+        areas, notes = polygons_for_names(["El Camino Real"], ctx, near=_near())
 
     assert areas == []
     assert notes and USER_AGENT_ENV_VAR in notes[0]
@@ -161,7 +179,7 @@ def test_a_name_with_no_match_is_said_to_be_unhonoured(
     with SqliteCache() as cache:
         _record(cache, "nowhere at all", [])
         ctx = _ctx(tmp_path, cache)
-        areas, notes = polygons_for_names(["nowhere at all"], ctx)
+        areas, notes = polygons_for_names(["nowhere at all"], ctx, near=_near())
 
     assert areas == []
     assert notes and "not honoured" in notes[0]
@@ -177,9 +195,9 @@ def test_more_names_than_the_lookup_cap_says_how_many_went_unasked(
     names = [f"place {i}" for i in range(MAX_LOOKUPS_PER_PLAN + 3)]
     with SqliteCache() as cache:
         for name in names:
-            _record(cache, name, [_row()])
+            _record(cache, name, [_loose_park()])
         ctx = _ctx(tmp_path, cache)
-        areas, notes = polygons_for_names(names, ctx)
+        areas, notes = polygons_for_names(names, ctx, near=_near())
 
     assert len(areas) == MAX_LOOKUPS_PER_PLAN
     assert any("not looked up" in note for note in notes)
@@ -219,6 +237,13 @@ def _closes(areas: list[dict[str, Any]], edge: list[tuple[float, float]]) -> boo
         for area in areas
         if "multiply_by" not in area["properties"]
     )
+
+
+#: What a name nothing near the run has is answered with, on the sheet and everywhere else.
+NOT_FOUND = (
+    "avoid {0!r} was not honoured: no street called {0} was found near this route, "
+    "so it was not avoided"
+)
 
 
 def _near() -> list[Any]:
@@ -341,9 +366,9 @@ def test_one_name_in_several_towns_is_closed_in_all_and_said(tmp_path: Path) -> 
 def test_a_name_is_matched_the_way_a_runner_says_it(asked: str, called: str, same: bool) -> None:
     from shapely.geometry import LineString
 
-    shapes = [LineString([(-94.61, 39.03), (-94.61, 39.04)])]
+    shapes = np.array([LineString([(-94.61, 39.03), (-94.61, 39.04)])], dtype=object)
 
-    assert own_rows(asked, [{"name": called}], shapes)[0].tolist() == [same]
+    assert own_rows(asked, [{"name": called}], shapes).rows.tolist() == [same]
 
 
 def test_a_park_is_not_taken_for_the_street_named_after_it(
@@ -352,21 +377,63 @@ def test_a_park_is_not_taken_for_the_street_named_after_it(
     monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
     _ways(tmp_path, [("Loose Park Drive", None, [(-94.6100, 39.0300), (-94.6100, 39.0400)])])
     with SqliteCache() as cache:
-        _record(cache, "Loose Park", [_row(display_name="Loose Park")])
+        _record(cache, "Loose Park", [_loose_park()])
         ctx = _ctx(tmp_path, cache)
         areas, notes = polygons_for_names(["Loose Park"], ctx, near=_near())
 
-    assert len(areas) == 1 and notes == []
+    assert len(areas) == 1
+    assert notes == ["avoid 'Loose Park': closed whole, as a place and not a street: Loose Park"]
     assert any(entry.source == SOURCE for entry in ctx.coverage.entries)
 
 
-def test_a_street_is_matched_by_its_ref_as_well_as_its_name(tmp_path: Path) -> None:
-    _ways(tmp_path, [("Mission Road", "K 10", [(-94.6100, 39.0300), (-94.6100, 39.0400)])])
-
+@pytest.mark.parametrize(
+    ("asked", "ref", "closed"),
+    [
+        ("k 10", "K 10", "K 10"),
+        ("K-10", "US 69;K 10", "K 10"),
+        ("Highway 19", "MO 19", "MO 19"),
+        ("Highway 19", "MO 119", None),
+        ("Route 106", "MO 106", "MO 106"),
+        ("MO 19", "AR 19", None),
+        ("US 71", "MO 71", None),
+        ("US-71", "US 71", "US 71"),
+        ("I-35", "I 35", "I 35"),
+        ("I-35", "US 35", None),
+        ("Highway 71", "US 71 Business", None),
+        ("US 71 Business", "US 71 Business", "US 71 Business"),
+    ],
+)
+def test_a_road_with_a_number_is_matched_by_its_ref(
+    tmp_path: Path, asked: str, ref: str, closed: str | None
+) -> None:
+    """ "Highway 19" is the ref "MO 19" on a way called something else, or nothing. It matched no
+    name, and the geocoder closed a Highway 19 in Kazakhstan."""
+    line = [(-94.6100, 39.0300), (-94.6100, 39.0400)]
+    _ways(tmp_path, [("South Walnut Street", ref, line)])
     with SqliteCache(offline=True) as cache:
-        areas, notes = polygons_for_names(["k 10"], _ctx(tmp_path, cache), near=_near())
+        areas, notes = polygons_for_names([asked], _ctx(tmp_path, cache), near=_near())
 
-    assert len(areas) == 1 and "Mission Road (1 piece)" in notes[0]
+    assert _closes(areas, line) is (closed is not None)
+    if closed is None:
+        assert notes == [NOT_FOUND.format(asked)]
+    else:
+        assert notes[0].endswith(f"not to crossing it: {closed} (1 piece)")
+
+
+def test_a_road_that_has_only_a_number_can_be_opened_where_there_is_no_other(
+    tmp_path: Path,
+) -> None:
+    """Most of a state road has a ref and no name. Closed under an empty one, the only road out of
+    a town in the Ozarks was not among the streets a plan may open, and there was no plan."""
+    from longrun.core.routing.avoid import closed_streets, loosened
+
+    line = [(-94.6100, 39.0300), (-94.6100, 39.0400)]
+    _ways(tmp_path, [("", "MO 19", line)])
+    with SqliteCache(offline=True) as cache:
+        areas, _ = polygons_for_names(["Highway 19"], _ctx(tmp_path, cache), near=_near())
+
+    assert _closes(areas, line) and closed_streets(areas) == ["Highway 19"]
+    assert not _closes(loosened(areas, ["Highway 19"], near=_near(), within_m=None), line)
 
 
 def test_a_name_no_street_near_the_run_has_goes_to_the_geocoder(
@@ -377,12 +444,125 @@ def test_a_name_no_street_near_the_run_has_goes_to_the_geocoder(
     _ways(tmp_path, [("Main Street", None, [(-94.6100, 39.0300), (-94.6100, 39.0400)])])
 
     with SqliteCache() as cache:
-        _record(cache, "Loose Park", [_row(display_name="Loose Park")])
+        _record(cache, "Loose Park", [_loose_park()])
         ctx = _ctx(tmp_path, cache)
         areas, notes = polygons_for_names(["Loose Park"], ctx, near=_near())
 
-    assert len(areas) == 1 and notes == []
+    assert len(areas) == 1
+    assert notes == ["avoid 'Loose Park': closed whole, as a place and not a street: Loose Park"]
     assert any(entry.source == SOURCE for entry in ctx.coverage.entries)
+
+
+@pytest.mark.parametrize("asked", ["Broadway", "Broadway Boulevard", "Highway 19"])
+def test_a_place_of_that_name_in_another_country_is_not_called_avoided(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asked: str
+) -> None:
+    """The geocoder's best Broadway was in Melbourne and its best Highway 19 in Kazakhstan. Each
+    was closed there, and the plan said it stayed off the street it still ran along."""
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
+    far = _row(
+        lat="-37.8931",
+        lon="144.6200",
+        boundingbox=["-37.8957", "-37.8905", "144.6194", "144.6207"],
+    )
+    _ways(tmp_path, [("Main Street", None, [(-94.6100, 39.0300), (-94.6100, 39.0400)])])
+    with SqliteCache() as cache:
+        for view in (VIEW, None):  # Whether or not the geocoder kept to where it was asked.
+            _record(cache, asked, [far], view)
+        areas, notes = polygons_for_names([asked], _ctx(tmp_path, cache), near=_near())
+
+    assert areas == []
+    assert notes == [NOT_FOUND.format(asked)]
+
+
+def test_the_nearer_of_two_places_is_the_one_meant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The geocoder ranks by its own idea of importance and is not told where the run is."""
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
+    box = ["39.0650", "39.0660", "-94.6000", "-94.5990"]
+    other = _loose_park(display_name="Loose Park, further", lat="39.0655", boundingbox=box)
+    with SqliteCache() as cache:
+        _record(cache, "Loose Park", [other, _loose_park()])
+        _, notes = polygons_for_names(["Loose Park"], _ctx(tmp_path, cache), near=_near())
+
+    assert notes[0].endswith(": Loose Park")
+
+
+def test_with_no_streets_loaded_the_plan_says_that_is_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
+    with SqliteCache() as cache:
+        _record(cache, "Ward Parkway", [])
+        _, notes = polygons_for_names(["Ward Parkway"], _ctx(tmp_path, cache), near=_near())
+        nowhere, unplaced = polygons_for_names(["Ward Parkway"], _ctx(tmp_path, cache))
+
+    assert notes == [NOT_FOUND.format("Ward Parkway") + " (no map of the streets here is loaded)"]
+    assert nowhere == [] and "was not honoured" in unplaced[0]
+
+
+#: Broadway and its frontage road, 15 m away; one of the same name that leaves it; and the street
+#: a block over.
+DIVIDED = {
+    "Broadway": [(-94.6100, 39.0300), (-94.6100, 39.0400)],
+    "Broadway Frontage Road Northbound": [(-94.60983, 39.0310), (-94.60983, 39.0390)],
+    "Broadway Service Road": [(-94.6060, 39.0310), (-94.6060, 39.0390)],
+    "Central Street": [(-94.6090, 39.0300), (-94.6090, 39.0400)],
+}
+
+
+@pytest.mark.parametrize("asked", ["Broadway", "North Broadway"])
+def test_a_frontage_road_is_part_of_the_street_it_runs_beside(tmp_path: Path, asked: str) -> None:
+    """Commonwealth Avenue in Boston: its frontage road was closed for being close, and that
+    road's own far sidewalk, 25 m from the avenue's middle, was not. 855 m were run on it, and
+    the sheet did not list them."""
+    outer = [(-94.60974, 39.0320), (-94.60974, 39.0380)]
+    _ways(tmp_path, [(name, None, line) for name, line in DIVIDED.items()] + [("", None, outer)])
+    with SqliteCache(offline=True) as cache:
+        areas, notes = polygons_for_names([asked], _ctx(tmp_path, cache), near=_near())
+
+    closed = {name for name, line in DIVIDED.items() if _closes(areas, line)}
+    assert closed == {"Broadway", "Broadway Frontage Road Northbound"}
+    assert _closes(areas, outer)
+    assert "Broadway (1 piece) and Broadway Frontage Road" in notes[0]
+
+
+#: As in Kansas City: the runner's own is signed without the West, and Independence has one with.
+WALNUT = [(-94.6100, 39.0300), (-94.6100, 39.0400)]
+INDEPENDENCE = [(-94.4200, 39.0900), (-94.4200, 39.1000)]
+
+
+def test_the_street_beside_the_run_is_meant_before_its_namesake_far_away(tmp_path: Path) -> None:
+    """A 60 km loop closed a West Walnut Street two towns away, left open the Walnut Street it
+    started on, and said "closed: Walnut Street"."""
+    _ways(tmp_path, [("Walnut Street", None, WALNUT), ("West Walnut Street", None, INDEPENDENCE)])
+    with SqliteCache(offline=True) as cache:
+        ctx = _ctx(tmp_path, cache)
+        look = {"near": _near(), "reach_m": 30_000.0}
+        areas, notes = polygons_for_names(["West Walnut Street"], ctx, **look)
+
+    assert _closes(areas, WALNUT) and not _closes(areas, INDEPENDENCE)
+    assert notes == [
+        "avoid 'West Walnut Street': no street near this run is called West Walnut Street. The one "
+        "whose name differs only by the direction is closed to running along it, not to crossing "
+        "it: Walnut Street (1 piece)"
+    ]
+
+
+def test_a_street_only_found_far_from_the_run_is_said_to_be_far(tmp_path: Path) -> None:
+    _ways(tmp_path, [("Main Street", None, WALNUT), ("West Walnut Street", None, INDEPENDENCE)])
+    with SqliteCache(offline=True) as cache:
+        ctx = _ctx(tmp_path, cache)
+        look = {"near": _near(), "reach_m": 30_000.0}
+        areas, notes = polygons_for_names(["West Walnut Street"], ctx, **look)
+        # The line went there, and is looked along: it is as far from where the runner starts.
+        wide = [*_near(), *(type(_near()[0])(lat=lat, lon=lon) for lon, lat in INDEPENDENCE)]
+        _, again = polygons_for_names(["West Walnut Street"], ctx, near=wide, home=_near())
+
+    assert _closes(areas, INDEPENDENCE), "closed in case the line goes there"
+    far = "no street of that name is within 3 km of the run's own points. The nearest is 15 km"
+    assert far in notes[0] and far in again[0]
 
 
 def test_a_street_too_long_to_close_is_refused_by_name_with_its_size(tmp_path: Path) -> None:
@@ -429,7 +609,7 @@ def test_a_recorded_place_replays_without_a_contact_string(
 
     monkeypatch.delenv(USER_AGENT_ENV_VAR, raising=False)
     with SqliteCache() as cache:
-        _record(cache, "El Camino Real", [_row()])
+        _record(cache, "El Camino Real", [_row()], view=None)
         found = geocode("El Camino Real", _ctx(tmp_path, cache))
 
     assert found.reason is None

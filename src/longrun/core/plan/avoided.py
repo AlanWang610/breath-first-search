@@ -28,21 +28,22 @@ from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.frames import frame_tags
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.geo.projections import local_crs, transformer_to
-from longrun.core.geo.segments import corridor
+from longrun.core.geo.segments import corridor, corridor_polygon
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.routing import RoutingPolicy
 from longrun.core.routing.avoid import (
     NAME_SEARCH_M,
     closed_streets,
+    ground,
     loosened,
-    own_rows,
     polygons_for_names,
     without_streets,
 )
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.hills import CheckedHills
 from longrun.core.routing.street_block import RUN_M, steps_beside
+from longrun.core.routing.street_match import BESIDE_M, own_rows
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable, Sequence
@@ -53,10 +54,6 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.request import PlanRequest
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.routing.base import CostingModel, Router
-
-#: How far from the street's centreline its own sidewalk can be. A little more than what is
-#: closed, so what the closing missed is still seen.
-BESIDE_M = 25.0
 
 #: Steps along the street less than this apart are one stretch of it: a curb ramp, the kink of
 #: a driveway, the crosswalk of a side street that the line follows askew.
@@ -120,7 +117,13 @@ def _named(
             f"{AVOID_SAID}{name!r} was not honoured: there was no map to look it up on"
             for name in request.avoid_names
         ]
-    return polygons_for_names(request.avoid_names, ctx, near=near, reach_m=reach_m(request))
+    return polygons_for_names(
+        request.avoid_names,
+        ctx,
+        near=near,
+        reach_m=reach_m(request),
+        home=_around(request, None),
+    )
 
 
 def _around(request: PlanRequest, line: Route | None) -> list[LatLon]:
@@ -195,14 +198,23 @@ def _touched(line: Route, areas: Sequence[dict[str, Any]]) -> tuple[int, int]:
 
 
 def _draw_or_open(pad: Scratchpad, draw: Callable[[list[dict[str, Any]] | None], Route]) -> Route:
-    """The line with every named street closed, or with the ones in the way opened.
+    line, pad.policy = open_if_shut(pad.policy, _around(pad.request, None), draw)
+    return line
+
+
+def open_if_shut[T](
+    kept: RoutingPolicy,
+    points: Sequence[LatLon],
+    draw: Callable[[list[dict[str, Any]] | None], T],
+) -> tuple[T, RoutingPolicy]:
+    """What `draw` gives with every named street closed, or with the ones in the way opened,
+    and the policy it was drawn under. `draw` raises `NoRouteError` where there is no line.
 
     A street is in the way when there is no line with it alone closed. It is opened near the
-    run's own points first, and all along only when that is not enough.
+    run's own `points` first, and all along only when that is not enough.
     """
-    kept = pad.policy
     try:
-        return draw(kept.areas)
+        return draw(kept.areas), kept
     except NoRouteError as exc:
         failed = exc
     names = closed_streets(kept.avoid_polygons)
@@ -218,7 +230,6 @@ def _draw_or_open(pad: Scratchpad, draw: Callable[[list[dict[str, Any]] | None],
         return False
 
     shut = names if len(names) == 1 else [name for name in names if shuts(name)] or names
-    points = _around(pad.request, None)
     ways: list[tuple[list[str], float | None]] = [(shut, OPENED_NEAR_M), (shut, None)]
     if shut != names:
         ways.append((names, None))
@@ -231,8 +242,7 @@ def _draw_or_open(pad: Scratchpad, draw: Callable[[list[dict[str, Any]] | None],
         except NoRouteError:
             continue
         said = _opened_said(opened, within)
-        pad.policy = kept.model_copy(update={"avoid_polygons": areas, "opened": said})
-        return line
+        return line, kept.model_copy(update={"avoid_polygons": areas, "opened": said})
     raise failed
 
 
@@ -284,8 +294,9 @@ def along_avoided(route: Route, names: Sequence[str], layers: LayerStore | None)
     out = []
     for name, runs in _runs_by_name(route, names, layers):
         total = sum(length for _, length in runs)
-        where = ", ".join(f"{at / 1000:.1f}" for at, _ in runs[:5])
-        more = f" and {len(runs) - 5} more" if len(runs) > 5 else ""
+        at = list(dict.fromkeys(f"{start / 1000:.1f}" for start, _ in runs))
+        where = ", ".join(at[:5])
+        more = f" and {len(at) - 5} more" if len(at) > 5 else ""
         out.append(
             f"{total:.0f} m of this route run along {name}, which you asked to avoid, "
             f"from km {where}{more}."
@@ -309,9 +320,14 @@ def _runs_by_name(
         return []
     tags = frame_tags(ways, only=("name", "ref"))
     shapes = ways.geometry.to_numpy()
+    # As a name was looked up when the line was drawn: what is near its ends comes first.
+    first, last = route.points[0], route.points[-1]
+    ends = corridor_polygon(
+        ground([LatLon(lat=p.lat, lon=p.lon) for p in (first, last)], NAME_SEARCH_M)
+    )
     out = []
     for name in names:
-        rows, _ = own_rows(name, tags, shapes)
+        rows = own_rows(name, tags, shapes, near=ends).rows
         if rows.any() and (runs := _runs(route, shapes[rows])):
             out.append((name, runs))
     return out
@@ -373,6 +389,7 @@ __all__ = [
     "cost_of_avoiding",
     "draw_staying_off",
     "metres_along",
+    "open_if_shut",
     "policy_for",
     "price_avoiding",
     "reach_m",

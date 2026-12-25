@@ -945,6 +945,21 @@ def test_a_reroute_stays_off_the_streets_the_plan_was_to_stay_off(
     assert any("run along Main Street, which you asked" in w for w in after.warnings)
 
 
+def test_a_reroute_says_a_street_that_is_not_there_was_not_avoided(
+    client: Any, runner: Any, routable: Path, tmp_path: Path
+) -> None:
+    _main_street(tmp_path)
+    _name(routable, "Highway 19")
+
+    job = _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+
+    said = "no street called Highway 19 was found near this route, so it was not avoided"
+    assert any(said in event.message for event in runner.events(job))
+    shown = client.get("/api/plans/editable").json()
+    assert any(said in note for note in shown["manifest"]["degradation"])
+    assert not any(asked["avoid_polygons"] for asked in _DrawingRouter.asked)
+
+
 def test_a_reroute_opens_a_street_the_start_is_shut_in_by_and_the_sheet_says_so(
     client: Any, runner: Any, routable: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
