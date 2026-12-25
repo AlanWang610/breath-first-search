@@ -64,6 +64,13 @@ a later edit that went to Woodland Avenue ran 1.9 km along it. An edit that draw
 one that fails a check, as `repair`, `refresh` and `edit` do. A script that wants to stop on a
 failed check reads `verify` in `plan.json`. The other codes are in the README.
 
+**What comes before the other warnings stands above the distance too** (added when the branches were merged).
+On a printed sheet the Warnings come after the turns: `MADE OFFLINE` was on line 492 of 605. So the Summary
+of both sheets begins with whatever `closed_first` puts before other warnings, in that order: made offline,
+closed ground, a road said to be closed, heat nobody read, each check that failed. A line over 200 characters
+is cut there and says that the whole of it is under Warnings, where all of them stay. `DO NOT RUN` is never
+cut. A plan with none of them has the Summary it had.
+
 ## What would make us revisit it
 
 A runner who is taken off a street they did not mean, because the one they did mean is not on the

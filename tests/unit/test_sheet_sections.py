@@ -36,7 +36,11 @@ from longrun.core.models.plan import (
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.pipeline import record_spend
 from longrun.core.plan.warnings import (
+    CHECK_SAID,
     CLOSED_SAID,
+    HEAT_SAID,
+    OFFLINE_SAID,
+    SHUT_SAID,
     closed_first,
     closed_to_runners,
     explicit_warnings,
@@ -171,7 +175,8 @@ def test_heat_nobody_read_is_said_before_the_flags_and_among_the_warnings(
         if said is None:
             assert "HEAT WAS NOT CHECKED" not in sheet
         else:
-            assert said in flags[:200] and sheet.count("HEAT WAS NOT CHECKED") == 2
+            # Above the distance, before the flags and under Warnings.
+            assert said in flags[:200] and sheet.count("HEAT WAS NOT CHECKED") == 3
             assert "unknown, not cool" in flags and "no hours then" in flags
             assert "some hours calm" not in " ".join(warnings), "a reading is made without wind"
     assert len(warnings) == (0 if said is None else 1)
@@ -212,6 +217,60 @@ def test_a_line_on_ground_nobody_may_run_on_says_so_before_anything_else() -> No
     assert with_more.warnings[0] == first
     listed = render_markdown(with_more, pacing_caveats=[caveat]).partition("## Warnings")[2]
     assert listed.index(first) < listed.index(caveat) < listed.index("This run got longer")
+
+
+def _summaries(plan: Plan) -> tuple[str, str]:
+    """What stands above the distance: the markdown sheet's and the page's."""
+    markdown = render_markdown(plan).partition("## Summary")[2].partition("\n## ")[0]
+    return markdown, render_html(plan).partition("<h1>")[2].partition("<h2>")[0]
+
+
+def test_what_comes_before_other_warnings_is_above_the_distance_too() -> None:
+    """MADE OFFLINE was on line 492 of the sheet, below the turns."""
+    motorway = Flag(
+        scorer="legality",
+        segment_id="s00001",
+        kind=FlagKind.HARD,
+        tier=Tier.SAFETY,
+        severity=1.0,
+        reason_code="motorway",
+        detail="motorway",
+    )
+    results = [ScorerResult(name="legality", flags=[motorway])]
+    [closed] = closed_to_runners(results, SEGMENTS)
+    long = f"{SHUT_SAID} while you are on it: km 1.0, {'Construction of a bridge, ' * 20}shut."
+    whole = [
+        f"{OFFLINE_SAID} from before.",
+        closed,
+        long,
+        f"{HEAT_SAID}: no weather was read.",
+        f"{CHECK_SAID}7, the distance asked for: 2 km short.",
+        f"{CHECK_SAID}8, no dangerous crossing: at km 1.2.",
+    ]
+    # Whatever order a stored plan has them in, and beside whatever else.
+    mixed = ["Sidewalk data is missing.", *whole[3:], *whole[:3]]
+    plan = _plan(results=results, warnings=mixed)
+    for sheet in (render_markdown(plan), render_html(plan)):
+        assert all(sheet.index(line[:60]) < sheet.index("Distance") for line in whole)
+        assert long in sheet, "the whole of it is under Warnings"
+    for above in _summaries(plan):
+        at = [above.index(line[:60]) for line in whole]
+        assert at == sorted(at)
+        assert all(line in above for line in whole if line != long)
+        assert all(above.count(line[:60]) == 1 for line in whole)
+        assert "Sidewalk" not in above and long not in above
+        cut = above[at[2] :].partition("**")[0].partition("</p>")[0]
+        assert cut.endswith(" … (in full under Warnings, below)") and len(cut) <= 200
+    markdown = _summaries(plan)[0]
+    bold = [line for line in markdown.splitlines() if line.startswith("**")]
+    assert len(bold) == len(whole) and all(line.endswith("**") for line in bold)
+
+
+def test_a_plan_with_nothing_of_that_sort_has_the_summary_it_had() -> None:
+    plain, warned = _plan(), _plan(warnings=["Sidewalk data is missing.", "Checks not made: 2."])
+    assert _summaries(plain)[0] == _summaries(warned)[0]
+    assert _summaries(plain)[0].startswith("\n\n- Distance: 2.0 km\n")
+    assert all('class="urgent"' not in render_html(plan) for plan in (plain, warned))
 
 
 _CLOSED = f"{CLOSED_SAID} Part of it is closed to people on foot: "

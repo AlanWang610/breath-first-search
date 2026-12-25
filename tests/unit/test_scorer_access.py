@@ -24,6 +24,7 @@ from longrun.core.models.features import Feature, FeatureSet, JurisdictionAnswer
 from longrun.core.models.geometry import Route
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.models.profile import PreferenceProfile
+from longrun.core.plan.warnings import CLOSED_SAID, closed_first
 from longrun.core.scorers import access_hours as ah
 from longrun.core.scorers import closures as cl
 from longrun.core.scorers import trail_status as ts
@@ -1170,6 +1171,9 @@ def test_a_road_shut_along_the_line_that_may_not_fail_it_is_not_passed_over(
     (warning,) = warnings
     assert warning.startswith("This line runs along a road said to be closed while you are on it:")
     assert said in warning
+    # In the words it is put in order by: right after DO NOT RUN, before heat and the checks.
+    others = ["Failed check 7, x.", "HEAT WAS NOT CHECKED: x.", CLOSED_SAID, "Sidewalks."]
+    assert closed_first([*others, warning])[:2] == [CLOSED_SAID, warning]
 
 
 @pytest.mark.parametrize(

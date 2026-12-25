@@ -114,6 +114,10 @@ _DRIVE_WITHIN_M = 400.0
 _AT_THE_END_M = 25.0
 _PRIVATE = frozenset({"access_private", "foot_private"})
 
+#: How long one of the lines above the distance may be, and how one that was cut ends.
+_ONE_LINE = 200
+_CUT = " … (in full under Warnings, below)"
+
 #: Shorter than this, kilometres to one place say nothing: "km 0.0 to 0.0".
 _IN_METRES_M = 100.0
 
@@ -135,12 +139,36 @@ OFFLINE_SAID = "MADE OFFLINE:"
 def closed_first(warnings: Iterable[str]) -> list[str]:
     """Warnings with how old they are first, then closed ground, then a road that is said to
     be shut, then heat that nobody read, then the checks that failed, whoever added theirs last."""
-    first = (OFFLINE_SAID, CLOSED_SAID, SHUT_SAID, HEAT_SAID, CHECK_SAID)
+    first = _said_first()
 
     def place(text: str) -> int:
         return next((at for at, said in enumerate(first) if text.startswith(said)), len(first))
 
     return sorted(warnings, key=place)
+
+
+def _said_first() -> tuple[str, ...]:
+    return (OFFLINE_SAID, CLOSED_SAID, SHUT_SAID, HEAT_SAID, CHECK_SAID)
+
+
+def in_the_summary(plan: Plan) -> list[str]:
+    """What goes above the distance and the finish time: whatever comes before other warnings.
+
+    The Warnings are the fifteenth heading of the markdown sheet, five hundred lines down. Closed
+    ground is said here in full, as read from the results. The others are cut to a line, and the
+    whole of each is under Warnings.
+    """
+    said = [text for text in plan.warnings if text.startswith(_said_first())]
+    rest = [_in_a_line(text) for text in said if not text.startswith(CLOSED_SAID)]
+    return closed_first([*closed_to_runners(plan.results, plan.segments), *dict.fromkeys(rest)])
+
+
+def _in_a_line(text: str) -> str:
+    line = " ".join(text.split())
+    if len(line) <= _ONE_LINE:
+        return line
+    cut = line[: _ONE_LINE - len(_CUT)].rpartition(" ")[0]
+    return f"{cut.rstrip(' ,;:.(')}{_CUT}"
 
 
 def made_offline(ctx: ScorerContext) -> list[str]:
@@ -715,6 +743,7 @@ __all__ = [
     "explicit_warnings",
     "failed_checks",
     "heat_unread",
+    "in_the_summary",
     "kept_line",
     "less_checked",
     "made_offline",

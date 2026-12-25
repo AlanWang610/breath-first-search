@@ -26,7 +26,7 @@ from longrun.core.models.plan import Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.unverified import unverified_in
-from longrun.core.plan.warnings import closed_first, kept_line
+from longrun.core.plan.warnings import closed_first, in_the_summary, kept_line
 from longrun.core.verify.checks import gap_indices
 
 WORST_N = 5
@@ -211,10 +211,8 @@ def sections(
 
 
 def _summary_section(plan: Plan, elevation: ElevationProfile | None) -> list[str]:
-    from longrun.core.plan.warnings import closed_to_runners
-
     out = ["## Summary", ""]
-    out += [f"**{line}**\n" for line in closed_to_runners(plan.results, plan.segments)]
+    out += [f"**{line}**\n" for line in in_the_summary(plan)]
     out.append(f"- Distance: {plan.route.length_m / 1000:.1f} km")
     if elevation and elevation.has_elevation:
         out.append(f"- Gain / loss: {elevation.gain_m:.0f} m / {elevation.loss_m:.0f} m")

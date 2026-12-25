@@ -290,7 +290,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | Bailout and crew points with times | met | SF, BOS |
 | Cue sheet | met | LIVE: every turn names its street or its kind of way (footpath, sidewalk along ...). 62% to 78% of those in a city have no street name of their own, being on footways |
 | Coverage, with confidence | met | SF |
-| Warnings | met | LIVE: pacing, sidewalks, who was not asked, a safer way left for its length |
+| Warnings | met | LIVE: pacing, sidewalks, who was not asked, a safer way left for its length. Those that say whether to run it at all are above the distance too (ADR 0117): `test_sheet_sections.py` |
 | Manifest | met | SF |
 | Stored plan for later refresh and diff | met | EDIT |
 

@@ -98,6 +98,7 @@ h3 { font-size: 14px; margin: 18px 0 6px; color: var(--muted);
 .sub { color: var(--muted); margin: 0 0 24px; }
 .closed { border: 2px solid var(--safety); border-radius: 6px; padding: 10px 14px;
           margin: 0 0 16px; font-weight: 650; }
+.urgent { font-weight: 650; margin: 0 0 8px; }
 .facts { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 8px; padding: 0; list-style: none; }
 .facts li { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px;
             padding: 8px 12px; min-width: 130px; }
@@ -728,7 +729,7 @@ def render_html(plan: Plan, pacing_caveats: list[str] | None = None) -> str:
 <body><main>
 <h1>{_e(title)}</h1>
 <p class="sub">{_e(plan.request.date)} · plan <code>{_e(plan.id)}</code></p>
-{_closed(plan)}
+{_said_first(plan)}
 {_facts(plan)}
 {html_of(words["inferred"])}
 
@@ -789,12 +790,16 @@ Map drawn by MapLibre GL JS (BSD 3-Clause), carried in this file.</footer>
 """
 
 
-def _closed(plan: Plan) -> str:
-    """Before the distance and the finish time, which are of a run nobody should make."""
-    from longrun.core.plan.warnings import closed_to_runners
+def _said_first(plan: Plan) -> str:
+    """Before the distance and the finish time, which are of a run nobody may want to make."""
+    from longrun.core.plan.warnings import CLOSED_SAID, in_the_summary
 
-    said = closed_to_runners(plan.results, plan.segments)
-    return "".join(f'<p class="closed" role="alert">{_e(line)}</p>' for line in said)
+    return "".join(
+        f'<p class="closed" role="alert">{_e(line)}</p>'
+        if line.startswith(CLOSED_SAID)
+        else f'<p class="urgent">{_e(line)}</p>'
+        for line in in_the_summary(plan)
+    )
 
 
 def _place_legend(plan: Plan) -> str:
