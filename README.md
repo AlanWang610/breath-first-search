@@ -40,6 +40,8 @@ with the reason on the sheet (ADR 0069).
 
 `python tests/bench/long_runs.py` times real plans of 20 to 100 km against the live routers and
 exits 1 when one takes over 180 s (ADR 0091). `--list` names the runs.
+`python tests/bench/supplied_lines.py` repairs the lines kept beside it and says how each one's
+length and dangerous places changed (ADR 0097).
 
 What is **not** here, stated because a status line that only lists successes is the same
 failure in a new costume:

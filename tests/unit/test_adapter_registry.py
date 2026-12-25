@@ -582,7 +582,7 @@ def test_a_missing_key_is_skipped_for_free_and_falls_through(registry_factory: A
     found = registry.fetch("closures", [MISSOURI], None, DAY)
     assert found.answers[0].checked and found.answers[0].tier == 3
     assert found.answers[0].attempts[0].outcome == "skipped"
-    assert registry._fetches == {"closures": 1}, "only the portal's fetch is counted"
+    assert registry._budget.fetches_used == {"closures": 1}, "only the portal's fetch is counted"
 
 
 def test_a_ceiling_ends_a_ladder_and_says_so_in_the_manifest() -> None:
@@ -591,7 +591,7 @@ def test_a_ceiling_ends_a_ladder_and_says_so_in_the_manifest() -> None:
     budget = Budget()
     modot = FakeAdapter(name="wzdx.modot", jurisdictions=("tiger:state:29",))
     registry = AdapterRegistry(SqliteCache(), budget, adapters=[modot])
-    registry._fetches["closures"] = MAX_ADAPTER_FETCHES
+    registry._budget.fetches_used["closures"] = MAX_ADAPTER_FETCHES
     found = registry.fetch("closures", [MISSOURI], None, DAY)
     assert "ceiling" in (found.answers[0].reason or "")
     assert "tier 4" not in (found.answers[0].reason or "")
@@ -633,14 +633,14 @@ def test_the_same_question_twice_is_one_fetch(registry_factory: Any) -> None:
         registry.fetch("closures", [MISSOURI], corridor, DAY)
     assert len(feed.calls) == 1, "a statewide feed does not depend on the corridor"
     assert len(portal.calls) == 2, "a bounding-box source does, and is asked per corridor"
-    assert registry._fetches == {"closures": 3}
+    assert registry._budget.fetches_used == {"closures": 3}
 
 
 def test_one_kind_exhausting_its_ceiling_leaves_another_alone(registry_factory: Any) -> None:
     registry = registry_factory(
         FakeAdapter(name="portal.nps", jurisdictions=("tiger:state:29",), kind="trail_status")
     )
-    registry._fetches["closures"] = MAX_ADAPTER_FETCHES
+    registry._budget.fetches_used["closures"] = MAX_ADAPTER_FETCHES
     found = registry.fetch("trail_status", [MISSOURI], None, DAY)
     assert found.answers[0].checked
 
@@ -654,7 +654,7 @@ def test_the_null_extractor_spends_nothing(registry_factory: Any) -> None:
     registry = registry_factory()
     found = registry.fetch("closures", js, None, DAY)
     assert not any("ceiling" in (a.reason or "") for a in found.answers)
-    assert registry._fetches == {}
+    assert registry._budget.fetches_used == {}
 
 
 def test_an_extractor_that_raises_is_a_reason_not_a_crash(registry_factory: Any) -> None:
@@ -758,6 +758,21 @@ def test_adapters_for_says_whether_a_claimant_can_be_asked(registry_factory: Any
     infos = {i.name: i for i in registry_factory(keyed, open_feed).adapters_for("closures", KCMO)}
     assert not infos["wzdx.keyed"].key_present
     assert infos["wzdx.open"].key_present
+
+
+def test_each_line_scored_in_one_context_has_its_own_fetches() -> None:
+    """Three alternatives of one stretch shared sixteen fetches, and the last was asked about
+    with what the others had left."""
+    budget = Budget()
+    feeds = [
+        FakeAdapter("a.first", ("tiger:state:29",)),
+        FakeAdapter("b.next", ("tiger:state:20",)),
+    ]
+    registry = AdapterRegistry(SqliteCache(), budget, adapters=feeds, max_fetches=1)
+    assert registry.fetch("closures", [MISSOURI], None, DAY).answers[0].checked
+    assert not registry.fetch("closures", [KANSAS], None, DAY).answers[0].checked
+    budget.restart()
+    assert registry.fetch("closures", [KANSAS], None, DAY).answers[0].checked
 
 
 def test_an_adapter_that_does_not_reach_the_corridor_is_not_asked_or_charged() -> None:

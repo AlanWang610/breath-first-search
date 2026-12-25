@@ -9,11 +9,11 @@ move it, so every stretch in the stored plan is measured along the line that pla
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Literal
+from collections.abc import Mapping, Sequence
+from typing import Literal, NamedTuple
 
 from longrun.core.models.geometry import Route, RoutePoint
-from longrun.core.models.measurement import Flag, ScorerResult
+from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.plan import Alternative, Attempt
 from longrun.core.plan.diff import not_compared, place_along, route_diff, score_deltas
 
@@ -24,20 +24,32 @@ _LETTERS = "BCDEFGHIJKLMNOPQRSTUVWXYZ"
 Scored = tuple[str, Route, Sequence[ScorerResult]]
 
 
-def alternative(option: str, kept: Scored, other: Scored) -> Alternative | None:
+class Aside(NamedTuple):
+    """Why a line was left although it may be the safer one, and the flagged ground it leaves."""
+
+    why: Literal["length", "target"]
+    goes_round: list[tuple[float, float]]
+
+
+def alternative(
+    option: str, kept: Scored, other: Scored, aside: Aside | None = None
+) -> Alternative | None:
     """`other` as an option beside `kept`, or `None` when it is the same line."""
     _, line, results = kept
     label, route, theirs = other
     points = _stretch(route, line)
     if not points:
         return None
+    scored = aside is None or aside.why != "target"
     return Alternative(
         option=option,
         label=label,
         points=points,
         length_delta_m=route.length_m - line.length_m,
-        score_deltas=score_deltas(results, theirs),
-        not_compared=not_compared(results, theirs),
+        score_deltas=score_deltas(results, theirs) if scored else [],
+        not_compared=not_compared(results, theirs) if scored else [],
+        aside=None if aside is None else aside.why,
+        goes_round=[] if aside is None else aside.goes_round,
     )
 
 
@@ -49,22 +61,31 @@ def attempt(
     kept: Scored,
     passed_over: Sequence[Scored] = (),
     flag: Flag | None = None,
-    too_long: bool = False,
+    why: tuple[str, str] | None = None,
+    tier: Tier | None = None,
+    aside: Mapping[str, Aside] | None = None,
 ) -> Attempt:
     """One round's record, measured along the line that was kept.
 
     `span` is the flagged stretch on the line as it was. When an alternative was adopted the
     stretch is the one that replaced it, since the flagged ground may be off the line now.
-    `too_long`: the first of `passed_over` was better, and set aside for its length.
+    `why` is the scorer and code where no flag says. `aside` is which of `passed_over`, by
+    label, were left for their length or for the distance asked for.
     """
+    aside = aside or {}
     options: list[Alternative] = []
     for each in passed_over:
-        option = alternative(_LETTERS[len(options)], kept, each)
+        option = alternative(_LETTERS[len(options)], kept, each, aside.get(each[0]))
         if option is not None:
             options.append(option)
     # A router that hands back the line it was asked to improve on has offered nothing.
-    outcome: Literal["rerouted", "kept", "too_long", "no_alternative"]
-    outcome = "no_alternative" if not options else "too_long" if too_long else "kept"
+    outcome: Literal["rerouted", "kept", "too_long", "off_target", "no_alternative"]
+    if not options:
+        outcome = "no_alternative"
+    elif any(option.aside == "length" for option in options):
+        outcome = "too_long"
+    else:
+        outcome = "off_target" if all(o.aside == "target" for o in options) else "kept"
     start, end = span
     if kept[0] != "original":
         outcome = "rerouted"
@@ -72,13 +93,17 @@ def attempt(
         moved = route_diff(kept[1], original).spans if original is not None else []
         if moved:
             start, end = moved[0].start_m, moved[-1].end_m
+    scorer, reason_code = why or (None, None)
+    if flag is not None:
+        scorer, reason_code = flag.scorer, flag.reason_code
     return Attempt(
         round=round,
         segment_id=segment_id,
         start_m=start,
         end_m=end,
-        scorer=flag.scorer if flag else None,
-        reason_code=flag.reason_code if flag else None,
+        scorer=scorer,
+        reason_code=reason_code,
+        tier=tier,
         outcome=outcome,
         kept=kept[0],
         options=options,
@@ -132,4 +157,4 @@ def _stretch(route: Route, kept: Route) -> list[tuple[float, float]]:
     return [(p.lat, p.lon) for p in route.points if start <= p.cum_dist_m <= end]
 
 
-__all__ = ["alternative", "attempt", "carried"]
+__all__ = ["Aside", "alternative", "attempt", "carried"]

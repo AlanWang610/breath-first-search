@@ -28,6 +28,8 @@ export interface Option {
   better: boolean;
   /** What time ran out before: missing from the numbers, so the option is not called better. */
   without: string[];
+  /** The planner left it out unscored, so its empty numbers are not "the same". */
+  unscored?: boolean;
 }
 
 /** Worse, better or the same by scope 8.4's order: tier by tier, hard flags before severity. */
@@ -165,6 +167,7 @@ export function passedOver(plan: Plan | null): Option[] {
           .map((delta) => `${delta.scorer}: ${signed(delta.hard, 0)} hard, ${signed(delta.soft, 0)} soft`),
         better: compareTiers(tiers) < 0,
         without: [],
+        unscored: option.aside === "target",
       }];
     });
   });
@@ -192,17 +195,17 @@ export function tierText({ tier, hard, severity }: TierDelta): string | null {
  * decides, and three full labels side by side cover the lines they are about. The rest is in
  * the label's name, the hover and the card.
  */
-export function headline(option: Pick<Option, "lengthDeltaM" | "tiers">): string {
+export function headline(option: Pick<Option, "lengthDeltaM" | "tiers" | "unscored">): string {
   const first = [...option.tiers].sort((a, b) => a.tier - b.tier).find((tier) => tierText(tier) !== null);
   const moved = first && (first.hard !== 0 ? `${signed(first.hard, 0)} hard` : signed(first.severity, 1));
-  return `${signed(option.lengthDeltaM / 1000, 2)} km · ${first ? `${tierName(first.tier)} ${moved}` : "same score"}`;
+  return `${signed(option.lengthDeltaM / 1000, 2)} km · ${first ? `${tierName(first.tier)} ${moved}` : option.unscored ? "not scored" : "same score"}`;
 }
 
 /** "+0.42 km · safety −1 hard, −0.80 · comfort +0.25": everything, in the card and the hover. */
-export function deltaText(option: Pick<Option, "lengthDeltaM" | "tiers">): string {
+export function deltaText(option: Pick<Option, "lengthDeltaM" | "tiers" | "unscored">): string {
   const tiers = option.tiers.map(tierText).filter((text) => text !== null);
   return [
     `${signed(option.lengthDeltaM / 1000, 2)} km`,
-    ...(tiers.length > 0 ? tiers : ["scores the same"]),
+    ...(tiers.length > 0 ? tiers : [option.unscored ? "not scored" : "scores the same"]),
   ].join(" · ");
 }

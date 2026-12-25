@@ -457,7 +457,8 @@ def _kept_section(plan: Plan) -> list[str]:
 _OUTCOMES = {
     "rerouted": "rerouted",
     "kept": "kept the line; no alternative scored better",
-    "too_long": "kept the line; the better way round is too much longer",
+    "too_long": "kept the line; the better way round adds more than it is worth",
+    "off_target": "kept the line; every way round takes the run off the distance asked for",
     "no_alternative": "kept the line; the router had no other",
 }
 
@@ -483,7 +484,10 @@ def _tried_section(plan: Plan) -> list[str]:
             else "ground this line no longer covers"
         )
         why = f" for `{each.reason_code}` ({each.scorer})" if each.reason_code else ""
-        out.append(f"- **Round {each.round}**, {where}{why}: {_OUTCOMES[each.outcome]}.")
+        ended = _OUTCOMES[each.outcome]
+        if each.scorer == "gpx_verify" and each.outcome == "kept":
+            ended = "kept the line; no alternative passed every check it has to"
+        out.append(f"- **Round {each.round}**, {where}{why}: {ended}.")
         for option in each.options:
             name = "the line as it was" if option.label == "original" else option.label
             out.append(

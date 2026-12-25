@@ -18,7 +18,6 @@ from datetime import datetime
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import ScorerResult
-from longrun.core.models.plan import Attempt
 from longrun.core.plan.unverified import sentences, unverified
 
 #: What each jurisdiction-scoped source would have told the runner, in a reader's words.
@@ -47,45 +46,6 @@ def less_checked(scorers: Sequence[str], *, edited: bool) -> str:
         f"Less was checked {than}: {', '.join(name.replace('_', ' ') for name in scorers)}. A flag "
         f"that went from there may still be true."
     )
-
-
-#: How a run made longer than it was given, and a way round left for its length, are said, and
-#: found again on a stored plan.
-LONGER_SAID = "This run got longer: "
-TOO_LONG_SAID = "A safer way round was not taken, because of its length: "
-
-#: Ways left for their length that are named here. "What was tried" has them all.
-_WAYS_NAMED = 3
-
-
-def lengths_said(
-    now_m: float, first_m: float, *, off_m: float, past: bool, attempts: Sequence[Attempt]
-) -> list[str]:
-    """What staying off dangerous ground did to the length of the run, and what it would have.
-
-    `off_m` is how much less hard-flagged ground there is than on the line it began from, and
-    `past` whether the run is over the length asked for by more than the request allows.
-    """
-    out = []
-    if past:
-        less = f"{off_m / 1000:.1f} km less" if off_m >= 50 else "no less"
-        out.append(
-            f"{LONGER_SAID}{now_m / 1000:.1f} km, from a first line of {first_m / 1000:.1f} km "
-            f"({now_m / first_m - 1:+.0%}). It goes round flagged ground, and has {less} "
-            "with a hard flag. Give a target distance to hold it to one."
-        )
-    left = [a for a in attempts if a.outcome == "too_long" and a.start_m is not None]
-    for each in left[:_WAYS_NAMED]:
-        assert each.start_m is not None and each.end_m is not None
-        out.append(
-            f"{TOO_LONG_SAID}round km {each.start_m / 1000:.1f} to {each.end_m / 1000:.1f} it "
-            f"adds {each.options[0].length_delta_m / 1000:.1f} km, more than the hard-flagged "
-            "ground it takes off. That ground is still on this line. A larger distance "
-            "tolerance allows it."
-        )
-    if len(left) > _WAYS_NAMED:
-        out.append(f"{TOO_LONG_SAID}{len(left) - _WAYS_NAMED} more, under what was tried.")
-    return out
 
 
 def said_of_the_start(warnings: Sequence[str]) -> list[str]:
@@ -248,13 +208,10 @@ def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
 
 
 __all__ = [
-    "LONGER_SAID",
-    "TOO_LONG_SAID",
     "clock_change",
     "explicit_warnings",
     "heat_unread",
     "kept_line",
-    "lengths_said",
     "less_checked",
     "next_day",
     "said_of_the_start",

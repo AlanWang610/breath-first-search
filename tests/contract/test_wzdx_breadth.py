@@ -263,7 +263,9 @@ def test_one_statewide_fetch_answers_for_every_place_inside_the_state() -> None:
     with SqliteCache(offline=True) as cache:
         registry = AdapterRegistry(cache, Budget(), adapters=[wisdot.CLOSURES])
         found = registry.fetch("closures", crossed, None, date(2026, 9, 23))
-    assert registry._fetches == {"closures": 1}, "one feed, one fetch, twelve jurisdictions"
+    assert registry._budget.fetches_used == {"closures": 1}, (
+        "one feed, one fetch, twelve jurisdictions"
+    )
     assert all(
         [a.adapter for a in answer.attempts if a.tier == 1] == ["wzdx.wisdot"]
         for answer in found.answers

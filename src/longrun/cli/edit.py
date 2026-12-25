@@ -245,8 +245,8 @@ def alternatives_command(
             f"{Tier(delta.tier).name.lower()} {delta.hard:+d} hard {delta.severity:+.2f}"
             for delta in option.tiers
         )
-        verdict = "scores better" if option.better else "scores no better"
-        typer.echo(f"{option.option}: {option.length_delta_m / 1000:+.2f} km; {tiers}; {verdict}")
+        more = f"{option.length_delta_m / 1000:+.2f} km"
+        typer.echo(f"{option.option}: {more}; {tiers}; {option.verdict}")
         for change in option.changes:
             typer.echo(f"   {change}")
         if out is not None:
