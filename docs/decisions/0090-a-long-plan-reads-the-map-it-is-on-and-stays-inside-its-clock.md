@@ -140,7 +140,7 @@ exited 0, and the GPX, TCX and FIT each held the line's length.
 | `pdx-80-loop` | 74.1 km | 162 s | 882 MB | 3 | 145 | 45 | 17-22 |
 | `bay-80-p2p` | 83.0 km | 143 s | 1713 MB | 1 | 100 | 11 | 22-25 |
 
-The starred rows are one commit later than the rest, the one that let a detour cut back into the
+The starred rows include one change the rest do not, the one that let a detour cut back into the
 loop's own lock. The number in a name is a label for a point-to-point run and a target for a
 loop. The kcmetro region had no buildings, places or timetable loaded at the time, so its runs
 are lighter than they will be; the Bay Area had all three.
