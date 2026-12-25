@@ -40,7 +40,7 @@ kcmetro:
 
 boston:
   port: 8995
-  xmx: 2g
+  xmx: 4g
 
 ozarks:
   port: 8997
