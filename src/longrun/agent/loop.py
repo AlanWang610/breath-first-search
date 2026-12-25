@@ -47,11 +47,11 @@ from longrun.core.plan.arbitrate import arbitrate, in_numbers, rank_flags, score
 from longrun.core.plan.attempts import Aside, Scored, attempt, carried
 from longrun.core.plan.avoided import (
     along_avoided,
-    as_on_the_map,
     draw_staying_off,
     metres_along,
     policy_for,
     price_avoiding,
+    readings,
     said_of_drawing,
 )
 from longrun.core.plan.cues import cues_for
@@ -655,7 +655,7 @@ def _fresh(
     return Scratchpad(
         plan_id=plan_id,
         job_id=uuid.uuid4().hex[:12],
-        request=as_on_the_map(request, policy),
+        request=request,
         profile=_overridden(
             profile if profile is not None else Profile(),
             request,
@@ -1275,8 +1275,9 @@ def _runs_further_along(pad: Scratchpad, layers: LayerStore | None) -> Callable[
     if not any((a.get("properties") or {}).get(LOOSENED) for a in pad.policy.avoid_polygons):
         return lambda _: False
     assert pad.route is not None
-    standing = metres_along(pad.route, names, layers)
-    return lambda line: metres_along(line, names, layers) > standing + 1.0
+    read = readings(pad.policy)
+    standing = metres_along(pad.route, names, layers, read)
+    return lambda line: metres_along(line, names, layers, read) > standing + 1.0
 
 
 def _pins(pad: Scratchpad, span: _Span) -> tuple[int, int, float, float] | None:
@@ -2082,8 +2083,9 @@ def _finish(
         manifest=manifest,
         plan_id=pad.plan_id,
         cues=cues,
+        avoid_read=readings(pad.policy),
         warnings=[
-            *along_avoided(scored.route, request.avoid_names, ctx.layers),
+            *along_avoided(scored.route, request.avoid_names, ctx.layers, readings(pad.policy)),
             *said_of_drawing(pad.policy),
             *lengths,
         ],

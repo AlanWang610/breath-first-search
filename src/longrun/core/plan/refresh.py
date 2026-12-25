@@ -46,10 +46,13 @@ from longrun.core.plan.avoided import (
     LOST_LOCK_SAID,
     OPENED_SAID,
     along_avoided,
+    on_the_line,
+    readings,
     said_of_drawing,
 )
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
+from longrun.core.plan.edits import distance_along, point_said
 from longrun.core.plan.lengths import LONGER_SAID, SHORTER_SAID, not_taken
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON
 from longrun.core.plan.pipeline import ScoredRoute, build_plan, filled_along_roads, score_once
@@ -65,7 +68,7 @@ from longrun.core.plan.warnings import (
     with_failed_checks,
 )
 from longrun.core.plan.ways import ways_for, with_way_ids
-from longrun.core.routing.avoid import READ_AS_SAID
+from longrun.core.routing.avoid import READ_AS_SAID, not_near
 from longrun.core.scorers.evidence import unanswered
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
@@ -483,8 +486,9 @@ def rescore_plan(
         drawn_with=stored.manifest.drawn_with,
     )
     told = still_told(stored.warnings, stored.manifest.degradation, edited=edited)
+    read = stored.avoid_read if policy is None else readings(policy)
     if policy is not None:
-        said, notes = _with_read_as(stored, policy), policy.notes
+        said, notes = said_of_drawing(policy), policy.notes
         told = [text for text in told if not _of_a_name(text)]
     else:
         of_the_line = () if edited else (COST_SAID, LONGER_SAID, SHORTER_SAID, *_HELD_SAID)
@@ -492,6 +496,10 @@ def rescore_plan(
         said = [w for w in stored.warnings if w.startswith(still)]
         notes = [n for n in stored.manifest.degradation if n.startswith(AVOID_SAID)]
         notes = [n for n in notes if not runner_must_know(n)]
+        if edited:
+            # "No street near this run is called that", of one the new stretch runs along.
+            on = on_the_line(line, request.avoid_names, ctx.layers)
+            told = [text for text in told if not any(not_near(name) in text for name in on)]
     manifest.degradation.extend([*notes, *ctx.standing.unread])
 
     scored = score_once(
@@ -526,9 +534,10 @@ def rescore_plan(
         manifest=manifest,
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
+        avoid_read=read,
         cues=_cues(stored, scored.route, router, ctx.layers),
         warnings=[
-            *along_avoided(scored.route, request.avoid_names, ctx.layers),
+            *along_avoided(scored.route, request.avoid_names, ctx.layers, read),
             *warned,
             *said,
             *told,
@@ -619,26 +628,33 @@ def checked_for_request(plan: Plan) -> Plan:
     the line passes 646 m from was a point nothing had looked for, and the redraw a success
     (ADR 0118). Nothing is read for these, so there is no surface that has to wait for them.
     """
-    if not (plan.request.locked and plan.request.via):
-        said = [text for text in plan.warnings if not text.startswith(GAVE_WAY_SAID)]
-        plan = plan.model_copy(update={"warnings": said})
+    said = [t for t in plan.warnings if not t.startswith(GAVE_WAY_SAID) or _gives_way(t, plan)]
+    plan = plan.model_copy(update={"warnings": said})
     if plan.verify is None:
         return plan
     again = again_for_request(plan.verify, plan.route, plan.request, plan.etas)
     return with_failed_checks(plan.model_copy(update={"verify": again}))
 
 
+#: How far off the end of a lock the line may pass a point that the lock keeps it from.
+_BY_THE_LOCK_M = 50.0
+
+
+def _gives_way(text: str, plan: Plan) -> bool:
+    """Whether the point a warning says gave way to a lock is still asked for, and still held off
+    by one: there is a lock where the line passes it."""
+    for via in plan.request.via:
+        if point_said(via) in text:
+            at_m = distance_along(plan.route, via) or 0.0
+            return any(
+                lock.start_m - _BY_THE_LOCK_M <= at_m <= lock.end_m + _BY_THE_LOCK_M
+                for lock in plan.request.locked
+            )
+    return False
+
+
 def _of_a_name(text: str) -> bool:
     return text.lower().startswith(AVOID_SAID) or "avoid-by-name" in text
-
-
-def _with_read_as(stored: Plan, policy: RoutingPolicy) -> list[str]:
-    """What a redraw says, and which names the plan it is of had read as others.
-
-    Those are on the request as they were read, so the redraw had nothing to say of them.
-    """
-    before = [w for w in stored.warnings if w.startswith(READ_AS_SAID)]
-    return list(dict.fromkeys([*said_of_drawing(policy), *before]))
 
 
 def _said_of(stored: Plan, policy: RoutingPolicy, layers: LayerStore) -> Plan:
@@ -647,19 +663,22 @@ def _said_of(stored: Plan, policy: RoutingPolicy, layers: LayerStore) -> Plan:
     A street named since the plan was made may not be in the line's way, or may have had to be
     opened, and nothing else on the plan would say which.
     """
-    before = along_avoided(stored.route, stored.request.avoid_names, layers)
+    names, read = stored.request.avoid_names, readings(policy)
+    was = along_avoided(stored.route, names, layers, stored.avoid_read)
+    before = along_avoided(stored.route, names, layers, read)
     kept = [
         line
         for line in stored.warnings
         if not line.startswith((OPENED_SAID, COST_SAID, READ_AS_SAID, *_HELD_SAID))
         and not _of_a_name(line)
-        and line not in before
+        and line not in (*was, *before)
     ]
     told, noted = told_apart(policy.notes)
     notes = [n for n in stored.manifest.degradation if not n.startswith(AVOID_SAID)]
     manifest = stored.manifest.model_copy(update={"degradation": [*notes, *noted]})
-    said = closed_first([*before, *_with_read_as(stored, policy), *told, *kept])
-    return stored.model_copy(update={"warnings": said, "manifest": manifest})
+    said = closed_first([*before, *said_of_drawing(policy), *told, *kept])
+    changed = {"warnings": said, "manifest": manifest, "avoid_read": read}
+    return stored.model_copy(update=changed)
 
 
 def _heights(line: Route, ctx: ScorerContext, *, fill: bool) -> list[float | None]:

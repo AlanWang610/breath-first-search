@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -393,6 +393,7 @@ def build_plan(
     plan_id: str | None = None,
     cues: CueSheet | None = None,
     warnings: Sequence[str] = (),
+    avoid_read: Mapping[str, str] | None = None,
 ) -> Plan:
     """Assemble the stored plan from one pass's output.
 
@@ -413,6 +414,7 @@ def build_plan(
         id=plan_id or f"{scored.route.id}-{uuid.uuid4().hex[:8]}",
         request=request,
         route=scored.route,
+        avoid_read=dict(avoid_read or {}),
         drawn_on_ways=all(point.way_id is not None for point in scored.route.points),
         segments=scored.segments,
         results=scored.results,

@@ -7,7 +7,11 @@ where there is no such one.
 
 **What tells two streets apart is still kept.** A number, a compass point and the kind of street
 are never read as another: 63rd Street is two letters from 62nd Street, and Oak Court is not Oak
-Drive. Nor is a name of three letters, which is one letter from half a town.
+Drive. One word may be wrong and no more, of five letters at the least and with its first letter
+right: "Pine" and "Vine", "Lake" and "Lane", "Harrison" and "Garrison" are streets of one town.
+
+Whether the name as it was given is a street somewhere on the map is for the caller to ask first
+(`routing.avoid`): Woodland Avenue is not Woodend Avenue for being ten kilometres off.
 """
 
 from __future__ import annotations
@@ -18,9 +22,9 @@ from typing import NamedTuple
 from longrun.core.data.street_names import COMPASS, KINDS, asked_road, bare, kindless, spelled
 from longrun.core.routing.street_match import shown
 
-#: Of a name this long at the least, without its kind and compass point: how many letters may
-#: be wrong for it to be the same name.
-LETTERS_WRONG = ((8, 2), (4, 1), (0, 0))
+#: Of a word this long at the least, how many letters may be wrong for it to be the same word.
+#: A shorter one is a letter from too many others.
+LETTERS_WRONG = ((8, 2), (5, 1))
 
 #: Names shown to a runner whose own is not here.
 SHOWN = 3
@@ -39,28 +43,30 @@ class Meant(NamedTuple):
 def meant(name: str, here: Iterable[str]) -> Meant | None:
     """The street `name` can only be, of all the names `here`; `None` when there are two or none.
 
-    The closest has to be alone in being closest: "Main Stret" is Main Street in a town that has
-    a Maine Street as well.
+    A compass point that was given stays on the name. "West Maine Street" is West Main Street, and
+    where the map has a Main Street without one it is that (`street_match.own_rows` says which),
+    but it is never East Main Street.
     """
     if asked_road(name) is not None:
         return None
-    asked = spelled(name)
-    forms = _forms(here)
-    for wanted in dict.fromkeys((asked, bare(asked))):
-        most = next(
-            wrong
-            for length, wrong in LETTERS_WRONG
-            if sum(len(w) for w in wanted.split() if w not in KINDS | COMPASS) >= length
-        )
-        close: dict[int, list[str]] = {}
-        for form in _sharing(wanted, forms):
-            if (letters := _wrong(wanted, form, most)) is not None:
-                close.setdefault(letters, []).append(form)
-        if close:
-            best = min(close)
-            if len(close[best]) > 1:
-                return None
-            return Meant(_as_written(close[best][0], forms[close[best][0]]), best)
+    asked, here = spelled(name), sorted(set(here))
+    plain = bare(asked)
+    # What is there with no compass point on it, for a name that has one.
+    pointless = [raw for raw in here if bare(spelled(raw)) == spelled(raw)]
+    for wanted, names in ((asked, here), *(((plain, pointless),) if plain != asked else ())):
+        forms = _forms(names)
+        close = {
+            form: letters
+            for form in _sharing(wanted, forms)
+            if (letters := _wrong(wanted, form)) is not None
+        }
+        if len(close) > 1:
+            return None
+        for form, letters in close.items():
+            written = _as_written(form, forms[form])
+            if wanted != asked:
+                written = asked.replace(plain, "{}", 1).title().format(written)
+            return Meant(written, letters)
     return None
 
 
@@ -113,27 +119,24 @@ def _sharing(asked: str, forms: Iterable[str]) -> Iterator[str]:
     return (form for form in forms if form != asked and len(pairs & _pairs(form)) >= 2)
 
 
-def _wrong(asked: str, form: str, most: int) -> int | None:
+def _wrong(asked: str, form: str) -> int | None:
     """How many letters of `asked` are wrong for it to be `form`, or `None` where it is not it."""
     ours, theirs = asked.split(), form.split()
-    if "".join(ours) == "".join(theirs):
-        return 0
     # A number or a compass point on one side only, or another one.
     if [w for w in ours if _placed(w)] != [w for w in theirs if _placed(w)]:
         return None
-    if len(ours) == len(theirs):
-        total = 0
-        for a, b in zip(ours, theirs, strict=True):
-            if a == b:
-                continue
-            if a in KINDS:
-                return None
-            total += _letters_apart(a, b)
-    elif any(w in KINDS for w in ours) and ours[-1] != theirs[-1]:
+    if "".join(ours) == "".join(theirs):
+        return 0
+    if len(ours) != len(theirs):
         return None
-    else:
-        total = _letters_apart("".join(ours), "".join(theirs))
-    return total if total <= most else None
+    wrong = [(a, b) for a, b in zip(ours, theirs, strict=True) if a != b]
+    if len(wrong) != 1:
+        return None
+    [(a, b)] = wrong
+    if a in KINDS or a[0] != b[0]:
+        return None
+    letters = _letters_apart(a, b)
+    return letters if any(len(a) >= n and letters <= most for n, most in LETTERS_WRONG) else None
 
 
 def _placed(word: str) -> bool:

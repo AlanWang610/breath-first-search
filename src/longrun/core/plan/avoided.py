@@ -47,7 +47,7 @@ from longrun.core.routing.street_block import RUN_M, steps_beside
 from longrun.core.routing.street_match import BESIDE_M, own_rows
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from longrun.core.data.base import LayerStore
     from longrun.core.models.context import ScorerContext
@@ -124,18 +124,19 @@ def _parted(notes: Sequence[str]) -> tuple[list[str], list[str]]:
     )
 
 
-def as_on_the_map(request: PlanRequest, policy: RoutingPolicy) -> PlanRequest:
-    """`request` with each name that was read as another replaced by that one.
+def readings(policy: RoutingPolicy) -> dict[str, str]:
+    """What each name that no street has was read as, by the name the runner typed.
 
-    So that whatever asks about the street later asks about the one that was closed: how much of
-    the line is on it, what staying off it cost, an edit in another process.
+    The request keeps what they typed, so that the next line asks for that again: a name read as
+    another beside one run may be a street of its own beside the next (ADR 0117).
     """
     said = [area.get("properties") or {} for area in policy.avoid_polygons]
-    named = {each["typed"]: each["asked"] for each in said if "typed" in each}
-    if not named.keys() & set(request.avoid_names):
-        return request
-    names = list(dict.fromkeys(named.get(name, name) for name in request.avoid_names))
-    return request.model_copy(update={"avoid_names": names})
+    return {each["asked"]: each["read_as"] for each in said if "read_as" in each}
+
+
+def _shown(name: str, read: Mapping[str, str]) -> str:
+    """A street to avoid as the plan speaks of it: what it was read as, and what was typed."""
+    return f"{read[name]} (your {name!r})" if name in read else name
 
 
 def _named(
@@ -198,10 +199,9 @@ def draw_staying_off(
                 "avoid_polygons": found,
                 "notes": notes,
                 "opened": None,
-                "read_as": [*was.read_as, *read_as],
+                "read_as": read_as,
             }
         )
-        pad.request = request = as_on_the_map(request, pad.policy)
         if was.opened is None and _touched(line, found) == _touched(line, was.avoid_polygons):
             continue  # Nothing new is in its way, so it is still the line under these areas.
         line = _draw_or_open(pad, draw)
@@ -282,7 +282,8 @@ def open_if_shut[T](
             line = draw(areas)
         except NoRouteError:
             continue
-        said = _opened_said(opened, within)
+        read = readings(kept)
+        said = _opened_said([_shown(name, read) for name in opened], within)
         return line, kept.model_copy(update={"avoid_polygons": areas, "opened": said})
     raise failed
 
@@ -325,6 +326,7 @@ def price_avoiding(
     except (RoutingError, BudgetExceeded):
         return  # The plan has its line. What another would have measured is not worth it.
     tolerance = pad.profile.detour_tolerance_pct.value
+    names = [_shown(name, readings(pad.policy)) for name in names]
     said = cost_of_avoiding(names, line.length_m, without.length_m, tolerance)
     pad.policy = pad.policy.model_copy(update={"avoiding_cost": said})
 
@@ -335,28 +337,45 @@ def said_of_drawing(policy: RoutingPolicy) -> list[str]:
     return [*policy.gave_way, *policy.read_as, *once]
 
 
-def along_avoided(route: Route, names: Sequence[str], layers: LayerStore | None) -> list[str]:
-    """One line for each avoided street the route still runs along, and nothing otherwise."""
+def along_avoided(
+    route: Route,
+    names: Sequence[str],
+    layers: LayerStore | None,
+    read: Mapping[str, str] | None = None,
+) -> list[str]:
+    """One line for each avoided street the route still runs along, and nothing otherwise.
+
+    `read` is what a name was read as, where no street has it (`readings`).
+    """
+    read = read or {}
     out = []
-    for name, runs in _runs_by_name(route, names, layers):
+    for name, runs in _runs_by_name(route, names, layers, read):
         total = sum(length for _, length in runs)
         at = list(dict.fromkeys(f"{start / 1000:.1f}" for start, _ in runs))
         where = ", ".join(at[:5])
         more = f" and {len(at) - 5} more" if len(at) > 5 else ""
         out.append(
-            f"{total:.0f} m of this route run along {name}, which you asked to avoid, "
+            f"{total:.0f} m of this route run along {_shown(name, read)}, which you asked to "
+            f"avoid, "
             f"from km {where}{more}."
         )
     return out
 
 
-def metres_along(route: Route, names: Sequence[str], layers: LayerStore | None) -> float:
+def metres_along(
+    route: Route, names: Sequence[str], layers: LayerStore | None, read: Mapping[str, str]
+) -> float:
     """How much of the route runs along the streets it was to stay off."""
-    return sum(m for _, runs in _runs_by_name(route, names, layers) for _, m in runs)
+    return sum(m for _, runs in _runs_by_name(route, names, layers, read) for _, m in runs)
+
+
+def on_the_line(route: Route, names: Sequence[str], layers: LayerStore | None) -> set[str]:
+    """Which of `names`, as they were typed, the route runs along."""
+    return {name for name, _ in _runs_by_name(route, names, layers, {})}
 
 
 def _runs_by_name(
-    route: Route, names: Sequence[str], layers: LayerStore | None
+    route: Route, names: Sequence[str], layers: LayerStore | None, read: Mapping[str, str]
 ) -> list[tuple[str, list[tuple[float, float]]]]:
     if not names or layers is None or len(route.points) < 2:
         return []
@@ -373,7 +392,7 @@ def _runs_by_name(
     )
     out = []
     for name in names:
-        rows = own_rows(name, tags, shapes, near=ends).rows
+        rows = own_rows(read.get(name, name), tags, shapes, near=ends).rows
         if rows.any() and (runs := _runs(route, shapes[rows])):
             out.append((name, runs))
     return out
@@ -434,13 +453,14 @@ __all__ = [
     "OPENED_NEAR_M",
     "OPENED_SAID",
     "along_avoided",
-    "as_on_the_map",
     "cost_of_avoiding",
     "draw_staying_off",
     "metres_along",
+    "on_the_line",
     "open_if_shut",
     "policy_for",
     "price_avoiding",
     "reach_m",
+    "readings",
     "said_of_drawing",
 ]

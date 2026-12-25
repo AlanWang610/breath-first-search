@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from longrun.core.export.render import sheet_segments
 from longrun.core.export.sheet_html import render_html
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.export.worst import worst_stretches
@@ -28,8 +29,11 @@ from longrun.core.plan.refresh import checked_for_request
 from longrun.core.plan.warnings import (
     CHECK_SAID,
     CLOSED_SAID,
+    SKIPPED_SAID,
+    STOPPED_SAID,
     explicit_warnings,
     failed_checks,
+    of_the_checks,
     runner_must_know,
     still_told,
     told_apart,
@@ -81,6 +85,7 @@ def _plan(**update: Any) -> Plan:
         "the way round km 1.0 to 2.0 was taken for the ground it leaves, and less is known of it",
         "a start at 07:00 scores better, but there was no time left to score it",
         "your floor dry_gap_hard_min is 60 min, and the plan was held to it",
+        "a way round km 3.0 was drawn without your hills preference: the router has no elevation",
     ],
 )
 def test_what_was_asked_for_and_not_had_is_a_warning(note: str) -> None:
@@ -106,6 +111,10 @@ def test_what_was_asked_outlives_an_edit_and_what_the_line_was_does_not() -> Non
     asked = "Avoid 'Nowhere Lane' was not honoured: no street called Nowhere Lane was found."
     line = "Nothing longer than 9.1 km was found."
     assert still_told([asked, line], [], edited=False) == [asked, line]
+    # As plans stored before it was a warning have it.
+    old = "per-run override refused: sun.hot = 5. Input should be at most 1"
+    [kept] = still_told([], [old], edited=True)
+    assert "sun.hot = 5" in kept
     assert still_told([asked, line], [], edited=True) == [asked]
 
 
@@ -170,6 +179,35 @@ def test_the_failed_checks_named_are_the_ones_that_failed_last() -> None:
         assert "Failed check 7, the distance asked for" in sheet
 
 
+def _closed(number: int) -> CheckResult:
+    return CheckResult(number=number, name="closed", status="failed", offenders=["s00001"])
+
+
+def test_closed_ground_is_said_once_with_the_places() -> None:
+    """By DO NOT RUN, and by checks 5 and 6 again at the same kilometres."""
+    seven = CheckResult(number=7, name="distance", status="failed", detail="2 km short")
+    report = _report(_closed(5), _closed(6), seven)
+    short = "Failed check 7, the distance asked for: 2 km short."
+    assert of_the_checks(report, SEGMENTS, [f"{CLOSED_SAID} Motorway."]) == [short]
+    assert len(of_the_checks(report, SEGMENTS, ["Something else."])) == 3
+    plan = _plan(warnings=[f"{CLOSED_SAID} Motorway."], verify=report)
+    assert with_failed_checks(plan).warnings == [f"{CLOSED_SAID} Motorway.", short]
+
+
+def test_the_checks_nobody_could_make_are_one_warning() -> None:
+    numbers = (2, 4, 5, 6, 7, 8, 9, 12)
+    report = _report(*(CheckResult(number=n, name="x", status="skipped") for n in numbers))
+    [said] = of_the_checks(report, SEGMENTS, [])
+    assert said.startswith(f"{SKIPPED_SAID}2, ") and said.endswith(". The checklist says why.")
+    # Nothing was asked for 7 and 9, and what is not known of closures is said by place.
+    assert [n for n in numbers if f" {n}, " in said] == [2, 4, 5, 8, 12]
+    # Nor again what a warning beside it has given the reason of.
+    [said] = of_the_checks(report, SEGMENTS, [f"{STOPPED_SAID.capitalize()}3 of 23."])
+    assert [n for n in numbers if f" {n}, " in said] == [2, 4]
+    again = with_failed_checks(_plan(warnings=[f"{SKIPPED_SAID}1, old."], verify=_report()))
+    assert again.warnings == []
+
+
 # --- a point and a lock -----------------------------------------------------
 
 
@@ -191,8 +229,13 @@ def test_a_conflict_is_not_said_once_there_is_no_lock_to_have_it_with() -> None:
     held = {"via": point, "locked": [LockedRange(start_m=200.0, end_m=600.0)]}
     both = plan.model_copy(update={"request": plan.request.model_copy(update=held)})
     assert checked_for_request(both).warnings == [said]
-    free = both.request.model_copy(update={"locked": []})
-    assert checked_for_request(both.model_copy(update={"request": free})).warnings == []
+    # Not for a lock that is somewhere else, nor of a point that is not asked for any more.
+    elsewhere = LockedRange(start_m=1500.0, end_m=1700.0)
+    for left in ({"locked": []}, {"locked": [elsewhere]}, {"via": []}):
+        less = both.model_copy(update={"request": both.request.model_copy(update=left)})
+        assert checked_for_request(less).warnings == []
+    two = both.request.model_copy(update={"locked": [*held["locked"], elsewhere]})
+    assert checked_for_request(both.model_copy(update={"request": two})).warnings == [said]
 
 
 def test_a_lock_a_redraw_moved_by_a_hair_is_released_whole() -> None:
@@ -227,6 +270,15 @@ def test_dark_ground_nobody_says_is_lit_is_a_warning_and_a_line() -> None:
     assert (
         "2.00 km is run in darkness: 0.40 km on ways tagged lit, 0.10 km on ways tagged unlit, "
         "and 1.50 km where the map does not say." in sheet
+    )
+
+
+def test_the_three_kinds_of_dark_ground_come_to_the_whole() -> None:
+    """Rounded one by one they were 0.06, 0.00 and 2.37 of 2.42 km."""
+    lighting = _lighting(dark_m=2424.0, unlit_dark_m=1.0, unknown_lit_dark_m=2367.0)
+    assert (
+        "2.42 km is run in darkness: 0.05 km on ways tagged lit, 0.00 km on ways tagged unlit, "
+        "and 2.37 km where the map does not say." in render_markdown(_plan(results=[lighting]))
     )
 
 
@@ -272,7 +324,21 @@ def test_ground_that_runs_on_is_one_line_with_the_worst_of_it() -> None:
         and "at its worst 18 stops/km" in sheet
         and "(3 flagged)" in sheet
     )
-    assert "s00000 to s00001" in render_html(_plan(results=[result]))
+    # The map and `render --flagged` go to the worst of it and not to where it begins.
+    page = render_html(_plan(results=[result], residual_flags=busy))
+    assert '<code data-segment="s00001">s00000 to s00001</code>' in page
+    assert page.count('"named":true') == 2 and '"text":"s00001: 18 stops/km","named":true' in page
+    assert sheet_segments(_plan(results=[result])) == ["s00001", "s00003"]
+
+
+def test_one_closure_in_two_records_is_one_line() -> None:
+    """US 69 is two records, a carriageway each, and its detour two more."""
+    twice = [_flag("s00000", reason_code="closure", detail="US 69 closed")] * 2
+    other = _flag("s00000", reason_code="closure", detail="US 69 detour")
+    flags = [flag.model_copy() for flag in (*twice, other)]
+    result = ScorerResult(name="closures", flags=flags)
+    listed = [each.detail for each in worst_stretches(result, SEGMENTS)]
+    assert listed == ["US 69 closed", "US 69 detour"]
 
 
 def test_two_things_beside_each_other_stay_two() -> None:

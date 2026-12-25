@@ -1232,15 +1232,16 @@ def test_a_reroute_reads_a_name_spelled_wrong_as_the_street_it_can_only_be(
     client: Any, runner: Any, routable: Path, tmp_path: Path
 ) -> None:
     _main_street(tmp_path)
-    _name(routable, "Mian Street")
+    _name(routable, "Main Stret")
 
-    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
-
-    after = _stored(routable)
-    assert after.request.avoid_names == ["Main Street"]
-    assert any("'Mian Street' was read as Main Street" in w for w in after.warnings)
-    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
-    assert any("'Mian Street' was read as Main Street" in w for w in _stored(routable).warnings)
+    for _ in range(2):  # The second reads it afresh, from what was typed.
+        _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+        after = _stored(routable)
+        assert after.request.avoid_names == ["Main Stret"]
+        assert after.avoid_read == {"Main Stret": "Main Street"}
+        [read] = [w for w in after.warnings if "'Main Stret' was read as Main Street" in w]
+        [along] = [w for w in after.warnings if " of this route run along " in w]
+        assert "along Main Street (your 'Main Stret'), which you asked to avoid" in along
 
 
 def test_a_redraw_that_moved_nothing_still_checks_what_is_asked_of_it_now(

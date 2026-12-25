@@ -155,7 +155,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         same two ends. Each candidate is written as a GPX of its own.
         """
         from longrun.core.models.geometry import LatLon
-        from longrun.core.plan.avoided import open_if_shut
+        from longrun.core.plan.avoided import open_if_shut, readings
         from longrun.core.routing.base import NoRouteError, RouterUnavailable
         from longrun.core.routing.detour import variants
         from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
@@ -205,7 +205,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "candidates": [
                 {"id": each.id}
                 | _line(settings, each, None)
-                | {"along_avoided": _along(settings, each, request.avoid_names)}
+                | {"along_avoided": _along(settings, each, request.avoid_names, readings(policy))}
                 for each in found
             ],
             "drawn_with": router.settled(vector).text,
@@ -266,7 +266,9 @@ def register(server: Any, settings: ToolSettings) -> None:
         }
 
 
-def _along(settings: ToolSettings, line: Route, names: list[str]) -> list[str]:
+def _along(
+    settings: ToolSettings, line: Route, names: list[str], read: dict[str, str]
+) -> list[str]:
     """What the plan sheet would say of a line that is on a street it was to stay off."""
     from longrun.core.plan.avoided import along_avoided
     from longrun.tools.base import scoring_context
@@ -274,7 +276,7 @@ def _along(settings: ToolSettings, line: Route, names: list[str]) -> list[str]:
     if not names:
         return []
     with scoring_context(settings, line, start_of("2026-01-01")) as ctx:
-        return along_avoided(line, names, ctx.layers)
+        return along_avoided(line, names, ctx.layers, read)
 
 
 def _staying_off(
@@ -287,7 +289,7 @@ def _staying_off(
     from longrun.core.models.plan import Plan
     from longrun.core.models.request import PlanRequest
     from longrun.core.models.routing import RoutingPolicy
-    from longrun.core.plan.avoided import as_on_the_map, policy_for
+    from longrun.core.plan.avoided import policy_for
     from longrun.runtime import today_at
     from longrun.tools.base import scoring_context
 
@@ -302,8 +304,7 @@ def _staying_off(
     if not request.avoid_names:
         return line, request, RoutingPolicy(avoid_polygons=list(request.avoid_polygons))
     with scoring_context(settings, line, start_of(request.date.isoformat())) as ctx:
-        policy = policy_for(request, None, ctx, line)
-        return line, as_on_the_map(request, policy), policy
+        return line, request, policy_for(request, None, ctx, line)
 
 
 def _line(

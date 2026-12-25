@@ -298,6 +298,9 @@ class Plan(BaseModel):
     id: str
     request: PlanRequest
     route: Route
+    #: What a name in `request.avoid_names` was read as when this line was drawn, by the name the
+    #: runner typed: only those that no street has (ADR 0117). The next line reads them afresh.
+    avoid_read: dict[str, str] = Field(default_factory=dict)
     #: Whether a router drew every point of `route`, and so whether its crossings can be asked
     #: of the nodes it shares with other ways (ADR 0090). The points say so while a plan is
     #: made and lose it in the file; `None` is a plan stored before this was kept.

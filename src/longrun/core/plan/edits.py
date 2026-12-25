@@ -198,15 +198,14 @@ def relocate_locks(
 
 
 def keep_locks(plan: Plan, pad: Scratchpad, line: Route) -> Plan:
-    """`plan` asking for what `line` was drawn for: each lock where its ground is now, and each
-    name to avoid as it was read. A lock that was lost goes on `pad.policy`, for the plan to say.
+    """`plan` with each lock where its ground is on `line`. One that was lost goes on `pad.policy`,
+    for the plan to say.
     """
     kept, lost = relocate_locks(plan.request.locked, plan.route, line)
     if lost:
         said = [f"{text[:1].upper()}{text[1:]}." for text in lost]
         pad.policy = pad.policy.model_copy(update={"gave_way": [*pad.policy.gave_way, *said]})
-    changed = {"locked": kept, "avoid_names": pad.request.avoid_names}
-    request = plan.request.model_copy(update=changed)
+    request = plan.request.model_copy(update={"locked": kept})
     return plan.model_copy(update={"request": request})
 
 
@@ -339,6 +338,11 @@ def _hold_locks(
 _LEFT_BY_M = 25.0
 
 
+def point_said(point: LatLon) -> str:
+    """A point as a warning names it, and as it is found again in one."""
+    return f"({point.lat:.5f}, {point.lon:.5f})"
+
+
 def _points_left(free: Route, held: Route, request: PlanRequest) -> list[str]:
     """What to say of each point the line leaves because a locked stretch was put back.
 
@@ -356,8 +360,8 @@ def _points_left(free: Route, held: Route, request: PlanRequest) -> list[str]:
         if misses - off_line_m(free.points, via.lat, via.lon) <= _LEFT_BY_M:
             continue
         out.append(
-            f"{GAVE_WAY_SAID}a locked stretch, and via point {number} ({via.lat:.5f}, "
-            f"{via.lon:.5f}). The lock was kept, and the line passes {misses:.0f} m from the "
+            f"{GAVE_WAY_SAID}a locked stretch, and via point {number} {point_said(via)}. The "
+            f"lock was kept, and the line passes {misses:.0f} m from the "
             f"point, at km {(distance_along(held, via) or 0.0) / 1000:.2f}. Unlock that stretch "
             "and re-route to go there."
         )
@@ -748,7 +752,7 @@ def carrier(plan: Plan, ctx: ScorerContext | None = None) -> Scratchpad:
     that names any and no context gets a policy whose notes say they are not honoured, where it
     used to get a line drawn down the street the runner had asked to stay off.
     """
-    from longrun.core.plan.avoided import as_on_the_map, policy_for
+    from longrun.core.plan.avoided import policy_for
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.routing.custom_model import costing, drawn_with
 
@@ -756,7 +760,7 @@ def carrier(plan: Plan, ctx: ScorerContext | None = None) -> Scratchpad:
     policy = policy_for(plan.request, costing(drawn, plan.profile), ctx, plan.route)
     return Scratchpad(
         plan_id=plan.id,
-        request=as_on_the_map(plan.request, policy),
+        request=plan.request,
         route=plan.route,
         profile=plan.profile,
         policy=policy,
@@ -867,6 +871,7 @@ __all__ = [
     "lock_range",
     "locks_after_splice",
     "on_line",
+    "point_said",
     "redraw",
     "rejoin",
     "redraw_waypoints",

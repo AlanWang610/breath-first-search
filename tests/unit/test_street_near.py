@@ -36,12 +36,13 @@ HERE = [
     ("asked", "street"),
     [
         ("Ward Parkwy", "Ward Parkway"),
-        ("Wrad Parkway", "Ward Parkway"),
+        ("Brooksdie Boulevard", "Brookside Boulevard"),
         ("Brokside Blvd", "Brookside Boulevard"),
         ("Brook Side Blvd", "Brookside Boulevard"),
         ("Wornal Rd", "Wornall Road"),
         ("Trost", "Troost"),
         ("Main Stret", "Main Street"),  # Maine Street is a letter further off.
+        ("West Wornal Road", "West Wornall Road"),  # It keeps the compass point it was given.
     ],
 )
 def test_a_name_with_a_letter_or_two_wrong_is_the_street_it_can_only_be(
@@ -60,15 +61,46 @@ def test_a_name_with_a_letter_or_two_wrong_is_the_street_it_can_only_be(
         "Elk",  # A name of three letters is one letter from half a town.
         "Highway 19",
         "Rainbow Boulevard",
+        "Wrad Parkway",  # Four letters are too few to tell a slip from another street.
     ],
 )
 def test_a_street_of_its_own_is_never_read_as_another(asked: str) -> None:
     assert meant(asked, HERE) is None
 
 
+@pytest.mark.parametrize(
+    ("asked", "there"),
+    [
+        ("Pine Street", "Vine Street"),
+        ("Mill Street", "Hill Street"),
+        ("Harrison Street", "Garrison Street"),
+        ("Lowell Avenue", "Powell Avenue"),
+        ("Avenida del Sol", "Avenida del Sur"),
+        ("Via Linda", "Via Lido"),
+        ("Calle Roja", "Calle Rosa"),
+        ("Maple Pass", "Maple Path"),
+        ("Cedar Lake", "Cedar Lane"),
+        ("Willow Street", "Wilson Street"),
+        ("104th Street", "114th Street"),
+        ("Broadway", "Roadway"),
+        ("Grand Place", "Grand Palace"),  # A kind of street is not a word spelled wrong,
+        ("Southeast Vivion Road", "Southwest Vivion Road"),  # nor is a compass point,
+        ("West 63rd Stret", "East 63rd Street"),  # nor is one left out to come nearer.
+        ("West Maine Street", "East Main Street"),
+        ("Kensingten Pk Avenue", "Kensington Pike Avenue"),  # One word may be wrong, not two.
+    ],
+)
+def test_two_streets_a_letter_or_two_apart_are_two(asked: str, there: str) -> None:
+    """One such name on the ground of the run and it was closed for the one that was asked."""
+    assert meant(asked, [there]) is None
+
+
 def test_two_names_as_near_are_neither() -> None:
-    assert meant("Marsh Road", ["Harsh Road", "March Road"]) is None
-    assert nearest("Marsh Road", ["Harsh Road", "March Road"]) == ["Harsh Road", "March Road"]
+    here = ["Marsha Road", "March Road"]
+    assert meant("Marsh Road", here) is None
+    assert nearest("Marsh Road", here) == here
+    # Not even where one of them is a letter nearer.
+    assert meant("Brookside Road", ["Brooksida Road", "Brookseid Road"]) is None
 
 
 def test_the_nearest_names_are_the_nearest_first_and_each_street_once() -> None:
@@ -78,13 +110,18 @@ def test_the_nearest_names_are_the_nearest_first_and_each_street_once() -> None:
     assert nearest("Xyzzy", HERE) == []
 
 
-def _asked(tmp_path: Path, asked: str) -> tuple[list[dict[str, Any]], list[str]]:
+def _asked(tmp_path: Path, asked: str, *far: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """The areas and notes for one name, `far` being streets 12 km north of the run."""
     import geopandas as gpd
     from shapely.geometry import LineString
 
-    lines = [LineString([(-94.60 - i / 1000, 39.03), (-94.60 - i / 1000, 39.04)]) for i in range(3)]
+    here = ["Ward Parkway", "Main Street", None, *far]
+    lines = [
+        LineString([(-94.60 - i / 1000, 39.03 + away), (-94.60 - i / 1000, 39.04 + away)])
+        for i, away in enumerate([0.0, 0.0, 0.0, *[0.118] * len(far)])
+    ]
     gpd.GeoDataFrame(
-        {"name": ["Ward Parkway", "Main Street", None], "ref": [None] * 3, "highway": ["road"] * 3},
+        {"name": here, "ref": [None] * len(here), "highway": ["road"] * len(here)},
         geometry=lines,
         crs="EPSG:4326",
     ).to_file(tmp_path / "ways.gpkg", driver="GPKG")
@@ -106,11 +143,24 @@ def test_the_street_meant_is_closed_and_the_plan_says_how_the_name_was_read(
     tmp_path: Path,
 ) -> None:
     areas, notes = _asked(tmp_path, "Ward Parkwy")
-    named = [(a["properties"]["asked"], a["properties"]["typed"]) for a in areas]
-    assert set(named) == {("Ward Parkway", "Ward Parkwy")}
+    named = [(a["properties"]["asked"], a["properties"]["read_as"]) for a in areas]
+    assert set(named) == {("Ward Parkwy", "Ward Parkway")}
     [read] = [n for n in notes if n.startswith("Avoiding 'Ward Parkwy' was read as Ward Parkway")]
-    assert "only name here within a letter or two" in read
+    assert "no street on this map has the name you gave" in read
+    assert "only name near this run within a letter or two" in read
     assert not any("not honoured" in n for n in notes)
+
+
+def test_a_street_that_is_elsewhere_on_the_map_is_not_read_as_the_one_here(
+    tmp_path: Path,
+) -> None:
+    """Woodland Avenue is nine kilometres from the run, and Woodend Avenue, which nobody had
+    named, was closed for it."""
+    areas, [note] = _asked(tmp_path, "Ward Parkwy", "Ward Parkwy")
+    assert areas == []
+    assert note.startswith("avoid 'Ward Parkwy' was not honoured: no street called Ward Parkwy")
+    assert "The map has a street of that name 12 km from this run" in note
+    assert "The nearest names here are Ward Parkway" in note
 
 
 def test_a_name_nothing_here_is_near_is_not_avoided_and_names_what_there_is(
@@ -119,3 +169,4 @@ def test_a_name_nothing_here_is_near_is_not_avoided_and_names_what_there_is(
     areas, [note] = _asked(tmp_path, "Wart Highway")
     assert areas == []
     assert "so it was not avoided. The nearest names here are " in note and "Ward Parkway" in note
+    assert "The map has a street of that name" not in note

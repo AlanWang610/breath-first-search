@@ -28,6 +28,7 @@ from longrun.core.plan.avoided import (
     draw_staying_off,
     policy_for,
     reach_m,
+    readings,
 )
 from longrun.core.plan.scratchpad import Scratchpad
 from longrun.core.preferences.store import load_defaults
@@ -104,6 +105,40 @@ def test_a_street_past_the_first_look_is_closed_where_the_line_goes(tmp_path: Pa
     assert draw_staying_off(pad, ways, ctx) is round_it
     assert closed_streets(pad.policy.avoid_polygons) == ["Main Street"]
     assert "Main Street (1 piece)" in pad.policy.notes[0]
+
+
+def test_a_name_is_looked_up_again_as_it_was_typed_where_the_line_goes(tmp_path: Path) -> None:
+    """Spelled wrong, it is read as the one name that is near the line that was drawn."""
+    ctx = _ctx(tmp_path, [("Woodland Avenue", [(6_000, 0), (6_000, 800)])])
+    along = _line((0, 0), (6_000, 0), (6_000, 800), (0, 800))
+    round_it = _line((0, 0), (5_800, 0), (5_800, 800), (0, 800))
+    ways, pad = _Ways(along, round_it), _pad(["Woodlnd Avenue"], along, ctx)
+    assert readings(pad.policy) == {} and "not honoured" in pad.policy.notes[0]
+
+    assert draw_staying_off(pad, ways, ctx) is round_it
+    assert pad.request.avoid_names == ["Woodlnd Avenue"]
+    assert readings(pad.policy) == {"Woodlnd Avenue": "Woodland Avenue"}
+    [said] = pad.policy.read_as
+    assert said.startswith("Avoiding 'Woodlnd Avenue' was read as Woodland Avenue")
+
+
+def test_the_street_that_was_named_is_closed_where_the_line_comes_to_it(tmp_path: Path) -> None:
+    """The one near the start with nearly its name was put on the request in its place, and the
+    line ran 1.9 km along the street the runner had named."""
+    streets = [
+        ("Woodend Avenue", [(500, 300), (500, 900)]),
+        ("Woodland Avenue", [(6_000, 0), (6_000, 800)]),
+    ]
+    ctx = _ctx(tmp_path, [(name, [(float(x), float(y)) for x, y in at]) for name, at in streets])
+    along = _line((0, 0), (6_000, 0), (6_000, 800), (0, 800))
+    round_it = _line((0, 0), (5_800, 0), (5_800, 800), (0, 800))
+    pad = _pad(["Woodland Avenue"], along, ctx)
+    assert closed_streets(pad.policy.avoid_polygons) == []
+    assert "a street of that name 6 km from this run" in pad.policy.notes[0]
+
+    assert draw_staying_off(pad, _Ways(along, round_it), ctx) is round_it
+    assert closed_streets(pad.policy.avoid_polygons) == ["Woodland Avenue"]
+    assert readings(pad.policy) == {} and pad.policy.read_as == []
 
 
 def test_a_line_inside_what_was_looked_over_is_drawn_once(tmp_path: Path) -> None:
