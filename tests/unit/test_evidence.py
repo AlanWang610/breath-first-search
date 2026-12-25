@@ -260,6 +260,27 @@ def test_a_forecast_or_a_shadow_that_stops_short_is_less_of_an_answer(name: str)
     assert _pair(read_to(count // 2, flagged=1), read_to(count // 2), elsewhere=True) == []
 
 
+def test_ground_the_surface_model_does_not_cover_is_not_a_shadow_that_stopped_short() -> None:
+    """Terrain ends somewhere on most maps, and a detour out there is longer than what it leaves:
+    it was refused for shade that no line could have been given."""
+    segments = segment_route(_route(), max_len_m=1000.0)
+
+    def shade(off_the_model: int, cast: int | None = None) -> ScorerResult:
+        rows = [
+            SegmentMeasurement(
+                segment_id=s.id,
+                values={"shaded_fraction": 0.0},
+                confidence=0.0 if i < off_the_model else 0.6,
+            )
+            for i, s in enumerate(segments)
+        ]
+        return ScorerResult(name="sun_exposure", measurements=rows[:cast])
+
+    assert _pair(shade(2), shade(5), elsewhere=True) == []
+    # Not cast for, because the time was going, is still less of an answer.
+    assert _pair(shade(2), shade(2, cast=-1), elsewhere=True) == ["sun_exposure"]
+
+
 def test_an_hour_with_no_forecast_is_not_the_coolest_hour() -> None:
     """The sweep reads nothing past the end of the forecast, and nothing ranked below 20 C."""
     from datetime import timedelta

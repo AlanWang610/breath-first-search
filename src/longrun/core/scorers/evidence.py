@@ -41,7 +41,7 @@ READING: dict[str, str] = {
 #: The scorers that read the hour or the sun at every step of a line, and what they read. Each
 #: could read all of any line, so one read less far is one less checked: a map with no tag for a
 #: street has answered, and a forecast that stops half way has not.
-ALL_ALONG: dict[str, str | None] = {
+ALL_ALONG: dict[str, str] = {
     "heat_stress": "wbgt_c",
     "microclimate": "temp_c",
     "air_quality": "us_aqi",
@@ -188,12 +188,18 @@ def _lost_a_reading(
 def _less_far(
     was: ScorerResult, was_on: Sequence[Segment], now: ScorerResult, now_on: Sequence[Segment]
 ) -> bool:
-    """Whether a forecast or a shadow stopped short on more of this line than of the other."""
-    if was.name not in ALL_ALONG:
+    """Whether a forecast or a shadow stopped short on more of this line than of the other.
+
+    A shadow read with no confidence did not stop short: the surface model has nothing there,
+    for any line and at any time, and a detour that is longer on such ground is as well checked
+    as one can be. Ground left when the time was going has no reading at all.
+    """
+    key = ALL_ALONG.get(was.name)
+    if key is None:
         return False
 
     def unread_m(result: ScorerResult, segments: Sequence[Segment]) -> float:
-        read = _read(result)
+        read = {m.segment_id for m in result.measurements if m.values.get(key) is not None}
         return sum(s.length_m for s in segments if s.id not in read)
 
     return unread_m(now, now_on) > unread_m(was, was_on) + AS_FAR_M
