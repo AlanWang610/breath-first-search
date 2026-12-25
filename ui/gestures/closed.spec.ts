@@ -45,3 +45,25 @@ test("a failed check is a warning, and how the plan was made has a place of its 
   ]);
   await expect(panel("How this plan was made").locator("li")).toHaveText([note]);
 });
+
+test("a run over its time budget is said once, after the failed checks", async ({ app }) => {
+  const failed = "Failed check 9, the time limits: exceeds the time budget by 13 min.";
+  const flag = { segment_id: "route", kind: 1, tier: 0, severity: 1 };
+  const over = { ...flag, scorer: "time_constraints", reason_code: "over_budget", detail: "takes 13 min longer than the time budget" };
+  const flood = { ...flag, scorer: "hazards", reason_code: "flood_warning", detail: "Flood warning until 18:00" };
+  await app.page.route(`**/api/plans/${app.planId}`, async (route) => {
+    const response = await route.fetch();
+    const plan = await response.json();
+    plan.warnings = [failed, "This run got longer: 12.0 km."];
+    plan.pacing_caveats = [];
+    plan.results = [
+      { name: "time_constraints", measurements: [], flags: [over] },
+      { name: "hazards", measurements: [], flags: [flood] },
+    ];
+    await route.fulfill({ response, json: plan });
+  });
+  await app.open();
+  const panel = app.page.locator("section.panel").filter({ has: app.page.getByRole("heading", { name: "Warnings" }) });
+  await expect(panel.locator("li")).toContainText([failed, "Flood warning until 18:00", "This run got longer"]);
+  await expect(panel.locator("li")).toHaveCount(3);
+});

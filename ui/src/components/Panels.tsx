@@ -9,7 +9,7 @@
  */
 import type { CoverageEntry, Plan, TradeOff } from "../api";
 import { isUnverified, notedEntries } from "../lib/coverage";
-import { flagText, routeFlags, tierColour } from "../lib/plan";
+import { flagText, tierColour, unsaidRouteFlags } from "../lib/plan";
 import { drawnWithLine } from "../lib/vector";
 
 function fmt(value: number | null | undefined, digits = 1, suffix = ""): string {
@@ -176,18 +176,30 @@ export function NotesPanel({ plan }: { plan: Plan }) {
   );
 }
 
+function Said({ lines }: { lines: string[] }) {
+  if (lines.length === 0) return null;
+  return (
+    <ul>
+      {lines.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
+  );
+}
+
 export function WarningsPanel({ plan }: { plan: Plan }) {
   // The server's order, which the printed sheet has too; the pacing model's own go after these.
   const first = (plan.warnings ?? []).filter((text) => SAID_FIRST.some((start) => text.startsWith(start)));
   const rest = (plan.warnings ?? []).filter((text) => !first.includes(text));
-  const all = [...first, ...(plan.pacing_caveats ?? []), ...rest];
   // On no segment, so there is nothing on the map to hover: a flood warning is said here or
   // nowhere on the page.
-  const whole = routeFlags(plan);
-  if (all.length === 0 && whole.length === 0) return null;
+  const whole = unsaidRouteFlags(plan);
+  const after = [...(plan.pacing_caveats ?? []), ...rest];
+  if (first.length === 0 && after.length === 0 && whole.length === 0) return null;
   return (
     <section className="panel">
       <h2>Warnings</h2>
+      <Said lines={first} />
       {whole.length > 0 && (
         <ul className="reasons">
           {whole.map((flag) => (
@@ -197,11 +209,7 @@ export function WarningsPanel({ plan }: { plan: Plan }) {
           ))}
         </ul>
       )}
-      <ul>
-        {all.map((warning) => (
-          <li key={warning}>{warning}</li>
-        ))}
-      </ul>
+      <Said lines={after} />
     </section>
   );
 }

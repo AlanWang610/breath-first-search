@@ -130,6 +130,19 @@ export function routeFlags(plan: Plan): Flag[] {
     .sort((a, b) => a.tier - b.tier || b.kind - a.kind || b.severity - a.severity);
 }
 
+/** Of those, the ones no failed check has said: a run over its time budget is check 9 as well. */
+export function unsaidRouteFlags(plan: Plan): Flag[] {
+  const failed = (plan.warnings ?? []).filter((text) => text.startsWith("Failed check "));
+  return routeFlags(plan).filter(
+    (flag) =>
+      !failed.some(
+        (text) =>
+          (flag.scorer === "time_constraints" && text.startsWith("Failed check 9,")) ||
+          (flag.detail != null && text.includes(flag.detail.replace(/\.$/, ""))),
+      ),
+  );
+}
+
 /**
  * A segment as the pair of distances every write endpoint takes.
  *
