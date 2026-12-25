@@ -212,8 +212,10 @@ def score_route(
 
         if out:
             out.mkdir(parents=True, exist_ok=True)
-            (out / "sheet.md").write_text(sheet, encoding="utf-8")
             store_plan(plan, out / "plan.json")
+            # After the plan, which writes a sheet over an old one from itself alone. This one
+            # has the climbs and the pacing notes of the pass that measured them.
+            (out / "sheet.md").write_text(sheet, encoding="utf-8")
             # Scope 9's first listed output, and the first time this project has written
             # one. Called `course.gpx` rather than `route.gpx` for two reasons: what is
             # written is the route *plus its waypoints*, a different artefact from the line

@@ -511,8 +511,9 @@ def _iterate(
         verify=outcome.scored.verify if outcome.scored else None,
     )
     if out:
-        (out / "sheet.md").write_text(sheet, encoding="utf-8")
         store_plan(outcome.plan, out / "plan.json")
+        # After the plan, which writes a sheet over an old one from itself alone.
+        (out / "sheet.md").write_text(sheet, encoding="utf-8")
         # Generate mode writes its own outputs rather than going through
         # `repair.score_route`, so the GPX has to be wired here too. Found by the golden
         # suite: `loop-bayarea` is the only generate-mode route and it was the only one

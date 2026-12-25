@@ -354,6 +354,7 @@ def wired(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def test_the_cli_writes_lines_that_choose_takes(wired: None, stored: Plan, tmp_path: Path) -> None:
     path = tmp_path / "plan.json"
     path.write_text(stored.model_dump_json(), encoding="utf-8")
+    (tmp_path / "course.gpx").write_text("the old line", encoding="utf-8")
     args = ["edit", "alternatives", str(path), "--from-m", "900", "--to-m", "1100", "--k", "1"]
     ran = CliRunner().invoke(cli, [*args, "--fixtures", str(tmp_path), "--out", str(tmp_path)])
     assert ran.exit_code == 0, ran.output
@@ -371,6 +372,8 @@ def test_the_cli_writes_lines_that_choose_takes(wired: None, stored: Plan, tmp_p
     after = Plan.model_validate_json(path.read_text(encoding="utf-8"))
     assert after.route.length_m > stored.route.length_m
     assert after.request.locked, "a choice locks itself"
+    course = (tmp_path / "course.gpx").read_text(encoding="utf-8")
+    assert course.count("<trkpt") == len(after.route.points), "not the line it replaced"
 
 
 def test_a_router_that_is_down_is_not_reported_as_no_other_way(
