@@ -143,6 +143,9 @@ export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
 /** How the warning about closed ground begins (`CLOSED_SAID` in `core/plan/warnings.py`). */
 const CLOSED_SAID = "DO NOT RUN THIS LINE AS IT IS.";
 
+/** What comes before every other warning (`closed_first`, beside it). */
+const SAID_FIRST = [CLOSED_SAID, "HEAT WAS NOT CHECKED", "Failed check "];
+
 const closedGround = (plan: Plan) => (plan.warnings ?? []).filter((text) => text.startsWith(CLOSED_SAID));
 
 /** Above the map: everything under it reads as a run somebody can go on. */
@@ -154,10 +157,30 @@ export function ClosedBanner({ plan }: { plan: Plan }) {
   ));
 }
 
+/**
+ * How the plan was made: what was settled, left out or not looked at. None of it is needed to run
+ * the line, or it would be a warning; it was on the printed sheet and nowhere on this page.
+ */
+export function NotesPanel({ plan }: { plan: Plan }) {
+  const notes = [...new Set(plan.manifest?.degradation ?? [])];
+  if (notes.length === 0) return null;
+  return (
+    <section className="panel">
+      <h2>How this plan was made</h2>
+      <ul className="small">
+        {notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function WarningsPanel({ plan }: { plan: Plan }) {
-  const closed = closedGround(plan);
-  const rest = (plan.warnings ?? []).filter((text) => !closed.includes(text));
-  const all = [...closed, ...(plan.pacing_caveats ?? []), ...rest];
+  // The server's order, which the printed sheet has too; the pacing model's own go after these.
+  const first = (plan.warnings ?? []).filter((text) => SAID_FIRST.some((start) => text.startsWith(start)));
+  const rest = (plan.warnings ?? []).filter((text) => !first.includes(text));
+  const all = [...first, ...(plan.pacing_caveats ?? []), ...rest];
   // On no segment, so there is nothing on the map to hover: a flood warning is said here or
   // nowhere on the page.
   const whole = routeFlags(plan);

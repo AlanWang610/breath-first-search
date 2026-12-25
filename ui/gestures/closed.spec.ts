@@ -22,3 +22,26 @@ test("closed ground is said above the map, and before the other warnings", async
     "This run got longer: 12.0 km.",
   ]);
 });
+
+test("a failed check is a warning, and how the plan was made has a place of its own", async ({ app }) => {
+  const failed = "Failed check 9, the time limits: takes 15 min longer than the time budget.";
+  const asked = "Avoid 'Nowhere Lane' was not honoured: no street called Nowhere Lane was found near this route.";
+  const note = "step 8 skipped: no model is available to look at imagery";
+  await app.page.route(`**/api/plans/${app.planId}`, async (route) => {
+    const response = await route.fetch();
+    const plan = await response.json();
+    plan.warnings = [failed, asked];
+    plan.pacing_caveats = ["No run this long was given."];
+    plan.manifest = { ...plan.manifest, degradation: [note, note] };
+    await route.fulfill({ response, json: plan });
+  });
+  await app.open();
+  const panel = (name: string) =>
+    app.page.locator("section.panel").filter({ has: app.page.getByRole("heading", { name, exact: true }) });
+  await expect(panel("Warnings").locator("li").filter({ hasText: /Failed check|Nowhere|No run this/ })).toHaveText([
+    failed,
+    "No run this long was given.",
+    asked,
+  ]);
+  await expect(panel("How this plan was made").locator("li")).toHaveText([note]);
+});

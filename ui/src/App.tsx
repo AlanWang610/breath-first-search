@@ -37,7 +37,14 @@ import { JudgePanel } from "./components/JudgePanel";
 import { ReviewView } from "./components/ReviewView";
 import { AttributionPanel } from "./components/AttributionPanel";
 import { ChatPane } from "./components/ChatPane";
-import { ClosedBanner, CoveragePanel, MetricsPanel, TradeOffsPanel, WarningsPanel } from "./components/Panels";
+import {
+  ClosedBanner,
+  CoveragePanel,
+  MetricsPanel,
+  NotesPanel,
+  TradeOffsPanel,
+  WarningsPanel,
+} from "./components/Panels";
 import { PlansPanel } from "./components/PlansPanel";
 import { FeedbackPanel } from "./components/FeedbackPanel";
 import { PreferencePanel } from "./components/PreferencePanel";
@@ -469,6 +476,7 @@ export default function App() {
                 <TradeOffsPanel tradeOffs={plan.trade_offs ?? []} />
                 <WarningsPanel plan={plan} />
                 <CoveragePanel entries={plan.coverage?.entries ?? []} />
+                <NotesPanel plan={plan} />
                 {planId && <AttributionPanel planId={planId} plan={plan} />}
               </div>
             )}
