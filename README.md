@@ -7,14 +7,18 @@ and bailouts decide success.
 
 Full scope: [docs/long-run-planner-scope.md](docs/long-run-planner-scope.md).
 
-**Status: implemented and running locally, as of 2026-09-22.** This line said "scaffold —
-directories and package boundaries only, no implementation yet" for thirteen milestones
-after it stopped being true, which made it the most-read wrong sentence in the repository.
+**Status: implemented and running locally, as of 2026-12-25.** What each clause of the scope comes
+to, what was seen working, what waits for a person and what has to be renewed when are in
+[docs/scope-status.md](docs/scope-status.md). This line once said "scaffold — directories and
+package boundaries only, no implementation yet" for thirteen milestones after it stopped being
+true, which made it the most-read wrong sentence in the repository.
 
-What is actually here: all **21 scorers** of scope §7 and two for §6.3's hills and scenery, all **10 `gpx_verify` checks**, the
-§8.1 planning loop, the MCP tool surface, a Typer CLI, a FastAPI job runner and a React
-map client. Nine golden routes run the whole pipeline end to end through the CLI with no
-model call; one of them, `kc-say`, starts from a sentence and replays its recorded reading.
+What is actually here: all **21 scorers** of scope §7 and two for §6.3's hills and scenery, all
+**10 `gpx_verify` checks** of §7.9 and two more (the line passes the points asked for; no flood or
+red-flag warning is in force), the §8.1 planning loop, the MCP tool surface, a Typer CLI, a FastAPI
+job runner and a React map client. Ten golden routes run the whole pipeline end to end through the
+CLI with no model call; one of them, `kc-say`, starts from a sentence and replays its recorded
+reading.
 Six regions are buildable — Bay Area, Boston, Phoenix, Kansas City, the Ozarks and
 Portland–Vancouver — each with a GraphHopper graph carrying LTS as an encoded value; the last
 was stood up from its polygon by `longrun region-init`.
@@ -47,7 +51,9 @@ What is **not** here, stated because a status line that only lists successes is 
 failure in a new costume:
 
 - **No eval verdict is a person's yet.** Every eval label is `by: claude` or `synthetic`; the
-  suite prints the count of human labels on every run, and it is 0 of 5 (ADR 0022).
+  suite prints the count of human labels on every run, and it is 0 of 5 (ADR 0022). Three more
+  cases - `boston-winter`, `ozarks-thin`, `kc-long-loop` - ask their question and have no label at
+  all: they wait for a person (`longrun label status` names them).
   Preference pairs are a person's: 50 judged by one runner are in `tests/eval/pairs/` (ADR
   0049, 0050), and a fit on them beats neutral held out. The shipped custom model is still
   neutral (ADR 0021); a runner's plans are drawn with their own fit only after they save it
@@ -58,7 +64,8 @@ failure in a new costume:
 - **Cell coverage is from 2021 unless somebody runs an errand**: the FCC's current files are a
   browser download (`deploy/README.md`), so a plan reads the FCC's public LTE map of May 2021
   and says so (ADR 0076). Every other source of scope 5 loads per region, and
-  `longrun region-status` says which are past their refresh date (ADR 0088). HPMS loads where
+  `longrun region-status` says which are past their refresh date (ADR 0088); the next dates are in
+  `docs/scope-status.md`. HPMS loads where
   the state has a service without a token.
 - **The submit form is driven by hand.** `ui/` has a Vitest tier and a Playwright tier, both
   in CI (`ui/README.md`), but a real `POST /api/plans` needs GraphHopper, so the browser

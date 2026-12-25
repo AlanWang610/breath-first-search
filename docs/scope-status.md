@@ -1,10 +1,7 @@
 # Where each clause of the scope stands
 
-A draft against `docs/long-run-planner-scope.md`, 25 December 2026. The code of **regions**
-(tasks 8 and 52) is merged. A row that says `waits: regions` waits for what it brings to be loaded: map
-data, terrain and the routers' new graphs. **long** (task 9) is merged too: the rows on length and time were
-measured again with it, and a row that still says `waits: long` is to be tried again. The runs below are
-from before both.
+Against `docs/long-run-planner-scope.md`, 25 December 2026, with every branch merged. No row waits for
+another piece of work: what is left waits for a person, or is said to be missing.
 
 Each row was judged by reading the clause and then trying it on a surface. What was tried is named by the
 runs below, or by a command, a test or a file. A state says what *this* tree does:
@@ -14,11 +11,10 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 | met | tried here, and it does what the clause says |
 | test | not tried by hand; the test named passes |
 | partly | the missing part is in the row |
-| waits: X | not here, or not right here, and stream X has it built |
 | changed | decided otherwise since the scope was written; the ADR is named |
-| person | needs something only a person has: a key, a rating, a decision |
+| person | needs something only a person has: a key, a rating, a watch, a run, a decision |
 
-## Not met, and in no stream
+## Not met, or only in part
 
 1. **Nothing that needs a model has been run live**: reading a sentence (`plan --say`, 8.1 step 1), the
    trade-off sentence (8.4), tier-4 extraction and search (7.10), the imagery check (8.1 step 8), free chat
@@ -28,18 +24,50 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 3. **8.3, "hazards: hard, any".** Partly. A National Weather Service flood or red-flag Warning in force
    during the run is hard and fails check 12, and the sheet says to pick another day or place. A watch, a level
    crossing, a tunnel, a ford, a cattle grid and a windy bridge are soft by ADR 0011. That is a choice, and it
-   still differs from the scope.
+   still differs from the scope. **Only flood and red-flag warnings are read**, the two 7.6 names. A warning
+   of a storm surge, a tornado, a fire, a thunderstorm or anything else is not. The sheet speaks of "flood and
+   red-flag warnings" and does not add that no other is read.
 4. **8.3, crossings at "speed >40" has no unit.** Decided as km/h, OpenStreetMap's own unit and the stricter
    reading (ADR 0002, addendum). In mph, a primary road posted at 56 km/h would not be a hard flag.
-5. **Keys** (person): MassDOT for all 23 of Boston's closure jurisdictions, 511.org for 165 of the Bay Area's
-   187 and for three of its transit agencies, AC Transit, and the National Park Service.
-6. **GraphHopper in Docker (4.4)** is written and has never been started: this account may not open the
-   Docker socket. The routers run from the jar.
+5. **GraphHopper in Docker (4.4)** is written and has never been started: this account may not open the
+   Docker socket. The routers run from the jar, as user services.
+
+## What waits for a person
+
+| What | Why it matters | Where |
+|---|---|---|
+| Rate `boston-winter`, `ozarks-thin`, `kc-long-loop` | no label in `tests/eval` is a person's (11) | `longrun label show --golden NAME`, then `label verdict` |
+| Look at the five labels written by `claude` or `synthetic` | they are no ground truth | the same |
+| Decide on a fit of your 50 pairs | until it is saved every plan is drawn neutral (7.1) | `longrun tune`, then `--save` |
+| `ANTHROPIC_API_KEY` | item 1 above: nothing that needs a model has run live | environment |
+| `LONGRUN_MASSDOT_API_KEY` | all 23 of Boston's closure jurisdictions | https://api-app.massdot-swzm.com/ |
+| `LONGRUN_511SF_API_KEY` | closures for 165 of the Bay Area's 187 jurisdictions, and the timetables of SamTrans, SMART and ACE | https://511.org/open-data/token |
+| An API token of AC Transit | the buses of Oakland and Berkeley: `bailouts` is thin there without them | AC Transit |
+| `LONGRUN_NPS_API_KEY` | closures in national parks, everywhere | https://www.nps.gov/subjects/developer/ |
+| `LONGRUN_ORDOT_API_KEY` | Oregon's roads: Portland's check 6 is skipped for it | https://apiportal.odot.state.or.us/ |
+| `LONGRUN_PURPLEAIR_API_KEY` | a second reading of the air | https://develop.purpleair.com |
+| `LONGRUN_IDOT_API_KEY`, `LONGRUN_SOCRATA_APP_TOKEN` | Illinois, where no region is built; and a higher limit on city portals. Neither is needed today | `.env.example` |
+| The FCC's current coverage files | phone coverage is of May 2021 until then (7.7) | a browser download, `deploy/README.md` |
+| Michigan, New Mexico and Oklahoma | their closure sources publish no terms of use. They are read live only and nothing is stored: is that enough? | a decision |
+| Load a course on a watch | FIT and TCX are read back by a library here and by no watch | `longrun export --fit` |
+| Run one, and say how it went | paces, carry and remarks are tested on made-up runs | `longrun feedback` |
+
+**What to renew, and when.** `longrun region-status` says it with an exit code of 1 when something is past its
+date; `longrun build-region NAME --refresh SOURCE` renews it.
+
+| When | What |
+|---|---|
+| 31 December to 15 January | the calendars of nine Bay Area feeds end: Vine 31 December, Commute.org 1 January, Capitol Corridor 3, County Connection and Golden Gate Transit 9, Marin Transit and VTA 10, Mission Bay TMA 12, SFMTA 15. After its day a plan says it has no times from that agency |
+| from 1 January | OpenStreetMap is over a week old in every region, and with it levels and graphs (`osm`, then the graph) |
+| from 2 January | feeds and places are over a week old (`gtfs`, `places`) |
+| until 3 and 11 January | Kansas City's bus calendar begins 3 January and BART's 11 January. A plan before that has no times from them, and says so |
 
 ## Runs
 
 | Run | What |
 |---|---|
+| LIVE | 25 December, all merged: a plan from the shell and one through the API in each of the six regions, 9.5 to 28.2 km, 26 to 161 s of scoring at twice the load the machine has cores for. Every sheet read; what was wrong is in the last section |
+| OPS | on LIVE plans in Boston, Phoenix and Portland: a refresh for the same hour and for another day, `edit lock`, `via`, `avoid`, `alternatives`, `choose` and `reroute`, a repair of a GPX from `tests/bench/lines`, and lock, reroute, refresh and diff through the API |
 | SFSJ | the scope's own example: `plan --from "stop:San Francisco Caltrain" --to "stop:San Jose Diridon" --start-window 06:00-08:00 --arrive-by 21:00 --avoid-name "El Camino Real"`. 82.1 km, 225 s |
 | SF | a 20-24 km loop in San Francisco with a via point, a window, an avoided name and `--set`. 21.9 km, 126 s |
 | BOS | Boston Common to Cambridge at 16:30 in December, with `--alternatives`. 5.3 km, 96 s |
@@ -49,10 +77,11 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 | HIST | `ingest-history --save` on a made-up Strava zip and on a folder of files: 6 runs, one named as a race |
 | MCP | every tool the server lists, called on the BOS course |
 | API | `longrun api`: every read endpoint except the labels', a plan and a start change as jobs, a message |
-| GEST | the browser tests in `ui/gestures`, against a real server: 65 passed on this tree |
-| SUITE | `.team/suite.sh`, numbers in `.team/results/49.md` |
+| GEST | the browser tests in `ui/gestures`, against a real server: 73 of 73 on this tree |
+| SUITE | every test that needs no network, in shards; and against PostGIS 82 passed |
 
-SFSJ and SF ran before this task's last commits, and with 0 improvement rounds: scoring used up the 180 s.
+SFSJ, SF and the runs down to API are from before the last merges. SFSJ and SF had 0 improvement rounds: scoring used up
+the 180 s, which it no longer does (ADR 0090).
 
 ## 1. Purpose
 
@@ -60,7 +89,7 @@ SFSJ and SF ran before this task's last commits, and with 0 improvement rounds: 
 |---|---|---|
 | A sentence becomes a verified route and a sheet | person | `plan --say` with no key says why and stops. `kc-say` replays a recorded reading |
 | A supplied GPX becomes one | met | FIX |
-| The example itself | met | SFSJ kept off the street by name, but 12 of 23 scorers ran. With **long** merged it takes 138 s with all of them (ADR 0090). **regions** closes "South El Camino Real" and its kind too |
+| The example itself | met | SFSJ kept off the street by name, but 12 of 23 scorers ran. It now takes 138 s with all of them (ADR 0090), and "South El Camino Real" and its kind are avoided too |
 | Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). An 80 km loop in Portland comes out at 73 km, for want of a wider graph |
 | Anywhere in the United States | met | the default sources are national. A place in no region is refused, and told `longrun build-region AREA.geojson` |
 
@@ -92,13 +121,13 @@ Respected: no navigation, lodging, training plan, sharing, watch app or push to 
 | 4.1 Model calls at fixed points with schemas | test | five call sites in `agent/`; person for a live run |
 | 4.2 No graph framework | met | the loop is `agent/loop.py` |
 | 4.2 Pauses and `needs_input` | changed | ADR 0067: the planner never asks. It settles a close call and says so |
-| 4.3 Custom models, areas, matching, elevation | met | MCP `route`, `alternatives`, `map_match`; heights in the graph are **regions'** |
-| 4.4 GraphHopper in Docker per region | waits: regions | see 6 above |
-| 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 3.8 million buildings |
-| 4.4 Rasters as COGs, windowed | waits: regions | nothing staged in this checkout, so no plan here has heights |
-| 4.4 Region build as idempotent steps with a manifest | waits: regions | `build-region` is here; **regions** made it build from a bare polygon |
+| 4.3 Custom models, areas, matching, elevation | met | MCP `route`, `alternatives`, `map_match`; the graphs carry heights, so hills can be avoided |
+| 4.4 GraphHopper in Docker per region | partly | one router per region from the jar, all six answering; in Docker never started, item 5 above |
+| 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 4.3 million buildings |
+| 4.4 Rasters as COGs, windowed | met | terrain and canopy staged for the six regions (ADR 0089). LIVE: every plan has heights and check 4 passes in all twelve |
+| 4.4 Region build as idempotent steps with a manifest | met | `build-region` from a bare polygon, run to the end on Columbia, Missouri |
 | 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went. Changes to one plan take turns: `test_api_turns.py` |
-| 4.4 Results cached by tool, arguments and date | met | a second run answers from SQLite. An answer about today or later ages after 3 hours in **long** |
+| 4.4 Results cached by tool, arguments and date | met | a second run answers from SQLite. An answer about today or later is asked again after 3 hours |
 | 4.4 The scratchpad and manifest are the stored plan | met | `plan.json`, which `refresh`, `diff`, `edit` and `export` read |
 
 ## 5. Data stores
@@ -109,14 +138,14 @@ refresh the scope sets.
 | Store | State | Evidence |
 |---|---|---|
 | Graph with LTS, foot and car profiles, weekly | met | six routers answer; crew drive times use the car profile |
-| OSM ways and tags, weekly | met | 1.9 million ways. pyosmium, not osm2pgsql (ADR 0010) |
-| HPMS volume, class, posted speed, yearly | waits: regions | volume and class here; posted speed is **regions'** |
-| Overture buildings, quarterly | waits: regions | four regions; kcmetro and pdxvan have none until the refresh in `.team/integration-notes.md` |
-| Places, weekly | waits: regions | the same four |
-| PAD-US, NHD, TIGER, yearly | met | 42 thousand, 738 thousand and 8.5 thousand rows |
-| GTFS, weekly | met | 32 feeds, 9.2 million departures. person: feeds that want a key. None loaded for kcmetro |
-| DEM, canopy | waits: regions | BOS and SF say "no terrain model here" |
-| Sky view factor tiles | changed | ADR 0005; kept as skylines per point in **long** |
+| OSM ways and tags, weekly | met | 1.7 million ways in the six regions, of 24 December. pyosmium, not osm2pgsql (ADR 0010) |
+| HPMS volume, class, posted speed, yearly | met | 2025, six states. LIVE: "40 mph by the state's record (HPMS), no sign in OSM". Ozarks and slip roads take no speed from it, for want of signs to check it by |
+| Overture buildings, quarterly | met | all six regions, release of 16 December |
+| Places, weekly | met | all six, 23 thousand, the same release |
+| PAD-US, NHD, TIGER, yearly | met | 27 thousand, 85 thousand and 288 rows in the six regions |
+| GTFS, weekly | met | the Ozarks have none to load. Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
+| DEM, canopy | met | staged by region (ADR 0089); LIVE: gain on every sheet, canopy checked |
+| Sky view factor tiles | changed | ADR 0005; kept as skylines per point |
 | Weather, air, closures cache | met | forecasts, AirNow and closures in SF's manifest: 173 calls |
 | Profile, notes, curves, roads, habits | met | EDIT and HIST |
 | Strava heatmap | changed | Strava is out |
@@ -164,22 +193,22 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | Clause | State | Evidence |
 |---|---|---|
 | 7.1 `route` | met | MCP, in the city the points are in (new here: it asked the Bay Area) |
-| 7.1 `alternatives` | waits: long | answers here, but redraws the rest of the line: 5.3 km became 7.2 |
-| 7.1 `elevation_profile` | waits: regions | "no terrain model here" (new here: it said 0 m) |
+| 7.1 `alternatives` | met | MCP on the 20.2 km Boston loop: three ways past 300-900 m, 20.3 km each, the rest of the line as it was, 11 s. CLI: each scored, with the command that takes it. It used to redraw the rest |
+| 7.1 `elevation_profile` | met | MCP on the Phoenix plan: 56 m up, 28 m down, no sample missing |
 | 7.1 `map_match` | met | MCP: 244 of 244 points on a way |
-| 7.1 LTS per way, in the graph | met | `osm_lts.way_lts`, 1.9 million rows |
+| 7.1 LTS per way, in the graph | met | `osm_lts.way_lts`; graphs say which rules (`+lts2`) and speeds they hold |
 | 7.1 Six parameters; surface and hills from the profile | met | the sheet's "Drawn with" line. Neutral until fitted (ADR 0021) |
 | 7.1 Hard excludes | test | `verify_lts_routing.py`, contract tests |
 | 7.1 Weight by position not in the router | met | `core/plan/weighting.py`, used by the loop only |
 | 7.1 Tuning on pairs and known roads | person | `longrun tune` fits; saving is the runner's (ADR 0051) |
 | 7.1 Acceptance metrics | met | on every sheet; `longrun metrics --router` adds the detour ratio (CLI) |
-| 7.2 `segment_hostility` | met | MCP; volume, class, speed surveys (2,034 ways), notes and known roads. Posted speed: **regions**. On a supplied line a hard flag is checked against the router's match, as `legality` is |
+| 7.2 `segment_hostility` | met | MCP; volume, class, speed surveys (2,034 ways), notes, known roads and posted speeds. On a supplied line a hard flag is checked against the router's match, as `legality` is |
 | 7.2 `crossings` | test | `test_crossings_by_place`: by which side of the road the route is on, so one it also runs along counts. At a signal on a followed stretch only if the sheet, the cue sheet and the course files say which, and it is on that road (ADR 0111) |
 | 7.2 `stop_density` | met | MCP |
 | 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person |
 | 7.2 `cue_sheet` | met | MCP: 47 turns, 41 ambiguous, on the BOS course |
 | 7.3 `pacing_model` | met | MCP |
-| 7.4 `sun_exposure` | met | MCP; footprints and heights, no canopy until **regions** |
+| 7.4 `sun_exposure` | met | MCP; footprints, heights and canopy |
 | 7.4 `heat_stress` | met | MCP; WBGT from sun, wind and humidity (ADR 0074) |
 | 7.4 `microclimate`, several points | met | MCP; NWS first |
 | 7.4 `air_quality` | met | MCP; AirNow and Open-Meteo. PurpleAir: person |
@@ -189,28 +218,28 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.6 `closures`, four tiers, per jurisdiction | met | SF flags tier-3 street permits; BOS names seven places whose closures nobody could check |
 | 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. Tides: `test_scorer_access.py` |
 | 7.6 `legality` | met | MCP. A flag on a supplied line is checked against the router's match first; what that does with a noisy one is measured below |
-| 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and fire warnings. A Warning in force during the run is hard, wherever on the line it is; silence counts for three days ahead (ADR 0110): `test_weather_warnings`. A railway in its own tunnel or on its own bridge is not a crossing |
+| 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and red-flag warnings, and no other kind of warning (item 3). A Warning in force during the run is hard, wherever on the line it is; silence counts for three days ahead (ADR 0110): `test_weather_warnings`. A railway in its own tunnel or on its own bridge is not a crossing |
 | 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston; Kansas City says it has no timetable |
-| 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible |
+| 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible. LIVE: next departures at each |
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router |
 | 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |
 | 7.7 `start_time_optimizer(gpx, date, window)` | met | MCP (new here: it took no window); in a plan with `--start-window` |
 | 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via` |
 | 7.8 `route_diff` | met | MCP and CLI: "1.98-4.91 km (+310 m): crossings -1 soft; ..." |
 | 7.8 `distance_markers` | met | MCP: miles with times |
-| 7.8 `refresh_plan` | waits: long | MCP, CLI, API; same hour keeps its reason (new here), and a changed floor, preference or note is applied and named. Without `--start`, CLI and MCP still move the plan to 07:00; **long** keeps its own hour, and needs no `--date` |
+| 7.8 `refresh_plan` | met | MCP on the Portland plan with no date and no start: kept 28 December 09:00, 15 scorers asked again, 34 s. CLI and API in OPS. The same hour keeps its reason and what was found of the locks; a changed floor, preference or note is applied and named |
 | 7.8 `place_notes` | met | a note on a way near BOS reached the next re-score, and a refresh by any door: `test_refresh_settings.py` |
 | 7.8 `export` GPX, FIT, TCX | met | CLI, MCP, API: all written, FIT read back with `fitdecode` |
 | 7.9 `gpx_read`, `gpx_write` | met | MCP |
 | 7.9 `gpx_verify` | met | MCP; its checks follow |
 | 1 valid, 2 near a way, 3 no gaps | met | BOS passes |
-| 4 heights agree with the ground | waits: regions | skipped here for want of a terrain model |
+| 4 heights agree with the ground | met | LIVE: passes in all twelve |
 | 5 nothing illegal | met | BOS passes, and its bare GPX now does too. A supplied line that may be on such a way or beside it is skipped, with the places named (ADR 0096) |
-| 6 no active closure | met | `skipped`, naming the place, the feed or the key, until every feed that covers the line has answered (ADR 0013, addendum). An adapter that will not load is one of them |
+| 6 no active closure | met | `skipped`, naming the place, the feed or the key, until every feed that covers the line has answered (ADR 0013, addendum). Of the twelve LIVE plans it passes in Phoenix and Kansas City, and is skipped for a key in the other four regions. A detour may go into a place no adapter covers, and both sheets name it (ADR 0090, `test_loop.py`) |
 | 7 distance | met | SF passes |
 | 8 no dangerous crossing | met | BOS fails it, by name, at 1.63 km |
 | 9 time limits | met | see 6.4 |
-| 10 locks unchanged | met | FIX with two locks |
+| 10 locks unchanged | met | FIX with two locks. After an edit it is `skipped`: `reroute` itself puts a locked stretch back, or says which it could not keep (OPS) |
 | (ours) 11 passes the points asked for, 12 no weather warning | test | neither is in 7.9; `test_weather_warnings` (ADR 0011) |
 | 7.9 `imagery_tile`, about 10 a plan | met | MCP: a USGS tile; cap of 10 in the manifest |
 | 7.9 `render` | test | `test_render.py`; CLI and MCP (ADR 0082) |
@@ -249,17 +278,17 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | FIT course and TCX | test | `test_export_course.py`: hazards, gates and signals to cross at are never dropped for the 200-point limit, water before turns, markers thinned; or in parts (ADR 0081) |
 | Sheet as markdown | met | SF |
 | Sheet as one HTML file with an embedded map | test | `ui/gestures/sheet.spec.ts`: MapLibre in the file, and a drawn SVG without a network (ADR 0082) |
-| Distance, gain, duration, finish | met | SF; gain needs **regions** |
-| Elevation profile and grades | waits: regions | "No elevation data was sampled" |
+| Distance, gain, duration, finish | met | LIVE |
+| Elevation profile and grades | met | LIVE: a drawn profile, the range, the longest climb and a table of grades |
 | Worst N and what was tried | met | BOS |
 | Water and toilet gaps, carry | met | SF |
 | Sun, heat by hour, daylight | met | SF, BOS |
 | Start-time table | met | SF, REQ |
 | Trade-offs in one line | met | BOS |
 | Bailout and crew points with times | met | SF, BOS |
-| Cue sheet | met | SF. 412 of 455 turns of SFSJ are "unnamed way"; **long** names most from the street beside them |
+| Cue sheet | met | LIVE: every turn names its street or its kind of way (footpath, sidewalk along ...). 62% to 78% of those in a city have no street name of their own, being on footways |
 | Coverage, with confidence | met | SF |
-| Warnings | met | SF: pacing, heights, sidewalks, who was not asked |
+| Warnings | met | LIVE: pacing, sidewalks, who was not asked, a safer way left for its length |
 | Manifest | met | SF |
 | Stored plan for later refresh and diff | met | EDIT |
 
@@ -269,7 +298,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 |---|---|---|
 | 10.1 `plan request.yaml` | met | REQ |
 | 10.1 `repair route.gpx` | met | FIX |
-| 10.1 `build-region poly.geojson` | waits: regions | run to the end there on Columbia, Missouri |
+| 10.1 `build-region poly.geojson` | met | run to the end on Columbia, Missouri |
 | 10.1 `refresh plan.json` | test | the plan's own day and hour without `--date` and `--start`; `test_refresh.py`, `test_doors.py` |
 | 10.1 `export plan.json --fit` | met | EDIT; a course needs `--out` |
 | 10.1 Goldens run through the CLI | met | SUITE |
@@ -293,8 +322,8 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 |---|---|---|
 | Goldens through the CLI, no model | met | ten of them |
 | Adapter contract tests on recordings | met | `tests/contract` |
-| "Would you run this" labels | person | `tests/eval/cases` has five labels, none by a person. Pairs are in `tests/eval/pairs` |
-| Boston, Phoenix, Ozarks, Kansas City state line, Bay Area | met | a golden each. A live plan in each is in **regions'** `results/8.md` |
+| "Would you run this" labels | person | `tests/eval/cases` has five labels, none by a person, and three cases that ask and wait: `boston-winter`, `ozarks-thin`, `kc-long-loop`. 50 pairs, a person's, are in `tests/eval/pairs` |
+| Boston, Phoenix, Ozarks, Kansas City state line, Bay Area | met | a golden each, and LIVE in each and in Portland |
 
 ## 12. Known limits
 
@@ -308,10 +337,9 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 
 ## 13. Regions
 
-Steps 1 to 5 wait for **regions**, whose `results/8.md` has the runs. `region-status` and `region-init` are here.
-
 | Clause | State | Evidence |
 |---|---|---|
+| Steps 1 to 5, from a polygon to a region that plans | met | `region-init` stood up Portland; `build-region` ran to the end on Columbia, Missouri. `region-status` lists what each holds, how old it is and who can be asked: closures have an adapter for 187 of the Bay Area's 187 jurisdictions, 23 of Boston's 23, 54 of Phoenix's 54, 9 of the Ozarks' 9, 51 of Kansas City's 56 and 14 of Portland's 27 |
 | California-only code lives in adapters | met | checked by reading every module for place names, coordinates and state codes, not by a text search only. The form opened on San Francisco with a fixed date, three messages named `bayarea`, and departures read one region's feed. All fixed. `test_jurisdiction_code_stays_in_adapters.py` holds it. Credits naming a Californian agency remain in `attribution.py` |
 
 ## 14. Licensing
@@ -326,7 +354,44 @@ Steps 1 to 5 wait for **regions**, whose `results/8.md` has the runs. `region-st
 | Strava and Garmin exports stay local | met | 3.7 |
 | README says which outputs are ODbL, and where credit is shown | met | README; API `/attribution`; the page's panel |
 
+## Known, and left as it is
+
+* **A round scores three ways of up to four** that the router offers (`CANDIDATES_PER_ROUND`), and the fourth is
+  not on record anywhere.
+* **A place listed twice** by OpenStreetMap and Overture takes two of the five marker slots of its kind.
+* **Long runs stop on the clock** and not because nothing is left to better, so a busy machine leaves more hard
+  flags (ADR 0090). The sheet lists those nobody tried to go round.
+* **`edit reroute` draws the line again and tries no detours**: a hard flag the rounds had gone round can come back.
+  The change report says so, the sheet says nothing was looked for, and `longrun repair plan.json` looks.
+* **A safer way may lengthen a run a lot** where it leaves ground that is closed (ADR 0097).
+* **At 00:30 on a feed's first day** the night before is answered "not served", and just before that day "not
+  known". The web page and MCP `region_status` do not say that a calendar has yet to begin; the plan does.
+* **Oregon Health & Science University's emergency room** is missing: OpenStreetMap has it as `emergency=no`,
+  and that is an edit for a person to make there.
+* **Phoenix's street closures come with codes for text** ("VAN BUREN ST - SE"), several to a corner. That is all
+  the city publishes.
+
+## Decisions taken while building that the scope does not have
+
+* Check 6 is `skipped` while any feed for a place on the line has never answered (ADR 0013).
+* What a runner says after a run may settle a close call and never raises a flag; finish times are a measurement
+  and may move the pace, and with it the flags that read the clock (ADR 0095).
+* `maxspeed > 40` is in km/h (ADR 0002).
+* The planner never asks a question (ADR 0067), and Strava is out.
+
 ## Found wrong while trying, and fixed
+
+On LIVE and OPS, with a test each:
+
+* A redraw through a new point dropped a lock on the first 1.5 km in Phoenix and in Portland: the router went
+  round a block between two pins. The locked stretch is now put back.
+* "Find other ways" in Portland compared every way without traffic stress, so none could be marked better. The
+  plan's own line had been taken for an edited one, and an edited line matched afresh a mile from the edit.
+* Hard flags that nobody tried to go round were not said to be so; speeds were in km/h only; the start's
+  reason quoted the finish of an earlier line; a road with no name was called "nan".
+* `edit choose` took an alternative that does not reach the line, without a word.
+
+Before that:
 
 * **A supplied GPX was read on the wrong street for a fifth to a third of its length.** At a junction every
   way that meets there is equally near, and the lowest id won. Of four lines our own routers drew, 67% to 81%
