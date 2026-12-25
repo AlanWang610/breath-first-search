@@ -6,6 +6,7 @@ would not load is taken back out. Every test works on a copy of the packaged `pa
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,56 @@ def test_a_candidate_is_adopted_as_a_row_and_the_comments_survive(
     assert row.licence.basis == "none", "a .gov that is not federal is not public domain"
     assert row.checked == [URL, "https://parks.example.gov/made-up"]
     assert pages_file.read_text(encoding="utf-8").startswith(header)
+
+
+@pytest.mark.parametrize(
+    ("managers", "filed", "said"),
+    [
+        (["padus:NGO:29:nature-conservancy"], "padus:NGO:29:nature-conservancy", ""),
+        (["padus:NGO:29:a", "padus:NGO:29:b"], None, "has 2 managers there"),
+        (["padus:NGO:29", "padus:NGO:29:a"], None, "has 2 managers there"),
+        (["padus:NGO:29"], None, "PAD-US names no manager there"),
+        (None, None, "PAD-US could not be asked (OperationalError)"),
+    ],
+)
+def test_a_candidate_from_before_managers_were_named_is_filed_under_the_one_there_is(
+    candidates: Path,
+    pages_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    managers: list[str] | None,
+    filed: str | None,
+    said: str,
+) -> None:
+    """Two waited under every charity in Missouri and every other body in Kansas. No page may be
+    adopted for one of those, so neither could be taken from the file."""
+    import psycopg
+
+    waiting = candidates.read_text(encoding="utf-8")
+    waiting = waiting.replace("padus:CITY:29:city-of-kansas-city", "padus:NGO:29")
+    candidates.write_text(waiting, encoding="utf-8")
+    asked: list[Any] = []
+
+    def connect(*_: Any, **__: Any) -> Any:
+        if managers is None:
+            raise psycopg.OperationalError("nobody there")
+        return nullcontext()
+
+    def managers_of(_: Any, *what: Any) -> list[str]:
+        asked.append(what)
+        return managers or []
+
+    monkeypatch.setattr(psycopg, "connect", connect)
+    monkeypatch.setattr("longrun.core.data.padus.managers_of", managers_of)
+    result = _invoke("adopt", candidates, "--kinds", "access_hours", "--pages", pages_file)
+
+    rows = [row.jurisdiction for row in read(pages_file).adopted]
+    if filed:
+        assert (result.exit_code, rows) == (0, [filed]), result.output
+        assert asked == [("padus:NGO:29", (-94.66, 39.01, -94.55, 39.08), "Neighborhood 407")]
+    else:
+        assert (result.exit_code, rows) == (2, [])
+        assert said in result.output
+    assert candidates.read_text(encoding="utf-8") == waiting, "the file is not written"
 
 
 def test_a_row_that_would_not_load_is_not_written(pages_file: Path) -> None:

@@ -26,7 +26,8 @@ from __future__ import annotations
 import hashlib
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.national import NationalSource
+from longrun.core.data.national import WGS84, NationalSource
+from longrun.core.models.jurisdiction import padus_id
 
 if TYPE_CHECKING:  # pragma: no cover
     from geopandas import GeoDataFrame
@@ -212,6 +213,33 @@ def load_padus(connection: Any, region: str, bbox: BBox) -> int:
     )
 
 
+def managers_of(
+    connection: Any, jurisdiction: str, box: tuple[float, float, float, float], park: str | None
+) -> list[str]:
+    """The ids PAD-US gives, inside a west, south, east, north box, for one class of manager.
+
+    For an id from before a manager was named in it: `padus:OTHS:20` and `Shawnee Indian Mission`
+    are the Kansas State Historical Society. Of the parks called `park` where there are any, or
+    of every one the class has in the box. Ground nobody names a manager for keeps the class's id,
+    so an answer with one in it is not one manager either.
+    """
+    _, code, statefp = jurisdiction.split(":")
+    asked = (
+        "SELECT DISTINCT u.agency_type, u.manager FROM padus.units u WHERE u.agency = %s "
+        f"AND ST_Intersects(u.geom, ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})) "
+        "AND EXISTS (SELECT 1 FROM tiger.boundaries c WHERE c.level = 'county' "
+        "AND c.statefp = %s AND ST_Intersects(c.geom, u.geom))"
+    )
+    values = (code, *box, statefp)
+    rows = (
+        connection.execute(f"{asked} AND lower(u.name) = lower(%s)", (*values, park)).fetchall()
+        if park
+        else []
+    )
+    rows = rows or connection.execute(asked, values).fetchall()
+    return sorted({padus_id(code, statefp, kind, manager) for kind, manager in rows})
+
+
 __all__ = [
     "FIELDS",
     "MAX_PAGES",
@@ -220,5 +248,6 @@ __all__ = [
     "PAGE_SIZE",
     "fetch_units",
     "load_padus",
+    "managers_of",
     "query_params",
 ]

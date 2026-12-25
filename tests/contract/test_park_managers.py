@@ -140,3 +140,36 @@ def test_a_region_and_a_route_give_a_parks_manager_one_id(conn: Any) -> None:
 
     load_frame(conn, parks, PADUS, region="here", replaces=HERE_BOX)
     assert both() == (wanted, wanted)
+
+
+def test_who_runs_a_park_is_asked_of_its_own_state_and_box(conn: Any) -> None:
+    from longrun.core.data.padus import managers_of
+
+    conn.execute("CREATE SCHEMA IF NOT EXISTS tiger")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS tiger.boundaries (level text, geoid text, name text, "
+        "statefp text, geom geometry(MultiPolygon, 4326))"
+    )
+    for statefp, west in (("20", 0), ("29", 1)):
+        conn.execute(
+            "INSERT INTO tiger.boundaries (level, geoid, name, statefp, geom) "
+            "VALUES ('county', %s, 'x', %s, ST_Multi(ST_MakeEnvelope(%s, 0, %s, 1, 4326)))",
+            (f"{statefp}001", statefp, west, west + 1),
+        )
+    parks = _units(
+        ("Shawnee Mission", "City of Shawnee", 0.2, 0.45),
+        ("Caenen", "City of Merriam", 0.5, 0.45),
+        ("Nobody's", "DPW", 0.7, 0.45),
+        ("Shawnee Mission", "City of Kansas City", 1.4, 0.45),
+    )
+    load_frame(conn, parks, PADUS, region="here", replaces=HERE_BOX)
+
+    def found(box: tuple[float, float, float, float], park: str | None = None) -> list[str]:
+        return managers_of(conn, "padus:CITY:20", box, park)
+
+    shawnee, merriam = "padus:CITY:20:city-of-shawnee", "padus:CITY:20:city-of-merriam"
+    assert found(HERE_BOX, "shawnee mission") == [shawnee], "Missouri has one of that name"
+    assert found((0.0, 0.0, 0.4, 1.0), "Not A Park") == [shawnee], "whoever is in the box"
+    assert found((0.0, 0.0, 0.65, 1.0)) == [merriam, shawnee]
+    assert found((0.65, 0.0, 0.95, 1.0)) == ["padus:CITY:20"], "a department is not named"
+    assert found((0.85, 0.0, 0.95, 1.0)) == []
