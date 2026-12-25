@@ -1,4 +1,4 @@
-"""Scope 9's explicit warnings: missing sidewalk data, and jurisdictions nobody checked.
+"""Scope 9's explicit warnings: what a runner has to be told before they trust a plan.
 
 `Plan.warnings` was declared in M1, rendered on both sheets and in the UI, and written by
 nothing until M34. Both facts were in the plan all along - an untagged way as a `None` in
@@ -7,6 +7,15 @@ and neither is one a runner finds by reading either.
 
 The pacing extrapolation warning is the third the scope names; the pacing model writes that
 one itself, in `Plan.pacing_caveats`.
+
+**What goes here and what stays a note** (ADR 0117). A plan writes down much of how it was made,
+in `Manifest.degradation`: a photo nobody looked at, a detour set aside for time. Four of them were
+no such thing. A street the runner named and the planner did not find, a preference it refused,
+a length it could not draw and a map it did not have were each one phrase at the end of the
+manifest, which the web page never showed. So a note is a warning when the runner **asked for
+something and did not get it**, or when it says that **something they rely on was not read**
+(`runner_must_know`). A check that failed is one as well (`failed_checks`). Every surface shows the
+warnings; the notes are for whoever wants to know how the plan came about.
 """
 
 from __future__ import annotations
@@ -15,12 +24,17 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.plan.lengths import SHUT_SCORERS
 from longrun.core.plan.unverified import sentences, unverified
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.plan import Plan
+    from longrun.core.models.verification import VerifyReport
 
 #: What each jurisdiction-scoped source would have told the runner, in a reader's words.
 _ASKED: dict[str, str] = {
@@ -34,6 +48,9 @@ _NEXT_DAY = "is not after the start, so it was taken as"
 
 #: Jurisdictions named before the rest are counted. The coverage section lists them all.
 _NAMED = 4
+
+#: Places a failed check is said by, before the rest are counted.
+_PLACES = 6
 
 
 def next_day(arrive_by: datetime) -> str:
@@ -67,12 +84,16 @@ def explicit_warnings(
         *_old(results),
         *sentences(unverified(results, segments)),
         *_sidewalks(results, segments),
+        *_lighting(results),
         *_jurisdictions(coverage, results),
     ]
 
 
 #: How the line that comes before every other begins. The web page looks for it too.
 CLOSED_SAID = "DO NOT RUN THIS LINE AS IT IS."
+
+#: And how the one about heat nobody read does.
+HEAT_SAID = "HEAT WAS NOT CHECKED"
 
 #: Stretches closer than this are said as one: a ramp's end between two parts of a motorway.
 _ONE_STRETCH_M = 200.0
@@ -101,8 +122,150 @@ class _Shut:
 
 
 def closed_first(warnings: Iterable[str]) -> list[str]:
-    """Warnings with closed ground before the rest, whoever added theirs last."""
-    return sorted(warnings, key=lambda text: not text.startswith(CLOSED_SAID))
+    """Warnings with closed ground before the rest, whoever added theirs last, then heat that
+    nobody read, then the checks that failed."""
+    first = (CLOSED_SAID, HEAT_SAID, CHECK_SAID)
+    return sorted(
+        warnings, key=lambda text: next((i for i, s in enumerate(first) if text.startswith(s)), 3)
+    )
+
+
+#: How a refused `--set` begins. It is still refused when the plan is scored again.
+REFUSED_SAID = "a preference for this run was refused: "
+
+#: Notes about what the runner asked for, which hold until they ask for something else.
+_ASKED_AND_NOT_GIVEN = (REFUSED_SAID, "your floor ")
+_NAME_NOT_KEPT = (
+    " was not honoured",
+    "no street near this run is called",
+    "no street of that name is within",
+    "the line goes further than the names were looked up",
+)
+
+#: Notes about how the line was come by, which hold for as long as it is this line.
+_OF_THE_LINE = (
+    "the shortest line found through",
+    "nothing longer than ",
+    "the closest line found is ",
+    "the router did not answer, so what one drew",
+    "the way round km ",
+    "scored as given, not improved",
+)
+_RUN_TWICE = " of this line is run twice"
+
+#: Notes about one scoring, which the next one makes again or has no need to.
+_OF_THIS_PASS = ("no map", "a start at ", "what you said after earlier runs", "not to be compared")
+_NOT_READ = ("of OSM, parks, transit or water was not scored", " did not answer this time; used ")
+
+
+def _begins(note: str, starts: tuple[str, ...]) -> bool:
+    return note.lower().startswith(tuple(start.lower() for start in starts))
+
+
+def _of_the_request(note: str) -> bool:
+    return (
+        _begins(note, _ASKED_AND_NOT_GIVEN)
+        or _begins(note, ("avoid ",))
+        and any(said in note for said in _NAME_NOT_KEPT)
+        or "avoid-by-name lookups were made" in note
+    )
+
+
+def _of_the_line(note: str) -> bool:
+    return _begins(note, _OF_THE_LINE) or _RUN_TWICE in note
+
+
+def runner_must_know(note: str) -> bool:
+    """Whether a note about how a plan was made is one the runner is misled without."""
+    return (
+        _of_the_request(note)
+        or _of_the_line(note)
+        or _begins(note, _OF_THIS_PASS)
+        or any(said in note for said in _NOT_READ)
+        # Where a place is does not change from one week to the next.
+        and not _begins(note, ("nominatim",))
+    )
+
+
+def told_apart(notes: Iterable[str]) -> tuple[list[str], list[str]]:
+    """What of a plan's notes is a warning, as a sentence, and what stays a note."""
+    told: list[str] = []
+    rest: list[str] = []
+    for note in notes:
+        (told if runner_must_know(note) else rest).append(note)
+    return [f"{note[:1].upper()}{note[1:].rstrip('.')}." for note in told], rest
+
+
+def still_told(warnings: Iterable[str], notes: Iterable[str], *, edited: bool) -> list[str]:
+    """What a stored plan's warnings and notes say that another scoring of it cannot find out, and
+    is still so: of what was asked for, and of the line where that has not been `edited`.
+
+    The notes as well, for a plan stored while they were all there was.
+    """
+    return [
+        said
+        for said in dict.fromkeys([*warnings, *told_apart(notes)[0]])
+        if _of_the_request(said) or (not edited and _of_the_line(said))
+    ]
+
+
+#: How a failed check is said, and found again when the checks have been made again.
+CHECK_SAID = "Failed check "
+
+#: What each check of `verify.checks` is for, to somebody who has not read scope 7.9.
+_CHECKED = {
+    1: "a GPX file other programs can read",
+    2: "every point on or beside a way",
+    3: "no gaps in the line",
+    4: "heights that can be true",
+    5: "no ground closed to people on foot",
+    6: "no closure in force",
+    7: "the distance asked for",
+    8: "no dangerous crossing",
+    9: "the time limits",
+    10: "locked stretches unchanged",
+    11: "the places asked for are passed",
+    12: "no flood or fire-weather warning",
+}
+
+
+def failed_checks(verify: VerifyReport | None, segments: Sequence[Segment]) -> list[str]:
+    """A sentence for each check that failed, by place where it is about places.
+
+    A plan that failed two of them was "complete" on the terminal, and on the web page nothing
+    said that there are checks.
+    """
+    if verify is None:
+        return []
+    at = {segment.id: segment.cum_start_m / 1000.0 for segment in segments}
+    out = []
+    for check in verify.failures:
+        ids = set(check.offenders) & at.keys()
+        places = list(dict.fromkeys(f"{km:.1f}" for km in sorted(at[each] for each in ids)))
+        said = [f"at km {_listed(places)}"] if places else []
+        said += _first([each for each in check.offenders if each not in at])
+        said += [check.detail] if check.detail else []
+        what = "; ".join(each.rstrip(".") for each in said)
+        name = _CHECKED.get(check.number, check.name.replace("_", " "))
+        out.append(f"{CHECK_SAID}{check.number}, {name}" + (f": {what}." if what else "."))
+    return out
+
+
+def _listed(items: Sequence[str]) -> str:
+    more = len(items) - _PLACES
+    return ", ".join(items[:_PLACES]) + (f" and {more} more" if more > 0 else "")
+
+
+def _first(items: Sequence[str]) -> list[str]:
+    more = len(items) - _NAMED
+    return [*items[:_NAMED], *([f"{more} more like it"] if more > 0 else [])]
+
+
+def with_failed_checks(plan: Plan) -> Plan:
+    """`plan` with its warnings naming the checks its report says failed, and no others."""
+    rest = [text for text in plan.warnings if not text.startswith(CHECK_SAID)]
+    said = closed_first([*failed_checks(plan.verify, plan.segments), *rest])
+    return plan if said == plan.warnings else plan.model_copy(update={"warnings": said})
 
 
 def closed_to_runners(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
@@ -220,9 +383,9 @@ def heat_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) ->
     )
     tail = "No heat flag there means unknown, not cool." + (f" Why: {why}." if why else "")
     if read.isdisjoint(s.id for s in segments):
-        return [f"HEAT WAS NOT CHECKED: no weather was read for any of this run. {tail}"]
+        return [f"{HEAT_SAID}: no weather was read for any of this run. {tail}"]
     return [
-        f"HEAT WAS NOT CHECKED on {unread_m / 1000:.1f} of {total_m / 1000:.1f} km: no weather "
+        f"{HEAT_SAID} on {unread_m / 1000:.1f} of {total_m / 1000:.1f} km: no weather "
         f"was read there. {tail}"
     ]
 
@@ -288,6 +451,36 @@ def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
     ]
 
 
+def _lighting(results: Sequence[ScorerResult]) -> list[str]:
+    """What to say of ground run in the dark that nobody says is lit.
+
+    A 40 km loop in Phoenix at night had "0.00 km on ways tagged unlit", which is true, reads as
+    lit, and left out the 35.6 km with no tag at all.
+    """
+    from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+
+    summary = next(
+        (
+            m.values
+            for r in results
+            if r.name == "lighting"
+            for m in r.measurements
+            if m.segment_id == ROUTE_SUMMARY_ID
+        ),
+        {},
+    )
+    # Neither on a plan stored before they were counted.
+    dark = float(summary.get("dark_m") or 0.0)
+    unknown = float(summary.get("unknown_lit_dark_m") or 0.0)
+    if unknown < _SAID_FROM_M:
+        return []
+    return [
+        f"Lighting is unknown on {unknown / 1000:.1f} of the {dark / 1000:.1f} km run in the dark "
+        f"({unknown / dark:.0%}): OpenStreetMap does not say whether those ways are lit. No flag "
+        "there means unknown, not lit."
+    ]
+
+
 def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) -> list[str]:
     out = []
     # "Nobody checked" is about this pass; what an earlier one found is still on the sheet.
@@ -337,14 +530,23 @@ def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
 
 
 __all__ = [
+    "CHECK_SAID",
+    "CLOSED_SAID",
+    "HEAT_SAID",
+    "REFUSED_SAID",
     "clock_change",
     "closed_first",
     "closed_to_runners",
     "explicit_warnings",
+    "failed_checks",
     "heat_unread",
     "kept_line",
     "less_checked",
     "next_day",
     "private_ends",
+    "runner_must_know",
     "said_of_the_start",
+    "still_told",
+    "told_apart",
+    "with_failed_checks",
 ]

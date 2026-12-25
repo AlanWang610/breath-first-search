@@ -25,7 +25,6 @@ from longrun.core.plan.edits import (
     NotAnEdit,
     lock_range,
     locks_after_splice,
-    relocate_locks,
     scored_at,
     splice,
 )
@@ -80,9 +79,12 @@ def edit_request(path: Path, change: Callable[[Plan], tuple[Plan, str]], report:
     """A gesture that changes only the request: lock, unlock, via, avoid.
 
     The line is not touched and the measurements are not touched, which is what makes these
-    safe to do without a router or a context.
+    safe to do without a router or a context. The checks that read the request are made again.
     """
+    from longrun.core.plan.refresh import checked_for_request
+
     edited, note = change(load_plan(path))
+    edited = checked_for_request(edited)
     store_plan(edited, path)
     report(note)
     return edited
@@ -159,7 +161,7 @@ def reroute(
     failed to honour is reported and drawn without, as the plan itself was.
     """
     from longrun.core.plan.avoided import said_of_drawing
-    from longrun.core.plan.edits import carrier, redraw
+    from longrun.core.plan.edits import carrier, keep_locks, redraw
     from longrun.core.routing.avoid import not_honoured
     from longrun.core.routing.custom_model import drawn_with, hills_again
     from longrun.core.routing.hills import CheckedHills
@@ -200,14 +202,11 @@ def reroute(
     if (settled := checked.settled(drawn)) != drawn:
         report(f"drawn with {settled.text}")
         stored = _drawn_by(stored, settled)
+    was_km = stored.route.length_m / 1000
+    stored = keep_locks(stored, pad, line)
     for text in [*pad.policy.notes, *said_of_drawing(pad.policy)]:
         report(text)
-    report(f"redrew {stored.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
-    if request.locked:
-        kept, lost = relocate_locks(request.locked, stored.route, line)
-        for text in lost:
-            report(text)
-        stored = with_request(stored, locked=kept)
+    report(f"redrew {was_km:.2f} -> {line.length_m / 1000:.2f} km")
     return rescore_into(path, stored, line, settings, report, only=only, policy=pad.policy)
 
 

@@ -28,7 +28,7 @@ from datetime import datetime, time
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.geo.follow import Track
-from longrun.core.geo.gpx import haversine_m, joined
+from longrun.core.geo.gpx import haversine_m, joined, off_line_m
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.request import LockedRange, LockSource, PlanRequest
 from longrun.core.routing.base import NoRouteError
@@ -80,6 +80,12 @@ def on_line(route: Route, start_m: float, end_m: float) -> tuple[float, float]:
     return start_m, min(end_m, length_m)
 
 
+#: What is left of a lock below this is rounding. A lock is moved to the line's own metres at
+#: every redraw, and "200 to 600" released of 200.0 to 600.0000002 left one of no length, which
+#: the next redraw could not keep and said so.
+_LEAST_LOCK_M = 1.0
+
+
 def unlock_range(
     locked: Sequence[LockedRange],
     start_m: float,
@@ -116,9 +122,9 @@ def unlock_range(
         freed.append(lock)
         # Up to two survivors: the head before the released range and the tail after it.
         # Both, for a lock the range falls strictly inside.
-        if lock.start_m < start_m:
+        if start_m - lock.start_m >= _LEAST_LOCK_M:
             kept.append(lock.model_copy(update={"end_m": start_m}))
-        if lock.end_m > end_m:
+        if lock.end_m - end_m >= _LEAST_LOCK_M:
             kept.append(lock.model_copy(update={"start_m": end_m}))
     return kept, freed
 
@@ -128,7 +134,7 @@ def freed_note(lock: LockedRange, start_m: float, end_m: float) -> str:
     low, high = max(lock.start_m, start_m), min(lock.end_m, end_m)
     rest = (
         ""
-        if (low, high) == (lock.start_m, lock.end_m)
+        if low - lock.start_m < _LEAST_LOCK_M and lock.end_m - high < _LEAST_LOCK_M
         else (f" of {lock.start_m:.0f}-{lock.end_m:.0f}")
     )
     return (
@@ -188,6 +194,19 @@ def relocate_locks(
             continue
         kept.append(lock.model_copy(update={"start_m": found[0], "end_m": found[1]}))
     return kept, lost
+
+
+def keep_locks(plan: Plan, pad: Scratchpad, line: Route) -> Plan:
+    """`plan` asking for what `line` was drawn for: each lock where its ground is now, and each
+    name to avoid as it was read. A lock that was lost goes on `pad.policy`, for the plan to say.
+    """
+    kept, lost = relocate_locks(plan.request.locked, plan.route, line)
+    if lost:
+        said = [f"{text[:1].upper()}{text[1:]}." for text in lost]
+        pad.policy = pad.policy.model_copy(update={"gave_way": [*pad.policy.gave_way, *said]})
+    changed = {"locked": kept, "avoid_names": pad.request.avoid_names}
+    request = plan.request.model_copy(update=changed)
+    return plan.model_copy(update={"request": request})
 
 
 def _held_again(
@@ -312,6 +331,36 @@ def _hold_locks(
             tail = [p for p in drawn.points if p.cum_dist_m > ends]
             drawn = drawn.model_copy(update={"points": joined([*head, *held, *tail])})
     return drawn
+
+
+#: A point this much further off for a lock than it would be without is one the lock cost. Less
+#: is the other side of the street.
+_LEFT_BY_M = 25.0
+
+
+def _points_left(free: Route, held: Route, request: PlanRequest) -> list[str]:
+    """What to say of each point the line leaves because a locked stretch was put back.
+
+    The point is then nearest to the locked street, and the way to it was off that street. The
+    lock wins, as it does over everything but ground closed since. By how much is said, at any
+    distance: check 11 passes a point 100 m off, and that is the next street.
+    """
+    from longrun.core.plan.avoided import GAVE_WAY_SAID
+
+    if held is free:
+        return []
+    out = []
+    for number, via in enumerate(request.via, start=1):
+        misses = off_line_m(held.points, via.lat, via.lon)
+        if misses - off_line_m(free.points, via.lat, via.lon) <= _LEFT_BY_M:
+            continue
+        out.append(
+            f"{GAVE_WAY_SAID}a locked stretch, and via point {number} ({via.lat:.5f}, "
+            f"{via.lon:.5f}). The lock was kept, and the line passes {misses:.0f} m from the "
+            f"point, at km {(distance_along(held, via) or 0.0) / 1000:.2f}. Unlock that stretch "
+            "and re-route to go there."
+        )
+    return out
 
 
 def _around(
@@ -630,18 +679,18 @@ def carrier(plan: Plan, ctx: ScorerContext | None = None) -> Scratchpad:
     that names any and no context gets a policy whose notes say they are not honoured, where it
     used to get a line drawn down the street the runner had asked to stay off.
     """
-    from longrun.core.plan.avoided import policy_for
+    from longrun.core.plan.avoided import as_on_the_map, policy_for
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.routing.custom_model import costing, drawn_with
 
     drawn = plan.manifest.drawn_with or drawn_with(None)
-    model = costing(drawn, plan.profile)
+    policy = policy_for(plan.request, costing(drawn, plan.profile), ctx, plan.route)
     return Scratchpad(
         plan_id=plan.id,
-        request=plan.request,
+        request=as_on_the_map(plan.request, policy),
         route=plan.route,
         profile=plan.profile,
-        policy=policy_for(plan.request, model, ctx, plan.route),
+        policy=policy,
     )
 
 
@@ -721,7 +770,10 @@ def redraw(
             # way. Their points never do.
             return draw(list(request.via), under)
 
-    drawn = _hold_locks(draw_staying_off(pad, shaped, ctx), pad.route, request, areas)
+    free = draw_staying_off(pad, shaped, ctx)
+    drawn = _hold_locks(free, pad.route, request, areas)
+    if said := _points_left(free, drawn, request):
+        pad.policy = pad.policy.model_copy(update={"gave_way": [*pad.policy.gave_way, *said]})
     price_avoiding(pad, router, drawn, points(list(request.via)))
     return drawn.model_copy(
         update={"id": pad.route.id if pad.route else drawn.id, "source": "edited"}
@@ -737,6 +789,7 @@ __all__ = [
     "freed_note",
     "insert_via",
     "jump_m",
+    "keep_locks",
     "lock_range",
     "locks_after_splice",
     "on_line",

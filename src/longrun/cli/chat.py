@@ -92,7 +92,7 @@ def _exchange(
 def _do(proposal: Proposal, plan_path: Path, settings: ToolSettings) -> bool:
     from longrun.agent import chat as reader
     from longrun.agent.edits import load_plan
-    from longrun.cli.repair import say_closed
+    from longrun.cli.repair import say_warnings
     from longrun.core.data.cache import CacheMiss
     from longrun.core.plan.edits import NotAnEdit
     from longrun.core.plan.versions import OutOfTime
@@ -112,8 +112,14 @@ def _do(proposal: Proposal, plan_path: Path, settings: ToolSettings) -> bool:
             where = save_entry(proposal.key, getattr(stated, proposal.key))
             typer.echo(f"saved {proposal.key} to {where}")
         else:
-            reader.apply(proposal, plan_path, settings, typer.echo)
-            say_closed(load_plan(plan_path))
+            said: list[str] = []
+
+            def report(line: str) -> None:
+                said.append(line)
+                typer.echo(line)
+
+            reader.apply(proposal, plan_path, settings, report)
+            say_warnings(load_plan(plan_path), said=said)
             typer.echo(f"wrote {plan_path}")
     except (reader.CannotDo, NotAnEdit, OutOfTime, RoutingError, CacheMiss, ValueError) as exc:
         typer.echo(f"error: {exc}", err=True)

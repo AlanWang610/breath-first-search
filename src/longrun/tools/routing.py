@@ -209,7 +209,11 @@ def register(server: Any, settings: ToolSettings) -> None:
                 for each in found
             ],
             "drawn_with": router.settled(vector).text,
-            "notes": [*policy.notes, *([policy.opened] if policy.opened else [])],
+            "notes": [
+                *policy.read_as,
+                *policy.notes,
+                *([policy.opened] if policy.opened else []),
+            ],
         } | ({} if reason is None else {"reason": reason})
 
     @server.tool(name="map_match", description="Scope 7.1: snap a track to the graph.")
@@ -283,7 +287,7 @@ def _staying_off(
     from longrun.core.models.plan import Plan
     from longrun.core.models.request import PlanRequest
     from longrun.core.models.routing import RoutingPolicy
-    from longrun.core.plan.avoided import policy_for
+    from longrun.core.plan.avoided import as_on_the_map, policy_for
     from longrun.runtime import today_at
     from longrun.tools.base import scoring_context
 
@@ -298,7 +302,8 @@ def _staying_off(
     if not request.avoid_names:
         return line, request, RoutingPolicy(avoid_polygons=list(request.avoid_polygons))
     with scoring_context(settings, line, start_of(request.date.isoformat())) as ctx:
-        return line, request, policy_for(request, None, ctx, line)
+        policy = policy_for(request, None, ctx, line)
+        return line, as_on_the_map(request, policy), policy
 
 
 def _line(

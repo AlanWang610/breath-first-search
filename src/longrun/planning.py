@@ -934,8 +934,7 @@ def run_plan(
                 except BudgetExceeded as exc:
                     why = str(exc)
             if not lines:
-                outcome.plan.manifest.degradation.append(f"no alternatives were drawn: {why}")
-                report(outcome.plan.manifest.degradation[-1])
+                outcome.plan.warnings.append(f"No alternatives were drawn: {why}.")
             else:
                 # An empty answer is also what a refusal looks like: with via points, or over
                 # 80 km of a busy graph, the search for alternatives does not finish.

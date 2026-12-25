@@ -47,6 +47,7 @@ from longrun.core.plan.arbitrate import arbitrate, in_numbers, rank_flags, score
 from longrun.core.plan.attempts import Aside, Scored, attempt, carried
 from longrun.core.plan.avoided import (
     along_avoided,
+    as_on_the_map,
     draw_staying_off,
     metres_along,
     policy_for,
@@ -72,6 +73,7 @@ from longrun.core.plan.pipeline import build_plan, filled_along_roads, record_sp
 from longrun.core.plan.refresh import standing as stands_on
 from longrun.core.plan.refresh import still_failing
 from longrun.core.plan.scratchpad import Scratchpad
+from longrun.core.plan.warnings import REFUSED_SAID, with_failed_checks
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
 from longrun.core.routing.hills import CheckedHills
@@ -304,6 +306,7 @@ def plan_route(
         drawn_with=drawn_with,
         route=route,
     )
+    request = pad.request
     pad.manifest.degradation.extend(ctx.standing.unread)
     # The scorers and the pacing model read the profile off the context, so an override that
     # stopped at the scratchpad was printed on the sheet and changed no number on it.
@@ -478,7 +481,7 @@ def plan_route(
         update={"start_choice": search.start_choice, "observations": observations}
     )
     if over is not None:
-        plan = plan.model_copy(update={"verify": still_failing(over, plan)})
+        plan = with_failed_checks(plan.model_copy(update={"verify": still_failing(over, plan)}))
     return LoopOutcome(scratchpad=pad, plan=plan, scored=scored)
 
 
@@ -648,17 +651,18 @@ def _fresh(
     # On the manifest, which the scratchpad persists, so an edit in another process reports
     # the vector the plan was drawn with rather than whatever the profile holds now.
     manifest.drawn_with = drawn_with
+    policy = policy_for(request, custom_model, ctx, route)
     return Scratchpad(
         plan_id=plan_id,
         job_id=uuid.uuid4().hex[:12],
-        request=request,
+        request=as_on_the_map(request, policy),
         profile=_overridden(
             profile if profile is not None else Profile(),
             request,
             manifest,
             None if ctx is None else ctx.standing.floors,
         ),
-        policy=policy_for(request, custom_model, ctx, route),
+        policy=policy,
         locked=list(request.locked),
         manifest=manifest,
     )
@@ -715,7 +719,8 @@ def apply_each_override(
             # `sun.hot` changes one part of an entry; the rest of it is the profile's.
             value = {**entry.value.model_dump(), part: value}
             if part not in type(entry.value).model_fields:
-                refused.append(f"per-run override refused: {axis!r} has no part {part!r}")
+                parts = ", ".join(type(entry.value).model_fields)
+                refused.append(_refused(key, value[part], f"{axis} has no {part!r}, only {parts}"))
                 continue
         try:
             profile = apply_overrides(profile, {axis if dot else key: value})
@@ -723,8 +728,7 @@ def apply_each_override(
             # A value of the wrong type is a pydantic report several lines long; its first
             # complaint is the one a sheet has room for.
             errors = getattr(exc, "errors", None)
-            said = f"{key}: {errors()[0]['msg']}" if errors else str(exc)
-            refused.append(f"per-run override refused: {said}")
+            refused.append(_refused(key, overrides[key], errors()[0]["msg"] if errors else exc))
         else:
             applied.append(key)
             entry = getattr(profile, axis, None)
@@ -737,6 +741,13 @@ def apply_each_override(
     if applied:
         refused.insert(0, "per-run overrides applied to this plan only: " + ", ".join(applied))
     return profile, refused
+
+
+def _refused(key: str, value: Any, why: object) -> str:
+    return (
+        f"{REFUSED_SAID}{key} = {value}. {str(why).rstrip('.')}. This plan was made as if you had "
+        "not set it"
+    )
 
 
 def _route(
@@ -824,7 +835,7 @@ def _shaped(
         # The line kept, which is seldom the last one drawn.
         kept = shaped.drawn or shaped.route
         router.held = next((why for line, why in held if line is kept), None)
-    pad.request = request.model_copy(update={"shape_via": shaped.shape_via})
+    pad.request = pad.request.model_copy(update={"shape_via": shaped.shape_via})
     return shaped.route, [shaped.note] if shaped.note else []
 
 

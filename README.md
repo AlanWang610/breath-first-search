@@ -42,6 +42,19 @@ sun.hot=-1` changes a preference for one plan. The MCP tools `plan` and `repair`
 fields. A target distance shapes the line (ADR 0068), and a start window is settled on one hour
 with the reason on the sheet (ADR 0069).
 
+What the runner must know before they trust a plan is under Warnings on every surface: closed ground,
+a check that failed, a street or a preference that was not honoured (ADR 0117). The command
+exits 0 when it made a plan, also one that fails a check: a script reads `verify` in `plan.json`.
+
+| `longrun plan` exits | when |
+|---|---|
+| 0 | it made a plan |
+| 2 | the request cannot be read or contradicts itself |
+| 3 | no router answers |
+| 4 | no pedestrian route joins the two points |
+| 5 | `--offline`, and an answer was never recorded |
+| 6 | a limit was reached before the first line was drawn |
+
 `python tests/bench/long_runs.py` times real plans of 20 to 100 km against the live routers and
 exits 1 when one takes over 180 s (ADR 0091). `--list` names the runs.
 `python tests/bench/supplied_lines.py` repairs the lines kept beside it and says how each one's

@@ -19,7 +19,7 @@ from pathlib import Path
 import typer
 
 from longrun.agent.edits import todays_profile
-from longrun.cli.repair import say_closed
+from longrun.cli.repair import say_warnings
 from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.plan import Plan
@@ -179,9 +179,10 @@ def refresh(
     if out or sheet.exists():
         sheet.write_text(render_markdown(refreshed.plan), encoding="utf-8", newline="\n")
 
-    for line in refreshed.delta.lines():
+    changed = refreshed.delta.lines()
+    for line in changed:
         typer.echo(line)
-    say_closed(refreshed.plan)
+    say_warnings(refreshed.plan, said=changed)
     typer.echo(f"wrote {destination}")
 
     if fail_on_new_hard and refreshed.delta.new_hard_flags:

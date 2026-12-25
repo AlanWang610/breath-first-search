@@ -41,7 +41,13 @@ from longrun.core.pacing.on_route import pace_route
 from longrun.core.plan.arbitrate import residual_flags
 from longrun.core.plan.constraints import start_of, time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
-from longrun.core.plan.warnings import clock_change, closed_first, explicit_warnings
+from longrun.core.plan.warnings import (
+    clock_change,
+    closed_first,
+    explicit_warnings,
+    failed_checks,
+    told_apart,
+)
 from longrun.core.scorers.registry import run_scorers
 from longrun.core.verify.checks import MAX_SNAP_DISTANCE_M, gap_indices
 from longrun.core.verify.runner import gpx_verify
@@ -391,8 +397,12 @@ def build_plan(
     """Assemble the stored plan from one pass's output.
 
     `warnings` are the caller's own, said before what the pass itself could not check. Closed
-    ground comes before both.
+    ground and failed checks come before both. A note on `manifest` that the runner is misled
+    without is said with them, and not kept among the notes as well (ADR 0117).
     """
+    told, notes = told_apart(manifest.degradation)
+    if told:
+        manifest = manifest.model_copy(update={"degradation": notes})
     return Plan(
         id=plan_id or f"{scored.route.id}-{uuid.uuid4().hex[:8]}",
         request=request,
@@ -411,7 +421,9 @@ def build_plan(
         waypoints=merge_waypoints(scored.results),
         warnings=closed_first(
             [
+                *failed_checks(scored.verify, scored.segments),
                 *warnings,
+                *(said for said in told if said not in warnings),
                 *clock_change(scored.route, scored.etas),
                 *explicit_warnings(scored.results, scored.segments, coverage),
             ]

@@ -9,10 +9,10 @@ named. `policy_for` looks the names up and `draw_staying_off` draws under the an
 * where a street shuts in a point the run has to pass, that street is opened near it, and
   the others stay closed.
 
-**What the plan says.** Three things a runner who said "avoid El Camino" cannot see on a map
+**What the plan says.** Four things a runner who said "avoid El Camino" cannot see on a map
 of the result. That the line is on it after all for a stretch; that it had to be opened
-for there to be a line; and that staying off it is why the line is three kilometres longer than
-they expected.
+for there to be a line; that staying off it is why the line is three kilometres longer than
+they expected; and that the name was read as another, because none here is spelled so.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from longrun.core.models.geometry import LatLon
 from longrun.core.models.routing import RoutingPolicy
 from longrun.core.routing.avoid import (
     NAME_SEARCH_M,
+    READ_AS_SAID,
     closed_streets,
     ground,
     loosened,
@@ -64,6 +65,12 @@ JOINED_M = 10.0
 COST_SAID = "Staying off "
 OPENED_SAID = "No line stays off "
 AVOID_SAID = "avoid "
+
+#: How the statement begins that two things the runner asked for of the line cannot both be had.
+GAVE_WAY_SAID = "Not both could be kept: "
+
+#: And that a lock was lost to ground closed since, or to another way.
+LOST_LOCK_SAID = "The lock on "
 
 #: How near a point the run has to pass a street that shuts it in is opened.
 OPENED_NEAR_M = 500.0
@@ -100,11 +107,35 @@ def policy_for(
     is looked for around the run's points and around `line`, where there is one already.
     """
     areas, notes = _named(request, ctx, _around(request, line))
+    notes, read_as = _parted(notes)
     return RoutingPolicy(
         custom_model=dict(custom_model) if custom_model else None,
         avoid_polygons=[*request.avoid_polygons, *areas],
         notes=notes,
+        read_as=read_as,
     )
+
+
+def _parted(notes: Sequence[str]) -> tuple[list[str], list[str]]:
+    """What became of each name, and which of them were read as another."""
+    return (
+        [note for note in notes if not note.startswith(READ_AS_SAID)],
+        [note for note in notes if note.startswith(READ_AS_SAID)],
+    )
+
+
+def as_on_the_map(request: PlanRequest, policy: RoutingPolicy) -> PlanRequest:
+    """`request` with each name that was read as another replaced by that one.
+
+    So that whatever asks about the street later asks about the one that was closed: how much of
+    the line is on it, what staying off it cost, an edit in another process.
+    """
+    said = [area.get("properties") or {} for area in policy.avoid_polygons]
+    named = {each["typed"]: each["asked"] for each in said if "typed" in each}
+    if not named.keys() & set(request.avoid_names):
+        return request
+    names = list(dict.fromkeys(named.get(name, name) for name in request.avoid_names))
+    return request.model_copy(update={"avoid_names": names})
 
 
 def _named(
@@ -157,13 +188,20 @@ def draw_staying_off(
             return line
         looked += _corners(line)
         areas, notes = _named(request, ctx, looked)
+        notes, read_as = _parted(notes)
         found = [*request.avoid_polygons, *areas]
         was = pad.policy
         if found == was.avoid_polygons:
             return line
         pad.policy = was.model_copy(
-            update={"avoid_polygons": found, "notes": notes, "opened": None}
+            update={
+                "avoid_polygons": found,
+                "notes": notes,
+                "opened": None,
+                "read_as": [*was.read_as, *read_as],
+            }
         )
+        pad.request = request = as_on_the_map(request, pad.policy)
         if was.opened is None and _touched(line, found) == _touched(line, was.avoid_polygons):
             continue  # Nothing new is in its way, so it is still the line under these areas.
         line = _draw_or_open(pad, draw)
@@ -293,7 +331,8 @@ def price_avoiding(
 
 def said_of_drawing(policy: RoutingPolicy) -> list[str]:
     """What the plan has to say about how its line was drawn, beside where it runs."""
-    return [said for said in (policy.opened, policy.avoiding_cost) if said]
+    once = [said for said in (policy.opened, policy.avoiding_cost) if said]
+    return [*policy.gave_way, *policy.read_as, *once]
 
 
 def along_avoided(route: Route, names: Sequence[str], layers: LayerStore | None) -> list[str]:
@@ -390,9 +429,12 @@ __all__ = [
     "AVOID_SAID",
     "BESIDE_M",
     "COST_SAID",
+    "GAVE_WAY_SAID",
+    "LOST_LOCK_SAID",
     "OPENED_NEAR_M",
     "OPENED_SAID",
     "along_avoided",
+    "as_on_the_map",
     "cost_of_avoiding",
     "draw_staying_off",
     "metres_along",

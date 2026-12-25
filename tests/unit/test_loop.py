@@ -313,10 +313,10 @@ def test_an_avoided_name_reaches_the_router_as_an_area(
     assert any(str(i).startswith("avoid-") for i in ids)
 
 
-def test_a_street_that_is_not_there_is_said_on_the_sheet_and_in_the_plans_notes(
+def test_a_street_that_is_not_there_is_a_warning_on_the_sheet(
     tmp_path: Path, improving: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review #55, item 1. The notes are what `plan` answers over MCP as well."""
+    """Review #55, item 1. It was a note, which the web page and the terminal never showed."""
     from longrun.core.data.geocode import USER_AGENT_ENV_VAR
     from longrun.core.export.sheet_html import render_html
 
@@ -332,7 +332,8 @@ def test_a_street_that_is_not_there_is_said_on_the_sheet_and_in_the_plans_notes(
 
     assert plan is not None
     said = "no street called Broadway was found near this route, so it was not avoided"
-    assert any(said in note for note in plan.manifest.degradation)
+    assert any(said in line for line in plan.warnings)
+    assert not any(said in note for note in plan.manifest.degradation), "said once"
     assert said in render_markdown(plan) and said in render_html(plan)
     ids = {area.get("id") for call in router.detoured for area in call.get("avoid_polygons") or []}
     assert not any(str(i).startswith("avoid-") for i in ids)
@@ -1582,7 +1583,7 @@ def test_a_better_hour_the_scoring_did_not_finish_at_is_not_taken(tmp_path: Path
 
     assert plan is not None and plan.etas[0].hour == 5 and plan.start_choice is None
     assert [r.name for r in plan.results] == ["segment_hostility", "start_time_optimizer"]
-    assert any("a start at 07:00 scores better" in line for line in plan.manifest.degradation)
+    assert any("A start at 07:00 scores better" in line for line in plan.warnings)
 
 
 def test_the_spot_check_sees_the_flagged_segments_of_the_finished_line(
@@ -2474,7 +2475,7 @@ def test_a_timetable_gap_keeps_nobody_on_closed_ground(
     outcome = run(tmp_path, _TwoWays(far=900, near=None))
     assert outcome.scratchpad.round == 1 and _shut_left(outcome) == 0
     assert outcome.plan is not None
-    [note] = [n for n in outcome.plan.manifest.degradation if "less is known" in n]
+    [note] = [n for n in outcome.plan.warnings if "less is known" in n]
     assert "bailouts had an answer for the line before and none for this one" in note
 
 
@@ -2493,7 +2494,9 @@ def test_a_timetable_keeps_nobody_on_a_dangerous_road_and_a_forecast_may(
     _shut_and_bad(monkeypatch, shut=[], bad=[(10_000, 11_000)], timetable=scorer)
     outcome = _repaired(tmp_path, _TwoWays(far=900, near=None))
     assert outcome.plan is not None and outcome.scratchpad.round == rounds
-    assert [n for n in outcome.plan.manifest.degradation if said in n]
+    # Of the line there is, the runner is told; of one that was not taken there is a note.
+    plan = outcome.plan
+    assert [n for n in (plan.warnings if rounds else plan.manifest.degradation) if said in n]
 
 
 def test_a_way_with_every_answer_comes_before_one_that_less_is_known_of(
@@ -2512,7 +2515,7 @@ def test_a_way_with_every_answer_comes_before_one_that_less_is_known_of(
     outcome = _repaired(tmp_path, Both(far=0, near=None))
     assert outcome.plan is not None and outcome.scratchpad.round == 1
     assert outcome.plan.route.length_m - _route().length_m > 1_500
-    assert not [n for n in outcome.plan.manifest.degradation if "less is known" in n]
+    assert not [n for n in outcome.plan.warnings if "less is known" in n]
 
 
 @pytest.mark.parametrize("every_m", [200, 300, 500, 18_100])
@@ -2703,7 +2706,7 @@ def test_a_way_less_is_known_of_is_not_dropped_for_one_on_worse_ground(
     outcome = _repaired(tmp_path, router)
     assert outcome.plan is not None and outcome.scratchpad.round >= 1
     assert not [f for r in outcome.plan.results for f in r.flags]
-    assert [n for n in outcome.plan.manifest.degradation if "less is known" in n]
+    assert [n for n in outcome.plan.warnings if "less is known" in n]
 
 
 def test_the_way_left_for_one_with_every_answer_is_on_record(
@@ -2712,7 +2715,7 @@ def test_the_way_left_for_one_with_every_answer_is_on_record(
     router = _two_ways_round(monkeypatch, shut=True, kept_m=0)
     outcome = _repaired(tmp_path, router)
     assert outcome.plan is not None and _shut_left(outcome) == 0
-    assert not [n for n in outcome.plan.manifest.degradation if "less is known" in n]
+    assert not [n for n in outcome.plan.warnings if "less is known" in n]
     [attempt] = outcome.plan.attempts
     assert len(attempt.options) == 2, "the line there was, and the other way"
 

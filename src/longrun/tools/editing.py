@@ -34,8 +34,10 @@ def _stored_plan(path: str) -> Plan | None:
 
 
 def _store(plan: Plan, path: str, **request: Any) -> None:
+    from longrun.core.plan.refresh import checked_for_request
+
     edited = plan.model_copy(update={"request": plan.request.model_copy(update=request)})
-    store_plan(edited, Path(path))
+    store_plan(checked_for_request(edited), Path(path))
 
 
 def _route_of(source: Plan | Route) -> Route:

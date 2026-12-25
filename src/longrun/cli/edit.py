@@ -32,7 +32,7 @@ from typing import Any
 
 import typer
 
-from longrun.cli.repair import say_closed
+from longrun.cli.repair import say_warnings
 from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import GpxError, gpx_read
@@ -53,8 +53,9 @@ from longrun.core.plan.edits import (
     splice,
     unlock_range,
 )
-from longrun.core.plan.refresh import rescore_plan
+from longrun.core.plan.refresh import checked_for_request, rescore_plan
 from longrun.core.plan.versions import OutOfTime, store_plan, store_rescored
+from longrun.core.plan.warnings import CHECK_SAID, told_apart
 from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.scorers.registry import SCORERS, StalePrior, UnknownScorer, closure
 from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
@@ -75,7 +76,13 @@ def _load(path: Path) -> Plan:
 
 
 def _write(plan: Plan, path: Path) -> None:
+    """Store a plan whose request was changed and whose line was not, with what that failed."""
+    before = set(plan.warnings)
+    plan = checked_for_request(plan)
     store_plan(plan, path)
+    for said in plan.warnings:
+        if said.startswith(CHECK_SAID) and said not in before:
+            typer.echo(f"warning: {said}", err=True)
     typer.echo(f"wrote {path}")
 
 
@@ -363,8 +370,7 @@ def reroute_command(
     """
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
-    from longrun.core.plan.avoided import said_of_drawing
-    from longrun.core.plan.edits import carrier, redraw, relocate_locks
+    from longrun.core.plan.edits import carrier, keep_locks, redraw
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
     from longrun.core.routing.cached import CachedRouter, stood_in
     from longrun.core.routing.custom_model import drawn_with, hills_again
@@ -428,14 +434,11 @@ def reroute_command(
         plan = plan.model_copy(
             update={"manifest": plan.manifest.model_copy(update={"drawn_with": settled})}
         )
-    for said in [*pad.policy.notes, *said_of_drawing(pad.policy)]:
-        typer.echo(said)
+    plan = keep_locks(plan, pad, line)
+    # What was read as another, or not kept, is a warning on the plan, and printed with them.
+    for note in told_apart(pad.policy.notes)[1]:
+        typer.echo(note)
     typer.echo(f"redrew {plan.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
-    if plan.request.locked:
-        kept, lost = relocate_locks(plan.request.locked, plan.route, line)
-        for text in lost:
-            typer.echo(text)
-        plan = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": kept})})
     _rescore(
         plan,
         line,
@@ -521,9 +524,10 @@ def _rescore(
         # Before the changes and in place of them: they are of a plan that was not kept.
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
-    for report in rescored.delta.lines():
+    changed = rescored.delta.lines()
+    for report in changed:
         typer.echo(report)
-    say_closed(rescored.plan)
+    say_warnings(rescored.plan, said=changed)
     typer.echo(f"wrote {destination}")
     if out:
         (out.parent / "sheet.md").write_text(render_markdown(rescored.plan), encoding="utf-8")

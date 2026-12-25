@@ -957,7 +957,7 @@ def test_a_reroute_says_a_street_that_is_not_there_was_not_avoided(
     said = "no street called Highway 19 was found near this route, so it was not avoided"
     assert any(said in event.message for event in runner.events(job))
     shown = client.get("/api/plans/editable").json()
-    assert any(said in note for note in shown["manifest"]["degradation"])
+    assert any(said in line for line in shown["warnings"])
     assert not any(asked["avoid_polygons"] for asked in _DrawingRouter.asked)
 
 
@@ -1190,3 +1190,38 @@ def test_a_field_nobody_knows_is_refused_rather_than_dropped(client: Any) -> Non
 
     assert answer.status_code == 422
     assert "arive_by" in answer.text
+
+
+def test_a_point_the_locked_street_keeps_the_line_from_is_said_with_how_far(
+    client: Any, runner: Any, routable: Path
+) -> None:
+    """A lock and a point 645 m from it came back as "same line", nothing failed and nothing
+    said: the redraw went to the point, and the locked street was put back over it."""
+    far = f"{EDIT_LAT + 0.005},{EDIT_LON + 10 * EDIT_STEP}"
+    length = _stored(routable).route.length_m
+    held = {"start_m": 0.1 * length, "end_m": 0.9 * length}
+    _applied(runner, client.post("/api/plans/editable/lock", json=held))
+    _applied(runner, client.post("/api/plans/editable/via", json={"at": far}))
+    assert any("Failed check 11" in w for w in _stored(routable).warnings), "before any redraw"
+
+    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+
+    after = _stored(routable)
+    [said] = [w for w in after.warnings if w.startswith("Not both could be kept: a locked")]
+    assert "via point 1" in said and "The lock was kept" in said and "55" in said
+    assert after.verify is not None and 11 in [c.number for c in after.verify.failures]
+
+
+def test_a_reroute_reads_a_name_spelled_wrong_as_the_street_it_can_only_be(
+    client: Any, runner: Any, routable: Path, tmp_path: Path
+) -> None:
+    _main_street(tmp_path)
+    _name(routable, "Mian Street")
+
+    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+
+    after = _stored(routable)
+    assert after.request.avoid_names == ["Main Street"]
+    assert any("'Mian Street' was read as Main Street" in w for w in after.warnings)
+    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+    assert any("'Mian Street' was read as Main Street" in w for w in _stored(routable).warnings)
