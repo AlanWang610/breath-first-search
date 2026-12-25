@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import numpy as np
 
 from longrun.core.data.file_store import LayerNotFound
-from longrun.core.geo.segments import corridor
+from longrun.core.geo.segments import DEFAULT_CORRIDOR_BUFFER_M, corridor
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import (
@@ -72,6 +72,12 @@ BAILOUT_REACH_M = 2000.0
 #: how far the nearest exit actually is: "6.2 km to the nearest road" is information and
 #: "beyond 2 km" is not.
 SEARCH_BUFFER_M = 8000.0
+
+#: How far out the roads are read, nearest first. In a city every segment has a street a few
+#: metres off, and reading 8 km either side of an 85 km line was 138,000 ways and half of this
+#: scorer's time to find it (ADR 0090). A wider strip is read only while some segment has no
+#: likely pickup in the one before, which is when what lies outside it could be the answer.
+ROAD_STRIPS_M = (DEFAULT_CORRIDOR_BUFFER_M, BAILOUT_REACH_M, SEARCH_BUFFER_M)
 
 #: OSM highway classes a car can reach you on. `track` is excluded deliberately: it is
 #: routinely a farm or fire road behind a locked gate, and a bailout you cannot be met on
@@ -181,10 +187,10 @@ def _served_stops(route: Route, ctx: ScorerContext) -> Any | None:
         return None
 
 
-def _drivable_ways(route: Route, ctx: ScorerContext) -> Any | None:
+def _drivable_ways(route: Route, ctx: ScorerContext, buffer_m: float) -> Any | None:
     """The ways a car can use, each with a `pickup` column saying how good a pickup it is."""
     try:
-        frame = ctx.layers.ways_in_corridor(corridor(route, buffer_m=SEARCH_BUFFER_M))
+        frame = ctx.layers.ways_in_corridor(corridor(route, buffer_m=buffer_m))
     except (LayerNotFound, FileNotFoundError):
         return None
     tags = frame_tags(frame, only=PICKUP_TAGS)
@@ -211,29 +217,16 @@ def bailouts(
 ) -> ScorerResult:
     """Distance from each segment to the nearest usable exit (scope 7.7)."""
     stops = _served_stops(route, ctx)
-    ways = _drivable_ways(route, ctx)
-    if stops is None and ways is None:
-        return unavailable(name, "no transit stops and no ways layer: bailouts not established")
-
-    from shapely.strtree import STRtree
 
     from longrun.core.geo.projections import local_crs, transformer_to
 
     crs = local_crs(route)
     to_local = transformer_to(crs)
+    midpoints = [_midpoint(route, segment, to_local) for segment in segments]
+    ways, road_tree, pickups = _roads(route, ctx, crs, midpoints)
+    if stops is None and ways is None:
+        return unavailable(name, "no transit stops and no ways layer: bailouts not established")
     result = ScorerResult(name=name)
-
-    road_tree: STRtree | None = None
-    pickups: list[_Pickups] = []
-    if ways is not None and len(ways) > 0:
-        local = ways.to_crs(crs.to_epsg())
-        road_tree = STRtree(list(local.geometry))
-        for plausibility in ("likely", "possible"):
-            rows = local[local["pickup"] == plausibility]
-            if len(rows) > 0:
-                pickups.append(
-                    _Pickups(plausibility, STRtree(list(rows.geometry)), list(rows["name"]))
-                )
 
     # Stops are tested for service at the segment's own ETA, so the set is rebuilt per
     # segment rather than once: a 90 km run finishing after the last train has a different
@@ -250,7 +243,7 @@ def bailouts(
     markers: list[tuple[PlanWaypoint, _Pickup]] = []
 
     for index, segment in enumerate(segments):
-        midpoint = _midpoint(route, segment, to_local)
+        midpoint = midpoints[index]
         eta = _eta_for(etas, segment, route, index)
 
         stop_m, stop_at, stop_row, unreadable = exits.nearest_served(midpoint, eta)
@@ -512,6 +505,37 @@ class _Pickups(NamedTuple):
     plausibility: str
     tree: Any
     names: list[Any]
+
+
+def _roads(
+    route: Route, ctx: ScorerContext, crs: Any, midpoints: list[Any]
+) -> tuple[Any | None, Any | None, list[_Pickups]]:
+    """The ways a car can use, all of them indexed, and indexed by how good a pickup they are."""
+    from shapely.strtree import STRtree
+
+    ways: Any | None = None
+    tree: STRtree | None = None
+    pickups: list[_Pickups] = []
+    for buffer_m in ROAD_STRIPS_M:
+        ways = _drivable_ways(route, ctx, buffer_m)
+        if ways is None:
+            break
+        local = ways.to_crs(crs.to_epsg())
+        tree = STRtree(list(local.geometry)) if len(local) else None
+        pickups = []
+        for plausibility in ("likely", "possible"):
+            rows = local[local["pickup"] == plausibility]
+            if len(rows) > 0:
+                pickups.append(
+                    _Pickups(plausibility, STRtree(list(rows.geometry)), list(rows["name"]))
+                )
+        likely = next((group.tree for group in pickups if group.plausibility == "likely"), None)
+        if likely is not None and all(
+            float(likely.geometries[int(likely.nearest(at))].distance(at)) <= buffer_m
+            for at in midpoints
+        ):
+            break
+    return ways, tree, pickups
 
 
 class _Pickup(NamedTuple):
