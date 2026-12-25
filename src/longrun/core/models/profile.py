@@ -17,9 +17,17 @@ from __future__ import annotations
 
 from datetime import date
 from enum import IntEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_serializer,
+    field_validator,
+    model_serializer,
+)
 
 from longrun.core.pacing.curves import PacingCurves
 from longrun.core.routing.custom_model import NEUTRAL, CustomModelParams
@@ -45,6 +53,17 @@ class PreferenceEntry[T](BaseModel):
     weight: Weight = 0.0
     provenance: Provenance = Provenance.DEFAULT
     updated: date | None = None
+    #: Which parts of a `value` that has parts the runner named. Stating one part makes the
+    #: whole entry `stated`, and the others are still nobody's word. Empty when not recorded.
+    stated_parts: tuple[str, ...] = ()
+
+    @model_serializer(mode="wrap")
+    def _only_when_recorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """An entry with no parts recorded is written as it was before there was a record."""
+        written: dict[str, Any] = handler(self)
+        if not self.stated_parts:
+            written.pop("stated_parts", None)
+        return written
 
     @field_validator("provenance", mode="before")
     @classmethod

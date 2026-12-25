@@ -9,6 +9,7 @@ a real one, and `garmin.py` says so.
 from __future__ import annotations
 
 import io
+import math
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -324,6 +325,22 @@ def test_a_signal_is_waited_at_each_time_it_is_passed(tmp_path: Path) -> None:
     end = out.points[-1]
     assert len(RouteFrame(back).passes(end.lon, end.lat, 15.0)) == 1
     assert RouteFrame(back).passes(end.lon + 1.0, end.lat, 15.0) == []
+
+
+def test_a_corner_beside_a_signal_is_one_pass_and_a_sparse_out_and_back_is_two() -> None:
+    def passes(*metres: tuple[float, float]) -> list[float]:
+        north, east = 1 / 111_195.0, 1 / (111_195.0 * math.cos(math.radians(39.0)))
+        points = [(39.0 + y * north, -94.6 + x * east, None) for x, y in metres]
+        frame = RouteFrame(Route(id="r", points=normalize(points)))
+        return [at_m for at_m, _ in frame.passes(-94.6, 39.0, 15.0)]
+
+    # phoenix-heat's shape: within 15 m on both sides of a corner that is 17 m off.
+    corner = ((-300, 12), (-5, 12), (-6, 16), (6, 16), (5, 12), (300, 12))
+    assert len(passes(*corner)) == 1
+    # Three points, the turn 335 m past the signal: no point in between says it left.
+    assert passes((-335, 5), (335, 5), (-335, 5)) == pytest.approx([335, 1005], abs=2)
+    # Turned round just past it: one wait.
+    assert len(passes((-335, 5), (20, 5), (-335, 5))) == 1
 
 
 def test_the_runner_can_read_which_waits_are_assumed(tmp_path: Path) -> None:

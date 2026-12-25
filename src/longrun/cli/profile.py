@@ -167,11 +167,16 @@ def floor(
     profile_path: Path | None = _BESIDE,
 ) -> None:
     """Raise a safety floor. One that would loosen it is refused."""
-    from longrun.core.preferences.standing import raise_floor, standing_dir
+    from longrun.core.preferences.standing import load_standing, raise_floor, standing_dir
 
+    where = standing_dir(profile_path)
     with _refusals():
-        floors = raise_floor(name, value, standing_dir(profile_path))
-    typer.echo(f"{name} is now {getattr(floors, name):g} on every plan")
+        written = getattr(raise_floor(name, value, where), name)
+        used = getattr(load_standing(where).floors, name)
+    on = "every plan" if where == standing_dir() else f"plans drawn with {profile_path}"
+    typer.echo(f"{name} is now {written:g} on {on}")
+    if used != written:
+        typer.echo(f"  your own floor of {used:g} is stricter, and still holds on those plans too")
 
 
 @notes_app.command("add")

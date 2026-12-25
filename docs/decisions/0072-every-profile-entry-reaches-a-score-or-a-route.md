@@ -29,12 +29,37 @@ sign of a surface preference. The runner who set one saw it on their profile and
   graph without them refuses a model that names one, and the refusal reads as "no route". On such a
   graph the sheet's "Drawn with" line says the preference was scored and not routed.
   - Seeking or avoiding: a block averaging 3% is worth 0.6 of flatter ground at a weight of -1, and
-    one averaging 6% is worth 0.6 of that; +1 is the reverse. On 80 random Ozarks routes, -1 cut the
-    length at 6% and over by 23% to 26% for 0.5% to 1.8% more distance, and total ascent by 0% to 4%.
-    A single step of 0.3 made routes 7% longer that climbed 6% *more*. `max_slope` is not used: one
-    steep stretch marks nine tenths of the Ozarks' length.
-  - A *stated* climb or descent limit: a block averaging steeper than it, in the direction run, is
-    worth 0.3. The shipped 10% is nobody's statement and routes nothing (ADR 0021).
+    one averaging 6% is worth 0.6 of that; +1 is the reverse. One step of 0.3 made routes longer
+    that climbed *more*. `max_slope` is not used: one steep stretch marks nine tenths of the
+    Ozarks' length.
+  - A climb or descent limit: a block averaging steeper than it, in the direction run, is worth
+    0.3. **Only a limit somebody stated is routed.** Stating one part of `grade` marks the entry
+    stated, so the entry records which parts were named (`stated_parts`). The shipped 10%
+    is nobody's statement (ADR 0021), and neither is a limit inferred from a history.
+  - `--neutral` leaves hills out, and says so.
+- **Hills never buy traffic.** They are comfort (§8.4). With hills on, a line may have no more
+  LTS 4, and no more road above `traffic_tolerance`, than the same request without them. The first
+  version broke this: it put a runner on 1.5 km of LTS 4 to avoid a slope.
+  - In the model, no slope outweighs a stress term, where the vector has one. The shipped vector is
+    neutral and has none.
+  - So `core/routing/hills.CheckedHills` asks for every hills line, detour and redraw again without
+    hills, and compares. A busier line is asked for once more with busy roads held as dear as the
+    steepest calm one. If that is busier too, or longer by more than `detour_tolerance_pct`, the
+    line without hills is used and the sheet says why. That costs one or two more routing calls.
+  - Busy roads are not held dear from the start, because "avoid hills" then sent Ozarks routes up
+    quiet hills: 9% more ascent, to leave gentle roads the runner would have been on anyway.
+  - A graph with slopes and no `lts` routes no hills, because nothing could be compared.
+  - Measured live on 2026-12-25 on three graphs with slopes (Ozarks, Kansas City, Portland): 366
+    random requests, four grade preferences each, at every tolerance and with `--avoid-high-stress`.
+    None of the 1,464 lines was busier than its line without hills; 200 of them were that line.
+  - What is left does what was asked. Against the lines without hills, on 221 other requests:
+
+    | | distance | ascent | length at 6% and over |
+    |---|---|---|---|
+    | avoid (-1) | +0.5% to +2.6% | -0.5% to -7.2% | -8% to -29% |
+    | seek (+1) | +2.1% to +2.9% | +12% to +18% | +44% to +52% |
+    | stated 5% limits | +0.5% to +2.6% | -0.8% to -4.7% | -14% to -39% |
+
 - **The shipped surface entry has weight 0.1, and that weight now applies.** A runner who never
   said anything about dirt no longer sees unpaved ground flagged at full strength. A stated one is
   worth 0.5 unless they

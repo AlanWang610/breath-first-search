@@ -12,6 +12,7 @@ for as long as they are actually there.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,13 @@ from longrun.core.models.profile import (
     PreferenceProfile,
     Provenance,
 )
-from longrun.core.preferences.store import load_defaults, state_entry
+from longrun.core.preferences.store import (
+    apply_overrides,
+    load_defaults,
+    load_profile,
+    save_entry,
+    state_entry,
+)
 from longrun.core.routing.custom_model import (
     AVOID_HIGH_STRESS,
     MAX_MULTIPLIER,
@@ -121,8 +128,7 @@ def _hills(**grade: float) -> PreferenceProfile:
 
 def _slope_rules(profile: PreferenceProfile, router: _Graph) -> dict[str, str]:
     model = costing(with_hills(drawn_with(profile), profile, router), profile) or {}
-    rules = {term["if"]: term["multiply_by"] for term in model.get("priority", [])}
-    return {condition: by for condition, by in rules.items() if "slope" in condition}
+    return {rule["if"]: rule["multiply_by"] for rule in model.get("priority", [])}
 
 
 def test_hills_are_routed_where_the_graph_has_slopes() -> None:
@@ -149,6 +155,90 @@ def test_a_flat_graph_gets_no_slope_and_the_plan_says_so() -> None:
     assert drawn.hills == "graph-has-no-slopes"
     assert "scored but not routed: this graph has no slopes" in drawn.text
     assert "slope" not in _conditions(to_custom_model(NEUTRAL, profile))
+
+
+@pytest.mark.parametrize("tolerance", [1, 2, 3])
+@pytest.mark.parametrize("avoid", [False, True])
+@pytest.mark.parametrize(
+    ("grade", "dearest"),
+    [
+        ({"hills": -1.0}, 0.36),
+        ({"hills": 1.0}, 0.36),
+        ({"hills": -1.0, "max_climb_pct": 3.0}, 0.108),
+        ({"max_climb_pct": 6.0}, 0.3),
+    ],
+)
+def test_no_slope_outweighs_a_stress_term(
+    tolerance: int, avoid: bool, grade: dict[str, float], dearest: float
+) -> None:
+    """Hills are comfort. A road past the runner's tolerance is worth no more than the least
+    the slope terms can leave a calmer one, whatever its own slope - and not much less, or
+    `--avoid-high-stress` with a limit draws a detour of four times the route. The shipped
+    vector has no stress terms, so there it takes the strict model."""
+    profile = state_entry(_hills(**grade), "traffic_tolerance", tolerance)
+    vector = drawn_with(profile, avoid_high_stress=avoid)
+    drawn = with_hills(vector, profile, _Graph("lts", "average_slope"))
+    rules = (costing(drawn, profile, strict_hills=True) or {})["priority"]
+    if avoid and tolerance >= 2:
+        assert costing(drawn, profile) == costing(drawn, profile, strict_hills=True)
+    assert rules[-1]["else"] == "" and rules[-1]["do"]
+    for level in range(1, 5):
+        said = [r for r in rules if f"lts == {level}" in (r.get("if"), r.get("else_if"))]
+        worth = math.prod(float(rule["multiply_by"]) for rule in said)
+        stress = 0.2 if avoid and level >= 3 else 1.0
+        busy = level > tolerance or level == 4
+        assert worth == pytest.approx(min(stress, dearest) if busy else stress, rel=0.01)
+
+
+def test_a_graph_that_does_not_rate_traffic_routes_no_hills() -> None:
+    profile = _hills(hills=-1.0)
+    drawn = with_hills(drawn_with(profile), profile, _Graph("average_slope"))
+    assert drawn.hills == "graph-has-no-lts" and "does not rate traffic" in drawn.text
+    assert costing(drawn, profile) is None
+
+
+def test_neutral_asked_for_is_neutral_about_hills_too() -> None:
+    profile, graph = _hills(hills=-1.0), _Graph("lts", "average_slope")
+    drawn = with_hills(drawn_with(profile, neutral=True), profile, graph)
+    assert costing(drawn, profile) is None
+    assert drawn.text.startswith("neutral, as asked")
+    assert drawn.text.endswith("your hills preference was not used")
+
+
+def _limits(profile: PreferenceProfile) -> set[str]:
+    rules = _slope_rules(profile, _Graph("lts", "average_slope"))
+    return {rule for rule in rules if "||" not in rule}
+
+
+def test_only_a_limit_somebody_stated_is_routed(tmp_path: Path) -> None:
+    """Stating one part of `grade` marks the whole entry stated."""
+    assert _limits(_hills(hills=-1.0)) == set()
+    # Said out loud, the shipped number is a statement like any other, on disk as well.
+    said = state_entry(_hills(hills=-1.0), "grade", {"max_climb_pct": 10})
+    assert _limits(said) == {"average_slope > 10"}
+    path = save_entry("grade", said.grade, tmp_path / "profile.yaml")
+    assert _limits(load_profile(path)) == {"average_slope > 10"}
+
+
+def test_a_limit_read_off_a_history_is_not_a_statement() -> None:
+    steep = load_defaults().grade.value.model_copy(update={"max_climb_pct": 14.0})
+    entry = PreferenceEntry(value=steep, provenance=Provenance.INFERRED)
+    inferred = load_defaults().model_copy(update={"grade": entry})
+    assert _limits(inferred) == set()
+    assert _limits(state_entry(inferred, "grade", {"hills": -1.0})) == set()
+    # Given for one run, it is somebody's word, over a stated entry and over this one.
+    for held in (_hills(hills=-1.0), inferred):
+        value = {**held.grade.value.model_dump(), "max_climb_pct": 5.0}
+        assert _limits(apply_overrides(held, {"grade": value})) == {"average_slope > 5"}
+
+
+def test_a_limit_stated_before_parts_were_recorded_still_counts() -> None:
+    steep = load_defaults().grade.value.model_copy(update={"max_climb_pct": 14.0})
+    entry = PreferenceEntry(value=steep, provenance=Provenance.STATED)
+    before = load_defaults().model_copy(update={"grade": entry})
+    assert "stated_parts" not in entry.model_dump()
+    assert _limits(before) == {"average_slope > 14"}
+    assert _limits(state_entry(before, "grade", {"hills": 1.0})) == {"average_slope > 14"}
 
 
 def test_nothing_said_about_hills_asks_the_router_nothing() -> None:

@@ -50,6 +50,7 @@ from longrun.core.plan.pipeline import build_plan, record_spend, score_once
 from longrun.core.plan.scratchpad import Scratchpad
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
+from longrun.core.routing.hills import CheckedHills
 from longrun.core.verify.checks import MAX_MISS_M
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -252,6 +253,8 @@ def plan_route(
     if pad.route is None:
         try:
             pad.route = route if route is not None else _route(request, router, pad)
+            if route is None:
+                _settle_hills(pad, router)
         except (RoutingError, BudgetExceeded) as exc:
             pad.status = "failed"
             pad.manifest.degradation.append(f"no route: {exc}")
@@ -632,16 +635,34 @@ def _route(request: PlanRequest, router: Router | None, pad: Scratchpad) -> Rout
         ) from exc
 
 
+def _settle_hills(pad: Scratchpad, router: Router | None) -> None:
+    """Record that the opening line had to be drawn without the runner's hills, and draw every
+    later one as it was: a line and its detours are one costing (ADR 0072)."""
+    drawn = pad.manifest.drawn_with
+    if drawn is None or not isinstance(router, CheckedHills) or not router.held:
+        return
+    from longrun.core.routing.custom_model import costing
+
+    pad.manifest.drawn_with = router.settled(drawn)
+    model = costing(pad.manifest.drawn_with, pad.profile)
+    pad.policy = pad.policy.model_copy(update={"custom_model": model})
+
+
 def _shaped(
     request: PlanRequest, router: Router, pad: Scratchpad, waypoints: list[LatLon]
 ) -> Route:
     """The opening line at about the length asked for (scope 6.1, ADR 0068)."""
     from longrun.core.routing.shape import shape_to_distance
 
+    #: Each line that was drawn without the hills it was asked with, and why.
+    held: list[tuple[Route, str]] = []
+
     def draw(points: Any) -> tuple[Route, float]:
         line, summary = router.route_summaries(
             list(points), avoid_polygons=pad.policy.areas, custom_model=pad.policy.costing()
         )[0]
+        if isinstance(router, CheckedHills) and router.held:
+            held.append((line, router.held))
         fast = sum(m for key, m in summary.metres_by_class.items() if (key[0] or 0) >= 3)
         return line, fast / max(summary.length_m, 1.0)
 
@@ -650,6 +671,9 @@ def _shaped(
     shaped = shape_to_distance(
         draw, waypoints, target_m, target_m * request.distance_tolerance_pct / 100.0
     )
+    if isinstance(router, CheckedHills):
+        # The line kept, which is seldom the last one drawn.
+        router.held = next((why for line, why in held if line is shaped.route), None)
     if shaped.note:
         pad.manifest.degradation.append(shaped.note)
     pad.request = request.model_copy(update={"shape_via": shaped.shape_via})
@@ -832,6 +856,13 @@ def _propose(
             ):
                 continue
             out.append(_Proposal(line, start_m, end_m, pad.route.length_m))
+            if isinstance(router, CheckedHills) and router.held:
+                note = (
+                    f"a way round km {span.start_m / 1000:.1f} was drawn without your hills "
+                    f"preference: {router.held}"
+                )
+                if note not in pad.manifest.degradation:
+                    pad.manifest.degradation.append(note)
     return out[:CANDIDATES_PER_ROUND]
 
 

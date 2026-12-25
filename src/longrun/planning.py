@@ -753,6 +753,7 @@ def run_plan(
         plan_route,
     )
     from longrun.core.routing.custom_model import costing, drawn_with, with_hills
+    from longrun.core.routing.hills import CheckedHills
     from longrun.runtime import open_context, pin_snapshot
 
     request = asked.request
@@ -807,6 +808,8 @@ def run_plan(
         else:
             report(f"improving through {chosen.note}")
     model = costing(drawn, effective)
+    # Every line below is drawn through this, so none buys a gentler hill with traffic.
+    checked = None if router is None else CheckedHills(router, drawn, effective)
 
     with open_context(
         route=line,
@@ -824,7 +827,7 @@ def run_plan(
     ) as ctx:
         shared: dict[str, Any] = {
             "start_at": asked.start_at,
-            "router": router,
+            "router": checked,
             "profile": profile,
             "custom_model": model,
             "drawn_with": drawn if route is None else None,
@@ -846,22 +849,29 @@ def run_plan(
         outcome.plan.warnings[:0] = asked.read_as
         report(f"routed {outcome.plan.route.length_m / 1000:.2f} km")
 
+        settled = outcome.plan.manifest.drawn_with
+        if settled is not None and settled != drawn:
+            drawn = settled
+            report(f"drawn with {drawn.text}")
+
         others: list[LoopOutcome] = []
-        if alternatives > 0 and router is not None:
+        if alternatives > 0 and checked is not None:
             # `max_paths` is a total, not an extra: GraphHopper returns the primary path
             # first, so asking for one more and skipping it is what makes them alternatives.
             try:
-                lines = router.alternatives(
+                lines = checked.alternatives(
                     outcome.plan.route,
                     None,
                     k=alternatives + 1,
                     avoid_polygons=outcome.scratchpad.policy.areas,
-                    custom_model=model,
+                    custom_model=outcome.scratchpad.policy.costing(),
                 )[1:]
             except BudgetExceeded as exc:
                 lines = []
                 outcome.plan.manifest.degradation.append(f"no alternatives were drawn: {exc}")
                 report(outcome.plan.manifest.degradation[-1])
+            if shared["drawn_with"] is not None:
+                shared["drawn_with"] = checked.settled(drawn)
             for candidate in lines[:alternatives]:
                 others.append(
                     plan_route(

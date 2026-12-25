@@ -47,8 +47,8 @@ def register(server: Any, settings: ToolSettings) -> None:
             ],
         }
 
-    def _vector(neutral: bool, router: Any) -> tuple[Any, str]:
-        """The model these tools draw with: `custom_model.drawn_with`, as `plan` uses.
+    def _vector(neutral: bool, router: Any) -> tuple[Any, Any, Any]:
+        """The router, model and record these tools draw with, as `plan` uses them.
 
         Both drew with no model until M24, so a runner's saved fit would never have reached
         chat (scope 3.9: one surface). The profile is read per call, as `scoring_context`
@@ -56,10 +56,11 @@ def register(server: Any, settings: ToolSettings) -> None:
         """
         from longrun.core.preferences.store import load_profile
         from longrun.core.routing.custom_model import costing, drawn_with, with_hills
+        from longrun.core.routing.hills import CheckedHills
 
         profile = load_profile()
         drawn = with_hills(drawn_with(profile, neutral=neutral), profile, router)
-        return costing(drawn, profile), drawn.text
+        return CheckedHills(router, drawn, profile), costing(drawn, profile), drawn
 
     @server.tool(name="route", description="Scope 7.1: draw a pedestrian route.")
     def route(
@@ -100,11 +101,19 @@ def register(server: Any, settings: ToolSettings) -> None:
                 return unavailable("route", f"avoid polygon {index + 1}: {why}")
             areas.append(area)
         waypoints = [LatLon(lat=p[0], lon=p[1]) for p in points]
-        router = GraphHopperRouter(settings.router_url)
         try:
-            model, text = _vector(neutral, router)
+            router = GraphHopperRouter(settings.router_url)
+            checked, model, vector = _vector(neutral, router)
+            text = vector.text
             if custom_model is not None:
                 model, text = custom_model, "the custom model given"
+            elif vector.hills == "routed":
+                # Which of its models may be used is settled first. The request below is the
+                # one that says what the line is made of.
+                checked.route(
+                    waypoints, profile=profile, avoid_polygons=areas or None, custom_model=model
+                )
+                model, text = checked.used, checked.settled(vector).text
             details = (*summary_details(has_lts="lts" in router.encoded_values()), WAY_ID_DETAIL)
             body = route_body(waypoints, profile, areas or None, model, details=details)
             path = router.paths(body, waypoints)[0]
@@ -140,9 +149,8 @@ def register(server: Any, settings: ToolSettings) -> None:
                 )
             start_m, end_m = segments[segment_idx].cum_start_m, segments[segment_idx].cum_end_m
         around = None if start_m is None or end_m is None else (start_m, end_m)
-        router = GraphHopperRouter(settings.router_url)
         try:
-            model, text = _vector(neutral, router)
+            router, model, vector = _vector(neutral, GraphHopperRouter(settings.router_url))
         except RouterUnavailable as exc:
             return unavailable("alternatives", str(exc))
         found = router.alternatives(line, around, k=k, custom_model=model)
@@ -150,7 +158,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "count": len(found),
             "around_m": around,
             "candidates": [{"id": each.id} | _line(settings, each, None) for each in found],
-            "drawn_with": text,
+            "drawn_with": router.settled(vector).text,
         }
 
     @server.tool(name="map_match", description="Scope 7.1: snap a track to the graph.")
