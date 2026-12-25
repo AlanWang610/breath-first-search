@@ -454,7 +454,7 @@ def test_transit_at_reads_the_region_a_point_is_in(
     asked: list[tuple[str, bool]] = []
 
     class Stops:
-        def __init__(self, connection: Any, region: str, source: Any) -> None:
+        def __init__(self, connection: Any, region: str, source: Any, budget: Any) -> None:
             assert source.region == region
             asked.append((region, connection is not None))
 

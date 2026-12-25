@@ -261,6 +261,7 @@ def test_the_http_plan_and_the_chat_tool_fall_back_too(surfaces: Path) -> None:
 
 def test_a_detour_drawn_without_hills_is_on_the_sheet() -> None:
     from longrun.agent.loop import _propose, _Search, _Span, _Stretch
+    from longrun.core.models.measurement import Tier
     from longrun.core.models.request import PlanRequest
     from longrun.core.models.routing import RoutingPolicy
     from longrun.core.plan.scratchpad import Scratchpad
@@ -272,7 +273,8 @@ def test_a_detour_drawn_without_hills_is_on_the_sheet() -> None:
     pad.policy = RoutingPolicy(custom_model=dict(model))
     # The way round this graph has joins the ends, so the pins are the ends.
     span = _Span(100.0, 800.0)
-    stretch, search = _Stretch("s1", "surface", True, [span]), _Search(1.0, line.length_m)
+    stretch = _Stretch("s1", "surface", True, Tier.COMFORT, [span])
+    search = _Search(1.0, line.length_m)
     _propose(pad, checked, stretch, search)
     assert not pad.manifest.degradation
 
