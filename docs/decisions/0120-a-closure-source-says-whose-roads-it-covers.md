@@ -2,7 +2,7 @@
 
 Status: **accepted**, 2026-12-25. Follows
 [ADR 0013](0013-closures-may-hard-fail.md) and its addendum,
-[ADR 0047](0047-ladders-climb-and-the-budget-is-per-kind.md) and
+[ADR 0047](0047-the-ladder-is-per-claimant-and-falls-through-on-failure.md) and
 [ADR 0060](0060-tier-three-is-a-catalog-of-portal-datasets.md).
 
 ## Context
