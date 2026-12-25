@@ -32,6 +32,13 @@ def whole(source: str) -> str:
     return source.partition("@")[0]
 
 
+def name_and_id(label: str) -> tuple[str, str]:
+    """What `CoverageEntry.jurisdiction` calls a place, and its id: a name can have brackets of
+    its own, and the id is the last."""
+    name, found, place = label.rpartition(" (")
+    return (name, place.removesuffix(")")) if found else (label, "")
+
+
 #: How many parks a line only passes are named. Every one it enters is.
 _BESIDE = 3
 

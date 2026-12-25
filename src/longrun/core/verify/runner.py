@@ -13,9 +13,10 @@ from datetime import datetime
 
 from longrun.core.data.jurisdictions import UNQUALIFIED
 from longrun.core.geo.unmoved import LEFT_M
-from longrun.core.models.coverage import CoverageEntry
+from longrun.core.models.coverage import CoverageEntry, name_and_id
 from longrun.core.models.features import is_a_reading
 from longrun.core.models.geometry import Route, Segment
+from longrun.core.models.jurisdiction import UNNAMED_MANAGER, UNPLACED_MANAGER
 from longrun.core.models.measurement import FlagKind, ScorerResult
 from longrun.core.models.request import PlanRequest
 from longrun.core.models.verification import VerifyReport
@@ -85,16 +86,19 @@ def _bodies(labels: Iterable[str], of: Sequence[CoverageEntry]) -> str:
     every = {entry.jurisdiction for entry in of if entry.jurisdiction}
     states = {
         place.rsplit(":", 1)[1]: name
-        for name, place in map(_label, every)
+        for name, place in map(name_and_id, every)
         if place.startswith("tiger:state:")
     }
-    called = Counter(name for name, _ in map(_label, every))
-    sorts: dict[str, set[str]] = {"place": set(), "county": set(), "park": set()}
+    called = Counter(name for name, _ in map(name_and_id, every))
+    sorts: dict[str, set[str]] = {"place": set(), "county": set(), "park": set(), "unnamed": set()}
     for label in labels:
-        name, place = _label(label)
+        name, place = name_and_id(label)
         scheme, _, rest = place.partition(":")
         parts = rest.split(":")
         state = states.get(parts[1][:2]) if len(parts) > 1 else None
+        if name in (UNNAMED_MANAGER, UNPLACED_MANAGER):
+            sorts["unnamed"].add(f"parks{f' in {state}' if state else ''}")
+            continue
         sort = "park" if scheme == "padus" else "county" if parts[0] == "county" else "place"
         sorts[sort].add(f"{name} ({state})" if state and called[name] > 1 else name)
     said = [_listed(sorts["place"])] if sorts["place"] else []
@@ -103,13 +107,9 @@ def _bodies(labels: Iterable[str], of: Sequence[CoverageEntry]) -> str:
         said[-1] += _listed(sorts["county"])
     if sorts["park"]:
         said.append(f"the parks of {_listed(sorts['park'])}")
+    if sorts["unnamed"]:
+        said.append(f"{_listed(sorts['unnamed'])} whose manager is not named")
     return ", and ".join(said)
-
-
-def _label(label: str) -> tuple[str, str]:
-    """The name and the id of a coverage label."""
-    name, _, place = label.partition(" (")
-    return name, place.removesuffix(")")
 
 
 def _listed(names: Iterable[str]) -> str:

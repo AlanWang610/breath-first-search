@@ -226,6 +226,27 @@ def test_a_reason_names_bodies_and_tells_two_of_one_name_apart() -> None:
     ]
 
 
+def test_a_park_nobody_names_the_manager_of_is_not_called_by_that() -> None:
+    from longrun.core.models.jurisdiction import UNNAMED_MANAGER
+
+    unnamed = PARK.model_copy(update={"id": "padus:CITY:20", "name": UNNAMED_MANAGER})
+    assert _short_of(_ask(STATE, about=(KANSAS, unnamed))) == [
+        "state roads only for parks in Kansas whose manager is not named"
+    ]
+
+
+def test_a_manager_with_brackets_in_its_name_is_still_a_manager() -> None:
+    department = PARK.model_copy(
+        update={
+            "id": "padus:CNTY:20:department-of-parks-and-recreation-dpr",
+            "name": "Department of Parks and Recreation (DPR)",
+        }
+    )
+    assert _short_of(_ask(STATE, about=(department,))) == [
+        "state roads only for the parks of Department of Parks and Recreation (DPR)"
+    ]
+
+
 def test_a_long_list_is_counted_and_not_recited() -> None:
     towns = tuple(
         KCK.model_copy(update={"id": f"tiger:place:20{i:05d}", "name": f"Town {i}"})
