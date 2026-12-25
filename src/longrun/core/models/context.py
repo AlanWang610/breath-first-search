@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from longrun.core.preferences.standing import NOTHING_STANDING, Standing
+
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache, FeatureSource, LayerStore, RasterStore, Timetable
     from longrun.core.models.coverage import CoverageManifest
@@ -246,8 +248,8 @@ class ScorerContext:
     #:
     #: Here for exactly the reason `utc_offset_hours` is here: it is a fact about the
     #: *request*, a scorer is handed `(route, segments, ctx, etas)` and never a
-    #: `PlanRequest`, and the alternative - widening the scorer contract - would hand all
-    #: twenty-one scorers the request so that one of them could read one field.
+    #: `PlanRequest`, and the alternative - widening the scorer contract - would hand
+    #: every scorer the request so that one of them could read one field.
     #:
     #: `None` means the runner named a start time rather than a window, which is a different
     #: answer from an empty window and from a window that happens to be an hour wide.
@@ -262,3 +264,7 @@ class ScorerContext:
     #: The router a plan was drawn with, for `crew_points`' drive times (scope 7.7). `None` in
     #: repair mode unless `LONGRUN_GRAPHHOPPER_URL` names one: a supplied line needs none.
     router: Any = None
+    #: Raised safety floors, notes on places and the accepted roads: what the runner keeps
+    #: beside the profile (ADR 0071). Read from disk by `runtime.open_context`; empty here,
+    #: so a scorer never has to ask whether it was given one.
+    standing: Standing = NOTHING_STANDING

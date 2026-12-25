@@ -33,6 +33,8 @@ SCORERS: dict[str, str] = {
     "crossings": "longrun.core.scorers.crossings",
     "stop_density": "longrun.core.scorers.stop_density",
     "surface_profile": "longrun.core.scorers.surface",
+    "grade": "longrun.core.scorers.grade",
+    "scenery": "longrun.core.scorers.scenery",
     "services_along": "longrun.core.scorers.services",
     "microclimate": "longrun.core.scorers.microclimate",
     # Order is dependency order: `sun_exposure` before `heat_stress`, which reads the
@@ -237,8 +239,8 @@ def _grounding(
     """The map from the stored results' segmentation onto this pass's, or None to carry none.
 
     Computed once for the whole pass rather than per scorer: every carried result was
-    measured against the same line, so twenty-one identical searches would be twenty of them
-    wasted - and, worse, twenty chances for two scorers to disagree about where a segment
+    measured against the same line, so a search per scorer would be all but one of them
+    wasted - and, worse, that many chances for two scorers to disagree about where a segment
     went.
     """
     if not carried:

@@ -10,7 +10,7 @@ Ferry Building to the de Young, 2026-09-15. ADR 0001's own measured pair.
 
 ```
 rounds: 1
-locked: 5925.8–5934.3 m, "round 1: rerouted"
+locked: 5584.1–6346.3 m, "round 1: rerouted"
 status: complete
 trade_offs: []
 budget: 0 external API calls
@@ -18,9 +18,16 @@ budget: 0 external API calls
 
 One round: the loop found a flagged segment, asked the router for a detour around it,
 scored the candidate, found it **strictly better**, adopted it and locked the span so the
-next round would not reopen a choice already made. The adopted route is 7,893 m against the
-original 7,695 m — the loop bought 198 m of distance for a segment it did not like, which
+next round would not reopen a choice already made. The adopted route is 7,822 m against the
+opening line's 7,611 m — the loop bought 211 m of distance for a stretch it did not like, which
 is exactly the trade scope §8.1 step 6 exists to make.
+
+**Recorded again on 2026-12-25**, on the graph `snapshot.json` names, because the graph the first
+recording was drawn on no longer exists. All 138 segments now carry a way. The 39 `bailouts` flags
+(there were 8) are not a worse route: they cover the last 1.6 km, past where the `transit_stops`
+and `ways` fixtures end, now cut at every change of way instead of every 200 m. The National
+Weather Service rows a live run stores were left out, as in every golden with a date already gone
+by: its forecast is for the day it was asked, not for this one.
 
 ## Two things it does deliberately
 
@@ -38,7 +45,7 @@ this route exits 3 instead of passing.
 ## The elevation gap is the point, not a defect
 
 ```
-Elevation missing at 223 of 270 points; those stretches were paced as flat.
+Elevation missing at 226 of 273 points; those stretches were paced as flat.
 ```
 
 This route deliberately leaves the corridor `bay-urban` froze its DEM for. It is the first

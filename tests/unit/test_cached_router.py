@@ -17,12 +17,18 @@ from typing import Any
 
 import pytest
 
-from longrun.core.data.cache import CacheMiss, SqliteCache, args_hash
+from longrun.core.data.cache import STATIC_DAY, CacheMiss, SqliteCache, args_hash
 from longrun.core.models.context import Budget
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
-from longrun.core.routing.cached import ROUTE_TOOL, CachedRouter, route_args
-from longrun.core.routing.graphhopper import route_body
+from longrun.core.routing.cached import (
+    MATCH_TOOL,
+    ROUTE_TOOL,
+    CachedRouter,
+    _rounded_track,
+    route_args,
+)
+from longrun.core.routing.graphhopper import FOOT_PROFILE, route_body
 
 FERRY = LatLon(lat=37.7955, lon=-122.3937)
 DEYOUNG = LatLon(lat=37.7715, lon=-122.4686)
@@ -93,6 +99,22 @@ def test_every_router_call_is_charged_to_the_plan(cache: Any) -> None:
     router.map_match(_track())
 
     assert budget.api_calls_used == 2
+
+
+def test_a_match_from_before_ids_stayed_on_their_ground_is_asked_again(cache: Any) -> None:
+    """A runner's cache outlives the bug that filled it (ADR 0017)."""
+    track = _track()
+    before = {"graph": "g1", "points": _rounded_track(track), "profile": FOOT_PROFILE}
+    points = [[p.lon, p.lat] for p in track.points]
+    stale = {"points": points, "way_ids": [99] * len(points)}
+    for args in (before, {**before, "ids": "distance"}):
+        cache.put(MATCH_TOOL, args_hash(args), STATIC_DAY, stale)
+    router = CachedRouter(FakeEngine(), cache, Budget(), graph="g1")
+
+    _, way_ids = router.map_match(track)
+
+    assert router.inner.matches == 1  # type: ignore[attr-defined]
+    assert 99 not in way_ids
 
 
 def test_a_router_outage_is_never_recorded(cache: Any) -> None:
@@ -331,3 +353,20 @@ def test_turns_along_a_line_are_recorded_under_their_own_key() -> None:
     replay = CachedRouter(engine, SqliteCache(":memory:", offline=True), Budget(), graph="g")
     with pytest.raises(CacheMiss):
         replay.match_cues(_track())
+
+
+def test_what_a_graph_holds_is_recorded_for_that_graph_and_not_for_an_unnamed_one(
+    cache: Any,
+) -> None:
+    class _Engine(FakeEngine):
+        asked = 0
+
+        def encoded_values(self) -> frozenset[str]:
+            self.asked += 1
+            return frozenset({"average_slope"})
+
+    engine = _Engine()
+    for graph, asked in (("g1", 1), ("g1", 1), ("g2", 2), (None, 3), (None, 4)):
+        router = CachedRouter(engine, cache, Budget(), graph=graph)
+        assert router.encoded_values() == {"average_slope"}
+        assert engine.asked == asked

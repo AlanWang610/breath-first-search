@@ -23,7 +23,7 @@ from longrun.core.models.profile import (
     PreferenceProfile,
     Provenance,
 )
-from longrun.core.preferences.store import load_defaults
+from longrun.core.preferences.store import load_defaults, state_entry
 from longrun.core.routing.custom_model import (
     AVOID_HIGH_STRESS,
     MAX_MULTIPLIER,
@@ -31,9 +31,11 @@ from longrun.core.routing.custom_model import (
     NEUTRAL,
     PARAMETER_NAMES,
     CustomModelParams,
+    costing,
     describe,
     drawn_with,
     to_custom_model,
+    with_hills,
 )
 from longrun.core.routing.graphhopper import route_body
 
@@ -104,20 +106,57 @@ def test_the_server_profile_still_carries_the_hard_excludes(config: Path) -> Non
     assert "road_class == MOTORWAY" in text
 
 
-@pytest.mark.parametrize("config", sorted(CONFIGS.glob("config-*.yml")))
-def test_no_slope_term_because_no_deployed_graph_has_elevation(config: Path) -> None:
-    """`graph.elevation.provider` is commented out everywhere, so `average_slope` is not an
-    encoded value and a model naming it is rejected - which surfaces as "no route exists",
-    the wrong answer to "wrong graph". Hills are scored from the DEM, never routed."""
-    text = config.read_text(encoding="utf-8")
-    active = [line for line in text.splitlines() if not line.strip().startswith("#")]
+class _Graph:
+    def __init__(self, *values: str) -> None:
+        self.values, self.asked = frozenset(values), 0
 
-    assert not any("graph.elevation.provider" in line for line in active)
+    def encoded_values(self) -> frozenset[str]:
+        self.asked += 1
+        return self.values
 
-    profile = load_defaults().model_copy(
-        update={"grade": PreferenceEntry(value=load_defaults().grade.value, weight=1.0)}
-    )
+
+def _hills(**grade: float) -> PreferenceProfile:
+    return state_entry(load_defaults(), "grade", grade)
+
+
+def _slope_rules(profile: PreferenceProfile, router: _Graph) -> dict[str, str]:
+    model = costing(with_hills(drawn_with(profile), profile, router), profile) or {}
+    rules = {term["if"]: term["multiply_by"] for term in model.get("priority", [])}
+    return {condition: by for condition, by in rules.items() if "slope" in condition}
+
+
+def test_hills_are_routed_where_the_graph_has_slopes() -> None:
+    """Scope 7.1: "surface and hills terms are set from the preference profile at query time"."""
+    hilly = _Graph("lts", "average_slope")
+    avoid = _slope_rules(_hills(hills=-1.0), hilly)
+    assert avoid["average_slope >= 3 || average_slope <= -3"] == "0.6"
+    assert avoid["average_slope >= 6 || average_slope <= -6"] == "0.6"
+    half = _slope_rules(_hills(hills=-0.5), hilly)
+    assert half["average_slope >= 3 || average_slope <= -3"] == "0.7746"
+    # Seeking is written as the flat being dearer: the server refuses a priority above 1.
+    seek = _slope_rules(_hills(hills=1.0), hilly)
+    assert seek["!(average_slope >= 3 || average_slope <= -3)"] == "0.6"
+
+    limits = _slope_rules(_hills(max_climb_pct=6, max_descent_pct=4.5), hilly)
+    assert limits == {"average_slope > 6": "0.3", "average_slope < -4.5": "0.3"}
+
+
+def test_a_flat_graph_gets_no_slope_and_the_plan_says_so() -> None:
+    """A model naming a value the graph lacks is refused, which reads as "no route exists"."""
+    profile = _hills(hills=-1.0)
+    assert _slope_rules(profile, _Graph("lts")) == {}
+    drawn = with_hills(drawn_with(profile), profile, _Graph("lts"))
+    assert drawn.hills == "graph-has-no-slopes"
+    assert "scored but not routed: this graph has no slopes" in drawn.text
     assert "slope" not in _conditions(to_custom_model(NEUTRAL, profile))
+
+
+def test_nothing_said_about_hills_asks_the_router_nothing() -> None:
+    """The shipped 10% limits are nobody's statement: neutral stays neutral (ADR 0021)."""
+    router = _Graph("average_slope")
+    profile = load_defaults()
+    assert with_hills(drawn_with(profile), profile, router) == drawn_with(profile)
+    assert router.asked == 0
 
 
 def test_a_graph_without_lts_drops_the_lts_terms_rather_than_failing() -> None:
@@ -347,3 +386,23 @@ def test_a_saved_fit_reaches_the_router_as_the_model_any_vector_would() -> None:
     assert {"if": "road_class == PATH || road_class == FOOTWAY", "multiply_by": "0.5"} in model[
         "priority"
     ]
+
+
+# --- scenery against directness (scope 6.3) ---------------------------------------
+
+
+def test_scenery_reaches_the_router_as_paths_and_directness_as_distance() -> None:
+    from longrun.core.preferences.store import load_defaults, state_entry
+    from longrun.core.routing.custom_model import SERVER_DISTANCE_INFLUENCE
+
+    def model(value: float) -> dict[str, object]:
+        profile = state_entry(load_defaults(), "scenery_vs_directness", value)
+        return dict(to_custom_model(NEUTRAL, profile))
+
+    assert model(0.0) == {}, "no preference is no model, and every recorded request stands"
+    assert model(-1.0) == {"distance_influence": 350}
+    # GraphHopper 11 refuses a request that lowers the server's own figure.
+    assert float(str(model(-0.01)["distance_influence"])) >= SERVER_DISTANCE_INFLUENCE
+    scenic = model(1.0)
+    assert "distance_influence" not in scenic
+    assert "road_class == PATH" in str(scenic["priority"])

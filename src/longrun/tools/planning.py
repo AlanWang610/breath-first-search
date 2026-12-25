@@ -166,6 +166,7 @@ def _run(
     budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
     said: list[str] = []
     try:
+        profile = load_profile()
         route, stored = read_line(Path(gpx)) if gpx is not None else (None, None)
         with SqliteCache(
             settings.cache_path or cache_path_from_env(), offline=settings.offline
@@ -176,13 +177,14 @@ def _run(
                 route=route,
                 stored=stored,
                 forget=forget,
+                curves=profile.pacing.value,
             )
             ran = run_plan(
                 asked,
                 where,
                 cache=cache,
                 budget=budget,
-                profile=load_profile(),
+                profile=profile,
                 route=route,
                 rounds=rounds,
                 neutral=neutral,

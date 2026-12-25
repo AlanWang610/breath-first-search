@@ -28,22 +28,24 @@ miss every route this project has recorded, for no change in where the route goe
 `test_the_server_profile_still_carries_the_hard_excludes` reads the config file, so the two
 cannot drift apart quietly.
 
-**There is no hills term, because the graph has no elevation.**
-`graph.elevation.provider` is commented out in every deployed config, so `average_slope` is
-not among `graph.encoded_values` and a model naming it is rejected — which surfaces as a
-routing error, i.e. as "no route exists", which is the wrong answer to "wrong graph".
-Elevation reaches this project through `core/geo/dem.py` and the grade scorer, not through
-the router. So the hills preference is scored, never routed, and that is the same split ADR
-0001 drew between LTS scoring and LTS routing, for the same reason.
+**`scenery_vs_directness` is the profile's third term** (scope 6.3, ADR 0072). Scenery
+raises the path bonus and directness raises `distance_influence`; at 0 neither is emitted.
+
+**The hills term is the fourth, and only on a graph that has slopes.** `average_slope`
+exists where the graph was imported with elevation, and a model naming one the graph lacks
+is refused as a routing error - as "no route exists", the wrong answer to "wrong graph".
+So `with_hills` asks the router what it holds, and only when the runner has said something
+about hills. On a graph without slopes the preference is scored (`scorers/grade.py`), not
+routed, and the plan's "drawn with" line says so.
 
 The `lts` encoded value is ADR 0001's, present only on a graph built by the LTS importer.
 `to_custom_model` takes `has_lts` and drops those three terms when it is false, for the
-same reason the slope term is absent entirely.
+same reason.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -117,6 +119,35 @@ def osm_unpaved_surfaces() -> frozenset[str]:
     return frozenset(value.lower() for value in UNPAVED_SURFACES) | frozenset(
         alias for alias, target in SURFACE_ALIASES.items() if target in UNPAVED_SURFACES
     )
+
+
+#: `distance_influence` in every deployed `foot` profile: seconds a kilometre of detour must
+#: save. A request may raise it and not lower it - GraphHopper 11 answers a lower one with a
+#: 400 - so directness has a term here and scenery works through the path bonus instead.
+SERVER_DISTANCE_INFLUENCE = 70.0
+
+#: The same at full directness: at the graph's 5 km/h, a detour must save about half the time
+#: it costs to walk.
+DIRECT_DISTANCE_INFLUENCE = 350.0
+
+
+#: Percent from one end of a block to the other, up or down, at each of which it counts as
+#: more of a hill. The first is where `scorers/grade.py` calls a segment one.
+HILL_STEPS_PCT = (3, 6)
+
+#: What each step is worth against flatter ground at a weight of -1, and the flatter ground
+#: against it at +1. Measured on 80 Ozarks routes: two steps of 0.6 cut the length at 6% and
+#: over by about a quarter for 2% more distance. One step of 0.3 bought detours so long that
+#: they climbed more in total than the hills they went round.
+HILL_MULTIPLIER = 0.6
+
+#: A block past the climb or descent limit the runner stated. Dearer, never closed: the only
+#: way there may be over it.
+PAST_LIMIT_MULTIPLIER = 0.3
+
+#: The encoded value the terms below name. `max_slope` is not used: one steep stretch marks the
+#: whole of a long rural edge, which is nine tenths of the Ozarks.
+SLOPE_VALUE = "average_slope"
 
 
 def _any_of(field: str, values: tuple[str, ...]) -> str:
@@ -243,6 +274,7 @@ def effective_params(
             path_bonus *= 1.0 + weight
         elif surface == "paved":
             unpaved *= max(MIN_MULTIPLIER, 1.0 - weight)
+        path_bonus *= 1.0 + max(0.0, float(profile.scenery_vs_directness.value))
 
     def bounded(value: float) -> float:
         return min(max(value, MIN_MULTIPLIER), MAX_MULTIPLIER)
@@ -284,11 +316,35 @@ def _sidewalk_terms(params: CustomModelParams) -> list[dict[str, str]]:
     return _term(_any_of("road_class", COLLECTOR_ROAD_CLASSES), params.missing_sidewalk)
 
 
+def _slope_terms(profile: PreferenceProfile | None) -> list[dict[str, str]]:
+    """Scope 7.1's hills term: seek or avoid, then the stated limits by direction of travel."""
+    if profile is None:
+        return []
+    grade = profile.grade.value
+    terms: list[dict[str, str]] = []
+    for pct in HILL_STEPS_PCT:
+        hilly = f"{SLOPE_VALUE} >= {pct} || {SLOPE_VALUE} <= -{pct}"
+        terms += _term(hilly, HILL_MULTIPLIER ** -float(grade.hills))
+    if _limits_are_stated(profile):
+        terms += _term(f"{SLOPE_VALUE} > {grade.max_climb_pct:g}", PAST_LIMIT_MULTIPLIER)
+        terms += _term(f"{SLOPE_VALUE} < -{grade.max_descent_pct:g}", PAST_LIMIT_MULTIPLIER)
+    return terms
+
+
+def _limits_are_stated(profile: PreferenceProfile) -> bool:
+    """The shipped 10% is nobody's statement, and routing on it would make every plan on a
+    graph with slopes something other than neutral (ADR 0021)."""
+    from longrun.core.models.profile import Provenance
+
+    return bool(profile.grade.provenance == Provenance.STATED)
+
+
 def to_custom_model(
     params: CustomModelParams = NEUTRAL,
     profile: PreferenceProfile | None = None,
     *,
     has_lts: bool = True,
+    has_slopes: bool = False,
 ) -> CostingModel:
     """Build the GraphHopper custom model this parameter vector and profile imply.
 
@@ -305,7 +361,16 @@ def to_custom_model(
         priority.extend(_lts_terms(params))
     priority.extend(_surface_terms(params, profile))
     priority.extend(_sidewalk_terms(params))
-    return {"priority": priority} if priority else {}
+    if has_slopes:
+        priority.extend(_slope_terms(profile))
+    model: dict[str, object] = {"priority": priority} if priority else {}
+    directness = 0.0 if profile is None else -float(profile.scenery_vs_directness.value)
+    if directness > 0:
+        model["distance_influence"] = round(
+            SERVER_DISTANCE_INFLUENCE
+            + min(directness, 1.0) * (DIRECT_DISTANCE_INFLUENCE - SERVER_DISTANCE_INFLUENCE)
+        )
+    return model
 
 
 def describe(params: CustomModelParams) -> str:
@@ -341,8 +406,42 @@ class DrawnWith(BaseModel):
 
     params: CustomModelParams = NEUTRAL
     source: DrawnBy = "neutral"
+    #: What became of the runner's `grade` preference, where they have one. `None`: nothing said.
+    hills: Literal["routed", "graph-has-no-slopes"] | None = None
     #: The sheet's line, composed once here so the CLI, the API and MCP cannot word it apart.
     text: str = ""
+
+
+class KnowsItsGraph(Protocol):
+    """The one question `with_hills` has for a router."""
+
+    def encoded_values(self) -> frozenset[str]: ...
+
+
+def with_hills(
+    drawn: DrawnWith, profile: PreferenceProfile | None, router: KnowsItsGraph
+) -> DrawnWith:
+    """`drawn`, saying whether the runner's hills reach the router on this graph.
+
+    The router is asked only when there is something to route, so a plan with no view on
+    hills makes the requests it always made.
+    """
+    if not _slope_terms(profile):
+        return drawn
+    if SLOPE_VALUE in router.encoded_values():
+        said = "routed on your hills preference"
+        return drawn.model_copy(update={"hills": "routed", "text": f"{drawn.text}; {said}"})
+    said = "your hills preference is scored but not routed: this graph has no slopes"
+    return drawn.model_copy(
+        update={"hills": "graph-has-no-slopes", "text": f"{drawn.text}; {said}"}
+    )
+
+
+def costing(drawn: DrawnWith, profile: PreferenceProfile | None) -> CostingModel | None:
+    """The model a line is drawn with, or `None` for none. A redraw of a stored plan rebuilds
+    it from the plan's own record, so it needs no second answer from the router."""
+    model = to_custom_model(drawn.params, profile, has_slopes=drawn.hills == "routed")
+    return model or None
 
 
 def drawn_with(
@@ -405,7 +504,9 @@ __all__: list[str] = [
     "AVOID_HIGH_STRESS",
     "DrawnBy",
     "DrawnWith",
+    "costing",
     "drawn_with",
+    "with_hills",
     "MAX_MULTIPLIER",
     "MIN_MULTIPLIER",
     "NEUTRAL",

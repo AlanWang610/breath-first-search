@@ -26,6 +26,7 @@ from longrun.core.export.formats import export_plan
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan, SnapshotPins
+from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
 from longrun.planning import (
     DEFAULT_START,
@@ -50,7 +51,7 @@ def repair(
         None, "--date", formats=["%Y-%m-%d"], help="Run date. Default for a plan.json: its own."
     ),
     start: str | None = typer.Option(
-        None, "--start", help=f"Start time, HH:MM. Default: {DEFAULT_START}."
+        None, "--start", help=f"Start time, HH:MM. Default: your usual start, or {DEFAULT_START}."
     ),
     start_window: str | None = typer.Option(
         None, "--start-window", help="Acceptable start times as HH:MM-HH:MM; the best is chosen."
@@ -91,6 +92,11 @@ def repair(
         None, "--region", help="Region whose graph to reroute on. Default: from the line."
     ),
     profile_path: Path | None = typer.Option(None, "--profile", help="Preference profile YAML."),
+    no_standing: bool = typer.Option(
+        False,
+        "--no-standing",
+        help="Leave out the raised floors, notes and known roads kept beside the profile.",
+    ),
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
     snapshot_path: Path | None = typer.Option(
         None, "--snapshot", help="Data-snapshot pins (JSON), recorded in the manifest."
@@ -140,6 +146,7 @@ def repair(
             route=route,
             stored=stored,
             forget=forget,
+            curves=load_profile(profile_path).pacing.value,
         )
         where = Where(
             root=fixtures or Path("data"),
@@ -164,6 +171,7 @@ def repair(
                 route=route,
                 rounds=rounds,
                 neutral=neutral,
+                standing=standing_for(profile_path, leave_out=no_standing),
                 # With no --out the sheet is what stdout is for.
                 report=lambda line: typer.echo(line, err=out is None),
             )

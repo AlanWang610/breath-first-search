@@ -87,12 +87,23 @@ class PathRouter(Protocol):
 
     def match_path(self, track: Route) -> dict[str, Any]: ...
 
+    def encoded_values(self) -> frozenset[str]: ...
+
 
 #: Tool names are provider-scoped and dotted, as `nws.points` and `open_meteo.forecast`
 #: are. One neutral `route` key would collide across engines the first time a second one
 #: appeared, and the cassette would answer a question it was never asked.
 ROUTE_TOOL = "graphhopper.route"
 MATCH_TOOL = "graphhopper.map_match"
+
+#: How a matched point was given its way id, and part of a match's key. What is stored is the
+#: decoded answer, so a decoding error is stored with it, and a key without this would go on
+#: serving it (ADR 0017). Unnamed: ids by index, another edge's way at most points.
+#: "distance": joined along a scaled line, wrong at one point in a hundred, at the boundaries.
+WAY_IDS_BY = "vertex"
+
+#: What a graph can be asked about: a fact of the graph, recorded under its identity.
+INFO_TOOL = "graphhopper.info"
 
 
 def _rounded(waypoints: list[LatLon]) -> list[list[float]]:
@@ -244,7 +255,12 @@ class CachedRouter:
         sensitive to whitespace and to float formatting - two things that have nothing to
         do with the question being asked.
         """
-        args = {"graph": self.graph, "points": _rounded_track(track), "profile": FOOT_PROFILE}
+        args = {
+            "graph": self.graph,
+            "points": _rounded_track(track),
+            "profile": FOOT_PROFILE,
+            "ids": WAY_IDS_BY,
+        }
 
         def producer() -> Any:
             self.budget.spend_api_call()
@@ -289,6 +305,18 @@ class CachedRouter:
             return {key: path[key] for key in ("points", "instructions") if key in path}
 
         return cue_sheet_of(fetch(self.cache, MATCH_TOOL, args, STATIC_DAY, producer))
+
+    def encoded_values(self) -> frozenset[str]:
+        """Recorded for a pinned graph. An unpinned one is asked each time: a graph rebuilt
+        with slopes would otherwise be remembered as one without."""
+
+        def producer() -> Any:
+            self.budget.spend_api_call()
+            return sorted(self.inner.encoded_values())
+
+        if self.graph is None and not getattr(self.cache, "offline", False):
+            return frozenset(producer())
+        return frozenset(fetch(self.cache, INFO_TOOL, {"graph": self.graph}, STATIC_DAY, producer))
 
     # -- the one door ----------------------------------------------------------
 
@@ -387,4 +415,4 @@ def _rounded_track(track: Route) -> list[list[float]]:
     ]
 
 
-__all__ = ["route_args", "MATCH_TOOL", "ROUTE_TOOL", "CachedRouter", "PathRouter"]
+__all__ = ["route_args", "INFO_TOOL", "MATCH_TOOL", "ROUTE_TOOL", "CachedRouter", "PathRouter"]

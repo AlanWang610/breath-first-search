@@ -4,8 +4,8 @@ Five of these were new in M5 and cheap, because scope 9 and 10.1 already promise
 the pieces each needed already existed. Two were not, and said so. `pin_waypoint` is the
 sixth as of M11 - what it was waiting for was not effort but an owner: something that could
 edit a *stored* request, since the loop takes its router waypoints from `PlanRequest` and a
-via held anywhere else is a via no round will draw through. `place_notes` still says so,
-and still for its own reason: nothing in the tree models a user note.
+via held anywhere else is a via no round will draw through. `place_notes` was the seventh,
+once something modelled a user's note (`core/preferences/standing.py`, ADR 0071).
 """
 
 from __future__ import annotations
@@ -279,14 +279,59 @@ def register(server: Any, settings: ToolSettings) -> None:
             "reason": "the stored line still runs where it did; re-route to draw through it",
         }
 
-    @server.tool(name="place_notes", description="Scope 7.8: not available in this build.")
-    def place_notes(**kwargs: Any) -> dict[str, Any]:
-        return unavailable(
-            "place_notes",
-            "there is no user-note store: scope 7.2 wants notes as a hostility prior and "
-            "nothing models one",
-            blocked_on="work",
-        )
+    @server.tool(
+        name="place_notes",
+        description=(
+            "Scope 7.8: write down what the runner said about a way or an area, or list what "
+            "is written down when no note is given."
+        ),
+    )
+    def place_notes(
+        note: str | None = None,
+        way_id: int | None = None,
+        area: list[list[float]] | None = None,
+        radius_m: float | None = None,
+        effect: str = "avoid",
+        severity: float = 0.5,
+    ) -> dict[str, Any]:
+        """`area` is [lat, lon] points: one with `radius_m` round it, or a polygon.
+
+        Stored as `stated`, so only what the runner themselves said belongs here. `effect` is
+        `avoid`, `good` or `note`: the first two reach `segment_hostility` as a prior.
+        """
+        from datetime import date
+
+        from longrun.core.models.geometry import LatLon
+        from longrun.core.preferences.standing import add_note, load_notes
+        from longrun.core.preferences.store import ProfileError
+
+        try:
+            added = None
+            if note is not None:
+                where: dict[str, Any] = {"way_id": way_id, "effect": effect, "severity": severity}
+                where["area"] = [LatLon(lat=p[0], lon=p[1]) for p in area or []]
+                where["radius_m"] = radius_m
+                added = add_note(note, on=date.today(), **where)
+            notes = load_notes()
+        except (ProfileError, ValueError, IndexError) as exc:
+            return unavailable("place_notes", str(exc))
+        return {
+            "name": "place_notes",
+            "checked": True,
+            "added": added.id if added else None,
+            "notes": [n.model_dump(mode="json", exclude_none=True) for n in notes],
+        }
+
+    @server.tool(name="remove_place_note", description="Scope 7.8: take back one place note.")
+    def remove_place_note(note_id: str) -> dict[str, Any]:
+        from longrun.core.preferences.standing import remove_note
+        from longrun.core.preferences.store import ProfileError
+
+        try:
+            gone = remove_note(note_id)
+        except ProfileError as exc:
+            return unavailable("remove_place_note", str(exc))
+        return {"name": "remove_place_note", "checked": True, "removed": gone.note}
 
 
 __all__ = ["register"]

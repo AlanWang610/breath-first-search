@@ -9,7 +9,8 @@ person's (the same line `label publish` draws, for the same reason).
 The gates, cheapest first, so the one that spends router calls runs last:
 
 1. **One runner.** `--labeler` names them; a vector fitted to everybody is nobody's.
-2. **Enough evidence.** `MIN_PAIRS` real pairs, as `fit` already demands.
+2. **Enough evidence.** `MIN_PAIRS` pairs the runner answered. Evidence from their run
+   history trains the fit and counts towards nothing here (ADR 0073).
 3. **Something to say.** A neutral best vector is not saved: the profile already says that.
 4. **No detours bought.** The fit's detour penalty is exactly zero.
 5. **Better than the shorter line.** Held out, the 95% floor clears NEUTRAL (ADR 0021's
@@ -46,8 +47,8 @@ def refusals(
     out = []
     if labeler is None:
         out.append("a fit is saved for one runner (ADR 0021): name them with --labeler")
-    if result.real_pairs < min_pairs:
-        out.append(f"{result.real_pairs} pair(s) from a person; {min_pairs} are needed")
+    if result.answered_pairs < min_pairs:
+        out.append(f"{result.answered_pairs} pair(s) from a person; {min_pairs} are needed")
     elif result.params.is_neutral:
         out.append("the best vector on this evidence is neutral; there is nothing to save")
     if result.penalty > 0:
@@ -83,7 +84,7 @@ def fitted_entry(
         value=FittedRouting(
             params=result.params,
             labeler=labeler,
-            pairs=result.real_pairs,
+            pairs=result.answered_pairs,
             held_out=round(holdout.fitted, 4),
             held_out_interval=(round(low, 4), round(high, 4)),
             neutral_held_out=round(holdout.neutral, 4),

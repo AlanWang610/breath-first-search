@@ -781,14 +781,19 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
     with SqliteCache(
         settings.cache_path or cache_path_from_env(), offline=settings.offline
     ) as cache:
-        asked = build_request(submission.fields(), place=Places(where, cache, budget, report))
+        profile = load_profile(None)
+        asked = build_request(
+            submission.fields(),
+            place=Places(where, cache, budget, report),
+            curves=profile.pacing.value,
+        )
         report("routing")
         ran = run_plan(
             asked,
             where,
             cache=cache,
             budget=budget,
-            profile=load_profile(None),
+            profile=profile,
             rounds=submission.rounds,
             neutral=submission.neutral,
             avoid_high_stress=submission.avoid_high_stress,

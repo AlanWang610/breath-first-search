@@ -12,7 +12,7 @@ built regions have a low-stress network so well connected that GraphHopper's sto
 `foot_priority` already finds it, and the LTS term merely agrees. In the one region without
 that luxury the same term is worth tripling a route's length.
 
-Last updated 2026-10-23 (M24).
+Last updated 2026-12-24 (ADR 0073).
 
 ## The question R1 asked, and M9's answer
 
@@ -90,7 +90,7 @@ graph and Kansas City has none built — §13's graph step is a JVM step the reg
 does not run. A blank here is "no router could answer", which is why it is blank and not 1.0.
 
 **`loop-bayarea` is the loop's own trade, made legible.** The shortest legal route between
-its endpoints is 7567.7 m; the loop adopted 7893.5 m. So §8.1 step 6 bought **4.3% of extra
+its endpoints is 7567.7 m; the loop adopted 7893.5 m on the graph this table was measured on. So §8.1 step 6 bought **4.3% of extra
 distance and took the route's LTS ≥ 3 fraction to zero**. That is what an acceptance metric
 is for.
 
@@ -128,9 +128,10 @@ numbers anyway. Both sources §7.1 names are empty:
 
 - **Manual GPX edits.** `pairs_from_edit` exists and `longrun repair` is already the command
   that takes an edited route. Nobody has edited one.
-- **The accepted-road set from history.** `pairs_from_history` exists and `accepted_ways`
-  produces the set from map-matched `osm_way_id`s (ADR 0001's retired-R4 decision). No
-  history export has been ingested — M5.10's exit criterion 4 is open for the same reason.
+- **The accepted-road set from history.** `tune --history SOURCE --router URL` compares what a
+  runner ran, 3 km at a time, with what the router would have drawn there (ADR 0073). The pairs
+  train that one fit, are never stored, and count toward no gate. No real export has been
+  ingested yet.
 
 - **A person's judgements (M23).** The third source, and the one that can be filled today:
   `longrun label seed` draws lines between ends somebody runs between, under competing
@@ -186,6 +187,9 @@ uv run longrun tune --labeler NAME --save
 
 # A route you edited. The edited one is the preferred one.
 uv run longrun tune --edit original.gpx edited.gpx --fixtures data/
+
+# Your own runs beside your answers, for this fit only. Needs the region's router (ADR 0073).
+uv run longrun tune --labeler NAME --history export.zip --router http://localhost:8993
 
 # Everything currently in tests/eval/pairs/, fitted.
 uv run longrun tune

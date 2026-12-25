@@ -10,13 +10,13 @@ light and finishes after dark.
 ## What it pins, and what none of the other five could
 
 ```
-dark_m                1067.0     of 2457 m  (43%)
+dark_m                1063.0     of 2457 m  (43%)
 starts_in_daylight    true
 finishes_in_daylight  false
-unlit_dark_m           125.6     ways tagged lit=no, run after twilight
-unknown_lit_dark_m     821.5     ways that said nothing, run after twilight
+unlit_dark_m           282.0     ways tagged lit=no, run after twilight
+unknown_lit_dark_m     321.9     ways that said nothing, run after twilight
 flags                  2 soft    unlit_in_darkness, severity 1.0, COMFORT
-mean_confidence        0.867
+mean_confidence        0.908
 ```
 
 Every one of those is a first. `bay-urban`, `kc-stateline`, `loop-bayarea`, `phoenix-heat` and
@@ -25,11 +25,11 @@ from `lighting` — so the `unlit_in_darkness` flag, its severity formula, the
 `darkness_tolerance` branch, `UNKNOWN_LIT_CONFIDENCE = 0.4` and the *"run in darkness on ways
 with no lit tag"* coverage entry had been pinned by unit tests and by nothing end to end.
 
-**The 125.6 against 821.5 is the point of the route, not an accident of it.** Scope §8.3's flag
+**The 282.0 against 321.9 is the point of the route, not an accident of it.** Scope §8.3's flag
 is *"segment in darkness with `lit=no`"* — not "without `lit=yes`" — and Boston tags 595 ways
-`lit=no` against 60,466 untagged. So this route runs 947 m of unlit-or-unknown ground in the
-dark and flags 126 m of it, because that is the part somebody actually surveyed. A reader who
-wants the other 821 m is told it is *unknown, not unlit*, in a coverage line. Reverse that rule
+`lit=no` against 60,466 untagged. So this route runs 604 m of unlit-or-unknown ground in the
+dark and flags 282 m of it, because that is the part somebody actually surveyed. A reader who
+wants the other 322 m is told it is *unknown, not unlit*, in a coverage line. Reverse that rule
 and most of the rural US becomes a hard flag for having roads nobody has tagged.
 
 ## Two things the date settles

@@ -11,7 +11,7 @@ Full scope: [docs/long-run-planner-scope.md](docs/long-run-planner-scope.md).
 directories and package boundaries only, no implementation yet" for thirteen milestones
 after it stopped being true, which made it the most-read wrong sentence in the repository.
 
-What is actually here: all **21 scorers** of scope §7, all **10 `gpx_verify` checks**, the
+What is actually here: all **21 scorers** of scope §7 and two for §6.3's hills and scenery, all **10 `gpx_verify` checks**, the
 §8.1 planning loop, the MCP tool surface, a Typer CLI, a FastAPI job runner and a React
 map client. Nine golden routes run the whole pipeline end to end through the CLI with no
 model call; one of them, `kc-say`, starts from a sentence and replays its recorded reading.
@@ -64,6 +64,17 @@ failure in a new costume:
   of that one adopted page (ADR 0063). Where nobody has decided a page, a plan with a key may
   make one search per kind and read what it finds as unverified (ADR 0080); that has not
   been run live.
+
+## A runner's own settings
+
+```bash
+uv run longrun profile show                    # every entry, its weight, and who said it
+uv run longrun profile set surface dirt        # shows the change, saves on a yes
+uv run longrun profile say "I hate steep descents"   # needs ANTHROPIC_API_KEY
+uv run longrun profile floor wbgt_hard_c 28     # raise a safety floor; never lower one
+uv run longrun notes add "loose dog" --at 39.05,-94.59 --radius 80   # or --way ID
+uv run longrun ingest-history export.zip --save      # pace, habits, known roads (ADR 0073)
+```
 
 ## Layout
 

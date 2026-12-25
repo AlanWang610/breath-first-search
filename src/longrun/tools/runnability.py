@@ -19,6 +19,8 @@ TOOLS = {
     "crossings": "crossings",
     "stop_density": "stop_density",
     "surface_profile": "surface_profile",
+    "grade": "grade",
+    "scenery": "scenery",
 }
 
 

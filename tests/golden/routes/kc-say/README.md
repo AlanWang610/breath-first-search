@@ -38,6 +38,13 @@ exercised. This one starts from what a runner would type:
 - **Timing:** about 21 s wall-clock for the plan, one round, against scope 6.4's ~180 s; no
   scorer took longer than 1.7 s.
 
+**Re-recorded on 2026-12-24 (ADR 0017, amended).** The recorded matches had their way ids joined to the
+wrong points. With each id on its own ground the loop flags a different stretch and asks for a
+different detour, so that detour and its match were recorded from the same graph - it answers the
+opening request exactly as the recording does. The route is 3.86 km, and its
+174 points all carry a way: one round, locked from 146 to 1,032 m. It also enters a park whose manager PAD-US names only as `CITY`,
+which no adapter can be tied to, so `no_active_closures` is now `skipped` and says why.
+
 **What it does not show:** a close call. The route met no same-tier conflict, so the loop
 adopted one round with `status: complete` and `trade_offs` is empty; a close call being
 settled and recorded (ADR 0067) is exercised in `tests/unit/test_loop.py`, not here.

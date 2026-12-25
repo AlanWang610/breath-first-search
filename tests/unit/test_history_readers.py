@@ -85,8 +85,8 @@ def test_a_gpx_point_without_a_time_is_shape_not_pace() -> None:
 
 
 def test_a_format_with_no_reader_is_refused_by_name() -> None:
-    with pytest.raises(UnsupportedActivityFile, match="1.tcx"):
-        read_activity("activities/1.tcx.gz", gzip.compress(b"<TrainingCenterDatabase/>"))
+    with pytest.raises(UnsupportedActivityFile, match="1.kml"):
+        read_activity("activities/1.kml.gz", gzip.compress(b"<kml/>"))
 
 
 # --- FIT, frame by frame ---------------------------------------------------------

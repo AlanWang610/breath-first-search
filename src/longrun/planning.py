@@ -25,12 +25,15 @@ from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
+from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
+from longrun.core.routing.base import RouterUnavailable
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
     from longrun.core.data.base import Cache
     from longrun.core.models.context import Budget
     from longrun.core.models.profile import PreferenceProfile
+    from longrun.core.preferences.standing import Standing
     from longrun.core.routing.custom_model import DrawnWith
 
 #: The hour a plan is paced and scored at when nothing names one.
@@ -125,12 +128,16 @@ def build_request(
     route: Route | None = None,
     stored: PlanRequest | None = None,
     forget: Sequence[str] = (),
+    curves: PacingCurves | None = None,
 ) -> Asked:
     """`PlanRequest` from a surface's fields. `route` makes it repair mode.
 
     `stored` is the request behind a plan being improved again: what it locked, pinned,
     avoided and limited still holds, and a field given now replaces or adds to it. `forget`
     names the fields of it that no longer hold.
+
+    `curves` are the runner's, for the hour they usually start: the default when nobody
+    names one (scope 6.2).
 
     Empty values are absent ones: a form posts `""` and a request file writes `null`, and
     neither is an answer.
@@ -181,7 +188,10 @@ def build_request(
             raise BadRequest("the start window ends before the earliest start")
         window = TimeWindow(earliest=max(window.earliest, earliest.time()), latest=window.latest)
     if start_at is None and window is None:
-        start_at = datetime.combine(day, _clock(DEFAULT_START, "start"))
+        usual, said = start_or_usual(None, curves or POPULATION_CURVES, DEFAULT_START)
+        if said:
+            notes.append(said)
+        start_at = datetime.combine(day, _clock(usual, "start"))
         if earliest is not None and earliest > start_at:
             start_at = earliest
             notes.append(f"starting at the earliest start, {earliest:%H:%M}")
@@ -725,6 +735,7 @@ def run_plan(
     rounds: int | None = None,
     neutral: bool = False,
     avoid_high_stress: bool = False,
+    standing: Standing | None = None,
     alternatives: int = 0,
     sites: CallSites | None = None,
     report: Report = lambda line: None,
@@ -741,7 +752,7 @@ def run_plan(
         call_sites_from_env,
         plan_route,
     )
-    from longrun.core.routing.custom_model import drawn_with, to_custom_model
+    from longrun.core.routing.custom_model import costing, drawn_with, with_hills
     from longrun.runtime import open_context, pin_snapshot
 
     request = asked.request
@@ -771,7 +782,6 @@ def run_plan(
     # and judge it as another's.
     effective, _ = apply_each_override(profile, request.overrides)
     drawn = drawn_with(effective, neutral=neutral, avoid_high_stress=avoid_high_stress)
-    model = to_custom_model(drawn.params, effective) or None
 
     router: Any = None
     if chosen is not None:
@@ -785,11 +795,18 @@ def run_plan(
             # that. Two graphs must not share a cache key.
             graph=where.snapshot.graph_identity,
         )
+        try:
+            drawn = with_hills(drawn, effective, router)
+        except (RouterUnavailable, BudgetExceeded):
+            # A line to be drawn needs the answer. One that is here already does without.
+            if route is None:
+                raise
         if route is None:
             report(f"routing {len(asked_points)} point(s) through {chosen.note}")
             report(f"drawn with {drawn.text}")
         else:
             report(f"improving through {chosen.note}")
+    model = costing(drawn, effective)
 
     with open_context(
         route=line,
@@ -803,6 +820,7 @@ def run_plan(
         start_window=request.start_window,
         cache=cache,
         budget=budget,
+        standing=standing,
     ) as ctx:
         shared: dict[str, Any] = {
             "start_at": asked.start_at,

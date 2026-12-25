@@ -1,0 +1,294 @@
+"""`longrun profile` and `longrun notes` - what a runner prefers, and what they know (6.3, 7.8).
+
+`set` and `floor` write what was typed. `say` reads a sentence with a model, shows the one
+change it makes of it, and writes only after a yes. `keep` is scope 6.3's "keep that": the
+overrides one stored plan was made with become standing preferences.
+
+Everything written here is `stated`, one entry at a time, and every other line of a profile
+kept by hand is left as it was (`store.save_entry`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import typer
+import yaml
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.models.profile import PreferenceProfile
+
+#: A value may start with a minus sign, which click otherwise reads as an option.
+_SIGNED = {"ignore_unknown_options": True}
+
+profile_app = typer.Typer(help="What you prefer: show it, change it.", no_args_is_help=True)
+notes_app = typer.Typer(help="Notes on ways and places you know.", no_args_is_help=True)
+
+_PROFILE = typer.Option(None, "--profile", help="Preference profile YAML.")
+_BESIDE = typer.Option(None, "--profile", help="The profile this is kept beside.")
+
+
+@contextmanager
+def _refusals() -> Iterator[None]:
+    """A refused value is an answer: the reason, and exit 2."""
+    from longrun.core.preferences.floors import FloorViolation
+    from longrun.core.preferences.store import ProfileError
+
+    try:
+        yield
+    except (ProfileError, FloorViolation) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+
+@profile_app.command("show")
+def show(profile_path: Path | None = _PROFILE) -> None:
+    """Every entry, who said it, and the safety floors beside them."""
+    from longrun.core.preferences.standing import load_standing, standing_dir
+    from longrun.core.preferences.store import describe_entry, load_profile
+    from longrun.core.preferences.wording import AXIS_MEANINGS
+
+    with _refusals():
+        profile, standing = load_profile(profile_path), load_standing(standing_dir(profile_path))
+    for key, meaning in AXIS_MEANINGS.items():
+        typer.echo(f"{key}: {describe_entry(getattr(profile, key))}")
+        typer.echo(f"    {meaning}")
+    curves = profile.pacing.value
+    typer.echo(f"pacing: {curves.provenance}, {curves.flat_speed_ms:.2f} m/s on the flat")
+    if curves.habits.typical_start:
+        typer.echo(f"    you usually start at {curves.habits.typical_start}")
+    typer.echo("safety floors (they can be raised, never lowered):")
+    for key, value in standing.floors.model_dump().items():
+        typer.echo(f"    {key}: {value:g}")
+    typer.echo(f"accepted roads: {len(standing.accepted)}; place notes: {len(standing.notes)}")
+
+
+@profile_app.command("set", context_settings=_SIGNED)
+def set_command(
+    key: str = typer.Argument(..., help="An entry, or a part of one: surface, sun.hot."),
+    value: str = typer.Argument(..., help="Its value: dirt, 3, true, -0.5."),
+    weight: float | None = typer.Option(
+        None, "--weight", help="How strongly, -1 to 1. Read for surface."
+    ),
+    profile_path: Path | None = _PROFILE,
+) -> None:
+    """State one preference."""
+    from longrun.core.preferences.store import load_profile, state_entry
+
+    axis, _, part = key.partition(".")
+    parsed: Any = yaml.safe_load(value)
+    with _refusals():
+        held = load_profile(profile_path)
+        stated = state_entry(held, axis, {part: parsed} if part else parsed, weight, on=_today())
+        _save(held, stated, axis, profile_path)
+
+
+@profile_app.command("say")
+def say(
+    statement: str = typer.Argument(..., help='In words: "I don\'t mind sun when it is cool".'),
+    yes: bool = typer.Option(False, "--yes", help="Save without asking."),
+    profile_path: Path | None = _PROFILE,
+) -> None:
+    """Read a sentence into one change, show it, and save it if you say so."""
+    from longrun.agent.model import ModelFailed, settings_from_env
+    from longrun.agent.profile_updates import apply, propose
+    from longrun.core.preferences.store import describe_entry, load_profile
+
+    settings = settings_from_env()
+    if not settings.available:
+        typer.echo(
+            "error: reading a sentence needs a model and none is configured; "
+            "`longrun profile set KEY VALUE` needs none",
+            err=True,
+        )
+        raise typer.Exit(code=3)
+    with _refusals():
+        held = load_profile(profile_path)
+        try:
+            update = propose(statement, held)
+        except ModelFailed as exc:
+            typer.echo(f"error: {exc}; nothing was read and nothing changed", err=True)
+            raise typer.Exit(code=3) from exc
+        if update is None:
+            typer.echo("nothing in that is a preference this profile holds; nothing changed")
+            return
+        stated = apply(held, update, on=_today())
+        typer.echo(f'from "{update.because}":')
+        typer.echo(f"  {update.axis}: {describe_entry(getattr(held, update.axis))}")
+        typer.echo(f"  becomes {describe_entry(getattr(stated, update.axis))}")
+        if not yes and not typer.confirm("save it?", default=False):
+            typer.echo("nothing changed")
+            return
+        _save(held, stated, update.axis, profile_path)
+
+
+@profile_app.command("keep")
+def keep(
+    plan_path: Path = typer.Argument(..., help="Stored plan (plan.json)."),
+    profile_path: Path | None = _PROFILE,
+) -> None:
+    """Make the overrides one plan was run with your standing preferences (scope 6.3)."""
+    from longrun.core.models.plan import Plan
+    from longrun.core.preferences.store import load_profile, state_entry
+
+    try:
+        plan = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        typer.echo(f"error: could not read {plan_path}: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    if not plan.request.overrides:
+        typer.echo("that plan was made with your profile as it stands; nothing to keep")
+        return
+    with _refusals():
+        held = stated = load_profile(profile_path)
+        axes: list[str] = []
+        # All of them stated before any is saved, so one that is refused leaves the file alone.
+        for key, given in plan.request.overrides.items():
+            axis, _, part = key.partition(".")
+            whole = isinstance(given, dict) and "value" in given
+            value = given["value"] if whole else given
+            weight = given.get("weight") if whole else None
+            value = {part: value} if part else value
+            stated = state_entry(stated, axis, value, weight, on=_today())
+            axes.append(axis)
+        for axis in dict.fromkeys(axes):
+            _save(held, stated, axis, profile_path)
+
+
+@profile_app.command("floor")
+def floor(
+    name: str = typer.Argument(..., help="wbgt_hard_c, lts_hard, dry_gap_hard_min, ..."),
+    value: float = typer.Argument(..., help="The stricter limit."),
+    profile_path: Path | None = _BESIDE,
+) -> None:
+    """Raise a safety floor. One that would loosen it is refused."""
+    from longrun.core.preferences.standing import raise_floor, standing_dir
+
+    with _refusals():
+        floors = raise_floor(name, value, standing_dir(profile_path))
+    typer.echo(f"{name} is now {getattr(floors, name):g} on every plan")
+
+
+@notes_app.command("add")
+def add(
+    note: str = typer.Argument(..., help='What you know: "overgrown in summer".'),
+    way: int | None = typer.Option(None, "--way", help="OSM way id."),
+    at: str | None = typer.Option(None, "--at", help="A point as lat,lon, with --radius."),
+    radius: float | None = typer.Option(None, "--radius", help="Metres round --at."),
+    area: str | None = typer.Option(None, "--area", help="A polygon: 'lat,lon lat,lon lat,lon'."),
+    plan_path: Path | None = typer.Option(None, "--plan", help="A stored plan, with --km."),
+    km: float | None = typer.Option(None, "--km", help="Where on --plan; its way is noted."),
+    effect: str = typer.Option("avoid", "--effect", help="avoid, good, or note (words only)."),
+    severity: float = typer.Option(0.5, "--severity", help="How much an avoid counts, 0 to 1."),
+    profile_path: Path | None = _BESIDE,
+) -> None:
+    """Write a note about a way or an area. Hostility reads it on every plan."""
+    from longrun.core.preferences.standing import add_note, standing_dir
+
+    given = [way is not None, at is not None, area is not None, plan_path is not None]
+    if sum(given) != 1 or (plan_path is None) != (km is None):
+        typer.echo("error: say where: one of --way, --at, --area, or --plan with --km", err=True)
+        raise typer.Exit(code=2)
+    where: dict[str, Any] = {"effect": effect, "severity": severity}
+    if plan_path is not None and km is not None:
+        where.update(_on_plan(plan_path, km * 1000.0))
+    elif way is not None:
+        where["way_id"] = way
+    else:
+        where["area"] = [_point(text) for text in (at or area or "").split()]
+        where["radius_m"] = radius
+    with _refusals():
+        added = add_note(note, on=_today(), directory=standing_dir(profile_path), **where)
+    typer.echo(f"{added.id}: {added.note} ({added.effect}, {_where(added)})")
+
+
+@notes_app.command("list")
+def list_command(profile_path: Path | None = _BESIDE) -> None:
+    """Every note."""
+    from longrun.core.preferences.standing import load_notes, standing_dir
+
+    with _refusals():
+        notes = load_notes(standing_dir(profile_path))
+    for note in notes:
+        typer.echo(f"{note.id}: {note.note} ({note.effect}, {_where(note)})")
+    if not notes:
+        typer.echo("no notes")
+
+
+@notes_app.command("remove")
+def remove(
+    note_id: str = typer.Argument(..., help="The note's id, as `list` prints it."),
+    profile_path: Path | None = _BESIDE,
+) -> None:
+    """Take a note back."""
+    from longrun.core.preferences.standing import remove_note, standing_dir
+
+    with _refusals():
+        gone = remove_note(note_id, standing_dir(profile_path))
+    typer.echo(f"removed {gone.id}: {gone.note}")
+
+
+def _save(held: PreferenceProfile, stated: PreferenceProfile, key: str, path: Path | None) -> None:
+    from longrun.core.preferences.store import describe_entry, save_entry
+
+    written = save_entry(key, getattr(stated, key), path)
+    typer.echo(f"{key}: {describe_entry(getattr(held, key))}")
+    typer.echo(f"  is now {describe_entry(getattr(stated, key))}, in {written}")
+
+
+def _on_plan(path: Path, at_m: float) -> dict[str, Any]:
+    """The way under a distance on a stored plan, or the spot itself where none is known."""
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.models.plan import Plan
+    from longrun.core.scorers._common import segment_at
+
+    try:
+        plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        typer.echo(f"error: could not read {path}: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    segment = segment_at(plan.segments, at_m)
+    if at_m < 0 or segment is None:
+        typer.echo(f"error: that plan is {plan.route.length_m / 1000:.2f} km long", err=True)
+        raise typer.Exit(code=2)
+    if segment.way_id is not None:
+        return {"way_id": int(segment.way_id)}
+    nearest = min(plan.route.points, key=lambda p: abs(p.cum_dist_m - at_m))
+    return {"area": [LatLon(lat=nearest.lat, lon=nearest.lon)]}
+
+
+def _where(note: Any) -> str:
+    if note.way_id is not None:
+        return f"way {note.way_id}"
+    if note.radius_m is not None:
+        return f"within {note.radius_m:g} m of {note.area[0].lat:.5f},{note.area[0].lon:.5f}"
+    return f"an area of {len(note.area)} points"
+
+
+def _point(text: str) -> LatLon:
+    from longrun.core.models.geometry import LatLon
+
+    try:
+        lat, _, lon = text.partition(",")
+        return LatLon(lat=float(lat), lon=float(lon))
+    except (TypeError, ValueError) as exc:
+        typer.echo(f"error: could not read {text!r}; expected lat,lon", err=True)
+        raise typer.Exit(code=2) from exc
+
+
+def _today() -> date:
+    """Wall time, which `cli/` may read and `core/` may not."""
+    return date.today()
+
+
+def register(app: typer.Typer) -> None:
+    app.add_typer(profile_app, name="profile")
+    app.add_typer(notes_app, name="notes")
+
+
+__all__ = ["notes_app", "profile_app", "register"]

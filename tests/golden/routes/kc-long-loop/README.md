@@ -8,15 +8,15 @@ quarter hours, forecasts at six sites, and nine jurisdictions asked about closur
 A loop of 21 to 24 km from 38.9560,-94.6090 in Leawood, Kansas, 2026-12-26 at 07:00 local,
 shipped defaults, two rounds.
 
-- **The line:** 22,159 m, inside the target, all 244 segments joined to a way. The router's
+- **The line:** 21,980 m, inside the target, all 243 segments joined to a way. The router's
   first answers miss the distance; the search that brings it into the range is ADR 0068's,
   and every question it asked is in the cassette.
-- **Two reroutes, two locks:** 13,325 to 13,983 m, then 11,191 to 11,947 m. Each records a
+- **Two reroutes, two locks:** 13,146 to 13,803 m, then 11,191 to 11,857 m. Each records a
   close call in `trade_offs`, which no other golden has.
 - **Verification fails, and should:** check 8 names two crossings of fast roads with no
   signal that no detour removed. The run finishes `complete` because the flags were tried
   and are reported, not because they went away.
-- **A winter dawn:** the start is dark for 927 m of the route, and no way there says whether
+- **A winter dawn:** the start is dark for 812 m of the route, and no way there says whether
   it is lit.
 - **What is quiet is quiet on evidence:** 9 of 9 jurisdictions answered with no closure,
   6 of 6 hazard sources were read, and 6 of 6 sites had a National Weather Service forecast.

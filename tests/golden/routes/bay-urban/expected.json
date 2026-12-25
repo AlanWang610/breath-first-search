@@ -69,6 +69,24 @@
       "vintage": "2026-09-04"
     },
     {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "elevation",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-04"
+    },
+    {
       "checked": false,
       "jurisdiction": null,
       "kind": "urgent_care",
@@ -503,17 +521,18 @@
     "locked": [],
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
-      "No recorded effort to compare against 2 km; projected times are a guess."
+      "No recorded effort to compare against 2 km; projected times are a guess.",
+      "ETAs include 30 s standing, from 2 signal(s) and gate(s) on the line, at an assumed 20 s a signal (a 90 s cycle) and 10 s a gate."
     ],
     "pacing_provenance": "population",
     "rounds": null,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "42b8b84f158054c1ada1a3772739c245f14a39653ceefc4839d47885cf6e3230",
+  "measurements_sha256": "b73999bf8ce4596dd5bce265703da2edee8d4f19e777d21e1630a9a23e45ecd8",
   "pacing": {
-    "duration_s": 765.6,
-    "finish": "2026-09-12T17:42:45"
+    "duration_s": 795.6,
+    "finish": "2026-09-12T17:43:15"
   },
   "residual_flags": [
     {
@@ -977,6 +996,24 @@
       "waypoints": {},
       "worst": []
     },
+    "grade": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 52,
+      "summary": {
+        "hills": 0.0,
+        "hilly_m": 873.779,
+        "max_climb_pct": 10.0,
+        "max_descent_pct": 10.0,
+        "sustained_climbs": 0,
+        "sustained_descents": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "hazards": {
       "flags": {
         "hard": 0,
@@ -1014,7 +1051,7 @@
         "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
         "max_wbgt_c": 17.472,
-        "mean_wbgt_c": 17.107,
+        "mean_wbgt_c": 17.103,
         "segments_above_soft": 0,
         "soft_threshold_c": 26.0
       },
@@ -1103,7 +1140,7 @@
       "measured_segments": 52,
       "summary": {
         "max_temp_c": 18.1,
-        "min_temp_c": 17.889,
+        "min_temp_c": 17.881,
         "providers": "open-meteo:2",
         "sites": 2,
         "sites_answered": 2,
@@ -1123,20 +1160,35 @@
       "measured_segments": 52,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 4.26,
+        "max_dry_gap_min": 4.593,
         "max_food_gap_min": 3.455,
-        "max_toilet_gap_min": 5.453,
+        "max_toilet_gap_min": 5.62,
+        "refills_needed": 0,
         "services_with_unreadable_hours": 0,
-        "suggested_carry_ml": 42.599,
+        "suggested_carry_ml": 45.932,
         "water_hard_threshold_min": 150.0,
         "water_soft_threshold_min": 90.0,
-        "wbgt_used_c": 17.285
+        "wbgt_used_c": 17.281
       },
       "waypoints": {
         "food": 34,
         "toilet": 15,
         "water": 9
       },
+      "worst": []
+    },
+    "scenery": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 0.885,
+      "measured_segments": 52,
+      "summary": {
+        "off_street_fraction": 0.493,
+        "scenery_vs_directness": 0.0
+      },
+      "waypoints": {},
       "worst": []
     },
     "segment_hostility": {
@@ -1282,7 +1334,7 @@
       "mean_confidence": 0.699,
       "measured_segments": 52,
       "summary": {
-        "energy_j_m2": 185535.108,
+        "energy_j_m2": 192861.647,
         "mean_sky_view_factor": 0.923,
         "peak_irradiance_w_m2": 292.88,
         "raycast_rung": "full",
@@ -1306,6 +1358,7 @@
         "paved_fraction": 0.301,
         "paved_m": 609.359,
         "surface_preference": "mixed",
+        "surface_weight": 0.1,
         "unknown_fraction": 0.699,
         "unknown_m": 1417.278,
         "unpaved_fraction": 0.0,
@@ -1333,7 +1386,7 @@
       "departures": {
         "boards": 1,
         "next_in_min": [
-          2.6
+          2.1
         ],
         "read": 1,
         "reasons": {
