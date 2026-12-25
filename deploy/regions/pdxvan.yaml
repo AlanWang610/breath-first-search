@@ -51,12 +51,9 @@ gtfs:
   skamania-county-transit:  # Skamania County Transit, mdb-mdb-262
     path: ../../data/gtfs/pdxvan/skamania-county-transit.zip
     url: https://data.trilliumtransit.com/gtfs/skamaniacounty-wa-us/skamaniacounty-wa-us.zip
-  columbia-county-rider:  # Columbia County Rider, mdb-mdb-3037
+  columbia-county-rider:  # Columbia County Rider, mdb-3037
     path: ../../data/gtfs/pdxvan/columbia-county-rider.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/columbiacounty-or-us/columbiacounty-or-us--flex-v2.zip
-  columbia-county-rider-tld-4210:  # Columbia County Rider, mdb-tld-4210
-    path: ../../data/gtfs/pdxvan/columbia-county-rider-tld-4210.zip
-    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/columbiacounty-or-us/columbiacounty-or-us.zip
   # Joined when the region was widened: each had a trip at a stop in the box on 2026-12-28.
   smart-wilsonville:  # South Metro Area Regional Transit, Wilsonville, mdb-2706
     path: ../../data/gtfs/pdxvan/smart-wilsonville.zip
@@ -94,7 +91,9 @@ gtfs:
 #     no calendar and no times), Mount Adams Transportation Service (mdb-580), Sunset Empire
 #     Transportation District (tld-4211, two stops no trip calls at)
 #   - gtfs: the second publication of a system loaded above, which would list each bus twice:
-#     ClackCo Connects (mdb-2740 and mdb-2741), Sandy Area Metro (mdb-2739)
+#     ClackCo Connects (mdb-2740 and mdb-2741), Sandy Area Metro (mdb-2739), Columbia County Rider
+#     (tld-4210: the same 24 departures as mdb-3037, which has the dial-a-ride besides)
+#   - gtfs: C-TRAN's on-demand vans (mdb-3129), which have no stops; its address refuses a program
 #   - gtfs: intercity coaches: Central Oregon Breeze (mdb-139, one coach a day each way), Pacific
 #     Crest Bus Lines (mdb-133), Amtrak (mdb-11), VIA Rail Canada (mdb-735)
 #   - gtfs: Oregon Department of Transportation (mdb-800): the state's intercity routes, a box 96x

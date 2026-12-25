@@ -32,15 +32,23 @@ line, 100 km with places in between, and a loop of 100.
 | jurisdictions with a closure source | 51 of 56 | 83 of 94 | 14 of 27 | 82 of 101 |
 | graph on disk | 72 MB | 143 MB | 28 MB | 142 MB |
 
-**Every active feed of the Mobility Database that has a trip at a stop in the box is loaded, once.**
+**Every active feed of the Mobility Database that needs no key and has a trip at a stop in the box is
+loaded, once, but for the kinds below.**
 Its bounding box alone is not enough to go by, in either direction: Lower Columbia CAP meets
 Portland's box and its file has no times in it. So a candidate's file is read before it is named.
-Three kinds are left out, and the spec lists each with its reason:
+Three kinds are left out, and the spec lists each with its reason, beside the feeds that want a key
+and the city networks whose own file has run out:
 
 * no trip at any stop in the box;
 * the second publication of a system that is loaded, which would list each bus twice. Clackamas
   County and Sandy each publish one file for schedules and one for their live-position vendor;
-* intercity coaches, whose stops in the box are for leaving it.
+  Columbia County one with its dial-a-ride and one without;
+* intercity coaches, whose stops in the box are for leaving it, and a neighbour's bus that reaches
+  the box's edge for a stop.
+
+The box is the region's polygon. The Bay Area's streets are loaded for 18 to 40 km round it, and
+nothing else is: the buses that run only in that margin are not loaded, and its spec names them.
+Sacramento's is the largest, with 93 stops.
 
 **A feed with no stated licence is loaded and says so.** Johnson County's states none, in the file or
 on its page in the catalog. It is read here and committed nowhere (ADR 0066).
@@ -86,7 +94,11 @@ golden is recorded in it; a runner who wants 40 km there builds a wider one with
   own id (ADR 0010), so nothing outside these two boxes moved.
 * Eight of Johnson County's nine routes end on 31 December 2026 in the file published on 3 December,
   and KCATA's own file begins on 3 January. A feed is a week's work and not a fact: it is fetched
-  again by `--refresh gtfs`, and `region-status` names the day.
+  again by `--refresh gtfs`. The feed's calendar runs to 15 January, which is the ninth route's, so
+  the calendar is judged at the stop: one whose services have all ended, or none of whose has begun,
+  is "not established" and names the day, and is no finish without a bus. A stop where some still
+  run gives their times and says which routes have none after which day. `region-status` and the
+  build's report name the day most of a feed's routes end, when it is within 30 days.
 
 ## What would make us revisit it
 
