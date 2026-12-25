@@ -1,0 +1,32 @@
+# A case nobody has rated. It holds a question and no answer: no `would_run`, no `by`.
+#
+# To rate it (a person, never an agent - ADR 0022, 0048):
+#   longrun label show --golden boston-winter
+#   longrun label verdict --golden boston-winter --would-run yes|no|unsure --reason "..."
+#   longrun label publish
+# `publish` writes `label.yaml` beside this file, and the case counts as rated from then on.
+#
+# `bounds` is what the route measures today with a little room. It holds the numbers still
+# until somebody rates it; it does not say they are good.
+
+golden: boston-winter
+question: >-
+  Would you run 2.5 km of the Charles River path in Boston at 17:00 on 15 January,
+  starting in the last light and finishing in the dark?
+
+weigh:
+  - >-
+    282 m near the end are run after dark on a way tagged as unlit; another 322 m say nothing
+    about light.
+  - >-
+    The last stretch, at 2.5 km, is beside a trunk road of four lanes with no sidewalk (LTS 4, a
+    hard flag).
+  - >-
+    Closures, crossings and weather warnings were not checked in this fixture; the sheet says
+    so.
+
+bounds:
+  fraction_lts3_plus_max: 0.01
+  lts4_count_max: 1
+  hard_flags_max: 1
+  unlit_dark_m_max: 300

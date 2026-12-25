@@ -43,6 +43,9 @@ CASES_DIR = Path(__file__).parent / "cases"
 GOLDEN_DIR = Path(__file__).resolve().parents[1] / "golden" / "routes"
 
 CASE_NAMES = sorted(path.name for path in CASES_DIR.iterdir() if (path / "label.yaml").is_file())
+#: Cases with a question and no answer yet. One that has since been rated keeps its question.
+ASKED = sorted(path.name for path in CASES_DIR.iterdir() if (path / "case.yaml").is_file())
+UNRATED = sorted(set(ASKED) - set(CASE_NAMES))
 
 
 def _label(name: str) -> dict[str, Any]:
@@ -88,6 +91,7 @@ def test_the_suite_reports_how_many_labels_a_person_wrote(capsys: Any) -> None:
 
     with capsys.disabled():
         print(f"\neval: {human} of {len(CASE_NAMES)} labels written by a person")
+        print(f"eval: waiting for a person to rate: {', '.join(UNRATED) or 'none'}")
 
     assert all(author in ("human", "claude", "synthetic") for author in authors)
 
@@ -139,6 +143,31 @@ def test_no_bound_names_a_number_its_route_does_not_have(name: str) -> None:
 @pytest.mark.parametrize("name", CASE_NAMES)
 def test_every_case_points_at_a_route_that_exists(name: str) -> None:
     assert (GOLDEN_DIR / _label(name)["golden"] / "expected.json").is_file()
+
+
+# --- cases waiting for a person -----------------------------------------------
+
+
+@pytest.mark.parametrize("name", ASKED)
+def test_an_unrated_case_asks_and_does_not_answer(name: str) -> None:
+    """The keys are the whole of what one may hold: an answer, or a name for whoever gave it,
+    arrives through `longrun label` as a `label.yaml` (ADR 0022, 0048)."""
+    case = yaml.safe_load((CASES_DIR / name / "case.yaml").read_text(encoding="utf-8"))
+
+    assert set(case) == {"golden", "question", "weigh", "bounds"}
+    assert case["golden"] == name, "`label publish` files a verdict under its golden's name"
+    assert case["question"].endswith("?")
+    assert case["weigh"]
+
+
+@pytest.mark.parametrize("name", ASKED)
+def test_an_unrated_cases_numbers_hold_still_until_it_is_rated(name: str) -> None:
+    case = yaml.safe_load((CASES_DIR / name / "case.yaml").read_text(encoding="utf-8"))
+    measured = _measured(case)
+
+    assert set(case["bounds"]) <= BOUND_NAMES
+    assert not unmeasured(case["bounds"], measured)
+    assert not _breaches(case, measured)
 
 
 # --- the four properties -----------------------------------------------------

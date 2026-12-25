@@ -1,7 +1,7 @@
 # kc-long-loop
 
 **What this golden is for: length.** Scope 1 promises 20 to 100 km, and until this one the
-longest golden was 7.9 km, so nothing pinned what only a long run has: a loop drawn to a
+longest golden was 10.4 km, so nothing pinned what only a long run has: a loop drawn to a
 distance by more than one try, a second reroute round, thirteen start times over two and a
 quarter hours, forecasts at six sites, and nine jurisdictions asked about closures.
 

@@ -34,6 +34,7 @@ the runner reviews. It carries `labeler:` as well as `by:`. Nobody - and no agen
 ```
 cases/<name>/
   label.yaml     golden, would_run, reason, by, and the metric bounds that justify the label
+  case.yaml      the question, where nobody has answered it yet (below)
 ```
 
 A case names a route in `tests/golden/routes/` rather than carrying its own copy, and it has
@@ -54,6 +55,21 @@ A human `no` whose reason no metric captures - "the path floods at high tide" - 
 `gap: <what nothing measures>` instead of a breaching bound. It is counted, printed
 separately, and fails the suite the moment one of its stated bounds does breach, because
 then a number says why and property 1 should be checking it.
+
+## A case waiting for a person
+
+`cases/<name>/case.yaml` is a route somebody should rate and nobody has: a question, what to weigh, and
+bounds that hold its numbers still. It carries no answer and no author, and a test refuses one that
+does. Three wait now:
+
+| Case | What only a person can say |
+|---|---|
+| `boston-winter` | whether the river path in the dark is a run you would do |
+| `ozarks-thin` | whether a sheet that knows this little is enough to go on |
+| `kc-long-loop` | whether a 22 km loop is a long run you would choose |
+
+`longrun label show --golden <name>`, read the sheet, `longrun label verdict`, `longrun label publish`:
+the label lands beside the question, and `longrun label status` stops listing it.
 
 ## What the suite asserts, and why it is not the golden suite again
 

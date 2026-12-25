@@ -1,0 +1,37 @@
+# A case nobody has rated. It holds a question and no answer: no `would_run`, no `by`.
+#
+# To rate it (a person, never an agent - ADR 0022, 0048):
+#   longrun label show --golden ozarks-thin
+#   longrun label verdict --golden ozarks-thin --would-run yes|no|unsure --reason "..."
+#   longrun label publish
+# `publish` writes `label.yaml` beside this file, and the case counts as rated from then on.
+#
+# `bounds` is what the route measures today with a little room. It holds the numbers still
+# until somebody rates it; it does not say they are good.
+
+golden: ozarks-thin
+question: >-
+  Would you run these 10.4 km from Eminence to Alley Spring, Missouri, alone at 07:30 on a
+  Saturday in September, on what this sheet can and cannot tell you?
+
+weigh:
+  - >-
+    No open water on the whole line: 71 minutes dry.
+  - >-
+    Eleven streams meet the line where no bridge is tagged; any of them may be a culvert.
+  - >-
+    89% is unpaved, and at 7.4 to 7.8 km the only way out is a road a driver may not reach.
+  - >-
+    The first metres are on a primary road with no speed or sidewalk on record (LTS 4, a hard
+    flag).
+  - >-
+    Phone coverage is not known, and the National Park Service's closures need a key nobody has
+    set.
+
+bounds:
+  fraction_lts3_plus_max: 0.03
+  lts4_count_max: 1
+  hard_flags_max: 1
+  max_dry_gap_min_max: 75
+  worst_exit_m_max: 2000
+  unpaved_fraction_max: 0.92

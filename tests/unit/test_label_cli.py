@@ -359,6 +359,15 @@ def test_a_verdict_on_numbers_the_golden_no_longer_has_is_not_published(
     assert not (cases / GOLDEN).exists()
 
 
+def test_status_names_the_cases_that_wait_for_a_person(ledger: Ledger, tmp_path: Path) -> None:
+    for name, files in {"asked": ["case.yaml"], "rated": ["case.yaml", "label.yaml"]}.items():
+        (tmp_path / "cases" / name).mkdir(parents=True)
+        for file in files:
+            (tmp_path / "cases" / name / file).write_text("{}", encoding="utf-8")
+    result = _invoke("status", "--cases", str(tmp_path / "cases"))
+    assert "eval cases nobody has rated: asked\n" in result.output
+
+
 def test_status_lists_the_latest_verdict_on_each_route(ledger: Ledger) -> None:
     _verdict()
 
