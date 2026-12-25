@@ -491,3 +491,11 @@ def test_history_evidence_works_on_a_graph_without_lts(archive: Path) -> None:
     pairs, notes = history_pairs(runs, accepted, router)
     assert pairs and not any("no route" in note for note in notes)
     assert router.asked.count(True) == 1, "a refusal is learned from once"
+
+
+def test_a_floor_beside_another_profile_says_which_plans_it_is_for(tmp_path: Path) -> None:
+    assert "is now 25 on every plan" in _longrun("profile", "floor", "wbgt_hard_c", "25")
+    other = tmp_path / "other" / "profile.yaml"
+    said = _longrun("profile", "floor", "wbgt_hard_c", "27", "--profile", str(other))
+    assert "is now 27 on plans drawn with" in said and "every plan" not in said
+    assert "your own floor of 25 is stricter" in said
