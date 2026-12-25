@@ -308,6 +308,18 @@ def test_elevation_spike_fails_check_four() -> None:
     assert next(c for c in report.results if c.number == 4).status == "failed"
 
 
+@pytest.mark.parametrize("blank", [range(2, 6), [9], range(10)], ids=["some", "one", "all"])
+def test_ground_with_no_heights_is_not_checked_and_a_spike_beside_it_still_fails(blank) -> None:
+    """New ground nobody has read the height of: not checked, and so not clear."""
+    heights: list[float | None] = [None if i in blank else 100.0 for i in range(10)]
+    check = _check(gpx_verify(_route(n=10), _request(), elevations=heights), 4)
+    assert check.status == "skipped"
+    if len(blank) == 4:
+        heights[8] = 900.0
+        check = _check(gpx_verify(_route(n=10), _request(), elevations=heights), 4)
+        assert check.status == "failed"
+
+
 def test_clean_elevation_passes_check_four() -> None:
     report = gpx_verify(_route(n=10), _request(), elevations=[float(i) for i in range(10)])
     assert next(c for c in report.results if c.number == 4).status == "passed"

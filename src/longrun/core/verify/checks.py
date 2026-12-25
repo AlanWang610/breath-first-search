@@ -216,6 +216,9 @@ def check_4_elevation_sane(elevations: list[float | None] | None) -> CheckResult
         ):
             offenders.append(f"elevation spike at point {i}: {cur:.0f} m")
             spikes.append(i)
+    if not offenders and (blank := sum(height is None for height in elevations)):
+        # A spike is seen against its neighbours, so a point with no height hides three.
+        return _skip(4, "elevation_sane", f"{blank} of {len(elevations)} points have no height")
     return _result(4, "elevation_sane", offenders, points=spikes)
 
 
