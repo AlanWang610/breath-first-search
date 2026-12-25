@@ -12,10 +12,12 @@ is shared with the file store, so both implementations query the identical geome
 `network`-marked equivalence test isolates *query* differences instead of quietly comparing
 two different questions.
 
-**Tags are flattened.** Scorers read a way's tags as columns (`row["highway"]`), because
-that is what a GeoPackage gives them. osm2pgsql keeps them in one `jsonb` column, so this
-expands that column into the flat shape the scorers already expect. Doing it here rather
-than in every scorer is what keeps the seam a seam.
+**Tags come in two shapes, and nothing may read one as a column.** Asked directly, as `freeze`
+does, this expands osm2pgsql's one `jsonb` column into a column per tag, as a GeoPackage has
+them. `fetch`, which a live plan reads through (`live.RegionLayerStore`), leaves them in
+one `tags` column, because expanding them took most of a long plan's time. So a scorer goes
+through `frames.frame_tags` or `tagged_rows`: `frame["highway"]` works on every fixture, and
+finds no road at all on a live plan.
 
 **A missing table raises `LayerNotFound`.** "No water fountains in the corridor" and "nobody
 ever loaded the water layer" are different claims and only the first is evidence (scope
@@ -410,9 +412,8 @@ class PostGISLayerStore:
 def _to_geodataframe(rows: list[Any], columns: list[str], *, spread: bool = True) -> GeoDataFrame:
     """Build a WGS84 GeoDataFrame, expanding a `tags` column into flat columns when `spread`.
 
-    Scorers read tags as columns because that is what a GeoPackage gives them; PostGIS
-    keeps them in one `jsonb`. Expanding here rather than in each scorer is what lets one
-    scorer run unchanged against either store.
+    `spread` is for a caller that writes a GeoPackage or compares with one. A live plan's rows
+    are not (see the module's own note).
     """
     import geopandas as gpd
     from shapely import from_wkb

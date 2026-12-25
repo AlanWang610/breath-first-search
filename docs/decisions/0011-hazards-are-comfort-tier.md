@@ -106,7 +106,7 @@ plan verified.
   as when a warning was *sent*, so asking for tomorrow got nothing under a warning in force until
   the day after.
 * **An answer is good for half an hour.** "No warnings" is about the minute it was given. For a run
-  of today or tomorrow an older one is asked for again (`FRESH_MINUTES`, `core/data/cache.py`).
+  of today or later an older one is asked for again (`FRESH_MINUTES`, `core/data/cache.py`).
   Where nobody answers, what the old one warned of is still said, with how old it is; that it
   warned of nothing is not taken for an all-clear, and the check is a skip. Offline, and for a
   golden, a recording is what there is, and it is dated.
