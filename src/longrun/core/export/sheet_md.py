@@ -136,6 +136,7 @@ def sections(
         "imagery": _imagery_section(plan),
         "logistics": _logistics_section(plan),
         "cues": _cue_section(plan),
+        "watch": _watch_section(plan),
         "verify": _verify_section(verify),
         "warnings": _warnings_section(plan, pacing_caveats),
         "coverage": _coverage_section(plan),
@@ -326,11 +327,10 @@ def _tried_section(plan: Plan) -> list[str]:
         why = f" for `{each.reason_code}` ({each.scorer})" if each.reason_code else ""
         out.append(f"- **Round {each.round}**, {where}{why}: {_OUTCOMES[each.outcome]}.")
         for option in each.options:
-            changes = "; ".join(d.line() for d in option.score_deltas) or "no scorer differs"
             name = "the line as it was" if option.label == "original" else option.label
             out.append(
                 f"  - `{each.round}{option.option}` {name}, passed over: "
-                f"{option.length_delta_m:+.0f} m; {changes}"
+                f"{option.length_delta_m:+.0f} m; {option.difference}"
             )
     out += ["", "Every change is the passed-over line less the one kept.", ""]
     return out
@@ -535,6 +535,14 @@ def _cue_section(plan: Plan) -> list[str]:
     return out
 
 
+def _watch_section(plan: Plan) -> list[str]:
+    """What a watch will not show, said where the runner reads it. Absent when it all fits."""
+    from longrun.core.export.formats import watch_lines
+
+    lines = watch_lines(plan)
+    return ["## On a watch", "", *lines] if lines else []
+
+
 def _summary_of(plan: Plan, scorer: str) -> dict[str, Any] | None:
     """One scorer's route-level measurement, or None if it did not run.
 
@@ -722,13 +730,23 @@ def _start_time_section(plan: Plan) -> list[str]:
     from longrun.core.scorers.start_time_optimizer import CANDIDATE_PREFIX
 
     result = plan.result("start_time_optimizer")
-    if result is None:
-        return []
-    rows = [m for m in result.measurements if m.segment_id.startswith(CANDIDATE_PREFIX)]
-    if not rows:
-        return []
-
+    rows = [
+        m
+        for m in (result.measurements if result is not None else [])
+        if m.segment_id.startswith(CANDIDATE_PREFIX)
+    ]
     window = plan.request.start_window
+    if not rows:
+        if window is None:
+            return []
+        why = next((e.reason for e in result.coverage if e.reason), None) if result else None
+        return [
+            "## If you started at a different time",
+            "",
+            f"Not established: you gave {window.earliest:%H:%M} to {window.latest:%H:%M}, and no "
+            f"start in it was compared{f' ({why})' if why else ''}.",
+            "",
+        ]
     out = [
         "## If you started at a different time",
         "",

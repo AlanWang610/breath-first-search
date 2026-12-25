@@ -48,6 +48,27 @@ refresh writes its own, because a warning is about what was read.
 **Budgets are recorded with their caps.** "7 external API calls" does not say whether that was
 nearly all of them.
 
+**A course is chosen for the watch, not cut by it** (added 2026-12-25). FIT's index is twelve
+bits, so the format holds 4096 course points. The limit is the watch's: a fenix 5 Plus says
+"200 course point max. exceeded, final 79 points will not be shown" and loses the end of the
+course; an Instinct 2 stopped at 50 until Garmin began lifting the limit in October 2023.
+Those are a [Garmin forum thread](https://forums.garmin.com/outdoor-recreation/outdoor-recreation/f/fenix-5-plus-series/163730/200-course-point-max-exceeded-final-79-points-will-not-be-shown)
+and a [report on the change](https://dcrainmaker.com/2023/10/garmin-removes-course-point-limitation.html);
+Garmin's own support page refused an automated read. So the writers aim at 200, and
+`--course-points` says otherwise.
+
+What does not fit goes in a fixed order. Hazards and gates are always written. Water, toilets
+and bailouts come next, thinned by spacing if even they do not fit. Turns are written complete
+up to a distance and then stop, because a turn missing here and there is an alert nobody knows
+not to expect. Markers keep every second or every fifth, so the ones left are round distances.
+Food and meeting points give way first. The sheet's "On a watch" says what was left out and
+where, and `--parts auto` writes the fewest courses that lose nothing but food and meeting
+points.
+
+**A scorer that did not run is not a change.** An offline refresh loses scorers, and reading
+their silence as zero made a diff say the hazards were gone. `route_diff`, and the lines a
+plan passed over, now say "not scored" on the side where it is true.
+
 ## Consequences
 
 A plan's `plan.json` grows by the passed-over stretches: a few kilobytes a round. A golden's

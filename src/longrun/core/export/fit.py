@@ -148,9 +148,7 @@ def fit_course(
     """The FIT course as bytes, and the notes saying what the device cap dropped."""
     require_etas(route, etas)
     etas = in_utc(route, etas, utc_offset_hours)
-    kept, notes = select_for_device(
-        course_points(waypoints, cues), route.length_m, max_course_points
-    )
+    kept, notes = select_for_device(course_points(waypoints, cues), max_course_points)
     title = _utf8(route.name or name or route.id, _NAME_BYTES - 1)
 
     body = bytearray()

@@ -11,7 +11,7 @@ and still for its own reason: nothing in the tree models a user note.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Plan
@@ -68,7 +68,10 @@ def register(server: Any, settings: ToolSettings) -> None:
         """
         from longrun.core.plan.diff import plan_diff, route_diff
 
-        first, second = _plan_or_route(a), _plan_or_route(b)
+        try:
+            first, second = _plan_or_route(a), _plan_or_route(b)
+        except (OSError, ValueError) as exc:
+            return unavailable("route_diff", str(exc))
         diff = route_diff(_route_of(first), _route_of(second))
         out: dict[str, Any] = {
             "length_delta_m": diff.length_delta_m,
@@ -129,7 +132,10 @@ def register(server: Any, settings: ToolSettings) -> None:
             every = parse_interval(interval)
         except ValueError as exc:
             return unavailable("distance_markers", str(exc))
-        source = _plan_or_route(path)
+        try:
+            source = _plan_or_route(path)
+        except (OSError, ValueError) as exc:
+            return unavailable("distance_markers", str(exc))
         route = _route_of(source)
         etas = source.etas if isinstance(source, Plan) else []
         if not etas and date is not None:
@@ -159,33 +165,61 @@ def register(server: Any, settings: ToolSettings) -> None:
 
     @server.tool(
         name="export",
-        description="Scope 7.8: write a stored plan as md, html, gpx, fit or tcx.",
+        description=(
+            "Scope 7.8: write a stored plan as md, html, gpx, fit or tcx. A watch shows about 200 "
+            "course points (50 on some older ones, `course_points`); `parts` splits a FIT or TCX "
+            "into that many courses, or `auto` for the fewest that lose no turn or water stop."
+        ),
     )
     def export(
-        plan_path: str, format: str, destination: str, markers: str = "5km"
+        plan_path: str,
+        format: str,
+        destination: str,
+        markers: str = "5km",
+        parts: int | Literal["auto"] = 1,
+        course_points: int = 200,
     ) -> dict[str, Any]:
         """What `longrun export` writes, from the same function, with the same notes."""
         from longrun.core.export.course import ExportError
-        from longrun.core.export.formats import FORMATS, ExportFormat, export_plan
+        from longrun.core.export.formats import (
+            FORMATS,
+            ExportFormat,
+            export_parts,
+            export_plan,
+            part_path,
+        )
         from longrun.core.export.markers import parse_interval
 
         if format not in FORMATS:
             return unavailable("export", f"{format!r} is not one of {', '.join(FORMATS)}")
-        plan = Plan.model_validate_json(Path(plan_path).read_text(encoding="utf-8"))
+        if course_points < 1:
+            return unavailable("export", "course_points must be at least 1")
+        fmt = cast(ExportFormat, format)
         try:
-            written = export_plan(plan, cast(ExportFormat, format), markers=parse_interval(markers))
-        except (ExportError, ValueError) as exc:
+            plan = Plan.model_validate_json(Path(plan_path).read_text(encoding="utf-8"))
+            every = parse_interval(markers)
+            if parts == 1:
+                written = [export_plan(plan, fmt, markers=every, course_points=course_points)]
+            else:
+                written = export_parts(plan, fmt, parts, markers=every, course_points=course_points)
+        except (OSError, ExportError, ValueError) as exc:
             return unavailable("export", str(exc))
         target = Path(destination)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(written.body)
-        return {
-            "checked": True,
-            "wrote": str(target),
-            "media_type": written.media_type,
-            "bytes": len(written.body),
-            "notes": list(written.notes),
-        }
+        files = []
+        for number, each in enumerate(written, start=1):
+            path = part_path(target, number, len(written))
+            path.write_bytes(each.body)
+            files.append(
+                {
+                    "wrote": str(path),
+                    "bytes": len(each.body),
+                    "points": each.points,
+                    "notes": list(each.notes),
+                }
+            )
+        answer = {"checked": True, "media_type": written[0].media_type}
+        return {**answer, **files[0]} if len(files) == 1 else {**answer, "files": files}
 
     @server.tool(name="refresh_plan", description="Scope 7.8: re-score a stored plan.")
     def refresh_plan(

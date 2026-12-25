@@ -123,9 +123,7 @@ def tcx_course(
     """
     require_etas(route, etas)
     etas = in_utc(route, etas, utc_offset_hours)
-    kept, notes = select_for_device(
-        course_points(waypoints, cues), route.length_m, max_course_points
-    )
+    kept, notes = select_for_device(course_points(waypoints, cues), max_course_points)
 
     ET.register_namespace("", _NS)
     root = ET.Element(f"{{{_NS}}}TrainingCenterDatabase")

@@ -154,6 +154,32 @@ def test_a_tool_answers_rather_than_raising(tmp_path: Any) -> None:
     assert "reason" in answer
 
 
+def test_the_plan_tools_answer_about_a_file_that_is_not_there(
+    tools: dict[str, Any], tmp_path: Any
+) -> None:
+    gone, out = str(tmp_path / "gone.json"), str(tmp_path / "out.fit")
+    for answer in (
+        tools["export"].fn(plan_path=gone, format="fit", destination=out),
+        tools["distance_markers"].fn(path=gone),
+        tools["route_diff"].fn(a=gone, b=gone),
+        tools["gpx_verify"].fn(gpx_path=str(tmp_path / "gone.gpx"), date="2026-03-15"),
+    ):
+        assert answer["checked"] is False and "gone" in answer["reason"]
+
+
+def test_verifying_a_broken_file_fails_check_one_and_runs_nothing_else(
+    tools: dict[str, Any], tmp_path: Any
+) -> None:
+    path = tmp_path / "cut.gpx"
+    path.write_text('<gpx version="1.1"><trk>', encoding="utf-8")
+    answer = tools["gpx_verify"].fn(gpx_path=str(path), date="2026-03-15")
+    first, *rest = answer["checks"]
+    assert first["status"] == "failed" and "does not parse" in first["offenders"][0]
+    assert [c["number"] for c in rest] == list(range(2, 11))
+    assert {c["status"] for c in rest} == {"skipped"}
+    assert answer["passed"] is False
+
+
 def test_import_route_reads_a_real_gpx(tmp_path: Any) -> None:
     """`import_route` is `gpx_read` under the name scope 7.8 gives it."""
     from longrun.core.geo.gpx import gpx_write

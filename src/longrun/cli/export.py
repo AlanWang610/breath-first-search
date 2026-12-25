@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Literal
 
 import typer
 
-from longrun.core.export.formats import ExportFormat, export_plan
+from longrun.core.export.course import DEVICE_COURSE_POINT_MAX, ExportError
+from longrun.core.export.formats import ExportFormat, export_parts, export_plan, part_path
 from longrun.core.export.markers import DEFAULT_INTERVAL, Interval, parse_interval
 from longrun.core.models.plan import Plan
 
@@ -34,6 +36,18 @@ def export(
         "5km",
         "--markers",
         help="Distance markers in a GPX, FIT or TCX: 5km, 1mi, ... or none.",
+    ),
+    parts: str = typer.Option(
+        "1",
+        "--parts",
+        help="Split a FIT or TCX into this many courses, or `auto`: the fewest that keep every "
+        "turn, water stop, toilet and bailout.",
+    ),
+    course_points: int = typer.Option(
+        DEVICE_COURSE_POINT_MAX,
+        "--course-points",
+        min=1,
+        help="Course points your watch shows. Most show 200, some older ones 50.",
     ),
 ) -> None:
     """Render a stored plan as a plan sheet, or write it as a course."""
@@ -66,7 +80,7 @@ def export(
 
     course: ExportFormat | None = "gpx" if gpx else "fit" if fit else "tcx" if tcx else None
     if course:
-        _write_course(plan, out, course, interval)
+        _write_course(plan, out, course, interval, parts, course_points)
         return
 
     # Markdown is the default because it is the format the golden tests read and the one that
@@ -81,7 +95,12 @@ def export(
 
 
 def _write_course(
-    plan: Plan, out: Path | None, fmt: ExportFormat, markers: Interval | None = DEFAULT_INTERVAL
+    plan: Plan,
+    out: Path | None,
+    fmt: ExportFormat,
+    markers: Interval | None = DEFAULT_INTERVAL,
+    parts: str = "1",
+    course_points: int = DEVICE_COURSE_POINT_MAX,
 ) -> None:
     """Write a course file. Notes go to stderr, so the text formats stay pipeable.
 
@@ -89,23 +108,30 @@ def _write_course(
     GPX and TCX could, but a course is a file you load onto a watch rather than something
     you read in a terminal, and one rule is easier to remember than two.
     """
-    from longrun.core.export.course import ExportError
-
     if out is None:
         typer.echo("error: a course needs --out; it is a file, not terminal output", err=True)
         raise typer.Exit(code=2)
+    if parts != "auto" and not parts.isdecimal():
+        typer.echo(f"error: --parts takes a number or `auto`, not {parts!r}", err=True)
+        raise typer.Exit(code=2)
     try:
-        written = export_plan(plan, fmt, markers=markers)
+        if parts == "1":
+            written = [export_plan(plan, fmt, markers=markers, course_points=course_points)]
+        else:
+            wanted: int | Literal["auto"] = "auto" if parts == "auto" else int(parts)
+            written = export_parts(plan, fmt, wanted, markers=markers, course_points=course_points)
     except ExportError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(written.body)
-    for note in written.notes:
-        typer.echo(note, err=True)
-    size = len(written.body)
-    typer.echo(f"wrote {out} ({size / 1024:.0f} kB, {len(plan.waypoints)} waypoint(s))")
+    what = "waypoint(s)" if fmt == "gpx" else "course point(s)"
+    for number, each in enumerate(written, start=1):
+        target = part_path(out, number, len(written))
+        target.write_bytes(each.body)
+        for note in each.notes:
+            typer.echo(note, err=True)
+        typer.echo(f"wrote {target} ({len(each.body) / 1024:.0f} kB, {each.points} {what})")
 
 
 def summary(

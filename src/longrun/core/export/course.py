@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
+from math import ceil
 from typing import Literal
 
 from longrun.core.models.geometry import LatLon, Route
@@ -27,28 +28,23 @@ from longrun.core.models.waypoint import PlanWaypoint, WaypointKind
 #: place somebody found beside the line, and the GPX does not carry one.
 CourseKind = WaypointKind | Literal["turn"]
 
-#: Course points a device will accept before it starts dropping them. Garmin's documented
-#: limit varies by model and this is the commonly safe floor; it is applied in the writers
-#: only, so `Plan.waypoints` and the GPX keep everything.
+#: Course points a watch will show. FIT's own index is 12 bits, so the format holds 4096; the
+#: limit is the device's. Past it Garmin firmware says "200 course point max. exceeded, final
+#: 79 points will not be shown" (fenix 5 Plus and 7, forums.garmin.com, read 2026-12-25) and
+#: drops the end of the course. Some older watches stop at 50, and firmware since October 2023
+#: has been lifting the limit. A writer that chooses beats a watch that truncates. Applied in
+#: the writers only, so `Plan.waypoints` and the GPX keep everything.
 DEVICE_COURSE_POINT_MAX = 200
 
-#: Which kinds survive when there are more waypoints than a device will take. Hazards and
-#: gates are never dropped: one is a safety finding and the other is a locked gate, and both
-#: are things a runner needs at the moment they reach them.
+#: Never dropped: one is a safety finding and the other a locked gate, and both are things a
+#: runner needs at the moment they reach them.
 NEVER_DROP: frozenset[CourseKind] = frozenset({"hazard", "gate"})
 
-#: Order of sacrifice for the rest. Water before food because you can finish a run hungry.
-#: Turns come after water because the line itself stays on the watch when a turn alert goes,
-#: and nothing else on the course says where the water was.
-KIND_PRIORITY: tuple[CourseKind, ...] = (
-    "water",
-    "turn",
-    "toilet",
-    "bailout",
-    "crew",
-    "food",
-    "marker",
-)
+#: What a runner's safety rests on. These come next, and share the room between them.
+SAFETY: tuple[CourseKind, ...] = ("water", "toilet", "bailout")
+
+#: What gives way first, and the only kinds a split course may still leave out.
+OPTIONAL: tuple[CourseKind, ...] = ("food", "crew")
 
 #: Short prefixes for a course point's name. Keyed on *kind* rather than on the target
 #: format's type, which is what lets a kind that degrades to a generic type keep its identity
@@ -178,65 +174,135 @@ def short_name(kind: CourseKind, ordinal: int, limit: int = 10) -> str:
     return name[:limit]
 
 
-def select_for_device[Point: (PlanWaypoint, CoursePoint)](
-    waypoints: Sequence[Point],
-    route_length_m: float,
-    limit: int = DEVICE_COURSE_POINT_MAX,
-) -> tuple[list[Point], list[str]]:
-    """At most `limit` course points, chosen so the survivors span the whole route.
+@dataclass(frozen=True)
+class Selection[Point: (PlanWaypoint, CoursePoint)]:
+    """Which course points a device gets, and what is left out."""
 
-    Thinning by along-route spacing rather than truncating the tail. Truncation is the
-    tempting implementation and it produces a course with every café in the first three
-    kilometres and nothing after - which looks like it worked, which is the worst kind of
-    wrong for a file somebody follows in the dark.
+    kept: list[Point]
+    dropped: list[Point]
+
+    @property
+    def turns_until_m(self) -> float | None:
+        """Where turn alerts stop, or `None` when every turn is in the file."""
+        return min((p.cum_dist_m for p in self.dropped if p.kind == "turn"), default=None)
+
+    def lines(self) -> list[str]:
+        """What is missing, in terms a runner can act on. Empty when nothing is."""
+        out = []
+        missing = [p for p in self.dropped if p.kind in SAFETY]
+        for kind in SAFETY:
+            at = [f"{p.cum_dist_m / 1000:.1f}" for p in missing if p.kind == kind]
+            if at:
+                out.append(f"{len(at)} {kind}, at km {', '.join(at)}")
+        stop = self.turns_until_m
+        if stop is not None:
+            turns = sum(p.kind == "turn" for p in self.dropped)
+            out.append(
+                f"every turn from {stop / 1000:.1f} km on ({turns}); before that none is missing"
+            )
+        markers = sum(p.kind == "marker" for p in self.dropped)
+        if markers:
+            left = [p.label for p in self.kept if p.kind == "marker"]
+            out.append(
+                f"{markers} distance marker(s)"
+                + (f"; the ones left are at {', '.join(left)}" if left else ", which is all")
+            )
+        for kind in OPTIONAL:
+            count = sum(p.kind == kind for p in self.dropped)
+            if count:
+                out.append(f"{count} {kind}")
+        return out
+
+
+def choose[Point: (PlanWaypoint, CoursePoint)](
+    points: Sequence[Point], limit: int = DEVICE_COURSE_POINT_MAX
+) -> Selection[Point]:
+    """At most `limit` course points, chosen so a runner can say what is not there.
+
+    Hazards and gates always; then water, toilets and bailouts; then turns and distance
+    markers; then food and meeting points. Places are thinned by spacing, so what is left
+    spans the route. Turns are not: a turn missing here and there is an alert nobody knows
+    not to expect, so they are complete up to a distance and stop. Markers keep every second
+    or every tenth, so the ones left are still at round distances.
     """
-    ordered = sorted(waypoints, key=lambda w: (w.cum_dist_m, w.kind, w.label))
+    ordered = sorted(points, key=lambda p: (p.cum_dist_m, p.kind, p.label))
     if len(ordered) <= limit:
-        return list(ordered), []
+        return Selection(ordered, [])
 
-    kept: list[Point] = [w for w in ordered if w.kind in NEVER_DROP]
-    budget = limit - len(kept)
-    dropped: dict[str, int] = {}
+    of: dict[str, list[Point]] = {}
+    for point in ordered:
+        of.setdefault(point.kind, []).append(point)
+    kept: list[Point] = [p for kind in sorted(NEVER_DROP) for p in of.get(kind, [])]
+    room = max(limit - len(kept), 0)
 
-    for kind in KIND_PRIORITY:
-        of_kind = [w for w in ordered if w.kind == kind]
-        if not of_kind:
-            continue
-        if budget <= 0:
-            dropped[kind] = dropped.get(kind, 0) + len(of_kind)
-            continue
-        # A share of the remaining budget, then thinned by spacing within it.
-        share = max(1, min(len(of_kind), budget))
-        spacing = route_length_m / share if share else route_length_m
-        picked: list[Point] = []
-        last = -spacing
-        for waypoint in of_kind:
-            if len(picked) >= share:
-                break
-            if waypoint.cum_dist_m - last >= spacing:
-                picked.append(waypoint)
-                last = waypoint.cum_dist_m
-        # Spacing can under-fill on a clustered route; top up in order so the budget is used.
-        if len(picked) < share:
-            for waypoint in of_kind:
-                if len(picked) >= share:
-                    break
-                if waypoint not in picked:
-                    picked.append(waypoint)
-        kept.extend(picked)
-        budget -= len(picked)
-        if len(of_kind) > len(picked):
-            dropped[kind] = dropped.get(kind, 0) + (len(of_kind) - len(picked))
+    # The scarcest first, so a town full of taps cannot take the only toilet's place.
+    safety = sorted((of.get(kind, []) for kind in SAFETY), key=len)
+    for index, places in enumerate(safety):
+        chosen = _spread(places, room // (len(safety) - index))
+        kept += chosen
+        room -= len(chosen)
 
-    kept.sort(key=lambda w: (w.cum_dist_m, w.kind, w.label))
-    notes: list[str] = []
-    if dropped:
-        detail = ", ".join(f"{count} {kind}" for kind, count in sorted(dropped.items()))
-        notes.append(
-            f"{sum(dropped.values())} course point(s) dropped for the {limit}-point device "
-            f"limit: {detail}. The plan sheet keeps all {len(ordered)}."
-        )
-    return kept, notes
+    turns: list[Point] = of.get("turn", [])
+    markers: list[Point] = of.get("marker", [])
+    if markers and len(turns) + len(markers) > room:
+        most = max(room // 10, room - len(turns))
+        every = ceil(len(markers) / most) if most else len(markers) + 1
+        markers = markers[every - 1 :: every]
+    turns = turns[: room - len(markers)]
+    kept += markers + turns
+    room -= len(markers) + len(turns)
+
+    for kind in OPTIONAL:
+        chosen = _spread(of.get(kind, []), room)
+        kept += chosen
+        room -= len(chosen)
+
+    held = {id(p) for p in kept}
+    return Selection(
+        [p for p in ordered if id(p) in held], [p for p in ordered if id(p) not in held]
+    )
+
+
+def _spread[Point: (PlanWaypoint, CoursePoint)](places: list[Point], most: int) -> list[Point]:
+    """At most `most` of them, no two closer than the smallest spacing that fits.
+
+    Not a cut-off tail: that is a course with every cafe in the first three kilometres and
+    nothing after, which looks like it worked.
+    """
+    if len(places) <= most:
+        return places
+    if most <= 0:
+        return []
+
+    def apart(metres: float) -> list[Point]:
+        out: list[Point] = []
+        for place in places:
+            if not out or place.cum_dist_m - out[-1].cum_dist_m >= metres:
+                out.append(place)
+        return out
+
+    low, high = 0.0, places[-1].cum_dist_m - places[0].cum_dist_m + 1.0
+    while high - low > 1.0:
+        middle = (low + high) / 2
+        low, high = (middle, high) if len(apart(middle)) > most else (low, middle)
+    return apart(high)
+
+
+def select_for_device[Point: (PlanWaypoint, CoursePoint)](
+    points: Sequence[Point], limit: int = DEVICE_COURSE_POINT_MAX
+) -> tuple[list[Point], list[str]]:
+    """`choose`, with what it left out as one note."""
+    chosen = choose(points, limit)
+    if not chosen.dropped:
+        return chosen.kept, []
+    note = (
+        f"{len(chosen.kept)} of {len(points)} course points written, to fit a watch that shows "
+        f"{limit}. Left out: {'; '.join(chosen.lines())}. The GPX keeps every place and marker, "
+        f"and the plan sheet every turn."
+    )
+    if len(chosen.kept) > limit:
+        note += f" The hazards and gates alone are over {limit}, and none was left out."
+    return chosen.kept, [note]
 
 
 def require_etas(route: Route, etas: Sequence[datetime]) -> None:
@@ -260,13 +326,16 @@ def require_etas(route: Route, etas: Sequence[datetime]) -> None:
 
 __all__ = [
     "DEVICE_COURSE_POINT_MAX",
-    "KIND_PRIORITY",
     "NAME_PREFIX",
     "NEVER_DROP",
+    "OPTIONAL",
+    "SAFETY",
     "CourseKind",
     "CoursePoint",
     "ExportError",
+    "Selection",
     "at_distance",
+    "choose",
     "course_points",
     "in_utc",
     "require_etas",
