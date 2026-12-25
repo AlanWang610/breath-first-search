@@ -8,7 +8,7 @@
  * that printed `0`, or omitted the row, would throw all of it away at the last step.
  */
 import type { CoverageEntry, Plan, TradeOff } from "../api";
-import { isUnverified, notedEntries } from "../lib/coverage";
+import { groundOf, isUnverified, notesOf } from "../lib/coverage";
 import { flagText, routeFlags, tierColour } from "../lib/plan";
 import { drawnWithLine } from "../lib/vector";
 
@@ -101,7 +101,7 @@ export function TradeOffsPanel({ tradeOffs }: { tradeOffs: TradeOff[] }) {
  */
 export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
   const unchecked = entries.filter((entry) => !entry.checked);
-  const noted = notedEntries(entries);
+  const notes = notesOf(entries);
   return (
     <section className="panel">
       <h2>
@@ -115,24 +115,27 @@ export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
             <li key={`${entry.source}-${index}`}>
               <strong>{entry.source}</strong>
               {entry.jurisdiction ? <span className="muted"> · {entry.jurisdiction}</span> : null}
-              {entry.parks?.length ? <span className="muted"> · {entry.parks.join(", ")}</span> : null}
+              {groundOf(entry) ? <span className="muted"> · {groundOf(entry)}</span> : null}
               {entry.tier ? <span className="muted"> · tier {entry.tier}</span> : null}
               <div className="muted small">{entry.reason ?? "not checked"}</div>
             </li>
           ))}
         </ul>
       )}
-      {noted.length > 0 && (
+      {notes.length > 0 && (
         <>
           <h3>Answered, with a note</h3>
           <ul className="coverage">
-            {noted.map((entry) => (
-              <li key={`${entry.source}-${entry.reason}`}>
-                <strong>{entry.source}</strong>
-                {entry.jurisdiction ? <span className="muted"> · {entry.jurisdiction}</span> : null}
-                {entry.parks?.length ? <span className="muted"> · {entry.parks.join(", ")}</span> : null}
-                {entry.tier ? <span className="muted"> · tier {entry.tier}</span> : null}
-                <div className={isUnverified(entry) ? "unverified small" : "muted small"}>{entry.reason}</div>
+            {notes.map((note) => (
+              <li key={`${note.source}-${note.tier}-${note.reason}`}>
+                <strong>{note.source}</strong>
+                {note.tier ? <span className="muted"> · tier {note.tier}</span> : null}
+                <div className={isUnverified(note) ? "unverified small" : "muted small"}>{note.reason}</div>
+                {note.places.map((place) => (
+                  <div className="small" key={place}>
+                    {place}
+                  </div>
+                ))}
               </li>
             ))}
           </ul>
