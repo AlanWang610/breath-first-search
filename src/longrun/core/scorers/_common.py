@@ -310,7 +310,7 @@ class RouteFrame:
         an intersection, and both ways are run. Inside an area is within it. Distances are the
         route's own `cum_dist_m`, point by point.
         """
-        return self._beside(self._local_shape(geometry), within_m)
+        return self._beside(self.local_shape(geometry), within_m)
 
     def _edges_within(self, shape: Any, within_m: float) -> Any:
         """The route's edges that come so near a shape, in the order they are run.
@@ -383,7 +383,7 @@ class RouteFrame:
             lambda points: np.column_stack(self._to_local.transform(points[:, 0], points[:, 1])),
         )
 
-    def _local_shape(self, geometry: dict[str, Any]) -> Any:
+    def local_shape(self, geometry: dict[str, Any]) -> Any:
         import shapely
 
         try:
