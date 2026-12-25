@@ -90,6 +90,10 @@ raised out of `plan_route` and lost a line already scored. The rounds now stop a
 why. A cap reached before the first line exists is an error naming the cap (exit 6), where it had
 been reported as "no pedestrian route".
 
+**Only a line scored in full is adopted.** That held for a detour and not for the same line at a
+better start hour, which could replace a finished scoring with one the clock had cut. And a scorer
+that ran and found nothing now counts as an answer that a cut-short line has lost.
+
 **A detour is joined where it leaves the line.** With the way ahead closed the router may go back
 the way the runner came, and joining at the pin drew that street twice: 204 m each way on a 15 km
 loop. `rejoin` moves the cut to the last place the two run together, or to where the router put the

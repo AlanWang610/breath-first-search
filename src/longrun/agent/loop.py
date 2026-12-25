@@ -284,15 +284,32 @@ def plan_route(
         search.start_choice = choice
         if choice.start == scored.etas[0]:
             return False
+        late = (
+            f"a start at {choice.start:%H:%M} scores better, but there was no time left "
+            "to score the line at it"
+        )
+        moved = None
         if not search.time_for(ctx.budget, 1):
-            ctx.budget.note(
-                f"a start at {choice.start:%H:%M} scores better, but there was no time left "
-                "to score the line at it"
+            ctx.budget.note(late)
+        else:
+            assert pad.route is not None
+            moved = _score_in_time(
+                pad.route,
+                pad,
+                request,
+                ctx,
+                start_at=choice.start,
+                router=matcher,
+                manifest=manifest,
+                standing=scored,
+                original=None,
+                otherwise=late,
             )
+        if moved is None:
             search.start_choice = None
             return False
-        start_at = choice.start
-        scored = _score(pad, request, ctx, start_at=start_at, router=matcher, manifest=manifest)
+        start_at, scored = choice.start, moved
+        _adopt(pad, scored)
         search.tried.clear()
         return True
 
@@ -989,7 +1006,7 @@ def _arbitrate(
     before = _failed_checks(scored)
     for index, candidate in enumerate(candidates):
         label = f"alternative {index + 1}"
-        pass_result = _score_detour(
+        pass_result = _score_in_time(
             candidate,
             pad,
             request,
@@ -998,6 +1015,7 @@ def _arbitrate(
             router=router,
             manifest=manifest,
             standing=scored,
+            original=pad.route,
         )
         # Scope 7.9: a line that fails a check this one passes is not an improvement, and
         # one whose scorers ran out of time or calls only *looks* clean.
@@ -1064,7 +1082,7 @@ def _adopt(pad: Scratchpad, scored: ScoredRoute) -> None:
         pad.put_result(result)
 
 
-def _score_detour(
+def _score_in_time(
     candidate: Route,
     pad: Scratchpad,
     request: PlanRequest,
@@ -1074,14 +1092,17 @@ def _score_detour(
     router: Router | None,
     manifest: Manifest,
     standing: ScoredRoute,
+    original: Route | None,
+    otherwise: str = "the last detour tried was set aside: the plan ran out before it was scored",
 ) -> ScoredRoute | None:
-    """One detour's scoring, or `None` when time or calls ran out before it was finished.
+    """One more scoring - a detour's, or this line's at another hour - or `None` when time or
+    calls ran out before it was finished. `otherwise` is then what the sheet says.
 
-    Under a deadline `WRITE_UP_S` short of the plan's own, because half a detour is worth
+    Under a deadline `WRITE_UP_S` short of the plan's own, because half a scoring is worth
     nothing and the plan it would have improved still has to be written. What the cut says
-    is about the detour, so the sheet does not claim the kept line went unscored.
+    is about the attempt, so the sheet does not claim the kept line went unscored.
 
-    `original=pad.route` is what lets check 10 mean anything: a candidate is a proposal to
+    `original` is what lets check 10 mean anything for a detour: a candidate is a proposal to
     move the line, and a lock says which parts of it may not move.
     """
     noted = len(manifest.degradation)
@@ -1094,14 +1115,14 @@ def _score_detour(
             start_at=start_at,
             router=router,
             manifest=manifest,
-            original=pad.route,
+            original=original,
         )
         if not _half_scored(standing, scored, ctx):
             return scored
     finally:
         ctx.budget.reserve_s = 0.0
     del manifest.degradation[noted:]
-    ctx.budget.note("the last detour tried was set aside: the plan ran out before it was scored")
+    ctx.budget.note(otherwise)
     return None
 
 
@@ -1112,12 +1133,20 @@ def _failed_checks(scored: ScoredRoute) -> frozenset[int]:
 
 
 def _half_scored(before: ScoredRoute, after: ScoredRoute, ctx: ScorerContext) -> bool:
-    """Whether a spent budget, rather than a better line, is why `after` has fewer flags."""
+    """Whether a spent budget, rather than a better line, is why `after` has fewer flags.
+
+    A scorer that ran and found nothing answered too: a line nobody checked for closures is
+    not as good as one that was checked and has none.
+    """
     budget = ctx.budget
     if budget.time_left_s > 0 and budget.api_calls_used < budget.api_calls_max:
         return False
-    answered = {r.name for r in after.results if r.measurements or r.flags}
-    return any((r.measurements or r.flags) and r.name not in answered for r in before.results)
+    answered = {r.name for r in after.results if _answered(r)}
+    return any(_answered(r) and r.name not in answered for r in before.results)
+
+
+def _answered(result: ScorerResult) -> bool:
+    return bool(result.measurements or result.flags or any(c.checked for c in result.coverage))
 
 
 def _adopted(winner: str | None, field: list[Candidate]) -> str | None:
@@ -1180,7 +1209,7 @@ def _verify_rounds(
         # Off the network or across a gap, the ground is not what is wrong - the line is -
         # so nothing is closed and the router simply joins the two sides.
         for proposal in _propose(pad, router, stretch, search, avoid=number not in (2, 3)):
-            tried = _score_detour(
+            tried = _score_in_time(
                 proposal.route,
                 pad,
                 pad.request,
@@ -1189,6 +1218,7 @@ def _verify_rounds(
                 router=matcher,
                 manifest=pad.manifest,
                 standing=scored,
+                original=pad.route,
             )
             if tried is None:
                 continue

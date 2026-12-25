@@ -946,8 +946,13 @@ def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line
     from longrun.core.models.context import Budget
     from longrun.core.models.plan import Manifest
 
-    measured = SimpleNamespace(name="crossings", measurements=[1], flags=[])
-    empty = SimpleNamespace(name="crossings", measurements=[], flags=[])
+    # A scorer that ran and found nothing, and the same one not run.
+    measured = SimpleNamespace(
+        name="closures", measurements=[], flags=[], coverage=[SimpleNamespace(checked=True)]
+    )
+    empty = SimpleNamespace(
+        name="closures", measurements=[], flags=[], coverage=[SimpleNamespace(checked=False)]
+    )
     standing = SimpleNamespace(results=[measured])
     budget = Budget(latency_budget_s=loop.WRITE_UP_S - 1.0)
     manifest = Manifest(degradation=["kept from before"])
@@ -960,7 +965,7 @@ def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line
 
     monkeypatch.setattr(loop, "score_once", score_once)
     monkeypatch.setattr(loop, "_with_locks", lambda request, pad: request)
-    got = loop._score_detour(
+    got = loop._score_in_time(
         SimpleNamespace(),  # type: ignore[arg-type]
         SimpleNamespace(route=None),  # type: ignore[arg-type]
         SimpleNamespace(),  # type: ignore[arg-type]
@@ -969,6 +974,7 @@ def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line
         router=None,
         manifest=manifest,
         standing=standing,  # type: ignore[arg-type]
+        original=None,
     )
 
     assert got is None and seen == [0.0]
@@ -1036,3 +1042,45 @@ def test_a_router_nobody_may_ask_again_ends_the_rounds_and_not_the_plan(
     assert any("external API budget exhausted (26 calls)" in line for line in said)
     # Not "the router had nothing for this stretch": nobody asked it.
     assert "no_alternative" not in [a.outcome for a in outcome.scratchpad.attempts]
+
+
+def test_a_better_hour_the_scoring_did_not_finish_at_is_not_taken(tmp_path: Path) -> None:
+    """The line was scored at 05:00 and the plan ran out at 07:00: what is kept is the line
+    somebody checked, and the sheet says why it is not the better hour (review #14)."""
+    from datetime import time
+
+    from longrun.core.models.measurement import SegmentMeasurement
+    from longrun.core.models.request import TimeWindow
+
+    def fake(route: Route, request: Any, ctx: Any, *, start_at: datetime, **kw: Any) -> ScoredRoute:
+        scored = _scored(route, [_flag("s00002")])
+        if start_at.hour == 7:
+            ctx.budget.api_calls_used = ctx.budget.api_calls_max
+            return ScoredRoute(route, scored.segments, [], [start_at] * len(route.points))
+        sweep = ScorerResult(
+            name="start_time_optimizer",
+            measurements=[
+                SegmentMeasurement(
+                    segment_id=f"start@{at}",
+                    values={"start": at, "dark_minutes": dark, "peak_wbgt_c": 20.0},
+                )
+                for at, dark in (("05:00", 90.0), ("07:00", 0.0))
+            ],
+        )
+        etas = [start_at] * len(route.points)
+        return ScoredRoute(route, scored.segments, [*scored.results, sweep], etas)
+
+    request = PlanRequest(
+        mode="repair",
+        date=START.date(),
+        start_window=TimeWindow(earliest=time(5), latest=time(10)),
+    )
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(loop, "score_once", fake)
+        plan = plan_route(
+            request, _ctx(tmp_path), start_at=datetime(2026, 3, 15, 5), route=_route()
+        ).plan
+
+    assert plan is not None and plan.etas[0].hour == 5 and plan.start_choice is None
+    assert [r.name for r in plan.results] == ["segment_hostility", "start_time_optimizer"]
+    assert any("a start at 07:00 scores better" in line for line in plan.manifest.degradation)
