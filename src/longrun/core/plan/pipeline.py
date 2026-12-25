@@ -14,6 +14,7 @@ written by the caller, which is also where `typer` lives.
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
@@ -28,7 +29,7 @@ from longrun.core.geo.matching import assign_way_ids
 from longrun.core.geo.segments import corridor, segment_route
 from longrun.core.models.context import Budget, ScorerContext
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
-from longrun.core.models.geometry import Route, Segment
+from longrun.core.models.geometry import Route, RoutePoint, Segment
 from longrun.core.models.measurement import ScorerResult
 from longrun.core.models.plan import Manifest, Plan
 from longrun.core.models.profile import PreferenceProfile
@@ -42,6 +43,7 @@ from longrun.core.plan.constraints import start_of, time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
 from longrun.core.plan.warnings import clock_change, explicit_warnings
 from longrun.core.scorers.registry import run_scorers
+from longrun.core.verify.checks import MAX_SNAP_DISTANCE_M, gap_indices
 from longrun.core.verify.runner import gpx_verify
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -469,6 +471,59 @@ def walkable_distances(route: Route, ctx: ScorerContext, match: Any) -> list[flo
         return list(match.distances_m)
     allowed = assign_way_ids(route, ways[~ways["way_id"].isin(barred)])
     return list(allowed.distances_m)
+
+
+#: How closely a gap is looked at before its two ends are taken to be on one road.
+FILL_EVERY_M = 25.0
+
+
+def filled_along_roads(route: Route, ctx: ScorerContext) -> Route:
+    """`route` with points put in where two of its own are far apart on a straight road.
+
+    A line drawn by hand, or saved by its turns, has nothing between one corner and the next.
+    Check 3 counted 40 gaps in one along the streets of Kansas City, and four rounds went to
+    joining what was never parted. No metre of the line moves: the new points are on it. A gap
+    whose straight line is not beside a way all along stays the gap it is. Whether a runner may
+    be on that way is for checks 2 and 5.
+    """
+    gaps = set(gap_indices(route))
+    if not gaps:
+        return route
+    whole: list[RoutePoint] = []
+    new: dict[int, range] = {}
+    for index, point in enumerate(route.points):
+        if index in gaps:
+            before = route.points[index - 1]
+            steps = max(2, math.ceil((point.cum_dist_m - before.cum_dist_m) / FILL_EVERY_M))
+            new[index] = range(len(whole), len(whole) + steps - 1)
+            whole += [_between(before, point, step / steps) for step in range(1, steps)]
+        whole.append(point)
+    full = route.model_copy(update={"points": whole})
+    try:
+        ways = ctx.layers.ways_in_corridor(corridor(full))
+    except (LayerNotFound, FileNotFoundError):
+        return route
+    away = assign_way_ids(full, ways).distances_m
+    drop = {
+        at
+        for between in new.values()
+        if any(away[at] > MAX_SNAP_DISTANCE_M for at in between)
+        for at in between
+    }
+    if len(drop) == len(whole) - len(route.points):
+        return route
+    return full.model_copy(update={"points": [p for i, p in enumerate(whole) if i not in drop]})
+
+
+def _between(a: RoutePoint, b: RoutePoint, share: float) -> RoutePoint:
+    def part(x: float, y: float) -> float:
+        return x + (y - x) * share
+
+    return RoutePoint(
+        lat=part(a.lat, b.lat),
+        lon=part(a.lon, b.lon),
+        cum_dist_m=part(a.cum_dist_m, b.cum_dist_m),
+    )
 
 
 #: What the coverage entry of a router's own match says, and how a stored plan is known to

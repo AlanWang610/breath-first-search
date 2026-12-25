@@ -30,8 +30,10 @@ scores better, as before.
 **Past that, a way round adds no more metres than what it takes off is worth.** A metre of
 hard-flagged ground is worth a metre, and a separate dangerous place at least 200 m (`HARD_PLACE_M`):
 a crossing is 20 m of road and more than 20 m of risk. A place is what a runner would count as one,
-so flagged ground less than 50 m apart is one place (`ONE_PLACE_M`), be it both halves of a divided
-road or a crossing and the lane beside it. A crossing passed twice is two. In San Jose the crossing
+so flagged ground less than 200 m apart is one place (`ONE_PLACE_M`), be it both halves of a divided
+road, a crossing and the lane beside it, or one hazard after another. That is as far apart as a place
+is worth: at 50 m, forty-one flagged stretches of 20 m along 2.9 km of road let 9.0 km become 16.9.
+Two places that become one pay less the metres they grew by. A crossing passed twice is two. In San Jose the crossing
 and the two stretches are one junction, 57 m of road, so the way of 136 m is worth it and the one of
 289 m is not. The comparison is with the line as it stands, in the tier of the flag. A way that does not pay is
 scored, kept under "What was tried" and on the map as a dashed line, and not taken. A runner who
@@ -42,7 +44,21 @@ dear.** At twice its length, which is the same rate: the router then pays a metr
 This is asked for one detour and is not the costing of the plan, which stays neutral (ADR 0021).
 
 **Ground nobody can run on is gone round however far it is**: a closure, a prohibited way, a line
-that leaves the network or jumps a gap. There is nothing to weigh.
+that leaves the network or jumps a gap. There is nothing to weigh. It is also gone round first. Every
+hard flag has the same severity, and the later in the run used to be tried first, so the five rounds
+for a line in Phoenix went to slivers of a wide road and it kept 3.4 km of motorway.
+Three more things had kept it there, and all three are gone:
+
+- **Closing a motorway closed every way off it.** The detour area takes in the streets beside a road
+  and the bridges over it. A prohibited way is now first asked round with nothing closed, since the
+  graph has no walking on it, and with the area closed after that.
+- **A stretch was cut at 3 km**, so the router was asked for a way from the middle of a motorway. Shut
+  ground is left all at once, over pieces of up to 200 m between two parts of it.
+- **The way off it crossed a main road**, which failed check 8, and a way that newly fails a check was
+  refused. A dangerous crossing no longer rules out a way off ground nobody can run on. It is flagged.
+
+**What is still shut on the final line is the first thing said**: "DO NOT RUN THIS LINE AS IT IS", with
+the kilometres and why, above the distance on the sheet, first among the warnings, and in the terminal.
 
 **Check 8 is not among those.** It fails on a dangerous crossing, which can be run and has a worth.
 The round after it asks what the other rounds ask: does the way score better, and is it worth its
@@ -57,49 +73,57 @@ the router had no other.
 positions of the flagged ground it goes round. Whatever of that is still flagged on the line the
 runner gets is a warning, on the sheet and the terminal, with what the way would add. So it is said
 when half of a road was mended, when a later round moved the ground, and after an edit somewhere
-else; and it is gone when the ground is. That the run got longer, from what and for what, is said too.
+else; and it is gone when the ground is. What a way goes round is read from the part of the line it
+replaces: on ground run twice the other pass is still on the way, and hid it. The warning names the
+pass the way goes round, and says where the run is on that ground again. That the run got longer, from what and for what, is said too.
 
 ## What was measured
 
-The lines are in `tests/bench/lines/`, and `tests/bench/supplied_lines.py` repairs them again. All were run
-2026-12-25 for the 27th with the live routers and every scorer, by this rule and by the first form
-of it side by side. Eleven were traced along roads, two are the review's, each also with a point every
-25 m, and six are ordinary city runs:
+The lines are in `tests/bench/lines/`, and `tests/bench/supplied_lines.py` repairs them again. Run
+2026-12-25 for the 27th with the live routers and every scorer. Eleven were traced along roads by car,
+two are a review's, each also with a point every 25 m, one is a road run there and back, and six are
+ordinary city runs drawn on foot:
 
-| Line | Supplied | As it was | Now | Hard-flagged places, before and after | Run back, km |
-|---|---|---|---|---|---|
-| `ozarks-highway-out-back` | 9.9 km | 12.6, +28% | 12.6, +28% | 2 (6817 m) → 4 (1422 m) | 4.9 → 6.2 |
-| `ozarks-eminence-north-east` | 9.3 km | 10.7, +15% | 10.7, +15% | 1 (4142 m) → 2 (1442 m) | 0.0 → 0.0 |
-| `ozarks-winona` | 8.3 km | 8.3 | 8.3 | 0 (0 m) → 0 (0 m) | 0.0 → 0.0 |
-| `ozarks-eminence-south-loop` | 15.2 km | 15.2 | 15.2 | 0 (0 m) → 0 (0 m) | 7.5 → 7.5 |
-| `ozarks-alley-spring` | 12.5 km | 13.9, +11% | 13.9, +11% | 1 (2827 m) → 2 (127 m) | 0.0 → 0.0 |
-| `kcmetro-leawood-midtown` | 12.0 km | 13.2, +10% | 13.2, +10% | 4 (2654 m) → 1 (100 m) | 0.0 → 0.0 |
-| `kcmetro-raytown-independence` | 11.6 km | 12.3, +6% | 12.3, +6% | 1 (4 m) → 1 (4 m) | 0.0 → 0.0 |
-| `kcmetro-north-out-back` | 17.7 km | 20.5, +16% | 20.5, +16% | 8 (12548 m) → 4 (7515 m) | 4.7 → 2.0 |
-| `phoenix-camelback` | 10.7 km | 11.2, +4% | 11.2, +4% | 6 (5764 m) → 4 (3498 m) | 0.0 → 0.0 |
-| `phoenix-tempe-out-back` | 12.7 km | 12.8 | 12.8 | 3 (434 m) → 1 (58 m) | 5.0 → 4.8 |
-| `phoenix-north` | 11.9 km | 12.0, +1% | 12.0, +1% | 6 (2129 m) → 5 (714 m) | 0.0 → 0.0 |
-| `ozarks-foot-north` | 9.5 km | 16.5, +74% | 9.5 | 1 (4 m) → 1 (4 m) (was → 0 (0 m)) | 0.0 → 0.0 |
-| `ozarks-foot-north-every-25m` | 9.4 km | 16.4, +75% | 9.4 | 1 (4 m) → 1 (4 m) (was → 0 (0 m)) | 0.0 → 0.0 |
-| `bayarea-san-jose` | 7.7 km | 8.3, +9% | 8.3, +9% | 1 (57 m) → 1 (11 m) | 0.0 → 0.0 |
-| `bayarea-san-jose-every-25m` | 7.5 km | 8.2, +9% | 8.2, +9% | 2 (358 m) → 2 (139 m) | 0.0 → 0.0 |
-| `ordinary-bayarea-golden-gate-park` | 5.3 km | 5.3 | 5.3 | 0 (0 m) → 0 (0 m) | 0.0 → 0.0 |
-| `ordinary-bayarea-oakland-berkeley` | 5.5 km | 5.5 | 5.5 | 0 (0 m) → 0 (0 m) | 0.0 → 0.0 |
-| `ordinary-boston-charles` | 4.8 km | 4.8 | 4.8 | 1 (4 m) → 1 (4 m) | 0.0 → 0.0 |
-| `ordinary-kcmetro-plaza-waldo` | 5.9 km | 6.3, +7% | 6.3, +7% | 0 (0 m) → 0 (0 m) | 0.0 → 0.0 |
-| `ordinary-pdxvan-springwater` | 5.0 km | 5.1, +3% | 5.1, +3% | 0 (0 m) → 0 (0 m) | 0.0 → 0.0 |
-| `ordinary-phoenix-canal` | 10.9 km | 11.1, +2% | 11.1, +2% | 0 (0 m) → 0 (0 m) | 0.0 → 0.0 |
+| Line | Length, km | Hard-flagged places | Prohibited, m | Run back, km |
+|---|---|---|---|---|
+| `bayarea-san-jose` | 7.7 → 8.3 (+9%) | 2 (357 m) → 2 (137 m) | 0 → 0 | 0.0 → 0.0 |
+| `bayarea-san-jose-every-25m` (1) | 7.5 → 8.2 (+9%) | 2 (358 m) → 2 (139 m) | 0 → 0 | 0.0 → 0.0 |
+| `kcmetro-leawood-midtown` | 12.0 → 12.1 (+1%) | 4 (3194 m) → 3 (1086 m) | 0 → 0 | 0.0 → 0.0 |
+| `kcmetro-north-out-back` | 17.7 → 18.8 (+6%) | 2 (16079 m) → 4 (490 m) | 9500 → 0 | 4.7 → 3.8 |
+| `kcmetro-raytown-independence` | 11.6 → 12.9 (+12%) | 2 (896 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
+| `ordinary-bayarea-golden-gate-park` | 5.3 → 5.3 (+0%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
+| `ordinary-bayarea-oakland-berkeley` | 5.5 → 5.5 (+0%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
+| `ordinary-boston-charles` | 4.8 → 4.8 (+0%) | 1 (4 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
+| `ordinary-kcmetro-plaza-waldo` | 5.9 → 6.3 (+7%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
+| `ordinary-pdxvan-springwater` | 5.0 → 5.1 (+3%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
+| `ordinary-phoenix-canal` | 10.9 → 11.9 (+10%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
+| `ozarks-alley-spring` | 12.5 → 13.9 (+11%) | 1 (2851 m) → 2 (127 m) | 0 → 0 | 0.0 → 0.0 |
+| `ozarks-eminence-north-east` | 9.3 → 12.1 (+30%) | 1 (4167 m) → 2 (686 m) | 0 → 0 | 0.0 → 0.0 |
+| `ozarks-eminence-north-east-and-back` | 18.6 → 21.3 (+15%) | 2 (8333 m) → 4 (2885 m) | 0 → 0 | 9.2 → 10.6 |
+| `ozarks-eminence-south-loop` | 15.2 → 14.7 (-3%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 7.5 → 7.3 |
+| `ozarks-foot-north` | 9.5 → 9.5 (+0%) | 1 (4 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
+| `ozarks-foot-north-every-25m` | 9.4 → 9.4 (+0%) | 1 (4 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
+| `ozarks-highway-out-back` | 9.9 → 11.7 (+18%) | 2 (6866 m) → 4 (1426 m) | 0 → 0 | 4.9 → 5.8 |
+| `ozarks-winona` | 8.3 → 8.3 (+0%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
+| `phoenix-camelback` | 10.7 → 11.5 (+8%) | 2 (9612 m) → 7 (1360 m) | 4474 → 0 | 0.0 → 0.0 |
+| `phoenix-north` | 11.9 → 15.2 (+28%) | 1 (11224 m) → 4 (4181 m) | 0 → 0 | 0.0 → 0.1 |
+| `phoenix-tempe-out-back` | 12.7 → 14.6 (+14%) | 4 (7672 m) → 6 (3474 m) | 0 → 0 | 5.0 → 1.6 |
 
-Before there was any rule the first two came back as 21.0 and 19.7 km.
+(1) From the run before supplied lines had their straight roads filled in (ADR 0070): it has a point
+every 25 m, so there is nothing to fill.
 
-- **The 200 m brings back no doubling and does not eat the tolerance.** Every length but the
-  review's two is what it was without it. None of these lines was helped by it either: the 136 m way did
-  not come up again, and what it does for a crossing is shown by the tests.
-- **With `--tolerance-pct 0`, where every way for a hard flag has to pay**, eight of the lines ended
-  as long as under the first form. One round in Phoenix went to a way of a few metres that the first
-  form refused, and the first form used it on a prohibited road and left 350 m less flagged.
-- **What was not said is now said** on `ozarks-eminence-north-east`: half the highway was mended, and
-  a way 9.0 km longer would have cleared the rest.
+Before there was any rule, `ozarks-highway-out-back` came back as 21.0 km, `ozarks-eminence-north-east`
+as 19.7 and `ozarks-foot-north` as 16.5.
+
+- **No line is left on prohibited ground.** `phoenix-camelback` kept 3.4 km of motorway and
+  `kcmetro-north-out-back` 3.8 km, whatever the rest of this record said about going round it.
+- **The hard ground supplied is more than the first table here had**, because a road traced corner to
+  corner was read as the path beside it: `phoenix-north` had 2.1 km and has 11.2. It is the true
+  figure. `bayarea-san-jose` now has 357 m, and the same line with a point every 25 m has 358. The six
+  lines drawn on foot have none that they did not have.
+- **`phoenix-north` grows by 28% and `ozarks-eminence-north-east` by 30%**, for 7.0 and 3.5 km less of
+  a road with a hard flag. That is the rule: no more metres than it takes off.
+- **What is left for its length is said**, on ground run twice as well.
 - **A 21 km loop at San Mateo with a target of 19 to 21 km** had two ways, of 21,008 and 21,038 m, for
   the hostile road left at km 0.8. The sheet names them. Seven other stretches that "had no other" had one.
 

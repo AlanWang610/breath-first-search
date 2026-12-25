@@ -24,9 +24,13 @@ Span = tuple[float, float]
 #: "too much longer".
 HARD_PLACE_M = 200.0
 
-#: Flagged ground with less than this between is one place: the far half of a divided road, or
-#: a crossing and the lane it is in.
-ONE_PLACE_M = 50.0
+#: Flagged ground with less than this between is one place: the far half of a divided road, a
+#: crossing and the lane it is in, or a road with one hazard after another. As far apart as a
+#: place is worth, so that a road never pays for much more than its own length.
+ONE_PLACE_M = HARD_PLACE_M
+
+#: Marks this far apart are said as one stretch.
+_SAID_AS_ONE_M = 100.0
 
 #: How finely ground is kept by position, to be found again on another line.
 MARK_EVERY_M = 50.0
@@ -106,9 +110,11 @@ def worth_m(ground: Sequence[Span]) -> float:
 def pays_m(before: Sequence[Span], after: Sequence[Span]) -> float:
     """The metres a way may add for turning the flagged ground `before` into `after`.
 
-    Never under the metres of it that are gone: ground cut in two is two places.
+    Never under the metres of it that are gone: ground cut in two is two places. Places that
+    became one pay less the metres they grew by.
     """
-    return max(metres(before) - metres(after), worth_m(before) - worth_m(after))
+    gone = metres(before) - metres(after)
+    return max(gone, worth_m(before) - worth_m(after) + min(gone, 0.0))
 
 
 def goes_round(
@@ -119,16 +125,46 @@ def goes_round(
     `still` is the flagged ground of `way` itself where it was scored: a way that turns off at
     a crossing may have crossed it already.
     """
-    left = route_diff(line, way).spans
+    (start_m, end_m), (from_m, to_m) = _replaced(line, way)
+    if end_m <= start_m:
+        return []
+    old, new = _part(line, start_m, end_m), _part(way, from_m, to_m)
     inside = [
-        (max(a, span.start_m), min(b, span.end_m))
+        (max(a, start_m + span.start_m), min(b, start_m + span.end_m))
         for a, b in ground
-        for span in left
-        if a <= span.end_m and b >= span.start_m
+        for span in route_diff(old, new).spans
+        if a <= start_m + span.end_m and b >= start_m + span.start_m
     ]
     marks = _marks(line, joined(inside))
-    theirs = [] if still is None else _marks(way, still)
-    return [(lat, lon) for _, lat, lon in marks if not _near((lat, lon), theirs)]
+    theirs = [(max(a, from_m), min(b, to_m)) for a, b in still or () if a <= to_m and b >= from_m]
+    beside = _marks(way, theirs)
+    return [(lat, lon) for _, lat, lon in marks if not _near((lat, lon), beside)]
+
+
+def _replaced(line: Route, way: Route) -> tuple[Span, Span]:
+    """The part of a line that a way has something else for, and that something, in metres.
+
+    Outside it a way is the line point for point, so it is read from both ends. Nearness to
+    the whole way will not do: on ground run twice the pass that is left covers for the other.
+    """
+    ours = [(p.lat, p.lon) for p in line.points]
+    theirs = [(p.lat, p.lon) for p in way.points]
+    most = min(len(ours), len(theirs))
+    head = next((i for i in range(most) if ours[i] != theirs[i]), most)
+    rest = most - head
+    tail = next((i for i in range(rest) if ours[-1 - i] != theirs[-1 - i]), rest)
+
+    def between(route: Route) -> Span:
+        first, last = max(head - 1, 0), min(len(route.points) - tail, len(route.points) - 1)
+        return route.points[first].cum_dist_m, route.points[last].cum_dist_m
+
+    return between(line), between(way)
+
+
+def _part(route: Route, start_m: float, end_m: float) -> Route:
+    points = [p for p in route.points if start_m <= p.cum_dist_m <= end_m]
+    moved = [p.model_copy(update={"cum_dist_m": p.cum_dist_m - start_m}) for p in points]
+    return route.model_copy(update={"points": moved})
 
 
 def got_longer(now_m: float, first_m: float, before: Sequence[Span], now: Sequence[Span]) -> str:
@@ -180,12 +216,14 @@ def not_taken(
                     said.add(at_m)
                     held.setdefault(index, []).append(at_m)
 
-    left = sorted(
-        ((_where(at), refused[index][1]) for index, at in held.items()), key=lambda each: each[0]
-    )
-    out = [_left_for(where, option) for where, option in left[:_WAYS_NAMED]]
+    left: list[tuple[list[Span], list[Span], Alternative]] = []
+    for index, at in held.items():
+        first, again = _passes(line, at)
+        left.append((first, again, refused[index][1]))
+    left.sort(key=lambda each: each[0])
+    out = [_left_for(where, again, option) for where, again, option in left[:_WAYS_NAMED]]
     if len(left) > _WAYS_NAMED:
-        rest = {option.aside for _, option in left[_WAYS_NAMED:]}
+        rest = {option.aside for *_, option in left[_WAYS_NAMED:]}
         said_as = OFF_TARGET_SAID if rest == {"target"} else TOO_LONG_SAID
         out.append(f"{said_as}{len(left) - _WAYS_NAMED} more, under what was tried.")
     return out
@@ -195,32 +233,54 @@ def _where(at_m: Iterable[float]) -> list[Span]:
     """Marks along a line as the stretches they are of."""
     out: list[Span] = []
     for at in sorted(at_m):
-        if out and at - out[-1][1] <= MARK_EVERY_M + ONE_PLACE_M:
+        if out and at - out[-1][1] <= _SAID_AS_ONE_M:
             out[-1] = (out[-1][0], at)
         else:
             out.append((at, at))
     return out
 
 
-def _left_for(ground: Sequence[Span], option: Alternative) -> str:
-    ends = [(f"{start / 1000:.1f}", f"{end / 1000:.1f}") for start, end in ground]
-    named = [start if start == end else f"{start} to {end}" for start, end in ends[:_WAYS_NAMED]]
-    if len(ends) > _WAYS_NAMED:
-        named.append(f"{len(ends) - _WAYS_NAMED} more")
-    where = " and ".join(filter(None, [", ".join(named[:-1]), named[-1]]))
+def _passes(line: Route, at_m: Iterable[float]) -> tuple[list[Span], list[Span]]:
+    """The stretches these marks are of, and those of them that are the same ground run again:
+    the way left goes round one pass, and its metres are for that one."""
+    once: list[Span] = []
+    again: list[Span] = []
+    marks: list[tuple[float, float, float]] = []
+    for start, end in sorted(_where(at_m), key=lambda span: (span[0] - span[1], span[0])):
+        these = _marks(line, [(start, end)])
+        known = sum(_near((lat, lon), marks) for _, lat, lon in these)
+        if known > len(these) / 2:
+            again.append((start, end))
+        else:
+            once.append((start, end))
+            marks += these
+    return sorted(once), sorted(again)
+
+
+def _left_for(ground: Sequence[Span], again: Sequence[Span], option: Alternative) -> str:
+    where = _named(ground)
+    twice = f" The run is on it again at km {_named(again)}." if again else ""
     more = option.length_delta_m
     adds = f"{abs(more):.0f} m" if abs(more) < 1000 else f"{abs(more) / 1000:.1f} km"
     if option.aside == "target":
         return (
             f"{OFF_TARGET_SAID}past km {where} it {'adds' if more >= 0 else 'takes off'} {adds}, "
             "which puts the run outside its distance. That hard-flagged ground is still on this "
-            "line. A wider target allows it."
+            f"line.{twice} A wider target allows it."
         )
     return (
         f"{TOO_LONG_SAID}round km {where} it adds {adds}, more than the hard-flagged ground it "
-        "takes off counts for. That ground is still on this line. A larger distance tolerance "
-        "allows it."
+        f"takes off counts for. That ground is still on this line.{twice} A larger distance "
+        "tolerance allows it."
     )
+
+
+def _named(ground: Sequence[Span]) -> str:
+    ends = [(f"{start / 1000:.1f}", f"{end / 1000:.1f}") for start, end in ground]
+    named = [start if start == end else f"{start} to {end}" for start, end in ends[:_WAYS_NAMED]]
+    if len(ends) > _WAYS_NAMED:
+        named.append(f"{len(ends) - _WAYS_NAMED} more")
+    return " and ".join(filter(None, [", ".join(named[:-1]), named[-1]]))
 
 
 def _marks(line: Route, ground: Sequence[Span]) -> list[tuple[float, float, float]]:

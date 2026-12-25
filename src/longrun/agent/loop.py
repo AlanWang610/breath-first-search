@@ -63,7 +63,7 @@ from longrun.core.plan.lengths import (
     not_taken,
     pays_m,
 )
-from longrun.core.plan.pipeline import build_plan, record_spend, score_once
+from longrun.core.plan.pipeline import build_plan, filled_along_roads, record_spend, score_once
 from longrun.core.plan.refresh import standing as stands_on
 from longrun.core.plan.refresh import still_failing
 from longrun.core.plan.scratchpad import Scratchpad
@@ -114,6 +114,10 @@ MAX_TRIES = 20
 
 #: How far a run of neighbouring segments with one complaint may be rerouted as one.
 MAX_RUN_M = 3000.0
+
+#: Pieces of road this short between two stretches nobody can run on do not part them: a ramp's
+#: end, or a bridge the map has as another way.
+SHUT_BRIDGED_M = 200.0
 
 #: How far a detour's ends may be from the pins they were asked for.
 JOIN_M = 50.0
@@ -285,7 +289,7 @@ def plan_route(
     if pad.route is None:
         try:
             if route is not None:
-                pad.route = route
+                pad.route = filled_along_roads(route, ctx)
                 pad.manifest.degradation.extend(pad.policy.notes)
             else:
                 pad.route = _route(request, router, pad, ctx)
@@ -840,6 +844,10 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
     that, and doing it any other way here would let a comfort flag outrank a safety one
     at the only point where the loop decides what to fix.
 
+    Of the hard ones, ground nobody may run on comes first. Every hard flag has the same
+    severity, so the later one was tried first: in Phoenix the rounds went to slivers of a
+    wide road, and the plan kept 3.4 km of motorway.
+
     A flag whose segment id no segment owns is a route-wide finding, which is a real
     thing several scorers emit; there is nothing to reroute around, so the loop looks
     past it rather than stopping.
@@ -849,6 +857,8 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
     excluded = locked_segment_ids(pad.segments, pad.locked)
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
     ranked = rank_flags(pad.results, pad.segments, _total(pad), exclude=excluded)
+    # A stable sort: within each half the order is still `rank_flags`'s.
+    ranked.sort(key=lambda r: not (r.flag.kind is FlagKind.HARD and r.flag.scorer in IMPASSABLE))
 
     for item in ranked:
         flag = item.flag
@@ -866,7 +876,12 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
             scorer=flag.scorer,
             hard=flag.kind is FlagKind.HARD,
             tier=flag.tier,
-            spans=_spans(pad.segments, at, _alike(item, ranked)),
+            spans=_spans(
+                pad.segments,
+                at,
+                _alike(item, ranked),
+                shut=flag.kind is FlagKind.HARD and flag.scorer in IMPASSABLE,
+            ),
         )
     return None
 
@@ -879,23 +894,42 @@ def _alike(item: RankedFlag, ranked: list[RankedFlag]) -> frozenset[str]:
     )
 
 
-def _spans(segments: list[Segment], at: int, alike: frozenset[str]) -> list[_Span]:
-    """The segment alone, then the run of like neighbours when there is one."""
-    first = last = at
-    while True:
-        length = segments[last].cum_end_m - segments[first].cum_start_m
-        if first > 0 and segments[first - 1].id in alike:
-            if length + segments[first - 1].length_m <= MAX_RUN_M:
-                first -= 1
+def _spans(
+    segments: list[Segment], at: int, alike: frozenset[str], *, shut: bool = False
+) -> list[_Span]:
+    """The segment alone, then the run of like neighbours when there is one.
+
+    Ground nobody can run on is `shut`, and is left all at once: a cut inside it asks for a way
+    from the middle of a motorway. So the run comes first there, however long it is, and over
+    the short pieces between two parts of it.
+    """
+    most, between = (float("inf"), SHUT_BRIDGED_M) if shut else (MAX_RUN_M, 0.0)
+
+    def reach(step: int) -> int:
+        """The last segment of the run, that way."""
+        last = nxt = at
+        while 0 <= nxt + step < len(segments):
+            nxt += step
+            low, high = min(nxt, first), max(nxt, at)
+            if segments[high].cum_end_m - segments[low].cum_start_m > most:
+                break
+            if segments[nxt].id in alike:
+                last = nxt
                 continue
-        if last + 1 < len(segments) and segments[last + 1].id in alike:
-            if length + segments[last + 1].length_m <= MAX_RUN_M:
-                last += 1
-                continue
-        break
+            a, b = sorted((last, nxt))
+            beside = sum(s.length_m for s in segments[a : b + 1]) - segments[last].length_m
+            if beside > between:
+                break
+        return last
+
+    first = at
+    first = reach(-1)
+    last = reach(1)
     alone = _Span(segments[at].cum_start_m, segments[at].cum_end_m)
     run = _Span(segments[first].cum_start_m, segments[last].cum_end_m)
-    return [alone] if run == alone else [alone, run]
+    if run == alone:
+        return [alone]
+    return [run, alone] if shut else [alone, run]
 
 
 def _worst_flag(pad: Scratchpad, segment_id: str, scorer: str | None = None) -> Flag | None:
@@ -925,6 +959,7 @@ def _propose(
     search: _Search,
     *,
     avoid: bool = True,
+    prohibited: bool = False,
     layers: LayerStore | None = None,
 ) -> list[_Proposal]:
     """Whole candidate lines for one stretch, each costed exactly as the present one was.
@@ -944,6 +979,10 @@ def _propose(
     Closing a dangerous road closes the short pieces of it that lead to the quiet one beside
     it. Where that leaves nothing, or only ways past the length the run may be, the router is
     asked once more with the road dear and open.
+
+    A prohibited way is first asked round with nothing closed. The graph has no walking on it, and
+    closing a motorway closes the streets beside it and every way across: in Phoenix that left
+    none. Where the map and the graph differ, the closed area is asked for after.
     """
     assert pad.route is not None
     route = pad.route
@@ -990,6 +1029,9 @@ def _propose(
                     pad.manifest.degradation.append(note)
 
     try:
+        if prohibited or stretch.scorer == "legality":
+            for span in stretch.spans:
+                ask(span, None)
         for span in stretch.spans:
             ask(span, detour_area(route, span.start_m, span.end_m) if avoid else None)
         roomy = any(not _too_long(pad, search, each.route.length_m) for each in out)
@@ -1297,7 +1339,7 @@ def _arbitrate(
             original=pad.route,
         )
         # Scope 7.9: a line that fails a check this one passes is not an improvement.
-        if pass_result is None or _failed_checks(pass_result) - before:
+        if pass_result is None or _newly_failed(pass_result, before, stretch):
             continue
         entry = lined_up(
             label, pass_result.results, pass_result.segments, pass_result.route.length_m
@@ -1449,6 +1491,17 @@ def _failed_checks(scored: ScoredRoute) -> frozenset[int]:
     return frozenset(c.number for c in scored.verify.results if c.status == "failed")
 
 
+def _newly_failed(made: ScoredRoute, before: frozenset[int], stretch: _Stretch) -> frozenset[int]:
+    """The checks a way fails that the line it is for did not, and that rule it out.
+
+    A dangerous crossing on the way off ground nobody can run on is not one. It is flagged, and
+    can be crossed with care: a plan for Phoenix kept 3.4 km of motorway because the way off it
+    crossed a main road.
+    """
+    new = _failed_checks(made) - before
+    return new if stretch.runnable else new - {CROSSINGS_CHECK}
+
+
 def _unchecked(span: tuple[float, float], silent: Iterable[str]) -> str:
     start, end = (m / 1000.0 for m in span)
     return (
@@ -1535,7 +1588,13 @@ def _verify_rounds(
         # Off the network or across a gap, the ground is not what is wrong - the line is -
         # so nothing is closed and the router simply joins the two sides.
         ways_round = _propose(
-            pad, router, stretch, search, avoid=number not in (2, 3), layers=ctx.layers
+            pad,
+            router,
+            stretch,
+            search,
+            avoid=number not in (2, 3),
+            prohibited=number == 5,
+            layers=ctx.layers,
         )
         # What the rounds weighed and left weighs the same now, and is on record.
         known = list(search.refused)
@@ -1557,6 +1616,7 @@ def _verify_rounds(
             tier=stretch.tier,
             aside=aside,
         )
+        taken: tuple[str, _Proposal, ScoredRoute] | None = None
         for index, proposal in enumerate(ways_round):
             label = f"alternative {index + 1}"
             tried = _score_in_time(
@@ -1572,10 +1632,11 @@ def _verify_rounds(
             )
             if tried is None:
                 continue
-            fails, failed = _failed_checks(tried), _failed_checks(scored)
+            failed = _failed_checks(scored)
             # A crossing is weighed by its flags, so one of two is worth leaving. Of a line that
             # cannot be followed, something has to have been mended.
-            if fails - failed or not (stretch.runnable or _mends(check, stretch, scored, tried)):
+            mended = stretch.runnable or _mends(check, stretch, scored, tried)
+            if _newly_failed(tried, failed, stretch) or not mended:
                 passed.append((label, tried.route, tried.results))
                 continue
             if silent := unanswered(scored, tried):
@@ -1588,6 +1649,19 @@ def _verify_rounds(
                 passed.append((label, tried.route, tried.results))
                 aside[label] = _left_out(pad, search, stretch, tried.route, tried)
                 continue
+            # Off ground nobody can run on, a way with a dangerous crossing is better than none
+            # and worse than one without.
+            crosses = CROSSINGS_CHECK in _failed_checks(tried) - failed
+            if crosses and taken is not None:
+                passed.append((label, tried.route, tried.results))
+                continue
+            if taken is not None:
+                passed.append((taken[0], taken[2].route, taken[2].results))
+            taken = (label, proposal, tried)
+            if not crosses:
+                break
+        if taken is not None:
+            label, proposal, tried = taken
             pad.attempts = [
                 *carried(pad.attempts, pad.route, tried.route),
                 record(
@@ -1599,7 +1673,6 @@ def _verify_rounds(
             scored = tried
             pad.round += 1
             _settle(pad, search, proposal, f"round {pad.round}: check {number} failed here")
-            break
         else:
             # Nothing new about ground the rounds have an attempt for is not a second one.
             made = record(kept=line, passed_over=[*passed, *dropped])
@@ -1686,7 +1759,8 @@ def _failing_stretch(
     }
     locked = locked_segment_ids(pad.segments, pad.locked)
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
-    for check in scored.verify.results:
+    # Prohibited and closed ground first, as the rounds before have it.
+    for check in sorted(scored.verify.results, key=lambda c: c.number not in (5, 6)):
         at = [i for sid in check.segment_ids if (i := index_of.get(sid)) is not None]
         if check.status != "failed" or not at:
             continue
@@ -1701,12 +1775,16 @@ def _failing_stretch(
         ]
         if not open_to:
             continue
-        spans = _spans(pad.segments, open_to[0], frozenset(check.segment_ids) - locked)
+        line_is_wrong = check.number != CROSSINGS_CHECK
+        alike = frozenset(check.segment_ids) - locked
+        spans = _spans(pad.segments, open_to[0], alike, shut=line_is_wrong)
         worst = pad.segments[open_to[0]].id
         scorer = "gpx_verify"
         if check.number == CROSSINGS_CHECK:
             scorer = shut.get(worst, "crossings")
-        return check, _Stretch(worst, scorer, True, Tier.SAFETY, spans[::-1])
+        if not line_is_wrong:
+            spans = spans[::-1]
+        return check, _Stretch(worst, scorer, True, Tier.SAFETY, spans)
     return None
 
 

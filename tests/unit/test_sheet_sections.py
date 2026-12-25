@@ -165,6 +165,36 @@ def test_heat_nobody_read_is_said_before_the_flags_and_among_the_warnings(
     assert len(warnings) == (0 if said is None else 1)
 
 
+def test_a_line_on_ground_nobody_may_run_on_says_so_before_anything_else() -> None:
+    """3 km of motorway was in a list of flags and in the tenth section, after the distance."""
+
+    def shut(at: int, kind: FlagKind = FlagKind.HARD) -> Flag:
+        return Flag(
+            scorer="legality",
+            segment_id=f"s{at:05d}",
+            kind=kind,
+            tier=Tier.SAFETY,
+            severity=1.0,
+            reason_code="motorway",
+            detail="motorway or motorway ramp: pedestrians prohibited",
+        )
+
+    def said(*flags: Flag) -> tuple[list[str], Plan]:
+        results = [ScorerResult(name="legality", flags=list(flags)), _surface(*["no"] * 4)]
+        warnings = explicit_warnings(results, SEGMENTS, CoverageManifest())
+        return warnings, _plan(results=results, warnings=warnings)
+
+    [first], plan = said(shut(0), shut(1), shut(3))
+    assert first == (
+        "DO NOT RUN THIS LINE AS IT IS. Part of it is closed to people on foot: km 0.0 to 1.0, "
+        "km 1.5 to 2.0. Why: motorway or motorway ramp: pedestrians prohibited."
+    )
+    markdown, html = render_markdown(plan), render_html(plan)
+    assert markdown.index(first) < markdown.index("- Distance:")
+    assert first in html and html.index(first) < html.index("<h2>Route</h2>")
+    assert said(shut(0, FlagKind.SOFT))[0] == []
+
+
 # --- what was tried ---------------------------------------------------------
 
 

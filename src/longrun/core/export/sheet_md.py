@@ -182,7 +182,11 @@ def sections(
 
 
 def _summary_section(plan: Plan, elevation: ElevationProfile | None) -> list[str]:
-    out = ["## Summary", "", f"- Distance: {plan.route.length_m / 1000:.1f} km"]
+    from longrun.core.plan.warnings import closed_to_runners
+
+    out = ["## Summary", ""]
+    out += [f"**{line}**\n" for line in closed_to_runners(plan.results, plan.segments)]
+    out.append(f"- Distance: {plan.route.length_m / 1000:.1f} km")
     if elevation and elevation.has_elevation:
         out.append(f"- Gain / loss: {elevation.gain_m:.0f} m / {elevation.loss_m:.0f} m")
     else:

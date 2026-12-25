@@ -7,7 +7,7 @@
 The lines are in `lines/`. Eleven were drawn along roads by a router's car profile, which is what
 a runner who traced a road hands in. `ozarks-foot-north` and `bayarea-san-jose` are the two a
 review found growing by 74% and 13% from the rounds after a failed check. The `ordinary-` six are
-city runs drawn on foot.
+city runs drawn on foot. `ozarks-eminence-north-east-and-back` runs the same road twice.
 
 Each is one `longrun repair` in its own process against the region's live router and PostGIS,
 from an empty cache. A row has the length handed in and the length handed back, the places with a
@@ -87,6 +87,12 @@ def hard(plan: Plan) -> str:
     return f"{len(places(ground))} ({metres:.0f} m)"
 
 
+def prohibited(plan: Plan) -> str:
+    """Metres nobody may run on."""
+    shut = [r for r in plan.results if r.name in ("legality", "closures")]
+    return f"{sum(end - start for start, end in hard_ground(shut, plan.segments)):.0f}"
+
+
 def row(name: str, args: argparse.Namespace, into: Path) -> dict[str, Any]:
     before, after = repair(name, args, into, "--score-only"), repair(name, args, into)
     if isinstance(before, str) or isinstance(after, str):
@@ -104,6 +110,7 @@ def row(name: str, args: argparse.Namespace, into: Path) -> dict[str, Any]:
         "km": f"{given.length_m / 1000:.1f} → {after.route.length_m / 1000:.1f} "
         f"({after.route.length_m / given.length_m - 1:+.0%})",
         "hard places": f"{hard(before)} → {hard(after)}",
+        "prohibited, m": f"{prohibited(before)} → {prohibited(after)}",
         "run back, km": f"{run_back_m(given) / 1000:.1f} → {run_back_m(after.route) / 1000:.1f}",
         "attempts": ", ".join(
             f"{n} {o}" for o, n in Counter(a.outcome for a in after.attempts).items()

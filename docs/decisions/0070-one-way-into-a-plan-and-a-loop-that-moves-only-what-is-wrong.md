@@ -47,6 +47,12 @@ places failing, or less than half of the stretch. The way that
 joins a gap on a straight road is the same line as before, and is not dropped for that. Check 8 still
 gets one try.)
 
+**Two points far apart on one straight road are not a gap** (added 2026-12-25). Check 3 is there for
+missing track. A line traced corner to corner failed it eighteen to forty times in the bench lines, and
+the rounds went to joining a street to itself. So before it is scored, a supplied line gets points put
+in wherever the straight line between two of its own is within 15 m of a way all along. The line does
+not move. Where the straight line leaves the roads, the gap stays, fails check 3 and goes to step 6.
+
 **Repair runs all of it on the runner's line.** Their GPX is the first line; `--lock` ranges do
 not move, and check 10 compares what comes out with what went in. `--score-only` is the old
 behaviour, and it is what goldens run, since a golden pins what the scorers say of one line.

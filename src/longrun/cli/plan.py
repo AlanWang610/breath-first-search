@@ -78,7 +78,9 @@ def plan(
         None, "--target-km", help="Distance to aim for: 30, a range like 28-32, or 20mi."
     ),
     tolerance_pct: float | None = typer.Option(
-        None, "--tolerance-pct", help="How far off the target is still on it. Default: 10."
+        None,
+        "--tolerance-pct",
+        help="How far off the target is still on it, in percent. Default: 10.",
     ),
     overrides: list[str] = typer.Option(
         [], "--set", help="A preference for this run only, key=value, e.g. sun.hot=-1. Repeatable."

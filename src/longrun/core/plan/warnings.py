@@ -17,7 +17,7 @@ from datetime import datetime
 
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, Segment
-from longrun.core.models.measurement import ScorerResult
+from longrun.core.models.measurement import FlagKind, ScorerResult
 from longrun.core.plan.unverified import sentences, unverified
 
 #: What each jurisdiction-scoped source would have told the runner, in a reader's words.
@@ -59,11 +59,53 @@ def explicit_warnings(
 ) -> list[str]:
     """Everything a runner must be told that no flag can say, because no scorer measured it."""
     return [
+        *closed_to_runners(results, segments),
         *heat_unread(results, segments),
         *_old(results),
         *sentences(unverified(results, segments)),
         *_sidewalks(results, segments),
         *_jurisdictions(coverage, results),
+    ]
+
+
+#: The scorers whose hard flags say that nobody may run there.
+_SHUT = frozenset({"legality", "closures"})
+
+#: Stretches closer than this are said as one: a ramp's end between two parts of a motorway.
+_ONE_STRETCH_M = 200.0
+
+
+def closed_to_runners(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
+    """What to say, before anything else, where the line is on ground nobody may run on.
+
+    A plan for Phoenix kept 3 km of motorway. Its sheet had that in a list of flags and in the
+    tenth section, and the terminal had nothing: the distance and the finish time came first.
+    """
+    extent = {s.id: (s.cum_start_m, s.cum_end_m) for s in segments}
+    found = sorted(
+        (*span, flag.detail or flag.reason_code.replace("_", " "))
+        for result in results
+        if result.name in _SHUT
+        for flag in result.flags
+        if flag.kind is FlagKind.HARD
+        for span in (flag.ground_m or [extent.get(flag.segment_id)])
+        if span is not None
+    )
+    if not found:
+        return []
+    stretches: list[tuple[float, float]] = []
+    for start, end, _ in found:
+        if stretches and start - stretches[-1][1] <= _ONE_STRETCH_M:
+            stretches[-1] = (stretches[-1][0], max(end, stretches[-1][1]))
+        else:
+            stretches.append((start, end))
+    named = [f"km {start / 1000:.1f} to {end / 1000:.1f}" for start, end in stretches[:_NAMED]]
+    if len(stretches) > _NAMED:
+        named.append(f"{len(stretches) - _NAMED} more")
+    why = "; ".join(list(dict.fromkeys(detail for *_, detail in found))[:_NAMED])
+    return [
+        f"DO NOT RUN THIS LINE AS IT IS. Part of it is closed to people on foot: "
+        f"{', '.join(named)}. Why: {why.rstrip('.')}."
     ]
 
 
@@ -209,6 +251,7 @@ def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
 
 __all__ = [
     "clock_change",
+    "closed_to_runners",
     "explicit_warnings",
     "heat_unread",
     "kept_line",

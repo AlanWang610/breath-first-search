@@ -17,8 +17,8 @@ from shapely.geometry import LineString
 
 from longrun.core.geo.matching import DEFAULT_TOLERANCE_M, assign_way_ids
 from longrun.core.models.geometry import Route, RoutePoint
-from longrun.core.plan.pipeline import walkable_distances
-from longrun.core.verify.checks import check_2_on_network
+from longrun.core.plan.pipeline import filled_along_roads, walkable_distances
+from longrun.core.verify.checks import check_2_on_network, check_3_no_gaps
 
 LAT, LON = 37.7955, -122.3937
 
@@ -184,3 +184,39 @@ def test_with_nothing_barred_the_snap_is_the_answer() -> None:
     ctx: Any = SimpleNamespace(layers=_Layers(_ways(highway=["residential", "footway"])))
     match = assign_way_ids(_route(), ctx.layers.ways)
     assert walkable_distances(_route(), ctx, match) == match.distances_m
+
+
+# --- a gap that is a straight road --------------------------------------------
+
+
+def _sparse(*at: tuple[float, float]) -> Route:
+    from longrun.core.geo.gpx import normalize
+
+    return Route(id="r", points=normalize([(lat, lon, None) for lat, lon in at]))
+
+
+def test_a_line_saved_by_its_turns_has_no_gap_along_a_road() -> None:
+    """Kansas City streets traced corner to corner failed check 3 forty times, and the rounds
+    after it went to joining a street to itself."""
+    ctx: Any = SimpleNamespace(layers=_Layers(_ways(highway=["residential", "footway"])))
+    line = _sparse((LAT, LON), (LAT, LON + 10 * 0.00045), (LAT, LON + 19 * 0.00045))
+    assert check_3_no_gaps(line).status == "failed"
+
+    filled = filled_along_roads(line, ctx)
+
+    assert check_3_no_gaps(filled).status == "passed"
+    assert filled.length_m == pytest.approx(line.length_m)
+    assert {p.lat for p in filled.points} == {LAT}, "nothing of the line has moved"
+    assert set(line.points) <= set(filled.points)
+
+
+def test_a_gap_across_blocks_is_still_a_gap() -> None:
+    ctx: Any = SimpleNamespace(layers=_Layers(_ways(highway=["residential"] * 2)))
+    off = (LAT + 0.002, LON + 19 * 0.00045)
+    line = _sparse((LAT, LON), (LAT, LON + 10 * 0.00045), off)
+
+    filled = filled_along_roads(line, ctx)
+
+    [left] = check_3_no_gaps(filled).offenders
+    assert left.endswith(f"between points {len(filled.points) - 2} and {len(filled.points) - 1}")
+    assert filled_along_roads(filled, ctx) is filled, "and it is looked at once"

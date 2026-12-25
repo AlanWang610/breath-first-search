@@ -29,7 +29,7 @@ from longrun.core.models.plan import Plan, SnapshotPins
 from longrun.core.plan.lengths import LONGER_SAID, OFF_TARGET_SAID, TOO_LONG_SAID
 from longrun.core.plan.unverified import sentences, unverified_in
 from longrun.core.plan.versions import store_plan
-from longrun.core.plan.warnings import heat_unread, kept_line
+from longrun.core.plan.warnings import closed_to_runners, heat_unread, kept_line
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
@@ -121,7 +121,10 @@ def repair(
         None, "--target-km", help="Distance to keep to: 30, a range like 28-32, or 20mi."
     ),
     tolerance_pct: float | None = typer.Option(
-        None, "--tolerance-pct", help="How far off the target is still on it. Default: 10."
+        None,
+        "--tolerance-pct",
+        help="How far off the target is still on it, and how much longer a line without a "
+        "target may get for a danger, in percent. Default: 10.",
     ),
     utc_offset: float | None = typer.Option(
         None, "--utc-offset", help="Hours from UTC at the route, e.g. -7 for PDT."
@@ -206,6 +209,8 @@ def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Pla
         when = "%H:%M" if chose.start.date() == plan.request.date else "%Y-%m-%d %H:%M"
         typer.echo(f"start {chose.start:{when}}: {chose.reason}", err=out is None)
 
+    for first in closed_to_runners(plan.results, plan.segments):
+        typer.echo(f"warning: {first}", err=True)
     for unread in heat_unread(plan.results, plan.segments):
         typer.echo(f"warning: {unread}", err=True)
     for said in plan.warnings:
