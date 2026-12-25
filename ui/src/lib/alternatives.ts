@@ -104,22 +104,28 @@ function spliceEnds(
 ): { startM: number; endM: number; lengthDeltaM: number } | null {
   if (points.length < 2 || route.length < 2) return null;
   const ends = points.map(([lat, lon]) => ({ lat, lon }));
-  const own = ends.slice(1).reduce((sum, point, index) => sum + Math.hypot(...offset(ends[index], point)), 0);
+  const apart = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => Math.hypot(...offset(a, b));
+  const own = ends.slice(1).reduce((sum, point, index) => sum + apart(ends[index], point), 0);
   const total = route[route.length - 1].cum_dist_m;
   let best: { startM: number; endM: number; lengthDeltaM: number } | null = null;
   let least: [number, number] = [Infinity, Infinity];
   for (const leaves of passes(route, ends[0])) {
     for (const joins of passes(route, ends[ends.length - 1])) {
       if (joins <= leaves) continue;
-      const delta = own - (joins - leaves);
+      // As `core.plan.edits.splice` builds it: the last point kept before, the option, the
+      // first kept after. Its ends can be a street's width off the line, and the joins count.
+      const [startM, endM] = [Math.max(0.5, leaves), Math.min(total - 0.5, joins)];
+      const before = route[Math.max(0, route.findIndex((point) => point.cum_dist_m >= startM) - 1)];
+      const after = route.find((point) => point.cum_dist_m > endM) ?? route[route.length - 1];
+      const delta =
+        apart(before, ends[0]) + own + apart(ends[ends.length - 1], after) - (after.cum_dist_m - before.cum_dist_m);
       const cost: [number, number] = [
         leaves < flagged.endM && joins > flagged.startM ? 0 : 1,
         Math.abs(delta - lengthDeltaM),
       ];
       if (cost[0] > least[0] || (cost[0] === least[0] && cost[1] >= least[1])) continue;
       least = cost;
-      // A splice keeps the route's own first and last points (`core.plan.alternatives`).
-      best = { startM: Math.max(0.5, leaves), endM: Math.min(total - 0.5, joins), lengthDeltaM: delta };
+      best = { startM, endM, lengthDeltaM: delta };
     }
   }
   return best;

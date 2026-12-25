@@ -40,6 +40,16 @@ def _cases() -> dict[str, tuple[Route, Route, tuple[float, float]]]:
     """The line kept, the line passed over, and the flagged stretch on the first."""
     out = _line(_row(0, 40, 0))
     around = _line([*_row(0, 12, 0), *_row(12, 28, 5), *_row(28, 40, 0)])
+    # The router's line along the other kerb: 18 m off, which is still "on the line".
+    kerb = _line(
+        [
+            *_row(0, 8, 0),
+            *_row(9, 12, 0.36),
+            *_row(12, 28, 5),
+            *_row(28, 31, 0.36),
+            *_row(32, 40, 0),
+        ]
+    )
     there_and_back = _line([*_row(0, 40, 0), *_row(39, 0, 0)])
     home_by_another = _line([*_row(0, 40, 0), *_row(39, 28, 0), *_row(28, 12, 5), *_row(12, 0, 0)])
     lap = [*_row(0, 40, 0), *_row(40, 0, 8)]
@@ -50,6 +60,7 @@ def _cases() -> dict[str, tuple[Route, Route, tuple[float, float]]]:
     total = laps.length_m
     return {
         "around a block": (out, around, (900.0, 980.0)),
+        "from the other kerb": (out, kerb, (900.0, 980.0)),
         "on the way home": (there_and_back, home_by_another, (2900.0, 2980.0)),
         "on the second lap": (laps, second_lap, (total / 2 + 900.0, total / 2 + 980.0)),
     }

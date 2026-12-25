@@ -233,9 +233,13 @@ describe("alternatives", () => {
     expect(others).toEqual([]);
     const { points } = kept.route;
     const total = points[points.length - 1].cum_dist_m;
-    const own = measured(option.points);
     // What `core.plan.edits.splice` builds: the head, the option, the tail.
-    const chosen = option.startM + own + (total - option.endM);
+    const at = (kept: typeof points) => kept.map((point): [number, number] => [point.lat, point.lon]);
+    const chosen = measured([
+      ...at(points.filter((point) => point.cum_dist_m < option.startM)),
+      ...option.points,
+      ...at(points.filter((point) => point.cum_dist_m > option.endM)),
+    ]);
     expect(Math.abs(chosen - made.passed_over_length_m)).toBeLessThan(5);
     // And the card promises the length that choosing it gives.
     expect(Math.abs(total + option.lengthDeltaM - chosen)).toBeLessThan(1);
