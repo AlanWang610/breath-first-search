@@ -12,8 +12,13 @@ false assurance scope 3.6 exists to prevent.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
+from math import ceil
+from pathlib import Path
 from xml.etree import ElementTree
+
+import numpy as np
 
 from longrun.core.geo.dem import SPIKE_THRESHOLD_M
 from longrun.core.geo.gpx import gpx_string, haversine_m
@@ -22,6 +27,20 @@ from longrun.core.models.request import LockedRange, TimeConstraints
 from longrun.core.models.verification import CheckResult
 
 GPX_NAMESPACE = "http://www.topografix.com/GPX/1/1"
+
+#: In scope 7.9's order, which is also their numbering.
+CHECK_NAMES = (
+    "valid_gpx",
+    "on_network",
+    "no_gaps",
+    "elevation_sane",
+    "no_illegal_ways",
+    "no_active_closures",
+    "distance_in_tolerance",
+    "no_dangerous_crossings",
+    "time_constraints",
+    "locks_intact",
+)
 
 #: Scope 7.9 check 3: a gap larger than this means the track is not continuous.
 MAX_POINT_GAP_M = 100.0
@@ -72,6 +91,81 @@ def check_1_valid_gpx(route: Route) -> CheckResult:
     if len(root.findall(f".//{{{GPX_NAMESPACE}}}trkpt")) != 2:
         offenders.append("the track did not survive being written")
     return _result(1, "valid_gpx", offenders)
+
+
+_POINT = frozenset(
+    "ele time magvar geoidheight name cmt desc src link sym type fix sat hdop vdop pdop "
+    "ageofdgpsdata dgpsid extensions".split()
+)
+_LINE = frozenset("name cmt desc src link number type extensions".split())
+
+#: What each GPX 1.1 element may hold (topografix.com/GPX/1/1/gpx.xsd). An element not named
+#: here holds text. `extensions` may hold anything, and is not looked into.
+_GPX_CHILDREN: dict[str, frozenset[str]] = {
+    "gpx": frozenset({"metadata", "wpt", "rte", "trk", "extensions"}),
+    "metadata": frozenset(
+        "name desc author copyright link time keywords bounds extensions".split()
+    ),
+    "author": frozenset({"name", "email", "link"}),
+    "copyright": frozenset({"year", "license"}),
+    "link": frozenset({"text", "type"}),
+    "wpt": _POINT,
+    "rtept": _POINT,
+    "trkpt": _POINT,
+    "rte": _LINE | {"rtept"},
+    "trk": _LINE | {"trkseg"},
+    "trkseg": frozenset({"trkpt", "extensions"}),
+}
+
+
+def check_1_gpx_file(path: Path) -> CheckResult:
+    """Valid GPX 1.1 XML, asked of a file somebody handed over.
+
+    `check_1_valid_gpx` reads back what this project would write, which says nothing about the
+    file a caller asked about: one with another version and made-up elements passed. Raises
+    `OSError` when there is no file to read.
+    """
+    try:
+        root = ElementTree.fromstring(path.read_bytes())
+    except ElementTree.ParseError as exc:
+        return _result(1, "valid_gpx", [f"does not parse as XML: {exc}"])
+    if root.tag != f"{{{GPX_NAMESPACE}}}gpx":
+        return _result(1, "valid_gpx", [f"the root element is {root.tag}, not a GPX 1.1 gpx"])
+
+    problems = []
+    if root.get("version") != "1.1":
+        problems.append(f'version is "{root.get("version")}", not "1.1"')
+    if not root.get("creator"):
+        problems.append("gpx has no creator")
+    problems += dict.fromkeys(_misplaced(root))
+    tracks = len(root.findall(f"{{{GPX_NAMESPACE}}}trk"))
+    unread = f"the file has {tracks} tracks, and only the first was checked"
+    return _result(1, "valid_gpx", problems, unread if tracks > 1 else None)
+
+
+def _misplaced(root: ElementTree.Element) -> Iterator[str]:
+    """Elements GPX 1.1 does not have where they are, and points with no usable position."""
+    prefix = f"{{{GPX_NAMESPACE}}}"
+    waiting = [root]
+    while waiting:
+        parent = waiting.pop()
+        name = parent.tag.removeprefix(prefix)
+        if name in ("wpt", "rtept", "trkpt"):
+            for key, most in (("lat", 90.0), ("lon", 180.0)):
+                try:
+                    good = abs(float(parent.get(key, ""))) <= most
+                except ValueError:
+                    good = False
+                if not good:
+                    yield f'a {name} has {key} "{parent.get(key)}"'
+        for child in parent:
+            if not isinstance(child.tag, str):
+                continue
+            kind = child.tag.removeprefix(prefix)
+            if child.tag == kind or kind not in _GPX_CHILDREN.get(name, frozenset()):
+                yield f"{kind} is not an element GPX 1.1 allows in {name}"
+            elif kind != "extensions":
+                waiting.append(child)
 
 
 def check_2_on_network(route: Route, snapped_distances_m: list[float] | None) -> CheckResult:
@@ -202,6 +296,69 @@ def check_9_time_constraints(
     return _result(9, "time_constraints", offenders)
 
 
+#: How finely the new line is searched for the locked one.
+_STEP_M = 5.0
+
+
+def _lost_at(original: Route, route: Route, lock: LockedRange, apart_m: float) -> float | None:
+    """Where in `lock` the new line stops running the old one in order, or `None` if it does not.
+
+    The locked points are followed one by one along the new line, never backwards and never
+    further than the old line went between them. Every place on the new line that could be the
+    current point is kept, since a line that crosses itself passes one more than once.
+
+    What comes before a lock or after it is free to change. When the lock is the whole route
+    there is no before or after, so the new line has to start and stop with it.
+    """
+    if len(original.points) < 2 or len(route.points) < 2:
+        return None
+    old = np.array([p.cum_dist_m for p in original.points])
+    end = min(lock.end_m, float(old[-1]))
+    inside = old[(old > lock.start_m) & (old < end)]
+    at = np.unique(np.concatenate([[lock.start_m], inside, [end]]))
+    wanted = _positions(original, at)
+
+    along = np.arange(0.0, route.length_m + _STEP_M, _STEP_M)
+    line = _positions(route, along)
+    scale = np.array([np.cos(np.radians(original.points[0].lat)), 1.0]) * 111_195.0
+
+    whole = lock.start_m <= apart_m and end >= old[-1] - apart_m
+    close = apart_m + _STEP_M
+
+    def near(place: np.ndarray, first: int, last: int) -> np.ndarray:
+        """Which samples from `first` to `last` are at `place`."""
+        gap = (line[first:last] - place) * scale
+        return np.flatnonzero(np.hypot(gap[:, 0], gap[:, 1]) <= close) + first
+
+    reached = near(wanted[0], 0, len(along))
+    if whole:
+        reached = reached[along[reached] <= close]
+    for index in range(1, len(wanted)):
+        if not len(reached):
+            return float(at[index - 1])
+        ahead = ceil((at[index] - at[index - 1] + 2 * apart_m) / _STEP_M)
+        found = near(wanted[index], reached[0], reached[-1] + ahead + 1)
+        # The furthest place already reached that is not past this one.
+        behind = np.searchsorted(reached, found, side="right") - 1
+        reached = found[(behind >= 0) & (found - reached[np.maximum(behind, 0)] <= ahead)]
+    if not len(reached):
+        return float(at[-1])
+    if whole and along[reached[-1]] < route.length_m - close:
+        return end
+    return None
+
+
+def _positions(route: Route, at: np.ndarray) -> np.ndarray:
+    """`[lon, lat]` at each distance along a route."""
+    along = [p.cum_dist_m for p in route.points]
+    return np.column_stack(
+        [
+            np.interp(at, along, [p.lon for p in route.points]),
+            np.interp(at, along, [p.lat for p in route.points]),
+        ]
+    )
+
+
 def check_10_locks_intact(
     route: Route, locked: list[LockedRange], original: Route | None
 ) -> CheckResult:
@@ -231,8 +388,9 @@ def check_10_locks_intact(
 
     diff = route_diff(original, route)
     spans = diff.spans
-    offenders = []
+    offenders: list[str] = []
     for lock in locked:
+        before = len(offenders)
         moved = [s for s in spans if s.start_m < lock.end_m and s.end_m > lock.start_m]
         if moved:
             worst = max(s.max_offset_m for s in moved)
@@ -247,4 +405,12 @@ def check_10_locks_intact(
             for new in diff.added
             if new.start_m < lock.end_m - SAME_LINE_M and new.end_m > lock.start_m + SAME_LINE_M
         )
+        # On the same streets is not the same run: a lap fewer, or the way back gone, leaves
+        # every locked point on the line.
+        lost = None if len(offenders) > before else _lost_at(original, route, lock, SAME_LINE_M)
+        if lost is not None:
+            offenders.append(
+                f"locked range {lock.start_m:.0f}-{lock.end_m:.0f} m is on the same streets and "
+                f"is not run the same way from {lost:.0f} m on"
+            )
     return _result(10, "locks_intact", offenders)

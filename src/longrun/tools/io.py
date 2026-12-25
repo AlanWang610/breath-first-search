@@ -7,9 +7,12 @@ flatten. A check that could not run is not a check that succeeded.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from longrun.tools.base import ToolSettings, read_route, start_of, unavailable
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.verification import CheckResult
 
 
 def register(server: Any, settings: ToolSettings) -> None:
@@ -63,10 +66,34 @@ def register(server: Any, settings: ToolSettings) -> None:
 
     @server.tool(name="gpx_verify", description="Scope 7.9: the ten checks.")
     def gpx_verify_tool(gpx_path: str, date: str, start: str = "07:00") -> dict[str, Any]:
+        from pathlib import Path
+
+        from longrun.core.geo.gpx import GpxError
+        from longrun.core.models.verification import CheckResult
         from longrun.core.plan.pipeline import score_once
+        from longrun.core.verify.checks import CHECK_NAMES, check_1_gpx_file
         from longrun.tools.base import scoring_context
 
-        route = read_route(gpx_path)
+        try:
+            valid = check_1_gpx_file(Path(gpx_path))
+        except OSError as exc:
+            return unavailable("gpx_verify", str(exc))
+        try:
+            route = read_route(gpx_path)
+        except GpxError as exc:
+            # A failed check and not an error: "this file is broken" is the answer asked for.
+            if valid.passed:
+                valid = valid.model_copy(update={"status": "failed", "offenders": [str(exc)]})
+            unread = "the file could not be read as a route"
+            return _report(
+                [
+                    valid,
+                    *(
+                        CheckResult(number=n, name=name, status="skipped", detail=unread)
+                        for n, name in enumerate(CHECK_NAMES[1:], start=2)
+                    ),
+                ]
+            )
         start_at = start_of(date, start)
         request = _request(start_at)
         with scoring_context(settings, route, start_at) as ctx:
@@ -74,16 +101,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         report = scored.verify
         if report is None:  # pragma: no cover - a pass always verifies
             return unavailable("gpx_verify", "the pass produced no verification report")
-        return {
-            "summary": report.summary(),
-            "passed": report.passed,
-            # Every check, in all three states. A caller that sees only failures cannot
-            # tell a check that ran clean from one that never ran - scope 12's subject.
-            "checks": [
-                {"number": c.number, "name": c.name, "status": c.status, "offenders": c.offenders}
-                for c in report.results
-            ],
-        }
+        # Check 1 is about the file that was handed over, and not about what it was read into.
+        return _report([valid, *report.results[1:]])
 
     @server.tool(
         name="imagery_tile",
@@ -220,6 +239,28 @@ def register(server: Any, settings: ToolSettings) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(drawn.png)
         return {**answer, "wrote": str(target)}
+
+
+def _report(checks: list[CheckResult]) -> dict[str, Any]:
+    from longrun.core.models.verification import VerifyReport
+
+    report = VerifyReport(results=checks)
+    return {
+        "summary": report.summary(),
+        "passed": report.passed,
+        # Every check, in all three states. A caller that sees only failures cannot
+        # tell a check that ran clean from one that never ran - scope 12's subject.
+        "checks": [
+            {
+                "number": c.number,
+                "name": c.name,
+                "status": c.status,
+                "offenders": c.offenders,
+                "detail": c.detail,
+            }
+            for c in checks
+        ],
+    }
 
 
 def _text(waypoint: dict[str, Any]) -> str | None:
