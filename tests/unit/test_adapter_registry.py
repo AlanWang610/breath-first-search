@@ -141,6 +141,12 @@ def test_matching_never_uses_a_lexical_prefix() -> None:
 # --- the fan-out, which is the budget story ---------------------------------
 
 
+def test_an_answer_carries_whose_data_it_was(registry_factory: Any) -> None:
+    modot = FakeAdapter(name="wzdx.modot", jurisdictions=("tiger:state:29",), source="wzdx_modot")
+    (answer,) = registry_factory(modot).fetch("closures", [KCMO], None, DAY).answers
+    assert answer.coverage("closures").providers == ("wzdx_modot",)
+
+
 def test_one_statewide_fetch_covers_every_jurisdiction_inside_it(registry_factory: Any) -> None:
     """`alerts.py`'s insight generalised: a WZDx feed is published per state, so asking it
     once per place crossed asks one question many times and pays HTTP for each."""

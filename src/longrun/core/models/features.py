@@ -220,6 +220,8 @@ class JurisdictionAnswer(BaseModel):
     #: The tier that answered. `None` means none did, which is not the same as tier 4.
     tier: Tier | None = None
     adapter: str | None = None
+    #: The `Adapter.source` of each adapter that answered.
+    providers: tuple[str, ...] = ()
     #: The coarser jurisdiction whose adapter covered this one. A state DOT's feed answers
     #: for every county and place inside it, and a sheet that left those blank would say
     #: the route crossed places nobody checked when in fact one fetch covered them all.
@@ -255,6 +257,7 @@ class JurisdictionAnswer(BaseModel):
             confidence=self.confidence,
             vintage=self.vintage,
             covered_by=self.covered_by,
+            providers=self.providers,
         )
 
 

@@ -526,6 +526,7 @@ class AdapterRegistry:
                 checked=True,
                 tier=min(int(a.tier) for a, _ in answered),  # type: ignore[arg-type]
                 adapter="; ".join(a.name for a, _ in answered),
+                providers=tuple(dict.fromkeys(a.source for a, _ in answered)),
                 covered_by=through if through != jurisdiction.id else None,
                 count=count,
                 vintage="; ".join(dict.fromkeys(r.vintage for _, r in answered if r.vintage))

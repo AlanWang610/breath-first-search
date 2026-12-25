@@ -38,6 +38,9 @@ class CoverageEntry(BaseModel):
     #: city inside it. Carried from `JurisdictionAnswer` since M17; it used to stop there, so
     #: the sheet could not say that one fetch had covered a dozen places.
     covered_by: str | None = None
+    #: Whose data it was, as `attribution.LICENCES` names them, when `source` is a scorer that
+    #: asked an adapter. Scope 14's credit is owed to these and not to `closures`.
+    providers: tuple[str, ...] = ()
 
     def __str__(self) -> str:
         """One line of the plan sheet's coverage section.

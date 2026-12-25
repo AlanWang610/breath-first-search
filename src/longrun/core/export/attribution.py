@@ -456,7 +456,8 @@ def unattributed(sources: list[str]) -> list[str]:
 def sources_of(plan: Plan) -> list[str]:
     """Every source a plan drew on: the ones it checked, and the photos a model was shown."""
     looked = ["usgs_national_map"] if plan.observations else []
-    return [entry.source for entry in plan.coverage.checked()] + looked
+    named = [s for entry in plan.coverage.checked() for s in entry.providers or (entry.source,)]
+    return named + looked
 
 
 def credits(plan: Plan) -> str:
@@ -466,7 +467,7 @@ def credits(plan: Plan) -> str:
     every drawn plan and every repaired one that had a ways layer. A runner's own GPX that
     nothing was matched to owes nothing, and this is then empty.
     """
-    sources = [entry.source for entry in plan.coverage.checked()]
+    sources = sources_of(plan)
     if plan.route.source != "imported":
         sources.append("osm")
     owed = [each for each in attributions_for(sources) if each.share_alike]
