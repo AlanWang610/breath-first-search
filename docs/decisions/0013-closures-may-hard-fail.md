@@ -225,8 +225,8 @@ Gate 2 compared one bearing of the route with one of the closure, at the one pla
 nearest. A run 138 m up that same North 12th Street that then turned off it crossed the closure's line at
 the corner, and it was the next street's bearing that was compared: a cross-street, and check 6 passed. So
 did a state's tier-1 feed, on a run 880 m along a shut street, and an L-shaped closure exactly under an
-L-shaped run. Missouri has Benton Boulevard shut for a bridge, and a run from one end of that to the other
-passed as well: at the one place compared, the drawn line steps from the pavement to the road.
+L-shaped run. Missouri has 270 m of Benton Boulevard shut for a bridge, and a run from one end of that to
+the other was read as crossing it: where the two come nearest, the line crosses the street for 12 m.
 
 **The two are compared every 2 m, wherever they are within 20 m of each other** (`_alongside.py`): the way
 the line goes there against the way the nearest piece of the closure does, within the same 30°. Either may
