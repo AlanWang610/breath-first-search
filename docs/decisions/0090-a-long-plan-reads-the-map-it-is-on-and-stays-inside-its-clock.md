@@ -110,8 +110,10 @@ only part of a run, that is the first thing under the flags, the first warning a
 terminal.
 
 **A round is priced by what a round takes**: the first by the first pass less what the plan now
-holds, and the rest by the slowest seen. 15 s are kept back for the write-up. A detour that
-runs out is set aside and the sheet does not say the kept line went unscored.
+holds - skylines, weather and the map beside the line - and the rest by the slowest seen, with a
+third to spare. The first has nothing to spare added, because it errs high: 46 s for what took 32 on
+82 km. 15 s are kept back for the write-up. A detour that runs out is set aside and the sheet does
+not say the kept line went unscored.
 
 **A detour asks for weather where the plan already has.** A place within 1 km of one an earlier
 line asked about uses that answer; an NWS cell is 2.5 km. A provider that twice does not answer
@@ -182,79 +184,105 @@ ground is the same; here the ground is not, so what is kept is the line.
 
 ## What was measured
 
-On 2026-12-25, on a 24-core machine that other work kept at a load of 17 to 39. Each run is a new
-process with an empty cache, every scorer on, the routers and PostGIS on the same machine. All
-exited 0, and the GPX, TCX and FIT each held the line's length.
+On 2026-12-25, with everything of that day merged, on a 24-core machine shared with other work. Each
+run is a new process with an empty cache, every scorer on, the routers and PostGIS on the same
+machine. All exited 0 inside 180 s, and the GPX, TCX and FIT each held the line's length. All three
+regions had buildings, places and timetables loaded; for an earlier table here Kansas City had none.
 
-| Run | Line | Wall | Peak memory | Rounds that moved it | External calls | Hard flags | Load |
-|---|---|---|---|---|---|---|---|
-| `kc-20-p2p` | 24.6 km | 134 s | 587 MB | 5 | 75 | 0 | 28-24 |
-| `kc-32-p2p` | 36.2 km | 60 s | 650 MB | 2 | 91 | 2 | 25-24 |
-| `kc-50-p2p`* | 39.8 km | 162 s | 784 MB | 4 | 83 | 3 | 35-32 |
-| `kc-80-p2p`* | 76.8 km | 156 s | 763 MB | 5 | 108 | 16 | 34-38 |
-| `kc-100-p2p`* | 103.6 km | 153 s | 737 MB | 5 | 155 | 24 | 39-28 |
-| `kc-20-loop` | 19.4 km | 71 s | 533 MB | 1 | 66 | 1 | 32-37 |
-| `kc-32-loop` | 31.0 km | 118 s | 571 MB | 3 | 63 | 2 | 37-28 |
-| `kc-50-loop` | 52.2 km | 140 s | 624 MB | 5 | 111 | 11 | 28-31 |
-| `kc-80-loop` | 80.4 km | 156 s | 876 MB | 3 | 163 | 42 | 31-30 |
-| `kc-100-loop` | 103.9 km | 161 s | 831 MB | 5 | 189 | 67 | 29-24 |
-| `pdx-20-p2p` | 20.0 km | 157 s | 643 MB | 3 | 68 | 3 | 26-22 |
-| `pdx-32-p2p` | 44.5 km | 136 s | 747 MB | 5 | 82 | 3 | 22-20 |
-| `pdx-50-p2p` | 67.0 km | 146 s | 862 MB | 3 | 83 | 18 | 20-24 |
-| `pdx-20-loop` | 21.0 km | 131 s | 682 MB | 5 | 67 | 5 | 24-24 |
-| `pdx-32-loop` | 32.9 km | 116 s | 696 MB | 5 | 93 | 4 | 24-21 |
-| `pdx-50-loop` | 52.4 km | 159 s | 810 MB | 4 | 141 | 6 | 21-18 |
-| `pdx-80-loop` | 74.1 km | 162 s | 882 MB | 3 | 145 | 45 | 17-22 |
-| `bay-80-p2p` | 83.0 km | 143 s | 1713 MB | 1 | 100 | 11 | 22-25 |
+| Run | Line | Wall | CPU | Peak memory | Rounds that moved it | External calls | Hard flags | Load |
+|---|---|---|---|---|---|---|---|---|
+| `kc-20-p2p` | 24.1 km | 167 s | 153 s | 711 MB | 4 | 73 | 0 | 32-36 |
+| `kc-32-p2p` | 34.5 km | 158 s | 146 s | 784 MB | 1 | 84 | 2 | 40-24 **high** |
+| `kc-50-p2p` | 39.8 km | 158 s | 143 s | 869 MB | 4 | 75 | 3 | 25-33 |
+| `kc-80-p2p` | 73.2 km | 156 s | 163 s | 894 MB | 4 | 98 | 31 | 25-17 |
+| `kc-100-p2p` | 94.9 km | 152 s | 152 s | 858 MB | 3 | 136 | 35 | 26-20 |
+| `kc-20-loop` | 19.3 km | 64 s | 62 s | 591 MB | 0 | 65 | 1 | 13-12 |
+| `kc-32-loop` | 30.9 km | 137 s | 134 s | 716 MB | 3 | 70 | 2 | 11-23 |
+| `kc-50-loop` | 52.4 km | 106 s | 101 s | 691 MB | 5 | 97 | 12 | 22-22 |
+| `kc-80-loop` | 81.2 km | 154 s | 157 s | 931 MB | 3 | 127 | 44 | 21-28 |
+| `kc-100-loop`* | 103.5 km | 157 s | 162 s | 957 MB | 5 | 179 | 72 | 16-14 |
+| `pdx-20-p2p`* | 19.6 km | 118 s | 115 s | 751 MB | 1 | 63 | 5 | 13-9 |
+| `pdx-32-p2p` | 44.1 km | 149 s | 147 s | 884 MB | 4 | 84 | 4 | 23-24 |
+| `pdx-50-p2p` | 67.5 km | 144 s | 134 s | 1020 MB | 3 | 73 | 20 | 33-26 |
+| `pdx-20-loop` | 21.0 km | 160 s | 158 s | 900 MB | 4 | 58 | 5 | 17-27 |
+| `pdx-32-loop` | 31.5 km | 120 s | 121 s | 919 MB | 5 | 86 | 3 | 19-14 |
+| `pdx-50-loop`* | 52.3 km | 161 s | 165 s | 1018 MB | 3 | 132 | 6 | 14-16 |
+| `pdx-80-loop` | 72.8 km | 145 s | 151 s | 1149 MB | 2 | 146 | 44 | 12-11 |
+| `bay-80-p2p`* | 81.9 km | 138 s | 132 s | 1370 MB | 0 | 97 | 12 | 16-12 |
 
-The starred rows include one change the rest do not, the one that let a detour cut back into the
-loop's own lock. The number in a name is a label for a point-to-point run and a target for a
-loop. The kcmetro region had no buildings, places or timetable loaded at the time, so its runs
-are lighter than they will be; the Bay Area had all three.
+Starred rows are the last code. The others are one change older: they read each stop's timetable by
+itself, which cost Portland the most. The number in a name is a label for a point-to-point run and a
+target for a loop. Some of Kansas City's speeds were wrong in the database at the time, so its hard
+flags will move.
 
-Four runs again later that day, with lines matched whole, dead ends told by the way they are on,
-and no line taken on less evidence (load 27 to 41). Each cue sheet was checked:
+**Load.** The wall time hardly shows it, because a plan stops improving when its clock says so. The
+rounds do. This machine usually has 15 to 39. Where it was 40 or more at either end the row says
+high, and its numbers are not the usual ones. Three rows were repeated:
 
-| Run | Line | Wall | Peak memory | Rounds that moved it | External calls | Hard flags |
+| Run | Line | Wall | CPU | Peak memory | Rounds that moved it | External calls | Hard flags | Load |
+|---|---|---|---|---|---|---|---|---|
+| `bay-80-p2p` | 81.9 km | 139 s | 121 s | 1136 MB | 0 | 95 | 12 | 61-47 **high** |
+| `bay-80-p2p` | 81.9 km | 139 s | 123 s | 1125 MB | 0 | 95 | 12 | 44-48 **high** |
+| `bay-80-p2p` | 81.9 km | 146 s | 132 s | 1127 MB | 0 | 95 | 12 | 44-52 **high** |
+| `bay-80-p2p` | 81.9 km | 160 s | 163 s | 1420 MB | 0 | 97 | 12 | 26-19 |
+| `pdx-50-loop` | 51.9 km | 163 s | 140 s | 1059 MB | 1 | 124 | 12 | 44-40 **high** |
+| `pdx-50-loop` | 51.9 km | 149 s | 133 s | 1053 MB | 1 | 124 | 12 | 39-39 |
+| `pdx-50-loop` | 52.1 km | 155 s | 146 s | 1038 MB | 2 | 128 | 9 | 40-31 **high** |
+| `pdx-50-loop` | 52.1 km | 149 s | 147 s | 1027 MB | 2 | 128 | 9 | 18-24 |
+| `pdx-50-loop`* | 52.3 km | 150 s | 154 s | 1028 MB | 3 | 130 | 6 | 11-16 |
+| `pdx-50-loop`* | 52.3 km | 156 s | 162 s | 1001 MB | 3 | 132 | 6 | 14-14 |
+| `kc-100-loop` | 98.7 km | 160 s | 143 s | 937 MB | 2 | 158 | 77 | 49-47 **high** |
+| `kc-100-loop` | 101.8 km | 168 s | 162 s | 942 MB | 3 | 168 | 74 | 37-36 |
+| `kc-100-loop` | 98.3 km | 152 s | 134 s | 914 MB | 1 | 155 | 80 | 40-43 **high** |
+| `kc-100-loop` | 103.0 km | 155 s | 162 s | 964 MB | 4 | 174 | 74 | 19-18 |
+
+At a load of about 40 the 50 km loop got 1 or 2 rounds and kept 9 to 12 hard flags. At 11 to 16 it
+got 3 and kept 6, partly by the last change: the code before it got 2 and kept 9 at 18 to 24.
+
+**The merges cost no round.** The code from before them, on the same data:
+
+| Run | Code | Wall | CPU | Rounds that moved it | Hard flags | Load |
 |---|---|---|---|---|---|---|
-| `kc-100-p2p` | 97.4 km | 157 s | 786 MB | 5 | 138 | 34 |
-| `kc-100-loop` | 103.4 km | 163 s | 818 MB | 5 | 181 | 68 |
-| `pdx-50-loop` | 52.4 km | 155 s | 830 MB | 1 | 140 | 12 |
-| `bay-80-p2p` | 82.2 km | 120 s | 1445 MB | 0 | 91 | 12 |
+| `bay-80-p2p` | before the merges | 150 s | 138 s | 0 | 12 | 26-26 |
+| `bay-80-p2p` | after | 138 s | 132 s | 0 | 12 | 16-12 |
+| `pdx-50-loop` | before the merges | 150 s | 151 s | 3 | 6 | 17-17 |
+| `pdx-50-loop` | after | 161 s | 165 s | 3 | 6 | 14-16 |
+| `kc-100-loop` | before the merges | 153 s | 148 s | 4 | 70 | 23-19 |
+| `kc-100-loop` | after | 157 s | 162 s | 5 | 72 | 16-14 |
 
-And again with every hour's weather, road-and-sidewalk dead ends trimmed and evidence compared by
-source and segment. The upper rows ran at the usual load, the lower ones on a machine with two to
-five times as much to do as it has cores:
+At first they had: crossings took three times as long at 80 km, and the 82 km run tried no way round
+with 50 s in hand. An index for the edges beside a signal, the map counted as held, and timetables
+read at once gave it back. No scorer, measurement or coverage entry was lost. The 82 km run now
+tries one way round and does not take it, because it trades one bad crossing for two hostile
+segments. At a load of 44 or more it still tries none.
 
-| Run | Line | Wall | Peak memory | Rounds that moved it | External calls | Hard flags | Load |
-|---|---|---|---|---|---|---|---|
-| `pdx-50-loop`, three times | 52.3 km | 151 to 160 s | 834 MB | 3 | 128 | 6 | 22-29 |
-| `kc-100-loop` | 103.4 km | 161 s | 817 MB | 5 | 181 | 68 | 30-31 |
-| `kc-100-p2p` | 97.2 km | 137 s | 764 MB | 4 | 132 | 36 | 34-46 |
-| `bay-80-p2p` | 82.2 km | **198 s** | 1348 MB | 0 | 71 | 12 | 53-119 |
-| `bay-80-p2p` | 82.2 km | 179 s | 1403 MB | 0 | 91 | 12 | 57-94 |
-| `kc-50-loop` | 51.0 km | 158 s | 574 MB | 2 | 83 | 12 | 93-124 |
-| `pdx-50-p2p` | 66.6 km | 152 s | 881 MB | 2 | 68 | 21 | 90 |
-| `pdx-50-loop` | 51.8 km | 169 s | 831 MB | 1 | 118 | 12 | 98-106 |
-| `kc-100-loop` | 99.1 km | 169 s | 757 MB | 2 | 160 | 77 | 90-107 |
+**"Find other ways"** on a stretch of a finished plan, at a load of 14 to 25, each line shown when it
+is scored:
 
-One run of these was late: `bay-80-p2p` took 198 s of its 180 when the load doubled under it, with
-two scorers not run and half the shade not worked out. Its sheet said all three.
+| Plan | First other way | All of them |
+|---|---|---|
+| 19 km loop, Kansas City | 12 to 13 s | 16 s for three, 19 s for two |
+| 21 km without hills, Portland, a stretch asked about before | 16 s | 26 s for three |
+| 21 km without hills, Portland, a new stretch | 18 to 22 s | 33 s for three, 23 s for one |
 
-An 80 km plan made again from its own cache took 139 s of CPU where it had taken 156, but the same
-160 s of wall time, with the load at 28 to 46. With hills avoided, which asks the router twice as much, `kc-20-p2p` took 157 s and `kc-32-loop` 130 s.
+At a load of 40 to 70 the Kansas City loop took 21 to 28 s. The Portland plan was not timed at such a
+load with this code.
+
+These are from before the tables above. An 80 km plan made again from its own cache took 139 s of CPU
+where it had taken 156, but the same 160 s of wall time, with the load at 28 to 46. With hills
+avoided, which asks the router twice as much, `kc-20-p2p` took 157 s and `kc-32-loop` 130 s.
 With every outside service hanging, a 30 km loop took 131 s, where it had taken 328 s.
 
 ## Consequences
 
 * A first plan in an area costs more than a second.
 * In a region smaller than the run, a loop misses its length. Portland's graph is 17 by 23 km, and
-  the best 80 km loop in it is 70 km, 74 km after the rounds. The sheet says so and check 7
+  the best 80 km loop in it is 71 km, 73 km after the rounds. The sheet says so and check 7
   fails; a wider region is the fix.
 * A long plan stops because of the clock, not because it has converged. Scope 8.2 expects 2 to 3
-  rounds; these made 1 to 5, and up to 67 hard flags are left at 100 km. Each is on the sheet.
+  rounds; these made 0 to 5, and up to 80 hard flags are left at 100 km. Each is on the sheet.
 * A machine twice as busy gets fewer rounds, and more hard flags left on the line for it. At four
-  times its cores an 80 km plan can also be late, by 18 s in the one run that was.
+  times its cores an 80 km plan was once late, by 18 s, on earlier code.
 
 ## Revisit when
 
