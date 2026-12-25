@@ -335,7 +335,11 @@ def _get_zones_at(args: dict[str, Any], headers: dict[str, str]) -> Any:
 
 
 def _get_zone(name: str, headers: dict[str, str]) -> Any:
-    return {"geometry": _get_json(f"{NWS_ROOT}/zones/{name}", {}, headers).get("geometry")}
+    geometry = _get_json(f"{NWS_ROOT}/zones/{name}", {}, headers).get("geometry") or {}
+    if not (geometry.get("coordinates") or geometry.get("geometries")):
+        # Raised, so that it is not kept for the month as a zone that is nowhere.
+        raise ValueError(f"NWS gives no outline of {name}")
+    return {"geometry": geometry}
 
 
 # --- where on the line -----------------------------------------------------------------------
@@ -438,6 +442,8 @@ def _zones_along(
                 for kind in (each for each in kinds if _is_of(name, each)):
                     left[kind] = without(left[kind], line.inside(found["geometry"]))
 
+    #: The zones NWS names for a place on the line. It is in them whatever an outline says.
+    named: set[str] = set()
     left: dict[str, list[Span]] = {kind: [line.whole] for kind in kinds}
     unread: list[Unread] = []
     # Another line of this plan has asked already, and what it asked settles most of this one.
@@ -454,6 +460,8 @@ def _zones_along(
         said = ask_at(at)
         for part, place, zones in zip(parts, at, said, strict=True):
             why = zones if isinstance(zones, str) else None
+            if why is None:
+                named.update(n for n in zones["zones"] if n in known)
             if why is None and place not in asked:
                 asked.append(place)
             if why is None:
@@ -474,7 +482,7 @@ def _zones_along(
         left[kind] = without([line.whole], inside)
     nowhere = joined([span for spans in left.values() for span in spans])
     rest = [replace(each, span=s) for each in unread for s in shared([each.span], nowhere)]
-    return sorted(name for name, spans in held.items() if spans), _together(rest)
+    return sorted(named | {name for name, spans in held.items() if spans}), _together(rest)
 
 
 def _is_of(name: str, kind: str) -> bool:
@@ -619,16 +627,22 @@ def route_alerts(
     if today is not None and (why := _cannot_know(day, until, today)):
         return RouteAlerts(unknown=why)
 
-    alerts = parse_alerts(payload)
     line = _Line(route)
-    named = {zone.partition("/")[0] for a in alerts if a.shape is None for zone in a.zones}
-    zones, unread = _zones_along(line, ctx, day, sorted(named | {LAND}), headers)
-    on_line = []
-    for alert in alerts:
-        if alert.shape is not None:
-            if line.inside(alert.shape):
+    on_line: list[Alert] = []
+    for_zones: list[Alert] = []
+    for alert in parse_alerts(payload):
+        try:
+            if alert.shape is None:
+                for_zones.append(alert)
+            elif line.inside(alert.shape):
                 on_line.append(replace(alert, zones=()))
-        elif here := tuple(zone for zone in zones if zone in alert.zones):
+        except Exception:  # noqa: BLE001 - whatever shapely makes of it, it is no outline
+            # It names its zones as well, and one bad ring must not lose every other warning.
+            for_zones.append(alert)
+    named = {zone.partition("/")[0] for alert in for_zones for zone in alert.zones}
+    zones, unread = _zones_along(line, ctx, day, sorted(named | {LAND}), headers)
+    for alert in for_zones:
+        if here := tuple(zone for zone in zones if zone in alert.zones):
             on_line.append(replace(alert, zones=here))
     old = _old(ctx, args, day)
     return RouteAlerts(

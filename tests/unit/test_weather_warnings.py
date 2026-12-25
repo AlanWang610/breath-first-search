@@ -238,6 +238,27 @@ def test_nobody_answering_is_not_a_clear_day(weather: Weather) -> None:
     assert check.status == "skipped" and "HTTP 500" in str(check.detail)
 
 
+def test_the_skip_gives_the_reason_the_warnings_have_and_no_other_of_the_scorers() -> None:
+    from longrun.core.models.coverage import CoverageEntry
+    from longrun.core.verify.runner import _weather
+
+    silent = CoverageEntry(
+        source="hazards", kind="warnings", checked=False, reason="NWS did not answer again"
+    )
+    result = ScorerResult(
+        name="hazards",
+        coverage=[silent],
+        carried_from=START,
+        not_renewed="no ways layer; NWS is down",
+    )
+    assert _weather([result]) == (
+        [],
+        "flood and red-flag warnings were not looked up: NWS did not answer again",
+    )
+    alone = result.model_copy(update={"coverage": []})
+    assert "no ways layer; NWS is down" in str(_weather([alone]))
+
+
 def test_a_plan_nobody_scored_hazards_for_has_no_such_check() -> None:
     from longrun.core.models.plan import PlanRequest
 
@@ -451,8 +472,46 @@ def test_a_drawn_warning_is_found_with_no_word_of_zones(
     nws.down = (down,)
     nws.say(_said(), shape=_box(WEST - 1, EAST + 1))
     found = _find(tmp_path)
-    assert _events(found) == ["Flood Warning"] and not found.zones
+    assert _events(found) == ["Flood Warning"]
+    assert found.zones == (("forecast/CAZ006",) if down == "/zones/" else ()), "a name, no outline"
     assert [each.span for each in found.unread] == [(0.0, 2000.0)]
+
+
+@pytest.mark.parametrize(
+    "outline",
+    [None, {"type": "GeometryCollection", "geometries": []}, _box(EAST + 0.1, EAST + 0.2)],
+    ids=["none", "empty", "beside the line"],
+)
+def test_a_zone_nws_names_for_the_line_is_the_lines_whatever_its_outline(
+    tmp_path: Path, nws: Nws, monkeypatch: pytest.MonkeyPatch, outline: dict[str, Any] | None
+) -> None:
+    """The warning was dropped, with the ground called read and check 12 passed."""
+    nws.zones = ONE_ZONE | {"fire/COZ216": (WEST - 1, EAST + 1)}
+    asked = nws._get
+
+    def get(url: str, params: dict[str, Any], headers: dict[str, str]) -> Any:
+        said = asked(url, params, headers)
+        return {"geometry": outline} if url.endswith("fire/COZ216") else said
+
+    monkeypatch.setattr(alerts, "_get_json", get)
+    nws.say(_in("fire/COZ216", event="Red Flag Warning"))
+    assert _events(_find(tmp_path)) == ["Red Flag Warning"]
+    nws.say(_in("fire/COZ999", event="Red Flag Warning"))
+    found = _find(tmp_path)
+    # With an outline elsewhere, every stretch was asked about and is in the zone it was named.
+    assert not found.alerts and bool(found.unread) == (outline is None or "geometries" in outline)
+
+
+def test_a_warning_with_a_broken_outline_is_its_zones_and_loses_no_other(
+    tmp_path: Path, nws: Nws
+) -> None:
+    broken = {"type": "Polygon", "coordinates": [[[WEST, 37.0], [EAST, 37.0]]]}
+    here, elsewhere = _in(*ONE_ZONE), _in("forecast/XXZ001")
+    nws.say(here, elsewhere, shape=broken)
+    nws.alerts.append(
+        {"geometry": _box(WEST - 1, EAST + 1), "properties": _said("Flash Flood Warning")}
+    )
+    assert sorted(_events(_find(tmp_path))) == ["Flash Flood Warning", "Flood Warning"]
 
 
 def test_a_bridge_over_the_bay_is_nobodys_gap(tmp_path: Path, nws: Nws) -> None:
@@ -638,9 +697,11 @@ def test_a_plan_made_online_knows_what_day_it_is_made(tmp_path: Path) -> None:
             assert ctx.made_on == made_on and (ctx.made_at is None) == offline
 
 
+@pytest.mark.parametrize("named", [False, True])
 def test_a_plan_made_offline_from_ones_own_cache_is_made_today(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool
 ) -> None:
+    """Also when `--cache` names that cache, by another way to it."""
     from longrun.core.models.plan import SnapshotPins
     from longrun.runtime import open_context
 
@@ -652,6 +713,7 @@ def test_a_plan_made_offline_from_ones_own_cache_is_made_today(
         start_at=START,
         profile=load_defaults(),
         offline=True,
+        cache_path=tmp_path / ".." / tmp_path.name / "cache.sqlite" if named else None,
     ) as ctx:
         assert ctx.made_on == TODAY and ctx.made_at is not None
 
