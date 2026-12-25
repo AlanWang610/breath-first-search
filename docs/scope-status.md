@@ -226,11 +226,11 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 8.1 step 1 parse | person | `kc-say` replayed; form, flags and request file need no model |
 | 8.1 step 2 history, profile, notes | met | HIST, EDIT |
 | 8.1 steps 3-5 draw, pace, score | met | BOS, FIX |
-| 8.1 step 6 alternatives, locks, 5 rounds | met | BOS and FIX tried several stretches each. Longer lines get theirs too, and a way round costs no more metres than it takes off the road (ADR 0097) |
+| 8.1 step 6 alternatives, locks, 5 rounds | met | BOS and FIX tried several stretches each. Longer lines get theirs too, and past the run's tolerance a way round adds no more than the hard-flagged ground it takes off is worth, a dangerous place counting at least 200 m; what is left for distance is a warning (ADR 0097) |
 | 8.1 step 6 conflicts put to the user | changed | ADR 0067 |
 | 8.1 step 7 sweep before the last round | met | REQ |
 | 8.1 step 8 imagery | person | built, `agent/spot_check.py` (ADR 0083), and never run with a real model; the manifest says it was skipped |
-| 8.1 step 9 verify and go back | met | the loop picks a failing check's stretch (`test_loop.py`) |
+| 8.1 step 9 verify and go back | met | the loop picks a failing check's stretch (`test_loop.py`); a way round a dangerous crossing (check 8) is weighed like any other (ADR 0097) |
 | 8.1 step 10 outputs | met | section 9 |
 | 8.2 1.0 to 40%, then up to 2.0; heat to 1.5; not legality | test | `test_arbitrate.py` |
 | 8.2 Settles in 2-3 rounds | **no** | item 2 above |
