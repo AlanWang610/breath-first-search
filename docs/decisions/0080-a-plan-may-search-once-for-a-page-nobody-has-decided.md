@@ -46,7 +46,11 @@ jurisdiction's own page and reads one.**
   can start a heading on the sheet.
 - **Every redirect is checked**, not only the first address: https, no credentials, and a host
   whose every address is public. The connection goes to the address that was checked, under the
-  host's own certificate name. So tier 4 ignores a proxy set in the environment.
+  host's own certificate name. A proxy set in the environment is given that address and never
+  the name, and `SSL_CERT_FILE` and `SSL_CERT_DIR` say whose certificates are trusted. A proxy
+  that allows connections by name only will refuse these pages, and the sheet says why.
+- **Every checked address is tried**, sharing one connection timeout, so a host whose first
+  address cannot be reached from here is still read at its second.
 
 ## Not verified
 

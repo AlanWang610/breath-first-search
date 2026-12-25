@@ -45,7 +45,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, fetch
+from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, args_hash, fetch
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.routing import CueSheet
 from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavailable
@@ -137,8 +137,10 @@ class CachedRouter:
         self.budget = budget
         #: The graph identity, from `SnapshotPins`. A route is a function of the graph it
         #: was drawn on, so two graphs must not share a key. `None` records "unpinned",
-        #: which is honest and still distinct from any pinned value.
+        #: which is honest and still distinct from any pinned value - and the same for every
+        #: city's router, so an unpinned answer is reused by this router and by no other.
         self.graph = graph
+        self._asked: set[str] = set()
 
     # -- the three protocol methods -------------------------------------------
 
@@ -262,15 +264,22 @@ class CachedRouter:
             "ids": WAY_IDS_BY,
         }
 
+        # An outage and another city's router leave a track as unmatched as a track nothing
+        # comes near, and recorded they would leave it so for good.
+        ask = getattr(self.inner, "match_ids", self.inner.map_match)
+
         def producer() -> Any:
             self.budget.spend_api_call()
-            matched, way_ids = self.inner.map_match(track)
+            matched, way_ids = ask(track)
             return {
                 "points": [[p.lon, p.lat] for p in matched.points],
                 "way_ids": list(way_ids),
             }
 
-        payload = fetch(self.cache, MATCH_TOOL, args, STATIC_DAY, producer)
+        try:
+            payload = self._fetch(MATCH_TOOL, args, producer)
+        except RouterUnavailable:
+            return track, [None] * len(track.points)
         points = payload.get("points") or []
         if len(points) < 2:
             return track, [None] * len(track.points)
@@ -304,19 +313,17 @@ class CachedRouter:
             path = self.inner.match_path(track)
             return {key: path[key] for key in ("points", "instructions") if key in path}
 
-        return cue_sheet_of(fetch(self.cache, MATCH_TOOL, args, STATIC_DAY, producer))
+        return cue_sheet_of(self._fetch(MATCH_TOOL, args, producer))
 
     def encoded_values(self) -> frozenset[str]:
-        """Recorded for a pinned graph. An unpinned one is asked each time: a graph rebuilt
-        with slopes would otherwise be remembered as one without."""
+        """Recorded for a pinned graph. An unpinned one is asked again by every router: a graph
+        rebuilt with slopes would otherwise be remembered as one without."""
 
         def producer() -> Any:
             self.budget.spend_api_call()
             return sorted(self.inner.encoded_values())
 
-        if self.graph is None and not getattr(self.cache, "offline", False):
-            return frozenset(producer())
-        return frozenset(fetch(self.cache, INFO_TOOL, {"graph": self.graph}, STATIC_DAY, producer))
+        return frozenset(self._fetch(INFO_TOOL, {"graph": self.graph}, producer))
 
     # -- the one door ----------------------------------------------------------
 
@@ -325,6 +332,18 @@ class CachedRouter:
         self.budget.spend_api_call()
         paths = self.inner.paths(body, waypoints)
         return list(paths)
+
+    def _fetch(self, tool: str, args: dict[str, Any], producer: Any, *, fresh: bool = False) -> Any:
+        """`fetch`, asking again for an answer whose graph nobody recorded.
+
+        `graph: null` is the key every unpinned router shares, so one recorded by another was
+        drawn on who knows which city. It is still recorded, for a replay with no router.
+        """
+        key = f"{tool}:{args_hash(args)}"
+        fresh = fresh or (self.graph is None and key not in self._asked)
+        value = fetch(self.cache, tool, args, STATIC_DAY, producer, fresh=fresh)
+        self._asked.add(key)
+        return value
 
     def _paths(
         self,
@@ -338,15 +357,22 @@ class CachedRouter:
             try:
                 return {"paths": producer()}
             except NoRouteError as exc:
+                if exc.elsewhere(waypoints):
+                    raise  # another city's router, whatever graph this one was said to be
                 return {"paths": [], "no_route": exc.detail or str(exc)}
 
-        payload = fetch(self.cache, ROUTE_TOOL, args, STATIC_DAY, answer)
-        paths = payload.get("paths") or []
-        if not paths:
-            raise no_route(
+        payload = self._fetch(ROUTE_TOOL, args, answer)
+        if not payload.get("paths"):
+            refusal = no_route(
                 waypoints, payload.get("no_route") or "the recorded answer holds no paths"
             )
-        return list(paths)
+            if getattr(self.cache, "offline", False) or not refusal.elsewhere(waypoints):
+                raise refusal
+            # Another city's refusal, recorded before those were left out: asked again.
+            payload = self._fetch(ROUTE_TOOL, args, answer, fresh=True)
+            if not payload.get("paths"):
+                raise no_route(waypoints, payload.get("no_route") or "the router gave no paths")
+        return list(payload["paths"])
 
 
 def route_args(

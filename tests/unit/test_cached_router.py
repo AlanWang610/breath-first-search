@@ -15,7 +15,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+import respx
 
 from longrun.core.data.cache import STATIC_DAY, CacheMiss, SqliteCache, args_hash
 from longrun.core.models.context import Budget
@@ -28,7 +30,12 @@ from longrun.core.routing.cached import (
     _rounded_track,
     route_args,
 )
-from longrun.core.routing.graphhopper import FOOT_PROFILE, route_body
+from longrun.core.routing.graphhopper import (
+    FOOT_PROFILE,
+    GraphHopperRouter,
+    no_route,
+    route_body,
+)
 
 FERRY = LatLon(lat=37.7955, lon=-122.3937)
 DEYOUNG = LatLon(lat=37.7715, lon=-122.4686)
@@ -370,3 +377,94 @@ def test_what_a_graph_holds_is_recorded_for_that_graph_and_not_for_an_unnamed_on
         router = CachedRouter(engine, cache, Budget(), graph=graph)
         assert router.encoded_values() == {"average_slope"}
         assert engine.asked == asked
+
+
+# --- another city's router ----------------------------------------------------
+
+#: Portland's graph, refusing two points in San Francisco, in GraphHopper's own words.
+PORTLAND = (
+    "Point 0 is out of bounds: 37.7955,-122.3937, the bounds are: "
+    "-122.774534,-122.5504656,45.467067,45.671753,1.9,388.8"
+)
+NEAR = "Point 1 is out of bounds: 37.7715,-122.4686, the bounds are: -122.45,-122.3,37.7,37.9,0,9"
+
+
+@pytest.mark.parametrize("graph", ["graph-a", None])
+def test_another_citys_refusal_is_not_remembered_as_this_ones(
+    cache: Any, graph: str | None
+) -> None:
+    """Kansas City's router went on refusing with Portland's edges after one wrong request."""
+    wrong = FakeEngine(fail=no_route([FERRY, DEYOUNG], PORTLAND))
+    with pytest.raises(NoRouteError):
+        CachedRouter(wrong, cache, Budget(), graph=graph).route([FERRY, DEYOUNG])
+    assert CachedRouter(FakeEngine(), cache, Budget(), graph=graph).route([FERRY, DEYOUNG]).points
+
+
+def test_one_recorded_before_that_was_checked_is_asked_again(cache: Any, tmp_path: Path) -> None:
+    body = route_body([FERRY, DEYOUNG], FOOT_PROFILE)
+    key = args_hash(route_args(body, [FERRY, DEYOUNG], "graph-a"))
+    cache.put(ROUTE_TOOL, key, STATIC_DAY, {"paths": [], "no_route": PORTLAND})
+    with SqliteCache(tmp_path / "routes.sqlite", offline=True) as replay:
+        with pytest.raises(NoRouteError):
+            CachedRouter(FakeEngine(), replay, Budget(), graph="graph-a").route([FERRY, DEYOUNG])
+    engine = FakeEngine()
+    for _ in range(2):
+        assert CachedRouter(engine, cache, Budget(), graph="graph-a").route([FERRY, DEYOUNG])
+    assert engine.calls == 1
+
+
+def test_a_point_past_the_edge_of_the_right_graph_is_still_recorded(cache: Any) -> None:
+    """The search for a loop asks past the edge on purpose, and a golden replays the refusal."""
+    engine = FakeEngine(fail=no_route([FERRY, DEYOUNG], NEAR))
+    for _ in range(2):
+        with pytest.raises(NoRouteError) as refused:
+            CachedRouter(engine, cache, Budget(), graph="graph-a").route([FERRY, DEYOUNG])
+        assert refused.value.bounds == (-122.45, 37.7, -122.3, 37.9)
+    assert engine.calls == 1
+
+
+def test_an_answer_from_an_unnamed_graph_is_this_routers_only(cache: Any, tmp_path: Path) -> None:
+    """Every router nobody pinned shares one key, and the next one may be another city's."""
+    first, second = FakeEngine(), FakeEngine()
+    router = CachedRouter(first, cache, Budget(), graph=None)
+    router.route([FERRY, DEYOUNG])
+    router.route([FERRY, DEYOUNG])
+    CachedRouter(second, cache, Budget(), graph=None).route([FERRY, DEYOUNG])
+    assert (first.calls, second.calls) == (1, 1)
+    with SqliteCache(tmp_path / "routes.sqlite", offline=True) as replay:
+        assert CachedRouter(FakeEngine(), replay, Budget(), graph=None).route([FERRY, DEYOUNG])
+
+
+@pytest.mark.parametrize("fault", ["down", "busy", "another city", "no match"])
+@respx.mock
+def test_only_the_graphs_own_no_match_is_remembered(cache: Any, fault: str) -> None:
+    """An outage was recorded as a line with no ways, and read back so when it was over."""
+    here = [-122.6, 37.6, -122.3, 37.9]
+    respx.get("http://r.test/info").respond(
+        json={"bbox": [-122.7, 45.4, -122.5, 45.7] if fault == "another city" else here}
+    )
+    match = respx.post(url__startswith="http://r.test/match")
+    if fault == "down":
+        match.mock(side_effect=httpx.ConnectError("refused"))
+    else:
+        match.respond(503 if fault == "busy" else 400, json={"message": "Sequence is broken"})
+    broken = CachedRouter(GraphHopperRouter("http://r.test"), cache, Budget(), graph="graph-a")
+    track = _track()
+    assert set(broken.map_match(track)[1]) == {None}
+    engine = FakeEngine()
+    _, ids = CachedRouter(engine, cache, Budget(), graph="graph-a").map_match(track)
+    remembered = fault == "no match"
+    assert engine.matches == (0 if remembered else 1)
+    assert set(ids) == {None if remembered else 7}
+
+
+@respx.mock
+def test_the_wrong_router_is_named(cache: Any) -> None:
+    respx.get("http://r.test/info").respond(json={"bbox": [-122.7, 45.4, -122.5, 45.7]})
+    respx.post("http://r.test/route").respond(400, json={"message": PORTLAND})
+    respx.post(url__startswith="http://r.test/match").respond(400, json={"message": "broken"})
+    router = CachedRouter(GraphHopperRouter("http://r.test"), cache, Budget(), graph="graph-a")
+    for ask in (lambda: router.route([FERRY, DEYOUNG]), lambda: router.match_cues(_track())):
+        with pytest.raises(NoRouteError, match=r"router at http://r\.test is another area's"):
+            ask()
+    assert cache.keys() == []

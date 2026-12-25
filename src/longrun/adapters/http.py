@@ -23,7 +23,9 @@ from __future__ import annotations
 import ipaddress
 import json
 import socket
+import ssl
 from typing import TYPE_CHECKING, Any
+from urllib.request import getproxies, proxy_bypass
 
 if TYPE_CHECKING:  # pragma: no cover
     import httpx
@@ -142,35 +144,111 @@ def get_public_bytes(
     Every hop is checked, not only the first: https, no credentials, and a host whose every
     address is public. **The connection then goes to an address that was checked**, with the
     host's name kept for the certificate, because a name resolved a second time by the client
-    may answer differently - which is how a public name is pointed at a private machine.
+    may answer differently - which is how a public name is pointed at a private machine. A
+    proxy from the environment is told the address too, never the name, for the same reason.
+
+    Each address is tried in turn, as a client left to itself would: a host with an IPv6
+    address first is otherwise unreadable from a network that has no IPv6.
     """
     import httpx
 
-    # `trust_env=False`: a proxy from the environment would connect to somewhere unchecked.
-    with httpx.Client(timeout=timeout_s, follow_redirects=False, trust_env=False) as client:
-        for _ in range(MAX_REDIRECTS + 1):
-            here = httpx.URL(url)
-            address = public_address(here)
-            with client.stream(
-                "GET",
-                here.copy_with(host=address),
-                headers={"Host": here.netloc.decode("ascii")},
-                extensions={"sni_hostname": here.raw_host.decode("ascii")},
-            ) as response:
-                if not response.has_redirect_location:
-                    if response.is_error:
-                        # Named by its host: the request's own URL holds the address.
-                        raise FeedRefused(response.status_code, f"{here.host}{here.path}")
-                    return _body(response, ctx, max_bytes)
-                url = str(here.join(response.headers["location"]))
-            # Cookies would be kept by address, not by name, and none is wanted.
-            client.cookies.clear()
-            ctx.budget.check_deadline()
+    for _ in range(MAX_REDIRECTS + 1):
+        here = httpx.URL(url)
+        addresses = public_addresses(here)
+        for address in addresses:
+            try:
+                got = _public_hop(here, address, ctx, timeout_s, len(addresses), max_bytes)
+                break
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ProxyError):
+                ctx.budget.check_deadline()
+                if address == addresses[-1]:
+                    raise
+        if isinstance(got, tuple):
+            return got
+        url = got
+        ctx.budget.check_deadline()
     raise UnsafeAddress(f"more than {MAX_REDIRECTS} redirects")
 
 
-def public_address(url: httpx.URL) -> str:
-    """An address to reach this URL at, or `UnsafeAddress` naming what is wrong with it.
+def _public_hop(
+    here: httpx.URL,
+    address: str,
+    ctx: AdapterContext,
+    timeout_s: float,
+    tries: int,
+    max_bytes: int,
+) -> tuple[bytes, str] | str:
+    """One request to one checked address: the page, or where it says to look instead."""
+    import httpx
+
+    # A client each, so no connection or cookie of one host is kept for the next, which may
+    # share its address. `trust_env=False` because what is trusted is given here: httpx would
+    # hand a proxy the address and then hold the certificate to it.
+    name = here.raw_host.decode("ascii")
+    with (
+        httpx.Client(
+            timeout=httpx.Timeout(timeout_s, connect=timeout_s / tries),
+            follow_redirects=False,
+            trust_env=False,
+            verify=_certificates_for(name),
+            proxy=_proxy_for(here),
+        ) as client,
+        client.stream(
+            "GET",
+            here.copy_with(host=address),
+            headers={"Host": here.netloc.decode("ascii")},
+            extensions={"sni_hostname": name},
+        ) as response,
+    ):
+        if response.has_redirect_location:
+            return str(here.join(response.headers["location"]))
+        if response.is_error:
+            # Named by its host: the request's own URL holds the address.
+            raise FeedRefused(response.status_code, f"{here.host}{here.path}")
+        return _body(response, ctx, max_bytes)
+
+
+def _certificates_for(name: str) -> ssl.SSLContext:
+    """The certificates httpx would trust, for a server that must be `name`.
+
+    `SSL_CERT_FILE` and `SSL_CERT_DIR` are honoured, as every other request here honours them:
+    a network that inspects its traffic is one where nothing else will verify. The name is
+    held by the context because through a proxy httpcore checks the certificate against the
+    address it connected to, and does not read `sni_hostname`.
+    """
+    import httpx
+
+    class Named(ssl.SSLContext):
+        def wrap_socket(self, sock: Any, *args: Any, **kwargs: Any) -> ssl.SSLSocket:
+            return super().wrap_socket(sock, *args, **{**kwargs, "server_hostname": name})
+
+        def wrap_bio(self, *args: Any, **kwargs: Any) -> ssl.SSLObject:
+            return super().wrap_bio(*args, **{**kwargs, "server_hostname": name})
+
+    trusted = httpx.create_ssl_context()
+    trusted.__class__ = Named
+    return trusted
+
+
+def _proxy_for(url: httpx.URL) -> httpx.Proxy | None:
+    """The proxy the environment names for this host, or `None` for a direct connection."""
+    import httpx
+
+    proxies = getproxies()
+    named = proxies.get("https") or proxies.get("all")
+    if not named or proxy_bypass(url.host):
+        return None
+    proxy = httpx.URL(named if "://" in named else f"http://{named}")
+    if proxy.scheme not in ("http", "https"):
+        # Said rather than gone round: a direct connection is not what was asked for.
+        raise httpx.UnsupportedProtocol(f"a {proxy.scheme} proxy cannot be used for a page")
+    return httpx.Proxy(
+        proxy, ssl_context=httpx.create_ssl_context() if proxy.scheme == "https" else None
+    )
+
+
+def public_addresses(url: httpx.URL) -> list[str]:
+    """Every address to reach this URL at, or `UnsafeAddress` naming what is wrong with it.
 
     One private address among several refuses the host: which one a client picks is chance.
     """
@@ -182,10 +260,10 @@ def public_address(url: httpx.URL) -> str:
         found = socket.getaddrinfo(url.host, url.port or 443, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError) as exc:
         raise UnsafeAddress(f"{url.host} could not be resolved") from exc
-    addresses = [str(entry[4][0]) for entry in found]
+    addresses = list(dict.fromkeys(str(entry[4][0]) for entry in found))
     if not addresses or not all(is_public(address) for address in addresses):
         raise UnsafeAddress(f"{url.host} is not a public address")
-    return addresses[0]
+    return addresses
 
 
 #: IPv6 ranges that carry an IPv4 address inside them, and how far down it sits.
@@ -222,5 +300,5 @@ __all__ = [
     "get_json",
     "get_public_bytes",
     "is_public",
-    "public_address",
+    "public_addresses",
 ]

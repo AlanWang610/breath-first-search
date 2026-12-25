@@ -513,6 +513,15 @@ class GraphHopperRouter:
         enabled returns the track unchanged with no ids, which is what `NullRouter` does —
         an unmatched route is still scoreable from geometry alone.
         """
+        try:
+            return self.match_ids(track)
+        except RouterUnavailable:
+            return track, [None] * len(track.points)
+
+    def match_ids(self, track: Route) -> tuple[Route, list[int | None]]:
+        """`map_match`, raising `RouterUnavailable` when it was not this ground's graph that
+        answered: nothing did, or another city's router. The fall-back reads the same either
+        way, and only the graph's own "no match" is worth remembering."""
         path = self._match(track, ("osm_way_id",))
         if path is None:
             return track, [None] * len(track.points)
@@ -547,7 +556,7 @@ class GraphHopperRouter:
         )
 
     def _match(self, track: Route, details: Sequence[str]) -> dict[str, Any] | None:
-        """One `POST /match`, or `None` when the server has no match to give."""
+        """One `POST /match`, or `None` when this ground's graph has no match to give."""
         import httpx
 
         from longrun.core.geo.gpx import gpx_string
@@ -569,16 +578,21 @@ class GraphHopperRouter:
                 },
                 timeout=self.timeout_s,
             )
-            response.raise_for_status()
+            if response.status_code >= 400:
+                raise self._refused(response, track.points, says_edges=False)
             paths = response.json().get("paths") or []
-        except CacheMiss:
+        except NoRouteError as exc:
+            if exc.elsewhere(track.points):
+                raise RouterUnavailable(str(exc)) from exc
+            return None
+        except (CacheMiss, RouterUnavailable):
             # Never swallowed. `CacheMiss` is a `LookupError`, so the bare handler below
             # would turn an offline miss into a silent fall-back to geometric snapping -
             # a wrong answer that looks exactly like a right one, in the one place the
             # whole cassette design exists to make loud. Scope 4.4's rule, and M5.4's.
             raise
-        except Exception:  # noqa: BLE001 - matching is optional, geometry is not
-            return None
+        except Exception as exc:  # matching is optional, so `map_match` falls back
+            raise RouterUnavailable(f"no match from GraphHopper at {self.url}: {exc}") from exc
         return dict(paths[0]) if paths else None
 
     def match_cues(self, track: Route) -> CueSheet:
@@ -614,7 +628,7 @@ class GraphHopperRouter:
             raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
         ends = [LatLon(lat=p.lat, lon=p.lon) for p in (track.points[0], track.points[-1])]
         if response.status_code >= 400:
-            raise _routing_error(response, ends)
+            raise self._refused(response, track.points, says_edges=False)
         paths = response.json().get("paths") or []
         if not paths:
             raise NoRouteError(
@@ -654,11 +668,47 @@ class GraphHopperRouter:
             raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
 
         if response.status_code >= 400:
-            raise _routing_error(response, waypoints)
+            raise self._refused(response, waypoints)
         paths = response.json().get("paths") or []
         if not paths:
             raise NoRouteError(waypoints[0], waypoints[-1], detail="the router returned no paths")
         return list(paths)
+
+    def _refused(
+        self, response: Any, points: Sequence[LatLon | RoutePoint], *, says_edges: bool = True
+    ) -> Exception:
+        """`_routing_error`, naming this router when it serves none of the ground asked about.
+
+        `/route` says where its graph ends and `/match` only that the track is broken, so a
+        refusal without edges is checked against `/info`.
+        """
+        ends = [LatLon(lat=p.lat, lon=p.lon) for p in (points[0], points[-1])]
+        error = _routing_error(response, ends)
+        if not isinstance(error, NoRouteError):
+            return error
+        if error.bounds is None and not says_edges:
+            error.bounds = self._bounds()
+        if not error.elsewhere(points) or error.bounds is None:
+            return error
+        west, south, east, north = error.bounds
+        return NoRouteError(
+            ends[0],
+            ends[1],
+            detail=f"the router at {self.url} is another area's, latitude {south:.2f} to "
+            f"{north:.2f} and longitude {west:.2f} to {east:.2f} ({error.detail})",
+            bounds=error.bounds,
+        )
+
+    def _bounds(self) -> tuple[float, float, float, float] | None:
+        """West, south, east and north of the graph this server holds, if it says."""
+        import httpx
+
+        try:
+            box = httpx.get(f"{self.url}/info", timeout=self.timeout_s).json()["bbox"]
+            west, south, east, north = (float(each) for each in box[:4])
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+        return west, south, east, north
 
 
 @dataclass(frozen=True)

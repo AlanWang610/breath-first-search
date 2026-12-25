@@ -222,7 +222,15 @@ class RoutedCache:
         self._to(tool).put(tool, args_hash, day, value)
 
 
-def fetch(cache: Cache, tool: str, args: Any, day: date | str, producer: Callable[[], Any]) -> Any:
+def fetch(
+    cache: Cache,
+    tool: str,
+    args: Any,
+    day: date | str,
+    producer: Callable[[], Any],
+    *,
+    fresh: bool = False,
+) -> Any:
     """Return a cached value, calling `producer()` only on a miss.
 
     **The single path every external call takes.** A free function rather than a method on
@@ -236,11 +244,16 @@ def fetch(cache: Cache, tool: str, args: Any, day: date | str, producer: Callabl
     producer would be re-called on every subsequent request — spending budget and, offline,
     raising `CacheMiss` for a key that was recorded. Callers that mean "no data here" return
     a structured empty payload, which is also what makes the absence reportable.
+
+    `fresh` asks again whatever is held, and holds the new answer in its place: for a caller
+    whose key cannot tell a good recording from a bad one. Offline it changes nothing, since
+    a recording is then the only answer there is.
     """
     key = args_hash(args)
     day_str = day.isoformat() if isinstance(day, date) else str(day)
     started = time.perf_counter()
-    hit = cache.get(tool, key, day_str)
+    ask = fresh and not getattr(cache, "offline", False)
+    hit = None if ask else cache.get(tool, key, day_str)
     if hit is not None:
         _record(cache, tool, key, started, cached=True)
         return hit

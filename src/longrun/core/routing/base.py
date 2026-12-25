@@ -12,9 +12,10 @@ connected point is 240 m away" is actionable.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.routing import CueSheet
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -64,6 +65,17 @@ class NoRouteError(RoutingError):
         self.bounds = bounds
         #: Which of the points asked for no path comes near, counted from 0.
         self.point = point
+
+    def elsewhere(self, points: Sequence[LatLon | RoutePoint]) -> bool:
+        """Whether the graph that refused holds none of `points`: it is of another area.
+
+        One point past the edge is the right graph's own answer, and the search for a loop of
+        a given length asks for them on purpose. All of them past it is another city's router.
+        """
+        if self.bounds is None:
+            return False
+        west, south, east, north = self.bounds
+        return not any(south <= p.lat <= north and west <= p.lon <= east for p in points)
 
 
 @runtime_checkable
