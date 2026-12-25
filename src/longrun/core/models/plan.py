@@ -8,6 +8,7 @@ plans cannot be attributed to a routing change rather than a new OSM extract.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any, Literal
 
@@ -174,7 +175,7 @@ class ScoreDelta(BaseModel):
     soft: int = 0
     severity: float = 0.0
 
-    def line(self) -> str:
+    def line(self, *, tiers: bool = False) -> str:
         """`segment_hostility -1 hard, +2 soft`, or the severity when no count moved."""
         parts = []
         if self.hard:
@@ -183,7 +184,19 @@ class ScoreDelta(BaseModel):
             parts.append(f"{self.soft:+d} soft")
         if not parts:
             parts.append(f"{self.severity:+.2f} severity")
-        return f"{self.scorer} {', '.join(parts)}"
+        name = f"{self.scorer} ({self.tier.name.lower()})" if tiers else self.scorer
+        return f"{name} {', '.join(parts)}"
+
+
+#: Under this a change of severity prints as +0.00, which tells a runner nothing.
+TOO_SMALL_TO_SAY = 0.005
+
+
+def delta_lines(deltas: Iterable[ScoreDelta]) -> list[str]:
+    """Each change in words. A scorer that moved in two tiers says which each is."""
+    said = [d for d in deltas if d.hard or d.soft or abs(d.severity) >= TOO_SMALL_TO_SAY]
+    names = [d.scorer for d in said]
+    return [d.line(tiers=names.count(d.scorer) > 1) for d in said]
 
 
 class Alternative(BaseModel):
@@ -219,7 +232,7 @@ class Alternative(BaseModel):
         """What the scorers said of it against the line kept, on one line."""
         if self.aside == "target":
             return "not scored, because it takes the run off the distance asked for"
-        said = "; ".join(d.line() for d in self.score_deltas)
+        said = "; ".join(delta_lines(self.score_deltas))
         if not self.not_compared:
             return said or "no scorer differs"
         missing = f"not scored on both lines: {', '.join(self.not_compared)}"

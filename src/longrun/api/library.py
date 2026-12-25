@@ -444,6 +444,7 @@ def _version_of(path: Path, number: int | None) -> PlanVersion:
 
 def _diff(first: Path, second: Path, a: int | None, b: int | None) -> dict[str, Any]:
     from longrun.agent.edits import load_plan
+    from longrun.core.models.plan import delta_lines
     from longrun.core.plan.diff import plan_diff
 
     after = _version_of(second, b)
@@ -467,7 +468,7 @@ def _diff(first: Path, second: Path, a: int | None, b: int | None) -> dict[str, 
                 "b_start_m": span.b_start_m,
                 "b_end_m": span.b_end_m,
                 "length_delta_m": span.length_delta_m,
-                "scores": [delta.line() for delta in span.scores],
+                "scores": delta_lines(span.scores),
             }
             for span in found.spans
         ],

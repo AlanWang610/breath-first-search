@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 from longrun.core.geo.segments import position_fraction
 from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
-from longrun.core.models.plan import TradeOff
+from longrun.core.models.plan import TradeOff, delta_lines
 from longrun.core.plan.diff import not_compared, score_deltas
 from longrun.core.plan.weighting import weighted_severity
 
@@ -237,7 +237,7 @@ def arbitrate(
 
 def in_numbers(kept: Candidate, other: Candidate) -> str:
     """The one-line comparison of scope 8.4 when no model wrote it: what the other line costs."""
-    changes = "; ".join(each.line() for each in score_deltas(kept.results, other.results))
+    changes = "; ".join(delta_lines(score_deltas(kept.results, other.results)))
     said = (
         f"{other.label} is {other.length_m - kept.length_m:+.0f} m against {kept.label}; "
         f"{changes or 'the same flags, at other places on the line'}"

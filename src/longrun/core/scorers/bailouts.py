@@ -675,7 +675,8 @@ def _best_pickup(pickups: list[_Pickups], where: Any) -> _Pickup | None:
             _Pickup(
                 distance_m=float(way.distance(where)),
                 plausibility=group.plausibility,
-                label=str(name) if name else unnamed,
+                # Pandas reads a column of names and gaps back with NaN in the gaps.
+                label=name if isinstance(name, str) and name else unnamed,
                 way=way,
                 at=nearest_points(way, where)[0],
             )

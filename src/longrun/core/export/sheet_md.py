@@ -58,7 +58,7 @@ def _flag_line(plan: Plan, flag: Flag) -> str:
         f"  - `{flag.segment_id}`{where} [{mark}/{Tier(flag.tier).name.lower()}] "
         f"`{flag.reason_code}` severity {flag.severity:.2f}{detail}{old_mark(plan, flag)}"
     )
-    tried = attempts_on(plan, segment) if segment else []
+    tried = attempts_for(plan, segment, flag) if segment else []
     rounds = list(dict.fromkeys(str(a.round) for a in tried))
     return line + (f" (tried in round {', '.join(rounds)}, below)" if rounds else "")
 
@@ -107,6 +107,26 @@ def attempts_on(plan: Plan, segment: Segment) -> list[Attempt]:
         a
         for a in plan.attempts
         if a.start_m is not None and a.end_m is not None and a.start_m < end and a.end_m > start
+    ]
+
+
+#: How far from a flag a stretch may end and still have been tried for it. A way round leaves the
+#: line at a corner, so what is left of a crossing can begin just past the stretch it was for.
+_BESIDE_M = 60.0
+
+
+def attempts_for(plan: Plan, segment: Segment, flag: Flag) -> list[Attempt]:
+    """What was tried for a flag: on its own ground, or for the same reason right beside it."""
+    start, end = segment.cum_start_m, segment.cum_start_m + segment.length_m
+    here = attempts_on(plan, segment)
+    return here or [
+        a
+        for a in plan.attempts
+        if a.start_m is not None
+        and a.end_m is not None
+        and (a.scorer, a.reason_code) == (flag.scorer, flag.reason_code)
+        and a.start_m - _BESIDE_M < end
+        and a.end_m + _BESIDE_M > start
     ]
 
 
@@ -474,24 +494,22 @@ def _tried_section(plan: Plan) -> list[str]:
     HTML sheet's map, where it is a dashed line.
     """
     out = ["## What was tried", ""]
+    untried = _untried(plan)
     if not plan.attempts:
         why = (
             "this plan scores a line you supplied, and nothing was rerouted"
             if plan.request.mode == "repair"
             else "no alternative was drawn for any segment"
         )
-        return [*out, f"Nothing: {why}.", ""]
-    for each in plan.attempts:
-        where = (
-            f"{each.start_m / 1000:.1f}-{each.end_m / 1000:.1f} km"
-            if each.start_m is not None and each.end_m is not None
-            else "ground this line no longer covers"
-        )
-        why = f" for `{each.reason_code}` ({each.scorer})" if each.reason_code else ""
-        ended = _OUTCOMES[each.outcome]
-        if each.scorer == "gpx_verify" and each.outcome == "kept":
-            ended = "kept the line; no alternative passed every check it has to"
-        out.append(f"- **Round {each.round}**, {where}{why}: {ended}.")
+        return [*out, f"Nothing: {why}.", "", *untried]
+    heads = [_tried_head(each) for each in plan.attempts]
+    for at, each in enumerate(plan.attempts):
+        # Eight stretches with no place left to name and no line to describe read as one.
+        if not each.options and heads[at] in heads[:at]:
+            continue
+        alike = heads.count(heads[at])
+        times = f" ({alike} such stretches)" if not each.options and alike > 1 else ""
+        out.append(f"{heads[at]}{times}.")
         for option in each.options:
             name = "the line as it was" if option.label == "original" else option.label
             out.append(
@@ -499,7 +517,51 @@ def _tried_section(plan: Plan) -> list[str]:
                 f"{option.length_delta_m:+.0f} m; {option.difference}"
             )
     out += ["", "Every change is the passed-over line less the one kept.", ""]
-    return out
+    return [*out, *untried]
+
+
+def _tried_head(each: Attempt) -> str:
+    where = (
+        f"{each.start_m / 1000:.1f}-{each.end_m / 1000:.1f} km"
+        if each.start_m is not None and each.end_m is not None
+        else "ground this line no longer covers"
+    )
+    why = f" for `{each.reason_code}` ({each.scorer})" if each.reason_code else ""
+    ended = _OUTCOMES[each.outcome]
+    if each.scorer == "gpx_verify" and each.outcome == "kept":
+        ended = "kept the line; no alternative passed every check it has to"
+    return f"- **Round {each.round}**, {where}{why}: {ended}"
+
+
+#: How the loop begins the note it leaves when it stops with stretches still to try.
+_STOPPED = "stopped improving after "
+
+
+def _untried(plan: Plan) -> list[str]:
+    """The hard flags no way round was looked for, and what ended the looking.
+
+    A plan that ran out of time names it under the manifest, 200 lines below a dangerous
+    crossing it says nothing of. A supplied line that was only scored was never to be improved.
+    """
+    if plan.request.mode == "repair" and not plan.attempts:
+        return []
+    segments = {s.id: s for s in plan.segments}
+    left = sorted(
+        segments[f.segment_id].cum_start_m
+        for f in plan.residual_flags
+        if f.kind is FlagKind.HARD
+        and f.segment_id in segments
+        and not attempts_for(plan, segments[f.segment_id], f)
+    )
+    places = list(dict.fromkeys(f"{m / 1000:.1f}" for m in left))
+    if not places:
+        return []
+    shown = ", ".join(places[:WORST_N]) + (
+        f" and {len(places) - WORST_N} more" if len(places) > WORST_N else ""
+    )
+    ended = next((n for n in plan.manifest.degradation if n.startswith(_STOPPED)), None)
+    why = f": {ended.partition(': ')[2]}" if ended else ""
+    return [f"**Hard flags with no way round looked for**, at km {shown}{why}.", ""]
 
 
 def _imagery_section(plan: Plan) -> list[str]:
@@ -639,7 +701,7 @@ def _manifest_section(plan: Plan) -> list[str]:
     if carried:
         out.append(f"- {carried} scorer result(s) carried from an earlier pass, not re-measured")
     if plan.manifest.degradation:
-        out.append(f"- Degraded: {', '.join(plan.manifest.degradation)}")
+        out.append(f"- Notes: {'; '.join(plan.manifest.degradation)}")
     out.append("")
     return out
 
@@ -1025,7 +1087,7 @@ def _departures_lines(plan: Plan) -> list[str]:
         out.append("")
     lines = unread(plan)
     if lines:
-        out += [f"Departures {line}." for line in lines] + [""]
+        out += [f"{line.rstrip('.')}." for line in lines] + [""]
     return out
 
 

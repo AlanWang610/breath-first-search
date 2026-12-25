@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from longrun.core.data.ddl import ensure, fetched_at, record_vintage
-from longrun.core.routing.lts import parse_maxspeed
+from longrun.core.routing.lts import KPH_PER_MPH, parse_maxspeed
 from longrun.regions.speed_surveys import (
     MATCH_BEARING_DEG,
     MATCH_DISTANCE_M,
@@ -59,7 +59,6 @@ from longrun.regions.speed_surveys import (
 
 SERVICE = "https://geo.dot.gov/server/rest/services/Hosted/HPMS_FULL_{state}_{year}/FeatureServer/0"
 PAGE = 2000
-KPH_PER_MPH = 1.609344
 #: Years probed, newest first. A state's newest service is the one used.
 YEARS = (2025, 2024, 2023, 2022, 2021, 2020)
 

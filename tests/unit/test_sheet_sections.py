@@ -31,6 +31,7 @@ from longrun.core.models.plan import (
     Observation,
     Plan,
     ScoreDelta,
+    delta_lines,
 )
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.pipeline import record_spend
@@ -98,6 +99,12 @@ def test_missing_sidewalk_data_is_a_warning_with_its_length() -> None:
     )
     assert warning.startswith("Sidewalk data is missing on 1.0 of 2.0 km (50%)")
     assert "unknown, not safe" in warning
+
+
+def test_a_few_untagged_metres_are_not_said_as_nought_kilometres() -> None:
+    short = [SEGMENTS[0].model_copy(update={"length_m": 40.0}), *SEGMENTS[1:]]
+    results = [_surface(None, "both", "no", "left")]
+    assert explicit_warnings(results, short, CoverageManifest()) == []
 
 
 def test_a_route_whose_sidewalks_are_all_tagged_warns_of_nothing() -> None:
@@ -316,6 +323,75 @@ def test_the_sheet_says_what_was_tried_and_what_it_would_have_cost() -> None:
     assert "**Round 2**, 0.5-1.0 km for `unsignalized_crossing` (crossings)" in sheet
     assert "no alternative scored better" in sheet
     assert "`2B` alternative 1, passed over: +240 m; crossings -2 soft" in sheet
+
+
+def test_a_hard_flag_nothing_was_tried_for_is_named_with_what_ended_the_looking() -> None:
+    """Boston, 28 December: two crossings of a primary at 0.5 km, and why they were left was
+    said only among the manifest's figures."""
+
+    def flag(segment_id: str, kind: FlagKind) -> Flag:
+        return Flag(
+            segment_id=segment_id,
+            scorer="crossings",
+            kind=kind,
+            tier=Tier.SAFETY,
+            severity=1.0,
+            reason_code="unsignalized_primary_crossing",
+        )
+
+    tried = Attempt(round=1, segment_id="s00001", start_m=500.0, end_m=1000.0, outcome="kept")
+    stopped = "stopped improving after 1 round(s): the time left would not score another candidate"
+    plan = _plan(
+        attempts=[tried],
+        residual_flags=[
+            flag("s00001", FlagKind.HARD),
+            flag("s00002", FlagKind.HARD),
+            flag("s00003", FlagKind.SOFT),
+        ],
+        manifest=Manifest(degradation=[stopped]),
+    )
+    said = "**Hard flags with no way round looked for**, at km 1.0"
+    assert f"{said}: the time left would not score another candidate." in render_markdown(plan)
+    # Phoenix: the stretch tried ended 25 m short of the crossing it was for.
+    beside = tried.model_copy(
+        update={
+            "end_m": 975.0,
+            "scorer": "crossings",
+            "reason_code": "unsignalized_primary_crossing",
+        }
+    )
+    near = render_markdown(plan.model_copy(update={"attempts": [beside]}))
+    assert "no way round" not in near
+    unstopped = plan.model_copy(update={"manifest": Manifest()})
+    assert f"{said}." in render_markdown(unstopped)
+    scored_only = plan.model_copy(
+        update={"attempts": [], "request": PlanRequest(mode="repair", date=date(2026, 3, 15))}
+    )
+    assert "no way round" not in render_markdown(scored_only)
+
+
+def test_stretches_with_nothing_to_tell_them_apart_are_one_line() -> None:
+    gone = Attempt(
+        round=1, segment_id="s1", scorer="hazards", reason_code="ford", outcome="no_alternative"
+    )
+    sheet = render_markdown(_plan(attempts=[gone, gone, gone]))
+    assert sheet.count("ground this line no longer covers") == 1
+    assert "the router had no other (3 such stretches)." in sheet
+
+
+def test_a_change_too_small_to_print_is_left_out_and_two_tiers_are_told_apart() -> None:
+    """Kansas City, 4 January: "resupply_schedule +0.00 severity; ...; resupply_schedule +0.00"."""
+
+    def delta(tier: Tier, **moved: float) -> ScoreDelta:
+        return ScoreDelta(scorer="resupply_schedule", tier=tier, **moved)
+
+    said = delta_lines([delta(Tier.PHYSIOLOGICAL, severity=0.004), delta(Tier.COMFORT, soft=1)])
+    assert said == ["resupply_schedule +1 soft"]
+    said = delta_lines([delta(Tier.PHYSIOLOGICAL, hard=1), delta(Tier.COMFORT, severity=-0.01)])
+    assert said == [
+        "resupply_schedule (physiological) +1 hard",
+        "resupply_schedule (comfort) -0.01 severity",
+    ]
 
 
 def test_a_supplied_line_says_nothing_was_rerouted() -> None:

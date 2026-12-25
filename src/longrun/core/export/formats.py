@@ -174,9 +174,9 @@ def watch_lines(plan: Plan) -> list[str]:
         except ExportError:
             return out
         out += [
-            f"`longrun export plan.json --fit --parts auto` writes {parts} courses that leave out "
-            f"nothing but food and meeting points. Some older watches show 50: add "
-            f"`--course-points 50`.",
+            f"`longrun export plan.json --fit --parts auto` writes {parts} "
+            f"{'course that leaves' if parts == 1 else 'courses that leave'} out nothing but "
+            "food and meeting points. Some older watches show 50: add `--course-points 50`.",
             "",
         ]
     return out

@@ -20,7 +20,10 @@ reason the tile is the unit of work.
 from __future__ import annotations
 
 import math
+import warnings
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
@@ -174,7 +177,7 @@ def corridor_horizons(
         # Reading and warping rasters is nine tenths of this and GDAL does it outside the
         # interpreter lock. A tile lives only as long as its own cast, so what is resident is
         # one tile per thread whatever the route's length (ADR 0003).
-        with ThreadPoolExecutor(max_workers=TILE_THREADS) as pool:
+        with _quiet_threads(), ThreadPoolExecutor(max_workers=TILE_THREADS) as pool:
             for spec, cast_here in zip(specs, pool.map(cast, specs), strict=True):
                 for position, index in enumerate(spec.point_indices):
                     # None is remembered too: what this plan had no time for it does not
@@ -213,6 +216,16 @@ def corridor_horizons(
         settings=config,
         uncast=uncast,
     )
+
+
+@contextmanager
+def _quiet_threads() -> Iterator[None]:
+    """rasterio hushes its own scratch rasters one call at a time, and filters are shared: two
+    threads that do it at once let "Dataset has no geotransform" through to the runner. Hushed
+    here before they start, there is nothing for either to put back."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="Dataset has no geotransform")
+        yield
 
 
 def _cast_until(budget: Budget) -> float:

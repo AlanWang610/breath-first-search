@@ -107,6 +107,9 @@ class LTSResult(BaseModel):
         return "separated_path" in self.reasons
 
 
+KPH_PER_MPH = 1.609344
+
+
 def parse_maxspeed(value: Any) -> float | None:
     """Posted speed in km/h, or None when it cannot be read.
 
@@ -123,7 +126,7 @@ def parse_maxspeed(value: Any) -> float | None:
     if text.endswith("mph"):
         number = text[:-3].strip()
         try:
-            return float(number) * 1.609344
+            return float(number) * KPH_PER_MPH
         except ValueError:
             return None
     try:

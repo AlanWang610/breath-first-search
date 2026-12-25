@@ -113,7 +113,7 @@ ordinary city runs drawn on foot:
 |---|---|---|---|---|
 | `bayarea-san-jose` | 7.7 → 8.3 (+9%) | 2 (357 m) → 2 (137 m) | 0 → 0 | 0.0 → 0.0 |
 | `bayarea-san-jose-every-25m` (1) | 7.5 → 8.2 (+9%) | 2 (358 m) → 2 (139 m) | 0 → 0 | 0.0 → 0.0 |
-| `kcmetro-leawood-midtown` | 12.0 → 12.6 (+5%) | 4 (3194 m) → 2 (975 m) | 0 → 0 | 0.0 → 0.0 |
+| `kcmetro-leawood-midtown` (2) | 12.0 → 12.6 (+5%) | 4 (3194 m) → 2 (975 m) | 0 → 0 | 0.0 → 0.0 |
 | `kcmetro-north-out-back` | 17.7 → 18.8 (+6%) | 2 (16079 m) → 4 (490 m) | 9500 → 0 | 4.7 → 3.8 |
 | `kcmetro-raytown-independence` | 11.6 → 12.9 (+12%) | 2 (896 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
 | `ordinary-bayarea-golden-gate-park` | 5.3 → 5.3 (+0%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
@@ -136,6 +136,9 @@ ordinary city runs drawn on foot:
 
 (1) From the run before supplied lines had their straight roads filled in (ADR 0070): it has a point
 every 25 m, so there is nothing to fill.
+
+(2) This one stops on the clock, so what is left differs with the load on the machine: three runs left
+1086, 975 and 241 m.
 
 Before there was any rule, `ozarks-highway-out-back` came back as 21.0 km, `ozarks-eminence-north-east`
 as 19.7 and `ozarks-foot-north` as 16.5.

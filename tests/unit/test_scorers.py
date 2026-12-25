@@ -688,11 +688,11 @@ def test_a_speed_only_hpms_has_is_quoted_as_its_own_and_makes_nothing_hard(
     said = [(f.reason_code, f.kind, f.detail.partition(" km")[2]) for f in flags]
     unknown = "unsignalized_primary_crossing_unknown_speed"
     assert said == [
-        (unknown, FlagKind.SOFT, f", 88 kph {record}"),
-        ("unsignalized_primary_crossing", FlagKind.HARD, ", posted 80 kph"),
+        (unknown, FlagKind.SOFT, f", 55 mph (88 km/h) {record}"),
+        ("unsignalized_primary_crossing", FlagKind.HARD, ", posted 50 mph (80 km/h)"),
         (unknown, FlagKind.SOFT, ""),
-        ("unsignalized_secondary_crossing", FlagKind.SOFT, f", 56 kph {record}"),
-        (unknown, FlagKind.SOFT, f", 24 kph {record}"),
+        ("unsignalized_secondary_crossing", FlagKind.SOFT, f", 35 mph (56 km/h) {record}"),
+        (unknown, FlagKind.SOFT, f", 15 mph (24 km/h) {record}"),
     ]
 
 

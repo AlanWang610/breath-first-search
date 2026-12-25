@@ -87,7 +87,7 @@ def choose_start(
 
     key, best = first(remarks=True)
     start = _at(best, etas[0], window)
-    reason = _why(best, key, constraints, start, duration)
+    reason = _why(best, key, constraints)
     if all_warned:
         reason += ", and a weather warning is in force at every start in the window"
     elif len(clear) < considered:
@@ -204,8 +204,6 @@ def _why(
     row: dict[str, Any],
     key: tuple[float, ...],
     constraints: TimeConstraints,
-    start: datetime,
-    duration: timedelta,
 ) -> str:
     parts = []
     if constraints.any:
@@ -219,7 +217,7 @@ def _why(
     parts.append(f"{float(row.get('dark_minutes') or 0.0):.0f} min in the dark")
     if row.get("water_open") is not None:
         parts.append(f"{row['water_open']} water or food stop(s) open on arrival")
-    parts.append(f"finishes {start + duration:%H:%M}")
+    # Not the finish: the line may be rerouted after this is written, and the summary has it.
     return ", ".join(parts)
 
 

@@ -64,6 +64,13 @@ def bailout_rows(plan: Plan) -> list[BailoutRow]:
     return rows
 
 
+#: What a runner calls the board a coverage entry is about.
+_BOARDS = {
+    "transit_departures": "Departures at the finish",
+    "bailout_transit": "Departures from the stops on the way",
+}
+
+
 def unread(plan: Plan) -> list[str]:
     """Why a board could not be read, one line per kind that could not, for the sheet.
 
@@ -78,7 +85,7 @@ def unread(plan: Plan) -> list[str]:
         for m in bailouts.measurements
     )
     return [
-        f"{entry.kind.replace('_', ' ')}: not read - {entry.reason}"
+        f"{_BOARDS.get(entry.kind, entry.kind.replace('_', ' '))} were not read: {entry.reason}"
         for entry in plan.coverage.entries
         if not entry.checked
         and (entry.source == "transit_timetable" or (looked and entry.kind == "bailout_transit"))

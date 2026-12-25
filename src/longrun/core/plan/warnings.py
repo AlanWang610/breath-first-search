@@ -260,6 +260,10 @@ def _old(results: Sequence[ScorerResult]) -> list[str]:
     ]
 
 
+#: Less than this is "0.0 km" on the sheet.
+_SAID_FROM_M = 50.0
+
+
 def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
     surface = next((r for r in results if r.name == "surface_profile"), None)
     if surface is None or not surface.measurements:
@@ -275,7 +279,7 @@ def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
         and m.values.get("sidewalk") is None
     )
     total_m = sum(lengths.values())
-    if unknown_m <= 0 or total_m <= 0:
+    if total_m <= 0 or unknown_m < _SAID_FROM_M:
         return []
     return [
         f"Sidewalk data is missing on {unknown_m / 1000:.1f} of {total_m / 1000:.1f} km "

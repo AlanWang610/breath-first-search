@@ -155,7 +155,7 @@ def test_two_carriageways_are_one_road_and_the_faster_speaks(ctx: Any) -> None:
     ]
     result = _run(ctx, crossings, _east(drawn=True), ways, NO_RAILS)
     assert _summary(result)["crossings"] == 2
-    assert ["at 0.40 km" in f.detail and "72 kph" in f.detail for f in result.flags] == [
+    assert ["at 0.40 km" in f.detail and "45 mph (72 km/h)" in f.detail for f in result.flags] == [
         True,
         False,
     ]

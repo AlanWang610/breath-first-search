@@ -61,7 +61,7 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.preferences.floors import CROSSING_HARD_SPEED_KPH
-from longrun.core.routing.lts import hpms_speed_of, parse_maxspeed
+from longrun.core.routing.lts import KPH_PER_MPH, hpms_speed_of, parse_maxspeed
 from longrun.core.scorers._common import (
     ON_LINE_M,
     ONE_CROSSING_M,
@@ -301,10 +301,15 @@ class _Crossing:
     def speed(self) -> str:
         """The road's speed and who says so, as the end of a flag's sentence."""
         if self.speed_kph is not None:
-            return f", posted {self.speed_kph:.0f} kph"
+            return f", posted {_both(self.speed_kph)}"
         if self.recorded_kph is not None:
-            return f", {self.recorded_kph:.0f} kph by the state's record (HPMS), no sign in OSM"
+            return f", {_both(self.recorded_kph)} by the state's record (HPMS), no sign in OSM"
         return ""
+
+
+def _both(kph: float) -> str:
+    """As the sign has it, then as the floor is measured: 25 mph is just over 40 km/h."""
+    return f"{kph / KPH_PER_MPH:.0f} mph ({kph:.0f} km/h)"
 
 
 def _crossing(

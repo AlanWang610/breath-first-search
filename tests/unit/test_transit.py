@@ -668,6 +668,19 @@ def test_a_segment_whose_only_exit_is_doubtful_says_so() -> None:
     assert _summary(result)["segments_pickup_doubtful"] > 0
 
 
+def test_a_road_with_no_name_is_not_called_nan() -> None:
+    """A live Ozarks sheet said "the only exit within 2 km at 7.4 km is nan"."""
+    roads = [
+        LineString([(LON, LAT + 0.0002), (LON + 0.04, LAT + 0.0002)]),
+        LineString([(LON, LAT + 0.1), (LON + 0.04, LAT + 0.1)]),
+    ]
+    rows = [{"way_id": 1, "highway": "service", "name": float("nan")}]
+    rows += [{"way_id": 2, "highway": "service", "name": "Mill Road"}]
+    result = _run_bailouts(_Layers(ways=_ways(rows, roads)))
+    assert result.flags
+    assert all("an unnamed road" in (f.detail or "") for f in result.flags)
+
+
 def test_a_stop_out_of_service_at_the_eta_is_not_an_exit() -> None:
     """The plausibility scope 7.7 asks for: a station 40 m away with no Saturday service
     is not somewhere a runner can leave from on a Saturday."""

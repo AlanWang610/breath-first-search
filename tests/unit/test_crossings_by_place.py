@@ -557,4 +557,4 @@ def test_the_state_s_speed_is_read_from_beside_the_tags_as_postgis_gives_it() ->
 
     [flag] = result.flags
     assert flag.kind is FlagKind.SOFT
-    assert flag.detail.endswith(", 56 kph by the state's record (HPMS), no sign in OSM")
+    assert flag.detail.endswith(", 35 mph (56 km/h) by the state's record (HPMS), no sign in OSM")

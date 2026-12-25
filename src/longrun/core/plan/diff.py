@@ -36,7 +36,7 @@ import shapely
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import FlagKind, ScorerResult, Tier
-from longrun.core.models.plan import ScoreDelta
+from longrun.core.models.plan import ScoreDelta, delta_lines
 from longrun.core.plan.unverified import UNVERIFIED
 from longrun.core.scorers.kept import names_of, renewed, scored, went_silent
 
@@ -427,7 +427,7 @@ class SpanDelta:
 
     def line(self) -> str:
         same = "no scorer differs" if self.complete else "no scorer that ran on both differs"
-        scores = "; ".join(delta.line() for delta in self.scores) or same
+        scores = "; ".join(delta_lines(self.scores)) or same
         return (
             f"{self.start_m / 1000:.2f}-{self.end_m / 1000:.2f} km "
             f"({self.length_delta_m:+.0f} m, up to {self.max_offset_m:.0f} m apart): {scores}"

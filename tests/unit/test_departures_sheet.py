@@ -143,7 +143,7 @@ def test_the_sheet_names_the_nearest_urgent_care_with_its_distance() -> None:
 
 def test_a_board_nobody_could_read_is_said_rather_than_left_out() -> None:
     sheet = render_markdown(_plan(unread=True))
-    assert "Departures transit departures: not read - 1 of 1 stop(s): no timetable" in sheet
+    assert "Departures at the finish were not read: 1 of 1 stop(s): no timetable" in sheet
 
 
 def test_the_feeds_credit_and_terms_are_printed_from_the_board() -> None:
