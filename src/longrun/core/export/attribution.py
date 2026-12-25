@@ -47,8 +47,10 @@ LICENCES: dict[str, SourceLicence] = {
         source="overture",
         # The buildings theme, which is the one read under this name. Overture is mixed by
         # theme (scope 14), and each record's own licence is tallied when a region loads it.
-        licence="ODbL 1.0 (buildings theme)",
-        attribution="Overture Maps Foundation",
+        # The names are the ones Overture's attribution page gives for that theme. In the US its
+        # CC BY rows are Esri's: one building in six of Kansas City's (results/83).
+        licence="ODbL 1.0 (buildings theme), CC BY 4.0 (Esri rows)",
+        attribution="Overture Maps Foundation, Esri Community Maps contributors",
         share_alike=True,
     ),
     # The places theme carries no ODbL data (ADR 0078): each row names its own source, and the

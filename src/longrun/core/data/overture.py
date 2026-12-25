@@ -58,9 +58,10 @@ COLUMNS = ("id", "height", "num_floors", "geometry")
 BATCH_ROWS = 50_000
 
 
-#: What Overture publishes the buildings theme under: it contains OSM's buildings, so the
-#: whole theme is ODbL. Every record also names its own, which `load_buildings` tallies.
-BUILDINGS_LICENCE = "ODbL-1.0"
+#: What the plan sheet credits the buildings theme under. It contains OSM's buildings, so the
+#: whole theme is ODbL, and Esri's rows in it are CC BY. Every record names its own, which
+#: `load_buildings` tallies.
+BUILDINGS_LICENCES = frozenset({"ODbL-1.0", "CC-BY-4.0"})
 
 
 @dataclass
@@ -74,7 +75,7 @@ class BuildingsLoad:
     def licence_line(self) -> str:
         """The licences found, and a warning when the plan sheet's credit does not cover one."""
         found = ", ".join(f"{name} {n:,}" for name, n in self.licences.most_common())
-        other = sorted(set(self.licences) - {BUILDINGS_LICENCE})
+        other = sorted(set(self.licences) - BUILDINGS_LICENCES)
         warning = f"; NOT COVERED by the sheet's credit: {', '.join(other)}" if other else ""
         return f"overture buildings licence: {found or 'none stated'}{warning}"
 
@@ -256,7 +257,7 @@ def freeze_buildings(bbox: BBox, path: Path, release: str | None = None) -> int:
 
 
 __all__ = [
-    "BUILDINGS_LICENCE",
+    "BUILDINGS_LICENCES",
     "BUILDINGS_PATH",
     "COLUMNS",
     "DEFAULT_RELEASE",

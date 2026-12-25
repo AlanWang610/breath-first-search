@@ -493,6 +493,13 @@ def test_a_start_at_a_transit_stop(engine: Any, tmp_path: Path) -> None:
     assert plan.request.start == LatLon(lat=37.7929, lon=-122.3970)
 
 
+def test_a_stop_that_is_not_found_is_said_to_be_outside_what_was_searched(tmp_path: Path) -> None:
+    """Two stops in three of Portland's feed are beyond the region's outline, and "not in the
+    loaded feeds" was not true of them (results/83)."""
+    _, said = _plan(tmp_path, "--from", "stop:nowhere", "--to", PARK, code=2)
+    assert "no transit stop named 'nowhere' inside bayarea" in " ".join(said.split())
+
+
 def _car_parks(root: Path) -> None:
     import geopandas
     from shapely.geometry import Point

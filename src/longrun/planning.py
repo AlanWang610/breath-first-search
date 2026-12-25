@@ -624,16 +624,19 @@ class Places:
         return found.point
 
     def _stop(self, name: str) -> LatLon:
-        for route in self._search_areas():
-            stops = self._stops_near(route)
+        areas = self._search_areas()
+        for area in areas.values():
+            stops = self._stops_near(area)
             match = best_stop(name, stops, self._known)
             if match is not None:
                 full, point = match
                 self.report(f"stop {name!r} -> {full} ({point.lat:.5f},{point.lon:.5f})")
                 return point
-        raise BadRequest(f"no transit stop named {name!r} in the loaded feeds")
+        # A feed runs on past the region it was loaded for, and its stops out there are not read.
+        within = f"inside {', '.join(areas)}" if areas else "in the loaded feeds"
+        raise BadRequest(f"no transit stop named {name!r} {within}")
 
-    def _search_areas(self) -> list[tuple[Any, Route]]:
+    def _search_areas(self) -> dict[str, tuple[Any, Route]]:
         """Each region a stop could be in, as its outline and a line inside it to open."""
         from longrun.regions.routers import region_for, region_specs
 
@@ -641,12 +644,12 @@ class Places:
         names = [self.where.region] if self.where.region else []
         if not names and self._known:
             names = region_for(self._known, specs).candidates
-        areas = []
+        areas = {}
         for name in names or sorted(specs):
             if name in specs:
                 shape = specs[name].shape()
                 middle = shape.representative_point()
-                areas.append((shape, sketch([LatLon(lat=middle.y, lon=middle.x)])))
+                areas[name] = (shape, sketch([LatLon(lat=middle.y, lon=middle.x)]))
         return areas
 
     def _stops_near(self, area: tuple[Any, Route]) -> list[tuple[str, LatLon]]:

@@ -604,8 +604,12 @@ def test_a_building_under_a_licence_the_sheet_does_not_credit_is_said() -> None:
     from collections import Counter
 
     from longrun.core.data.overture import BuildingsLoad
+    from longrun.core.export.attribution import licence_for
 
     usual = BuildingsLoad(3, Counter({"ODbL-1.0": 3})).licence_line()
     assert usual == "overture buildings licence: ODbL-1.0 3"
-    odd = BuildingsLoad(3, Counter({"ODbL-1.0": 2, "CC-BY-4.0": 1})).licence_line()
-    assert odd.endswith("NOT COVERED by the sheet's credit: CC-BY-4.0")
+    esri = BuildingsLoad(3, Counter({"ODbL-1.0": 2, "CC-BY-4.0": 1})).licence_line()
+    assert "NOT COVERED" not in esri
+    assert "Esri Community Maps" in licence_for("overture").line()  # type: ignore[union-attr]
+    odd = BuildingsLoad(3, Counter({"ODbL-1.0": 2, "CC-BY-SA-4.0": 1})).licence_line()
+    assert odd.endswith("NOT COVERED by the sheet's credit: CC-BY-SA-4.0")
