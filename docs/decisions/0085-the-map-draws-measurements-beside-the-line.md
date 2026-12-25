@@ -27,7 +27,8 @@ label, which is a real button, carrying its length and the first tier that moved
 compared in order, so that is the one that decides - and every tier's delta in its card and
 hover. A line the planner
 passed over is drawn grey and gets its label once picked: every round's lines labelled at
-once would bury the route.
+once would bury the route. It replaces the stretch between where it leaves the line and where
+it rejoins, which is wider than the flagged stretch its record names.
 
 **The strip is one lane per series, each with its own scale.** Metres, degrees, a share and
 minutes share no axis, and two scales on one chart make crossings that mean nothing. Air

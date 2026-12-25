@@ -11,9 +11,9 @@
  * be lost at. The plan is careful to report `unknown` rather than `absent` all the way from
  * the scorer; a chart that silently omits a missing series undoes that in one step.
  *
- * **An unmeasured stretch is a break, not a line through the middle** (M12). `choose`
- * produces a line whose *middle* is unmeasured, because `splice` keeps the heights of the
- * ground it did not touch and leaves the replacement's unknown. Filtering the nulls out and
+ * **An unmeasured stretch is a break, not a line through the middle** (M12). An edit's new
+ * ground is read from the terrain model when one is there (ADR 0084), and where it does not
+ * reach, the middle of a line is unmeasured. Filtering the nulls out and
  * drawing through the rest puts a straight line across that stretch, and a straight line on
  * an elevation chart reads as flat ground. The gap is named in metres, because a reader
  * should not have to measure a chart to find out how much of it is missing. Every other lane
@@ -26,7 +26,7 @@
  * its value in words. Dragging with a mouse selects the same way; a finger only scrubs,
  * because on a phone the same movement is how the page is scrolled.
  */
-import { useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { FLAG_KIND, type Plan } from "../api";
 import { elevationRuns, flagsBySegment, segmentRange, tierColour, unmeasuredMetres } from "../lib/plan";
 import {
@@ -65,6 +65,8 @@ const LIGHT_COLOURS: Record<Light, string> = {
   "dark, unlit": "#1c2438",
   "dark, lighting unknown": "#30384a",
 };
+/** Room for a clock time and a gap, with the first and last pulled in from the edges. */
+const TICK_PX = 64;
 
 interface Lane {
   key: string;
@@ -93,8 +95,11 @@ export function Timeline({
   const press = useRef<{ metres: number; x: number } | null>(null);
   /** Where a Shift-selection began, so the arrows grow and shrink it from the same end. */
   const anchor = useRef<number | null>(null);
+  const [lanesBox, setLanesBox] = useState<HTMLDivElement | null>(null);
+  const width = useWidth(lanesBox);
   if (!plan || plan.route.points.length < 2) return null;
 
+  const fits = Math.max(1, Math.floor(width / TICK_PX));
   const points = plan.route.points;
   const total = points[points.length - 1].cum_dist_m || 1;
   const x = (metres: number) => (metres / total) * WIDTH;
@@ -196,7 +201,7 @@ export function Timeline({
             </div>
           ))}
         </div>
-        <div className="lanes">
+        <div className="lanes" ref={setLanesBox}>
           <svg
             ref={svg}
             viewBox={`0 0 ${WIDTH} ${height}`}
@@ -254,15 +259,15 @@ export function Timeline({
               />
             )}
           </svg>
-          <Axis ticks={distanceTicks(total).map((m) => ({ atM: m, label: `${m / 1000}` }))} total={total} name="km" />
-          <Axis ticks={etaTicks(plan)} total={total} name="ETA" />
+          <Axis ticks={distanceTicks(total, Math.min(8, fits)).map((m) => ({ atM: m, label: `${m / 1000}` }))} total={total} name="km" />
+          <Axis ticks={etaTicks(plan, Math.min(7, fits))} total={total} name="ETA" />
         </div>
       </div>
 
       {unmeasured > 0 && (
         <p className="muted small">
           {(unmeasured / 1000).toFixed(2)} km of this line has no elevation reading — drawn as
-          a break, not as flat ground. An edited stretch is unmeasured until something samples
+          a break, not as flat ground. The terrain model this plan was scored with does not cover
           it.
         </p>
       )}
@@ -298,6 +303,19 @@ export function Timeline({
       </details>
     </section>
   );
+}
+
+/** How wide an element is now, in pixels; 0 until it is on the page. */
+function useWidth(element: HTMLElement | null): number {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    if (!element) return;
+    setWidth(element.clientWidth);
+    const watch = new ResizeObserver(() => setWidth(element.clientWidth));
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, [element]);
+  return width;
 }
 
 /** Tick labels as HTML: text inside the strip would stretch with it. */
@@ -434,7 +452,8 @@ function lanesOf(plan: Plan, x: (metres: number) => number): { lanes: Lane[]; mi
     lanes.push({
       key: "service",
       label: "Next open",
-      scale: `0–${longest.toFixed(0)} min`,
+      // With neither ahead anywhere there is no wait to put a scale on.
+      scale: measured(water) || measured(toilet) ? `0–${longest.toFixed(0)} min` : "none ahead",
       legend: [
         { colour: FIRST, text: "water" },
         { colour: SECOND, text: measured(toilet) ? "toilet" : "no toilet" },
@@ -470,7 +489,8 @@ function lanesOf(plan: Plan, x: (metres: number) => number): { lanes: Lane[]; mi
           ? undefined
           : kinds.map((kind) => ({
               colour: kind === null ? "#000000" : LIGHT_COLOURS[kind],
-              text: kind ?? "not measured",
+              // Short enough for its line of the label column; the readout says it in full.
+              text: kind === "dark, lighting unknown" ? "dark, unknown" : (kind ?? "not measured"),
             })),
       height: kinds.length === 1 ? 34 : 18 + 14 * kinds.length,
       draw: (top, height) =>

@@ -68,7 +68,8 @@ different ground after one (ADR 0032). Then:
   locks standing, which is what `LockedRange.source` was added for.
 - **Find other ways**: asks the router for other lines past the stretch and scores each
   inside the whole route (ADR 0084, `longrun edit alternatives`). They appear dashed; **Use B
-  and lock it** takes one. Lines the planner itself passed over are drawn the same way.
+  and lock it** takes one. Lines the planner itself passed over are drawn the same way, from
+  where each leaves the route to where it comes back.
 - **Replace this stretch**: click along the line you want instead, and the server splices
   it in, auto-locks it as your choice (ADR 0019), and re-scores in one job.
 - **Add a via**: drag the line to where it should pass — on a touch screen hold it first,
@@ -225,11 +226,12 @@ scores for itself from `tests/golden/routes/` (ADR 0041 — nothing is committed
 | **unlock mine** | the lock the map set is released, and the server's sentence about which one appears |
 | **via** | one click, one via, inserted in route order, with the frozen-policy note |
 | **avoid** | corners counted as they are placed; the polygon stored and numbered by the server; an over-cap area refused **in the server's own words with its size** |
-| **choose** | a drawn line spliced in, auto-locked as the runner's, re-scored offline against the golden's fixtures, and the unmeasured middle drawn as a break rather than as flat ground |
+| **choose** | a drawn line spliced in, auto-locked as the runner's, re-scored offline against the golden's fixtures, its heights read from the golden's terrain model |
 | **timeline scrub** | the distance named, the cursor drawn, the map marker walking the route, and all of it cleared on leaving the strip |
 | **draw with** | the vector choice the form offers with and without a saved fit (written to the suite's own profile), and the two flags each choice sends — read off an intercepted `POST /api/plans`; a plan with no recorded vector says so |
 | **drag for a via** | a press on the line and a drop off it store one via there, the map does not pan, Escape undoes it; a finger has to hold first, and moving at once pans; the re-route after it is sent on a routable plan and not when switched off |
-| **overlays, places, alternatives** | each is off or on as its switch says, read back through the hover off the rendered frame; an option seeded beside the plan is labelled, used, locked, and gone once the line has moved |
+| **overlays, places, alternatives** | each is off or on as its switch says, read back through the hover off the rendered frame; an option seeded beside the plan is labelled, used, locked, and gone once the line has moved; a line passed over comes out as long as its card says |
+| **a slow basemap, small screens** | the plan is drawn while tiles are still coming, and every key and tick beside the strip can be read at 1280 and 390 px |
 | **the strip** | every series read out at the cursor against the plan's own measurements; a drag selects; the same with the keyboard alone, through to a lock |
 | **the start slider** | an hour's outcomes against the sweep's row, and using it moves the plan's start, carrying what does not read the clock |
 | **the form** | a loop, a window, a range of distances, vias, streets and limits in the body as the server spells them; a validation refusal shown as its sentence |

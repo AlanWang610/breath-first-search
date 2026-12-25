@@ -92,6 +92,7 @@ def _do(proposal: Proposal, plan_path: Path, settings: ToolSettings) -> bool:
     from longrun.agent import chat as reader
     from longrun.core.data.cache import CacheMiss
     from longrun.core.plan.edits import NotAnEdit
+    from longrun.core.plan.versions import OutOfTime
     from longrun.core.preferences.store import load_profile, save_entry, state_entry
     from longrun.core.routing.base import RoutingError
 
@@ -110,7 +111,7 @@ def _do(proposal: Proposal, plan_path: Path, settings: ToolSettings) -> bool:
         else:
             reader.apply(proposal, plan_path, settings, typer.echo)
             typer.echo(f"wrote {plan_path}")
-    except (reader.CannotDo, NotAnEdit, RoutingError, CacheMiss, ValueError) as exc:
+    except (reader.CannotDo, NotAnEdit, OutOfTime, RoutingError, CacheMiss, ValueError) as exc:
         typer.echo(f"error: {exc}", err=True)
         return False
     return True

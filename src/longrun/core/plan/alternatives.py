@@ -22,25 +22,27 @@ Nothing here chooses. The better line by the tier key is marked, and the runner 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
 from longrun.core.geo.gpx import normalize
 from longrun.core.models.geometry import Route
-from longrun.core.models.measurement import Tier
+from longrun.core.models.measurement import ScorerResult, Tier
 from longrun.core.plan.arbitrate import Candidate, score_candidate
 from longrun.core.plan.edits import avoid_areas, carrier, scored_at, splice
-from longrun.core.plan.refresh import rescore_plan
+from longrun.core.plan.refresh import rescore_plan, unreached
 from longrun.core.routing.detour import DETOUR_MARGIN_M, index_at_distance
-from longrun.core.scorers.registry import SCORERS
+from longrun.core.scorers.registry import SCORERS, closure
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.plan import Plan
+    from longrun.core.models.profile import PreferenceProfile
     from longrun.core.routing.base import Router
 
 #: How many lines to ask the router for. Scope 7.1's own default.
@@ -49,6 +51,13 @@ DEFAULT_K = 3
 #: How far a candidate must leave the stored line before it counts as another way. Under a
 #: street's width, so the far pavement is not an alternative and the parallel street is.
 DIVERGES_M = 10.0
+
+#: Scorers that measure and never flag. A delta is a difference of flags, so none of these can
+#: move one, and the last two are a quarter of the time a 20 km line takes to score.
+#: `tests/unit/test_alternatives.py` holds each to never making a flag.
+NEVER_FLAG = frozenset(
+    {"services_along", "microclimate", "air_quality", "crew_points", "start_time_optimizer"}
+)
 
 
 class TierDelta(BaseModel):
@@ -75,6 +84,9 @@ class ScoredAlternative(BaseModel):
     changes: list[str] = Field(default_factory=list)
     #: Whether the tier key (scope 8.4) puts it ahead of the line as it stands.
     better: bool = False
+    #: Scorers and feeds time ran out before, on either line: not in the numbers above, and
+    #: while there are any the option is never marked better.
+    without: list[str] = Field(default_factory=list)
 
 
 class StretchAlternatives(BaseModel):
@@ -83,6 +95,9 @@ class StretchAlternatives(BaseModel):
     plan_id: str
     #: `line_digest` of the line these were found for; another line makes them stale.
     line: str
+    #: The start and the profile they were scored with. Another hour is another set of deltas.
+    start_at: datetime | None = None
+    profile: str | None = None
     start_m: float
     end_m: float
     options: list[ScoredAlternative] = Field(default_factory=list)
@@ -102,6 +117,21 @@ def line_digest(route: Route) -> str:
     """A fingerprint of the line itself, so stored alternatives can tell they are stale."""
     text = ";".join(f"{p.lat:.6f},{p.lon:.6f}" for p in route.points)
     return hashlib.sha256(text.encode("ascii")).hexdigest()[:16]
+
+
+def profile_digest(profile: PreferenceProfile) -> str:
+    return hashlib.sha256(profile.model_dump_json().encode("utf-8")).hexdigest()[:16]
+
+
+def stale(found: StretchAlternatives, plan: Plan) -> str | None:
+    """Why what was found is no longer about `plan` as it stands, or `None` while it is."""
+    if found.line != line_digest(plan.route):
+        return "the line has changed since these were found"
+    if found.start_at != scored_at(plan):
+        return "the start has moved since these were scored"
+    if found.profile is not None and found.profile != profile_digest(plan.profile):
+        return "the preferences the plan is scored with have changed since these were scored"
+    return None
 
 
 def stretch_of(route: Route, start_m: float, end_m: float) -> tuple[Route, float]:
@@ -197,28 +227,35 @@ def score_alternatives(
 
     `context` opens a scoring context for one line. One each rather than one for all, because
     the latency budget lives on the context: the third candidate must not report fewer flags
-    for having run out of the first one's time. A pass that does run out is dropped and
-    named, since a scorer that never ran would read as a scorer with nothing to flag.
+    for having run out of the first one's time. A scorer that ran out of time on either line
+    is left out of that comparison and named, since one that never ran would read as one with
+    nothing to flag; and a comparison with any left out marks no line as the better one.
 
     `router` says which ways each line is on. The stored line knows its own; a line scored
     without them would have no traffic stress to compare.
     """
     found = StretchAlternatives(
-        plan_id=stored.id, line=line_digest(stored.route), start_m=start_m, end_m=end_m
+        plan_id=stored.id,
+        line=line_digest(stored.route),
+        start_at=scored_at(stored),
+        profile=profile_digest(stored.profile),
+        start_m=start_m,
+        end_m=end_m,
     )
     if not lines:
         found.notes.append("the router has no other way past this stretch")
         return found
 
     report("scoring the line as it stands")
-    as_is, cut_short = _pass(stored, stored.route, context, router)
-    if cut_short:
-        found.notes.append(f"nothing to compare against: {cut_short}")
+    as_is = _pass(stored, stored.route, context, router)
+    compared = closure(set(SCORERS) - NEVER_FLAG)
+    late = unreached(as_is) - NEVER_FLAG
+    if compared <= late:
+        found.notes.append(f"nothing to compare against: {_ran_out(as_is)}")
         return found
-    baseline = _candidate(as_is)
     # Scored now with less than the plan was scored with, two lines come out equal because
     # neither was looked at, and "scores the same" would be the wrong half of the truth.
-    if lost := _sources(stored) - _sources(as_is):
+    if lost := _sources(stored) - _sources(as_is) - late:
         found.notes.append(
             f"compared without {', '.join(sorted(lost))}, which the plan was scored with: "
             "a difference only they would show is not in these numbers"
@@ -231,11 +268,17 @@ def score_alternatives(
             id="alternative", points=normalize([(lat, lon, None) for lat, lon in line.points])
         )
         spliced = splice(stored.route, line.start_m, line.end_m, replacement)
-        plan, cut_short = _pass(stored, spliced, context, router)
-        if cut_short:
-            found.notes.append(f"{option} was not compared: {cut_short}")
+        plan = _pass(stored, spliced, context, router)
+        without = late | (unreached(plan) - NEVER_FLAG)
+        if compared <= without:
+            found.notes.append(f"{option} was not compared: {_ran_out(plan)}")
             continue
-        candidate = _candidate(plan)
+        if without:
+            found.notes.append(
+                f"{option} was compared without {', '.join(sorted(without))}: time ran out "
+                "before them, so what they would flag is not in its numbers"
+            )
+        baseline, candidate = _candidate(as_is, without), _candidate(plan, without)
         found.options.append(
             ScoredAlternative(
                 option=option,
@@ -244,8 +287,9 @@ def score_alternatives(
                 points=line.points,
                 length_delta_m=round(plan.route.length_m - as_is.route.length_m, 1),
                 tiers=_tier_deltas(baseline, candidate),
-                changes=_changes(as_is, plan),
-                better=candidate.tier_key() < baseline.tier_key(),
+                changes=_changes(as_is, plan, without),
+                better=not without and candidate.tier_key() < baseline.tier_key(),
+                without=sorted(without),
             )
         )
     return found
@@ -256,27 +300,33 @@ def _pass(
     route: Route,
     context: Callable[[Route], AbstractContextManager[ScorerContext]],
     router: object | None,
-) -> tuple[Plan, str | None]:
-    """One full scoring of `route` as this plan's line, and why it stopped if it did."""
+) -> Plan:
+    """`route` as this plan's line, scored by everything that can flag it."""
     with context(route) as ctx:
-        scored = rescore_plan(
+        return rescore_plan(
             stored,
             ctx,
             start_at=scored_at(stored),
             route=route,
-            only=set(SCORERS),
+            only=closure(set(SCORERS) - NEVER_FLAG),
             router=router,
         ).plan
-    stopped = [n for n in scored.manifest.degradation if n.startswith("stopped scoring")]
-    return scored, stopped[0] if stopped else None
+
+
+def _ran_out(plan: Plan) -> str:
+    return next(
+        (note for note in plan.manifest.degradation if note.startswith("stopped scoring")),
+        "time ran out",
+    )
 
 
 def _sources(plan: Plan) -> set[str]:
     return {entry.source for entry in plan.coverage.checked()}
 
 
-def _candidate(plan: Plan) -> Candidate:
-    return score_candidate("line", plan.results, plan.segments, plan.route.length_m)
+def _candidate(plan: Plan, without: Collection[str]) -> Candidate:
+    results = [result for result in plan.results if result.name not in without]
+    return score_candidate("line", results, plan.segments, plan.route.length_m)
 
 
 def _tier_deltas(before: Candidate, after: Candidate) -> list[TierDelta]:
@@ -292,21 +342,27 @@ def _tier_deltas(before: Candidate, after: Candidate) -> list[TierDelta]:
     ]
 
 
-def _changes(before: Plan, after: Plan) -> list[str]:
+def _changes(before: Plan, after: Plan, without: Collection[str]) -> list[str]:
     from longrun.core.plan.diff import result_diff
 
-    return [delta.line() for delta in result_diff(before.results, after.results).moved]
+    def reached(plan: Plan) -> list[ScorerResult]:
+        return [result for result in plan.results if result.name not in without]
+
+    return [delta.line() for delta in result_diff(reached(before), reached(after)).moved]
 
 
 __all__ = [
     "DEFAULT_K",
     "DIVERGES_M",
+    "NEVER_FLAG",
     "ScoredAlternative",
     "StretchAlternatives",
     "StretchLine",
     "TierDelta",
     "line_digest",
+    "profile_digest",
     "propose",
     "score_alternatives",
+    "stale",
     "stretch_of",
 ]

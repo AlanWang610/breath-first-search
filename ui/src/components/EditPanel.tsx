@@ -269,7 +269,11 @@ export function EditPanel({
                       </ul>
                     )}
                     <p className="small muted">
-                      {option.better ? "Scores better than the line it replaces." : "Scores no better than the line it replaces."}
+                      {option.without.length > 0
+                        ? `Not fully compared: time ran out before ${option.without.join(", ")}.`
+                        : option.better
+                          ? "Scores better than the line it replaces."
+                          : "Scores no better than the line it replaces."}
                     </p>
                     <button
                       disabled={busy}

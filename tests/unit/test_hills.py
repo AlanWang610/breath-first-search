@@ -334,3 +334,22 @@ def test_a_wrapped_router_can_do_all_the_one_inside_can(tmp_path: Path) -> None:
         assert {n for n in can if not hasattr(checked, n)} == set()
         assert isinstance(checked, CueSource)
     assert not hasattr(CheckedHills(object(), drawn_with(None), None), "drive_legs")
+
+
+@pytest.mark.parametrize(("hilly", "offered"), [((1, 1), True), ((1, 4), False)])
+def test_other_ways_past_a_stretch_are_asked_for_as_a_redraw_asks(
+    surfaces: Path, monkeypatch: pytest.MonkeyPatch, hilly: tuple[int, int], offered: bool
+) -> None:
+    """The plan fell back. Hills are tried again here too, and still never buy traffic."""
+    from longrun.alternatives import lines_past
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.models.context import Budget
+    from longrun.core.routing.cached import CachedRouter
+
+    stored = _plan(surfaces, "--rounds", "0")
+    monkeypatch.setattr(_Graph, "hilly", hilly)
+    with SqliteCache(surfaces / "d.sqlite") as cache:
+        router = CachedRouter(_Graph(), cache, Budget(), graph="g")
+        lines = lines_past(stored, 300.0, 500.0, router)
+    assert lines
+    assert any(max(lat for lat, _ in line.points) > 39.0005 for line in lines) is offered

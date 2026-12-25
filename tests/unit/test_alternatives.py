@@ -7,6 +7,7 @@ to say (`tests/contract/test_reroute_live.py`).
 
 from __future__ import annotations
 
+import importlib
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,15 +21,26 @@ from typer.testing import CliRunner
 from longrun.cli.main import app as cli
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
-from longrun.core.geo.gpx import normalize
-from longrun.core.models.context import Budget, FrozenClock, ScorerContext
+from longrun.core.geo.gpx import gpx_write, normalize
+from longrun.core.models.context import (
+    DEADLINE_REASON,
+    Budget,
+    DeadlineExceeded,
+    FrozenClock,
+    ScorerContext,
+)
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
+from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import Manifest, Plan, SnapshotPins
 from longrun.core.models.request import PlanRequest
-from longrun.core.plan.alternatives import propose, score_alternatives
+from longrun.core.plan.alternatives import NEVER_FLAG, propose, score_alternatives
 from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.plan.refresh import rescore_plan
+from longrun.core.plan.versions import OutOfTime, store_rescored
 from longrun.core.preferences.store import load_defaults
+from longrun.core.routing.base import NoRouteError
+from longrun.core.scorers import registry
 
 LAT, LON, STEP = 37.7749, -122.4194, 0.00114
 MADE_AT = datetime(2026, 3, 15, 7, 30)
@@ -215,22 +227,104 @@ def test_a_comparison_made_with_less_than_the_plan_had_says_so(
     assert note.startswith("compared without a_layer_this_store_lacks")
 
 
-def test_a_pass_that_ran_out_of_time_is_named_and_not_compared(
-    stored: Plan, tmp_path: Path
-) -> None:
-    """Scorers that never ran flag nothing, so a cut-short candidate would look like the best."""
-    opened = 0
+def _timed(root: Path, *outcomes: Budget | None) -> Any:
+    """A context factory whose nth context gets the nth budget."""
+    budgets = iter(outcomes)
 
     @contextmanager
     def context(_line: Route) -> Iterator[ScorerContext]:
-        nonlocal opened
-        opened += 1
-        yield _ctx(tmp_path, Budget(latency_budget_s=0.0) if opened == 2 else None)
+        yield _ctx(root, next(budgets))
 
+    return context
+
+
+class _StopsAfter(Budget):
+    """Runs out before the scorer after `asks`, whatever the clock says."""
+
+    asks = 0
+
+    def check_deadline(self) -> None:
+        self.asks += 1
+        if self.asks > 8:
+            raise DeadlineExceeded(f"{DEADLINE_REASON} (0 s); 0 s elapsed")
+
+
+def test_a_pass_that_never_started_is_named_and_not_compared(stored: Plan, tmp_path: Path) -> None:
+    """Scorers that never ran flag nothing, so a cut-short candidate would look like the best."""
     lines = propose(stored, 900.0, 1100.0, _Parallels())  # type: ignore[arg-type]
+    context = _timed(tmp_path, None, Budget(latency_budget_s=0.0), None)
     found = score_alternatives(stored, 900.0, 1100.0, lines, context)
     assert [o.option for o in found.options] == ["C"]
     assert any(note.startswith("B was not compared") for note in found.notes)
+
+
+@pytest.mark.parametrize("late", ["the stored line", "the alternative"])
+def test_a_pass_cut_short_is_compared_on_what_both_lines_were_asked(
+    stored: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: str
+) -> None:
+    """On a long route a pass can run out near its end. The scorers both lines got to are
+    still a comparison; the ones either missed are not, and are named."""
+
+    def flags(name: str, on_the_line: int) -> Any:
+        def scorer(route: Any, segments: Any, *_: Any, **__: Any) -> ScorerResult:
+            detoured = max(p.lat for p in route.points) > LAT + 0.0005
+            flag = Flag(
+                scorer=name,
+                segment_id=segments[0].id,
+                kind=FlagKind.HARD,
+                tier=Tier.SAFETY,
+                severity=0.5,
+                reason_code=f"{name}_x",
+            )
+            return ScorerResult(name=name, flags=[flag] * (0 if detoured else on_the_line))
+
+        return scorer
+
+    real = registry.load_scorer
+    stubs = {"segment_hostility": flags("segment_hostility", 1), "closures": flags("closures", 3)}
+    monkeypatch.setattr(
+        registry,
+        "load_scorer",
+        lambda path: next((s for n, s in stubs.items() if registry.SCORERS[n] == path), real(path)),
+    )
+    short, full = _StopsAfter(), Budget()
+    budgets = (short, full) if late == "the stored line" else (full, short)
+    lines = propose(stored, 900.0, 1100.0, _Parallels(), k=1)  # type: ignore[arg-type]
+    found = score_alternatives(stored, 900.0, 1100.0, lines, _timed(tmp_path, *budgets))
+
+    (option,) = found.options
+    (safety,) = [t for t in option.tiers if t.tier == int(Tier.SAFETY)]
+    assert safety.hard == -1, "hostility was asked on both lines"
+    assert not any("closures" in change for change in option.changes), "closures was not"
+    assert any("B was compared without" in n and "closures" in n for n in found.notes)
+    assert "closures" in option.without
+    assert not option.better, "no line is called better on half the evidence"
+
+
+def test_only_scorers_that_can_flag_are_run_for_a_comparison(
+    stored: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start-time sweep and the crew search are a quarter of a 20 km pass, and a delta of
+    flags cannot hear either of them."""
+    ran: list[str] = []
+    real = registry._call
+    monkeypatch.setattr(
+        registry,
+        "_call",
+        lambda func, *a, **k: ran.append(func.__module__) or real(func, *a, **k),
+    )
+    lines = propose(stored, 900.0, 1100.0, _Parallels(), k=1)  # type: ignore[arg-type]
+    score_alternatives(stored, 900.0, 1100.0, lines, _timed(tmp_path, None, None))
+    assert registry.SCORERS["legality"] in ran
+    assert not {registry.SCORERS[name] for name in NEVER_FLAG} & set(ran)
+
+
+def test_the_scorers_left_out_of_a_comparison_make_no_flags() -> None:
+    """If one of them starts to flag, it has to be put back or a delta will miss it."""
+    for name in NEVER_FLAG:
+        module = importlib.import_module(registry.SCORERS[name])
+        source = Path(str(module.__file__)).read_text(encoding="utf-8")
+        assert "Flag(" not in source and "import Flag" not in source, name
 
 
 # --- the surfaces -------------------------------------------------------------
@@ -280,6 +374,25 @@ def test_a_router_that_is_down_is_not_reported_as_no_other_way(
     )
     assert ran.exit_code == 3
     assert "router.test" in ran.output
+
+
+def test_a_router_for_another_city_is_not_reported_as_no_other_way(
+    wired: None, stored: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It answers, and the answer is that these points are off its map."""
+
+    def off_the_map(self: Any, waypoints: Any, **kwargs: Any) -> Route:
+        raise NoRouteError(waypoints[0], waypoints[-1], detail="Point 0 is out of bounds")
+
+    monkeypatch.setattr(_Parallels, "route", off_the_map)
+    _Parallels.down = True
+    path = tmp_path / "plan.json"
+    path.write_text(stored.model_dump_json(), encoding="utf-8")
+    ran = CliRunner().invoke(
+        cli, ["edit", "alternatives", str(path), "--from-m", "900", "--to-m", "1100"]
+    )
+    assert ran.exit_code == 3
+    assert "out of bounds" in ran.output and "no other way" not in ran.output
 
 
 def test_the_tool_answers_with_the_same_options(wired: None, stored: Plan, tmp_path: Path) -> None:
@@ -357,6 +470,149 @@ def test_moving_the_start_re_scores_only_what_reads_the_clock(served: Any) -> No
     events = _done(runner, client.post("/api/plans/p1/start", json={"at": "06:00"}))
     assert path.read_bytes() == settled
     assert any("already starts at 06:00" in event for event in events)
+
+
+def test_alternatives_scored_at_another_hour_are_put_away(served: Any) -> None:
+    """The deltas are of that hour's light and heat, and "Use B" is still beside them."""
+    client, runner, _ = served
+    url = "/api/plans/p1/alternatives"
+    _done(runner, client.post(url, json={"start_m": 900, "end_m": 1100, "k": 1}))
+    assert client.get(url).json()["found"]["options"]
+
+    _done(runner, client.post("/api/plans/p1/start", json={"at": "06:00"}))
+    late = client.get(url).json()
+    assert late["found"] is None and "start has moved" in late["reason"]
+
+    # Moved back, they are about this plan again.
+    _done(runner, client.post("/api/plans/p1/start", json={"at": f"{MADE_AT:%H:%M}"}))
+    assert client.get(url).json()["found"]["options"]
+
+
+def test_the_lock_on_a_choice_is_as_long_as_the_line_chosen(served: Any) -> None:
+    """The option is longer than what it replaces, and a lock further on moves with its ground."""
+    client, runner, path = served
+    lock = {"start_m": 1700, "end_m": 1900}
+    _done(runner, client.post("/api/plans/p1/lock", json=lock))
+    before = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    _done(
+        runner,
+        client.post("/api/plans/p1/alternatives", json={"start_m": 900, "end_m": 1100, "k": 1}),
+    )
+    (option,) = client.get("/api/plans/p1/alternatives").json()["found"]["options"]
+    choose = {
+        "start_m": option["start_m"],
+        "end_m": option["end_m"],
+        "alternative": [f"{lat},{lon}" for lat, lon in option["points"]],
+    }
+    _done(runner, client.post("/api/plans/p1/choose", json=choose))
+
+    after = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    longer = after.route.length_m - before.route.length_m
+    assert longer > 100
+    chosen, further = sorted(after.request.locked, key=lambda each: each.start_m)
+    assert (chosen.start_m, chosen.end_m) == pytest.approx(
+        (option["start_m"], option["end_m"] + longer), abs=1.0
+    )
+    assert (further.start_m, further.end_m) == pytest.approx(
+        (1700 + longer, 1900 + longer), abs=1.0
+    )
+
+
+# --- a pass the clock cut short -----------------------------------------------
+
+
+@pytest.fixture
+def no_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    for where in ("longrun.runtime", "longrun.cli.edit", "longrun.cli.refresh"):
+        monkeypatch.setattr(f"{where}.RESCORE_LATENCY_BUDGET_S", 0.0)
+
+
+@pytest.mark.parametrize(
+    "gesture,body",
+    [
+        ("start", {"at": "06:00"}),
+        ("refresh", {"date": "2026-03-16"}),
+        (
+            "choose",
+            {
+                "start_m": 900,
+                "end_m": 1100,
+                "alternative": [f"{LAT + 0.002},{LON + i * STEP}" for i in range(9, 12)],
+            },
+        ),
+    ],
+)
+def test_a_pass_out_of_time_is_not_written_over_the_plan(
+    served: Any, no_time: None, gesture: str, body: Any
+) -> None:
+    client, runner, path = served
+    before = path.read_bytes()
+    response = client.post(f"/api/plans/p1/{gesture}", json=body)
+    with pytest.raises(OutOfTime):
+        _done(runner, response)
+    assert path.read_bytes() == before
+    assert not path.with_suffix(".versions").exists()
+    job = client.get(f"/api/jobs/{response.json()['job_id']}").json()
+    assert job["status"] == "failed"
+    said = job["events"][-1]["message"]
+    assert "start_time_optimizer" in said and "left as it was" in said
+
+
+@pytest.mark.parametrize("command", ["refresh", "choose"])
+def test_the_shell_does_not_write_one_either(
+    wired: None, no_time: None, stored: Plan, tmp_path: Path, command: str
+) -> None:
+    path = tmp_path / "plan.json"
+    path.write_text(stored.model_dump_json(), encoding="utf-8")
+    other = tmp_path / "other.gpx"
+    gpx_write(
+        Route(
+            id="o", points=normalize([(LAT + 0.002, LON + i * STEP, None) for i in range(9, 12)])
+        ),
+        other,
+    )
+    args = {
+        "refresh": ["refresh", str(path), "--date", "2026-03-16"],
+        "choose": ["edit", "choose", str(path), "--from-m", "900", "--to-m", "1100"]
+        + ["--alternative", str(other)],
+    }[command]
+    ran = CliRunner().invoke(cli, [*args, "--fixtures", str(tmp_path)])
+    assert ran.exit_code == 1, ran.output
+    assert "left as it was" in ran.output
+    # The changes are of the plan that was not kept, so they are not listed at all.
+    assert "re-scored" not in ran.output
+    assert path.read_text(encoding="utf-8") == stored.model_dump_json()
+
+
+def test_the_refresh_tool_keeps_the_same_clock_and_does_not_write_one_either(
+    no_time: None, stored: Plan, tmp_path: Path
+) -> None:
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    path = tmp_path / "plan.json"
+    path.write_text(stored.model_dump_json(), encoding="utf-8")
+    server = build_server(ToolSettings(root=tmp_path, cache_path=tmp_path / "c.sqlite"))
+    refresh = server._tool_manager.get_tool("refresh_plan").fn
+    said = refresh(plan_path=str(path), date="2026-03-16", write=True)
+    assert said["checked"] is False and "left as it was" in str(said)
+    assert path.read_text(encoding="utf-8") == stored.model_dump_json()
+
+
+def test_a_plan_cut_short_itself_can_be_replaced_by_one_that_got_as_far(
+    stored: Plan, tmp_path: Path
+) -> None:
+    """Otherwise a plan made on a slow morning could never be moved on a slow afternoon."""
+    path = tmp_path / "plan.json"
+    out = rescore_plan(stored, _ctx(tmp_path, Budget(latency_budget_s=0.0)), start_at=MADE_AT)
+    assert "start_time_optimizer" in out.cut_short
+    path.write_text(out.plan.model_dump_json(), encoding="utf-8")
+
+    later = MADE_AT.replace(hour=14)
+    again = rescore_plan(out.plan, _ctx(tmp_path, Budget(latency_budget_s=0.0)), start_at=later)
+    assert again.cut_short == ()
+    store_rescored(again, path)
+    assert Plan.model_validate_json(path.read_text(encoding="utf-8")).etas[0] == later
 
 
 @pytest.mark.parametrize(

@@ -14,8 +14,10 @@ A refresh for the same morning changed what the plan said about its streets.
   rest has none, and the coverage entry says so. A ways layer, where there is one, is better
   than that and is left to answer.
 
-A plan the router never matched - a repaired one - is not this module's business: `None`, and
-`score_once` snaps it as it did the first time.
+A plan the router never matched - a repaired one - is snapped afresh by `score_once`, as it
+was the first time, with one exception. While its line has not moved and some of its results
+are being carried, it keeps the segments those were measured on: snapping to another layer, or
+to none, cuts the line elsewhere, and every carried measurement whose piece went is lost.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from typing import TYPE_CHECKING
 from longrun.core.data.cache import CacheMiss
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.follow import Mark, Track
-from longrun.core.geo.matching import DEFAULT_TOLERANCE_M
+from longrun.core.geo.matching import DEFAULT_TOLERANCE_M, assign_way_ids
 from longrun.core.geo.segments import corridor, segment_route
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.plan.pipeline import ROUTER_MATCHED, matched_way_ids, router_coverage
@@ -52,18 +54,25 @@ class RouteWays:
 
     segments: list[Segment]
     #: Metres from each point to the way it is on, for scope 7.9's check 2.
-    snapped_m: list[float]
+    snapped_m: list[float] | None
     coverage: CoverageEntry
 
 
 def ways_for(
-    stored: Plan, line: Route, ctx: ScorerContext, router: object | None
+    stored: Plan, line: Route, ctx: ScorerContext, router: object | None, *, carrying: bool = True
 ) -> RouteWays | None:
-    """The ways under `line`, a re-scored `stored`'s, or `None` to have it snapped afresh."""
+    """The ways under `line`, a re-scored `stored`'s, or `None` to have it snapped afresh.
+
+    `carrying` is whether any stored result is kept, and so has segments to stay on.
+    """
+    unmoved = line.points == stored.route.points
     entry = next((e for e in stored.coverage.entries if _by_router(e)), None)
     if entry is None:
-        return None
-    if line.points == stored.route.points:
+        entry = next((e for e in stored.coverage.entries if e.source == "way_matching"), None)
+        if not (unmoved and carrying and entry):
+            return None
+        return RouteWays(stored.segments, _distances(line, ctx), entry)
+    if unmoved:
         return RouteWays(stored.segments, [0.0] * len(line.points), entry)
 
     why = "no router was given"
@@ -124,6 +133,15 @@ def _point_ids(plan: Plan) -> list[int | None]:
         for index in range(segment.start_idx, segment.end_idx + 1):
             ids[index] = segment.way_id
     return ids
+
+
+def _distances(line: Route, ctx: ScorerContext) -> list[float] | None:
+    """How far each point is from a way, for a line nobody matched; `None` with no layer."""
+    try:
+        ways = ctx.layers.ways_in_corridor(corridor(line))
+    except (LayerNotFound, FileNotFoundError):
+        return None
+    return list(assign_way_ids(line, ways).distances_m)
 
 
 def _has_ways_layer(line: Route, ctx: ScorerContext) -> bool:

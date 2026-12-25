@@ -340,16 +340,19 @@ def _attribution(path: Path) -> dict[str, Any]:
 def _answer(path: Path, kept: Path, message: Message) -> Reply:
     from longrun.agent.chat import read_message, router_offers
     from longrun.agent.edits import load_plan
-    from longrun.core.plan.alternatives import StretchAlternatives
+    from longrun.core.plan.alternatives import StretchAlternatives, stale
     from longrun.core.preferences.store import load_profile
     from longrun.tools.base import ToolSettings
 
+    plan = load_plan(path)
     shown = None
     if kept.is_file():
         shown = StretchAlternatives.model_validate_json(kept.read_text(encoding="utf-8"))
+        # The page has stopped drawing these, so "use B" cannot mean one of them.
+        shown = None if stale(shown, plan) else shown
     return read_message(
         message.text,
-        load_plan(path),
+        plan,
         load_profile(None),
         today=date_type.today(),
         selection=message.selection,

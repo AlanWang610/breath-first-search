@@ -79,8 +79,8 @@ import {
  * `Style._load` returns early on any validation error, so `_loaded` never becomes true,
  * `load` never fires and `isStyleLoaded()` is false forever.
  *
- * Everything below hangs off that event. The draw effect's `else instance.once("load", draw)`
- * branch never runs, so there is no `segments` source, no layer, no `fitBounds`; the basemap
+ * Everything below hangs off that event. The draw effect's `instance.once("load", draw)`
+ * never runs, so there is no `segments` source, no layer, no `fitBounds`; the basemap
  * fetch in `once("load")` never runs, so `/api/basemap` is never called and not even the
  * "No basemap" note appears; and the click and hover handlers, which both begin
  * `if (!instance.getLayer("segments")) return`, silently do nothing. A map with no route, no
@@ -104,7 +104,7 @@ export interface Selection {
   endM: number;
 }
 
-const UNFLAGGED = "#7f8c96";
+const UNFLAGGED = "#c3ced8";
 /** Not one of the tiers' colours: an alternative is an offer, not a warning. */
 const OPTION_COLOUR = "#63d2b4";
 const OPTION_MUTED = "#8b98a5";
@@ -359,6 +359,9 @@ export function MapView({
   const popup = useRef<maplibregl.Popup | null>(null);
   const cursor = useRef<maplibregl.Marker | null>(null);
   const fittedFor = useRef<string | null>(null);
+  /** Whether the style has loaded, which happens once. `isStyleLoaded()` goes false again
+   *  whenever a tile is on its way, and `load` does not come a second time. */
+  const styled = useRef(false);
   const [basemapNote, setBasemapNote] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   // Set once the sources exist, so an effect that fills one does not have to guess whether
@@ -564,6 +567,7 @@ export function MapView({
     window.addEventListener("keydown", onKey);
 
     instance.once("load", () => {
+      styled.current = true;
       attachBasemap(instance, {
         // Underneath the route if the route is already drawn, at the bottom otherwise.
         beneath: () => (instance.getLayer("areas") ? "areas" : undefined),
@@ -591,6 +595,7 @@ export function MapView({
       cursor.current?.remove();
       map.current?.remove();
       map.current = null;
+      styled.current = false;
     };
   }, []);
 
@@ -626,6 +631,14 @@ export function MapView({
           });
         }
         instance.addSource("segments", { type: "geojson", data });
+        // An unflagged stretch is a thin grey line, and on aerial imagery it needs an edge.
+        instance.addLayer({
+          id: "segments-edge",
+          type: "line",
+          source: "segments",
+          layout: line,
+          paint: { "line-color": "#0d1117", "line-width": ["+", ["get", "width"], 3] },
+        });
         instance.addLayer({
           id: "segments",
           type: "line",
@@ -685,7 +698,12 @@ export function MapView({
           type: "symbol",
           source: "places",
           filter: ["!", crowded] as maplibregl.FilterSpecification,
-          layout: { "icon-image": ["concat", "place-", ["get", "kind"]], "icon-allow-overlap": true },
+          layout: {
+            "icon-image": ["concat", "place-", ["get", "kind"]],
+            "icon-allow-overlap": true,
+            // All drawn, so a long route seen whole would be a string of them: smaller there.
+            "icon-size": ["interpolate", ["linear"], ["zoom"], 11, 0.55, 14, 1],
+          },
         });
         instance.addLayer({
           id: "grab-line",
@@ -733,8 +751,14 @@ export function MapView({
       }
     };
 
-    if (instance.isStyleLoaded()) draw();
-    else instance.once("load", draw);
+    if (styled.current) {
+      draw();
+      return;
+    }
+    instance.once("load", draw);
+    return () => {
+      instance.off("load", draw);
+    };
   }, [plan]);
 
   useEffect(() => {
@@ -849,8 +873,8 @@ export function MapView({
       {basemapNote && <div className="map-note">{basemapNote}</div>}
       {gaps > 0 && (
         <div className="map-note">
-          {gaps} point(s) on this line have no elevation reading — the stretch an edit
-          replaced.
+          {gaps} point(s) on this line have no elevation reading: the terrain model does not
+          cover them.
         </div>
       )}
     </div>

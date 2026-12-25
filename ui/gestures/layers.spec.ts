@@ -6,7 +6,7 @@
  * rendered frame, so a popup that names a fountain is a fountain on the screen.
  */
 import type { Page } from "@playwright/test";
-import { seedAlternatives, seedAttempt } from "./seed";
+import { seedAlternatives, seedAttempt, seedElevationGap, seedNight } from "./seed";
 import { expect, test, type App } from "./harness";
 
 /** The map as drawn, to tell one frame from another. */
@@ -108,7 +108,8 @@ test("a line the planner passed over is on the map, and can be switched off", as
   const row = app.page.locator(".options > li");
   await expect(row).toHaveCount(1);
   await expect(row).toContainText("passed over");
-  await expect(row).toContainText("+0.12 km · safety +1 hard, +0.90");
+  // Its length is what the splice will add, from where it leaves the line to where it rejoins.
+  await expect(row).toContainText(/\+0\.\d\d km · safety \+1 hard, \+0\.90/);
 
   // One at a time gets a label: every round's lines at once would bury the route.
   await expect(app.page.locator(".option-label")).toHaveCount(0);
@@ -118,6 +119,70 @@ test("a line the planner passed over is on the map, and can be switched off", as
   await app.page.getByRole("checkbox", { name: /Lines passed over/ }).uncheck();
   await expect(row).toHaveCount(0);
 });
+
+test("using a passed-over line gives the length its card says", async ({ app }) => {
+  seedAttempt(app.planId);
+  await app.open();
+  const row = app.page.locator(".options > li");
+  const said = Number(/([+−]\d+\.\d+) km ·/.exec((await row.textContent())!)![1].replace("−", "-"));
+  await row.getByRole("button").first().click();
+
+  const length = async () => (await app.stored()).route.points.slice(-1)[0].cum_dist_m;
+  const before = await length();
+  await app.write(() => app.page.getByRole("button", { name: "Use C and lock it" }).click());
+  expect(Math.abs((await length()) - before - said * 1000)).toBeLessThan(10);
+});
+
+test("a plan opened while map tiles are still coming is drawn all the same", async ({ app }) => {
+  // Tiles that never arrive: the slowest server there is.
+  let asked = 0;
+  await app.page.route("**/slow-tiles/**", () => void (asked += 1));
+  await app.page.route("**/api/basemap", (route) =>
+    route.fulfill({
+      json: { provider: "slow", tiles: ["http://127.0.0.1/slow-tiles/{z}/{x}/{y}.png"], tile_size: 256, attribution: "" },
+    }),
+  );
+  await app.page.goto("/");
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  await app.switchTo();
+  // Which reads the rendered frame, so it only answers for a route that is on it.
+  await app.pixelOnRoute(await app.midOf(9));
+});
+
+for (const width of [1280, 390]) {
+  test(`every key and tick beside the strip can be read at ${width} px`, async ({ app }) => {
+    seedNight(app.planId);
+    await app.page.setViewportSize({ width, height: 844 });
+    await app.page.goto("/");
+    await app.switchTo();
+    const strip = app.page.locator("section.timeline .strip");
+    await expect(strip.getByText("dark, unknown")).toBeVisible();
+
+    const cut = await strip.locator(".lane-labels > div").evaluateAll((lanes) =>
+      lanes.flatMap((lane) =>
+        lane.scrollHeight > lane.clientHeight || lane.scrollWidth > lane.clientWidth ? [lane.textContent] : [],
+      ),
+    );
+    expect(cut, "labels that run out of their lane").toEqual([]);
+
+    const axes = await strip.locator(".axis").evaluateAll((all) =>
+      all.map((axis) =>
+        [...axis.querySelectorAll("span")].map((tick) => {
+          const { left, right } = tick.getBoundingClientRect();
+          return { text: tick.textContent, left, right };
+        }),
+      ),
+    );
+    expect(axes).toHaveLength(2);
+    for (const ticks of axes) {
+      expect(ticks.length).toBeGreaterThan(1);
+      for (let index = 1; index < ticks.length; index += 1) {
+        const [before, after] = [ticks[index - 1], ticks[index]];
+        expect(after.left, `${before.text} runs into ${after.text}`).toBeGreaterThan(before.right + 2);
+      }
+    }
+  });
+}
 
 /** The strip's readout as a map from label to value. */
 async function readout(app: App): Promise<Record<string, string>> {
@@ -166,4 +231,17 @@ test("dragging along the strip selects that stretch", async ({ app }) => {
   const total = (await app.stored()).route.points.slice(-1)[0].cum_dist_m;
   const km = (share: number) => ((total * share) / 1000).toFixed(2);
   await expect(app.page.locator("section.panel p.small").first()).toContainText(`${km(0.25)}–${km(0.5)} km`);
+});
+
+test("a stretch with no heights is a break in the profile, and is named in both places", async ({ app }) => {
+  seedElevationGap(app.planId);
+  await app.open();
+  // One polyline per run of measured points. Filtering the nulls out and drawing through the
+  // rest puts a straight line across the gap, and on this chart that reads as flat ground.
+  await expect(app.page.locator("section.timeline svg polyline")).toHaveCount(2);
+  await expect(app.page.locator("section.timeline")).toContainText(/km of this line has no elevation reading/);
+  // Counted in points on the map and in kilometres under the chart: different questions.
+  await expect(app.page.getByText(/point\(s\) on this line have no elevation reading/)).toBeVisible();
+  await app.cursorPixel(await app.midOf(10));
+  expect((await readout(app))["Elevation"]).toBe("not measured");
 });

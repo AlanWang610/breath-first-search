@@ -211,24 +211,39 @@ def register(server: Any, settings: ToolSettings) -> None:
         `write` defaults to False here and to True on the CLI, deliberately. An agent
         calling a tool that reads like a query should not silently overwrite the user's file.
 
-        The context is opened with the stored plan's own snapshot pins. `ToolSettings.snapshot`
+        The context is opened as `longrun refresh` opens it, with the stored plan's own snapshot
+        pins, profile, UTC offset, start window and re-scoring clock. `ToolSettings.snapshot`
         defaults to empty and `from_env` never fills it, so every fresh coverage entry
         reported `vintage=None` while the manifest it was merged into still claimed the
         original pins.
         """
-        from dataclasses import replace as _replace
         from pathlib import Path as _Path
 
         from longrun.core.models.plan import Plan
         from longrun.core.plan.refresh import rescore_plan
+        from longrun.core.plan.versions import OutOfTime, store_rescored
+        from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
 
         stored = Plan.model_validate_json(_Path(plan_path).read_text(encoding="utf-8"))
         start_at = start_of(date, start)
-        pinned = _replace(settings, snapshot=stored.manifest.snapshot)
-        with scoring_context(pinned, stored.route, start_at) as ctx:
+        with open_context(
+            route=stored.route,
+            root=settings.root,
+            snapshot=stored.manifest.snapshot,
+            start_at=start_at,
+            profile=stored.profile,
+            offline=settings.offline,
+            cache_path=settings.cache_path,
+            utc_offset=stored.request.utc_offset_hours,
+            start_window=stored.request.start_window,
+            latency_budget_s=RESCORE_LATENCY_BUDGET_S,
+        ) as ctx:
             out = rescore_plan(stored, ctx, start_at=start_at)
         if write:
-            store_plan(out.plan, _Path(plan_path))
+            try:
+                store_rescored(out, _Path(plan_path))
+            except OutOfTime as exc:
+                return unavailable("refresh_plan", str(exc))
         return {
             "plan_id": out.plan.id,
             "was": stored.request.date.isoformat(),

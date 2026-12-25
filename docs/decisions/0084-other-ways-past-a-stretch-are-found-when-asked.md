@@ -27,12 +27,20 @@ every ETA after it, and a fragment's score would not say so.
 plan's layers both lines flag nothing and come out equal, and "scores the same" would read as
 a measurement. Sources the plan was scored with and this pass could not read are named beside
 the options. Found by looking: the first screenshot of this page said it about three detours
-that each add hard safety flags.
+that each add hard safety flags. A scorer that time ran out before, on either line, is left
+out of both sides of the comparison and named, and an option compared without it is never
+marked better.
+
+**Only scorers that can flag are run for it** (`alternatives.NEVER_FLAG` lists the five that
+cannot). A delta is a difference of flags, and the start-time sweep and the crew search took a
+quarter of a 20 km pass to say nothing about one.
 
 **They are kept beside the plan, never on it** (`plans/alternatives/{id}.json`). A verdict is
 about a plan's exact bytes (ADR 0048), and looking at options is not an edit, so it must not
-make a judged plan an unjudged one. The file carries a digest of the line it was found for;
-once an edit moves the line the server answers `found: null` with the reason. What the loop
+make a judged plan an unjudged one. The file carries a digest of the line it was found for,
+the start it was scored at and a digest of the profile; once any of them has moved on the
+server answers `found: null` with the reason. A delta scored for 05:00 beside a plan that now
+starts at 14:00 is a number about somebody else's run. What the loop
 itself tried and passed over is a different thing, is part of how the plan came about, and
 does live on the plan (`Plan.attempts`).
 
@@ -54,13 +62,33 @@ wrong downstream of a detour, and those that do not are cheap next to the ones t
 "Moved" is a tolerance of two metres, not equality: a line re-read from GPX is not
 bit-identical and is not a different line.
 
+**New ground is measured in the same pass.** `splice` keeps the heights of the ground it did
+not touch, and a re-route has no such ground, so a line bent on the map came back with no
+profile at all and every climb on it paced as flat - with the terrain model it was planned
+with sitting beside it. An edited line's unmeasured points, and only those, are now read from
+it. Where there is no model they stay unknown and the strip draws a break, as before.
+
+**A re-score cut short is not written over a plan that knows more**
+(`versions.store_rescored`, which every command, tool and endpoint that re-scores goes
+through). The scorers the clock stopped would read as ground with nothing wrong, and the first
+to go is the start-time sweep, so the slider would have nothing left to move the start back
+with. The job fails, says what it did not get to, and the plan is as it was. For the same
+reason a re-score has ten minutes and not the plan's three (`RESCORE_LATENCY_BUDGET_S`): an
+answer thrown away at three minutes is worth less than one that takes four, and the stored
+plan can be read meanwhile.
+
+**A line that has not moved keeps its segments** while anything is carried on them. Snapping
+it again can cut it elsewhere - another ways layer, or none - and each carried measurement
+whose piece is gone goes with it.
+
 `POST /api/plans/{id}/start` takes an hour and not a date. The slider sweeps one day, and
 another date is another forecast - `longrun refresh --date` says what that costs.
 
 ## Consequences
 
 - One search is a router call and up to five whole-route scorings. On kcmetro, on a loaded
-  machine, 3.5 km with three options took about two minutes with a cold cache.
+  machine, 3.5 km with three options took about two minutes with a cold cache. The timing at
+  20 km is in the task result for the review that asked (#37).
 - A plan with a start *window* lost its fixed start time on being re-scored: writing both
   produced a stored plan the schema then refused to load. `rescore_plan` now writes one.
 - The router honours "several ways" only between two points, which the two pins are. A

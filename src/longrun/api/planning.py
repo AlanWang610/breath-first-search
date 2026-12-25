@@ -76,10 +76,11 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
 
     @app.get("/api/plans/{plan_id}/alternatives")
     async def read_alternatives(plan_id: str) -> dict[str, Any]:
-        """The last ones found, while the plan's line is still the one they were found for.
+        """The last ones found, while the plan is still the one they were scored against.
 
         An edit moves the line, and an alternative to a line that is gone would be drawn from
-        nowhere to nowhere: `found: null` then, with the reason.
+        nowhere to nowhere; another hour or profile is another set of deltas. `found: null`
+        then, with the reason.
         """
         import anyio
 
@@ -130,14 +131,14 @@ def _find_alternatives(
 
 def _current_alternatives(path: Path, kept: Path) -> dict[str, Any]:
     from longrun.core.models.plan import Plan
-    from longrun.core.plan.alternatives import StretchAlternatives, line_digest
+    from longrun.core.plan.alternatives import StretchAlternatives, stale
 
     if not kept.is_file():
         return {"found": None, "reason": None}
     found = StretchAlternatives.model_validate_json(kept.read_text(encoding="utf-8"))
     stored = Plan.model_validate_json(path.read_text(encoding="utf-8"))
-    if found.line != line_digest(stored.route):
-        return {"found": None, "reason": "the line has changed since these were found"}
+    if (reason := stale(found, stored)) is not None:
+        return {"found": None, "reason": reason}
     return {"found": found.model_dump(mode="json"), "reason": None}
 
 
@@ -146,8 +147,8 @@ def _move_start(path: Path, plan_id: str, at: time_type, report: Any) -> Any:
     from longrun.core.plan.edits import scored_at
     from longrun.core.plan.refresh import affected_scorers, rescore_plan
     from longrun.core.plan.scratchpad import Scratchpad
-    from longrun.core.plan.versions import store_plan
-    from longrun.runtime import open_context
+    from longrun.core.plan.versions import store_rescored
+    from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
     from longrun.tools.base import ToolSettings
 
     stored = Plan.model_validate_json(path.read_text(encoding="utf-8"))
@@ -166,11 +167,12 @@ def _move_start(path: Path, plan_id: str, at: time_type, report: Any) -> Any:
             cache_path=settings.cache_path,
             utc_offset=stored.request.utc_offset_hours,
             start_window=stored.request.start_window,
+            latency_budget_s=RESCORE_LATENCY_BUDGET_S,
         ) as ctx:
             moved = rescore_plan(stored, ctx, start_at=start_at, only=affected)
+        store_rescored(moved, path)
         for line in moved.delta.lines():
             report(line)
-        store_plan(moved.plan, path)
         stored = moved.plan
     else:
         report(f"this plan already starts at {at:%H:%M}")

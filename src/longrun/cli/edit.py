@@ -48,10 +48,10 @@ from longrun.core.plan.edits import (
     unlock_range,
 )
 from longrun.core.plan.refresh import rescore_plan
-from longrun.core.plan.versions import store_plan
+from longrun.core.plan.versions import OutOfTime, store_plan, store_rescored
 from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.scorers.registry import SCORERS, StalePrior, UnknownScorer, closure
-from longrun.runtime import open_context
+from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
 
 edit = typer.Typer(
     name="edit",
@@ -213,7 +213,7 @@ def alternatives_command(
     from longrun.core.geo.gpx import gpx_write, normalize
     from longrun.core.models.geometry import Route
     from longrun.core.models.measurement import Tier
-    from longrun.core.routing.base import RouterUnavailable
+    from longrun.core.routing.base import RoutingError
 
     plan = _load(plan_path)
     try:
@@ -232,7 +232,7 @@ def alternatives_command(
     except ValueError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    except RouterUnavailable as exc:
+    except RoutingError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
     except CacheMiss as exc:  # offline and unrecorded; `longrun plan`'s exit for the same
@@ -473,6 +473,7 @@ def _rescore(
         cache_path=cache_path,
         utc_offset=stored.request.utc_offset_hours,
         start_window=stored.request.start_window,
+        latency_budget_s=RESCORE_LATENCY_BUDGET_S,
     ) as ctx:
         router = router_along(
             line,
@@ -485,10 +486,16 @@ def _rescore(
             stored, ctx, start_at=start_at, route=line, only=wanted, router=router
         )
 
+    destination = out or plan_path
+    try:
+        store_rescored(rescored, destination)
+    except OutOfTime as exc:
+        # Before the changes and in place of them: they are of a plan that was not kept.
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
     for report in rescored.delta.lines():
         typer.echo(report)
-    destination = out or plan_path
-    _write(rescored.plan, destination)
+    typer.echo(f"wrote {destination}")
     if out:
         (out.parent / "sheet.md").write_text(render_markdown(rescored.plan), encoding="utf-8")
 
