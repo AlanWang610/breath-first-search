@@ -25,6 +25,7 @@ from longrun.core.plan.edits import splice
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.refresh import Refreshed, rescore_plan
 from longrun.core.preferences.store import load_defaults
+from longrun.core.scorers.registry import SCORERS
 
 AT = datetime(2026, 3, 15, 7, 30)
 STEP = 0.00114  # 100 m of longitude at this latitude
@@ -173,6 +174,33 @@ def test_a_plan_no_router_matched_is_snapped_as_it_was_the_first_time(tmp_path: 
     out = _edit(plan, tmp_path, router).plan
     assert router.asked == 0
     assert not _matching(out)[0]
+
+
+def test_a_repaired_plan_keeps_the_pieces_its_carried_results_were_measured_on(
+    stored: Plan, tmp_path: Path
+) -> None:
+    """Snapped to a layer when it was made, and scored again where there is none: the line has
+    not moved, so cutting it afresh would only lose what was measured on the old pieces."""
+    entries = [
+        entry.model_copy(update={"reason": "snapped to the ways layer"})
+        if entry.source == "way_matching"
+        else entry
+        for entry in stored.coverage.entries
+    ]
+    repaired = stored.model_copy(update={"coverage": CoverageManifest(entries=entries)})
+    assert len(repaired.segments) > 2, "the ways are what cut this line"
+
+    out = rescore_plan(repaired, _ctx(tmp_path), start_at=AT.replace(hour=14))
+    assert out.plan.segments == repaired.segments
+    assert out.delta.regrounded == ()
+    before = {r.name: r for r in repaired.results}
+    for result in out.plan.results:
+        if result.carried:
+            assert result.measurements == before[result.name].measurements
+
+    # Nothing carried, nothing to keep it for: every scorer is about to measure afresh.
+    afresh = rescore_plan(repaired, _ctx(tmp_path), start_at=AT, only=set(SCORERS)).plan
+    assert afresh.segments != repaired.segments
 
 
 # --- following a line -----------------------------------------------------------------
