@@ -106,9 +106,14 @@ def get_bytes(
     """
     import httpx
 
-    with httpx.stream(
-        "GET", url, params=params, headers=headers, timeout=timeout_s, follow_redirects=True
-    ) as response:
+    from longrun.core.data.patience import waiting
+
+    with (
+        waiting(ctx.budget, url, timeout_s) as patience_s,
+        httpx.stream(
+            "GET", url, params=params, headers=headers, timeout=patience_s, follow_redirects=True
+        ) as response,
+    ):
         return _body(response, ctx, max_bytes)
 
 
@@ -146,8 +151,13 @@ def get_public_bytes(
     """
     import httpx
 
+    from longrun.core.data.patience import waiting
+
     # `trust_env=False`: a proxy from the environment would connect to somewhere unchecked.
-    with httpx.Client(timeout=timeout_s, follow_redirects=False, trust_env=False) as client:
+    with (
+        waiting(ctx.budget, url, timeout_s) as patience_s,
+        httpx.Client(timeout=patience_s, follow_redirects=False, trust_env=False) as client,
+    ):
         for _ in range(MAX_REDIRECTS + 1):
             here = httpx.URL(url)
             address = public_address(here)

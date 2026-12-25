@@ -87,6 +87,7 @@ from longrun.core.data.cache import (
     args_hash,
     fetch_ahead,
 )
+from longrun.core.data.patience import allowed
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
@@ -520,7 +521,7 @@ def sites_for(
 
 def silent(ctx: ScorerContext, provider: str) -> bool:
     """Whether this plan has stopped asking a provider."""
-    return ctx.budget.silences.get(provider, (0, ""))[0] >= MAX_SILENCES
+    return ctx.budget.silences.get(provider, (0, ""))[0] >= min(MAX_SILENCES, allowed(ctx.budget))
 
 
 def went_silent(exc: Exception) -> bool:
@@ -532,15 +533,24 @@ def went_silent(exc: Exception) -> bool:
     return isinstance(exc, httpx.TransportError)
 
 
+def _hung(exc: Exception) -> bool:
+    import httpx
+
+    return isinstance(exc, httpx.TimeoutException)
+
+
 def ask[T](ctx: ScorerContext, provider: str, call: Callable[[], T]) -> T:
     """`call()`, unless `provider` has already gone silent `MAX_SILENCES` times this plan."""
     failures, why = ctx.budget.silences.get(provider, (0, ""))
-    if failures >= MAX_SILENCES:
+    if silent(ctx, provider):
         raise ProviderSilent(f"{provider} stopped answering during this plan ({why})")
     try:
         return call()
     except Exception as exc:
         if went_silent(exc):
+            # A batch asked together hangs together, so each provider's wait is counted once.
+            if failures == 0 and _hung(exc):
+                ctx.budget.hung_s += HTTP_TIMEOUT_S
             ctx.budget.silences[provider] = (failures + 1, describe_failure(exc))
         raise
 
