@@ -8,7 +8,7 @@ import { TIER, type FoundAlternatives, type Plan, type ScorerResult } from "../a
 import PASSED_OVER from "./fixtures/passed-over.json";
 import { askedOptions, compareTiers, deltaText, headline, passedOver, signed } from "./alternatives";
 import { countPlaces, hostilityColour, overlayColours, placeText, sunColour, UNKNOWN_COLOUR } from "./layers";
-import { refusalText, requestBody, type RequestForm } from "./request";
+import { refusalText, requestBody, today, type RequestForm } from "./request";
 import { currentRow, noSweepReason, outcomes, startRows, winner } from "./sweep";
 import {
   distanceTicks,
@@ -316,6 +316,10 @@ describe("the plan form's request", () => {
     leave: "at", startTime: "08:00", windowFrom: "06:00", windowTo: "09:00", distance: "",
     tolerance: "", arriveBy: "", earliestStart: "", totalTime: "", vector: "neutral",
   };
+
+  it("opens on the runner's own date", () => {
+    expect(today(new Date(2026, 0, 5, 23, 30))).toBe("2026-01-05");
+  });
 
   it("sends nothing for a field left blank", () => {
     expect(requestBody(blank)).toEqual({

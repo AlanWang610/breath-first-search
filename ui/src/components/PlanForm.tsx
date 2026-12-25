@@ -7,18 +7,19 @@
  * shows the refusal as written (`lib/request`).
  */
 import { useState } from "react";
-import type { RequestForm } from "../lib/request";
+import { today, type RequestForm } from "../lib/request";
 import { effectiveChoice, vectorOptions, type VectorChoice } from "../lib/vector";
 
 type Fields = Omit<RequestForm, "vector">;
 
-const FIRST: Fields = {
-  start: "37.7955,-122.3937",
-  end: "37.7715,-122.4686",
+/** Nothing about where: a region is what the machine has built, not a place this page knows. */
+const first = (): Fields => ({
+  start: "",
+  end: "",
   loop: false,
   via: "",
   avoidNames: "",
-  date: "2026-09-15",
+  date: today(),
   leave: "at",
   startTime: "08:00",
   windowFrom: "06:00",
@@ -28,7 +29,7 @@ const FIRST: Fields = {
   arriveBy: "",
   earliestStart: "",
   totalTime: "",
-};
+});
 
 export function PlanForm({
   savedFit,
@@ -39,7 +40,7 @@ export function PlanForm({
   busy: boolean;
   onPlan: (form: RequestForm) => void;
 }) {
-  const [fields, setFields] = useState(FIRST);
+  const [fields, setFields] = useState(first);
   // `null` until the person picks: the default follows the profile, which may load after the
   // form renders (lib/vector.ts).
   const [vectorPick, setVectorPick] = useState<VectorChoice | null>(null);
@@ -58,7 +59,7 @@ export function PlanForm({
       >
         <label>
           From{" "}
-          <input value={fields.start} placeholder="lat,lon or a place" onChange={(e) => set("start", e.target.value)} />
+          <input required value={fields.start} placeholder="lat,lon or a place" onChange={(e) => set("start", e.target.value)} />
         </label>
         <label className="choice">
           <input type="checkbox" checked={fields.loop} onChange={(e) => set("loop", e.target.checked)} />
@@ -67,7 +68,7 @@ export function PlanForm({
         {!fields.loop && (
           <label>
             To{" "}
-            <input value={fields.end} placeholder="lat,lon or a place" onChange={(e) => set("end", e.target.value)} />
+            <input required value={fields.end} placeholder="lat,lon or a place" onChange={(e) => set("end", e.target.value)} />
           </label>
         )}
         <label>

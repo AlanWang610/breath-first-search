@@ -37,8 +37,9 @@ export function PairMap({ task }: { task: ReviewTask | null }) {
     const instance = new maplibregl.Map({
       container: container.current,
       style: BLANK_STYLE,
-      center: [-122.42, 37.78],
-      zoom: 11,
+      // The contiguous US, until there is a line to go to.
+      center: [-98.6, 39.8],
+      zoom: 3.5,
       attributionControl: { compact: false },
     });
     map.current = instance;

@@ -264,6 +264,22 @@ def _layers_for(
         yield FileLayerStore(root), FileTimetable(root, live=live)
 
 
+@contextmanager
+def open_transit(
+    lat: float, lon: float, *, root: Path, cache: Any, offline: bool = False
+) -> Iterator[tuple[Any, Any]]:
+    """The stops and the timetable near one point, from wherever a plan there reads them."""
+    from longrun.core.models.geometry import Route, RoutePoint
+
+    points = [
+        RoutePoint(lat=lat, lon=lon, cum_dist_m=0.0),
+        RoutePoint(lat=lat + 1e-5, lon=lon, cum_dist_m=1.1),
+    ]
+    here = Route(id="here", points=points)  # a metre long, because a route has two ends
+    with _layers_for(here, root, SnapshotPins(), offline, Budget(), cache) as found:
+        yield found
+
+
 def _named_router(
     cache: Any, budget: Budget, snapshot: SnapshotPins, offline: bool
 ) -> CachedRouter | None:

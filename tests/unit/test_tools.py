@@ -369,13 +369,46 @@ def test_transit_at_answers_with_the_boards_near_a_point(tmp_path: Any) -> None:
     assert board["summary"] == "1 to Home 18:20"
 
 
+def test_transit_at_reads_the_region_a_point_is_in(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It read a frozen slice and nothing else, so on a built region it could never answer."""
+    from contextlib import contextmanager
+
+    import longrun.runtime as runtime
+
+    asked: list[tuple[str, bool]] = []
+
+    class Stops:
+        def __init__(self, connection: Any, region: str) -> None:
+            asked.append((region, connection is not None))
+
+        def has_layer(self, layer: str) -> bool:
+            return layer == "transit_stops"
+
+        def points_in_corridor(self, *_: Any, **__: Any) -> Any:
+            import geopandas as gpd
+
+            return gpd.GeoDataFrame({"stop_key": []}, geometry=[], crs="EPSG:4326")
+
+    @contextmanager
+    def database(root: Any, *, offline: bool) -> Any:
+        yield object()
+
+    monkeypatch.setattr(runtime, "region_database", database)
+    monkeypatch.setattr("longrun.core.data.live.RegionLayerStore", Stops)
+    answer = _transit_tool(tmp_path).fn(lat=39.04, lon=-94.58, date="2026-09-12")
+    assert asked == [("kcmetro", True)]
+    assert answer["checked"] is True and answer["boards"] == []
+
+
 def test_transit_at_with_no_timetable_is_a_reason_and_not_a_gap(tmp_path: Any) -> None:
     """The tool exists; this data root has no slice. `blocked_on` is for a capability the
     build lacks, so it is left off - the `gpx_read` rule in `tools/base.unavailable`."""
     answer = _transit_tool(tmp_path).fn(lat=37.79, lon=-122.40, date="2026-09-12")
 
     assert answer["checked"] is False
-    assert "no timetable is frozen" in answer["reason"]
+    assert "none is frozen" in answer["reason"]
     assert "blocked_on" not in answer
 
 

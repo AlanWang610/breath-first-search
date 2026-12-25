@@ -43,6 +43,9 @@ async function submitted(page: Page): Promise<Sent> {
       body: JSON.stringify({ detail: "intercepted by the gesture suite" }),
     });
   });
+  // The page names no place of its own, so a request needs both ends typed.
+  await form(page).getByLabel("From", { exact: true }).fill("39.041,-94.587");
+  await form(page).getByLabel("To", { exact: true }).fill("39.03,-94.588");
   // Scoped to the form: the header's Plan / Review tabs have a "Plan" button too.
   await form(page).getByRole("button", { name: "Plan", exact: true }).click();
   await expect(page.getByText("intercepted by the gesture suite")).toBeVisible();

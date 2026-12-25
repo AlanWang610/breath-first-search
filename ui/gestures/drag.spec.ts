@@ -143,6 +143,7 @@ test("the form sends a window, a loop and the rest as the request spells them", 
     });
   });
   const page = app.page;
+  await page.getByLabel("From", { exact: true }).fill("37.7955,-122.3937");
   await page.getByLabel("Loop back to the start").check();
   await expect(page.getByLabel("To", { exact: true })).toHaveCount(0);
   await page.getByLabel("any time between").check();

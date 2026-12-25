@@ -20,29 +20,23 @@ def transit_at(
     time: str = typer.Option("07:00", "--time", help="Local time you leave the point, HH:MM."),
     radius_m: float = typer.Option(1000.0, "--radius-m", help="How far to look for stations."),
     fixtures: Path = typer.Option(
-        Path("data"), "--fixtures", help="Directory holding transit_stops and the timetable."
+        Path("data"), "--fixtures", help="Directory of frozen layers; a built region otherwise."
     ),
 ) -> None:
     """What leaves the stations near a point, at the time you would walk to each.
 
-    Read from `transit_timetable.json`, the agency's published schedule as a freeze sliced
-    it. For a time in the next two hours, amended by the agency's live feed where it has one
-    (ADR 0079). Exits 1 when no timetable is frozen under `--fixtures`.
+    Read from the schedules the region build loaded, or from the slice frozen beside a
+    fixture. For a time in the next two hours, amended by the agency's live feed where it has
+    one (ADR 0079). Exits 1 when neither has a timetable for the point.
     """
-    from longrun.core.data.file_store import FileLayerStore, LayerNotFound
-    from longrun.core.data.timetable import boards_near
     from longrun.core.models.transit import line_times
     from longrun.tools.base import ToolSettings, start_of
-    from longrun.tools.logistics import live_timetable
+    from longrun.tools.logistics import boards_at
 
-    timetable = live_timetable(replace(ToolSettings.from_env(), root=fixtures))
-    if not timetable.has_timetable():
-        typer.echo(f"error: no timetable is frozen under {fixtures}", err=True)
-        raise typer.Exit(code=1)
-    at = start_of(date, time)
+    settings = replace(ToolSettings.from_env(), root=fixtures)
     try:
-        found = boards_near(FileLayerStore(fixtures), timetable, lat, lon, at, radius_m=radius_m)
-    except LayerNotFound as exc:
+        found, vintage = boards_at(settings, lat, lon, start_of(date, time), radius_m)
+    except LookupError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
@@ -63,7 +57,7 @@ def transit_at(
             typer.echo(f"  {board.summary()}")
         for note in board.notes():
             typer.echo(f"  note: {note}")
-    typer.echo(f"timetable {timetable.vintage()}")
+    typer.echo(f"timetable {vintage}")
 
 
 def register(app: typer.Typer) -> None:

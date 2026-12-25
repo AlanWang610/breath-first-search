@@ -41,6 +41,12 @@ export interface RequestBody extends Partial<PlanBody> {
   total_budget?: string;
 }
 
+/** The runner's own date, which in the evening is not the date in UTC. */
+export function today(now = new Date()): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
 /** One entry per line: a coordinate has a comma in it, and so do some place names. */
 export function lines(text: string): string[] {
   return text

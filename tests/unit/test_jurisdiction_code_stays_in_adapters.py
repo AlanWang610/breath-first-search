@@ -13,8 +13,17 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-SOURCE = Path(__file__).parents[2] / "src" / "longrun"
-CALIFORNIA = re.compile(r"caltrans|511[ _.-]?sf|sfbay|sf bay|california|calfire|datasf|sfmta", re.I)
+from longrun.adapters.registry import discover
+
+ROOT = Path(__file__).parents[2]
+SOURCE = ROOT / "src" / "longrun"
+CALIFORNIA = re.compile(
+    r"caltrans|511[ _.-]?sf|sfbay|sf bay|bay ?area|california|calfire|datasf|sfmta|san francisco"
+    r"|oakland|los_angeles|tiger:\w+:06",
+    re.I,
+)
+#: A point between San Diego and the Oregon line, however a page writes one.
+COORDINATES = re.compile(r"-1(?:1[4-9]|2[0-4])\.\d+")
 CREDITS = Path("core/export/attribution.py")
 
 
@@ -46,6 +55,32 @@ def test_nothing_outside_the_adapters_runs_on_california() -> None:
         if CALIFORNIA.search(text)
     }
     assert not found
+
+
+def test_the_page_opens_nowhere_in_particular() -> None:
+    """The form came filled in with two San Francisco addresses, and the map opened there."""
+    found = {
+        (path.relative_to(ROOT).as_posix(), line.strip()[:80])
+        for path in sorted((ROOT / "ui" / "src").rglob("*.ts*"))
+        if ".test." not in path.name and "fixtures" not in path.parts
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith(("*", "//", "/*"))
+        if CALIFORNIA.search(line) or COORDINATES.search(line)
+    }
+    assert not found
+
+
+def test_an_adapter_that_is_californias_answers_for_california_alone() -> None:
+    """The other half of the sentence: "registered for California jurisdictions"."""
+    adapters, failures = discover()
+    assert not failures
+    theirs = {}
+    for adapter in adapters:
+        claims = [str(claim) for claim in adapter.jurisdictions]
+        named = f"{adapter.name} {adapter.source} {type(adapter).__module__}"
+        if CALIFORNIA.search(" ".join([named, *claims])) or re.search(r"\bsf\b", named):
+            theirs[adapter.name] = {claim for claim in claims if ":06" not in claim}
+    assert len(theirs) >= 5 and not any(theirs.values()), theirs
 
 
 def test_the_check_would_see_one() -> None:

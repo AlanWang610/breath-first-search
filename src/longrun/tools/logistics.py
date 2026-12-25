@@ -12,7 +12,9 @@ from typing import TYPE_CHECKING, Any
 from longrun.tools.base import ToolSettings, register_scorers, start_of, unavailable
 
 if TYPE_CHECKING:  # pragma: no cover
-    from longrun.core.data.timetable import FileTimetable
+    from datetime import datetime
+
+    from longrun.core.models.transit import DepartureBoard
 
 #: Scope 7 tool name -> the scorer that answers it.
 TOOLS = {
@@ -24,14 +26,36 @@ TOOLS = {
 }
 
 
-def live_timetable(settings: ToolSettings) -> FileTimetable:
-    """The frozen timetable with its live half, for the two doors that ask about a point."""
-    from longrun.core.data.cache import SqliteCache
-    from longrun.core.data.timetable import FileTimetable
-    from longrun.runtime import live_transit
+def boards_at(
+    settings: ToolSettings, lat: float, lon: float, at: datetime, radius_m: float
+) -> tuple[list[tuple[DepartureBoard, float]], str | None]:
+    """The boards near a point and the timetable's vintage, for the two doors that ask.
 
-    cache = SqliteCache(settings.cache_path or ":memory:", offline=settings.offline)
-    return FileTimetable(settings.root, live=live_transit(cache))
+    `LookupError` with the reason where there is no timetable to read: neither a region
+    built here nor a slice under the data root.
+    """
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.data.file_store import LayerNotFound
+    from longrun.core.data.timetable import boards_near
+    from longrun.runtime import open_transit
+
+    with (
+        SqliteCache(settings.cache_path or ":memory:", offline=settings.offline) as cache,
+        open_transit(lat, lon, root=settings.root, cache=cache, offline=settings.offline) as (
+            layers,
+            timetable,
+        ),
+    ):
+        if not timetable.has_timetable():
+            raise LookupError(
+                "no region built here has a timetable for this point, and none is frozen "
+                f"under {settings.root.name}"
+            )
+        try:
+            found = boards_near(layers, timetable, lat, lon, at, radius_m=radius_m)
+        except LayerNotFound as exc:
+            raise LookupError("no transit stops layer to look for a station in") from exc
+        return found, timetable.vintage()
 
 
 def register(server: Any, settings: ToolSettings) -> None:
@@ -41,11 +65,11 @@ def register(server: Any, settings: ToolSettings) -> None:
         name="transit_at",
         description=(
             "Scope 7.7: the next departures from the stations within radius_m of a point, at "
-            "the time a runner walking there from it would arrive. Read from the timetable "
-            "frozen beside the fixtures (ADR 0065); for a time in the next two hours, amended "
-            "by the agency's live feed where it publishes one, with live_at set, and with its "
-            "service alerts up to two weeks ahead (ADR 0079). date is YYYY-MM-DD and time "
-            "HH:MM, local."
+            "the time a runner walking there from it would arrive. Read from the schedules a "
+            "built region loaded, or the slice frozen beside a fixture (ADR 0065); for a time "
+            "in the next two hours, amended by the agency's live feed where it publishes one, "
+            "with live_at set, and with its service alerts up to two weeks ahead (ADR 0079). "
+            "date is YYYY-MM-DD and time HH:MM, local."
         ),
     )
     def _transit_at(
@@ -56,31 +80,19 @@ def register(server: Any, settings: ToolSettings) -> None:
         Takes a point rather than a stop id, as `cue_sheet` takes points rather than a GPX:
         a caller asking "can I get home from here" has a place, not an agency's stop code.
         A timetable that is not there is a reason without `blocked_on`: the tool exists, and
-        this data root has no slice for it to read.
+        this machine has no schedule for it to read.
         """
-        from longrun.core.data.file_store import FileLayerStore, LayerNotFound
-        from longrun.core.data.timetable import boards_near
-
-        timetable = live_timetable(settings)
-        if not timetable.has_timetable():
-            return unavailable(
-                "transit_at",
-                f"no timetable is frozen under {settings.root.name}; "
-                "freeze-fixture --layers transit_timetable writes one",
-            )
         at = start_of(date, time)
         try:
-            found = boards_near(
-                FileLayerStore(settings.root), timetable, lat, lon, at, radius_m=radius_m
-            )
-        except LayerNotFound:
-            return unavailable("transit_at", "no transit stops layer under this data root")
+            found, vintage = boards_at(settings, lat, lon, at, radius_m)
+        except LookupError as exc:
+            return unavailable("transit_at", str(exc))
         return {
             "name": "transit_at",
             "checked": True,
             "at": at.isoformat(),
             "radius_m": radius_m,
-            "vintage": timetable.vintage(),
+            "vintage": vintage,
             "boards": [
                 {"walk_m": walk, "summary": board.summary(), **board.model_dump(mode="json")}
                 for board, walk in found
@@ -88,4 +100,4 @@ def register(server: Any, settings: ToolSettings) -> None:
         }
 
 
-__all__ = ["TOOLS", "live_timetable", "register"]
+__all__ = ["TOOLS", "boards_at", "register"]
