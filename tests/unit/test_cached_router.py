@@ -21,7 +21,7 @@ from longrun.core.data.cache import CacheMiss, SqliteCache, args_hash
 from longrun.core.models.context import Budget
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
-from longrun.core.routing.cached import ROUTE_TOOL, CachedRouter, route_args
+from longrun.core.routing.cached import LEAST_WAIT_S, ROUTE_TOOL, CachedRouter, route_args
 from longrun.core.routing.graphhopper import route_body
 
 FERRY = LatLon(lat=37.7955, lon=-122.3937)
@@ -331,3 +331,34 @@ def test_turns_along_a_line_are_recorded_under_their_own_key() -> None:
     replay = CachedRouter(engine, SqliteCache(":memory:", offline=True), Budget(), graph="g")
     with pytest.raises(CacheMiss):
         replay.match_cues(_track())
+
+
+def test_a_match_that_named_no_way_is_an_outage_and_never_a_recording(cache: Any) -> None:
+    """One timeout used to leave a line without its ways in every later plan of it."""
+
+    class _Down(FakeEngine):
+        def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+            self.calls += 1
+            return track, [None] * len(track.points)
+
+    down = _Down()
+    line, ways = CachedRouter(down, cache, Budget(), graph="g").map_match(_track())
+    assert line == _track() and set(ways) == {None}
+
+    up = FakeEngine()
+    _, ways = CachedRouter(up, cache, Budget(), graph="g").map_match(_track())
+    assert up.matches == 1 and any(way is not None for way in ways)
+
+
+def test_a_router_is_waited_for_no_longer_than_the_plan_has_left(cache: Any) -> None:
+    class _Slow(FakeEngine):
+        timeout_s = 30.0
+
+    fresh, late = _Slow(), _Slow()
+    CachedRouter(fresh, cache, Budget(latency_budget_s=180.0), graph="a").map_match(_track())
+    assert fresh.timeout_s == 30.0
+
+    spent = Budget(latency_budget_s=180.0)
+    spent.started_at -= 170.0
+    CachedRouter(late, cache, spent, graph="b").map_match(_track())
+    assert LEAST_WAIT_S <= late.timeout_s <= 10.0

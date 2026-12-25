@@ -124,6 +124,25 @@ def _clear_longrun_env(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureR
         monkeypatch.setenv("LONGRUN_POSTGIS_DSN", "none")
 
 
+@pytest.fixture(autouse=True)
+def _no_local_routers(
+    _clear_longrun_env: None, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Point every region's router at a closed port, so a unit test never asks this machine's.
+
+    Localhost is not blocked, and a repair looks for the router of the region its line is in:
+    the day a Bay Area graph was first served here, forty tests of the command each waited half
+    a minute for it to match a line that runs into the bay. A contract test is the one that
+    means to ask, and skips where nothing answers.
+    """
+    if "contract" in request.path.parts or request.node.get_closest_marker("network"):
+        return
+    from longrun.regions.routers import ENV_PREFIX, load_registry
+
+    for region in load_registry():
+        monkeypatch.setenv(f"{ENV_PREFIX}{region.upper()}", "http://127.0.0.1:1")
+
+
 def live_test_credentials() -> frozenset[str]:
     """Every key a `network` test may keep: the env var of each `keys.ALL_KEYS` entry (M18).
 

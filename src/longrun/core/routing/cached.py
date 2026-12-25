@@ -52,6 +52,7 @@ from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavaila
 from longrun.core.routing.detour import detour_area, detour_waypoints, round_coordinates
 from longrun.core.routing.graphhopper import (
     FOOT_PROFILE,
+    TIMEOUT_S,
     WAY_ID_DETAIL,
     DriveLeg,
     cue_sheet_of,
@@ -106,6 +107,18 @@ def _rounded(waypoints: list[LatLon]) -> list[list[float]]:
         [round(point.lon, COORD_PRECISION), round(point.lat, COORD_PRECISION)]
         for point in waypoints
     ]
+
+
+#: What a request is given to answer when the plan's time is all but gone.
+LEAST_WAIT_S = 5.0
+
+
+class _Unmatched(Exception):
+    """A match that named no way: a server that was down or slow, and never a recording.
+
+    `map_match` answers with the line it was given when it fails, and that answer was filed as
+    the graph's - so one timeout left a line without its ways in every later plan.
+    """
 
 
 class CachedRouter:
@@ -247,14 +260,19 @@ class CachedRouter:
         args = {"graph": self.graph, "points": _rounded_track(track), "profile": FOOT_PROFILE}
 
         def producer() -> Any:
-            self.budget.spend_api_call()
+            self._charge()
             matched, way_ids = self.inner.map_match(track)
+            if not any(way_id is not None for way_id in way_ids):
+                raise _Unmatched
             return {
                 "points": [[p.lon, p.lat] for p in matched.points],
                 "way_ids": list(way_ids),
             }
 
-        payload = fetch(self.cache, MATCH_TOOL, args, STATIC_DAY, producer)
+        try:
+            payload = fetch(self.cache, MATCH_TOOL, args, STATIC_DAY, producer)
+        except _Unmatched:
+            return track, [None] * len(track.points)
         points = payload.get("points") or []
         if len(points) < 2:
             return track, [None] * len(track.points)
@@ -284,7 +302,7 @@ class CachedRouter:
         }
 
         def producer() -> Any:
-            self.budget.spend_api_call()
+            self._charge()
             path = self.inner.match_path(track)
             return {key: path[key] for key in ("points", "instructions") if key in path}
 
@@ -292,9 +310,20 @@ class CachedRouter:
 
     # -- the one door ----------------------------------------------------------
 
+    def _charge(self) -> None:
+        """One request spent, and given no longer to answer than the plan has left.
+
+        A line that leaves the network can keep a match busy past any limit, and the turns are
+        asked for when the plan is already written: a repair of a line that ran into the bay
+        waited thirty seconds for its way ids and thirty more for its turns.
+        """
+        self.budget.spend_api_call()
+        if hasattr(self.inner, "timeout_s"):
+            self.inner.timeout_s = min(TIMEOUT_S, max(LEAST_WAIT_S, self.budget.time_left_s))
+
     def inner_paths(self, body: dict[str, Any], waypoints: list[LatLon]) -> list[dict[str, Any]]:
         """Charge the budget, then ask. Spent inside the producer, so a hit is free."""
-        self.budget.spend_api_call()
+        self._charge()
         paths = self.inner.paths(body, waypoints)
         return list(paths)
 
