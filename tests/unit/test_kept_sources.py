@@ -94,8 +94,18 @@ class Feed:
     def fetch(self, polygon: Any, day: Any, ctx: Any) -> AdapterResult:
         if self.name in self.world.silent:
             return AdapterResult(reason="HTTP 500")
+        city_wide = Feature(
+            kind="closures",
+            category="full-closure",
+            geometry={},
+            tier=3,
+            confidence=0.7,
+            jurisdiction=self.jurisdictions[0],
+            detail=f"{self.name} says every path is shut",
+        )
         return AdapterResult(
-            features=[
+            features=[city_wide] * (self.name in self.world.shut)
+            + [
                 Feature(
                     kind="closures",
                     category="full-closure",
@@ -121,6 +131,9 @@ class World:
         self.silent: frozenset[str] = frozenset()
         self.places: tuple[float, ...] = PLACES
         self.flood = True
+        #: Whose feed says something of all its ground, and what the line crosses.
+        self.shut: frozenset[str] = frozenset()
+        self.crossed = [CA, SF]
 
     def context(self, tmp: Path) -> ScorerContext:
         cache, budget = SqliteCache(offline=True), Budget()
@@ -141,7 +154,7 @@ class World:
         if "boundaries" in self.silent:
             reasons = ["no boundaries layer: not in this fixture"]
             return JurisdictionScan([], parks_checked=True, reasons=reasons)
-        return JurisdictionScan([CA, SF], boundaries_checked=True, parks_checked=True)
+        return JurisdictionScan(self.crossed, boundaries_checked=True, parks_checked=True)
 
     def scorer(self, name: str, *flags: tuple[str, str, tuple[str, ...], FlagKind]) -> Any:
         """A scorer over layers. Each flag is `(code, kind of answer, the layers it needs)`."""
@@ -336,6 +349,33 @@ def test_a_silent_feed_with_nothing_flagged_still_keeps_check_six_from_passing(
     assert after.result("closures").flags == []  # type: ignore[union-attr]
     six = next(c for c in after.verify.results if c.number == 6)  # type: ignore[union-attr]
     assert six.status == "skipped" and "city.sf" in (six.detail or "")
+
+
+def test_what_is_said_of_a_whole_city_goes_when_the_line_leaves_the_city(
+    world: World, tmp_path: Path
+) -> None:
+    """It is on no ground, so no edit takes it, and a city the line left is never asked again."""
+    world.places, world.shut = (), frozenset(FEEDS)
+    before = _first(world, tmp_path)
+    assert len(before.result("closures").flags) == 2  # type: ignore[union-attr]
+
+    # Half a lookup says nothing about which places the line is in, and a feed that is down for
+    # a place the line is in is waited for.
+    world.silent = frozenset({"boundaries"})
+    blind = _again(world, tmp_path, before, "start")
+    assert len(blind.result("closures").flags) == 2  # type: ignore[union-attr]
+    world.silent = frozenset(FEEDS)
+    assert len(_again(world, tmp_path, before, "start").result("closures").flags) == 2  # type: ignore[union-attr]
+
+    world.crossed, world.silent = [CA], frozenset({"wzdx.state"})
+    after = _again(world, tmp_path, blind, "start")
+    (stays,) = after.result("closures").flags  # type: ignore[union-attr]
+    assert stays.sources == ("wzdx.state",), "the state still has the line, and is still quiet"
+    world.silent, world.shut = frozenset(), frozenset()
+    done = _again(world, tmp_path, after, "middle")
+    assert done.result("closures").flags == []  # type: ignore[union-attr]
+    six = next(c for c in done.verify.results if c.number == 6)  # type: ignore[union-attr]
+    assert six.status == "passed"
 
 
 def test_an_unrelated_silence_does_not_hold_a_closure_its_own_feed_says_is_over(
