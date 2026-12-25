@@ -7,7 +7,7 @@ they land in the same commit as the write-back.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, time
 from pathlib import Path
 
 import pytest
@@ -18,7 +18,7 @@ from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.plan import Manifest, Observation, Plan, SnapshotPins, TradeOff
-from longrun.core.models.request import PlanRequest
+from longrun.core.models.request import PlanRequest, TimeWindow
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.refresh import rescore_plan
 from longrun.core.preferences.store import load_defaults
@@ -69,6 +69,20 @@ def _stored_plan(tmp_path: Path) -> Plan:
         coverage=scored.coverage,
         manifest=manifest,
     )
+
+
+def test_a_plan_made_for_a_window_can_be_refreshed(tmp_path: Path) -> None:
+    """A refresh names a start, and a request with both a start and a window is refused."""
+    stored = _stored_plan(tmp_path)
+    window = TimeWindow(earliest=time(6), latest=time(10))
+    asked = PlanRequest(mode="repair", date=MADE_AT.date(), start_window=window)
+    refreshed = rescore_plan(
+        stored.model_copy(update={"request": asked}),
+        _ctx(tmp_path, REFRESHED_AT),
+        start_at=REFRESHED_AT,
+    ).plan
+    assert refreshed.request.start_time == REFRESHED_AT.time()
+    assert refreshed.request.start_window is None
 
 
 def test_a_refreshed_plan_keeps_its_identity(tmp_path: Path) -> None:

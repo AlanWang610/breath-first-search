@@ -206,7 +206,8 @@ def rescore_plan(
     wanted = closure(only)
     as_of = _measured_at(stored)
     request = stored.request.model_copy(
-        update={"date": start_at.date(), "start_time": start_at.time()}
+        # The caller has named a start, and a request holds a start or a window, never both.
+        update={"date": start_at.date(), "start_time": start_at.time(), "start_window": None}
     )
 
     # A *fresh* manifest, seeded with the stored plan's pins rather than the stored manifest
