@@ -6,6 +6,7 @@ stand between a command and a graph that is quietly wrong.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -93,7 +94,7 @@ def test_import_puts_the_wrapper_first_on_a_classpath_joined_for_this_platform(t
 
 
 def test_import_refuses_an_existing_graph_because_graphhopper_would_load_it(tree: Path) -> None:
-    (tree / "data/graphhopper/kcmetro-lts-gh").mkdir(parents=True)
+    _finished_graph(tree)
     with pytest.raises(LaunchError, match="--force"):
         import_launch(_entry(), java=Path("java"))
     _, stale = import_launch(_entry(), java=Path("java"), force=True)
@@ -132,18 +133,24 @@ def test_serve_uses_the_stock_jar_and_the_same_config_import_used(tree: Path) ->
     assert launch.argv[1:3] == ["-Xmx3g", "-Xms3g"]
 
 
-def test_the_cli_removes_a_stale_graph_only_after_every_input_checked(
-    tree: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _importer(monkeypatch: pytest.MonkeyPatch, code: int = 0) -> list[list[str]]:
+    """The JVM `router-import` starts, as one that writes a graph where its config says."""
     started: list[list[str]] = []
 
-    def fake_run(argv: list[str], check: bool) -> Any:
-        started.append(argv)
-        return type("Done", (), {"returncode": 0})()
+    def run(argv: list[str], check: bool) -> Any:
+        return type("Done", (), {"returncode": _fake_import(code, started)(argv, Path())})()
 
-    monkeypatch.setattr("subprocess.run", fake_run)
+    monkeypatch.setattr("subprocess.run", run)
+    return started
+
+
+def test_the_cli_replaces_a_graph_only_with_a_finished_one(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = _importer(monkeypatch)
+    _finished_graph(tree)
     graph = tree / "data/graphhopper/kcmetro-lts-gh"
-    graph.mkdir(parents=True)
+    (graph / "properties").write_text("old", encoding="utf-8")
 
     graphhopper.WRAPPER.unlink()
     refused = runner.invoke(app, ["router-import", "kcmetro", "--force"])
@@ -154,11 +161,13 @@ def test_the_cli_removes_a_stale_graph_only_after_every_input_checked(
     graphhopper.WRAPPER.write_bytes(b"x")
     done = runner.invoke(app, ["router-import", "kcmetro", "--force"])
     assert done.exit_code == 0, done.output
-    assert not graph.exists()
-    assert started and started[0][-2:] == [
-        "import",
-        str(Path("deploy/graphhopper/config-kcmetro-lts.yml")),
-    ]
+    assert (graph / "properties").read_text(encoding="utf-8") == "new"
+
+    _importer(monkeypatch, code=137)
+    killed = runner.invoke(app, ["router-import", "kcmetro", "--force"])
+    assert killed.exit_code == 137 and "The graph before it stays" in killed.output
+    assert (graph / "properties").read_text(encoding="utf-8") == "new"
+    assert [p.name for p in graph.parent.glob("kcmetro-lts-gh*")] == ["kcmetro-lts-gh"]
 
 
 def test_the_cli_passes_the_jvms_exit_code_through(
@@ -253,21 +262,59 @@ def test_router_import_brings_the_ground_under_the_extract(
 ) -> None:
     from longrun.cli import region as cli
     from longrun.regions import terrain
-    from longrun.regions.graphhopper import grid_path
+    from longrun.regions.graphhopper import graph_elevation, graph_identity, grid_path, tagged_as
 
     _with_elevation(tree)
-    monkeypatch.setattr(cli, "_extract_ground", lambda region: Path("dem.tif"))
+    monkeypatch.setattr(cli, "_extract_ground", lambda region: (Path("dem.tif"), "3dep-13@x"))
     monkeypatch.setattr(terrain, "write_grid", lambda dem, grid: grid.write_bytes(b"g") and grid)
     seen: list[bool] = []
 
     def fake_run(argv: list[str], check: bool) -> Any:
         seen.append(grid_path("kcmetro").exists() and f"{grid_path('kcmetro')}" in argv[2])
-        return type("Done", (), {"returncode": 0})()
+        return type("Done", (), {"returncode": _fake_import(0, [])(argv, Path())})()
 
     monkeypatch.setattr("subprocess.run", fake_run)
+    tagged_as(Path("data/osm/kcmetro-lts.osm.pbf")).write_text("2026+lts1\n", encoding="utf-8")
     done = runner.invoke(app, ["router-import", "kcmetro"])
     assert done.exit_code == 0, done.output
     assert seen == [True] and not grid_path("kcmetro").exists()
+    graph = Path("data/graphhopper/kcmetro-lts-gh")
+    assert graph_identity(graph) == "2026+lts1" and graph_elevation(graph) == "3dep-13@x"
+
+
+def test_a_forced_import_whose_ground_cannot_be_had_keeps_the_graph(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #17, item 6: it deleted the graph, then went to the network for the ground."""
+    from longrun.cli import region as cli
+
+    def down(region: str) -> Any:
+        raise OSError("3DEP did not answer")
+
+    _with_elevation(tree)
+    _finished_graph(tree)
+    monkeypatch.setattr(cli, "_extract_ground", down)
+    started = _importer(monkeypatch)
+    failed = runner.invoke(app, ["router-import", "kcmetro", "--force"])
+    assert failed.exit_code != 0 and not started
+    assert graphhopper.is_finished(Path("data/graphhopper/kcmetro-lts-gh"))
+
+
+def test_a_wrapper_from_before_the_ground_is_refused(tree: Path) -> None:
+    """It ignores `longrun.ground`, imports a flat graph and exits 0: the main checkout had one
+    for a day, and the build recorded slopes from 3DEP for a graph with none."""
+    import zipfile
+
+    config = _with_elevation(tree)
+    for entries, refused in ((["App.class"], True), (["App.class", "GroundGrid.class"], False)):
+        with zipfile.ZipFile(graphhopper.WRAPPER, "w") as jar:
+            for name in entries:
+                jar.writestr(f"com/longrun/graphhopper/lts/{name}", b"")
+        if refused:
+            with pytest.raises(LaunchError, match=r"flat graph .*mvn -f"):
+                import_launch(_entry(), java=Path("java"), config=config, ground=Path("g.grid"))
+        else:
+            import_launch(_entry(), java=Path("java"), config=config, ground=Path("g.grid"))
 
 
 @pytest.mark.skipif(
@@ -287,14 +334,24 @@ def test_every_region_is_built_with_elevation_and_the_slopes_a_hills_term_reads(
 # --- the build's own import (ADR 0088) ---------------------------------------
 
 
-def _fake_import(code: int, seen: list[list[str]]) -> Any:
+def _fake_import(code: int, seen: list[list[str]], largest: dict[str, int] | None = None) -> Any:
+    """An importer that writes its graph where its config says, whole unless `code` is not 0."""
+
     def run(argv: list[str], log: Path) -> int:
         seen.append(argv)
-        graph = Path("data/graphhopper/kcmetro-lts-gh")
+        graph = graphhopper.graph_location(Path(argv[-1]))
         assert not graph.exists(), "GraphHopper would load an old graph rather than rebuild it"
         graph.mkdir(parents=True)
+        (graph / "edges").write_bytes(b"half")
         if code == 0:
             (graph / "properties").write_text("new", encoding="utf-8")
+            values = [
+                json.dumps({"name": name, "bits": 5, "max_value": top})
+                for name, top in (largest or {}).items()
+            ]
+            (graph / "properties.txt").write_text(
+                f"graph.encoded_values={json.dumps(values)}\n", encoding="utf-8"
+            )
         return code
 
     return run
@@ -320,6 +377,57 @@ def test_an_import_that_fails_leaves_the_graph_there_was(tree: Path) -> None:
     graph = build_graph(entry, "old", java=Path("java"), run=_fake_import(0, []))
     with pytest.raises(LaunchError, match="exited 1"):
         build_graph(entry, "new", java=Path("java"), run=_fake_import(1, []))
+    assert graph_identity(graph) == "old"
+
+
+def test_an_import_that_is_interrupted_never_touches_the_graph_there_was(tree: Path) -> None:
+    """Review #17, item 2. Ctrl-C left the good graph under another name and half a graph in its
+    place; the next build called that done, and the next failed import deleted the good one."""
+    from longrun.regions.graphhopper import build_graph, graph_identity
+
+    graph = build_graph(_entry(), "old", java=Path("java"), run=_fake_import(0, []))
+    held: list[str | None] = []
+
+    def interrupted(argv: list[str], log: Path) -> int:
+        _fake_import(1, [])(argv, log)
+        held.append(graph_identity(graph))
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        build_graph(_entry(), "new", java=Path("java"), run=interrupted)
+    assert held == ["old"], "the graph stays in place while another is being made"
+    assert graph_identity(graph) == "old" and graphhopper.is_finished(graph)
+    assert [p.name for p in graph.parent.glob("kcmetro-lts-gh*")] == [graph.name]
+
+
+def test_a_kill_between_the_two_renames_is_put_right(tree: Path) -> None:
+    from longrun.regions.graphhopper import build_graph, graph_identity, settle
+
+    graph = build_graph(_entry(), "old", java=Path("java"), run=_fake_import(0, []))
+    previous = graph.with_name(f"{graph.name}.previous")
+    graph.rename(previous)
+    settle(graph)
+    assert graph_identity(graph) == "old" and not previous.exists()
+
+    # And what a build from before this one left: half a graph where the whole one was.
+    graph.rename(previous)
+    graph.mkdir()
+    (graph / "edges").write_bytes(b"half")
+    with pytest.raises(LaunchError, match="exited 1"):
+        build_graph(_entry(), "new", java=Path("java"), run=_fake_import(1, []))
+    assert graph_identity(graph) == "old"
+
+
+def test_a_graph_with_nothing_in_a_value_it_was_built_for_is_not_put_in_place(tree: Path) -> None:
+    from longrun.regions.graphhopper import build_graph, graph_identity
+
+    def build(identity: str, **largest: int) -> Path:
+        run = _fake_import(0, [], largest)
+        return build_graph(_entry(), identity, java=Path("java"), run=run)
+
+    graph = build("old", lts=4)
+    with pytest.raises(LaunchError, match="has no lts. The graph before it stays"):
+        build("new", foot_access=1, lts=0)
     assert graph_identity(graph) == "old"
 
 

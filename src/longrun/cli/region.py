@@ -800,7 +800,7 @@ def router_jar() -> None:
 def router_import(
     region: str = typer.Argument(..., help="Region name from deploy/regions/routers.yaml."),
     force: bool = typer.Option(
-        False, "--force", help="Remove an existing graph first. Without it one is refused."
+        False, "--force", help="Replace an existing graph. Without it one is refused."
     ),
     xmx: str | None = typer.Option(
         None, "--xmx", help="Heap, e.g. 8g. Defaults to the registry's."
@@ -813,16 +813,24 @@ def router_import(
 
     Reads `JAVA_HOME` (else `java` on PATH) and the region's generated config. Refuses an
     existing graph without `--force`, because GraphHopper would load it and exit 0. A config with
-    elevation reads the region's staged 3DEP ground, and stages it first if there is none.
+    elevation reads the region's staged 3DEP ground, and stages it first if there is none. An
+    existing graph is replaced once the new one is whole, and stays if it never is.
     """
+    import subprocess
     from contextlib import nullcontext
 
     from longrun.regions.graphhopper import (
+        ImportFailed,
         LaunchError,
+        datareader_file,
+        graph_location,
         grid_path,
         ground_grid,
         import_launch,
         java_executable,
+        run_import,
+        settle,
+        tagged_as,
         wants_ground,
     )
 
@@ -830,6 +838,8 @@ def router_import(
     chosen = config or entry.config_path
     hilly = chosen.exists() and wants_ground(chosen)
     try:
+        if chosen.exists():
+            settle(graph_location(chosen))
         launch, stale = import_launch(
             entry,
             java=java_executable(),
@@ -841,17 +851,30 @@ def router_import(
     except LaunchError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    if stale is not None:
-        import shutil
-
-        typer.echo(f"removing: {stale} (--force)")
-        shutil.rmtree(stale)
     typer.echo(f"region:  {entry.region}\nconfig:  {launch.config}\ngraph:   {launch.graph}")
-    with ground_grid(region, _extract_ground(region)) if hilly else nullcontext():
-        _run_jvm(launch.argv)
+    if stale is not None:
+        typer.echo("replaces the graph there once this one is whole (--force)")
+
+    def run(argv: list[str]) -> int:
+        typer.echo("running: " + " ".join(argv))
+        return subprocess.run(argv, check=False).returncode  # noqa: S603 - argv we built
+
+    dem, elevation = _extract_ground(region) if hilly else (None, None)
+    levels = tagged_as(datareader_file(launch.config))
+    built_from = {
+        "graph": levels.read_text(encoding="utf-8").strip() if levels.exists() else None,
+        "elevation": elevation,
+        "region": region,
+    }
+    try:
+        with ground_grid(region, dem) if dem else nullcontext():
+            run_import(launch, built_from, run)
+    except ImportFailed as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=exc.code or 1) from exc
 
 
-def _extract_ground(region: str) -> Path:
+def _extract_ground(region: str) -> tuple[Path, str]:
     from longrun.core.data.rasters import terrain_root
     from longrun.regions.build import RegionSpec
     from longrun.regions.terrain import graph_ground
@@ -861,7 +884,7 @@ def _extract_ground(region: str) -> Path:
         region, spec.osm_bbox or spec.bounds(), root=terrain_root(), log=typer.echo
     )
     typer.echo(f"ground:  {dem} ({vintage})")
-    return dem
+    return dem, vintage
 
 
 def router_serve(
@@ -883,12 +906,17 @@ def router_serve(
     from longrun.regions.graphhopper import (
         LaunchError,
         container_launch,
+        graph_location,
         java_executable,
         serve_launch,
+        settle,
     )
 
     entry = _router_entry(region)
+    chosen = config or entry.config_path
     try:
+        if chosen.exists():
+            settle(graph_location(chosen))
         launch = (
             container_launch(entry, xmx=xmx, config=config)
             if docker

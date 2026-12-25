@@ -34,8 +34,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,6 +48,8 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.regions.routers import RouterEntry
 
 GRAPHHOPPER_VERSION = "11.0"
+#: GraphHopper writes this file last, so a folder without it is not a graph.
+FINISHED = "properties"
 JAR = Path(f"data/graphhopper/graphhopper-web-{GRAPHHOPPER_VERSION}.jar")
 #: Maven Central, which publishes a `.sha1` beside every artifact - what `fetch_jar` checks.
 JAR_URL = (
@@ -151,13 +154,12 @@ def import_launch(
     config: Path | None = None,
     ground: Path | None = None,
 ) -> tuple[Launch, Path | None]:
-    """The import invocation, and the stale graph `force` will remove first (if any).
+    """The import invocation, and the graph it will replace (if any).
 
     `ground` is the grid `terrain.write_grid` makes, for a config whose graph has elevation; it
     is only named here, so the caller may write it after everything else has been checked.
 
-    Removal is returned rather than done, so a caller decides when the destructive half
-    happens - after every other input has been checked, never before. `config` overrides
+    `run_import` is what replaces a graph, and only with a finished one. `config` overrides
     the region's generated one - ADR 0001's fallback config is the case it exists for.
     """
     config = config or entry.config_path
@@ -165,11 +167,11 @@ def import_launch(
     _require(jar, _jar_hint())
     _require(wrapper, f"build the wrapper: `mvn -f {WRAPPER_POM} package`")
     graph = graph_location(config)
-    pbf = _datareader_file(config)
+    pbf = datareader_file(config)
     _require(pbf, "run `build-region`, whose graph step writes it (or `add_lts_tags.py` by hand)")
 
     stale: Path | None = None
-    if graph.exists():
+    if is_finished(graph):
         if not force:
             built = _built_at(graph)
             raise LaunchError(
@@ -182,6 +184,11 @@ def import_launch(
 
     if wants_ground(config) and ground is None:
         raise LaunchError(f"{config} builds a graph with elevation, and no ground was given")
+    if ground is not None and not _reads_ground(wrapper):
+        raise LaunchError(
+            f"{wrapper} was built before it could read the ground, and would import a flat graph "
+            f"and exit 0. Build it again: `mvn -f {WRAPPER_POM} package`"
+        )
     argv = [
         str(java),
         f"-Xmx{xmx or entry.xmx}",
@@ -193,6 +200,18 @@ def import_launch(
         str(config),
     ]
     return Launch(argv=argv, config=config, graph=graph), stale
+
+
+def _reads_ground(wrapper: Path) -> bool:
+    """Whether a wrapper jar is new enough to know what `longrun.ground` is (ADR 0089)."""
+    import zipfile
+
+    if not zipfile.is_zipfile(wrapper):
+        return True  # Not a jar at all, which the JVM says better.
+    with zipfile.ZipFile(wrapper) as jar:
+        return f"{WRAPPER_MAIN.rpartition('.')[0].replace('.', '/')}/GroundGrid.class" in (
+            jar.namelist()
+        )
 
 
 def serve_launch(
@@ -212,9 +231,8 @@ def serve_launch(
     _require(config, f"run `longrun region-config deploy/regions/{entry.region}.yaml`")
     _require(jar, _jar_hint())
     graph = graph_location(config)
-    # `properties` is written last. A folder without it is an import that is still running, or one
-    # that died, and the stock jar would start writing into it.
-    if not (graph / "properties").exists() and declares_lts(config):
+    # An import that is still running, or one that died: the stock jar would start writing into it.
+    if not is_finished(graph) and declares_lts(config):
         found = "an unfinished graph" if graph.exists() else "no graph"
         raise LaunchError(
             f"{found} at {graph}. The stock jar would start an import of its own and fail on "
@@ -257,12 +275,17 @@ def container_launch(
     return Launch(argv=argv, config=direct.config, graph=direct.graph, env=env)
 
 
-#: Written into a graph by `build_graph`, so a build can tell what the graph on disk is of.
+#: Written into a graph by `run_import`, so a build can tell what the graph on disk is of.
 IDENTITY = "longrun-graph.json"
 
 
+def is_finished(graph: Path) -> bool:
+    """Whether a folder is a graph, and not what an import that died left of one."""
+    return (graph / FINISHED).exists()
+
+
 def graph_identity(graph: Path) -> str | None:
-    """What `build_graph` recorded, or None for a graph nothing recorded."""
+    """What the import recorded, or None for a graph nothing recorded."""
     return _recorded(graph, "graph")
 
 
@@ -277,6 +300,11 @@ def _recorded(graph: Path, key: str) -> str | None:
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return None if found is None else str(found)
+
+
+def tagged_as(pbf: Path) -> Path:
+    """Where the levels in a tagged extract are named, for an import run by hand."""
+    return pbf.with_name(f"{pbf.name}.from")
 
 
 def grid_path(region: str) -> Path:
@@ -316,43 +344,115 @@ def build_graph(
     """Import a region's graph and record what it is of; the old graph stays until it works.
 
     `ground` is the DEM under the extract and its vintage, from `terrain.graph_ground`.
-
-    The old one is moved aside rather than deleted, because an import that dies half way would
-    otherwise leave a region with no router. A server already running holds its graph in memory
-    and keeps answering from the old one until it is restarted, which the caller says.
     """
-    if ground is not None:
-        with ground_grid(entry.region, ground[0]) as grid:
-            return _import(entry, identity, java, grid, ground[1], run or _run_logged)
-    return _import(entry, identity, java, None, None, run or _run_logged)
+    log = graph_location(entry.config_path).with_name(f"{entry.region}-import.log")
+
+    def logged(argv: list[str]) -> int:
+        return (run or _run_logged)(argv, log)
+
+    elevation = ground[1] if ground else None
+    built_from = {"graph": identity, "elevation": elevation, "region": entry.region}
+    with ground_grid(entry.region, ground[0]) if ground else nullcontext() as grid:
+        launch, _ = import_launch(entry, java=java, force=True, ground=grid)
+        try:
+            return run_import(launch, built_from, logged)
+        except ImportFailed as exc:
+            raise ImportFailed(exc.code, f"{exc}; see {log}") from exc
 
 
-def _import(
-    entry: RouterEntry,
-    identity: str,
-    java: Path,
-    grid: Path | None,
-    elevation: str | None,
-    run: Callable[[list[str], Path], int],
+class ImportFailed(LaunchError):
+    """The importer ran and left no graph. `code` is what it exited with."""
+
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def run_import(
+    launch: Launch, built_from: Mapping[str, str | None], run: Callable[[list[str]], int]
 ) -> Path:
-    launch, stale = import_launch(entry, java=java, force=True, ground=grid)
-    aside = launch.graph.with_name(f"{launch.graph.name}.previous")
-    if stale is not None:
-        shutil.rmtree(aside, ignore_errors=True)
-        stale.replace(aside)
-    log = launch.graph.with_name(f"{entry.region}-import.log")
-    code = run(launch.argv, log)
-    if code or not (launch.graph / "properties").exists():
-        shutil.rmtree(launch.graph, ignore_errors=True)
-        if stale is not None:
-            aside.replace(launch.graph)
-        raise LaunchError(f"the import exited {code}; see {log}. The graph before it stays")
-    (launch.graph / IDENTITY).write_text(
-        json.dumps({"graph": identity, "elevation": elevation, "region": entry.region}) + "\n",
-        encoding="utf-8",
+    """Import beside the graph there is, and take its place only when finished.
+
+    An import takes up to half an hour and dies in many ways, a kill among them, which no
+    handler here sees. So the graph in place is not touched until there is another: the importer
+    is given a config that differs only in where the graph goes. A server already running holds
+    its graph in memory and answers from the old one until it is restarted.
+    """
+    graph = launch.graph
+    settle(graph)
+    # A folder of its own for each run: an importer whose build was killed may still be writing.
+    beside = graph.with_name(f"{graph.name}{BUILDING}{os.getpid()}")
+    config = beside.with_name(f"{beside.name}.yml")
+    graph.parent.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(beside, ignore_errors=True)
+    try:
+        config.write_text(_relocated(launch.config, beside), encoding="utf-8")
+        code = run([str(config) if arg == str(launch.config) else arg for arg in launch.argv])
+        if code or not is_finished(beside):
+            stays = ". The graph before it stays" if is_finished(graph) else ""
+            raise ImportFailed(code, f"the import exited {code} and left no graph{stays}")
+        wanted = ["lts"] if declares_lts(launch.config) else []
+        wanted += ["max_slope"] if built_from.get("elevation") else []
+        if hollow := [value for value in wanted if _stored_nothing(beside, value)]:
+            stays = ". The graph before it stays" if is_finished(graph) else ""
+            raise ImportFailed(code, f"the graph imported has no {' or '.join(hollow)}{stays}")
+        (beside / IDENTITY).write_text(json.dumps(dict(built_from)) + "\n", encoding="utf-8")
+        previous = graph.with_name(f"{graph.name}{PREVIOUS}")
+        shutil.rmtree(previous, ignore_errors=True)
+        if graph.exists():
+            graph.replace(previous)
+        beside.replace(graph)
+        shutil.rmtree(previous, ignore_errors=True)
+    finally:
+        config.unlink(missing_ok=True)
+        shutil.rmtree(beside, ignore_errors=True)
+    return graph
+
+
+def _stored_nothing(graph: Path, value: str) -> bool:
+    """Whether a finished graph has an encoded value and no edge with anything in it.
+
+    GraphHopper keeps the largest it stored of each. An import handed the wrong extract, or by a
+    jar that ignores the ground, exits 0 with every one of them empty.
+    """
+    try:
+        text = (graph / f"{FINISHED}.txt").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    found = re.search(rf'"name\W+{value}\W[^{{}}]*?"max_value\W+(-?\d+)', text)
+    return found is not None and int(found[1]) <= 0
+
+
+#: What an import in progress and a graph being replaced are called, after the graph's own name.
+BUILDING, PREVIOUS = ".building-", ".previous"
+
+
+def settle(graph: Path) -> None:
+    """Put back the graph an interrupted replacement moved aside, and clear what it left."""
+    previous = graph.with_name(f"{graph.name}{PREVIOUS}")
+    if is_finished(previous) and not is_finished(graph):
+        shutil.rmtree(graph, ignore_errors=True)
+        previous.replace(graph)
+    for left in graph.parent.glob(f"{graph.name}{BUILDING}*"):
+        if _is_over(left):
+            shutil.rmtree(left) if left.is_dir() else left.unlink(missing_ok=True)
+
+
+def _is_over(left: Path) -> bool:
+    """Whether the build that made this has gone. A day is longer than any import takes."""
+    return datetime.now(UTC).timestamp() - left.stat().st_mtime > 86_400
+
+
+def _relocated(config: Path, graph: Path) -> str:
+    """The config with another `graph.location`, and otherwise the text it was."""
+    text, found = re.subn(
+        r"(?m)^(\s*graph\.location:\s*).*$",
+        lambda line: line[1] + json.dumps(graph.as_posix()),
+        config.read_text(encoding="utf-8"),
     )
-    shutil.rmtree(aside, ignore_errors=True)
-    return launch.graph
+    if found != 1:
+        raise LaunchError(f"{config} names graph.location {found} times; once is expected")
+    return text
 
 
 def _run_logged(argv: list[str], log: Path) -> int:
@@ -396,7 +496,7 @@ def fetch_jar(target: Path = JAR, url: str = JAR_URL) -> str:
     return got
 
 
-def _datareader_file(config: Path) -> Path:
+def datareader_file(config: Path) -> Path:
     location = _setting(config, "datareader.file")
     if not location:
         raise LaunchError(f"{config} names no graphhopper.datareader.file")
@@ -404,7 +504,7 @@ def _datareader_file(config: Path) -> Path:
 
 
 def _built_at(graph: Path) -> str:
-    properties = graph / "properties"
+    properties = graph / FINISHED
     if not properties.exists():
         return ""
     when = datetime.fromtimestamp(properties.stat().st_mtime, tz=UTC)
