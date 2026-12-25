@@ -20,12 +20,13 @@ import typer
 from longrun.agent.loop import MAX_ROUNDS
 from longrun.cli.repair import load_snapshot, write_outputs
 from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env, offline_from_env
-from longrun.core.models.context import Budget
+from longrun.core.models.context import Budget, BudgetExceeded
 from longrun.core.preferences.store import load_profile
 from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.planning import (
     DEFAULT_START,
+    FIELDS,
     BadRequest,
     Places,
     Where,
@@ -37,6 +38,7 @@ from longrun.planning import (
 from longrun.runtime import PLAN_LATENCY_BUDGET_S
 
 #: Request-file keys that are not `build_request`'s: how to read the file, and how to run it.
+#: `fixtures_from` belongs to the golden suite, whose requests are also run by hand.
 FILE_ONLY = frozenset({"say", "today", "rounds", "fixtures_from"})
 
 
@@ -94,8 +96,11 @@ def plan(
     alternatives: int = typer.Option(
         0, "--alternatives", help="Also score N router alternatives between the same ends."
     ),
-    rounds: int = typer.Option(
-        MAX_ROUNDS, "--rounds", help="Scope 8.1 step 6's cap. 0 scores the route once."
+    rounds: int | None = typer.Option(
+        None,
+        "--rounds",
+        min=0,
+        help=f"Most stretches to reroute. 0 scores the route once. Default: {MAX_ROUNDS}.",
     ),
     router_url: str | None = typer.Option(None, "--router", help="GraphHopper base URL."),
     region: str | None = typer.Option(
@@ -147,10 +152,11 @@ def plan(
         "tolerance_pct": tolerance_pct,
         "avoid_names": avoid_name,
         "avoid_polygons": _avoid_areas(
-            avoid_polygon or [Path(p) for p in filed.get("avoid_polygons", [])]
+            avoid_polygon or [Path(p) for p in _paths(filed.get("avoid_polygons"))]
         ),
         "utc_offset_hours": utc_offset,
     }
+    rounds = _rounds(rounds, filed.get("rounds"))
     say = say or filed.get("say")
     today = today or filed.get("today")
     asked_in_file = {k: v for k, v in filed.items() if k not in FILE_ONLY and k != "avoid_polygons"}
@@ -173,9 +179,14 @@ def plan(
                     str(say), today=_as_day(today), cache=cache, budget=budget, report=typer.echo
                 )
             fields = _layered(said, asked_in_file, options)
+            in_file = filed.get("overrides") or {}
+            if not isinstance(in_file, dict):
+                raise BadRequest(
+                    f"could not read overrides {in_file!r}; expected `preference: value` pairs"
+                )
             fields["overrides"] = {
                 **said.get("overrides", {}),
-                **(filed.get("overrides") or {}),
+                **in_file,
                 **parse_overrides(overrides),
             }
             where = Where(
@@ -214,6 +225,10 @@ def plan(
         except CacheMiss as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=5) from exc
+        except BudgetExceeded as exc:
+            # Only before the first line: after it, a spent budget is a note on the sheet.
+            typer.echo(f"error: no line was drawn before a limit was reached: {exc}", err=True)
+            raise typer.Exit(code=6) from exc
 
     write_outputs(ran.outcome, out, rounds=rounds)
     for index, each in enumerate(ran.alternatives):
@@ -270,7 +285,30 @@ def _read_request(path: Path) -> dict[str, Any]:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
         raise ValueError("a request file is a mapping")
+    unknown = sorted(str(key) for key in set(raw) - FIELDS - FILE_ONLY)
+    if unknown:
+        # Whatever it holds: an empty value is no answer, and a name nobody reads is a typo.
+        known = ", ".join(sorted(FIELDS | FILE_ONLY - {"fixtures_from"}))
+        raise ValueError(f"unknown key(s) {', '.join(unknown)}; known: {known}")
     return raw
+
+
+def _rounds(option: int | None, filed: Any) -> int:
+    if option is not None:
+        return option
+    if filed is None:
+        return MAX_ROUNDS
+    if isinstance(filed, bool) or not isinstance(filed, int) or filed < 0:
+        _refuse(f"could not read rounds {filed!r}; expected a whole number, 0 or more")
+    return int(filed)
+
+
+def _paths(value: Any) -> list[str]:
+    """`avoid_polygons` in a request file: files, or one file."""
+    items = value if isinstance(value, list) else [] if value is None else [value]
+    if not all(isinstance(item, str) for item in items):
+        _refuse(f"could not read avoid_polygons {value!r}; expected GeoJSON file names")
+    return items
 
 
 def _avoid_areas(paths: list[Path]) -> list[dict[str, Any]]:

@@ -1,4 +1,4 @@
-"""The ten `gpx_verify` checks (scope 7.9).
+"""The ten `gpx_verify` checks (scope 7.9), and one for the points a runner asked to pass.
 
 Each returns structured offenders rather than a boolean, because scope 8.1 step 9 sends a
 failure back to rerouting with the failing segment — a bare False would leave the loop
@@ -13,11 +13,12 @@ false assurance scope 3.6 exists to prevent.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from longrun.core.geo.dem import spikes
-from longrun.core.geo.gpx import haversine_m
-from longrun.core.models.geometry import Route
-from longrun.core.models.request import LockedRange, TimeConstraints
+from longrun.core.geo.gpx import haversine_m, off_line_m
+from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints
 from longrun.core.models.verification import CheckResult
 
 #: Scope 7.9 check 3: a gap larger than this means the track is not continuous.
@@ -25,6 +26,10 @@ MAX_POINT_GAP_M = 100.0
 
 #: Scope 7.9 check 2: a trackpoint further than this from a routable way is off-network.
 MAX_SNAP_DISTANCE_M = 15.0
+
+#: How near the line a place the runner asked to pass must be. A park or a campus is a place
+#: with no street at its middle, and a line round its edge passes it.
+MAX_MISS_M = 150.0
 
 #: Scope 7.9 check 8.
 CROSSING_SPEED_LIMIT_KPH = 40.0
@@ -235,3 +240,44 @@ def check_10_locks_intact(
                 f"locked range {lock.start_m:.0f}-{lock.end_m:.0f} m moved by up to {worst:.0f} m"
             )
     return _result(10, "locks_intact", offenders)
+
+
+def check_11_passes_through(route: Route, request: PlanRequest) -> CheckResult | None:
+    """The line goes where it was asked to (scope 6.1), or says by how far it does not.
+
+    Not one of scope 7.9's ten. A router takes a point to the nearest path it can use, however
+    far that is, so a point on an airfield or inside an avoided area was passed 300 m away
+    with every check green (ADR 0070). `None` when no point was asked for and both ends are
+    where they should be: there is nothing to report and nothing was skipped.
+    """
+    first, last = route.points[0], route.points[-1]
+    asked = [
+        (f"via point {number}", via, off_line_m(route.points, via.lat, via.lon))
+        for number, via in enumerate(request.via, start=1)
+    ]
+    if request.start is not None:
+        gap = haversine_m(request.start.lat, request.start.lon, first.lat, first.lon)
+        asked.insert(0, ("the start", request.start, gap))
+    if request.end is not None and request.end != request.start:
+        gap = haversine_m(request.end.lat, request.end.lon, last.lat, last.lon)
+        asked.append(("the finish", request.end, gap))
+
+    offenders = []
+    for name, place, miss in asked:
+        if miss <= MAX_MISS_M:
+            continue
+        said = f"the line misses {name} ({place.lat:.5f}, {place.lon:.5f}) by {miss:.0f} m"
+        if _inside_any(place, request.avoid_polygons):
+            said += ", which is inside an area to avoid"
+        offenders.append(said)
+    if not offenders and not request.via:
+        return None
+    return _result(11, "passes_through", offenders)
+
+
+def _inside_any(point: LatLon, areas: list[dict[str, Any]]) -> bool:
+    from shapely.geometry import Point, shape
+
+    return any(
+        shape(area.get("geometry") or area).covers(Point(point.lon, point.lat)) for area in areas
+    )

@@ -104,6 +104,9 @@ def gpx_verify(
             checks.check_10_locks_intact(route, request.locked, original),
         ]
     )
+    through = checks.check_11_passes_through(route, request)
+    if through is not None:
+        report.results.append(through)
     return _located(report, route, segments or [], snapped_distances_m)
 
 

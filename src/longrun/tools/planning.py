@@ -11,6 +11,7 @@ They write the plan and hand back where, with the summary a caller needs to talk
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         avoid_names: list[str] | None = None,
         avoid_polygons: list[dict[str, Any]] | None = None,
         overrides: dict[str, Any] | None = None,
+        utc_offset_hours: float | None = None,
+        neutral: bool = False,
         rounds: int = 5,
     ) -> dict[str, Any]:
         """`overrides` are for this plan only. Nothing here changes the runner's profile."""
@@ -70,8 +73,9 @@ def register(server: Any, settings: ToolSettings) -> None:
             "avoid_names": avoid_names,
             "avoid_polygons": areas,
             "overrides": overrides,
+            "utc_offset_hours": utc_offset_hours,
         }
-        return _run(settings, fields, out_dir, rounds=rounds)
+        return _run(settings, fields, out_dir, rounds=rounds, neutral=neutral)
 
     @server.tool(
         name="repair",
@@ -93,6 +97,9 @@ def register(server: Any, settings: ToolSettings) -> None:
         locks: list[str] | None = None,
         avoid_names: list[str] | None = None,
         overrides: dict[str, Any] | None = None,
+        forget: list[str] | None = None,
+        utc_offset_hours: float | None = None,
+        neutral: bool = False,
         score_only: bool = False,
         rounds: int = 5,
     ) -> dict[str, Any]:
@@ -100,6 +107,7 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         `gpx_path` may be a stored plan.json: its locks, via points and limits still hold, and
         `date` is then optional. That is how a `lock_segment` or `pin_waypoint` takes effect.
+        `forget` names fields of that plan which no longer hold, such as `overrides`.
         """
         fields = {
             "date": date,
@@ -112,8 +120,17 @@ def register(server: Any, settings: ToolSettings) -> None:
             "locked": locks,
             "avoid_names": avoid_names,
             "overrides": overrides,
+            "utc_offset_hours": utc_offset_hours,
         }
-        return _run(settings, fields, out_dir, rounds=0 if score_only else rounds, gpx=gpx_path)
+        return _run(
+            settings,
+            fields,
+            out_dir,
+            rounds=0 if score_only else rounds,
+            gpx=gpx_path,
+            neutral=neutral,
+            forget=forget or (),
+        )
 
 
 def _run(
@@ -123,9 +140,11 @@ def _run(
     *,
     rounds: int,
     gpx: str | None = None,
+    neutral: bool = False,
+    forget: Sequence[str] = (),
 ) -> dict[str, Any]:
     from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env
-    from longrun.core.models.context import Budget
+    from longrun.core.models.context import Budget, BudgetExceeded
     from longrun.core.preferences.store import load_profile
     from longrun.core.routing.base import RoutingError
     from longrun.planning import (
@@ -156,6 +175,7 @@ def _run(
                 place=Places(where, cache, budget, said.append),
                 route=route,
                 stored=stored,
+                forget=forget,
             )
             ran = run_plan(
                 asked,
@@ -165,9 +185,10 @@ def _run(
                 profile=load_profile(),
                 route=route,
                 rounds=rounds,
+                neutral=neutral,
                 report=said.append,
             )
-    except (BadRequest, RoutingError, CacheMiss, OSError) as exc:
+    except (BadRequest, RoutingError, BudgetExceeded, CacheMiss, OSError) as exc:
         return {"checked": False, "reason": str(exc), "log": said}
 
     made, pad = ran.outcome.plan, ran.outcome.scratchpad

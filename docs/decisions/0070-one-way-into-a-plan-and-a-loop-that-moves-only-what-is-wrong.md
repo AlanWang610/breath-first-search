@@ -82,3 +82,35 @@ pass adds `--score-only`.
 ## Revisit when
 
 A plan needs two stretches changed at once to improve on either. A round moves one.
+
+## Addendum, 2026-12-25: what the review found
+
+**A ceiling ends the looking, never the plan.** With the call cap reached, asking for a detour
+raised out of `plan_route` and lost a line already scored. The rounds now stop and the sheet says
+why. A cap reached before the first line exists is an error naming the cap (exit 6), where it had
+been reported as "no pedestrian route".
+
+**Only a line scored in full is adopted.** That held for a detour and not for the same line at a
+better start hour, which could replace a finished scoring with one the clock had cut. And a scorer
+that ran and found nothing now counts as an answer that a cut-short line has lost.
+
+**A detour is joined where it leaves the line.** With the way ahead closed the router may go back
+the way the runner came, and joining at the pin drew that street twice: 204 m each way on a 15 km
+loop. `rejoin` moves the cut to the last place the two run together, or to where the router put the
+pin when it could not use the street the pin was on. It does not pass a lock or a via point, so a
+line can still go out and back to one of those.
+
+**There is an eleventh check, `passes_through`.** A router takes a point to the nearest path it can
+use, however far away. A via on an airfield was passed at 309 m, and one inside an avoided area at
+342 m, with nothing said. The check names the point and the distance and fails beyond 150 m, which
+is a park's half-width and not a measurement. It is on the report when the request has via points,
+and whenever the start or the finish was missed.
+
+**A field is refused or read, never guessed at.** One value where a list is wanted is a list of one;
+an unknown key in a request file is an error even when it is empty; `rounds:` in a file is honoured.
+"Arrive by 06:00" on a 07:00 start is still the next morning, and the sheet now says it was read so.
+`repair plan.json --forget overrides` drops a field of the stored request.
+
+**A run the clocks change on says so.** Every time on a plan is the start plus the time taken, so the
+sun and the weather are right and the hour printed after the change is one out. The warning gives
+the finish by the new clock. A time limit after the change is still checked against the old one.

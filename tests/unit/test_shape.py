@@ -189,3 +189,31 @@ def test_the_graphs_edges_are_read_from_its_refusal() -> None:
     )
     assert no_route([HOME, HOME], said).bounds == (-94.8235376, 38.9263808, -94.3658773, 39.2709152)
     assert no_route([HOME, HOME], "Cannot find point 2").bounds is None
+
+
+@pytest.mark.parametrize("calls", [0, 1])
+def test_a_search_with_no_calls_left_does_not_say_there_is_no_route(calls: int) -> None:
+    """`no pedestrian route ... no loop could be drawn` sent the runner to change a request
+    there was nothing wrong with."""
+    town = Town()
+
+    def draw(points: Sequence[LatLon]) -> tuple[Route, float]:
+        if len(town.asked) >= calls:
+            raise BudgetExceeded(f"external API budget exhausted ({calls} calls)")
+        town.asked.append(list(points))
+        raise NoRouteError(points[0], points[-1], detail="water")
+
+    with pytest.raises(BudgetExceeded, match="budget exhausted"):
+        shape_to_distance(draw, [HOME, HOME], 8000, 800)
+
+
+def test_a_search_cut_short_says_so_beside_the_line_it_settled_for() -> None:
+    town = Town()
+
+    def draw(points: Sequence[LatLon]) -> tuple[Route, float]:
+        if len(town.asked) >= 1:
+            raise BudgetExceeded("external API budget exhausted (1 calls)")
+        return town.draw(points)
+
+    shaped = shape_to_distance(draw, [HOME, FAR], 90_000, 900)
+    assert shaped.note is not None and "budget exhausted" in shaped.note

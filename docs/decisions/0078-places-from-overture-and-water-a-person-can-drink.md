@@ -54,6 +54,8 @@ attribution table and owes no share-alike.
 - Every golden gains an unchecked `urgent_care` coverage row, and the six with fountains
   report less water and longer dry stretches. Both are the corrections above.
 - Every region needs its OSM and layers steps run again: `hospital` and `clinic` are newly kept.
+- `services_along` is re-run on a refresh, where before it was carried: a city's list is fetched
+  on the clock's date, and Seattle's drops the fountains it turns off for the winter.
 
 ## What would make us revisit
 

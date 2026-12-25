@@ -21,6 +21,7 @@ from datetime import time as time_type
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
@@ -67,6 +68,25 @@ FIELDS = frozenset(
 )
 
 
+#: The ones that hold several things. One on its own is a list of one.
+LISTS = frozenset({"via", "locked", "avoid_names", "avoid_polygons"})
+
+
+#: What a stored plan's request can be told to drop when the plan is improved again.
+FORGETTABLE = frozenset(
+    {
+        "arrive_by",
+        "avoid_names",
+        "avoid_polygons",
+        "earliest_start",
+        "locked",
+        "overrides",
+        "target_km",
+        "total_budget",
+    }
+)
+
+
 class BadRequest(ValueError):
     """Something asked for cannot be read or cannot be true. Exit 2, or a 422."""
 
@@ -78,6 +98,9 @@ class Asked:
     request: PlanRequest
     start_at: datetime
     notes: list[str] = field(default_factory=list)
+    #: The notes that say a thing was read otherwise than it was written. These go on the
+    #: sheet too: a terminal line is gone by the time somebody wonders at the finish time.
+    read_as: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -101,23 +124,31 @@ def build_request(
     place: Callable[[str], LatLon] | None = None,
     route: Route | None = None,
     stored: PlanRequest | None = None,
+    forget: Sequence[str] = (),
 ) -> Asked:
     """`PlanRequest` from a surface's fields. `route` makes it repair mode.
 
     `stored` is the request behind a plan being improved again: what it locked, pinned,
-    avoided and limited still holds, and a field given now replaces or adds to it.
+    avoided and limited still holds, and a field given now replaces or adds to it. `forget`
+    names the fields of it that no longer hold.
 
     Empty values are absent ones: a form posts `""` and a request file writes `null`, and
     neither is an answer.
     """
-    given = {k: v for k, v in fields.items() if v not in (None, "", [], {})}
-    if stored is not None:
-        given = _standing(stored, given)
-    unknown = sorted(set(given) - FIELDS)
+    unknown = sorted(str(key) for key in set(fields) - FIELDS)
     if unknown:
         raise BadRequest(f"unknown field(s): {', '.join(unknown)}")
+    given = {k: v for k, v in fields.items() if v not in (None, "", [], {})}
+    given |= {key: _listed(given[key], key) for key in LISTS & set(given)}
+    if "overrides" in given:
+        given["overrides"] = _overrides(given["overrides"])
+    if stored is not None:
+        given = _standing(stored, given, forget)
+    elif forget:
+        raise BadRequest("there is no stored plan here whose fields could be forgotten")
     where = place or read_point
     notes: list[str] = []
+    read_as: list[str] = []
 
     day = _day(given.get("date"))
     window = _window(given.get("start_window"))
@@ -134,6 +165,10 @@ def build_request(
         if reference is not None and arrive_by <= reference:
             # "Start at 20:00, arrive by 02:00" is a night run, not a contradiction.
             arrive_by += timedelta(days=1)
+            read_as.append(
+                f"arrive by {arrive_by:%H:%M} is not after the start, so it was taken as "
+                f"{arrive_by:%Y-%m-%d}, the next day"
+            )
 
     if start_at is None and window is None and arrive_by is not None:
         window = _window_before(arrive_by, earliest, day)
@@ -176,7 +211,7 @@ def build_request(
             avoid_names=[str(name) for name in given.get("avoid_names", [])],
             avoid_polygons=list(given.get("avoid_polygons", [])),
             locked=[_lock(each) for each in given.get("locked", [])],
-            overrides=_overrides(given.get("overrides", {})),
+            overrides=dict(given.get("overrides", {})),
         )
     except ValueError as exc:
         raise BadRequest(_first_message(exc)) from exc
@@ -192,11 +227,28 @@ def build_request(
     if window is not None:
         start_at = datetime.combine(day, window.earliest)
     assert start_at is not None
-    return Asked(request, start_at, notes)
+    return Asked(request, start_at, [*read_as, *notes], read_as)
 
 
-def _standing(stored: PlanRequest, given: Mapping[str, Any]) -> dict[str, Any]:
+def _standing(
+    stored: PlanRequest, given: Mapping[str, Any], forget: Sequence[str] = ()
+) -> dict[str, Any]:
     """`given` over what a stored request already asked for, under the same names."""
+    unknown = sorted(set(forget) - FORGETTABLE)
+    if unknown:
+        raise BadRequest(
+            f"cannot forget {', '.join(unknown)}; one of {', '.join(sorted(FORGETTABLE))}"
+        )
+    if forget:
+        limits = stored.time_constraints.model_copy(
+            update={k: None for k in ("arrive_by", "earliest_start", "total_budget") if k in forget}
+        )
+        blank: dict[str, Any] = {key: [] for key in LISTS & set(forget)}
+        if "overrides" in forget:
+            blank["overrides"] = {}
+        if "target_km" in forget:
+            blank["target_distance_km"] = None
+        stored = stored.model_copy(update={"time_constraints": limits, **blank})
     limits = stored.time_constraints
     out: dict[str, Any] = {
         "date": stored.date,
@@ -430,7 +482,21 @@ def _lock(value: Any) -> LockedRange:
     return LockedRange(start_m=float(match[1]), end_m=float(match[2]), reason="asked for")
 
 
-def _overrides(given: Mapping[str, Any]) -> dict[str, Any]:
+def _listed(value: Any, key: str) -> list[Any]:
+    """A list, or the one thing given where a list was wanted.
+
+    `avoid_names: Ward Parkway` in a request file was read letter by letter: eight lookups for
+    'W', 'a', 'r' and 'd', and Ward Parkway not avoided.
+    """
+    items = list(value) if isinstance(value, list | tuple) else [value]
+    if key in ("via", "avoid_names"):
+        for item in items:
+            if not isinstance(item, str | int | float) or not str(item).strip():
+                raise BadRequest(f"could not read {item!r} in {key}; expected a name or a place")
+    return items
+
+
+def _overrides(given: Any) -> dict[str, Any]:
     """`{"traffic_tolerance": 1, "sun.hot": -1}`: preferences for this run only (scope 6.3).
 
     A dotted key is one part of an entry whose value has parts, and the loop fills in the
@@ -439,6 +505,8 @@ def _overrides(given: Mapping[str, Any]) -> dict[str, Any]:
     """
     from longrun.core.models.profile import PreferenceProfile
 
+    if not isinstance(given, Mapping):
+        raise BadRequest(f"could not read overrides {given!r}; expected `preference: value` pairs")
     # The other three are not preferences a runner states for a day: the file's version, and
     # two things fitted from data.
     known = set(PreferenceProfile.model_fields) - {"version", "pacing", "routing"}
@@ -664,7 +732,8 @@ def run_plan(
     """Draw (or take) a line, run scope 8.1 on it, and return what came of it.
 
     Raises what stopped a plan from existing: `RouterUnavailable`, `NoRouteError` naming the
-    pair, or `CacheMiss`. Anything short of that is a plan with a note on it.
+    pair, `BudgetExceeded` before the first line was drawn, or `CacheMiss`. Anything short of that
+    is a plan with a note on it.
     """
     from longrun.agent.loop import (
         MAX_ROUNDS,
@@ -756,19 +825,25 @@ def run_plan(
             raise outcome.error
         if outcome.plan is None:  # pragma: no cover - a failed loop says why
             raise RuntimeError("no plan was produced")
+        outcome.plan.warnings[:0] = asked.read_as
         report(f"routed {outcome.plan.route.length_m / 1000:.2f} km")
 
         others: list[LoopOutcome] = []
         if alternatives > 0 and router is not None:
             # `max_paths` is a total, not an extra: GraphHopper returns the primary path
             # first, so asking for one more and skipping it is what makes them alternatives.
-            lines = router.alternatives(
-                outcome.plan.route,
-                None,
-                k=alternatives + 1,
-                avoid_polygons=outcome.scratchpad.policy.areas,
-                custom_model=model,
-            )[1:]
+            try:
+                lines = router.alternatives(
+                    outcome.plan.route,
+                    None,
+                    k=alternatives + 1,
+                    avoid_polygons=outcome.scratchpad.policy.areas,
+                    custom_model=model,
+                )[1:]
+            except BudgetExceeded as exc:
+                lines = []
+                outcome.plan.manifest.degradation.append(f"no alternatives were drawn: {exc}")
+                report(outcome.plan.manifest.degradation[-1])
             for candidate in lines[:alternatives]:
                 others.append(
                     plan_route(

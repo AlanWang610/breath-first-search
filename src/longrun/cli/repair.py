@@ -77,6 +77,12 @@ def repair(
     overrides: list[str] = typer.Option(
         [], "--set", help="A preference for this run only, key=value, e.g. sun.hot=-1. Repeatable."
     ),
+    forget: list[str] = typer.Option(
+        [],
+        "--forget",
+        help="A field of a stored plan.json that no longer holds, e.g. overrides or "
+        "avoid_names. Repeatable.",
+    ),
     neutral: bool = typer.Option(
         False, "--neutral", help="Draw reroutes with stock foot_priority, not your fitted vector."
     ),
@@ -133,6 +139,7 @@ def repair(
             },
             route=route,
             stored=stored,
+            forget=forget,
         )
         where = Where(
             root=fixtures or Path("data"),

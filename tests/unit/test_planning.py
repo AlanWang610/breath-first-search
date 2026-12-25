@@ -494,3 +494,261 @@ def test_a_stored_request_stands_until_something_replaces_it() -> None:
         {"start": "09:00", "avoid_names": ["Broadway"]}, route=line, stored=stored
     ).request
     assert moved.start_time == time(9) and moved.avoid_names == ["Main Street", "Broadway"]
+
+
+def test_a_stored_field_can_be_told_to_hold_no_longer() -> None:
+    stored = PlanRequest(
+        mode="repair",
+        date=date(2026, 3, 15),
+        start_time=time(8),
+        target_distance_km=20,
+        avoid_names=["Main Street"],
+        overrides={"traffic_tolerance": 2},
+    )
+    line = Route(id="r", points=normalize([(37.0, -122.0, None), (37.01, -122.0, None)]))
+    asked = build_request(
+        {"avoid_names": ["Broadway"]},
+        route=line,
+        stored=stored,
+        forget=["avoid_names", "overrides"],
+    ).request
+    assert asked.avoid_names == ["Broadway"] and asked.overrides == {}
+    assert asked.target_distance_km == 20
+    with pytest.raises(BadRequest, match="cannot forget pace"):
+        build_request({}, route=line, stored=stored, forget=["pace"])
+    with pytest.raises(BadRequest, match="no stored plan"):
+        build_request({"date": DAY}, route=line, forget=["overrides"])
+
+
+# --- what review #10 found ---------------------------------------------------------
+
+
+STREET = ("--from", "37.7749,-122.4194", "--to", "37.7749,-122.3594")
+
+
+def _capped(monkeypatch: pytest.MonkeyPatch, calls: int) -> None:
+    from longrun.core.models.context import Budget
+
+    monkeypatch.setattr(
+        "longrun.cli.plan.Budget", lambda **kw: Budget(**{**kw, "api_calls_max": calls})
+    )
+
+
+def test_a_spent_call_cap_stops_the_improving_and_keeps_the_plan(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The opening line was drawn and scored, and asking for its first detour lost it all."""
+    _flag_the_middle(monkeypatch)
+    _capped(monkeypatch, 1)
+    plan, _ = _plan(tmp_path, *STREET)
+    assert plan is not None and plan.route.length_m > 5_000
+    assert [f for f in plan.residual_flags if f.scorer == "street"], "the flag is still said"
+    sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    assert "stopped improving after 0 round(s): external API budget exhausted (1 calls)" in sheet
+
+
+def test_a_cap_reached_before_the_first_line_is_named_as_the_reason(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _capped(monkeypatch, 0)
+    for ends in (STREET, ("--from", FERRY, "--loop", "--target-km", "5")):
+        _, said = _plan(tmp_path, *ends, code=6)
+        assert "external API budget exhausted (0 calls)" in said
+        assert "no pedestrian route" not in said
+
+
+def test_a_cap_reached_at_the_alternatives_keeps_the_plan(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _capped(monkeypatch, 1)
+    plan, _ = _plan(tmp_path, *STREET, "--alternatives", "2", "--rounds", "0")
+    assert plan is not None
+    assert any("no alternatives were drawn" in line for line in plan.manifest.degradation)
+
+
+def test_one_thing_where_a_list_is_wanted_is_a_list_of_one() -> None:
+    """`avoid_names: Ward Parkway` was eight lookups, for 'W' and 'a' and 'r'."""
+    asked = _ask(avoid_names="Ward Parkway", via="37.7900,-122.4000", locked="0-1000").request
+    assert asked.avoid_names == ["Ward Parkway"]
+    assert asked.via == [LatLon(lat=37.79, lon=-122.4)]
+    assert [(lock.start_m, lock.end_m) for lock in asked.locked] == [(0, 1000)]
+    area = {"type": "Polygon", "coordinates": []}
+    assert _ask(avoid_polygons=area).request.avoid_polygons == [area]
+    with pytest.raises(BadRequest, match="avoid_names"):
+        _ask(avoid_names=[None])
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_a_via_the_line_never_reaches_is_a_failed_check_naming_the_miss(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside: bool
+) -> None:
+    """The router takes a point to the nearest path it can use, 342 m off, and said nothing."""
+    real = Engine.paths
+
+    def past_it(self: Engine, body: dict[str, Any], waypoints: list[LatLon]) -> Any:
+        return real(self, body, [waypoints[0], waypoints[-1]])
+
+    monkeypatch.setattr(Engine, "paths", past_it)
+    lat, lon = 37.7780, -122.3900
+    args: list[str] = []
+    if inside:
+        ring = [[lon + x, lat + y] for x, y in ((-0.001, -0.001), (0.001, -0.001), (0, 0.001))]
+        area = tmp_path / "keep-out.json"
+        polygon = {"type": "Polygon", "coordinates": [[*ring, ring[0]]]}
+        area.write_text(json.dumps(polygon), encoding="utf-8")
+        args = ["--avoid-polygon", str(area)]
+    plan, _ = _plan(tmp_path, *STREET, "--via", f"{lat},{lon}", *args, "--rounds", "0")
+
+    assert plan is not None and plan.verify is not None
+    (check,) = [c for c in plan.verify.results if c.name == "passes_through"]
+    assert check.status == "failed"
+    sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    miss = 278 if inside else 345
+    assert f"the line misses via point 1 (37.77800, -122.39000) by {miss} m" in sheet
+    assert ("inside an area to avoid" in sheet) is inside
+
+
+def test_a_via_the_line_passes_is_a_check_that_passed(engine: Any, tmp_path: Path) -> None:
+    plan, _ = _plan(tmp_path, *STREET, "--via", "37.7780,-122.3900", "--rounds", "0")
+    assert plan is not None and plan.verify is not None
+    assert [c.status for c in plan.verify.results if c.name == "passes_through"] == ["passed"]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        {"start": "07:00", "arrive_by": "06:00"},
+        {"start": "07:00", "arrive_by": "07:00"},
+        {"start_window": "07:00-09:00", "arrive_by": "06:00"},
+    ],
+)
+def test_an_arrival_read_as_tomorrow_is_said_to_be(said: dict[str, str]) -> None:
+    asked = _ask(**said)
+    assert asked.request.time_constraints.arrive_by.date() == date(2026, 3, 16)
+    assert any("taken as 2026-03-16" in note for note in asked.notes)
+    assert _ask(start="07:00", arrive_by="09:00").notes == []
+
+
+def test_the_sheet_says_an_arrival_was_read_as_tomorrow(engine: Any, tmp_path: Path) -> None:
+    _plan(tmp_path, *STREET, "--start", "07:00", "--arrive-by", "06:00", "--rounds", "0")
+    assert "taken as 2026-03-16" in (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+
+
+def _file(tmp_path: Path, text: str) -> str:
+    path = tmp_path / "request.yaml"
+    ends = 'from: "37.7749,-122.4194"\nto: "37.7749,-122.3594"\n'
+    path.write_text(ends + text, encoding="utf-8")
+    return str(path)
+
+
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [
+        ("overrides: [darkness_tolerance]\n", "overrides"),
+        ("overrides: darkness_tolerance\n", "overrides"),
+        ("pace: 5\n", "pace"),
+        ("avoid_name:\n", "avoid_name"),
+        ("rounds: some\n", "rounds"),
+        ("rounds: -1\n", "rounds"),
+        ("avoid_polygons: 3\n", "avoid_polygons"),
+    ],
+)
+def test_a_request_file_nobody_can_read_is_refused_by_the_key(
+    engine: Any, tmp_path: Path, text: str, names: str
+) -> None:
+    _, said = _plan(tmp_path, _file(tmp_path, text), code=2)
+    assert "error:" in said and names in said
+
+
+def test_a_request_file_says_how_many_rounds(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _flag_the_middle(monkeypatch)
+    asked = _file(tmp_path, "rounds: 0\n")
+    held, _ = _plan(tmp_path, asked)
+    assert held is not None and held.attempts == []
+    moved, _ = _plan(tmp_path, asked, "--rounds", "1")
+    assert moved is not None and [a.outcome for a in moved.attempts] == ["rerouted"]
+
+
+def test_the_mcp_tools_take_an_offset_and_the_stock_vector(engine: Any, tmp_path: Path) -> None:
+    from longrun.tools.server import build_server
+
+    tools = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}
+    made = tools["plan"](
+        start=FERRY, end=PARK, date=DAY, out_dir=str(tmp_path / "p"), rounds=0, utc_offset_hours=-7
+    )
+    plan = Plan.model_validate_json(Path(made["plan_path"]).read_text(encoding="utf-8"))
+    assert plan.request.utc_offset_hours == -7
+    again = tools["repair"](
+        gpx_path=made["plan_path"],
+        out_dir=str(tmp_path / "r"),
+        score_only=True,
+        neutral=True,
+        utc_offset_hours=-8,
+    )
+    assert (
+        Plan.model_validate_json(
+            Path(again["plan_path"]).read_text(encoding="utf-8")
+        ).request.utc_offset_hours
+        == -8
+    )
+
+
+@pytest.mark.parametrize(
+    ("day", "start", "says"),
+    [
+        ("2027-03-14", "01:30", "go forward during this run"),
+        ("2027-11-07", "00:45", "go back during this run"),
+        ("2027-03-14", "07:00", None),
+        ("2027-03-13", "01:30", None),
+    ],
+)
+def test_a_run_the_clocks_change_on_says_so(
+    engine: Any, tmp_path: Path, day: str, start: str, says: str | None
+) -> None:
+    out = tmp_path / "out"
+    result = runner.invoke(
+        app,
+        ["plan", "--from", "37.7749,-122.4194", "--to", "37.7749,-122.2694", "--rounds", "0"]
+        + ["--date", day, "--start", start, "--out", str(out)]
+        + ["--fixtures", str(tmp_path / "empty")],
+    )
+    assert result.exit_code == 0, result.output
+    plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    said = [line for line in plan.warnings if "clocks" in line]
+    assert (len(said) == 1 and says in said[0]) if says else said == []
+
+
+def test_the_eleventh_tile_is_refused_and_the_plan_is_not(tmp_path: Path) -> None:
+    """Scope 7.9's ten calls a plan, spent through the budget the looker is handed."""
+    from longrun.agent.loop import CallSites
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.models.context import Budget
+    from longrun.core.preferences.store import load_defaults
+    from longrun.planning import Where, run_plan
+
+    looked: list[int] = []
+
+    def looker(route: Any, segments: Any, results: Any, ctx: Any) -> list[Any]:
+        for _ in range(25):
+            ctx.budget.spend_imagery_tile()
+            looked.append(1)
+        return []
+
+    raw = [(37.7749, -122.4194 + i * 0.0005, None) for i in range(121)]
+    line = Route(id="mine", points=normalize(raw))
+    with SqliteCache(tmp_path / "c.sqlite") as cache:
+        plan = run_plan(
+            build_request({"date": DAY}, route=line),
+            Where(root=tmp_path / "empty"),
+            cache=cache,
+            budget=Budget(),
+            profile=load_defaults(),
+            route=line,
+            rounds=0,
+            sites=CallSites(spot_check=looker),
+        ).outcome.plan
+    assert plan is not None and len(looked) == 10
+    assert plan.manifest.imagery_tiles_used == 10
+    assert "step 8 stopped: imagery budget exhausted (10 tiles)" in plan.manifest.degradation
