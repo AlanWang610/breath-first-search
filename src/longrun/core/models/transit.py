@@ -29,7 +29,8 @@ UnreadReason = Literal[
     "feed_not_in_timetable",
     # The feed is there and this stop is not.
     "stop_not_in_timetable",
-    # The date is outside the window the feed's calendar covers: expired or not yet valid.
+    # The date is outside the window the feed's calendar covers, or the one this stop's own
+    # services do: expired or not yet valid.
     "date_outside_calendar",
     # The agency's clock is not the route's on that date. Refused, not converted (ADR 0065).
     "timezone_mismatch",

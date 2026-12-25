@@ -919,6 +919,33 @@ def test_a_feed_whose_calendar_has_not_begun_says_so(tmp_path: Path) -> None:
     assert record.not_running(date(2027, 1, 11)) == "its calendar ended 2027-01-10"
 
 
+def test_a_feed_most_of_whose_routes_end_before_its_calendar_says_when(tmp_path: Path) -> None:
+    """Johnson County's buses: one route of nine kept the calendar to 15 January, and the report
+    warned of that day and not of the 31 December the other eight end on."""
+    files = {
+        "calendar.txt": (
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            "start_date,end_date\nWEEK,1,1,1,1,1,0,0,20260810,20261231\n"
+            "LONG,1,1,1,1,1,0,0,20260810,20270115\n"
+        ),
+        "calendar_dates.txt": "service_id,date,exception_type\n",
+        "trips.txt": "trip_id,route_id,service_id\nT1,R1,WEEK\nT2,R2,WEEK\nT3,R3,LONG\n",
+    }
+    record = _described(tmp_path, **files)
+    assert record.routes_end == date(2026, 12, 31)
+    said = "most of its routes end 2026-12-31"
+    assert record.routes_ending(date(2026, 12, 25)) == said
+    assert f"{said}; a plan after that has no times from them" in record.warnings(
+        date(2026, 12, 25)
+    )
+    assert record.routes_ending(date(2027, 1, 4)) == "most of its routes ended 2026-12-31"
+    assert record.routes_ending(date(2026, 11, 2)) is None, "two months off is not news"
+    assert record.routes_ending(date(2027, 1, 16)) is None, "by then the whole calendar has ended"
+
+    one_of_three = {"trips.txt": files["trips.txt"].replace("T2,R2,WEEK", "T2,R2,LONG")}
+    assert _described(tmp_path, **files | one_of_three).routes_ending(date(2026, 12, 25)) is None
+
+
 def test_the_coverage_report_shows_the_calendar_and_its_warnings(tmp_path: Path) -> None:
     from longrun.regions.build import feed_lines
 

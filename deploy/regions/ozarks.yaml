@@ -66,6 +66,10 @@ huc4:
 # County, so a plan here must report zero stops because there are none - not because nobody
 # loaded a feed. The two are the same output and different facts, which is what scope 3.6
 # exists to keep apart.
+#
+# Looked for again on 2026-12-25 (ADR 0122). The feeds of the Mobility Database whose box meets this
+# one span the country and have no stop in it: Amtrak, Megabus, Coach USA, Groome, Flixbus. Mountain
+# Rides and Jefferson Lines, whose boxes do too, give no file.
 gtfs: {}
 
 # Endpoint pairs for `verify_lts_routing.py --region ozarks`, chosen off the region's own

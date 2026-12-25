@@ -73,6 +73,8 @@ gtfs:
 # Left out, from the Mobility Database catalog of 2026-12-25:
 #   - Amtrak (mdb-11), Megabus (mdb-2321), Coach USA (tld-5741), Mountain Rides (mdb-2282, whose
 #     box in the catalog spans the country): their boxes are thousands of times the region's
+#   - Groome Transportation (mdb-319), Flixbus (mdb-593) and Jefferson Lines (tld-5878): inactive,
+#     and intercity too
 #   - KCATA (mdb-3519), status future: the same file as `kcata` above
 #   - City of Independence (ntd-70046) and City of Excelsior Springs (ntd-70162): inactive, and
 #     nothing else publishes them. Independence's buses are missing from a plan for that reason
