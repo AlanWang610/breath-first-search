@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -205,6 +206,9 @@ GRID_HEADER = "<8s2i4d"
 GRID_MAGIC = b"LRGRID01"
 #: The tag that carries a graph DEM's vintage, since the index is only of what a plan reads.
 VINTAGE_TAG = "LONGRUN_VINTAGE"
+#: And the one that carries the vintage of the staged `dem.tif` it was made beside.
+BESIDE_TAG = "LONGRUN_BESIDE"
+WIDE_DEM = "dem-graph.tif"
 
 
 def graph_ground(
@@ -224,26 +228,53 @@ def graph_ground(
     import rasterio
 
     folder = root / region
-    index = _read_index(folder)
-    held = index.get("bounds")
-    dem = (index.get("layers") or {}).get("dem") or {}
-    if held and dem.get("files") and _covers(held, box) and (folder / "dem.tif").exists():
-        return folder / "dem.tif", str(dem.get("vintage"))
-
-    wide = folder / "dem-graph.tif"
-    if wide.exists() and not force:
-        with rasterio.open(wide) as source:
-            if _covers(source.bounds, box):
-                return wide, str(source.tags().get(VINTAGE_TAG))
+    wide = folder / WIDE_DEM
+    held = held_ground(region, box, root=root)
+    if held is not None and not (force and held[0] == wide):
+        return held
     folder.mkdir(parents=True, exist_ok=True)
     tiles = published_tiles(box)
     log(f"  staging the ground under the extract: {len(tiles)} one-degree tile(s)")
+    # Named and dated before it takes the old one's place: a kill between the two left a file
+    # with no date, and a graph built over it has slopes from nobody knows when.
+    fresh = wide.with_suffix(".next.tif")
     with rasterio.Env(**GDAL_ENV):
-        stage_dem(box, tiles, wide)
+        stage_dem(box, tiles, fresh)
     vintage = _dated([_tile_url(tile) for tile in tiles], "3dep-13")
-    with rasterio.open(wide, "r+") as source:
-        source.update_tags(**{VINTAGE_TAG: vintage})
-    return wide, vintage
+    with rasterio.open(fresh, "r+") as source:
+        source.update_tags(**{VINTAGE_TAG: vintage, BESIDE_TAG: _dem_vintage(folder)})
+    return _finish(fresh, wide), vintage
+
+
+def held_ground(region: str, box: Bounds, *, root: Path) -> tuple[Path, str] | None:
+    """What `graph_ground` would answer from this disk alone, or None if it would have to fetch.
+
+    The wider file is of the terrain it was staged beside. Once that has been renewed the file
+    is behind it, whether or not the refresh got as far as staging another.
+    """
+    import rasterio
+
+    folder = root / region
+    index = _read_index(folder)
+    bounds = index.get("bounds")
+    dem = (index.get("layers") or {}).get("dem") or {}
+    if bounds and dem.get("files") and _covers(bounds, box) and (folder / "dem.tif").exists():
+        return folder / "dem.tif", str(dem.get("vintage"))
+    wide = folder / WIDE_DEM
+    if not wide.exists():
+        return None
+    with rasterio.open(wide) as source:
+        tags = source.tags()
+        # A file from before the second tag has none, and is taken at its word.
+        behind = tags.get(BESIDE_TAG, _dem_vintage(folder)) != _dem_vintage(folder)
+        if behind or not tags.get(VINTAGE_TAG) or not _covers(source.bounds, box):
+            return None
+        return wide, str(tags[VINTAGE_TAG])
+
+
+def _dem_vintage(folder: Path) -> str:
+    dem = (_read_index(folder).get("layers") or {}).get("dem") or {}
+    return str(dem.get("vintage") or "none")
 
 
 def _covers(held: Sequence[float], box: Bounds) -> bool:
@@ -450,6 +481,9 @@ def stage_region(
     A file already there is kept unless `force`: the sources are revised yearly at most
     (scope 5), and the lidar alone is gigabytes. A source that has nothing over the region is
     in the index as an empty answer, which is a different fact from one never asked.
+
+    What is fetched goes to a folder beside the staged files, and takes their place when all of
+    it is here. A refresh that dies leaves the region the terrain it had.
     """
     import httpx
     import rasterio
@@ -462,6 +496,10 @@ def stage_region(
     box = (west - MARGIN_DEG, south - MARGIN_DEG, east + MARGIN_DEG, north + MARGIN_DEG)
     folder = root / region
     folder.mkdir(parents=True, exist_ok=True)
+    _adopt(folder)
+    fresh = folder / INCOMING
+    shutil.rmtree(fresh, ignore_errors=True)
+    fresh.mkdir()
     before = _read_index(folder)
     layers: dict[str, Any] = {}
 
@@ -476,15 +514,16 @@ def stage_region(
         return True
 
     def record(layer: str, files: Iterable[Path], **facts: Any) -> None:
-        names = sorted(path.name for path in files)
-        size = sum((folder / name).stat().st_size for name in names) / 1e6
+        files = sorted(files)
+        names = [path.name for path in files]
+        size = sum(path.stat().st_size for path in files) / 1e6
         layers[layer] = {"files": names, "size_mb": round(size, 1), **facts}
         log(f"  {layer}: {', '.join(names) or 'none published here'}, {size:,.0f} MB")
 
     with rasterio.Env(**GDAL_ENV):
         if not kept("dem"):
             degrees = published_tiles(box)
-            path = stage_dem(box, degrees, folder / "dem.tif")
+            path = stage_dem(box, degrees, fresh / "dem.tif")
             record(
                 "dem",
                 [path],
@@ -501,12 +540,12 @@ def stage_region(
                 if _meets(tile["bbox"], box)
             ]
             urls = [canopy_tile_url(tile) for tile in ids]
-            files = [stage_canopy(box, urls, folder / "canopy.tif")] if urls else []
+            files = [stage_canopy(box, urls, fresh / "canopy.tif")] if urls else []
             record("canopy", files, resolution_m=2.0, tiles=ids, vintage=CANOPY_VERSION)
         if not kept("lidar"):
             tiles = find_lidar(box, get)
             log(f"  lidar: {len(tiles)} one-metre tile(s) published over the region")
-            staged = stage_lidar(box, tiles, folder) if tiles else {}
+            staged = stage_lidar(box, tiles, fresh) if tiles else {}
             newest = max((t.published for t in tiles), default="")
             record(
                 "lidar",
@@ -523,10 +562,30 @@ def stage_region(
         "staged_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
         "layers": layers,
     }
-    partial = folder / f"{STAGED_INDEX}.part"
+    partial = fresh / f"{STAGED_INDEX}.part"
     partial.write_text(json.dumps(index_file, indent=2) + "\n", encoding="utf-8")
-    partial.replace(folder / STAGED_INDEX)
+    partial.replace(fresh / STAGED_INDEX)
+    _adopt(folder)
     return index_file
+
+
+#: Where a region's terrain is staged before it replaces what is there.
+INCOMING = "incoming"
+
+
+def _adopt(folder: Path) -> None:
+    """Move a finished staging into place, or finish a move that was interrupted.
+
+    The index is written last into the staging folder, so having one is what says the rest of
+    it is whole, and is moved last out of it, so the folder says so until every file has gone.
+    """
+    fresh = folder / INCOMING
+    index = fresh / STAGED_INDEX
+    if index.exists():
+        for path in sorted(fresh.glob("*.tif")):
+            path.replace(folder / path.name)
+        index.replace(folder / STAGED_INDEX)
+        shutil.rmtree(fresh, ignore_errors=True)
 
 
 def _read_index(folder: Path) -> dict[str, Any]:
@@ -562,6 +621,7 @@ __all__ = [
     "LidarTile",
     "find_lidar",
     "graph_ground",
+    "held_ground",
     "lidar_tiles",
     "stage_region",
     "tiles_for",

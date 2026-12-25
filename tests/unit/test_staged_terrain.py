@@ -145,6 +145,81 @@ def test_the_ground_for_the_graph_reaches_as_far_as_the_extract(
             "3dep-13@2026-03-23",
         )
     assert fetched == [wide]
+    assert terrain.held_ground("r", wide, root=tmp_path) == (
+        tmp_path / "r/dem-graph.tif",
+        "3dep-13@2026-03-23",
+    )
+
+    # The terrain is renewed: the wider file is of the ground before, and is fetched again.
+    index = tmp_path / "r" / "index.json"
+    index.write_text(index.read_text(encoding="utf-8").replace("dem@r", "dem@later"))
+    assert terrain.held_ground("r", wide, root=tmp_path) is None
+    terrain.graph_ground("r", wide, root=tmp_path)
+    assert fetched == [wide, wide]
+
+
+def test_a_staging_that_dies_leaves_the_terrain_there_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refresh wrote over `dem.tif` in place, under an index that still named the old one."""
+    dem = tmp_path / "r" / "dem.tif"
+    canopy = tmp_path / "r" / "canopy.tif"
+
+    def put(text: str) -> Any:
+        return lambda *args: Path(args[-1]).write_text(text, encoding="utf-8") and args[-1]
+
+    class Index:
+        def raise_for_status(self) -> None: ...
+        def json(self) -> dict[str, Any]:
+            return {}
+
+    tile = {"id": "1", "bbox": BOX}
+    monkeypatch.setattr("httpx.get", lambda *a, **k: Index())
+    monkeypatch.setattr(terrain, "index_bounds", lambda payload: {"tiles": [tile]})
+    monkeypatch.setattr(terrain, "published_tiles", lambda box: ["n39w095"])
+    monkeypatch.setattr(terrain, "_dated", lambda urls, name: f"{name}@1")
+    monkeypatch.setattr(terrain, "find_lidar", lambda box, get: [])
+    monkeypatch.setattr(terrain, "stage_canopy", put("old"))
+    monkeypatch.setattr(terrain, "stage_dem", put("old"))
+
+    def stage() -> Any:
+        return terrain.stage_region("r", BOX, root=tmp_path, force=True, get=lambda *_: {})
+
+    stage()
+    before = (tmp_path / "r" / "index.json").read_text(encoding="utf-8")
+
+    def dies(*_: Any) -> Path:
+        raise OSError("the network went")
+
+    monkeypatch.setattr(terrain, "stage_dem", put("new"))
+    monkeypatch.setattr(terrain, "_dated", lambda urls, name: f"{name}@2")
+    monkeypatch.setattr(terrain, "stage_canopy", dies)
+    with pytest.raises(OSError, match="the network went"):
+        stage()
+    assert dem.read_text(encoding="utf-8") == "old"
+    assert (tmp_path / "r" / "index.json").read_text(encoding="utf-8") == before
+
+    # Killed part way through moving a whole one in: the next run finishes the move.
+    monkeypatch.setattr(terrain, "stage_canopy", put("new"))
+    whole = terrain._adopt
+    calls: list[Path] = []
+
+    def killed(folder: Path) -> None:
+        calls.append(folder)
+        if len(calls) == 2:
+            (folder / "incoming" / "canopy.tif").replace(folder / "canopy.tif")
+            raise KeyboardInterrupt
+        whole(folder)
+
+    monkeypatch.setattr(terrain, "_adopt", killed)
+    with pytest.raises(KeyboardInterrupt):
+        stage()
+    monkeypatch.setattr(terrain, "_adopt", whole)
+    whole(tmp_path / "r")
+    assert dem.read_text(encoding="utf-8") == canopy.read_text(encoding="utf-8") == "new"
+    index = json.loads((tmp_path / "r" / "index.json").read_text(encoding="utf-8"))
+    assert index["layers"]["dem"]["vintage"] == "3dep-13@2"
+    assert not (tmp_path / "r" / "incoming").exists()
 
 
 def test_the_grid_the_importer_maps_is_the_dem_with_its_holes_named(tmp_path: Path) -> None:
