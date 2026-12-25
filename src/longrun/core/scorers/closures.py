@@ -222,15 +222,23 @@ def closures(
     # almost nothing about closures, and must say so rather than let five park entries imply
     # the question was covered. This is the partial-resolution case, and it is the ordinary
     # one for any fixture frozen before M4 added `boundaries` to the frozen layer set.
-    if not scan.boundaries_checked:
+    #
+    # Park agencies publish closures too, and one that was never looked up was never asked: said
+    # as well, or its "every trail is shut" goes for good because the park seems left behind.
+    for looked_up, layer, who in (
+        (scan.boundaries_checked, "boundaries", "state and county adapters"),
+        (scan.parks_checked, "parks", "park agencies"),
+    ):
+        if looked_up:
+            continue
         result.coverage.append(
             CoverageEntry(
                 source=name,
                 kind=name,
                 checked=False,
                 reason=next(
-                    (r for r in scan.reasons if "boundaries" in r),
-                    "boundaries unavailable: state and county adapters could not be looked up",
+                    (r for r in scan.reasons if layer in r),
+                    f"{layer} unavailable: {who} could not be looked up",
                 ),
             )
         )

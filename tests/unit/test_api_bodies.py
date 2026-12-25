@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("fastapi", reason="the `api` extra is not installed")
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from longrun.api.app import create_app
 from longrun.jobs.runner import JobRunner, JobStore
@@ -40,3 +40,12 @@ def test_a_misspelt_field_is_refused_and_not_dropped(tmp_path: Path) -> None:
         or model.model_config.get("extra") != "forbid"
     }
     assert not lax
+
+
+def test_what_the_chat_is_sent_inside_a_body_is_read_as_strictly() -> None:
+    from longrun.agent.chat import Selection, Turn
+
+    with pytest.raises(ValidationError):
+        Selection.model_validate({"start_m": 0, "end_m": 5, "end_km": 9})
+    with pytest.raises(ValidationError):
+        Turn.model_validate({"who": "runner", "text": "x", "txt": "x"})

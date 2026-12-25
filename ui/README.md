@@ -107,7 +107,7 @@ why.
 
 Type a question or an instruction beside the map. `why is this flagged` answers from what the
 plan recorded, and the segment ids in an answer select themselves on the map. `use B for segment
-14`, `avoid Foothill Expressway` and `I don't mind sun when it's cool` come back as
+14`, `avoid Main Street` and `I don't mind sun when it's cool` come back as
 **proposals**, each saying what it would do, and nothing happens until its button is pressed.
 
 - **"This" is the selected stretch**, and "B" is the B on the map, else the B on the sheet.

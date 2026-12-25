@@ -380,6 +380,7 @@ def test_a_closure_about_a_whole_jurisdiction_is_a_note_never_a_failure(
     the sheet said nothing (M18). Now it is one soft route-level note - and check 6, which
     reads hard flags, cannot see it at any tier or confidence."""
     _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
     route = _route()
     segments = segment_route(route)
     county_wide = _feature(
@@ -1121,6 +1122,7 @@ def test_a_feed_read_with_nothing_in_it_clears_the_route(ctx_factory: Any, tmp_p
     """The one case where check 6 may pass: every jurisdiction answered and none had a
     closure. That is evidence, and reporting it as a pass is the honest thing."""
     _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
     route = _route()
     segments = segment_route(route)
     result = cl.closures(route, segments, ctx_factory([]), [START] * len(segments))

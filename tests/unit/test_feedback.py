@@ -15,7 +15,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -933,6 +933,29 @@ def test_a_time_from_before_the_history_says_why_it_does_not_count(
     save_entry("pacing", held)
     out = _longrun("feedback", str(plan_file), "--took", "0:12")
     assert "the run on 2026-03-15 is from before your history was last read, on 2026-03-20" in out
+
+
+def test_the_day_a_plan_was_replaced_is_the_day_it_was_where_the_run_is(
+    plan: Plan, plan_file: Path
+) -> None:
+    """Run at five in Tokyo and refreshed at six for the next day: the day before, in UTC."""
+    from longrun.core.preferences.feedback import plan_as_run
+
+    points = [p.model_copy(update={"lat": 35.68, "lon": 139.69}) for p in plan.route.points]
+    ran = plan.model_copy(
+        update={
+            "request": plan.request.model_copy(update={"utc_offset_hours": None}),
+            "route": plan.route.model_copy(update={"points": points}),
+        }
+    )
+    day = ran.request.date
+    then = ran.request.model_copy(update={"date": day + timedelta(days=1)})
+    plan_file.write_text(ran.model_dump_json(), encoding="utf-8")
+    store_plan(ran.model_copy(update={"request": then}), plan_file)
+    newest = max((plan_file.with_suffix(".versions")).glob("*.json"))
+    six = datetime(day.year, day.month, day.day, 6, tzinfo=timezone(timedelta(hours=9)))
+    os.utime(newest, (six.timestamp(), six.timestamp()))
+    assert plan_as_run(plan_file, day) == ran
 
 
 def test_what_was_said_is_about_the_plan_as_it_was_run(plan: Plan, plan_file: Path) -> None:

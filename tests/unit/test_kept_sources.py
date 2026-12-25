@@ -61,6 +61,14 @@ SF = Jurisdiction(
     id="tiger:place:0667000", level="place", name="San Francisco", within=("tiger:state:06",)
 )
 CA = Jurisdiction(id="tiger:state:06", level="state", name="California")
+PARK = Jurisdiction(
+    id="padus:agency:spr:ca",
+    level="place",
+    name="State Parks",
+    agency="SPR",
+    source="padus",
+    within=(CA.id,),
+)
 
 #: Where the hazards are, in metres. Each edit below takes the ground from under one of them.
 PLACES = (200.0, 550.0, 1000.0, 1450.0, 1800.0)
@@ -137,7 +145,8 @@ class World:
 
     def context(self, tmp: Path) -> ScorerContext:
         cache, budget = SqliteCache(offline=True), Budget()
-        feeds = [Feed(self, "city.sf", SF.id), Feed(self, "wzdx.state", CA.id)]
+        asked = {"city.sf": SF, "wzdx.state": CA, "park.alerts": PARK}
+        feeds = [Feed(self, name, where.id) for name, where in asked.items()]
         return ScorerContext(
             layers=FileLayerStore(tmp),
             rasters=FileRasterStore(tmp),
@@ -154,6 +163,10 @@ class World:
         if "boundaries" in self.silent:
             reasons = ["no boundaries layer: not in this fixture"]
             return JurisdictionScan([], parks_checked=True, reasons=reasons)
+        if "parks" in self.silent:
+            found = [each for each in self.crossed if each.source != "padus"]
+            reasons = ["no parks layer: statement timeout"]
+            return JurisdictionScan(found, boundaries_checked=True, reasons=reasons)
         return JurisdictionScan(self.crossed, boundaries_checked=True, parks_checked=True)
 
     def scorer(self, name: str, *flags: tuple[str, str, tuple[str, ...], FlagKind]) -> Any:
@@ -376,6 +389,36 @@ def test_what_is_said_of_a_whole_city_goes_when_the_line_leaves_the_city(
     assert done.result("closures").flags == []  # type: ignore[union-attr]
     six = next(c for c in done.verify.results if c.number == 6)  # type: ignore[union-attr]
     assert six.status == "passed"
+
+
+@pytest.mark.parametrize("where", ["start", "middle"])
+def test_a_park_nobody_could_look_up_is_not_a_park_the_line_has_left(
+    world: World, tmp_path: Path, where: str
+) -> None:
+    """The city and state boundaries answered and the parks did not: the park's "every path is
+    shut" went for good, and check 6 passed (results/86)."""
+    world.places, world.shut, world.crossed = (), frozenset({"park.alerts"}), [CA, SF, PARK]
+    before = _first(world, tmp_path)
+    assert len(before.result("closures").flags) == 1  # type: ignore[union-attr]
+
+    world.silent = frozenset({"parks"})
+    blind = _again(world, tmp_path, before, where)
+    (stays,) = blind.result("closures").flags  # type: ignore[union-attr]
+    assert stays.sources == ("park.alerts",)
+    six = next(c for c in blind.verify.results if c.number == 6)  # type: ignore[union-attr]
+    assert six.status == "skipped"
+
+    world.silent, world.crossed = frozenset(), [CA, SF]
+    left = _again(world, tmp_path, blind, where)
+    assert left.result("closures").flags == []  # type: ignore[union-attr]
+
+
+def test_a_first_plan_whose_parks_nobody_could_look_up_does_not_pass_check_six(
+    world: World, tmp_path: Path
+) -> None:
+    world.places, world.silent = (), frozenset({"parks"})
+    six = next(c for c in _first(world, tmp_path).verify.results if c.number == 6)  # type: ignore[union-attr]
+    assert six.status == "skipped" and "parks" in (six.detail or "")
 
 
 def test_an_unrelated_silence_does_not_hold_a_closure_its_own_feed_says_is_over(
