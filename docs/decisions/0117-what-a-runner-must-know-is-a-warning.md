@@ -33,14 +33,30 @@ far and where, and which metres to replace. It stays until the line is edited ag
 fails check 3 for as long as it is there.
 
 **A failed check is a warning,** by what the check is for and where it failed. It comes after closed
-ground and unread heat and before the rest.
+ground and unread heat and before the rest. Closed ground is said once, by "DO NOT RUN" with the places,
+and not again by checks 5 and 6. The checks nobody could make are one line together, less those that
+another warning gives the reason of.
 
-**A name nothing here has is read as another only when it can be no other**: one street within one
-letter of it (two, for a name of eight or more), alone in being that near. A number, a compass point
-and the kind of street are never read as another: 63rd Street is not 62nd Street spelled wrong. The
-plan is made without asking (ADR 0067) and says how the name was read. The request is stored with
-the street's own name, so an edit later asks about the street that was closed. For any other name
-the warning gives the three nearest.
+**A name is read as another only when it can be no other.** All of these have to hold:
+
+* no street on the whole map of the region has the name, by the comparison an avoid is made with;
+* one name on the ground of the run is near it, and only one;
+* one word of it is wrong, of five letters or more with the first letter right, by one letter (two
+  in a word of eight or more).
+
+A number, a compass point and the kind of street are never read as another: 63rd Street is not 62nd
+Street spelled wrong. The plan is made without asking (ADR 0067), and its warnings give both the name
+that was typed and the one it was read as. For any other name the warning gives the three nearest,
+and says so where the map has a street of that name further off.
+
+The first version looked only near the run and allowed two letters over the whole name. Woodland Avenue,
+nine kilometres off, was read as Woodend Avenue, and a street nobody had named was closed. Pine is
+not Vine, and a town has both. A slip in a short word is now a warning with the right name in it.
+
+**The request keeps what the runner typed.** How it was read is stored beside it (`Plan.avoid_read`)
+and made anew for every line that is drawn. That version put the street it had read on the request, so
+a later edit that went to Woodland Avenue ran 1.9 km along it. An edit that draws nothing, such as
+`choose`, looks no name up: it keeps the reading, which holds because no street has the typed name.
 
 **The exit code is about the command and not the line.** `plan` exits 0 when it made a plan, also
 one that fails a check, as `repair`, `refresh` and `edit` do. A script that wants to stop on a

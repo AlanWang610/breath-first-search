@@ -24,7 +24,8 @@ goes round.
 
 **On the sheet, flags of one kind on segments in a row are one line** with the worst of them, so five
 lines are five places. A crossing, a closure and a runner's note are each about one place and are
-never joined. Stretches of one round that overlap and had no other way are one line too.
+never joined. Two records of one closure with the same words are one line. Stretches of one round that
+overlap and had no other way are one line too.
 
 ## What would make us revisit it
 

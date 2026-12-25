@@ -19,7 +19,8 @@ now says at once that the line does not go there yet.
 **The lock wins.** It is ground the runner said to keep, and the point can still be had by
 unlocking. The plan warns "Not both could be kept", names the point, how far the line passes from
 it and where, and says what to do. A point is said to be lost to a lock when the line is 25 m
-further from it than the router's own was.
+further from it than the router's own was. The warning goes when that lock is released or the point
+is dropped, also where another lock is left.
 
 A lock lost to ground closed since is a warning as well, and was only a line on the terminal.
 

@@ -180,7 +180,7 @@ refresh the scope sets.
 | 6.3 Floors: raised, never lowered | met | `profile floor` refuses 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here). A refresh applies today's floors to a stored plan by CLI, API and MCP: `test_refresh_settings.py` |
 | 6.3 Ask in context, at most 3; two at first use | changed | ADR 0067 |
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
-| 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name one or two letters wrong is read as the one street it can be, and any other is a warning with the nearest names (ADR 0117) |
+| 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117) |
 | 6.4 Locks and pins | met | FIX, EDIT. Where a lock and a via point cannot both be kept the lock is, and a warning says how far off the point is (ADR 0118) |
 | 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090) |
 | 6.4 The ray-cast coarsens before time runs out | test | `test_raycast.py`. No run of 20 to 100 km needed it: shade took 11 to 37 s (ADR 0090) |
