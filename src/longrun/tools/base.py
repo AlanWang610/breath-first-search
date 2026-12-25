@@ -28,6 +28,7 @@ from longrun.core.models.plan import SnapshotPins
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import LatLon, Route, RoutePoint
+    from longrun.core.models.request import TimeWindow
 
 #: Where a tool server looks for layers and rasters when nothing says otherwise.
 FIXTURES_ENV_VAR = "LONGRUN_FIXTURES"
@@ -93,7 +94,11 @@ def start_of(date: str, start: str = "07:00") -> datetime:
 
 @contextmanager
 def scoring_context(
-    settings: ToolSettings, route: Route, start_at: datetime
+    settings: ToolSettings,
+    route: Route,
+    start_at: datetime,
+    *,
+    window: TimeWindow | None = None,
 ) -> Iterator[ScorerContext]:
     """The same context `repair` and the loop score against, opened for one call."""
     from longrun.runtime import open_context
@@ -106,6 +111,7 @@ def scoring_context(
         profile=_profile(),
         offline=settings.offline,
         cache_path=settings.cache_path,
+        start_window=window,
     ) as ctx:
         yield ctx
 
@@ -116,7 +122,15 @@ def _profile() -> Any:
     return load_profile()
 
 
-def score_with(settings: ToolSettings, scorer: str, gpx_path: str, date: str, start: str) -> Any:
+def score_with(
+    settings: ToolSettings,
+    scorer: str,
+    gpx_path: str,
+    date: str,
+    start: str,
+    *,
+    window: TimeWindow | None = None,
+) -> Any:
     """Run one scorer over one route and return its result as a mapping.
 
     The scorer list lives in `core/scorers/registry.py`, which M5.1 moved out of `cli/` for
@@ -134,7 +148,7 @@ def score_with(settings: ToolSettings, scorer: str, gpx_path: str, date: str, st
 
     route = read_route(gpx_path)
     start_at = start_of(date, start)
-    with scoring_context(settings, route, start_at) as ctx:
+    with scoring_context(settings, route, start_at, window=window) as ctx:
         scored = score_once(route, _request(route, start_at), ctx, start_at=start_at)
     result = next((r for r in scored.results if r.name == scorer), None)
     if result is None:  # pragma: no cover

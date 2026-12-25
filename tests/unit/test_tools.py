@@ -639,3 +639,37 @@ def test_a_tool_that_routes_asks_the_router_of_the_city_it_is_in(
 
 def _line_of(tool: str, gpx: str) -> dict[str, str]:
     return {"path" if tool == "cue_sheet" else "gpx_path": gpx}
+
+
+def test_the_sweep_is_of_the_window_asked_for(tmp_path: Any) -> None:
+    """Scope 7.7: `start_time_optimizer(gpx, date, window)`. It took a start and no window."""
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    golden = Path("tests/golden/routes/synthetic-hazards")
+    server = build_server(
+        ToolSettings(root=golden / "fixtures", cache_path=golden / "cache.sqlite", offline=True)
+    )
+    tools = {t.name: t.fn for t in server._tool_manager.list_tools()}
+    sweep = tools["start_time_optimizer"]
+
+    answer = sweep(gpx_path=str(golden / "route.gpx"), date="2026-09-12", window="09:00-11:00")
+    starts = [m["segment_id"] for m in answer["measurements"] if "@" in m["segment_id"]]
+    assert starts[0] == "start@09:00"
+    assert starts[-1] == "start@11:00"
+
+    refused = sweep(gpx_path=str(golden / "route.gpx"), date="2026-09-12", window="nine")
+    assert refused["checked"] is False
+    assert "HH:MM-HH:MM" in refused["reason"]
+
+
+def test_ground_with_no_terrain_model_has_no_gain_rather_than_none_to_climb(
+    routing_tools: dict[str, Any], tmp_path: Any
+) -> None:
+    out = tmp_path / "mine.gpx"
+    routing_tools["route"](points=[[39.0, -94.6], [39.003, -94.6]], destination=str(out))
+
+    answer = routing_tools["elevation_profile"](gpx_path=str(out), date="2026-09-12")
+
+    assert answer["checked"] is False
+    assert "terrain" in answer["reason"]

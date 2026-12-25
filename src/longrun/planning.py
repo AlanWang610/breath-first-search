@@ -160,7 +160,7 @@ def build_request(
     read_as: list[str] = []
 
     day = _day(given.get("date"))
-    window = _window(given.get("start_window"))
+    window = read_window(given.get("start_window"))
     start_text = given.get("start")
     if window is not None and start_text is not None:
         notes.append(f"a start window was given, so the start time {start_text} is not used")
@@ -406,7 +406,7 @@ def _moment(value: Any, day: date_type, label: str) -> datetime | None:
     return moment
 
 
-def _window(value: Any) -> TimeWindow | None:
+def read_window(value: Any) -> TimeWindow | None:
     """`HH:MM-HH:MM`, or a mapping of `earliest` and `latest`.
 
     None when nobody gave one, rather than a whole day: "I have not fixed an hour" and "any
@@ -1026,7 +1026,7 @@ def _stated(intent: Any, report: Report) -> list[tuple[str, Any, str]]:
             if key == "start":
                 _clock(value, key)
             elif key == "start_window":
-                _window(value)
+                read_window(value)
             elif key in ("earliest_start", "arrive_by"):
                 _moment(value, date_type(2000, 1, 1), key)
             elif key == "overrides" and isinstance(value, dict):
@@ -1068,6 +1068,7 @@ __all__ = [
     "read_line",
     "read_point",
     "read_say",
+    "read_window",
     "run_plan",
     "sketch",
 ]

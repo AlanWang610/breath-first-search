@@ -223,30 +223,30 @@ def test_a_via_can_be_placed_at_a_distance_the_caller_names() -> None:
 def test_a_start_window_is_read_off_the_command_line() -> None:
     from datetime import time
 
-    from longrun.planning import _window
+    from longrun.planning import read_window
 
-    assert _window("05:30-09:00") == TimeWindow(earliest=time(5, 30), latest=time(9))
+    assert read_window("05:30-09:00") == TimeWindow(earliest=time(5, 30), latest=time(9))
 
 
 def test_no_start_window_is_not_an_all_day_one() -> None:
     """ "I have not fixed an hour" and "any hour" are different requests, and a scorer that
     could not tell them apart would sweep forty-eight candidates for a runner who simply
     named a time."""
-    from longrun.planning import _window
+    from longrun.planning import read_window
 
-    assert _window(None) is None
-    assert _window("") is None
+    assert read_window(None) is None
+    assert read_window("") is None
 
 
 def test_an_unreadable_start_window_is_refused_rather_than_being_ignored() -> None:
     """The failure of ignoring it is silent: the plan is scored at the default hour and the
     sweep answers a question about a window nobody gave."""
-    from longrun.planning import BadRequest, _window
+    from longrun.planning import BadRequest, read_window
 
     with pytest.raises(BadRequest):
-        _window("half past five until nine")
+        read_window("half past five until nine")
     with pytest.raises(BadRequest):
-        _window("09:00-05:00")
+        read_window("09:00-05:00")
 
 
 def test_a_request_may_not_carry_a_start_time_and_a_window_at_once() -> None:

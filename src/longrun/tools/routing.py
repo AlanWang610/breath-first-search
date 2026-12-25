@@ -185,6 +185,9 @@ def register(server: Any, settings: ToolSettings) -> None:
         route = read_route(gpx_path)
         with scoring_context(settings, route, start_of(date, start)) as ctx:
             elevations = sample_elevation(route, ctx.rasters)
+        if all(each is None for each in elevations):
+            # A gain of 0 m is what a flat route has.
+            return unavailable("elevation_profile", "no terrain model here covers this route")
         return profile_of(route, elevations).model_dump(mode="json")
 
     @server.tool(name="pacing_model", description="Scope 7.3: ETAs along the route.")

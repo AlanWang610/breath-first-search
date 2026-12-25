@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from longrun.tools.base import ToolSettings, register_scorers, start_of, unavailable
+from longrun.tools.base import ToolSettings, register_scorers, score_with, start_of, unavailable
 
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import datetime
@@ -22,7 +22,6 @@ TOOLS = {
     "bailouts": "bailouts",
     "crew_points": "crew_points",
     "cell_coverage": "cell_coverage",
-    "start_time_optimizer": "start_time_optimizer",
 }
 
 
@@ -60,6 +59,29 @@ def boards_at(
 
 def register(server: Any, settings: ToolSettings) -> None:
     register_scorers(server, settings, TOOLS)
+
+    @server.tool(
+        name="start_time_optimizer",
+        description=(
+            "Scope 7.7: a route's heat, sun, daylight, open services and trains home for each "
+            "start in a window. window is HH:MM-HH:MM, past midnight if need be; without one, "
+            "the hours around start."
+        ),
+    )
+    def start_time_optimizer(
+        gpx_path: str, date: str, window: str | None = None, start: str = "07:00"
+    ) -> dict[str, Any]:
+        """The one scorer tool whose question is a span of hours and not one."""
+        from longrun.planning import BadRequest, read_window
+
+        try:
+            asked = read_window(window)
+        except BadRequest as exc:
+            return unavailable("start_time_optimizer", str(exc))
+        if asked is not None:
+            start = f"{asked.earliest:%H:%M}"
+        name = "start_time_optimizer"
+        return dict(score_with(settings, name, gpx_path, date, start, window=asked))
 
     @server.tool(
         name="transit_at",
