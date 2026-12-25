@@ -978,3 +978,61 @@ def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line
     ]
     # The plan's own clock is whole again for the write-up.
     assert budget.reserve_s == 0.0 and budget.time_left_s > 0.0
+
+
+# --- review #10 -------------------------------------------------------------------
+
+
+def test_a_detour_that_goes_back_first_is_joined_where_it_leaves_the_line(
+    tmp_path: Path, improving: None
+) -> None:
+    """The street behind the pin was run twice: out along the line and back along the detour."""
+
+    class GoesBack(StubRouter):
+        def alternatives(
+            self, gpx: Route, around: Any = None, k: int = 3, **kw: Any
+        ) -> list[Route]:
+            (path,) = super().alternatives(gpx, around, k, **kw)
+            first, *rest = path.points
+            back = [(STREET, first.lon - i * 0.001139 / 4, None) for i in range(9)]
+            north = (STREET + self.block, back[-1][1], None)
+            points = [*back, north, *((p.lat, p.lon, None) for p in rest)]
+            return [Route(id=path.id, points=normalize(points))]
+
+    outcome = plan_route(
+        _request(),
+        _ctx(tmp_path),
+        start_at=START,
+        route=_route(),
+        router=GoesBack(),
+        max_rounds=1,
+    )
+    line = outcome.scratchpad.route
+    assert outcome.scratchpad.round == 1 and line is not None
+    # A due-east street and its detours never go west.
+    assert all(b.lon >= a.lon - 1e-9 for a, b in zip(line.points, line.points[1:], strict=False))
+    (lock,) = outcome.scratchpad.locked
+    moved = [p.cum_dist_m for p in line.points if p.lat > STREET + 1e-6]
+    assert lock.start_m <= moved[0] and moved[-1] <= lock.end_m
+
+
+def test_a_router_nobody_may_ask_again_ends_the_rounds_and_not_the_plan(
+    tmp_path: Path, improving: None
+) -> None:
+    from longrun.core.models.context import BudgetExceeded
+
+    class Capped(StubRouter):
+        def alternatives(
+            self, gpx: Route, around: Any = None, k: int = 3, **kw: Any
+        ) -> list[Route]:
+            if self.asked >= 2:
+                raise BudgetExceeded("external API budget exhausted (26 calls)")
+            return super().alternatives(gpx, around, k, **kw)
+
+    router = Capped()
+    outcome = plan_route(_request(), _ctx(tmp_path), start_at=START, route=_route(), router=router)
+    assert outcome.plan is not None and outcome.scratchpad.round >= 1
+    said = outcome.plan.manifest.degradation
+    assert any("external API budget exhausted (26 calls)" in line for line in said)
+    # Not "the router had nothing for this stretch": nobody asked it.
+    assert "no_alternative" not in [a.outcome for a in outcome.scratchpad.attempts]

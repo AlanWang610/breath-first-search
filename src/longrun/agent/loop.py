@@ -35,8 +35,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from longrun.core.geo.gpx import haversine_m
+from longrun.core.geo.gpx import haversine_m, off_line_m
 from longrun.core.geo.segments import locked_segment_ids
+from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import FlagKind
 from longrun.core.models.plan import Observation, Plan
@@ -49,6 +50,7 @@ from longrun.core.plan.pipeline import build_plan, record_spend, score_once
 from longrun.core.plan.scratchpad import Scratchpad
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
+from longrun.core.verify.checks import MAX_MISS_M
 
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import date, datetime
@@ -97,7 +99,7 @@ SAME_LINE_M = 10.0
 SAME_LINE_EVERY_M = 25.0
 
 #: How near the line one of the runner's own points must be for the line to be through it.
-THROUGH_M = 150.0
+THROUGH_M = MAX_MISS_M
 
 #: Seconds of the plan's clock that no detour may use: the cue sheet, the checks, the files,
 #: and the second or two a busy machine takes to start (ADR 0090).
@@ -250,7 +252,7 @@ def plan_route(
     if pad.route is None:
         try:
             pad.route = route if route is not None else _route(request, router, pad)
-        except RoutingError as exc:
+        except (RoutingError, BudgetExceeded) as exc:
             pad.status = "failed"
             pad.manifest.degradation.append(f"no route: {exc}")
             return LoopOutcome(scratchpad=pad, error=exc)
@@ -335,7 +337,7 @@ def plan_route(
                 sites=sites,
             )
             search.saw_pass((ctx.budget.elapsed_s - began) / len(proposals))
-        else:
+        elif search.spent is None:
             assert pad.route is not None
             pad.attempts.append(
                 attempt(
@@ -360,6 +362,8 @@ def plan_route(
     scored = _verify_rounds(
         pad, ctx, search, scored, start_at=start_at, router=router, matcher=matcher
     )
+    if search.spent is not None:
+        ctx.budget.note(f"stopped improving after {pad.round} round(s): {search.spent}")
     request = pad.request
     scored = _checked_against_the_first_line(scored, first_line, first_locks)
 
@@ -420,6 +424,8 @@ class _Search:
     tried: list[tuple[float, float]] = field(default_factory=list)
     misses: Counter[str] = field(default_factory=Counter)
     tries: int = 0
+    #: Why the router may not be asked again, once a ceiling has said so (scope 6.4).
+    spent: str | None = None
     start_choice: StartChoice | None = None
 
     def saw_pass(self, seconds: float) -> None:
@@ -440,6 +446,8 @@ class _Search:
 
     @property
     def exhausted(self) -> bool:
+        if self.spent is not None:
+            return True
         return self.tries >= MAX_TRIES or sum(self.misses.values()) >= MAX_MISSES
 
     def time_for(self, budget: Budget, passes: int) -> bool:
@@ -781,38 +789,38 @@ def _propose(
         pins = _pins(pad, span)
         if pins is None:
             continue
-        a, b = pins
+        a, b, low, high = pins
         between = pad.route.model_copy(update={"points": _rebased(pad.route.points[a : b + 1])})
         areas = list(pad.policy.avoid_polygons)
         if avoid:
             areas.append(detour_area(pad.route, span.start_m, span.end_m))
-        for path in router.alternatives(
-            between,
-            None,
-            k=PATHS_PER_SPAN,
-            avoid_polygons=areas,
-            custom_model=pad.policy.costing(),
-        ):
+        try:
+            paths = router.alternatives(
+                between,
+                None,
+                k=PATHS_PER_SPAN,
+                avoid_polygons=areas,
+                custom_model=pad.policy.costing(),
+            )
+        except BudgetExceeded as exc:
+            # The line in hand is scored and is a plan. What is over is the looking.
+            search.spent = str(exc)
+            break
+        for path in paths:
             if not _meets(between, path):
                 continue
-            line = rejoin(pad.route, a, b, path)
+            line, start_m, end_m = rejoin(pad.route, a, b, path, low_m=low, high_m=high)
             if _unwanted(pad, line, stretch, search) or any(
                 _same_line(line, other.route) for other in out
             ):
                 continue
-            out.append(
-                _Proposal(
-                    line,
-                    pad.route.points[a].cum_dist_m,
-                    pad.route.points[b].cum_dist_m,
-                    pad.route.length_m,
-                )
-            )
+            out.append(_Proposal(line, start_m, end_m, pad.route.length_m))
     return out[:CANDIDATES_PER_ROUND]
 
 
-def _pins(pad: Scratchpad, span: _Span) -> tuple[int, int] | None:
-    """Point indices to leave the line at and rejoin it, clear of what may not move.
+def _pins(pad: Scratchpad, span: _Span) -> tuple[int, int, float, float] | None:
+    """Point indices to leave the line at and rejoin it, clear of what may not move, and the
+    metres either side that a detour may reach back to.
 
     A locked range and a point the runner asked to pass are both walls: the pin stops at
     them. `None` when one is *inside* the span, where closing the span would break it.
@@ -842,11 +850,11 @@ def _pins(pad: Scratchpad, span: _Span) -> tuple[int, int] | None:
     # `index_at_distance` rounds down, which at the near pin could step inside a lock.
     if points[a].cum_dist_m < low and a + 1 < b:
         a += 1
-    return (a, b) if b - a >= 1 else None
+    return (a, b, low, high) if b - a >= 1 else None
 
 
 def _off_line_m(route: Route, point: LatLon) -> float:
-    return min(haversine_m(point.lat, point.lon, p.lat, p.lon) for p in route.points)
+    return off_line_m(route.points, point.lat, point.lon)
 
 
 def _rebased(points: list[Any]) -> list[Any]:
@@ -1162,7 +1170,7 @@ def _verify_rounds(
         return scored
     asked: set[int] = set()
     for _ in range(MAX_VERIFY_ROUNDS):
-        if not search.time_for(ctx.budget, 1):
+        if search.spent is not None or not search.time_for(ctx.budget, 1):
             break
         found = _failing_stretch(pad, scored, asked)
         if found is None:

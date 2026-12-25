@@ -9,11 +9,13 @@ file is where that claim is either true or gets fixed.
 
 from __future__ import annotations
 
+import math
 from datetime import date
 
 import pytest
 from pydantic import ValidationError
 
+from longrun.core.geo.gpx import densify, haversine_m, joined
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.request import LockedRange, PlanRequest, TimeWindow
 from longrun.core.plan.edits import rejoin
@@ -328,7 +330,8 @@ def test_a_detour_cut_into_a_drawn_line_keeps_the_way_every_point_is_on() -> Non
     ]
     detour = _on(Route(id="d", points=aside), 20)
 
-    out = rejoin(line, 3, 6, detour)
+    out, start_m, end_m = rejoin(line, 3, 6, detour)
+    assert (start_m, end_m) == (line.points[3].cum_dist_m, line.points[6].cum_dist_m)
 
     # Where the lines meet, the point is on the way being entered.
     assert [p.way_id for p in out.points] == [10, 10, 10, 20, 20, 20, 10, 10, 10, 10, 10, 10]
@@ -339,4 +342,102 @@ def test_a_detour_cut_into_a_drawn_line_keeps_the_way_every_point_is_on() -> Non
 def test_a_detour_nobody_matched_leaves_the_line_to_be_matched() -> None:
     line = _on(_straight_route(), 10)
     detour = _on(Route(id="d", points=_straight_route().points[3:7]), None)
-    assert None in {p.way_id for p in rejoin(line, 3, 6, detour).points}
+    assert None in {p.way_id for p in rejoin(line, 3, 6, detour)[0].points}
+
+
+# --- a detour that starts by going back (review #10) ----------------------------
+
+
+def _street(*corners: tuple[float, float], way: int) -> list[tuple[float, float, int]]:
+    """Points every 20 m or so between corners given in metres east and north."""
+    out: list[tuple[float, float, int]] = []
+    for (x0, y0), (x1, y1) in zip(corners[:-1], corners[1:], strict=True):
+        steps = max(1, round(max(abs(x1 - x0), abs(y1 - y0)) / 20))
+        out += [(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps, way) for i in range(steps)]
+    return [*out, (*corners[-1], way)]
+
+
+def _drawn(points: list[tuple[float, float, int]]) -> Route:
+    """A line from metres east and north of a corner in Kansas City."""
+    per_lon = 111_195.0 * math.cos(math.radians(39.0))
+    placed = [
+        RoutePoint(lat=39.0 + y / 111_195.0, lon=-94.6 + x / per_lon, way_id=way)
+        for x, y, way in points
+    ]
+    return Route(id="r", points=joined(placed))
+
+
+def _index(route: Route, at_m: float) -> int:
+    return next(i for i, p in enumerate(route.points) if p.cum_dist_m >= at_m - 1)
+
+
+def _passes(route: Route, x: float, y: float) -> int:
+    """How many separate times a line comes within 3 m of a place."""
+    spot = _drawn([(x, y, 0), (x + 1000, y, 0)]).points[0]
+    near = [haversine_m(p.lat, p.lon, spot.lat, spot.lon) < 3 for p in densify(route.points, 4.0)]
+    return sum(now and not before for before, now in zip([False, *near[:-1]], near, strict=True))
+
+
+def test_a_detour_leaves_and_rejoins_at_the_last_corner_it_shares() -> None:
+    """The line runs 2 km east. The detour asked for between 1000 and 1200 m goes back 200 m,
+    round by the next street, and overshoots 100 m before it comes back."""
+    line = _drawn(_street((0, 0), (2000, 0), way=1))
+    a, b = (_index(line, m) for m in (1000, 1200))
+    detour = _drawn(
+        _street((1000, 0), (800, 0), way=1)
+        + _street((800, 0), (800, 150), (1300, 150), (1300, 0), way=2)
+        + _street((1300, 0), (1200, 0), way=1)
+    )
+
+    out, start_m, end_m = rejoin(line, a, b, detour)
+
+    assert (start_m, end_m) == pytest.approx((800, 1300), abs=6)
+    assert out.length_m == pytest.approx(2000 + 300, abs=10)
+    assert _passes(out, 900, 0) == 0 and _passes(out, 1250, 0) == 0
+    assert _passes(out, 700, 0) == 1 and _passes(out, 1400, 0) == 1
+    # Every point still knows its way, so the line is not matched to the map again.
+    detoured = [p.way_id for p in out.points if 805 < p.cum_dist_m < 1595]
+    kept = [p.way_id for p in out.points if not 795 < p.cum_dist_m < 1605]
+    assert set(detoured) == {2} and set(kept) == {1}
+
+
+def test_a_detour_is_not_cut_back_past_somewhere_the_line_must_go() -> None:
+    """A lock ends at 900 m, or the runner's own point is there: the line still goes to it."""
+    line = _drawn(_street((0, 0), (2000, 0), way=1))
+    a, b = (_index(line, m) for m in (1000, 1200))
+    detour = _drawn(
+        _street((1000, 0), (800, 0), way=1)
+        + _street((800, 0), (800, 150), (1200, 150), (1200, 0), way=2)
+    )
+
+    out, start_m, _ = rejoin(line, a, b, detour, low_m=900.0)
+
+    assert start_m == pytest.approx(900, abs=6)
+    assert _passes(out, 895, 0) >= 1 and _passes(out, 950, 0) == 0
+    # The 100 m between the lock and the corner is run twice, and the 100 m after is not.
+    assert out.length_m == pytest.approx(900 + 100 + 150 + 400 + 150 + 800, abs=10)
+
+
+def test_a_detour_that_only_crosses_the_line_again_is_left_as_it_was_drawn() -> None:
+    """It passes over the line at 600 m, which may be a bridge, and never runs along it."""
+    line = _drawn(_street((0, 0), (2000, 0), way=1))
+    a, b = (_index(line, m) for m in (1000, 1200))
+    detour = _drawn(
+        _street((1000, 0), (1000, 100), (600, 100), (600, -100), (1200, -100), (1200, 0), way=2)
+    )
+    _, start_m, end_m = rejoin(line, a, b, detour)
+    assert (start_m, end_m) == pytest.approx((1000, 1200), abs=6)
+
+
+def test_a_detour_that_ends_short_of_its_pin_is_joined_where_it_ends() -> None:
+    """With the street closed at the pin the router ended 40 m on, and the line went to the
+    pin and back over the same 40 m."""
+    line = _drawn(_street((0, 0), (2000, 0), way=1))
+    a, b = (_index(line, m) for m in (1000, 1200))
+    detour = _drawn(_street((1000, 0), (1000, 150), (1240, 150), (1240, 0), way=2))
+
+    out, start_m, end_m = rejoin(line, a, b, detour)
+
+    assert (start_m, end_m) == pytest.approx((1000, 1240), abs=6)
+    assert out.length_m == pytest.approx(2000 + 300, abs=10)
+    assert _passes(out, 1220, 0) == 0

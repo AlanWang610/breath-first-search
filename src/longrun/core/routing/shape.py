@@ -101,8 +101,9 @@ def shape_to_distance(
 ) -> Shaped:
     """The best line through `waypoints` that is about `target_m` long.
 
-    Raises `NoRouteError` only when the runner's own points cannot be joined; a shaping point
-    that cannot be reached costs that shape and nothing else.
+    Raises `NoRouteError` only when the runner's own points cannot be joined, and
+    `BudgetExceeded` only when it came before any line did; a shaping point that cannot be
+    reached costs that shape and nothing else.
     """
     points = list(waypoints)
     bare_loop = len(points) == 2 and points[0] == points[1]
@@ -122,6 +123,7 @@ def shape_to_distance(
     base_m = base.length_m if base is not None else 0.0
     tried: list[tuple[tuple[float, float], Shaped]] = []
     failure: NoRouteError | None = None
+    spent: BudgetExceeded | None = None
     ground = _Ground()
     for layout in _layouts(points):
         fit = _Fit(draw, points, layout, base_m, target_m, tolerance_m, ground)
@@ -129,7 +131,8 @@ def shape_to_distance(
             fit.search()
         except NoRouteError as exc:
             failure = exc
-        except BudgetExceeded:
+        except BudgetExceeded as exc:
+            spent = exc
             if fit.best is not None:
                 tried.append(fit.best)
             break
@@ -140,13 +143,17 @@ def shape_to_distance(
         if ground.drawn >= MAX_DRAWS:
             break
 
+    # What cut the search short is the reason, whatever a shape before it ran into.
+    stopped = f"; the search stopped early: {spent}" if spent is not None else ""
     if not tried:
         if base is None:
+            if spent is not None:
+                raise spent
             raise failure or NoRouteError(points[0], points[-1], detail="no loop could be drawn")
         return Shaped(
             base,
             note=f"nothing longer than {base.length_m / 1000:.1f} km could be drawn "
-            f"towards the {target_m / 1000:.1f} km asked for",
+            f"towards the {target_m / 1000:.1f} km asked for{stopped}",
         )
     (miss_m, _), best = min(tried, key=lambda pair: pair[0])
     if miss_m > 0:
@@ -154,7 +161,7 @@ def shape_to_distance(
             best.route,
             best.shape_via,
             f"the closest line found is {best.route.length_m / 1000:.1f} km against the "
-            f"{target_m / 1000:.1f} km asked for",
+            f"{target_m / 1000:.1f} km asked for{stopped}",
         )
     return best
 

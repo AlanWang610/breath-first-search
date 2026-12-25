@@ -22,12 +22,13 @@ about it is `core.plan.refresh.rescore_plan`'s question and the CLI's.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from datetime import datetime, time
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.geo.gpx import haversine_m, joined
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.request import LockedRange, LockSource
 from longrun.core.routing.base import NoRouteError
 
@@ -209,20 +210,137 @@ def splice(route: Route, start_m: float, end_m: float, replacement: Route) -> Ro
     )
 
 
-def rejoin(route: Route, start_index: int, end_index: int, replacement: Route) -> Route:
-    """The line with everything between two of its points replaced (scope 8.1 step 6).
+#: A detour this near the line it left is still on the line's own street, looked at this often.
+RETRACE_M = 10.0
+RETRACE_EVERY_M = 5.0
+
+
+def rejoin(
+    route: Route,
+    start_index: int,
+    end_index: int,
+    replacement: Route,
+    *,
+    low_m: float = 0.0,
+    high_m: float = math.inf,
+) -> tuple[Route, float, float]:
+    """The line with everything between two of its points replaced (scope 8.1 step 6), and
+    the stretch of `route` that went, in metres.
 
     `splice` by index rather than by metres, and either cut may be an end of the line: a
     flagged first kilometre is rerouted from the start itself. Outside the cut every point
     is the one that was there. Elevation is left off throughout, because a scoring pass
     reads the whole line's from the terrain model.
+
+    The cut is at the last corner the detour shares with the line, which is not always the
+    pin it was asked from. With the way ahead closed a router may go back the way the runner
+    came, and joining at the pin drew that street twice: 204 m out and the same 204 m back on
+    a 15 km loop. So where the detour starts by running back along the line, the cut moves
+    back with it, and the same at the far end. Never past `low_m` or `high_m`: a lock, or a
+    point the runner asked to pass, is somewhere the line has to go even if it goes twice.
+
+    Only a run along the line counts. A detour that crosses it further on may be on a bridge.
     """
-    points = [
-        *route.points[: start_index + 1],
-        *replacement.points,
-        *route.points[end_index:],
-    ]
-    return route.model_copy(update={"points": joined(points)})
+    points = route.points
+    start_m, end_m = points[start_index].cum_dist_m, points[end_index].cum_dist_m
+    before = _cut(points, 0, start_index, max(low_m, 0.0), start_m)[::-1]
+    after = _cut(points, end_index, len(points) - 1, end_m, min(high_m, route.length_m))
+    path = replacement.points
+    near, back_m = _run_along(path, before)
+    far, on_m = _run_along(path[::-1], after)
+    path_m = replacement.length_m
+    if near + far >= path_m - RETRACE_EVERY_M:
+        # Nothing would be left of it: it goes round by the rest of the line, both ways.
+        near = back_m = far = on_m = 0.0
+
+    head, tail = points[: start_index + 1], points[end_index:]
+    if back_m:
+        start_m -= back_m
+        head = [p for p in points if p.cum_dist_m < start_m]
+        turn = _at(points, start_m).model_copy(update={"way_id": _at(path, near).way_id})
+        path = [turn, *(p for p in path if p.cum_dist_m >= near)]
+    if on_m:
+        end_m += on_m
+        path = [p for p in path if p.cum_dist_m <= path_m - far]
+        tail = [_at(points, end_m), *(p for p in points if p.cum_dist_m > end_m)]
+    line = route.model_copy(update={"points": joined([*head, *path, *tail])})
+    return line, start_m, end_m
+
+
+def _at(points: Sequence[RoutePoint], at_m: float) -> RoutePoint:
+    """The place that far along a line, on the way the line is on there."""
+    last = max((i for i, p in enumerate(points) if p.cum_dist_m <= at_m), default=0)
+    here, there = points[last], points[min(last + 1, len(points) - 1)]
+    gap = there.cum_dist_m - here.cum_dist_m
+    f = (at_m - here.cum_dist_m) / gap if gap > 0 else 0.0
+    return here.model_copy(
+        update={
+            "lat": here.lat + (there.lat - here.lat) * f,
+            "lon": here.lon + (there.lon - here.lon) * f,
+            "ele_m": None,
+            "cum_dist_m": at_m,
+        }
+    )
+
+
+def _cut(
+    points: Sequence[RoutePoint], first: int, last: int, from_m: float, to_m: float
+) -> list[RoutePoint]:
+    """The line between two distances along it, both ends included."""
+    if to_m <= from_m:
+        return []
+    inside = [p for p in points[first : last + 1] if from_m < p.cum_dist_m < to_m]
+    return [_at(points, from_m), *inside, _at(points, to_m)]
+
+
+def _run_along(path: Sequence[RoutePoint], line: Sequence[RoutePoint]) -> tuple[float, float]:
+    """How far `path` runs along `line` from where both begin: metres of each, or zeros.
+
+    A router puts a pin on the nearest path it may use, so with the street closed there the
+    detour can begin a few tens of metres along the line instead. The run starts from there,
+    or the line went to the pin and back for nothing.
+
+    In step, so two lines that meet again later are not one run. The end is the last place
+    they were truly together: a side street is still within `RETRACE_M` of the corner for the
+    first few metres of it.
+    """
+    if len(line) < 2:
+        return 0.0, 0.0
+    a, b = _every(path), _every(line)
+    off_m = haversine_m(*a[0], *b[0])
+    at = 0
+    if off_m > RETRACE_M:
+        reach = [haversine_m(*a[0], *p) for p in b[: int(1.5 * off_m / RETRACE_EVERY_M) + 1]]
+        at = reach.index(min(reach)) if min(reach) <= RETRACE_M else 0
+    first = last = exact = (0, at)
+    for i in range(1, len(a)):
+        window = range(at, min(at + 4, len(b)))
+        gaps = [haversine_m(*a[i], *b[j]) for j in window]
+        best = min(gaps)
+        if best > RETRACE_M:
+            break
+        at = window[gaps.index(best)]
+        last = (i, at)
+        if best <= RETRACE_EVERY_M / 2:
+            exact = last
+    if last[0] - exact[0] <= 2 * RETRACE_M / RETRACE_EVERY_M:
+        last = exact
+    if last[0] * RETRACE_EVERY_M <= RETRACE_M or last[1] == first[1]:
+        last = first
+    return last[0] * RETRACE_EVERY_M, last[1] * RETRACE_EVERY_M
+
+
+def _every(points: Sequence[RoutePoint]) -> list[tuple[float, float]]:
+    """A place every `RETRACE_EVERY_M` along a line, from its first point."""
+    import numpy as np
+
+    along = [0.0]
+    for p, q in zip(points[:-1], points[1:], strict=True):
+        along.append(along[-1] + haversine_m(p.lat, p.lon, q.lat, q.lon))
+    at = np.arange(0.0, along[-1] + 1e-6, RETRACE_EVERY_M)
+    lat = np.interp(at, along, [p.lat for p in points])
+    lon = np.interp(at, along, [p.lon for p in points])
+    return list(zip(lat.tolist(), lon.tolist(), strict=True))
 
 
 def carrier(plan: Plan) -> Scratchpad:
