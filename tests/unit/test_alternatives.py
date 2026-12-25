@@ -363,7 +363,10 @@ def test_the_cli_writes_lines_that_choose_takes(wired: None, stored: Plan, tmp_p
     args = ["edit", "alternatives", str(path), "--from-m", "900", "--to-m", "1100", "--k", "1"]
     ran = CliRunner().invoke(cli, [*args, "--fixtures", str(tmp_path), "--out", str(tmp_path)])
     assert ran.exit_code == 0, ran.output
-    assert "B: +" in ran.output and "safety" in ran.output
+    assert "B: +" in ran.output and "scores " in ran.output
+    assert "+0 hard" not in ran.output and "+0.00" not in ran.output, (
+        "what does not move is left out"
+    )
     assert path.read_text(encoding="utf-8") == stored.model_dump_json(), "looking changes nothing"
 
     command = next(line for line in ran.output.splitlines() if "edit choose" in line).split()

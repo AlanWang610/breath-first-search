@@ -37,8 +37,10 @@ from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import GpxError, gpx_read
 from longrun.core.models.geometry import LatLon
-from longrun.core.models.plan import Plan
+from longrun.core.models.measurement import Tier
+from longrun.core.models.plan import TOO_SMALL_TO_SAY, Plan
 from longrun.core.models.routing import RoutingPolicy
+from longrun.core.plan.alternatives import ScoredAlternative
 from longrun.core.plan.edits import (
     NotAnEdit,
     freed_note,
@@ -190,6 +192,18 @@ def avoid_command(
     _write(edited, plan_path)
 
 
+def _by_tier(option: ScoredAlternative) -> list[str]:
+    """What moves in each tier, less the tiers where nothing does."""
+    said = []
+    for delta in option.tiers:
+        parts = [f"{delta.hard:+d} hard"] if delta.hard else []
+        if abs(delta.severity) >= TOO_SMALL_TO_SAY:
+            parts.append(f"{delta.severity:+.2f} severity")
+        if parts:
+            said.append(f"{Tier(delta.tier).name.lower()} {', '.join(parts)}")
+    return said
+
+
 @edit.command("alternatives")
 def alternatives_command(
     plan_path: Path = typer.Argument(..., help="Stored plan (plan.json)."),
@@ -212,7 +226,6 @@ def alternatives_command(
     from longrun.core.data.cache import CacheMiss
     from longrun.core.geo.gpx import gpx_write, normalize
     from longrun.core.models.geometry import Route
-    from longrun.core.models.measurement import Tier
     from longrun.core.routing.base import RoutingError
 
     plan = _load(plan_path)
@@ -242,12 +255,8 @@ def alternatives_command(
     for note in found.notes:
         typer.echo(note)
     for option in found.options:
-        tiers = ", ".join(
-            f"{Tier(delta.tier).name.lower()} {delta.hard:+d} hard {delta.severity:+.2f}"
-            for delta in option.tiers
-        )
         more = f"{option.length_delta_m / 1000:+.2f} km"
-        typer.echo(f"{option.option}: {more}; {tiers}; {option.verdict}")
+        typer.echo("; ".join([f"{option.option}: {more}", *_by_tier(option), option.verdict]))
         for change in option.changes:
             typer.echo(f"   {change}")
         if out is not None:
