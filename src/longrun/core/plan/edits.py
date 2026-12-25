@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.geo.follow import Track
 from longrun.core.geo.gpx import haversine_m, joined
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
-from longrun.core.models.request import TOUCH_M, LockedRange, LockSource, PlanRequest
+from longrun.core.models.request import LockedRange, LockSource, PlanRequest
 from longrun.core.routing.base import NoRouteError
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -80,6 +80,11 @@ def on_line(route: Route, start_m: float, end_m: float) -> tuple[float, float]:
     return start_m, min(end_m, length_m)
 
 
+#: What a lock is shown to, in metres. Less than this left of one is not a lock: the figures it was
+#: released by were the ones it was shown with.
+SHOWN_M = 1.0
+
+
 def unlock_range(
     locked: Sequence[LockedRange],
     start_m: float,
@@ -94,7 +99,7 @@ def unlock_range(
     would reopen them to the next round's reroute - which is the failure scope 8.4's
     auto-lock exists to prevent, arriving through the undo button. Each surviving piece
     keeps the original `reason` and `source`: narrowing a range the loop wrote does not
-    make it the runner's.
+    make it the runner's. A piece shorter than `SHOWN_M` does not survive.
 
     `source` selects whose locks may be taken apart, which is what `LockedRange.source`
     exists for. `None` means any, the honest reading of "free this range"; the UI's "unlock
@@ -116,9 +121,9 @@ def unlock_range(
         freed.append(lock)
         # Up to two survivors: the head before the released range and the tail after it.
         # Both, for a lock the range falls strictly inside.
-        if lock.start_m < start_m - TOUCH_M:
+        if start_m - lock.start_m >= SHOWN_M:
             kept.append(lock.model_copy(update={"end_m": start_m}))
-        if lock.end_m > end_m + TOUCH_M:
+        if lock.end_m - end_m >= SHOWN_M:
             kept.append(lock.model_copy(update={"start_m": end_m}))
     return kept, freed
 
@@ -505,7 +510,14 @@ def rejoin(
     near, back_m = _run_along(path, before)
     far, on_m = _run_along(path[::-1], after)
     path_m = replacement.length_m
-    if near + far >= path_m - RETRACE_EVERY_M:
+    if max(near, far) >= path_m - RETRACE_EVERY_M and not min(near, far):
+        # Past a turn-round, all it does is join the way out to the way home. The line turns
+        # where it was left, and does not go on to the other pin and back.
+        if near:
+            near, back_m = path_m, min(back_m + path_m - near, start_m - max(low_m, 0.0))
+        else:
+            far, on_m = path_m, min(on_m + path_m - far, min(high_m, route.length_m) - end_m)
+    elif near + far >= path_m - RETRACE_EVERY_M:
         # Nothing would be left of it: it goes round by the rest of the line, both ways.
         near = back_m = far = on_m = 0.0
 
