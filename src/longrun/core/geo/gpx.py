@@ -93,6 +93,19 @@ def normalize(
     return out
 
 
+def off_line_m(points: Sequence[RoutePoint], lat: float, lon: float) -> float:
+    """How far a place is from a line, measured to the line and not to its nearest vertex."""
+    east = 111_195.0 * math.cos(math.radians(lat))
+    xy = [((p.lon - lon) * east, (p.lat - lat) * 111_195.0) for p in points]
+    best = math.hypot(*xy[0])
+    for (ax, ay), (bx, by) in zip(xy[:-1], xy[1:], strict=True):
+        dx, dy = bx - ax, by - ay
+        length = dx * dx + dy * dy
+        f = min(max(-(ax * dx + ay * dy) / length, 0.0), 1.0) if length > 0 else 0.0
+        best = min(best, math.hypot(ax + f * dx, ay + f * dy))
+    return best
+
+
 def joined(points: Iterable[RoutePoint], dedupe_m: float = DEFAULT_DEDUPE_M) -> list[RoutePoint]:
     """Points taken from two lines, measured again as one.
 

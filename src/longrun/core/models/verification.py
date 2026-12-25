@@ -43,7 +43,7 @@ class CheckResult(BaseModel):
 
 
 class VerifyReport(BaseModel):
-    """The outcome of all ten checks."""
+    """The outcome of scope 7.9's ten checks, and of the eleventh when places were asked for."""
 
     results: list[CheckResult] = Field(default_factory=list)
 
