@@ -241,7 +241,7 @@ function rewrite(planId: string, change: (plan: any) => void): any {
  * Finding them needs GraphHopper, which this suite does not run; drawing and using them does
  * not. The server only hands them out while `line` matches the plan's own line, so the digest
  * here is `core.plan.alternatives.line_digest` spelled again, and a change to either one shows
- * as an option that never appears.
+ * as an option that never appears. The same goes for `start_at`, the hour they were scored for.
  */
 export function seedAlternatives(planId: string): void {
   const plan = rewrite(planId, () => undefined);
@@ -255,6 +255,7 @@ export function seedAlternatives(planId: string): void {
     line: createHash("sha256").update(text).digest("hex").slice(0, 16),
     start_m: startM,
     end_m: endM,
+    start_at: `${plan.request.date}T${plan.etas[0].slice(11)}`,
     notes: [],
     options: [
       {
@@ -286,16 +287,20 @@ export function seedElevationGap(planId: string): void {
   });
 }
 
-/** One round's passed-over line on the plan, as the loop records it (`Plan.attempts`). */
+/**
+ * One round's passed-over line on the plan, as the loop records it (`Plan.attempts`): the
+ * stretch is the segment that was flagged, and the option leaves the line before it and comes
+ * back after it.
+ */
 export function seedAttempt(planId: string): void {
   rewrite(planId, (plan) => {
     const [startM, endM] = [plan.segments[9].cum_start_m, plan.segments[12].cum_start_m];
     plan.attempts = [
       {
         round: 1,
-        segment_id: plan.segments[9].id,
-        start_m: startM,
-        end_m: endM,
+        segment_id: plan.segments[10].id,
+        start_m: plan.segments[10].cum_start_m,
+        end_m: plan.segments[11].cum_start_m,
         scorer: "crossings",
         reason_code: "seeded",
         outcome: "kept",
@@ -311,5 +316,23 @@ export function seedAttempt(planId: string): void {
         ],
       },
     ];
+  });
+}
+
+/** A run that starts before dawn: all four kinds of dark and light along one line. */
+export function seedNight(planId: string): void {
+  const kinds = [
+    { dark_fraction: 1, sun_elevation_deg: -20, lit: true },
+    { dark_fraction: 1, sun_elevation_deg: -20, lit: false },
+    { dark_fraction: 1, sun_elevation_deg: -20, lit: null },
+    { dark_fraction: 0, sun_elevation_deg: -3, lit: null },
+    { dark_fraction: 0, sun_elevation_deg: 10, lit: null },
+  ];
+  rewrite(planId, (plan) => {
+    const lighting = plan.results.find((result: any) => result.name === "lighting");
+    lighting.measurements = plan.segments.map((segment: any, index: number) => ({
+      segment_id: segment.id,
+      values: kinds[Math.floor((index * kinds.length) / plan.segments.length)],
+    }));
   });
 }

@@ -79,8 +79,8 @@ import {
  * `Style._load` returns early on any validation error, so `_loaded` never becomes true,
  * `load` never fires and `isStyleLoaded()` is false forever.
  *
- * Everything below hangs off that event. The draw effect's `else instance.once("load", draw)`
- * branch never runs, so there is no `segments` source, no layer, no `fitBounds`; the basemap
+ * Everything below hangs off that event. The draw effect's `instance.once("load", draw)`
+ * never runs, so there is no `segments` source, no layer, no `fitBounds`; the basemap
  * fetch in `once("load")` never runs, so `/api/basemap` is never called and not even the
  * "No basemap" note appears; and the click and hover handlers, which both begin
  * `if (!instance.getLayer("segments")) return`, silently do nothing. A map with no route, no
@@ -359,6 +359,9 @@ export function MapView({
   const popup = useRef<maplibregl.Popup | null>(null);
   const cursor = useRef<maplibregl.Marker | null>(null);
   const fittedFor = useRef<string | null>(null);
+  /** Whether the style has loaded, which happens once. `isStyleLoaded()` goes false again
+   *  whenever a tile is on its way, and `load` does not come a second time. */
+  const styled = useRef(false);
   const [basemapNote, setBasemapNote] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   // Set once the sources exist, so an effect that fills one does not have to guess whether
@@ -564,6 +567,7 @@ export function MapView({
     window.addEventListener("keydown", onKey);
 
     instance.once("load", () => {
+      styled.current = true;
       attachBasemap(instance, {
         // Underneath the route if the route is already drawn, at the bottom otherwise.
         beneath: () => (instance.getLayer("areas") ? "areas" : undefined),
@@ -591,6 +595,7 @@ export function MapView({
       cursor.current?.remove();
       map.current?.remove();
       map.current = null;
+      styled.current = false;
     };
   }, []);
 
@@ -741,8 +746,14 @@ export function MapView({
       }
     };
 
-    if (instance.isStyleLoaded()) draw();
-    else instance.once("load", draw);
+    if (styled.current) {
+      draw();
+      return;
+    }
+    instance.once("load", draw);
+    return () => {
+      instance.off("load", draw);
+    };
   }, [plan]);
 
   useEffect(() => {

@@ -249,7 +249,9 @@ input[type="checkbox"], input[type="radio"] { width: auto; margin: 0; }
 .lane-labels { position: relative; font-size: 0.72rem; line-height: 1.2; color: var(--muted); }
 .lane-labels > div { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; overflow: hidden; }
 .lane-labels strong { color: var(--text); font-weight: 600; font-size: 0.78rem; }
-.lane-labels span { display: flex; align-items: center; gap: 0.3rem; }
+/* One line each: a lane is as tall as its lines, and a wrapped one pushes the last out of it. */
+.lane-labels span { display: flex; align-items: center; gap: 0.3rem; white-space: nowrap; }
+.lane-labels i { flex: none; }
 /* `pan-y`: a finger moving along the strip scrubs, one moving down it scrolls the page. */
 .lanes svg { display: block; width: 100%; cursor: crosshair; touch-action: pan-y; user-select: none; }
 .chosen { fill: #f2f6f9; fill-opacity: 0.12; stroke: #f2f6f9; stroke-opacity: 0.6; vector-effect: non-scaling-stroke; }
@@ -286,7 +288,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; margin: 0; }
   .side > * { order: 2; margin: 0 0.75rem 0.75rem; }
   .side > .edit-panel { order: 1; }
   .panels { order: 3; }
-  .strip { grid-template-columns: 5.6rem minmax(0, 1fr); }
+  .strip { grid-template-columns: 6.6rem minmax(0, 1fr); }
   .lane-labels { font-size: 0.68rem; }
   /* A letter until it is picked: on a map this narrow the deltas would cover the lines, and
      the card under the map has them all. */
