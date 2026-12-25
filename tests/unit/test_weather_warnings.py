@@ -238,6 +238,27 @@ def test_nobody_answering_is_not_a_clear_day(weather: Weather) -> None:
     assert check.status == "skipped" and "HTTP 500" in str(check.detail)
 
 
+def test_the_skip_gives_the_reason_the_warnings_have_and_no_other_of_the_scorers() -> None:
+    from longrun.core.models.coverage import CoverageEntry
+    from longrun.core.verify.runner import _weather
+
+    silent = CoverageEntry(
+        source="hazards", kind="warnings", checked=False, reason="NWS did not answer again"
+    )
+    result = ScorerResult(
+        name="hazards",
+        coverage=[silent],
+        carried_from=START,
+        not_renewed="no ways layer; NWS is down",
+    )
+    assert _weather([result]) == (
+        [],
+        "flood and red-flag warnings were not looked up: NWS did not answer again",
+    )
+    alone = result.model_copy(update={"coverage": []})
+    assert "no ways layer; NWS is down" in str(_weather([alone]))
+
+
 def test_a_plan_nobody_scored_hazards_for_has_no_such_check() -> None:
     from longrun.core.models.plan import PlanRequest
 
@@ -477,8 +498,12 @@ def test_a_zone_named_on_the_line_is_not_lost_with_its_outline(
     nws.say(_in("fire/CAZ508", event="Red Flag Warning"))
     found = _find(tmp_path)
     assert _events(found) == ["Red Flag Warning"]
-    if outline is None or not outline.get("coordinates") or outline is _CUT_SHORT:
-        assert alerts.NO_OUTLINE in str(found.reasons)
+    none_to_read = outline in (None, _EMPTY, _CUT_SHORT)
+    assert (alerts.NO_OUTLINE in str(found.reasons)) == none_to_read
+    # With an outline elsewhere every stretch was asked about, and is in the zone it was named.
+    nws.say(_in("fire/CAZ999", event="Red Flag Warning"))
+    found = _find(tmp_path)
+    assert not found.alerts and bool(found.unread) == none_to_read
 
 
 def test_one_drawing_that_cannot_be_read_does_not_lose_the_others(tmp_path: Path, nws: Nws) -> None:
@@ -678,9 +703,11 @@ def test_a_plan_made_online_knows_what_day_it_is_made(tmp_path: Path) -> None:
             assert ctx.made_on == made_on and (ctx.made_at is None) == offline
 
 
+@pytest.mark.parametrize("named", [False, True])
 def test_a_plan_made_offline_from_ones_own_cache_is_made_today(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool
 ) -> None:
+    """Also when `--cache` names that cache, by another way to it."""
     from longrun.core.models.plan import SnapshotPins
     from longrun.runtime import open_context
 

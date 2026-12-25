@@ -334,15 +334,19 @@ def _get_zones_at(args: dict[str, Any], headers: dict[str, str]) -> Any:
     return {"zones": [_zone_name(zone["properties"]["@id"]) for zone in found]}
 
 
+#: Said of ground in a zone whose outline NWS gives none of, or one that cannot be read.
+NO_OUTLINE = "NWS gives no outline of the zone there"
+
+
 def _get_zone(name: str, headers: dict[str, str]) -> Any:
-    return {"geometry": _get_json(f"{NWS_ROOT}/zones/{name}", {}, headers).get("geometry")}
+    geometry = _get_json(f"{NWS_ROOT}/zones/{name}", {}, headers).get("geometry") or {}
+    if not (geometry.get("coordinates") or geometry.get("geometries")):
+        # Raised, so that it is not kept for the month as a zone that is nowhere.
+        raise ValueError(NO_OUTLINE)
+    return {"geometry": geometry}
 
 
 # --- where on the line -----------------------------------------------------------------------
-
-
-#: Said of ground in a zone whose outline NWS gives none of, or one that cannot be read.
-NO_OUTLINE = "NWS gives no outline of the zone there"
 
 
 class _Line:
