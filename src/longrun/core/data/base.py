@@ -209,8 +209,7 @@ class Timetable(Protocol):
 
     A seam of its own rather than a fifth kind of `LayerStore` method. Every `LayerStore`
     method is a corridor query, and a board is a lookup by `(stop, time)` - ADR 0043's first
-    obstacle. A plan always reads files, so a `PostGISLayerStore` implementation would be
-    code nothing calls. Coverage is not lost by the bypass: a `DepartureBoard` carries
+    obstacle. Coverage is not lost by the bypass: a `DepartureBoard` carries
     `checked`, a reason and a vintage, which is what a scorer records coverage from.
     """
 

@@ -59,3 +59,10 @@ The case that would change it is a *shared* corridor: many users planning routes
 the same downtown, where one tile's horizons would be recomputed thousands of times. That
 is a server-side concern at a scale this project does not have, and it would want a
 different design anyway — precomputed per-tile horizons, not per-corridor SVF.
+
+## Addendum, 2026-12-25: horizons are kept, tiles still are not
+
+Per corridor stands. What the "no cache" half rested on was a cast of 0.46 s per 100 km, and
+that left out reading the rasters. Horizons at route points are now kept in `skylines.sqlite`,
+filed under every raster's version, the buildings' vintage, the grid and the settings, which
+answers this ADR's first objection. See ADR 0090.

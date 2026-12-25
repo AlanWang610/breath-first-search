@@ -21,8 +21,8 @@ than in every scorer is what keeps the seam a seam.
 ever loaded the water layer" are different claims and only the first is evidence (scope
 3.6), so an absent table can never reach a scorer as an empty result.
 
-The tables named below are the contract the `regions/build.py` loaders (M3) must satisfy.
-Nothing creates them yet.
+The tables named below are the contract the loaders in `regions/` satisfy. A plan given no
+fixture reads them, for the region its route is in (ADR 0090).
 """
 
 from __future__ import annotations

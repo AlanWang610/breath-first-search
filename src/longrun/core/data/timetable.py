@@ -3,8 +3,8 @@
 **A timetable reaches a plan through its own seam, not through `LayerStore`.** ADR 0043's
 first obstacle was that every `LayerStore` method is a corridor query and a departure board
 is a lookup by stop and time; widening the protocol would have given `PostGISLayerStore` a
-method nothing calls at plan time - a plan always reads files - and every duck-typed test
-store a stub to grow. So `Timetable` is a protocol of its own, injected on
+method only this module calls, and every duck-typed test store a stub to grow. So
+`Timetable` is a protocol of its own, injected on
 `ScorerContext.timetable` the way ADR 0014 injects `FeatureSource`, and coverage survives
 the bypass because a `DepartureBoard` carries `checked`, a reason and a vintage, which is
 what a scorer records coverage from.
