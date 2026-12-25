@@ -74,6 +74,16 @@ def test_no_cover_is_an_empty_answer() -> None:
     assert derive.choose_extracts(box(10, 10, 11, 11), INDEX) == []
 
 
+def test_a_polygon_outside_the_states_is_told_from_one_that_crosses_a_shore() -> None:
+    """London was derived without a word, and the terrain step failed with an IndexError."""
+    britain = _extract("europe/great-britain", (-8, 50, 2, 59))
+    index = {"features": [*INDEX["features"], britain]}
+    assert derive.outside_us(box(-0.2, 51.4, 0.0, 51.6), index)
+    assert derive.outside_us(box(-30, 40, -29, 41), index), "open ocean"
+    assert not derive.outside_us(box(*KC), index)
+    assert not derive.outside_us(box(-102.3, 37, -101.1, 38), index), "a sixth of it outside"
+
+
 def test_basins_come_from_the_wbd_answer_sorted_and_deduplicated() -> None:
     payload = {
         "features": [

@@ -1006,6 +1006,13 @@ def region_init(
     index = json.loads(
         _national(derive.GEOFABRIK_INDEX, "geofabrik-index-v1.json", refresh).read_text()
     )
+    if derive.outside_us(shape, index):
+        typer.echo(
+            f"error: {polygon} is outside the US. Terrain, basins, traffic counts, parks and "
+            "place boundaries are read from federal sources that stop there",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     extracts = derive.choose_extracts(shape, index)
     typer.echo(
         "  osm: "
