@@ -180,23 +180,62 @@ def test_verifying_a_broken_file_fails_check_one_and_runs_nothing_else(
     assert answer["passed"] is False
 
 
-@pytest.mark.parametrize("lat", ["95", "nan"])
-def test_a_point_off_the_globe_fails_check_one(
-    tools: dict[str, Any], tmp_path: Any, lat: str
-) -> None:
-    """A number that is not a latitude raised, where a word that is not a number was an answer."""
-    path = tmp_path / "off.gpx"
+def _track(path: Any, *points: tuple[str, str], ele: str = "3") -> Any:
     path.write_text(
         '<gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>'
-        f'<trkpt lat="37.1" lon="-122.4"/><trkpt lat="{lat}" lon="-122.4"/>'
-        "</trkseg></trk></gpx>",
+        + "".join(f'<trkpt lat="{a}" lon="{b}"><ele>{ele}</ele></trkpt>' for a, b in points)
+        + "</trkseg></trk></gpx>",
         encoding="utf-8",
     )
+    return path
+
+
+#: `1e400` is written as a finite number and read as infinity.
+OFF = ["95", "nan", "inf", "-inf", "1e400"]
+
+
+@pytest.mark.parametrize("off", OFF)
+@pytest.mark.parametrize("axis", ["lat", "lon"])
+@pytest.mark.parametrize("first", [False, True], ids=["later point", "first point"])
+def test_a_point_off_the_globe_fails_check_one(
+    tools: dict[str, Any], tmp_path: Any, off: str, axis: str, first: bool
+) -> None:
+    """A number that is not a latitude raised, where a word that is not a number was an answer."""
+    off = "181" if (off, axis) == ("95", "lon") else off
+    bad = (off, "-122.4") if axis == "lat" else ("37.1", off)
+    points = [bad, ("37.1", "-122.4")] if first else [("37.1", "-122.4"), bad]
+    path = _track(tmp_path / "off.gpx", *points)
     answer = tools["gpx_verify"].fn(gpx_path=str(path), date="2026-03-15")
     assert answer["passed"] is False
     assert answer["checks"][0]["status"] == "failed"
-    assert any(f'lat "{lat}"' in offender for offender in answer["checks"][0]["offenders"])
+    assert any(f'{axis} "{off}"' in offender for offender in answer["checks"][0]["offenders"])
     assert tools["gpx_read"].fn(gpx_path=str(path))["checked"] is False
+
+
+@pytest.mark.parametrize("off", OFF)
+def test_the_shell_refuses_a_file_with_a_point_off_the_globe(tmp_path: Any, off: str) -> None:
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+
+    path = _track(tmp_path / "off.gpx", ("37.1", "-122.4"), (off, "-122.4"))
+    args = ["repair", str(path), "--date", "2026-09-12", "--offline", "--out", str(tmp_path / "o")]
+    ran = CliRunner().invoke(app, args)
+    assert ran.exit_code == 2 and isinstance(ran.exception, SystemExit), ran.output
+    assert "not on the globe" in ran.output
+    assert not (tmp_path / "o" / "plan.json").exists()
+
+
+@pytest.mark.parametrize("ele", ["nan", "inf", "-inf"])
+def test_a_height_that_is_no_number_of_metres_is_no_height(
+    tools: dict[str, Any], tmp_path: Any, ele: str
+) -> None:
+    from longrun.core.geo.gpx import gpx_read
+
+    path = _track(tmp_path / "off.gpx", ("37.1", "-122.4"), ("37.1005", "-122.4"), ele=ele)
+    assert [p.ele_m for p in gpx_read(path).points] == [None, None]
+    answer = tools["gpx_verify"].fn(gpx_path=str(path), date="2026-03-15")
+    assert answer["checks"][0]["status"] == "failed"
 
 
 def test_import_route_reads_a_real_gpx(tmp_path: Any) -> None:

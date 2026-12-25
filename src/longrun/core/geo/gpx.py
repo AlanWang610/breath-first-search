@@ -18,7 +18,6 @@ from typing import IO, TYPE_CHECKING, Any, cast
 
 import gpxpy
 import gpxpy.gpx
-from pydantic import ValidationError
 
 from longrun.core.models.geometry import Route, RoutePoint, RouteSource
 from longrun.core.models.waypoint import WaypointKind
@@ -68,11 +67,16 @@ def _points_from_gpx(gpx: gpxpy.gpx.GPX) -> list[tuple[float, float, float | Non
     for track in gpx.tracks:
         points = [p for segment in track.segments for p in segment.points]
         if points:
-            return [(p.latitude, p.longitude, p.elevation) for p in points]
+            return [(p.latitude, p.longitude, _height(p.elevation)) for p in points]
     for route in gpx.routes:
         if route.points:
-            return [(p.latitude, p.longitude, p.elevation) for p in route.points]
+            return [(p.latitude, p.longitude, _height(p.elevation)) for p in route.points]
     return []
+
+
+def _height(ele: float | None) -> float | None:
+    """A height as the file gives it, or `None` for one that is not a number of metres."""
+    return ele if ele is not None and math.isfinite(ele) else None
 
 
 def normalize(
@@ -197,6 +201,9 @@ def gpx_places(source: str | Path | IO[str]) -> list[dict[str, Any]]:
     Not `PlanWaypoint`s: a file from anywhere calls its fountain whatever it likes, and
     `type` is free text in GPX 1.1. What it says is reported and not translated.
     """
+    waypoints = _parse(source).waypoints
+    for w in waypoints:
+        _on_globe(w.latitude, w.longitude)
     return [
         {
             "lat": w.latitude,
@@ -205,7 +212,7 @@ def gpx_places(source: str | Path | IO[str]) -> list[dict[str, Any]]:
             "kind": w.type or w.symbol,
             "detail": w.description or w.comment,
         }
-        for w in _parse(source).waypoints
+        for w in waypoints
     ]
 
 
@@ -220,11 +227,12 @@ def gpx_read(
     upload is an ordinary user event and the CLI has to report it as one.
     """
     gpx = _parse(source)
-    try:
-        points = normalize(_points_from_gpx(gpx), dedupe_m=dedupe_m)
-    except ValidationError as exc:
-        # `lat="95"` and `lat="nan"` are numbers to a parser and not places.
-        raise GpxError(f"GPX has a point that is not on the globe: {_first(exc)}") from exc
+    raw = _points_from_gpx(gpx)
+    # `lat="95"`, `lat="nan"` and `lat="inf"` are numbers to a parser and not places. Asked of
+    # every point before any distance is taken: there is no cosine of infinity.
+    for lat, lon, _ele in raw:
+        _on_globe(lat, lon)
+    points = normalize(raw, dedupe_m=dedupe_m)
     if len(points) < 2:
         raise GpxError("GPX contains no track or route with at least two points")
 
@@ -232,9 +240,10 @@ def gpx_read(
     return Route(id=route_id, points=points, name=name, source=_source_of(gpx))
 
 
-def _first(exc: ValidationError) -> str:
-    error = exc.errors()[0]
-    return f"{'.'.join(str(part) for part in error['loc'])} is {error['input']}"
+def _on_globe(lat: float, lon: float) -> None:
+    for name, value, most in (("lat", lat, 90.0), ("lon", lon, 180.0)):
+        if not abs(value) <= most:  # also false of nan
+            raise GpxError(f"GPX has a point that is not on the globe: {name} is {value}")
 
 
 #: The three `RouteSource` literals, as the strings a GPX track's `<type>` carries them in.

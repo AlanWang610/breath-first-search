@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import datetime
-from math import ceil
+from math import ceil, isfinite
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -158,6 +158,9 @@ def _misplaced(root: ElementTree.Element) -> Iterator[str]:
                     good = False
                 if not good:
                     yield f'a {name} has {key} "{parent.get(key)}"'
+            height = parent.findtext(f"{prefix}ele")
+            if height is not None and not _finite(height):
+                yield f'a {name} has ele "{height}"'
         for child in parent:
             if not isinstance(child.tag, str):
                 continue
@@ -166,6 +169,13 @@ def _misplaced(root: ElementTree.Element) -> Iterator[str]:
                 yield f"{kind} is not an element GPX 1.1 allows in {name}"
             elif kind != "extensions":
                 waiting.append(child)
+
+
+def _finite(text: str) -> bool:
+    try:
+        return isfinite(float(text))
+    except ValueError:
+        return False
 
 
 def check_2_on_network(route: Route, snapped_distances_m: list[float] | None) -> CheckResult:
