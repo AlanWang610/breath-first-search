@@ -631,8 +631,11 @@ def test_a_sentence_carries_its_limits_and_its_overrides(
             {"intent": read.model_dump(mode="json"), "model": "m", "prompt_version": "4"},
         )
     monkeypatch.setattr(
-        "longrun.agent.sentence.resolve_name",
-        lambda name, *a: Resolved(name=name, point=LatLon(lat=37.7955, lon=-122.3937), place=name),
+        "longrun.agent.sentence.resolve_names",
+        lambda names, *a, **k: (
+            [Resolved(name=n, point=LatLon(lat=37.7955, lon=-122.3937), place=n) for n in names],
+            None,
+        ),
     )
     out = tmp_path / "out"
     result = runner.invoke(

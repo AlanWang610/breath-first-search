@@ -173,7 +173,7 @@ def gpx_verify(
         results=[
             checks.check_1_valid_gpx(route),
             checks.check_2_on_network(route, snapped_distances_m),
-            checks.check_3_no_gaps(route),
+            checks.check_3_no_gaps(route, request.locked),
             checks.check_4_elevation_sane(elevations, route),
             checks.check_5_no_illegal_ways(
                 _offenders_from(scorer_results, "legality", requires="osm_access_tags"),
@@ -250,6 +250,11 @@ def _located(
             ids = [offender for offender in check.offenders if offender in known]
         elif check.status == "failed" and check.number in points:
             wanted = points[check.number]
-            ids = [s.id for s in segments if any(s.start_idx <= i <= s.end_idx for i in wanted)]
+            # A gap is the step that ends at its point, and the segment that begins there has
+            # none of it. A point off the network is in both of the segments that share it.
+            first = 1 if check.number == 3 else 0
+            ids = [
+                s.id for s in segments if any(s.start_idx + first <= i <= s.end_idx for i in wanted)
+            ]
         out.append(check.model_copy(update={"segment_ids": ids}) if ids else check)
     return VerifyReport(results=out)

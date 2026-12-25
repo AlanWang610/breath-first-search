@@ -45,7 +45,8 @@ scorer, end the search. So do five rounds.
 because a way that closed one left the check failing. Such a way is now taken when it leaves fewer
 places failing, or less than half of the stretch. The way that
 joins a gap on a straight road is the same line as before, and is not dropped for that. Check 8 still
-gets one try.)
+gets one try. Amended again, ADR 0123: at most five times, so that each of those five checks can have
+a round, and a gap is judged itself and not by the segment it is in.)
 
 **Two points far apart on one straight road are not a gap** (added 2026-12-25). Check 3 is there for
 missing track. A line traced corner to corner failed it eighteen to forty times in the bench lines, and

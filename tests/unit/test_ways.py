@@ -268,3 +268,102 @@ def test_a_line_that_leaves_is_picked_up_where_it_comes_back() -> None:
         else:
             same = next(p for p in line.points if p.lon == point.lon)
             assert mark.at_m == pytest.approx(same.cum_dist_m, abs=1)
+
+
+# --- a way the match skipped (ADR 0123) --------------------------------------------------
+
+
+class Skips(Matcher):
+    """A graph without the service road the new stretch is on: matched to the street beside it."""
+
+    def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+        matched, ids = super().map_match(track)
+        points = [
+            p.model_copy(update={"lat": p.lat - 0.0002}) if p.lat > LAT + 0.0005 else p
+            for p in matched.points
+        ]
+        return matched.model_copy(update={"points": points}), ids
+
+
+def _ways_layer(root: Path, *ways: tuple[int, float, str]) -> None:
+    """Streets running east at some latitudes, north of the line's own."""
+    import geopandas
+    from shapely.geometry import LineString
+
+    lines = [
+        LineString([(LON - 0.01, LAT + north), (LON + 0.04, LAT + north)]) for _, north, _ in ways
+    ]
+    frame = geopandas.GeoDataFrame(
+        {"way_id": [w[0] for w in ways], "highway": [w[2] for w in ways]},
+        geometry=lines,
+        crs="EPSG:4326",
+    )
+    frame.to_file(root / "ways.gpkg", driver="GPKG")
+
+
+def _on_network(plan: Plan) -> tuple[str, list[int]]:
+    assert plan.verify is not None
+    (check,) = [c for c in plan.verify.results if c.name == "on_network"]
+    return check.status, check.points
+
+
+def test_an_edited_line_is_measured_from_the_way_it_is_on_and_not_from_the_match(
+    stored: Plan, tmp_path: Path
+) -> None:
+    """Check 2 failed after `edit choose`, 24 m from a match that had skipped the service road the
+    line was on, and passed on the same points after `refresh`."""
+    root = tmp_path / "layers"
+    root.mkdir()
+    _ways_layer(
+        root, (1, 0.0, "residential"), (900, 0.0016, "residential"), (55, 0.0018, "service")
+    )
+    line = _edited(stored)
+    router = Skips()
+    out = rescore_plan(stored, _ctx(root), start_at=AT, route=line, router=router).plan
+    assert router.asked == 1
+    assert _on_network(out) == ("passed", [])
+    new = [i for i, p in enumerate(out.route.points[:-1]) if p.lat > LAT + 0.0005]
+    # Its two corners are near the match, on the way over from the old line.
+    assert {_ways_at_points(out)[i] for i in new[1:-1]} == {55}, "and it has that way's tags"
+    old = [i for i in range(len(out.route.points) - 1) if i not in new and i + 1 not in new]
+    assert all(
+        _ways_at_points(out)[i] == Matcher.way(out.route.points[i].lat, out.route.points[i].lon)
+        for i in old
+    )
+    assert _on_network(rescore_plan(out, _ctx(root), start_at=AT).plan) == ("passed", [])
+
+
+def test_ground_with_no_way_fails_after_the_edit_and_after_the_refresh(
+    stored: Plan, tmp_path: Path
+) -> None:
+    root = tmp_path / "layers"
+    root.mkdir()
+    _ways_layer(root, (1, 0.0, "residential"), (900, 0.0016, "residential"))
+    line = _edited(stored)
+    out = rescore_plan(stored, _ctx(root), start_at=AT, route=line, router=Skips()).plan
+    status, points = _on_network(out)
+    new = [i for i, p in enumerate(out.route.points) if p.lat > LAT + 0.0005]
+    assert status == "failed" and points == new
+
+    # With the layer it is measured again; with none it is not cleared by nobody looking.
+    for again in (_ctx(root), _ctx(tmp_path)):
+        assert _on_network(rescore_plan(out, again, start_at=AT).plan) == ("failed", new)
+
+
+def test_a_match_that_leaves_ground_the_edit_did_not_touch_fails_nothing_there(
+    stored: Plan, tmp_path: Path
+) -> None:
+    """There is no layer here to ask, and the plan as it was had passed."""
+
+    class Strays(Matcher):
+        def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+            matched, ids = super().map_match(track)
+            points = [
+                p.model_copy(update={"lat": p.lat + 0.0002}) if p.lon > LON + 15 * STEP else p
+                for p in matched.points
+            ]
+            return matched.model_copy(update={"points": points}), ids
+
+    out = _edit(stored, tmp_path, Strays()).plan
+    # But for the last point, which nothing leaves.
+    assert [i for i in _on_network(out)[1] if i < len(out.route.points) - 1] == []

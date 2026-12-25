@@ -474,6 +474,19 @@ LICENCES: dict[str, SourceLicence] = {
     # fetched. It appears in coverage because a plan must be able to say the UTC
     # offset was guessed, and every coverage source needs a licence line.
     "pvlib": SourceLicence(source="pvlib", licence="BSD-3 (computation, not data)"),
+    # The same: whether the run keeps its time limits is read off its own arrival times.
+    "pacing_model": SourceLicence(
+        source="pacing_model",
+        licence="computation, not data",
+        attribution="Arrival times: this planner's pacing model",
+    ),
+    # What the runner wrote down themselves (ADR 0071). Nobody is owed anything for it, and a
+    # sheet that used it says so like any other source.
+    "place_notes.yaml": SourceLicence(
+        source="place_notes.yaml",
+        licence="the runner's own",
+        attribution="Your notes on places",
+    ),
 }
 
 

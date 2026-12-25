@@ -27,6 +27,7 @@ from longrun.core.models.verification import VerifyReport
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.unverified import unverified_in
 from longrun.core.plan.warnings import closed_first, kept_line
+from longrun.core.verify.checks import gap_indices
 
 WORST_N = 5
 
@@ -583,7 +584,8 @@ _STOPPED = "stopped improving after "
 
 
 def _untried(plan: Plan) -> list[str]:
-    """The hard flags no way round was looked for, and what ended the looking.
+    """The hard flags no way round was looked for, the gaps no way across was, and what ended
+    the looking.
 
     A plan that ran out of time names it under the manifest, 200 lines below a dangerous
     crossing it says nothing of. A supplied line that was only scored was never to be improved.
@@ -598,12 +600,10 @@ def _untried(plan: Plan) -> list[str]:
         and f.segment_id in segments
         and not attempts_for(plan, segments[f.segment_id], f)
     )
-    places = list(dict.fromkeys(f"{m / 1000:.1f}" for m in left))
-    if not places:
-        return []
-    shown = ", ".join(places[:WORST_N]) + (
-        f" and {len(places) - WORST_N} more" if len(places) > WORST_N else ""
-    )
+    said = [
+        ("Hard flags with no way round looked for", left),
+        ("Gaps in the line with no way across looked for", _untried_gaps(plan)),
+    ]
     ended = next((n for n in plan.manifest.degradation if n.startswith(_STOPPED)), None)
     why = f": {ended.partition(': ')[2]}" if ended else ""
     done = sum(a.outcome == "rerouted" for a in plan.attempts)
@@ -615,7 +615,34 @@ def _untried(plan: Plan) -> list[str]:
             f": {done} other stretch(es) were rerouted first. "
             "`longrun repair plan.json` goes on from here"
         )
-    return [f"**Hard flags with no way round looked for**, at km {shown}{why}.", ""]
+    out = []
+    for name, metres in said:
+        places = list(dict.fromkeys(f"{m / 1000:.1f}" for m in metres))
+        if places:
+            more = f" and {len(places) - WORST_N} more" if len(places) > WORST_N else ""
+            out += [f"**{name}**, at km {', '.join(places[:WORST_N])}{more}{why}.", ""]
+    return out
+
+
+def _untried_gaps(plan: Plan) -> list[float]:
+    """Where the line jumps and the rounds never asked for a way across, less what the runner
+    locked: check 3 says that itself."""
+    check = next((c for c in plan.verify.results if c.number == 3), None) if plan.verify else None
+    if check is None or check.status != "failed":
+        return []
+    asked = [
+        (a.start_m, a.end_m)
+        for a in plan.attempts
+        if a.reason_code == check.name and a.start_m is not None and a.end_m is not None
+    ]
+    at = [point.cum_dist_m for point in plan.route.points]
+    gaps = [(at[i - 1], at[i]) for i in gap_indices(plan.route)]
+    return [
+        begins
+        for begins, ends in gaps
+        if not any(start < ends and end > begins for start, end in asked)
+        and not any(lock.holds(begins, ends) for lock in plan.request.locked)
+    ]
 
 
 def _imagery_section(plan: Plan) -> list[str]:

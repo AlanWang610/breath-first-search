@@ -183,11 +183,17 @@ def plan(
     with SqliteCache(cache_path or cache_path_from_env(), offline=offline) as cache:
         try:
             said: dict[str, Any] = {}
+            settled: list[str] = []
             if say is not None:
                 if any(_given(options, asked_in_file, key) for key in ("from", "to", "via")):
                     _refuse("give --say or --from/--to/--via, not both")
                 said = read_say(
-                    str(say), today=_as_day(today), cache=cache, budget=budget, report=typer.echo
+                    str(say),
+                    today=_as_day(today),
+                    cache=cache,
+                    budget=budget,
+                    report=typer.echo,
+                    settled=settled,
                 )
             fields = _layered(said, asked_in_file, options)
             in_file = filed.get("overrides") or {}
@@ -215,6 +221,7 @@ def plan(
                     fields,
                     place=Places(where, cache, budget, typer.echo),
                     curves=profile.pacing.value,
+                    settled=settled,
                 ),
                 where,
                 cache=cache,

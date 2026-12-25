@@ -11,7 +11,9 @@ A refresh for the same morning changed what the plan said about its streets.
   given*. A first pass takes the matcher's geometry instead, which an edit may not: a runner
   drew this one, and their locks, heights and distances are measured along it. The ground that
   did not move keeps the ids it had. A match of the whole line put 80 m of a Portland street on
-  the way beside it, a mile from the edit, and its two flags were "not checked again".
+  the way beside it, a mile from the edit, and its two flags were "not checked again". A match
+  may also skip a way the line is on, a service road or a path, and then the distance to the
+  match is no distance to a way: such a point is measured from the ways themselves (ADR 0123).
 * **It did and the router cannot say**: the ground that did not move keeps its ids and the
   rest has none, and the coverage entry says so. A ways layer, where there is one, is better
   than that and is left to answer.
@@ -42,6 +44,7 @@ from longrun.core.plan.pipeline import (
     router_coverage,
     walkable_distances,
 )
+from longrun.core.verify.checks import MAX_SNAP_DISTANCE_M
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -82,7 +85,14 @@ def ways_for(
             return None
         return RouteWays(stored.segments, _distances(line, ctx), entry)
     if unmoved:
-        return RouteWays(stored.segments, [0.0] * len(line.points), entry)
+        # A point that failed check 2 has not come any nearer to a way since. With no layer to
+        # measure it from, the check has no answer and the failure stands (`still_failing`).
+        off = _failed_points(stored)
+        away = _distances(line, ctx) if off else []
+        if away is None:
+            return RouteWays(stored.segments, None, entry)
+        near = [away[i] if (p.lat, p.lon) in off else 0.0 for i, p in enumerate(line.points)]
+        return RouteWays(stored.segments, near, entry)
 
     why = "no router was given"
     if router is not None:
@@ -97,11 +107,14 @@ def ways_for(
         if answer is not None:
             matched, ids = answer
             held = _held_ids(stored, line)
-            return _laid(line, matched, ids, tolerance_m=DEFAULT_TOLERANCE_M, held=held)
+            found, away = _laid(line, matched, ids, tolerance_m=DEFAULT_TOLERANCE_M)
+            _look_again(line, found, away, held, _failed_points(stored), ctx)
+            return _cut(line, found, away)
 
     if _has_ways_layer(line, ctx):
         return None
-    kept = _laid(line, stored.route, _point_ids(stored), tolerance_m=_SAME_GROUND_M, unmatched=why)
+    found, away = _laid(line, stored.route, _point_ids(stored), tolerance_m=_SAME_GROUND_M)
+    kept = _cut(line, found, away, unmatched=why)
     return kept if any(s.way_id is not None for s in kept.segments) else None
 
 
@@ -117,10 +130,8 @@ def _laid(
     ids: Sequence[int | None],
     *,
     tolerance_m: float,
-    unmatched: str | None = None,
-    held: Sequence[int | None] = (),
-) -> RouteWays:
-    """The ids of `onto`'s points, at the points of `line` that run along it, less any `held`."""
+) -> tuple[list[int | None], list[float]]:
+    """The ids of `onto`'s points, at the points of `line` that run along it, and how far off."""
     marks = Track(onto).follow(line.points, 0.0, tolerance_m, _REACH_M)
     cum = [p.cum_dist_m for p in onto.points]
 
@@ -129,14 +140,67 @@ def _laid(
         # junction is on the street it is about to take.
         return None if mark.at_m is None else ids[bisect_right(cum, mark.at_m + 0.5) - 1]
 
-    found = [under(mark) for mark in marks]
-    for index, way_id in enumerate(held):
-        found[index] = way_id if way_id is not None else found[index]
-    return RouteWays(
-        segment_route(line, way_ids=found),
-        [mark.gap_m for mark in marks],
-        router_coverage(found, unmatched=unmatched),
-    )
+    return [under(mark) for mark in marks], [mark.gap_m for mark in marks]
+
+
+def _cut(
+    line: Route,
+    found: list[int | None],
+    away: list[float],
+    *,
+    unmatched: str | None = None,
+) -> RouteWays:
+    segments = segment_route(line, way_ids=found)
+    return RouteWays(segments, away, router_coverage(found, unmatched=unmatched))
+
+
+def _failed_points(stored: Plan) -> set[tuple[float, float]]:
+    """The places a stored plan failed check 2 at."""
+    results = () if stored.verify is None else stored.verify.results
+    points = stored.route.points
+    return {
+        (points[i].lat, points[i].lon)
+        for check in results
+        if check.name == "on_network" and check.status == "failed"
+        for i in check.points
+        if i < len(points)
+    }
+
+
+def _look_again(
+    line: Route,
+    found: list[int | None],
+    away: list[float],
+    held: Sequence[int | None],
+    failed: set[tuple[float, float]],
+    ctx: ScorerContext,
+) -> None:
+    """Correct what a match says of the points it does not go by, in place.
+
+    Ground that did not move is on the way it was `held` on, and passes check 2 where it passed.
+    Any other point further from the match than check 2 allows is measured from the ways, where
+    there is a layer of them, and takes the way it is on.
+    """
+    unasked = []
+    for index, (point, way_id) in enumerate(zip(line.points, held, strict=True)):
+        if way_id is not None:
+            found[index] = way_id
+        if away[index] > MAX_SNAP_DISTANCE_M:
+            if way_id is not None and (point.lat, point.lon) not in failed:
+                away[index] = 0.0
+            else:
+                unasked.append(index)
+    if not unasked:
+        return
+    try:
+        nearest = assign_way_ids(line, ctx.layers.ways_in_corridor(corridor(line)))
+    except (LayerNotFound, FileNotFoundError):
+        return
+    walkable = walkable_distances(line, ctx, nearest)
+    for index in unasked:
+        if held[index] is None and nearest.distances_m[index] < away[index]:
+            found[index] = nearest.way_ids[index]
+        away[index] = min(away[index], walkable[index])
 
 
 def _held_ids(stored: Plan, line: Route) -> list[int | None]:

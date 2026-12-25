@@ -117,7 +117,7 @@ def unlock_range(
     freed: list[LockedRange] = []
     for lock in locked:
         selected = source is None or lock.source == source
-        if not selected or lock.end_m <= start_m or lock.start_m >= end_m:
+        if not selected or not lock.holds(start_m, end_m):
             kept.append(lock)
             continue
         freed.append(lock)
@@ -288,7 +288,7 @@ def _marks(request: PlanRequest, line: Route) -> list[tuple[float, LatLon]]:
     """The vias and the pins of every lock, each at its distance along `line`, in order."""
     marks = _via_marks(line, request.via)
     for lock in request.locked:
-        inside = [p for p in line.points if lock.start_m <= p.cum_dist_m <= lock.end_m]
+        inside = [p for p in line.points if lock.covers(p.cum_dist_m)]
         due = lock.start_m
         for point in inside:
             if point.cum_dist_m >= due or point is inside[-1]:

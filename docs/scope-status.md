@@ -156,7 +156,7 @@ refresh the scope sets.
 | Clause | State | Evidence |
 |---|---|---|
 | 6.1 Generate and repair | met | BOS and FIX |
-| 6.1 Address, transit stop, coordinates, loop | met | "24 Beacon Street, Boston, MA"; `stop:Harvard`; SF |
+| 6.1 Address, transit stop, coordinates, loop | met | "24 Beacon Street, Boston, MA"; `stop:Harvard`; SF. The names of one request are placed together, in one region, in any order; it was San Francisco's Harvard St unless a Boston point came first (ADR 0123, `test_placing.py`) |
 | 6.1 Date, start time or window | met | REQ took 15:30 from 15:00-17:00 and said why |
 | 6.1 Target distance or range | met | SF: 20-24 km asked, 21.9 km drawn |
 | 6.1 Overrides for one run | met | REQ; nothing saved until `profile keep` |
@@ -260,7 +260,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 8.1 step 6 conflicts put to the user | changed | ADR 0067 |
 | 8.1 step 7 sweep before the last round | met | REQ |
 | 8.1 step 8 imagery | person | built, `agent/spot_check.py` (ADR 0083), and never run with a real model; the manifest says it was skipped |
-| 8.1 step 9 verify and go back | met | the loop picks a failing check's stretch (`test_loop.py`); a way round a dangerous crossing (check 8) is weighed like any other (ADR 0097) |
+| 8.1 step 9 verify and go back | met | the loop picks a failing check's stretch (`test_loop.py`); a way round a dangerous crossing (check 8) is weighed like any other (ADR 0097). A gap in a supplied line is asked about itself, each kind of failure has a round, and a gap the runner locked says so; a line with two gaps used to keep one (ADR 0123) |
 | 8.1 step 10 outputs | met | section 9 |
 | 8.2 1.0 to 40%, then up to 2.0; heat to 1.5; not legality | test | `test_arbitrate.py` |
 | 8.2 Settles in 2-3 rounds | **no** | item 2 above |
@@ -349,7 +349,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 |---|---|---|
 | ODbL for OSM, the LTS table and graphs | met | README "Licensing"; first line of every sheet's attribution |
 | Overture by theme, recorded | met | SF's sheet names each theme's licence |
-| Public domain sources, Meta/WRI, AirNow, USGS, Nominatim | met | `core/export/attribution.py`; one line per source used |
+| Public domain sources, Meta/WRI, AirNow, USGS, Nominatim | met | `core/export/attribution.py`; one line per source used. Every source a scorer can record has a row, which `test_verify_export.py` reads off the code; place notes and the pacing model had none |
 | PurpleAir key per user | met | read from the environment only |
 | GTFS recorded per feed | met | ADR 0066 |
 | Strava and Garmin exports stay local | met | 3.7 |

@@ -175,6 +175,7 @@ places whose hours were already in the cache. NWS answered in its place, with th
   kept 3 km of dangerous road because the way round it passed a stop. A way with every answer comes
   first where it leaves the run on ground as good, and the sheet says what is not known of the one
   taken.
+  *(ADR 0123: nor where a way crosses a gap in the line.)*
 * **A way round a closure may go into a place no closure adapter covers.** It has lost no answer:
   nobody ever published one there. A road known to be closed is worse than one nobody publishes about,
   so the way is taken, and the place is reported as uncovered, which is all scope 7.9 asks of check 6:

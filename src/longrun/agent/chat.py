@@ -436,7 +436,7 @@ class _Reader:
         )
 
     def unlock(self, start_m: float, end_m: float) -> Proposal:
-        held = [k for k in self.plan.request.locked if k.start_m < end_m and k.end_m > start_m]
+        held = [k for k in self.plan.request.locked if k.holds(start_m, end_m)]
         if not held:
             raise CannotDo(f"Nothing is locked in {self._stretch(start_m, end_m)}.")
         return Proposal(

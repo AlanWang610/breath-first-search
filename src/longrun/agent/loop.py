@@ -43,6 +43,7 @@ from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.models.plan import Observation, Plan, TradeOff
+from longrun.core.models.request import TOUCH_M
 from longrun.core.plan.arbitrate import arbitrate, in_numbers, rank_flags, score_candidate
 from longrun.core.plan.attempts import Aside, Scored, attempt, carried, stopped_improving
 from longrun.core.plan.avoided import (
@@ -171,6 +172,9 @@ TIMETABLES = frozenset({"bailouts", "transit"})
 #: Two lines whose hard-flagged ground is worth this nearly the same are as good for it.
 ALIKE_M = 50.0
 
+#: The check that a line which jumps fails.
+GAPS_CHECK = 3
+
 #: The check that a dangerous crossing fails, which is ground and not the line.
 CROSSINGS_CHECK = 8
 
@@ -178,8 +182,12 @@ CROSSINGS_CHECK = 8
 SHUT_CHECKS = (5, 6)
 
 #: Extra rounds a failing verification may ask for (scope 8.1 step 9), each for one place. A
-#: supplied line can jump more than one gap; the clock stops them sooner on a long run.
-MAX_VERIFY_ROUNDS = 4
+#: supplied line can jump more than one gap; the clock stops them sooner on a long run. As many as
+#: there are checks that fail on a place (2, 3, 5, 6 and 8), so that each can have one.
+MAX_VERIFY_ROUNDS = 5
+
+#: Why the rounds ended when the clock ended them, whichever rounds those were.
+NO_TIME_SAID = "the time left would not score another candidate"
 
 
 class IntentUnavailable(RuntimeError):
@@ -416,7 +424,7 @@ def plan_route(
         later = 1 if request.start_window is not None and not settled else 0
         fits = search.passes_left(ctx.budget) - later
         if fits < 1:
-            search.out_of_time = "the time left would not score another candidate"
+            search.out_of_time = NO_TIME_SAID
             break
 
         proposals = _propose(pad, router, stretch, search, layers=ctx.layers)[:fits]
@@ -474,7 +482,7 @@ def plan_route(
     if (why := search.spent or search.out_of_time) is not None:
         ctx.budget.note(stopped_improving(pad.attempts, why))
     request = pad.request
-    scored = _checked_against_the_first_line(scored, first_line, first_locks)
+    scored = _checked_against_the_first_line(scored, first_line, first_locks, request.locked)
 
     observations = _spot_check(pad, ctx, sites, manifest)
     pad.status = "complete"
@@ -1217,9 +1225,9 @@ def _opens(pad: Scratchpad, made: ScoredRoute) -> bool:
 def _silent(scored: ScoredRoute, made: ScoredRoute, *, opens: bool) -> tuple[list[str], list[str]]:
     """The scorers with no answer for a way that rule it out, and those that do not.
 
-    A timetable does not, off closed ground or with fewer hard flags. Kansas City's began a week
-    after the run, and 3 km of dangerous road was kept because the way round it passed a stop
-    (ADR 0090). Heat, traffic and closures nobody read always do.
+    A timetable does not, off closed ground, across a gap or with fewer hard flags. Kansas
+    City's began a week after the run, and 3 km of dangerous road was kept because the way round
+    it passed a stop (ADR 0090). Heat, traffic and closures nobody read always do.
     """
     silent = unanswered(scored, made)
     if TIMETABLES.issuperset(silent) and (opens or _on_better_ground(made, scored)):
@@ -1307,10 +1315,10 @@ def _pins(pad: Scratchpad, span: _Span) -> tuple[int, int, float, float] | None:
     pin_low, pin_high = low, high
     for lock in pad.locked:
         own = lock in loops
-        if lock.end_m <= span.start_m:
+        if lock.end_m <= span.start_m + TOUCH_M:
             pin_low = max(pin_low, lock.end_m)
             low = low if own else max(low, lock.end_m)
-        elif lock.start_m >= span.end_m:
+        elif lock.start_m >= span.end_m - TOUCH_M:
             pin_high = min(pin_high, lock.start_m)
             high = high if own else min(high, lock.start_m)
         else:
@@ -1319,18 +1327,20 @@ def _pins(pad: Scratchpad, span: _Span) -> tuple[int, int, float, float] | None:
         at = distance_along(pad.route, via)
         if at is None or _off_line_m(pad.route, via) > THROUGH_M:
             continue
-        if at <= span.start_m:
+        if at <= span.start_m + TOUCH_M:
             low = max(low, at)
-        elif at >= span.end_m:
+        elif at >= span.end_m - TOUCH_M:
             high = min(high, at)
         else:
             return None
     points = pad.route.points
     pin_low, pin_high = max(pin_low, low), min(pin_high, high)
-    a = index_at_distance(pad.route, max(pin_low, span.start_m - DETOUR_MARGIN_M))
-    b = index_at_distance(pad.route, min(pin_high, span.end_m + DETOUR_MARGIN_M))
-    # `index_at_distance` rounds down, which at the near pin could step inside a lock.
-    if points[a].cum_dist_m < pin_low and a + 1 < b:
+    # `index_at_distance` rounds down. Of a wall a hair before its own point that is the point
+    # before it, which at a gap is the far side of the gap.
+    a = index_at_distance(pad.route, max(pin_low, span.start_m - DETOUR_MARGIN_M) + TOUCH_M)
+    b = index_at_distance(pad.route, min(pin_high, span.end_m + DETOUR_MARGIN_M) + TOUCH_M)
+    # And at the near pin it could step inside a lock.
+    if points[a].cum_dist_m < pin_low - TOUCH_M and a + 1 < b:
         a += 1
     return (a, b, low, high) if b - a >= 1 else None
 
@@ -1420,13 +1430,13 @@ def _settle(pad: Scratchpad, search: _Search, taken: _Proposal, reason: str) -> 
 
     def moved(start: float, end: float) -> tuple[float, float]:
         return (
-            start + delta if start >= b else min(start, a) if start > a else start,
-            end + delta if end > a else end,
+            start + delta if start > b - TOUCH_M else min(start, a),
+            end + delta if end > a + TOUCH_M else min(end, a),
         )
 
     def moved_lock(lock: Any) -> Any:
         start, end = moved(lock.start_m, lock.end_m)
-        if a < lock.end_m < b:
+        if a + TOUCH_M < lock.end_m < b - TOUCH_M:
             # Only the loop's own can end inside what was replaced, where a detour ran back
             # along it (`_pins`). What is left of it is what the new lock covers.
             end = max(b + delta, start + 1.0)
@@ -1780,14 +1790,17 @@ def _verify_rounds(
     if router is None:
         return scored
     asked: set[_Place] = set()
-    for _ in range(MAX_VERIFY_ROUNDS):
-        if search.spent is not None or not search.time_for(ctx.budget, 1):
+    had: set[int] = set()
+    for spent in range(MAX_VERIFY_ROUNDS):
+        found = _failing_stretch(pad, scored, asked, had, MAX_VERIFY_ROUNDS - spent)
+        if found is None or search.spent is not None:
             break
-        found = _failing_stretch(pad, scored, asked)
-        if found is None:
+        if not search.time_for(ctx.budget, 1):
+            search.out_of_time = NO_TIME_SAID
             break
         check, stretch = found
         number = check.number
+        had.add(number)
         asked |= _places_in(pad, check, stretch)
         middle = sum(stretch.widest) / 2
         looked = search.has_tried(middle, shut=not stretch.runnable)
@@ -1864,8 +1877,11 @@ def _verify_rounds(
             if _newly_failed(tried, failed, weighed=weighed) or not mended:
                 passed.append((label, tried.route, tried.results))
                 continue
-            silent, unknown = _silent(scored, tried, opens=opens)
+            # A line nobody can follow is mended whatever a timetable has to say of the way, as
+            # one off closed ground is taken: a gap was left open for one stop's calendar.
+            silent, unknown = _silent(scored, tried, opens=opens or not stretch.runnable)
             if silent:
+                passed.append((label, tried.route, tried.results))
                 ctx.budget.note(_unchecked(stretch.widest, silent))
                 continue
             if weighed and not _scores_better(pad, tried):
@@ -1898,7 +1914,11 @@ def _verify_rounds(
                     passed_over=[line, *passed, *dropped],
                 ),
             ]
-            asked |= _places_in(pad, check, stretch)
+            if number == GAPS_CHECK:
+                # Closed, and the same one further on, on another lap, is still to be.
+                asked -= _places_in(pad, check, stretch)
+            else:
+                asked |= _places_in(pad, check, stretch)
             _adopt(pad, tried)
             scored = tried
             pad.round += 1
@@ -1923,12 +1943,26 @@ def _among(way: Route, known: Iterable[Route]) -> bool:
 
 #: A check, and a point of the line in a segment that fails it. Not the segment: a round before it
 #: on the route cuts the rest of the line at other points, and numbers it again.
-type _Place = tuple[int, float, float]
+type _Place = tuple[float, ...]
 
 
 def _places(route: Route, check: CheckResult, segment: Segment) -> set[_Place]:
+    """Its points, or its gaps where the check is of those. A gap is a step one way: an
+    out-and-back has the same two points at another gap, going home."""
+    gaps = _gaps_of(route, segment) if check.number == GAPS_CHECK else []
+    if gaps:
+        return {_gap_place(route, at) for at in gaps}
     points = route.points[segment.start_idx : segment.end_idx + 1]
     return {(check.number, round(p.lat, 6), round(p.lon, 6)) for p in points}
+
+
+def _gaps_of(route: Route, segment: Segment) -> list[int]:
+    return [at for at in gap_indices(route) if segment.start_idx < at <= segment.end_idx]
+
+
+def _gap_place(route: Route, at: int) -> _Place:
+    a, b = route.points[at - 1], route.points[at]
+    return (GAPS_CHECK, *(round(each, 6) for each in (a.lat, a.lon, b.lat, b.lon)))
 
 
 def _places_in(pad: Scratchpad, check: CheckResult, stretch: _Stretch) -> set[_Place]:
@@ -1937,8 +1971,18 @@ def _places_in(pad: Scratchpad, check: CheckResult, stretch: _Stretch) -> set[_P
     ids, (start, end) = set(check.segment_ids), stretch.widest
     found: set[_Place] = set()
     for segment in pad.segments:
-        if segment.id in ids and start <= segment.cum_start_m < end:
+        first, last = segment.cum_start_m, segment.cum_end_m
+        if segment.id in ids and first < end - TOUCH_M and last > start + TOUCH_M:
             found |= _places(pad.route, check, segment)
+    if check.number == GAPS_CHECK:
+        # Of two in one segment, only what was within the stretch was asked about.
+        points = pad.route.points
+        found -= {
+            _gap_place(pad.route, at)
+            for at in gap_indices(pad.route)
+            if points[at - 1].cum_dist_m >= end - TOUCH_M
+            or points[at].cum_dist_m <= start + TOUCH_M
+        }
     return found
 
 
@@ -1978,8 +2022,15 @@ def _failing(scored: ScoredRoute, number: int) -> tuple[int, float]:
 
 
 def _failing_stretch(
-    pad: Scratchpad, scored: ScoredRoute, asked: set[_Place]
+    pad: Scratchpad, scored: ScoredRoute, asked: set[_Place], had: set[int], rounds_left: int
 ) -> tuple[CheckResult, _Stretch] | None:
+    """The next place that fails a check, less what is locked and what has been asked about.
+
+    Prohibited and closed ground first, as the rounds before have it, for as long as there is a
+    round left for every other kind of failure that has had none (ADR 0123): four places with no
+    way off them took all four rounds, and a gap was never asked about. `had` is the checks that
+    have had one.
+    """
     if scored.verify is None or pad.route is None:
         return None
     shut = {
@@ -1990,34 +2041,60 @@ def _failing_stretch(
         if flag.kind is FlagKind.HARD
     }
     locked = locked_segment_ids(pad.segments, pad.locked)
+    gaps = _open_gaps(pad, asked)
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
-    # Prohibited and closed ground first, as the rounds before have it.
+    waiting: list[tuple[CheckResult, int]] = []
     for check in sorted(scored.verify.results, key=lambda c: c.number not in SHUT_CHECKS):
         at = [i for sid in check.segment_ids if (i := index_of.get(sid)) is not None]
         if check.status != "failed" or not at:
             continue
         if check.number == CROSSINGS_CHECK:
             # The rounds before have been over these by their flags. One more look, at the first.
-            at = [] if any(number == CROSSINGS_CHECK for number, *_ in asked) else at[:1]
+            at = [] if CROSSINGS_CHECK in had else at[:1]
         open_to = [
             i
             for i in at
-            if pad.segments[i].id not in locked
-            and not _been_asked(pad.route, check, pad.segments[i], asked)
+            if (
+                check.number == GAPS_CHECK and i in gaps
+                if pad.segments[i].id in locked
+                else not _been_asked(pad.route, check, pad.segments[i], asked)
+            )
         ]
-        if not open_to:
+        if open_to:
+            waiting.append((check, open_to[0]))
+    if not waiting:
+        return None
+    owed = [each for each in waiting if each[0].number not in had]
+    check, first = owed[0] if owed and rounds_left <= len(owed) else waiting[0]
+    line_is_wrong = check.number != CROSSINGS_CHECK
+    alike = frozenset(check.segment_ids) - locked
+    spans = _spans(pad.segments, first, alike, shut=line_is_wrong)
+    worst = pad.segments[first].id
+    scorer = "gpx_verify"
+    if check.number == CROSSINGS_CHECK:
+        scorer = shut.get(worst, "crossings")
+    if not line_is_wrong:
+        spans = spans[::-1]
+    if worst in locked:
+        # A lock on the ground beside a gap is no lock on the gap.
+        spans = [gaps[first]]
+    return check, _Stretch(worst, scorer, True, Tier.SAFETY, spans)
+
+
+def _open_gaps(pad: Scratchpad, asked: set[_Place]) -> dict[int, _Span]:
+    """The first gap of each segment that no lock is on and nobody has asked about. A gap and not
+    its segment, which can begin on ground that an earlier round locked."""
+    assert pad.route is not None
+    points = pad.route.points
+    out: dict[int, _Span] = {}
+    for at in gap_indices(pad.route):
+        if _gap_place(pad.route, at) in asked:
             continue
-        line_is_wrong = check.number != CROSSINGS_CHECK
-        alike = frozenset(check.segment_ids) - locked
-        spans = _spans(pad.segments, open_to[0], alike, shut=line_is_wrong)
-        worst = pad.segments[open_to[0]].id
-        scorer = "gpx_verify"
-        if check.number == CROSSINGS_CHECK:
-            scorer = shut.get(worst, "crossings")
-        if not line_is_wrong:
-            spans = spans[::-1]
-        return check, _Stretch(worst, scorer, True, Tier.SAFETY, spans)
-    return None
+        gap = _Span(points[at - 1].cum_dist_m, points[at].cum_dist_m)
+        if not any(lock.holds(gap.start_m, gap.end_m) for lock in pad.locked):
+            within = (i for i, s in enumerate(pad.segments) if s.start_idx < at <= s.end_idx)
+            out.setdefault(next(within, -1), gap)
+    return out
 
 
 def _joined_failing(
@@ -2034,20 +2111,24 @@ def _joined_failing(
 
 
 def _checked_against_the_first_line(
-    scored: ScoredRoute, first: Route, locked: list[Any]
+    scored: ScoredRoute, first: Route, locked: list[Any], now: list[Any]
 ) -> ScoredRoute:
-    """Check 10 for the whole plan: the runner's locks, against the line they were set on.
+    """Checks 10 and 3 for the whole plan: the runner's locks, against the line they were set on,
+    and the gaps they hold, by where they are `now`.
 
     Each round's own check compares one line with the last, so a plan that ended without a
-    round reported the check as skipped with the runner's locks sitting right there.
+    round reported the check as skipped with the runner's locks sitting right there. And it is
+    made before the locks are moved onto the line it is of.
     """
     if scored.verify is None or not locked:
         return scored
     from longrun.core.models.verification import VerifyReport
-    from longrun.core.verify.checks import check_10_locks_intact
+    from longrun.core.verify.checks import check_3_no_gaps, check_10_locks_intact
 
     ten = check_10_locks_intact(scored.route, locked, first)
+    said = check_3_no_gaps(scored.route, now).offenders
     results = [ten if c.number == ten.number else c for c in scored.verify.results]
+    results = [c.model_copy(update={"offenders": said}) if c.number == 3 else c for c in results]
     return replace(scored, verify=VerifyReport(results=results))
 
 

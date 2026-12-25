@@ -11,6 +11,7 @@ import json
 from datetime import date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -301,6 +302,67 @@ def test_a_gap_fails_check_three_and_names_the_points() -> None:
     assert "gap between points 0 and 1" in failure.offenders[0]
 
 
+def _jumps() -> Route:
+    """1 km, a gap of 300 m, and 1 km more."""
+    at = [i * 50.0 for i in range(21)] + [1300.0 + i * 50.0 for i in range(21)]
+    return Route(
+        id="g",
+        points=[RoutePoint(lat=37.77 + m / 111_195, lon=-122.4, cum_dist_m=m) for m in at],
+    )
+
+
+def test_a_gap_is_in_the_segment_that_holds_it_and_not_in_the_one_after() -> None:
+    """The round after a failed check 3 asked about the road past the gap, and the sheet said that
+    the router had no other."""
+    from longrun.core.geo.segments import segment_route
+
+    route = _jumps()
+    segments = segment_route(route)
+    check = _check(gpx_verify(route, _request(), segments), 3)
+    [held] = [s for s in segments if s.id in check.segment_ids]
+    assert (held.cum_start_m, held.cum_end_m) == (1000.0, 1300.0)
+
+    # A point off the network is in both of the segments that share it.
+    off = [0.0] * len(route.points)
+    off[held.end_idx] = 40.0
+    check = _check(gpx_verify(route, _request(), segments, snapped_distances_m=off), 2)
+    assert check.segment_ids == [held.id, segments[held.index + 1].id]
+
+
+def test_a_gap_in_a_lock_says_whose_it_is() -> None:
+    def said(**lock: Any) -> str:
+        locked = [LockedRange.model_validate(lock)]
+        return _check(gpx_verify(_jumps(), _request(locked=locked)), 3).offenders[0]
+
+    assert "because you locked 1100-1200 m" in said(start_m=1100, end_m=1200)
+    # Beside it is not on it, and the loop's own lock is not the runner's.
+    for lock in (
+        {"start_m": 500, "end_m": 1000.0000001},
+        {"start_m": 1299.9999999, "end_m": 1500},
+        {"start_m": 1100, "end_m": 1200, "source": "loop"},
+    ):
+        assert "locked" not in said(**lock), lock
+
+
+def test_a_lock_holds_what_it_is_on_and_not_what_it_touches() -> None:
+    from longrun.core.geo.segments import locked_segment_ids, segment_route
+    from longrun.core.plan.edits import unlock_range
+
+    segments = segment_route(_route(n=60))
+    first, second, third = segments[:3]
+    for off in (-5e-12, 0.0, 5e-12, 0.05):
+        lock = LockedRange(start_m=second.cum_start_m - off, end_m=second.cum_end_m + off)
+        assert locked_segment_ids(segments, [lock]) == {second.id}, off
+        # Released to where it ends, give or take the same, there is nothing left of it.
+        kept, freed = unlock_range([lock], second.cum_start_m, second.cum_end_m)
+        assert (kept, freed) == ([], [lock]), off
+        assert unlock_range([lock], first.cum_start_m, first.cum_end_m) == ([lock], []), off
+    part = LockedRange(start_m=second.cum_end_m - 1.0, end_m=third.cum_start_m + 1.0)
+    assert locked_segment_ids(segments, [part]) == {second.id, third.id}
+    # A step shorter than the tolerance is still inside a lock it is inside.
+    assert LockedRange(start_m=0, end_m=100).holds(50.0, 50.05)
+
+
 def test_elevation_spike_fails_check_four() -> None:
     elevations: list[float | None] = [100.0] * 10
     elevations[5] = 900.0
@@ -565,6 +627,74 @@ def test_every_layer_a_scorer_can_read_has_a_licence() -> None:
 
     missing = [layer for layer in DEFAULT_LAYER_TABLES if attribution.licence_for(layer) is None]
     assert not missing, f"layers with no licence entry: {missing}"
+
+
+def _recorded_sources() -> tuple[dict[str, str], list[str]]:
+    """Every source the code can record as read: name -> where, and the places that compute one.
+
+    Read off the calls themselves, so that a scorer nobody has a golden for is here too.
+    """
+    import ast
+    import importlib
+
+    import longrun
+
+    root = Path(longrun.__file__).parent
+    named: dict[str, str] = {}
+    computed: list[str] = []
+    for path in sorted(
+        p for part in ("core", "adapters", "agent") for p in (root / part).rglob("*.py")
+    ):
+        parts = path.relative_to(root.parent).with_suffix("").parts
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            called = getattr(node.func, "id", getattr(node.func, "attr", None))
+            if called not in ("CoverageEntry", "record_coverage"):
+                continue
+            given = {each.arg: each.value for each in node.keywords}
+            looked = given.get("checked")
+            if isinstance(looked, ast.Constant) and looked.value is False:
+                continue  # Nothing of it is on the sheet, so nothing is owed for it.
+            source = given["source"]
+            where = f"{'/'.join(parts[1:])}: {ast.unparse(source)}"
+            value: Any = None
+            if isinstance(source, ast.Constant):
+                value = source.value
+            elif isinstance(source, ast.Name):
+                value = getattr(importlib.import_module(".".join(parts)), source.id, None)
+            if isinstance(value, str):
+                named[value] = where
+            else:
+                computed.append(where)
+    return named, computed
+
+
+#: The sources a call computes, and every value each can have.
+_COMPUTED = {
+    "core/data/forecast: sources": ("nws", "open_meteo"),
+    "core/geo/dsm: sources.get(layer, layer)": ("3dep", "canopy", "overture"),
+    # `ScorerScan.coverage`'s, which is the scorer's name, and `record_coverage`'s own argument.
+    "core/models/features: source": ("closures", "trail_status", "access_hours"),
+    "core/scorers/base: source": (),
+    "core/scorers/cell_coverage: source": ("fcc_bdc", "fcc_lte"),
+}
+
+
+def test_every_source_a_scorer_can_record_has_a_licence() -> None:
+    """A runner with a note on a place had `place_notes.yaml (LICENCE NOT RECORDED)` on every
+    sheet: no golden has a note, so no test that reads a golden's sheet could see it."""
+    from longrun.adapters.registry import discover
+
+    named, computed = _recorded_sources()
+    assert len(named) > 15 and "place_notes.yaml" in named, "the calls were not found"
+    missing = {name: at for name, at in named.items() if attribution.licence_for(name) is None}
+    assert not missing, f"sources with no licence row: {missing}"
+
+    assert set(computed) == set(_COMPUTED), "a source is computed somewhere new: name its values"
+    values = [value for each in _COMPUTED.values() for value in each]
+    adapters, _ = discover()
+    assert attribution.unattributed([*values, *(each.source for each in adapters)]) == []
 
 
 def test_the_osm_layers_are_attributed_to_openstreetmap() -> None:
