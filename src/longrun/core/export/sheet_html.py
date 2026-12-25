@@ -42,6 +42,7 @@ from longrun.core.export.attribution import render as render_attribution
 from longrun.core.export.attribution import sources_of
 from longrun.core.export.sheet_md import WORST_N, old_mark, sections, title_of
 from longrun.core.models.measurement import FlagKind, Tier
+from longrun.core.plan.unverified import Unverified, unverified_in
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -112,6 +113,7 @@ code { font: 13px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
         text-transform: uppercase; padding: 2px 7px; border-radius: 10px; color: #fff; }
 .safety { background: var(--safety); } .physio { background: var(--physio); }
 .comfort { background: var(--comfort); }
+.pill.unverified { color: var(--safety); border: 1px dashed var(--safety); }
 .unchecked td:first-child { color: var(--safety); }
 .legend { display: flex; gap: 16px; color: var(--muted); font-size: 12px; margin: 4px 0 0; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
@@ -119,6 +121,7 @@ code { font: 13px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
 .legend { flex-wrap: wrap; }
 .legend i.dash { height: 0; border-top: 2px dashed var(--option); border-radius: 0; width: 16px;
                  vertical-align: middle; }
+.legend i.dash.unverified { border-color: var(--safety); }
 #map { height: 460px; border: 1px solid var(--rule); border-radius: 6px; }
 #map:not(.ready) { position: absolute; visibility: hidden; width: 880px; max-width: 90vw; }
 #route-svg.replaced { display: none; }
@@ -233,14 +236,23 @@ def _route_svg(plan: Plan) -> str:
             f'<polyline points="{dashes}" fill="none" stroke="{OPTION_COLOUR}" stroke-width="2" '
             f'stroke-dasharray="6 4"><title>{_e(option["text"])}</title></polyline>'
         )
+    doubts = _doubts(plan)
     for segment in plan.segments:
-        flag = worst.get(segment.id)
-        if flag is None:
+        flag, doubt = worst.get(segment.id), doubts.get(segment.id)
+        if flag is None and doubt is None:
             continue
         span = " ".join(
             f"{x:.1f},{y:.1f}"
             for x, y in (place(i) for i in range(segment.start_idx, segment.end_idx + 1))
         )
+        if doubt is not None:
+            parts.append(
+                f'<polyline points="{span}" fill="none" stroke="{TIER_COLOUR[Tier.SAFETY]}" '
+                f'stroke-width="7" stroke-dasharray="2 5"><title>{_e(segment.id)}: '
+                f"{_e(doubt.line)}</title></polyline>"
+            )
+        if flag is None:
+            continue
         parts.append(
             f'<polyline points="{span}" fill="none" stroke="{TIER_COLOUR[flag.tier]}" '
             f'stroke-width="5" stroke-linecap="round"><title>{_e(segment.id)}: '
@@ -269,6 +281,11 @@ def _route_svg(plan: Plan) -> str:
     )
     parts.append("</svg>")
     return "".join(parts)
+
+
+def _doubts(plan: Plan) -> dict[str, Unverified]:
+    """What nobody could settle about each segment: dashed on both maps, since it is no flag."""
+    return {sid: each for each in unverified_in(plan) for sid in each.segment_ids}
 
 
 def worst_by_segment(plan: Plan) -> dict[str, Flag]:
@@ -309,6 +326,7 @@ def _map_data(plan: Plan) -> str:
     """What `assets/sheet.js` draws, as JSON that cannot end the element it sits in."""
     worst = worst_by_segment(plan)
     named = {f.segment_id for r in plan.results for f in r.worst(WORST_N)}
+    doubts = _doubts(plan)
     data = {
         "route": [[round(p.lon, 6), round(p.lat, 6)] for p in plan.route.points],
         "segments": [
@@ -323,6 +341,17 @@ def _map_data(plan: Plan) -> str:
             }
             for s in plan.segments
             if s.id in worst and s.end_idx > s.start_idx
+        ],
+        "unverified": [
+            {
+                "id": s.id,
+                "from": s.start_idx,
+                "to": s.end_idx,
+                "colour": TIER_COLOUR[Tier.SAFETY],
+                "text": f"{s.id}: {doubts[s.id].line}",
+            }
+            for s in plan.segments
+            if s.id in doubts and s.end_idx > s.start_idx
         ],
         "options": passed_over(plan),
         "places": [
@@ -558,6 +587,16 @@ def _flags_table(plan: Plan) -> str:
                 f"<td><code>{_e(flag.reason_code)}</code><br>{_e(flag.detail or '')}"
                 f"{_e(old_mark(plan, flag))}</td></tr>"
             )
+    for doubt in unverified_in(plan):
+        first = _e(doubt.segment_ids[0])
+        ids = doubt.segment_ids[0] + (
+            f" to {doubt.segment_ids[-1]}" if len(doubt.segment_ids) > 1 else ""
+        )
+        rows.append(
+            f"<tr><td class='num'><code data-segment=\"{first}\">{_e(ids)}</code></td>"
+            f'<td><span class="pill unverified">unverified</span></td><td></td>'
+            f"<td><code>{_e(doubt.reason_code)}</code><br>{_e(doubt.line)}</td></tr>"
+        )
     if not rows:
         return "<p>No segment was flagged by any scorer that ran.</p>"
     return (
@@ -680,7 +719,11 @@ def render_html(plan: Plan, pacing_caveats: list[str] | None = None) -> str:
   <span><i style="background:{TIER_COLOUR[Tier.SAFETY]}"></i>safety</span>
   <span><i style="background:{TIER_COLOUR[Tier.PHYSIOLOGICAL]}"></i>physiological</span>
   <span><i style="background:{TIER_COLOUR[Tier.COMFORT]}"></i>comfort</span>
-  <span><i class="dash"></i>tried, not taken</span>
+  <span><i class="dash"></i>tried, not taken</span>{
+        '<span><i class="dash unverified"></i>not verified: may be on it or beside it</span>'
+        if _doubts(plan)
+        else ""
+    }
   <span>filled circle: start · open circle: finish</span>
 </p>
 <p class="legend">{_place_legend(plan)}</p>

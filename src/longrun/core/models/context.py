@@ -293,6 +293,12 @@ class ScorerContext:
     #: Skylines kept between plans (`core.geo.skylines`). `None` in a replay, which may not
     #: depend on what this machine has worked out before, and where nothing is kept on disk.
     skylines: SkylineStore | None = None
+    #: A router to ask which ways a supplied line is on, before `legality` or `segment_hostility`
+    #: puts a hard flag on one. Apart from `router`, which means that one drew the plan.
+    matcher: Any = None
+    #: A router drew the plan this line is a version of. An edit hands its points on without the
+    #: ways they were drawn on, and a drawn line is never asked about.
+    drawn: bool = False
     #: Raised safety floors, notes on places and the accepted roads: what the runner keeps
     #: beside the profile (ADR 0071). Read from disk by `runtime.open_context`; empty here,
     #: so a scorer never has to ask whether it was given one.

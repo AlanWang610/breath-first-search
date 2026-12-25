@@ -263,3 +263,37 @@ class TestGraphIdentity:
         from longrun.core.models.plan import SnapshotPins
 
         assert SnapshotPins().graph_identity is None
+
+
+class TestWhatWouldGetItARegion:
+    """The hint is shown to somebody who was refused, so it has to be about what stopped them."""
+
+    DENVER = LatLon(lat=39.7392, lon=-104.9903)
+    FERRY = LatLon(lat=37.7955, lon=-122.3937)
+    #: Boston's polygon ends south of here.
+    BESIDE = LatLon(lat=42.9, lon=-71.06)
+    BOSTON = LatLon(lat=42.36, lon=-71.06)
+
+    def test_a_place_in_no_region_may_have_one_built(self) -> None:
+        found = resolve([self.DENVER, self.DENVER], env={})
+        assert found.outside and "longrun build-region" in (found.hint or "")
+
+    def test_away_from_the_repository_it_says_where_regions_are_read_from(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every region is missing there, and building another is not what would help."""
+        monkeypatch.chdir(tmp_path)
+        found = resolve([self.FERRY, self.FERRY], env={})
+        assert str(tmp_path) in (found.hint or "")
+        assert "build-region" not in (found.hint or "")
+        assert found.outside == (), "nothing is known of where the point is"
+
+    def test_a_point_just_outside_a_region_is_named_with_the_region(self) -> None:
+        found = resolve([self.BOSTON, self.BESIDE], env={})
+        assert found.outside == (self.BESIDE,)
+        assert "42.9000,-71.0600 is outside boston" in (found.hint or "")
+        assert "build-region" not in (found.hint or "")
+
+    def test_two_cities_are_not_one_place_without_a_region(self) -> None:
+        found = resolve([self.BOSTON, self.FERRY], env={})
+        assert found.region is None and found.outside == () and found.hint is None

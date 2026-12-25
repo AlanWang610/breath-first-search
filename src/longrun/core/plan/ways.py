@@ -132,6 +132,30 @@ def _laid(
     )
 
 
+def with_way_ids(stored: Plan) -> Plan:
+    """A plan read from a file, with the way ids its line's points were drawn with.
+
+    They are left out of the file, and a line without them is one "nobody drew on the map":
+    its crossings were judged by tags alone, and a refresh of an unchanged plan found railways
+    the plan itself had known it passes over. Only a line that was wholly drawn gets them back,
+    which a plan stored before `drawn_on_ways` says by where its line came from.
+    """
+    drawn = stored.drawn_on_ways
+    if drawn is None:
+        drawn = stored.route.source == "generated" and any(
+            _by_router(entry) for entry in stored.coverage.entries
+        )
+    ids = _point_ids(stored)
+    if not drawn or None in ids:
+        return stored
+    points = [
+        point.model_copy(update={"way_id": way_id})
+        for point, way_id in zip(stored.route.points, ids, strict=True)
+    ]
+    route = stored.route.model_copy(update={"points": points})
+    return stored.model_copy(update={"route": route})
+
+
 def _point_ids(plan: Plan) -> list[int | None]:
     """The way id at each point of a stored line, read back from its segments."""
     ids: list[int | None] = [None] * len(plan.route.points)
@@ -158,4 +182,4 @@ def _has_ways_layer(line: Route, ctx: ScorerContext) -> bool:
     return True
 
 
-__all__ = ["RouteWays", "ways_for"]
+__all__ = ["RouteWays", "ways_for", "with_way_ids"]

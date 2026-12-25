@@ -28,7 +28,7 @@ from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
 from longrun.core.plan.warnings import next_day
-from longrun.core.routing.base import RouterUnavailable
+from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.routing.cached import stood_in
 from longrun.core.routing.spurs import without_spurs
 
@@ -305,9 +305,13 @@ def read_line(path: Path) -> tuple[Route, PlanRequest | None]:
 
     A lock set on a stored plan (`edit lock`, `lock_segment`) had nothing to protect it from:
     no command ever ran the loop on that plan again. `repair plan.json` is that command.
+
+    A line a router drew comes back with the ways it was drawn on, which the file leaves out.
+    Without them it is one a runner supplied, whose hard flags are asked about (ADR 0096).
     """
     from longrun.core.geo.gpx import GpxError, gpx_read
     from longrun.core.models.plan import Plan
+    from longrun.core.plan.ways import with_way_ids
 
     if path.suffix.lower() != ".json":
         try:
@@ -318,7 +322,7 @@ def read_line(path: Path) -> tuple[Route, PlanRequest | None]:
         plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise BadRequest(f"{path} is not a stored plan: {exc}") from exc
-    return plan.route, plan.request
+    return with_way_ids(plan).route, plan.request
 
 
 def read_point(text: str) -> LatLon:
@@ -865,6 +869,8 @@ def run_plan(
         budget=budget,
         standing=standing,
     ) as ctx:
+        if router is not None and not where.offline:
+            ctx.matcher = router  # the one this run named, if it named one
         shared: dict[str, Any] = {
             "start_at": asked.start_at,
             "router": checked,
@@ -884,11 +890,8 @@ def run_plan(
             **shared,
         )
         if outcome.error is not None:
-            if chosen is not None and chosen.region is None and not where.router_url:
-                report(
-                    f"{chosen.note.partition(';')[0]}: `longrun build-region AREA.geojson` "
-                    "builds one from a polygon"
-                )
+            if chosen is not None and chosen.hint and not where.router_url:
+                report(f"{chosen.note.partition(';')[0]}: {chosen.hint}")
             raise outcome.error
         if outcome.plan is None:  # pragma: no cover - a failed loop says why
             raise RuntimeError("no plan was produced")
@@ -990,6 +993,7 @@ class _Chosen:
     url: str
     region: str | None
     note: str
+    hint: str | None = None
 
 
 def _router_for(
@@ -1006,10 +1010,17 @@ def _router_for(
     from longrun.regions.routers import resolve
 
     chosen = resolve(points, region=where.region, explicit=where.router_url)
-    found = _Chosen(chosen.url, chosen.region, chosen.note)
-    if required:
-        return found, None
+    found = _Chosen(chosen.url, chosen.region, chosen.note, chosen.hint)
     configured = where.router_url or os.environ.get("LONGRUN_GRAPHHOPPER_URL", "").strip()
+    if required:
+        if chosen.outside and not configured:
+            # The router fallen back to is another city's, and its refusal names its own bounds.
+            raise NoRouteError(
+                points[0],
+                points[-1],
+                detail=f"{chosen.note.partition(';')[0]}: {chosen.hint}",
+            )
+        return found, None
     if chosen.region is None and not configured:
         return None, chosen.note.partition(";")[0]
     if where.offline:

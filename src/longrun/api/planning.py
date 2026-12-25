@@ -60,8 +60,8 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
             raise HTTPException(status_code=404, detail=f"no stored plan {plan_id!r}")
         return path
 
-    def _started(plan_id: str, work: Any) -> JobView:
-        job_id = jobs.submit(work)
+    def _started(plan_id: str, work: Any, changes: Path | None = None) -> JobView:
+        job_id = jobs.submit(work, changes=None if changes is None else str(changes))
         return JobView(job_id=job_id, status=jobs.status(job_id), plan_id=plan_id)
 
     @app.post("/api/plans/{plan_id}/alternatives", status_code=202)
@@ -92,7 +92,7 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
     async def move_start(plan_id: str, edit: StartEdit) -> JobView:
         """Leave at another hour: re-score what reads the clock and carry the rest."""
         path = _stored_at(plan_id)
-        return _started(plan_id, lambda report: _move_start(path, plan_id, edit.at, report))
+        return _started(plan_id, lambda report: _move_start(path, plan_id, edit.at, report), path)
 
 
 def _kept_at(plans: Path, plan_id: str) -> Path:

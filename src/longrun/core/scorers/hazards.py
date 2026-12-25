@@ -76,6 +76,9 @@ POINT_RADIUS_M = 15.0
 #: `barrier` values scope 7.6 names as a hazard underfoot.
 GRID_KINDS = frozenset({"cattle_grid"})
 
+#: OSM's nodes for a railway met at grade: by a road, and by a path.
+RAIL_CROSSING_KINDS = frozenset({"level_crossing", "crossing"})
+
 #: Elevation above which lying snow is plausible in the months below.
 #:
 #: A blunt instrument, and the scorer says so in its confidence rather than pretending
@@ -142,6 +145,38 @@ def _is_separated(tags: dict[str, Any] | None) -> bool:
     if tags is None:
         return False
     return _set(tags, "bridge") or _set(tags, "tunnel") or _set(tags, "culvert")
+
+
+def _layer(tags: dict[str, Any] | None) -> int:
+    """The `layer` tag as a number; 0, OSM's own default, when absent or not one."""
+    try:
+        return int(float(str((tags or {}).get("layer") or 0)))
+    except ValueError:
+        return 0
+
+
+def rail_passes_clear(
+    rail: dict[str, Any], route: dict[str, Any] | None, *, joined: bool | None
+) -> bool | None:
+    """Whether a railway goes over or under the route, by its own tags as well as the route's.
+
+    `joined` is `RouteFrame.meets_at_a_node`. A railway in a tunnel is never met, even where
+    one of its nodes happens to lie under the street; `building_passage` is a tunnel at street
+    level. Two ways on one bridge with a node in common are on one deck, which is how a
+    station's footway crosses its tracks. None is a `layer` and nothing else: of the crossings
+    OSM has mapped as crossings a few carry one, so it takes a look at the map to say.
+    """
+    tunnel = str(rail.get("tunnel") or "").strip().lower()
+    if _set(rail, "tunnel") and tunnel != "building_passage":
+        return True
+    if _is_separated(route):
+        on_one_deck = _set(rail, "bridge") and _layer(rail) == _layer(route)
+        return not (on_one_deck and joined)
+    if _set(rail, "bridge"):
+        return True
+    if _layer(rail) == _layer(route) or joined:
+        return False
+    return None
 
 
 def snow_plausible(elevation_m: float | None, when: date) -> bool | None:
@@ -533,26 +568,27 @@ def _rail(
     except (LayerNotFound, FileNotFoundError):
         return None
 
-    tracks = [
-        (cum_m, point)
-        for geometry in rails.geometry
-        for point, cum_m in _met(frame, line, geometry)
-        # None is a line nobody drew on the map, and the tags below decide as they always did.
-        if frame.meets_at_a_node(geometry, point.x, point.y) is not False
-    ]
+    tracks = []
+    for rail, geometry in tagged_rows(rails):
+        for point, cum_m in _met(frame, line, geometry):
+            # None is a line nobody drew on the map, and the tags alone decide.
+            joined = frame.meets_at_a_node(geometry, point.x, point.y)
+            segment = segment_at(segments, cum_m)
+            if joined is False or segment is None:
+                continue
+            tags = segment_tags(segment, by_way) if by_way is not None else None
+            clear = rail_passes_clear(rail, tags, joined=joined)
+            if clear is None:
+                clear = not _mapped_crossing(route, ctx, frame, cum_m)
+            if not clear:
+                tracks.append((cum_m, point, segment))
     found = 0
     last_m: float | None = None
-    for cum_m, point in sorted(tracks, key=lambda track: track[0]):
+    for cum_m, point, segment in sorted(tracks, key=lambda track: track[0]):
         # Three tracks of one yard throat are one place to stop and look.
         together = last_m is not None and cum_m - last_m <= ONE_CROSSING_M
         last_m = cum_m
         if not together:
-            segment = segment_at(segments, cum_m)
-            if segment is None:
-                continue
-            tags = segment_tags(segment, by_way) if by_way is not None else None
-            if _is_separated(tags):
-                continue
             found += 1
             record(
                 segment.id,
@@ -562,6 +598,23 @@ def _rail(
                 cum_m=cum_m,
             )
     return found
+
+
+def _mapped_crossing(route: Route, ctx: ScorerContext, frame: RouteFrame, cum_m: float) -> bool:
+    """Whether OSM has a rail crossing mapped there. No nodes to ask is not a reason to clear it."""
+    try:
+        points = ctx.layers.points_in_corridor(
+            corridor(route, buffer_m=POINT_RADIUS_M * 4), sorted(RAIL_CROSSING_KINDS), NODES_LAYER
+        )
+    except (LayerNotFound, FileNotFoundError):
+        return True
+    return any(
+        abs(at_m - cum_m) <= POINT_RADIUS_M
+        for tags, geometry in tagged_rows(points)
+        # A road's own crossing is a node of the same kind, and has no `railway` tag.
+        if tags.get("kind") == "level_crossing" or "railway" in tags
+        for at_m, _ in frame.passes(geometry.x, geometry.y, POINT_RADIUS_M)
+    )
 
 
 def _met(frame: RouteFrame, line: Any, geometry: Any) -> list[tuple[Any, float]]:
@@ -788,6 +841,7 @@ __all__ = [
     "has_walkway",
     "hazards",
     "name",
+    "rail_passes_clear",
     "score",
     "snow_plausible",
 ]

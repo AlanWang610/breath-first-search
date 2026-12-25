@@ -1,4 +1,4 @@
-"""Every door to a plan keeps the same three promises.
+"""Every door to a plan keeps the same promises.
 
 A plan is made, redrawn, refreshed and offered other lines from a shell, a page, a chat and an
 agent's tools. Each of the promises was once kept by some of these doors and not by others:
@@ -6,7 +6,9 @@ agent's tools. Each of the promises was once kept by some of these doors and not
 * it is made with the profile the runner has now, what they said after earlier runs included
   (`profile_in_use`, ADR 0095);
 * a line drawn for it stays off the streets it names, looked up again (ADR 0090);
-* a flag whose source did not answer this time stays (ADR 0092).
+* a flag whose source did not answer this time stays (ADR 0092);
+* a stretch that may be on a way closed to runners or on the one beside it is said, and never
+  passes (ADR 0096).
 
 A new door goes in the table here.
 """
@@ -31,6 +33,7 @@ from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import Plan
+from longrun.core.plan.unverified import unverified_in
 from longrun.core.preferences import remarks
 from longrun.core.routing.base import NoRouteError
 from longrun.tools.base import ToolSettings
@@ -421,6 +424,67 @@ def test_a_refresh_against_the_saved_profile_reads_the_one_in_use(
 ) -> None:
     door(house)
     assert house.plan().profile.traffic_tolerance.updated == SAID
+
+
+@pytest.mark.parametrize("door", [door for door in RESCORES if "refresh" in door])
+def test_a_refresh_reads_what_the_runner_has_said_since(
+    house: House, monkeypatch: pytest.MonkeyPatch, door: str
+) -> None:
+    """Today's preferences, what their feedback changed among them, with no option for it, and
+    with no profile saved beside it."""
+    monkeypatch.setenv("LONGRUN_PROFILE_PATH", str(house.root / "profile.yaml"))
+    (house.root / remarks.REMARKS_FILE).write_text("remarks: []\n", encoding="utf-8")
+    assert house.plan().profile.traffic_tolerance.updated != SAID
+    RESCORES[door](house)
+    assert house.plan().profile.traffic_tolerance.updated == SAID
+
+
+#: Doors that score a line somebody supplied: the ones a doubt about it can go missing in.
+SUPPLIED: dict[str, Callable[[House], Any]] = {
+    **{door: made for door, made in MAKES.items() if "repair" in door},
+    **RESCORES,
+}
+
+
+@pytest.mark.parametrize("door", SUPPLIED)
+def test_a_line_that_may_be_on_a_closed_way_is_said_to_be_unverified(
+    house: House, monkeypatch: pytest.MonkeyPatch, door: str
+) -> None:
+    """Four blocks of Main Street are private, with a path a foot away that fits as well."""
+    corners = [(LON + i * STEP, LAT) for i in range(POINTS)]
+    blocks = [LineString(pair) for pair in zip(corners, corners[1:], strict=False)]
+    beside = LineString([(lon, lat + 0.000003) for lon, lat in corners])
+    private = [16 <= n < 20 for n in range(len(blocks))]
+    ways = {
+        "way_id": [*range(1, len(blocks) + 1), 99],
+        "name": [*["Main Street"] * len(blocks), None],
+        "highway": [*["service" if shut else "residential" for shut in private], "footway"],
+        "access": [*["private" if shut else None for shut in private], None],
+    }
+    gpd.GeoDataFrame(ways, geometry=[*blocks, beside], crs="EPSG:4326").to_file(
+        house.root / "ways.gpkg", driver="GPKG"
+    )
+
+    def match(self: _Router, track: Route) -> tuple[Route, list[int | None]]:
+        moved = [(p.lat + 0.000003, p.lon, None) for p in track.points]
+        return Route(id="matched", points=normalize(moved), source="generated"), [99] * len(moved)
+
+    monkeypatch.setattr(_Router, "map_match", match)
+    plan = MAKES["shell: repair"](house)
+    if door in RESCORES:
+        house.path.write_text(plan.model_dump_json(), encoding="utf-8")
+        RESCORES[door](house)
+        assert house.plan() != plan, "the door did something to the plan"
+        plan = house.plan()
+    elif door != "shell: repair":
+        plan = SUPPLIED[door](house)
+    said = [w for w in plan.warnings if "Not verified: your line may be on a way closed" in w]
+    assert len(said) == 1, plan.warnings
+    [doubt] = unverified_in(plan)
+    assert doubt.where in said[0]
+    assert plan.verify is not None and not plan.verify.passed
+    five = next(c for c in plan.verify.results if c.number == 5)
+    assert five.undecided and doubt.where in five.detail
 
 
 def test_the_tools_that_draw_with_no_plan_read_it_too(

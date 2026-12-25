@@ -34,6 +34,9 @@ class CheckResult(BaseModel):
     #: The route points a failure is about, where it is about points. An edit that leaves one of
     #: them where it was has not answered for it (ADR 0092).
     points: list[int] = Field(default_factory=list)
+    #: Skipped because it looked and could not tell, which is not a check that had nothing to
+    #: look at: the plan has not failed it, and has not passed either.
+    undecided: bool = False
 
     @property
     def passed(self) -> bool:
@@ -53,8 +56,11 @@ class VerifyReport(BaseModel):
 
     @property
     def passed(self) -> bool:
-        """True only when nothing failed. Skips do not fail a plan, but are reported."""
-        return not any(r.blocking for r in self.results)
+        """True only when nothing failed and nothing was left undecided.
+
+        A check that could not run does not fail a plan, but is reported.
+        """
+        return not any(r.blocking or r.undecided for r in self.results)
 
     @property
     def failures(self) -> list[CheckResult]:
@@ -72,10 +78,15 @@ class VerifyReport(BaseModel):
         counts = {"passed": 0, "failed": 0, "skipped": 0}
         for result in self.results:
             counts[result.status] += 1
-        return (
+        said = (
             f"{counts['passed']} passed, {counts['failed']} failed, "
             f"{counts['skipped']} skipped of {len(self.results)}"
         )
+        # Here because this line is all that some surfaces print of a report.
+        for result in self.results:
+            if result.undecided:
+                said += f"; check {result.number} not settled: {result.detail}"
+        return said
 
 
 __all__ = ["CheckResult", "CheckStatus", "VerifyReport"]

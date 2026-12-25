@@ -256,14 +256,15 @@ def register(server: Any, settings: ToolSettings) -> None:
         `write` defaults to False here and to True on the CLI, deliberately. An agent
         calling a tool that reads like a query should not silently overwrite the user's file.
 
-        The context is opened as `longrun refresh` opens it, with the stored plan's own snapshot
-        pins, profile, UTC offset, start window and re-scoring clock. `ToolSettings.snapshot`
-        defaults to empty and `from_env` never fills it, so every fresh coverage entry
-        reported `vintage=None` while the manifest it was merged into still claimed the
-        original pins.
+        The context is opened as `longrun refresh` opens it: the runner's preferences and floors
+        as they stand (`todays_profile`), and the stored plan's own snapshot pins, UTC offset,
+        start window and re-scoring clock. `ToolSettings.snapshot` defaults to empty and
+        `from_env` never fills it, so every fresh coverage entry reported `vintage=None` while
+        the manifest it was merged into still claimed the original pins.
         """
         from pathlib import Path as _Path
 
+        from longrun.agent.edits import todays_profile
         from longrun.core.models.plan import Plan
         from longrun.core.plan.edits import scored_at
         from longrun.core.plan.refresh import rescore_plan
@@ -280,7 +281,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             root=settings.root,
             snapshot=stored.manifest.snapshot,
             start_at=start_at,
-            profile=stored.profile,
+            profile=todays_profile(stored),
             offline=settings.offline,
             cache_path=settings.cache_path,
             utc_offset=stored.request.utc_offset_hours,
@@ -303,6 +304,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "changed": out.delta.lines(),
             "residual_flags": len(out.plan.residual_flags),
             "verify": out.plan.verify.summary() if out.plan.verify else None,
+            "warnings": list(out.plan.warnings),
             "written": plan_path if write else None,
         }
 

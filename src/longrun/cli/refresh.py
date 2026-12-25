@@ -18,14 +18,20 @@ from pathlib import Path
 
 import typer
 
+from longrun.agent.edits import todays_profile
 from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.plan import Plan
 from longrun.core.plan.edits import scored_at
 from longrun.core.plan.refresh import rescore_plan
 from longrun.core.plan.versions import OutOfTime, store_rescored
+from longrun.core.preferences.floors import FloorViolation
+from longrun.core.preferences.remarks import profile_in_use
+from longrun.core.preferences.standing import load_standing, standing_dir
+from longrun.core.preferences.store import ProfileError
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, StalePrior, UnknownScorer, closure
+from longrun.core.scorers.rests_on import out_of_date
 from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
 
 
@@ -47,8 +53,11 @@ def refresh(
     saved_profile: bool = typer.Option(
         False,
         "--saved-profile",
-        help="Score against your profile as it is saved now, not the one the plan was made "
-        "with. Re-runs every scorer.",
+        help="Re-run every scorer against your profile as it is saved now, dropping what this "
+        "plan asked for itself.",
+    ),
+    profile_path: Path | None = typer.Option(
+        None, "--profile", help="Preference profile. Defaults to ~/.longrun/profile.yaml."
     ),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Say what would be re-run and carried, then stop."
@@ -71,7 +80,7 @@ def refresh(
         False, "--fail-on-new-hard", help="Exit 1 if a hard flag appeared since the plan."
     ),
 ) -> None:
-    """Re-score the date-sensitive scorers and carry the rest."""
+    """Re-score what the date, or a floor, preference or note changed since, can move."""
     if only and every:
         typer.echo("error: choose one of --only or --all", err=True)
         raise typer.Exit(code=2)
@@ -94,10 +103,14 @@ def refresh(
         typer.echo(f"error: could not read --start {start!r}; expected HH:MM", err=True)
         raise typer.Exit(code=2) from exc
 
-    if saved_profile:
-        from longrun.core.preferences.remarks import profile_in_use
-
-        stored = stored.model_copy(update={"profile": profile_in_use()})
+    try:
+        profile = (
+            profile_in_use(profile_path) if saved_profile else todays_profile(stored, profile_path)
+        )
+        standing = load_standing(standing_dir(profile_path))
+    except (ProfileError, FloorViolation) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
     if every or saved_profile:
         requested = set(SCORERS)
     elif only:
@@ -107,8 +120,9 @@ def refresh(
 
     # Widened here rather than inside `run_scorers`, so the widening can be *reported*: it
     # refuses an unclosed set precisely so a caller with a terminal says what it added.
+    due = out_of_date(stored, profile, standing)
     try:
-        wanted = closure(requested)
+        wanted = closure({*requested, *due})
     except (StalePrior, UnknownScorer) as exc:  # pragma: no cover - closure does not raise
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
@@ -116,13 +130,15 @@ def refresh(
     if unknown:
         typer.echo(f"error: no scorer answers to {unknown}", err=True)
         raise typer.Exit(code=2)
-    if added := sorted(wanted - requested):
+    if added := sorted(wanted - requested - set(due)):
         typer.echo(f"also re-scoring {', '.join(added)}, which a requested scorer reads")
 
     carried = [name for name in SCORERS if name not in wanted]
     if dry_run:
         typer.echo(f"would re-score {len(wanted)}: {', '.join(sorted(wanted))}")
         typer.echo(f"would carry {len(carried)}: {', '.join(carried)}")
+        for name, why in due.items():
+            typer.echo(f"{name}: {why}")
         return
 
     with open_context(
@@ -130,7 +146,8 @@ def refresh(
         root=fixtures or Path("data"),
         snapshot=stored.manifest.snapshot,
         start_at=start_at,
-        profile=stored.profile,
+        profile=profile,
+        standing=standing,
         offline=offline or offline_from_env(),
         cache_path=cache_path,
         remote_rasters=remote_rasters,

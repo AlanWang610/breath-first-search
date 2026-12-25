@@ -28,6 +28,7 @@ from longrun.core.models.measurement import Flag, Regrounded, ScorerResult
 from longrun.core.models.plan import Manifest, ToolCall
 from longrun.core.scorers.base import unavailable
 from longrun.core.scorers.kept import attributed, keep, marks
+from longrun.core.scorers.rests_on import judged_by
 
 #: Scorer name -> module path. Scope 8.1 step 5's list, minus the ones whose milestone
 #: has not landed; each missing module is reported, never silently omitted.
@@ -437,6 +438,9 @@ def run_scorers(
         started = time.perf_counter()
         try:
             fresh = _call(func, route, segments, ctx, etas, _prior(name, results))
+            if fresh.measurements or fresh.flags:
+                # Before what is kept is added: that was judged by what it says it was.
+                fresh.judged_by = judged_by(name, ctx.profile, ctx.standing)
             fresh = attributed(fresh, segments)
         except Exception as exc:  # a scorer must never take the whole plan down
             fresh = unavailable(name, f"scorer failed: {type(exc).__name__}: {exc}")

@@ -22,6 +22,7 @@ from longrun.core.export.course import DEVICE_COURSE_POINT_MAX, ExportError
 from longrun.core.export.formats import ExportFormat, export_parts, export_plan, part_path
 from longrun.core.export.markers import DEFAULT_INTERVAL, Interval, parse_interval
 from longrun.core.models.plan import Plan
+from longrun.core.plan.unverified import sentences, unverified_in
 
 
 def export(
@@ -153,6 +154,8 @@ def summary(
             f"{result.name:<20} {state:<12} {len(result.measurements):>3} measurement(s)  "
             f"{len(result.flags):>2} flag(s) ({hard} hard)  confidence {mean:.2f}"
         )
+    for doubt in sentences(unverified_in(plan)):
+        typer.echo(f"\n{doubt}")
     if plan.verify:
         typer.echo(f"\nverification: {plan.verify.summary()}")
     typer.echo(json.dumps({"unchecked_sources": sorted(unchecked)}))

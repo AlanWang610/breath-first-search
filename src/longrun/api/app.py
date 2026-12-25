@@ -574,8 +574,10 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"no stored plan {plan_id!r}")
         return path
 
-    def _started(plan_id: str, work: Any) -> JobView:
-        job_id = jobs.submit(work)
+    def _started(plan_id: str, path: Path, work: Any) -> JobView:
+        # Named by its file: an edit reads the plan and writes it back whole, so the next one
+        # to it has to wait and read what this one wrote (`JobRunner.submit`).
+        job_id = jobs.submit(work, changes=str(path))
         # `plan_id` is echoed from the request rather than read back off the scratchpad,
         # because the client needs it now: it is what the poll reloads when the job ends.
         return JobView(job_id=job_id, status=jobs.status(job_id), plan_id=plan_id)
@@ -589,10 +591,12 @@ def create_app(
         loop-authored site in the tree. A browser is not it.
         """
         path = _writable(plan_id)
+        line = await _line_of(path)
 
         def change(plan: Any) -> tuple[Any, str]:
             from longrun.core.plan.edits import lock_range, on_line
 
+            _still_on(line, plan)
             start_m, end_m = on_line(plan.route, edit.start_m, edit.end_m)
             locked = lock_range(plan.request.locked, start_m, end_m, edit.reason, source="user")
             return (
@@ -600,16 +604,18 @@ def create_app(
                 f"locked {start_m:.0f}-{end_m:.0f} m; {len(locked)} lock(s) on this plan",
             )
 
-        return _started(plan_id, lambda report: _edit_request(path, plan_id, change, report))
+        return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))
 
     @app.post("/api/plans/{plan_id}/unlock", status_code=202)
     async def unlock_plan_range(plan_id: str, edit: UnlockEdit) -> JobView:
         """Release a locked range, trimming a lock it only partly covers (scope 10.3)."""
         path = _writable(plan_id)
+        line = await _line_of(path)
 
         def change(plan: Any) -> tuple[Any, str]:
             from longrun.core.plan.edits import freed_note, unlock_range
 
+            _still_on(line, plan)
             kept, freed = unlock_range(
                 plan.request.locked, edit.start_m, edit.end_m, source="user" if edit.mine else None
             )
@@ -620,7 +626,7 @@ def create_app(
             )
             return _with_request(plan, locked=kept), note
 
-        return _started(plan_id, lambda report: _edit_request(path, plan_id, change, report))
+        return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))
 
     @app.post("/api/plans/{plan_id}/via", status_code=202)
     async def add_plan_via(plan_id: str, edit: ViaEdit) -> JobView:
@@ -647,7 +653,7 @@ def create_app(
                 f"via {index + 1} of {len(via)}; {_line_was_drawn_without}",
             )
 
-        return _started(plan_id, lambda report: _edit_request(path, plan_id, change, report))
+        return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))
 
     @app.post("/api/plans/{plan_id}/avoid", status_code=202)
     async def add_plan_avoid(plan_id: str, edit: AvoidEdit) -> JobView:
@@ -678,7 +684,7 @@ def create_app(
                 f"{len(polygons)} avoid area(s) on this plan; {_line_was_drawn_without}",
             )
 
-        return _started(plan_id, lambda report: _edit_request(path, plan_id, change, report))
+        return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))
 
     @app.post("/api/plans/{plan_id}/choose", status_code=202)
     async def choose_plan_alternative(plan_id: str, edit: ChooseEdit) -> JobView:
@@ -700,10 +706,19 @@ def create_app(
         if unknown := sorted(set(edit.only) - set(SCORERS)):
             raise HTTPException(status_code=422, detail=f"no scorer answers to {unknown}")
 
+        line = await _line_of(path)
         return _started(
             plan_id,
+            path,
             lambda report: _choose_alternative(
-                path, plan_id, edit.start_m, edit.end_m, points, set(edit.only) or None, report
+                path,
+                plan_id,
+                edit.start_m,
+                edit.end_m,
+                points,
+                set(edit.only) or None,
+                report,
+                line,
             ),
         )
 
@@ -737,6 +752,7 @@ def create_app(
 
         return _started(
             plan_id,
+            path,
             lambda report: _reroute(path, plan_id, set(edit.only) or None, report),
         )
 
@@ -864,6 +880,29 @@ def _receipt(plan_id: str, plan: Any) -> Any:
 # orchestration behind every surface (scope 3.9). What is theirs is only the receipt.
 
 
+async def _line_of(path: Path) -> str:
+    """Which line the runner is looking at, read off the event loop before their edit queues."""
+    import anyio
+
+    from longrun.agent.edits import load_plan
+    from longrun.core.plan.alternatives import line_digest
+
+    return await anyio.to_thread.run_sync(lambda: line_digest(load_plan(path).route))
+
+
+def _still_on(line: str, plan: Any) -> None:
+    """Refuse a stretch measured along a line that an edit ahead of this one has redrawn: the
+    same metres are other ground now. What a chat's proposal is refused for, too."""
+    from longrun.core.plan.alternatives import line_digest
+    from longrun.core.plan.edits import NotAnEdit
+
+    if line_digest(plan.route) != line:
+        raise NotAnEdit(
+            "the line was redrawn while this waited, so that stretch is other ground now; "
+            "nothing was changed"
+        )
+
+
 def _edit_request(path: Path, plan_id: str, change: Any, report: Any) -> Any:
     from longrun.agent.edits import edit_request
 
@@ -878,10 +917,12 @@ def _choose_alternative(
     points: list[Any],
     only: set[str] | None,
     report: Any,
+    line: str,
 ) -> Any:
-    from longrun.agent.edits import choose
+    from longrun.agent.edits import choose, load_plan
     from longrun.tools.base import ToolSettings
 
+    _still_on(line, load_plan(path))
     settings = ToolSettings.from_env()
     return _receipt(plan_id, choose(path, start_m, end_m, points, settings, report, only=only))
 

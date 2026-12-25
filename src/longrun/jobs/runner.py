@@ -17,6 +17,11 @@ pause a job could be resumed from; the runner this tool plans for decided the pl
 asks (ADR 0067), so there is nothing to resume and no third state. The scratchpad is still
 written to disk when a job ends, because it is the stored plan an edit starts from.
 
+**Jobs that change one thing run one after another.** An edit reads a stored plan, works on it
+for up to minutes and writes it back whole, so two at once lost the first one's change and both
+reported complete. A job may name what it changes; the next to name the same waits for it, off
+the pool, so a queue on one plan leaves the other workers free.
+
 This module may read the wall clock, and `core/` may not: a job's own start time is not
 the plan's simulated time, and `test_layering.py` guards the latter.
 """
@@ -25,8 +30,10 @@ from __future__ import annotations
 
 import threading
 import uuid
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import wait as wait_for
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -111,6 +118,8 @@ class JobRunner:
         self.store = store
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="longrun-job")
         self._jobs: dict[str, _Job] = {}
+        #: What is being changed now, and the jobs waiting for it, first asked first.
+        self._changing: dict[str, deque[Callable[[], None]]] = {}
         # Reentrant, because the accessors nest: `events` takes the lock and then asks
         # `_job`, which takes it again. A plain `Lock` deadlocks there - it did, and the
         # test suite hung rather than failed, which is the worse way to find out.
@@ -118,8 +127,18 @@ class JobRunner:
 
     # -- running ---------------------------------------------------------------
 
-    def submit(self, work: Callable[[Reporter], Scratchpad], *, job_id: str | None = None) -> str:
-        """Start a plan. Returns immediately with the id to ask about."""
+    def submit(
+        self,
+        work: Callable[[Reporter], Scratchpad],
+        *,
+        job_id: str | None = None,
+        changes: str | None = None,
+    ) -> str:
+        """Start a plan. Returns immediately with the id to ask about.
+
+        `changes` names what the job reads and writes back. Jobs that name the same thing run
+        in the order they were submitted, and each sees what the one before it wrote.
+        """
         job_id = job_id or uuid.uuid4().hex[:12]
         reporter = Reporter(job_id, lambda event: self._record(job_id, event))
 
@@ -138,9 +157,51 @@ class JobRunner:
             reporter(pad.status, kind="complete")
             return pad
 
+        done: Future[Scratchpad] = Future()
+
+        def settle() -> None:
+            try:
+                pad = run()
+            except BaseException as exc:  # noqa: BLE001 - as the pool itself hands one on
+                self._next(changes)
+                done.set_exception(exc)
+            else:
+                self._next(changes)
+                done.set_result(pad)
+
+        def start() -> None:
+            try:
+                self._pool.submit(settle)
+            except RuntimeError as exc:
+                reporter(f"not started: {exc}", kind="failed")
+                self._next(changes)
+                done.set_exception(exc)
+
         with self._lock:
-            self._jobs[job_id] = _Job(job_id=job_id, future=self._pool.submit(run))
+            if changes is None:
+                self._pool.submit(settle)
+                self._jobs[job_id] = _Job(job_id=job_id, future=done)
+                return job_id
+            self._jobs[job_id] = _Job(job_id=job_id, future=done)
+            waiting = self._changing.get(changes)
+            if waiting is not None:
+                waiting.append(start)
+                reporter("waiting for the change before this one")
+                return job_id
+            self._changing[changes] = deque()
+            start()
         return job_id
+
+    def _next(self, changes: str | None) -> None:
+        """Start whoever waits for what has just been changed."""
+        if changes is None:
+            return
+        with self._lock:
+            waiting = self._changing[changes]
+            if not waiting:
+                del self._changing[changes]
+                return
+            waiting.popleft()()
 
     # -- asking ----------------------------------------------------------------
 
@@ -169,7 +230,13 @@ class JobRunner:
         `conftest._block_network` patches `socket.connect` and restores it at teardown, so
         a worker that outlives the test that started it runs with the network unblocked -
         and a pool that is never shut down is exactly such a worker.
+
+        A job still waiting for another was accepted too, and is not on the pool yet.
         """
+        if wait:
+            with self._lock:
+                accepted = [job.future for job in self._jobs.values()]
+            wait_for(accepted)
         self._pool.shutdown(wait=wait)
 
     def __enter__(self) -> JobRunner:

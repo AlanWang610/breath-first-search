@@ -72,6 +72,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.geo.gpx import GpxError
         from longrun.core.models.verification import CheckResult
         from longrun.core.plan.pipeline import score_once
+        from longrun.core.plan.unverified import sentences, unverified
         from longrun.core.verify.checks import CHECK_NAMES, check_1_gpx_file
         from longrun.tools.base import scoring_context
 
@@ -103,7 +104,10 @@ def register(server: Any, settings: ToolSettings) -> None:
         if report is None:  # pragma: no cover - a pass always verifies
             return unavailable("gpx_verify", "the pass produced no verification report")
         # Check 1 is about the file that was handed over, and not about what it was read into.
-        return _report([valid, *report.results[1:]])
+        return _report([valid, *report.results[1:]]) | {
+            # What no check covers either: a road past the runner's floor that the line may be on.
+            "unverified": sentences(unverified(scored.results, scored.segments)),
+        }
 
     @server.tool(
         name="imagery_tile",

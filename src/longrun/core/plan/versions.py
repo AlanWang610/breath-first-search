@@ -92,7 +92,7 @@ def _write_beside(plan: Plan, path: Path) -> None:
     if sheet.exists():
         from longrun.core.export.sheet_md import render_markdown
 
-        sheet.write_text(render_markdown(plan), encoding="utf-8")
+        write_whole(sheet, render_markdown(plan))
     if course.exists():
         from longrun.core.export.formats import export_plan
 

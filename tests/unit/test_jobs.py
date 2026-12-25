@@ -11,6 +11,8 @@ unblocked - which would make a later failure look like a flake in whatever ran n
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
@@ -129,3 +131,50 @@ def test_two_jobs_run_without_sharing_anything(runner: JobRunner) -> None:
     assert runner.wait(second, timeout=10).status == "complete"
     assert first != second
     assert sorted(runner.ids()) == sorted([first, second])
+
+
+def test_jobs_that_change_one_thing_take_turns_in_the_order_they_came(runner: JobRunner) -> None:
+    """Three edits read one plan, worked on it at once and wrote it back whole: the last to
+    finish was the only one anybody could see."""
+    held = ["as it was"]
+    let_go = threading.Event()
+
+    def change(what: str, first: bool = False) -> Callable[[Reporter], Scratchpad]:
+        def work(report: Reporter) -> Scratchpad:
+            read = held[-1]
+            if first:
+                assert let_go.wait(10)
+            held.append(f"{read}, {what}")
+            return _pad()
+
+        return work
+
+    one = runner.submit(change("one", first=True), changes="plan")
+    two = runner.submit(change("two"), changes="plan")
+    three = runner.submit(change("three"), changes="plan")
+    # The one that waits holds no worker: with two of them, another plan's edit still runs.
+    other = runner.submit(lambda report: _pad(), changes="another plan")
+    assert runner.wait(other, timeout=10).status == "complete"
+    assert runner.status(two) == runner.status(three) == "running"
+    let_go.set()
+    runner.wait(three, timeout=10)
+    assert held[-1] == "as it was, one, two, three"
+    assert runner.status(one) == "complete"
+    assert "waiting" in runner.events(two)[0].message
+
+
+def test_a_change_that_fails_lets_the_next_one_run(runner: JobRunner) -> None:
+    def fails(report: Reporter) -> Scratchpad:
+        raise RuntimeError("the router went away")
+
+    first = runner.submit(fails, changes="plan")
+    second = runner.submit(lambda report: _pad(), changes="plan")
+    assert runner.wait(second, timeout=10).status == "complete"
+    assert runner.status(first) == "failed"
+
+
+def test_a_change_still_waiting_is_done_before_the_runner_stops(tmp_path: Path) -> None:
+    started = JobRunner(JobStore(tmp_path / "jobs"))
+    jobs = [started.submit(lambda report: _pad(), changes="plan") for _ in range(5)]
+    started.shutdown()
+    assert [started.status(job) for job in jobs] == ["complete"] * 5

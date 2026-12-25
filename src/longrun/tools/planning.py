@@ -224,6 +224,8 @@ def _run(
         ],
         "flags_total": len(made.residual_flags),
         "verify": made.verify.summary() if made.verify else None,
+        # What no flag says, the stretches nobody could settle first.
+        "warnings": list(made.warnings),
         "notes": list(made.manifest.degradation),
         "log": said,
     }

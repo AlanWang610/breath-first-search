@@ -11,6 +11,7 @@
  */
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { WORK_DIR } from "./playwright.config";
@@ -18,13 +19,16 @@ import { REPO_ROOT, SEED_DIR } from "./seed";
 
 const SHEET = path.join(WORK_DIR, "sheet.html");
 
-test.beforeAll(() => {
-  const plan = path.join(SEED_DIR, "synthetic-hazards", "plan.json");
-  execFileSync("uv", ["run", "longrun", "export", plan, "--html", "--out", SHEET], {
+function exportSheet(plan: string, sheet: string): void {
+  execFileSync("uv", ["run", "longrun", "export", plan, "--html", "--out", sheet], {
     cwd: REPO_ROOT,
     stdio: "pipe",
     shell: process.platform === "win32",
   });
+}
+
+test.beforeAll(() => {
+  exportSheet(path.join(SEED_DIR, "synthetic-hazards", "plan.json"), SHEET);
 });
 
 test("the map draws from the file alone, and replaces the drawing", async ({ page }) => {
@@ -39,6 +43,61 @@ test("the map draws from the file alone, and replaces the drawing", async ({ pag
 
   await page.emulateMedia({ media: "print" });
   await expect(page.locator("#route-svg")).toBeVisible();
+});
+
+test("a stretch nobody could verify is dashed on the live map, and says so", async ({ page }) => {
+  // Neither flagged nor clear (ADR 0096), so nothing that draws the flags would show it.
+  const plan = JSON.parse(
+    readFileSync(path.join(SEED_DIR, "synthetic-hazards", "plan.json"), "utf-8"),
+  );
+  const flagged = new Set(
+    plan.residual_flags.map((f: { segment_id: string }) => f.segment_id),
+  );
+  const legality = plan.results.find((r: { name: string }) => r.name === "legality");
+  const doubted = legality.measurements.find(
+    (m: { segment_id: string }) => m.segment_id.startsWith("s0") && !flagged.has(m.segment_id),
+  );
+  doubted.values.unverified = "foot_prohibited";
+  const stored = path.join(WORK_DIR, "doubted.json");
+  const sheet = path.join(WORK_DIR, "doubted.html");
+  writeFileSync(stored, JSON.stringify(plan));
+  exportSheet(stored, sheet);
+
+  // The page keeps its map to itself, so the class that makes it is watched instead.
+  await page.addInitScript(() => {
+    let held: any;
+    Object.defineProperty(window, "maplibregl", {
+      get: () => held,
+      set: (library) => {
+        held = {
+          ...library,
+          Map: class extends library.Map {
+            constructor(options: any) {
+              super(options);
+              (window as any).drawn = this;
+            }
+          },
+        };
+      },
+    });
+  });
+  await page.goto(pathToFileURL(sheet).href);
+  await expect(page.locator("#map.ready canvas.maplibregl-canvas")).toBeVisible();
+  const found = await page.waitForFunction(() => {
+    const map = (window as any).drawn;
+    const features = map.getLayer("unverified")
+      ? map.queryRenderedFeatures({ layers: ["unverified"] })
+      : [];
+    return features.length
+      ? {
+          text: features[0].properties.text,
+          dashes: map.getPaintProperty("unverified", "line-dasharray"),
+        }
+      : null;
+  });
+  const { text, dashes } = (await found.jsonValue())!;
+  expect(text).toContain(`${doubted.segment_id}: legality, unverified`);
+  expect(dashes).toHaveLength(2);
 });
 
 test("without scripts the drawing is the map", async ({ browser }) => {

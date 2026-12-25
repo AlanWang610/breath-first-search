@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import IntEnum
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -193,6 +193,11 @@ class ScorerResult(BaseModel):
     #: A `datetime` rather than a `bool` because `lighting` at 05:00 and at 19:00 are
     #: different answers, and a reader needs to know how stale rather than merely that it is.
     carried_from: datetime | None = None
+    #: The runner's own settings this was judged by, as `scorers.rests_on` names them. A pass
+    #: that would carry the result compares them with today's: a floor raised since is a
+    #: reason to ask again. Empty on a result that rests on none, that measured nothing, or
+    #: that was stored before results said.
+    judged_by: dict[str, Any] = Field(default_factory=dict)
     #: Set when this result was carried across a segmentation that **moved**, and says what
     #: survived the move. See `core.geo.segments.map_segments` and ADR 0032.
     #:

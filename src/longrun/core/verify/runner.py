@@ -162,8 +162,10 @@ def gpx_verify(
     claiming clearance it has not earned.
     """
     from longrun.core.plan.constraints import start_of
+    from longrun.core.plan.unverified import places, unverified
 
     scorer_results = results or []
+    legality = [r for r in scorer_results if r.name == "legality"]
     report = VerifyReport(
         results=[
             checks.check_1_valid_gpx(route),
@@ -171,7 +173,10 @@ def gpx_verify(
             checks.check_3_no_gaps(route),
             checks.check_4_elevation_sane(elevations, route),
             checks.check_5_no_illegal_ways(
-                _offenders_from(scorer_results, "legality", requires="osm_access_tags")
+                _offenders_from(scorer_results, "legality", requires="osm_access_tags"),
+                f"the line may be on a prohibited way at {places(doubted)}, or beside it"
+                if (doubted := unverified(legality, segments or []))
+                else None,
             ),
             checks.check_6_no_active_closures(
                 _offenders_from(scorer_results, "closures"),

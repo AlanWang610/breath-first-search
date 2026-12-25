@@ -39,6 +39,7 @@ if TYPE_CHECKING:  # pragma: no cover
 #: scorer's, and is kept when any of them is silent: a flag kept too long is a second look, and
 #: one dropped is a hazard.
 _READ_FROM: dict[str, tuple[str, ...]] = {
+    "place_note": ("place_notes",),
     "tunnel": ("osm_hazard_tags",),
     "bridge_no_walkway": ("osm_hazard_tags",),
     "rail_at_grade": ("rail_crossings",),
@@ -94,6 +95,10 @@ _GROUND: dict[str, tuple[str, ...]] = {
     "crew_road_access": ("road_m",),
 }
 
+
+#: Read from the runner's own files on every pass, and named only when there is something in
+#: them. One that is not named was taken back, which is an answer and not a silence.
+_ALWAYS_HEARD = frozenset({"place_notes"})
 
 #: Arrivals this close are one arrival: two scorers read one to different points of the line.
 _SAME_ARRIVAL = timedelta(minutes=5)
@@ -152,7 +157,7 @@ def heard(result: ScorerResult) -> set[str]:
     names = {name for e in entries for name in (*e.answered, *e.providers)}
     # The question as a whole is answered when nobody asked it is still silent.
     names |= {entry.subject for entry in entries if not entry.silent}
-    return names - {name for entry in result.coverage for name in entry.silent}
+    return (names | _ALWAYS_HEARD) - {name for e in result.coverage for name in e.silent}
 
 
 def _spoke(name: str, answered: Collection[str]) -> bool:

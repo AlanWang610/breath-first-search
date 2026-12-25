@@ -34,6 +34,11 @@
   var segments = data.segments.map(function (s) {
     return line(data.route.slice(s.from, s.to + 1), s);
   });
+  // Where nobody could say whether the line is on the way or beside it. Dashed, since it is
+  // neither flagged nor clear.
+  var unverified = data.unverified.map(function (s) {
+    return line(data.route.slice(s.from, s.to + 1), s);
+  });
   var options = data.options.map(function (o) {
     return line(o.points, o);
   });
@@ -54,6 +59,7 @@
         sources: {
           route: features([line(data.route)]),
           segments: features(segments),
+          unverified: features(unverified),
           options: features(options),
           places: features(
             data.places.map(function (p) {
@@ -90,6 +96,16 @@
             source: "segments",
             layout: { "line-cap": "round" },
             paint: { "line-color": ["get", "colour"], "line-width": 6 },
+          },
+          {
+            id: "unverified",
+            type: "line",
+            source: "unverified",
+            paint: {
+              "line-color": ["get", "colour"],
+              "line-width": 7,
+              "line-dasharray": [0.6, 0.8],
+            },
           },
           {
             id: "places",
@@ -165,7 +181,7 @@
     map.on("zoomend", thin);
   });
 
-  ["segments", "options", "places"].forEach(function (layer) {
+  ["segments", "unverified", "options", "places"].forEach(function (layer) {
     map.on("click", layer, function (event) {
       // `setText`, never HTML: a place's name is whatever somebody typed into a map.
       new maplibregl.Popup({ maxWidth: "280px" })
@@ -182,7 +198,7 @@
   });
 
   document.querySelectorAll("[data-segment]").forEach(function (element) {
-    var found = data.segments.filter(function (s) {
+    var found = data.segments.concat(data.unverified).filter(function (s) {
       return s.id === element.dataset.segment;
     })[0];
     if (!found) return;

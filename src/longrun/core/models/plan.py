@@ -272,6 +272,10 @@ class Plan(BaseModel):
     id: str
     request: PlanRequest
     route: Route
+    #: Whether a router drew every point of `route`, and so whether its crossings can be asked
+    #: of the nodes it shares with other ways (ADR 0090). The points say so while a plan is
+    #: made and lose it in the file; `None` is a plan stored before this was kept.
+    drawn_on_ways: bool | None = None
     segments: list[Segment] = Field(default_factory=list)
     results: list[ScorerResult] = Field(default_factory=list)
     etas: list[datetime] = Field(default_factory=list)

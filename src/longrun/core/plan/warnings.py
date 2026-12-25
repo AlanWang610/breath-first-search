@@ -18,6 +18,7 @@ from datetime import datetime
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import ScorerResult
+from longrun.core.plan.unverified import sentences, unverified
 
 #: What each jurisdiction-scoped source would have told the runner, in a reader's words.
 _ASKED: dict[str, str] = {
@@ -48,7 +49,12 @@ def explicit_warnings(
     results: Sequence[ScorerResult], segments: Sequence[Segment], coverage: CoverageManifest
 ) -> list[str]:
     """Everything a runner must be told that no flag can say, because no scorer measured it."""
-    return [*_old(results), *_sidewalks(results, segments), *_jurisdictions(coverage, results)]
+    return [
+        *_old(results),
+        *sentences(unverified(results, segments)),
+        *_sidewalks(results, segments),
+        *_jurisdictions(coverage, results),
+    ]
 
 
 def kept_line(result: ScorerResult) -> str | None:
@@ -156,4 +162,9 @@ def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
     ]
 
 
-__all__ = ["clock_change", "explicit_warnings", "next_day", "said_of_the_start"]
+__all__ = [
+    "clock_change",
+    "explicit_warnings",
+    "next_day",
+    "said_of_the_start",
+]

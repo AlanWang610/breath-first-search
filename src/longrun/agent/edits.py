@@ -58,6 +58,24 @@ def _drawn_by(plan: Plan, drawn: DrawnWith) -> Plan:
     )
 
 
+def todays_profile(stored: Plan, path: Path | None = None) -> PreferenceProfile:
+    """The runner's saved preferences as they stand, under what this plan asked for itself.
+
+    What a refresh scores against: "is this still true today" is asked of the runner as much
+    as of the weather, and what they said after a run since is part of it (ADR 0095). With
+    neither a profile nor a remark saved there is nothing newer than the plan's own.
+    """
+    from longrun.agent.loop import apply_each_override
+    from longrun.core.preferences.remarks import REMARKS_FILE, profile_in_use
+    from longrun.core.preferences.standing import standing_dir
+    from longrun.core.preferences.store import profile_path_from_env
+
+    kept = (path or profile_path_from_env(), standing_dir(path) / REMARKS_FILE)
+    if not any(each.exists() for each in kept):
+        return stored.profile
+    return apply_each_override(profile_in_use(path), stored.request.overrides)[0]
+
+
 def edit_request(path: Path, change: Callable[[Plan], tuple[Plan, str]], report: Report) -> Plan:
     """A gesture that changes only the request: lock, unlock, via, avoid.
 
@@ -204,10 +222,9 @@ def refresh(
 ) -> Plan:
     """Re-score a stored plan for a date, keeping its line (scope 7.8's `refresh_plan`).
 
-    `profile` re-scores it against another profile as well - the runner's own as it stands
-    now, after they stated something. A plan keeps the profile it was scored with, so a
-    preference saved beside the map would otherwise change nothing on it. Every scorer runs
-    in that case: a preference reaches severities the date does not.
+    Against the runner's floors, notes and preferences as they stand now, which re-runs the
+    scorers a change to one of them reaches. `profile` names another profile to use, and re-runs
+    them all.
     """
     from longrun.core.plan.refresh import rescore_plan
     from longrun.core.scorers.registry import SCORERS
@@ -215,14 +232,13 @@ def refresh(
 
     stored = load_plan(path)
     if profile is not None:
-        stored = stored.model_copy(update={"profile": profile})
         report("scoring against your profile as it stands now")
     with open_context(
         route=stored.route,
         root=settings.root,
         snapshot=stored.manifest.snapshot,
         start_at=start_at,
-        profile=stored.profile,
+        profile=profile if profile is not None else todays_profile(stored),
         offline=settings.offline,
         cache_path=settings.cache_path,
         utc_offset=stored.request.utc_offset_hours,
@@ -347,5 +363,6 @@ __all__ = [
     "refresh",
     "reroute",
     "rescore_into",
+    "todays_profile",
     "with_request",
 ]

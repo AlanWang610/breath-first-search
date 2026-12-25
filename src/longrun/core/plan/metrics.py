@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.models.geometry import LatLon
+from longrun.core.plan.unverified import UNVERIFIED
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -175,6 +176,18 @@ def acceptance_metrics(
 
     fraction = None if summary is None else summary.get("fraction_lts3_plus")
     count = None if summary is None else summary.get("lts4_count")
+
+    doubted = sum(
+        str(m.values.get(UNVERIFIED, "")).startswith("lts_")
+        for result in results
+        if result.name == "segment_hostility"
+        for m in result.measurements
+    )
+    if doubted:
+        notes.append(
+            f"not in the LTS figures: {doubted} segment(s) that may be on a road past the "
+            "traffic floor, or on the way beside it"
+        )
 
     detour: float | None = None
     if shortest_m is None:

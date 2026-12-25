@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from longrun.core.models.measurement import FlagKind, Tier
+from longrun.core.plan.unverified import sentences, unverified, unverified_in
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Segment
@@ -87,6 +88,7 @@ def explain_plan(plan: Plan, worst: int = 5) -> list[str]:
         ]
         lines.append(f"{len(flags)} flag(s): {', '.join(counts)}. The worst:")
         lines.extend(f"- {_flag_line(flag)}" for flag in _one_per_reason(flags)[:worst])
+    lines.extend(sentences(unverified_in(plan)))
     lines.extend(explain_close_calls(plan) if plan.trade_offs else [])
     if plan.verify is not None:
         lines.append(f"Verification: {plan.verify.summary()}.")
@@ -107,7 +109,9 @@ def explain_segment(plan: Plan, segment: Segment) -> list[str]:
     lines = [where]
     flags = _ranked(f for r in plan.results for f in r.flags if f.segment_id == segment.id)
     lines.extend(f"- {_flag_line(flag, name_segment=False)}" for flag in flags)
-    if not flags:
+    doubts = [each for each in unverified_in(plan) if segment.id in each.segment_ids]
+    lines.extend(f"- {each.line}" for each in doubts)
+    if not flags and not doubts:
         lines.append("Nothing is flagged here.")
     for lock in plan.request.locked:
         if lock.start_m < end and lock.end_m > start:
@@ -125,11 +129,12 @@ def explain_topic(plan: Plan, scorer: str, worst: int = 5) -> list[str]:
     name = scorer.replace("_", " ")
     if result is None:
         return [f"This plan holds no {name} result."]
-    lines: list[str] = []
+    doubts = unverified([result], plan.segments)
+    lines: list[str] = sentences(doubts)
     if result.flags:
         lines.append(f"{name}: {len(result.flags)} flag(s). The worst:")
         lines.extend(f"- {_flag_line(flag)}" for flag in result.worst(worst))
-    elif result.measurements:
+    elif result.measurements and not doubts:
         lines.append(f"{name}: measured, and nothing passed a threshold.")
     for entry in result.coverage:
         if not entry.checked:
