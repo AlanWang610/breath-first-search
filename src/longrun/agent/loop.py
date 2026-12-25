@@ -363,7 +363,7 @@ def _note_imagery(manifest: Manifest) -> None:
     call site looked at a tile, which stopped being true in M34 (ADR 0083). What is missing
     now is the model: this is only reached when nothing in this process can look at one.
     """
-    note = "step 8 skipped: no vision call site looks at imagery"
+    note = "step 8 skipped: no model is available to look at imagery"
     if note not in manifest.degradation:
         manifest.degradation.append(note)
 

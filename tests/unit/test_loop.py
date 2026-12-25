@@ -426,6 +426,20 @@ def test_a_reroute_records_the_line_it_left(tmp_path: Path, improving: None) -> 
     assert [(d.scorer, d.soft) for d in left.score_deltas] == [("segment_hostility", 1)]
 
 
+def test_a_line_nobody_scored_is_not_compared_with_one_somebody_did() -> None:
+    """A kept line with no scores made the one passed over read "+8 hard", as if it were worse."""
+    from longrun.core.plan.attempts import alternative
+
+    kept = ("alternative 1", _route(), [ScorerResult(name="segment_hostility")])
+    bent = _route().model_copy(
+        update={"points": [p.model_copy(update={"lat": p.lat + 0.001}) for p in _route().points]}
+    )
+    other = ("original", bent, [ScorerResult(name="segment_hostility", flags=[_flag("s00000")])])
+    option = alternative("B", kept, other)
+    assert option is not None and option.score_deltas == []
+    assert option.difference == "not scored on both lines: segment_hostility"
+
+
 def test_an_attempt_says_where_it_is_on_the_final_line(tmp_path: Path, improving: None) -> None:
     outcome = plan_route(
         _request(), _ctx(tmp_path), start_at=START, route=_route(), router=BendingRouter()
@@ -605,7 +619,9 @@ def test_the_imagery_step_is_reported_rather_than_skipped(tmp_path: Path, improv
     step that is not run and not mentioned is indistinguishable from one that found nothing."""
     outcome = plan_route(_request(), _ctx(tmp_path), start_at=START, route=_route())
 
-    assert any("step 8" in note for note in outcome.scratchpad.manifest.degradation)
+    # The blocker is the model: the call site exists (ADR 0083).
+    notes = [n for n in outcome.scratchpad.manifest.degradation if "step 8" in n]
+    assert notes == ["step 8 skipped: no model is available to look at imagery"]
 
 
 def test_the_spot_check_sees_the_flagged_segments_of_the_finished_line(
