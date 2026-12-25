@@ -130,6 +130,35 @@ def test_a_reload_replaces_a_feeds_row_rather_than_adding_one(conn: Any, tmp_pat
     assert versions == ["8"]
 
 
+def test_a_stop_a_new_version_lacks_goes_and_another_feeds_does_not(
+    conn: Any, tmp_path: Path
+) -> None:
+    """Five stops TriMet had closed still claimed 14 to 55 buses a weekday, with no departure."""
+
+    def stops() -> dict[str, str]:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT stop_key, name FROM {SCHEMA}.stops WHERE feed IN ('city', 'next')")
+            return dict(cur.fetchall())
+
+    old = _feed(tmp_path, "city", "1", 37.79)
+    load_gtfs(
+        conn,
+        REGION,
+        {"city": old, "next": _feed(tmp_path, "next", "1", 37.80)},
+        schema=SCHEMA,
+    )
+    assert set(stops()) == {"city:S1", "next:S1"}
+
+    # The new version serves S2 where the old one served S1.
+    new = tmp_path / "new.zip"
+    with zipfile.ZipFile(old) as before, zipfile.ZipFile(new, "w") as after:
+        for member in before.namelist():
+            text = before.read(member).decode()
+            after.writestr(member, text.replace("S1,", "S2,"))
+    load_gtfs(conn, REGION, {"city": new}, schema=SCHEMA)
+    assert stops() == {"city:S2": "city Stop", "next:S1": "next Stop"}
+
+
 def test_a_feeds_timetable_lands_by_service_and_a_reload_replaces_it(
     conn: Any, tmp_path: Path
 ) -> None:

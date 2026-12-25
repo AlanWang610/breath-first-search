@@ -1482,6 +1482,27 @@ def drop_feeds(
     return gone
 
 
+def drop_withdrawn_stops(
+    connection: Any, feed: str, kept: Collection[str], *, schema: str = "gtfs"
+) -> int:
+    """Remove a feed's stops that its new version does not have. The caller commits.
+
+    The timetable is replaced whole and the stops are upserted, so a stop an agency had closed
+    stayed, still claiming the buses it had: five of TriMet's did, with no departure at any. Only
+    this feed's rows are looked at. A stop another feed serves is that feed's own row.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass(%s)", (f"{schema}.stops",))
+        found = cursor.fetchone()
+        if not found or found[0] is None:
+            return 0
+        cursor.execute(
+            f"DELETE FROM {schema}.stops WHERE feed = %s AND NOT stop_key = ANY(%s)",
+            (feed, list(kept)),
+        )
+        return int(cursor.rowcount)
+
+
 #: What `load_timetable` replaces for a feed.
 TIMETABLE_TABLES = ("services", "service_dates", "stations", "departures", "routes")
 
@@ -1526,6 +1547,7 @@ def load_gtfs(
         timetable = load_timetable(connection, feed, path, schema=schema)
         record = replace(record, untimed_rows=timetable["untimed"])
         record_feed(connection, region, record, schema=schema)
+        withdrawn = drop_withdrawn_stops(connection, feed, list(frame["stop_key"]), schema=schema)
         counts[feed] = load_frame(
             connection,
             frame,
@@ -1541,6 +1563,7 @@ def load_gtfs(
                 f"  gtfs {feed}: {timetable['departures']:,} departure(s) from "
                 f"{timetable['trips']:,} trip(s), {timetable['services']} service(s), "
                 f"{timetable['untimed']} untimed, {timetable['scattered_trips']} scattered"
+                + (f", {withdrawn} stop(s) withdrawn" if withdrawn else "")
             )
     if counts:
         with connection.cursor() as cursor:
@@ -1568,6 +1591,7 @@ __all__ = [
     "added_service_days",
     "check_feed",
     "drop_feeds",
+    "drop_withdrawn_stops",
     "day_types_for",
     "Departure",
     "FeedTimetable",
