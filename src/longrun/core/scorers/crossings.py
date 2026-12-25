@@ -4,8 +4,11 @@ Scope 8.3 sets the thresholds: an unsignalized crossing of a secondary road is a
 flag, and an unsignalized crossing of a primary or trunk road posted above
 `CROSSING_HARD_SPEED_KPH` is a hard one — the same condition `gpx_verify` check 8 fails on.
 
-Three things this scorer refuses to do:
+Four things this scorer refuses to do:
 
+* **Leave out a road for being the one run along.** It is that only where the route is on it.
+  Which roads were crossed is asked of the ground, by which side the route was on and is on
+  next (`_roads`), and never of a way's id.
 * **Confuse a bridge with a crossing.** Two lines meeting in plan view have not met on the
   ground. A `bridge`, a `tunnel`, or differing `layer` tags on either side means the route
   passes over or under, and the intersection is discarded rather than reported as an
@@ -26,6 +29,8 @@ rather than something that outranks every comfort consideration on the route.
 
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -46,12 +51,14 @@ from longrun.core.preferences.floors import CROSSING_HARD_SPEED_KPH
 from longrun.core.routing.lts import parse_maxspeed
 from longrun.core.scorers._common import (
     ROUTE_SUMMARY_ID,
+    WAY_ID_COLUMN,
     WAYS_LAYER,
     RouteFrame,
     frame_tags_by_way,
     row_tags,
     segment_at,
 )
+from longrun.core.scorers._roads import ROAD_M, Meeting, Way, meetings
 from longrun.core.scorers.base import record_coverage, unavailable
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -85,6 +92,9 @@ SIGNAL_KINDS: tuple[str, ...] = ("traffic_signals", "crossing", "level_crossing"
 #: How close a signal node must be — along the route and away from it — to be this
 #: crossing's signal. Wider than an intersection is deep, narrower than a city block.
 SIGNAL_RADIUS_M = 30.0
+
+#: How far from the route a way is worth having, to say which side of it the route is on.
+SEARCH_M = 50.0
 
 #: Layer the signal-node query goes to.
 #:
@@ -151,6 +161,8 @@ def is_signalized(tags: dict[str, Any]) -> bool:
 def signal_positions(route: Route, ctx: ScorerContext, frame: RouteFrame) -> list[float] | None:
     """Distances along the route of signalized nodes, or None when nobody was asked.
 
+    One for each time the route goes by it: the signal is there on the way back too.
+
     None is the load-bearing return value: it is what stops an absent node layer from
     being read as an absence of signals (scope 12).
     """
@@ -168,25 +180,126 @@ def signal_positions(route: Route, ctx: ScorerContext, frame: RouteFrame) -> lis
         geometry = row.geometry
         if geometry is None or geometry.is_empty:
             continue
-        cum_m, offset_m = frame.locate(geometry.x, geometry.y)
-        if offset_m <= SIGNAL_RADIUS_M:
-            positions.append(cum_m)
+        positions += frame.going_by(geometry.x, geometry.y, SIGNAL_RADIUS_M)
     return positions
 
 
-def _intersection_points(route_line: Any, geometry: Any) -> list[Any]:
-    """Point components of an intersection.
+def _near(frame: Any, route: Route) -> Any:
+    """The rows of a ways frame with any of their line close to the route, one to a line."""
+    import numpy as np
+    import shapely
 
-    A LineString component means the route runs *along* the other way rather than across
-    it, and is dropped: that is a shared segment, which `segment_hostility` already scores.
+    if len(frame) == 0:
+        return frame
+    rows = frame[["geometry"]].reset_index(drop=True)
+    rows["row"] = np.arange(len(rows))
+    rows = rows.explode(index_parts=False)
+    rows = rows[rows.geometry.geom_type == "LineString"]
+    if len(rows) == 0:
+        return frame.iloc[:0]
+    # In degrees, and only to leave out what is nowhere near: `_roads` measures the rest.
+    widest = max(abs(point.lat) for point in route.points)
+    reach = SEARCH_M / (111_000.0 * max(math.cos(math.radians(widest)), 0.01))
+    at = shapely.points([(point.lon, point.lat) for point in route.points])
+    edges = shapely.linestrings(
+        np.stack([shapely.get_coordinates(at[:-1]), shapely.get_coordinates(at[1:])], axis=1)
+    )
+    _, hits = shapely.STRtree(rows.geometry.values).query(
+        edges, predicate="dwithin", distance=reach
+    )
+    rows = rows.iloc[np.unique(hits)]
+    near = frame.iloc[rows["row"].to_numpy()].reset_index(drop=True)
+    return near.set_geometry(rows.geometry.reset_index(drop=True))
+
+
+def _ways_run_along(
+    route: Route, segments: list[Segment], frame: RouteFrame, lines: Any, keys: list[int]
+) -> list[int | None]:
+    """Which way each edge of the route is on, from its segment or else from its place."""
+    import shapely
+
+    on: list[int | None] = [None] * (len(route.points) - 1)
+    for segment in segments:
+        if segment.way_id is not None:
+            for edge in range(segment.start_idx, min(segment.end_idx, len(on))):
+                on[edge] = int(segment.way_id)
+    unknown = [edge for edge, way in enumerate(on) if way is None]
+    if not unknown or not len(lines):
+        return on
+    middles = shapely.points((frame.xy[:-1][unknown] + frame.xy[1:][unknown]) / 2.0)
+    which, nearest = shapely.STRtree(lines).query_nearest(
+        middles, max_distance=ROAD_M, all_matches=False
+    )
+    for i, line in zip(which.tolist(), nearest.tolist(), strict=True):
+        on[unknown[i]] = keys[line]
+    return on
+
+
+@dataclass(frozen=True)
+class _Crossing:
+    """One place the route crosses a road at grade, and the road there."""
+
+    meeting: Meeting
+    tags: dict[str, Any]
+    speed_kph: float | None
+    code: str
+
+
+def _at_grade(
+    meeting: Meeting, rows: list[dict[str, Any]], on: list[dict[str, Any] | None]
+) -> _Crossing | None:
+    """A meeting with a road, as the worst of the ways that make the road up there.
+
+    None where the two pass at different heights. Not asked of a road the route is on: that
+    it is on a bridge says nothing about the route, which is on the bridge with it.
     """
-    if geometry is None or geometry.is_empty:
-        return []
-    shape = route_line.intersection(geometry)
-    if shape.is_empty:
-        return []
-    parts = list(getattr(shape, "geoms", [shape]))
-    return [p for p in parts if p.geom_type == "Point"]
+    found = []
+    for way in meeting.ways:
+        tags = rows[way]
+        if not meeting.own and all(grade_separated(route_tags, tags) for route_tags in on):
+            continue
+        speed_kph = parse_maxspeed(tags.get("maxspeed"))
+        code = classify(CLASS_RANK[_class(tags["highway"])], speed_kph)
+        found.append(_Crossing(meeting, tags, speed_kph, code))
+    return max(found, key=lambda each: SEVERITY_BY_CODE[each.code], default=None)
+
+
+def _tags_there(
+    meeting: Meeting, segment: Segment, keys: list[int], by_way: dict[int, dict[str, Any]]
+) -> list[dict[str, Any] | None]:
+    """What the route is on as it meets a road.
+
+    A point on a bridge can be nearest to the road under it. Matched to that, it says nothing
+    of how the route gets over, and the ways it is on at either side do.
+    """
+    road = {keys[i] for i in meeting.ways}
+    way = None if segment.way_id is None else int(segment.way_id)
+    if way in road:
+        return [by_way.get(beside) for beside in meeting.beside if beside not in road] or [None]
+    return [None if way is None else by_way.get(way)]
+
+
+def _keys(frame: Any) -> list[int]:
+    """The id of each row's way. A layer that does not number its ways still has them, and each
+    is known by its row."""
+    if WAY_ID_COLUMN not in frame.columns:
+        return [-1 - row for row in range(len(frame))]
+    return [
+        -1 - row if way_id is None or way_id != way_id else int(way_id)
+        for row, way_id in enumerate(frame[WAY_ID_COLUMN])
+    ]
+
+
+def _classes(frame: Any) -> list[str]:
+    return [_class(value) for value in frame["highway"]] if "highway" in frame.columns else []
+
+
+def _class(highway: Any) -> str:
+    return str(highway).strip().lower()
+
+
+def _is_reported(road_class: str) -> bool:
+    return CLASS_RANK.get(road_class, 0) >= MIN_REPORTED_RANK
 
 
 def classify(rank: int, speed_kph: float | None, floor_kph: float = CROSSING_HARD_SPEED_KPH) -> str:
@@ -208,14 +321,28 @@ def crossings(
 ) -> ScorerResult:
     """At-grade crossings of roads at or above secondary, with count per km (scope 7.2)."""
     try:
-        frame = ctx.layers.lines_crossing(route, WAYS_LAYER)
+        frame = ctx.layers.ways_in_corridor(corridor(route, buffer_m=SEARCH_M))
     except LayerNotFound:
         return unavailable(name, "no ways layer: crossings not established")
 
     route_frame = RouteFrame(route)
-    route_line = wgs84_line(route)
-    by_way = frame_tags_by_way(frame)
-    own_way_ids = {int(s.way_id) for s in segments if s.way_id is not None}
+    near = _near(frame, route)
+    lines = route_frame.local(near.geometry.values)
+    keys = _keys(near)
+    on_way = _ways_run_along(route, segments, route_frame, lines, keys)
+    run_along = set(on_way)
+    by_way = frame_tags_by_way(near[[key in run_along for key in keys]])
+    roads = [i for i, road_class in enumerate(_classes(near)) if _is_reported(road_class)]
+    road_keys = [keys[i] for i in roads]
+    road_tags = [row_tags(row) for _, row in near.iloc[roads].iterrows()]
+    met = meetings(
+        route_frame,
+        [
+            Way(lines[i], keys[i], tags.get("name"))
+            for i, tags in zip(roads, road_tags, strict=True)
+        ],
+        on_way,
+    )
     signals = signal_positions(route, ctx, route_frame)
 
     counts: dict[str, int] = {s.id: 0 for s in segments}
@@ -225,54 +352,48 @@ def crossings(
     total = 0
     separated = 0
 
-    for _, row in frame.iterrows():
-        tags = row_tags(row)
-        way_id = tags.get("way_id")
-        if way_id is not None and int(way_id) in own_way_ids:
+    for meeting in met:
+        segment = segment_at(segments, meeting.cum_m)
+        if segment is None:
             continue
-        rank = CLASS_RANK.get(str(tags.get("highway", "")).strip().lower())
-        if rank is None or rank < MIN_REPORTED_RANK:
+        crossing = _at_grade(meeting, road_tags, _tags_there(meeting, segment, road_keys, by_way))
+        if crossing is None:
+            separated += 1
             continue
 
-        speed_kph = parse_maxspeed(tags.get("maxspeed"))
-        for point in _intersection_points(route_line, row.geometry):
-            cum_m, _ = route_frame.locate(point.x, point.y)
-            segment = segment_at(segments, cum_m)
-            if segment is None:
-                continue
-            route_tags = by_way.get(int(segment.way_id)) if segment.way_id is not None else None
-            if grade_separated(route_tags, tags):
-                separated += 1
-                continue
+        total += 1
+        counts[segment.id] += 1
 
-            total += 1
-            counts[segment.id] += 1
+        if signals is None:
+            unknown_signal.add(segment.id)
+            continue
+        # Someone following a road can cross it at any signal on the stretch they follow. Going
+        # by twice, they have to have one each time.
+        if all(
+            any(first - SIGNAL_RADIUS_M <= at <= last + SIGNAL_RADIUS_M for at in signals)
+            for first, last in meeting.within_m
+        ):
+            continue
 
-            if signals is None:
-                unknown_signal.add(segment.id)
-                continue
-            if any(abs(position - cum_m) <= SIGNAL_RADIUS_M for position in signals):
-                continue
-
-            unsignalized[segment.id] += 1
-            code = classify(rank, speed_kph)
-            hard = code == "unsignalized_primary_crossing"
-            result.flags.append(
-                Flag(
-                    scorer=name,
-                    segment_id=segment.id,
-                    kind=FlagKind.HARD if hard else FlagKind.SOFT,
-                    tier=Tier.SAFETY if hard else Tier.COMFORT,
-                    severity=SEVERITY_BY_CODE[code],
-                    reason_code=code,
-                    detail=(
-                        f"unsignalized crossing of {tags.get('highway')} at "
-                        f"{cum_m / 1000:.2f} km"
-                        + (f", posted {speed_kph:.0f} kph" if speed_kph is not None else "")
-                    ),
-                    ground_m=route_frame.passes(point.x, point.y),
-                )
+        unsignalized[segment.id] += 1
+        hard = crossing.code == "unsignalized_primary_crossing"
+        speed_kph = crossing.speed_kph
+        result.flags.append(
+            Flag(
+                scorer=name,
+                segment_id=segment.id,
+                kind=FlagKind.HARD if hard else FlagKind.SOFT,
+                tier=Tier.SAFETY if hard else Tier.COMFORT,
+                severity=SEVERITY_BY_CODE[crossing.code],
+                reason_code=crossing.code,
+                detail=(
+                    f"unsignalized crossing of {crossing.tags.get('highway')} at "
+                    f"{meeting.cum_m / 1000:.2f} km"
+                    + (f", posted {speed_kph:.0f} kph" if speed_kph is not None else "")
+                ),
+                ground_m=route_frame.passes_at(meeting.x, meeting.y),
             )
+        )
 
     for segment in segments:
         unknown = segment.id in unknown_signal

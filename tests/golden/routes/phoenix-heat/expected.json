@@ -447,7 +447,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "0824d6654b7199ec8a54a5217a3e3d25928076eb31d40ede21b396098aa2acb8",
+  "measurements_sha256": "de3ac21cdb05eac0b90f1c39516da83c5a828254074d852681c9428124da0c56",
   "pacing": {
     "duration_s": 1884.2,
     "finish": "2026-07-15T12:31:24"
@@ -2133,7 +2133,7 @@
       "summary": {
         "crossings": 9,
         "crossings_per_km": 1.735,
-        "grade_separated": 6,
+        "grade_separated": 7,
         "signals_checked": true,
         "unsignalized": 0
       },

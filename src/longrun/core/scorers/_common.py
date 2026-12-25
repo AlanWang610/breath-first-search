@@ -132,15 +132,34 @@ class RouteFrame:
         self.line = LineString(list(zip(xs, ys, strict=True)))
         self.length_m = route.length_m
         self._scale = self.length_m / self.line.length if self.line.length > 0 else 1.0
-        here = np.column_stack([xs, ys])
-        self._edges = shapely.linestrings(np.stack([here[:-1], here[1:]], axis=1))
-        self._cum = [point.cum_dist_m for point in route.points]
+        #: Each point of the route in metres east and north, and how far along it is.
+        self.xy = np.column_stack([xs, ys])
+        self.cum = [point.cum_dist_m for point in route.points]
+        self._edges = shapely.linestrings(np.stack([self.xy[:-1], self.xy[1:]], axis=1))
 
     def locate(self, lon: float, lat: float) -> tuple[float, float]:
         """`(cum_dist_m of the nearest point on the route, perpendicular distance in m)`."""
         x, y = self._to_local.transform(lon, lat)
         point = Point(x, y)
         return self.line.project(point) * self._scale, self.line.distance(point)
+
+    def going_by(self, lon: float, lat: float, within_m: float) -> list[float]:
+        """`locate`, once for each time the route comes within `within_m` of the place."""
+        import numpy as np
+        import shapely
+
+        point = Point(*self._to_local.transform(lon, lat))
+        near = []
+        for edge in np.flatnonzero(shapely.dwithin(self._edges, point, within_m)):
+            part = self._edges[edge].project(point, normalized=True)
+            cum_m = float(self.cum[edge] + part * (self.cum[edge + 1] - self.cum[edge]))
+            near.append((self._edges[edge].distance(point), cum_m))
+        if not near:
+            return []
+        # The circle `_beside` draws has corners, and a line just within reach can miss it.
+        passes = self._beside(point, within_m * 1.02)
+        each = ([one for one in near if a - 0.1 <= one[1] <= b + 0.1] for a, b in passes)
+        return [min(found)[1] for found in each if found]
 
     def locate_path(self, coords: list[tuple[float, float]]) -> tuple[float, float]:
         """The same, for a whole (lon, lat) path rather than one point.
@@ -168,10 +187,12 @@ class RouteFrame:
         an intersection, and both ways are run. Inside an area is within it. Distances are the
         route's own `cum_dist_m`, point by point.
         """
+        return self._beside(self._local_shape(geometry), within_m)
+
+    def _beside(self, shape: Any, within_m: float) -> tuple[Span, ...]:
         import numpy as np
         import shapely
 
-        shape = self._local_shape(geometry)
         if shape is None or shape.is_empty:
             return ()
         at = np.flatnonzero(shapely.dwithin(self._edges, shape, within_m))
@@ -182,7 +203,7 @@ class RouteFrame:
         for part, edge in zip(parts, at[which], strict=True):
             if part.is_empty:
                 continue
-            line, start, end = self._edges[edge], self._cum[edge], self._cum[edge + 1]
+            line, start, end = self._edges[edge], self.cum[edge], self.cum[edge + 1]
             ends = [
                 line.project(Point(c), normalized=True) for c in (part.coords[0], part.coords[-1])
             ]
@@ -197,21 +218,30 @@ class RouteFrame:
         """`beside` for one place: a few metres of the line each time it goes by."""
         return self.beside({"type": "Point", "coordinates": [lon, lat]}, within_m)
 
+    def passes_at(self, x: float, y: float, within_m: float = PLACE_M) -> tuple[Span, ...]:
+        """`passes`, for a place in the route's own metres."""
+        return self._beside(Point(x, y), within_m)
+
+    def local(self, geometry: Any) -> Any:
+        """A WGS84 shape in the route's own metres, flat."""
+        import numpy as np
+        import shapely
+
+        return shapely.transform(
+            shapely.force_2d(geometry),
+            lambda points: np.column_stack(self._to_local.transform(points[:, 0], points[:, 1])),
+        )
+
     def around(self, geometry: dict[str, Any]) -> bool:
         """Whether the whole route is inside an area, and so near no part of its edge."""
         shape = self._local_shape(geometry)
         return shape is not None and shape.area > 0 and bool(shape.contains(self.line))
 
     def _local_shape(self, geometry: dict[str, Any]) -> Any:
-        import numpy as np
         import shapely
 
-        def local(points: Any) -> Any:
-            return np.column_stack(self._to_local.transform(points[:, 0], points[:, 1]))
-
         try:
-            shape = shapely.force_2d(shapely.geometry.shape(geometry))
-            return shapely.make_valid(shapely.transform(shape, local))
+            return shapely.make_valid(self.local(shapely.geometry.shape(geometry)))
         except (AttributeError, KeyError, TypeError, ValueError, shapely.errors.ShapelyError):
             return None  # what a feed calls a geometry is not always one
 

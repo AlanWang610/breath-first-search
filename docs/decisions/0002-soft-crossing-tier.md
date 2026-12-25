@@ -49,3 +49,35 @@ lexicographic argument, because it would flag the accumulation rather than the i
 crossing. If the eval set in M6 shows runners rejecting routes that this arbitration
 accepts, and the rejections cluster on crossing-dense routes, build that. Do not simply
 move the tier.
+
+## Addendum, 2026-12-25: what counts as crossing a road
+
+Scope 7.2 asks for the crossings "of roads above a class threshold" and does not say what is one
+when the route also runs along the road. `crossings` left out every road any segment was matched
+to. A route that ran a block of a primary was then not told of crossing it later, and nor was one
+with a single point snapped to the primary at the junction, as `repair`, which matches each
+point to the nearest way, often does. Check 8 passed over both.
+
+**A route has crossed a road when it was on one side of it and is next on the other**
+(`core/scorers/_roads.py`).
+
+* On the road is neither side. Coming on from the left, following it and going off to the right
+  is one crossing, placed where it goes off. Going off to the left again is none. A route that
+  starts on a road has not crossed it by leaving.
+* A road is its ways joined end to end, so a change of way id in mid-block changes nothing. The
+  two carriageways of one are two roads. Passing the end of a road crosses its mouth.
+* A road followed can be crossed at any signal along the stretch, and counts as signalized when
+  there is one. Which side of the street to run on is not something the plan can tell a runner,
+  so this is the hopeful reading; the other is a hard flag on every arterial with a signal at the
+  first corner and none at the last.
+* A road split into two ways at a junction is crossed once there. It used to be counted twice.
+
+On 26 round trips drawn by the router (276 km, seeds in the result of task 50) this found 369
+crossings where there had been 328: 70 new and 29 gone. Matched by nearest way, as `repair`
+does, it found 378 where there had been 307. On those lines redrawn with the drift of a
+recording the old rule missed 189 of the 369, and this one 20.
+
+What it can still get wrong: a line that wanders over the centre of a road it was not matched to
+is counted each time. A road that bends back on itself inside 40 m is two roads, so a route that
+follows it round such a bend and goes off to the other side is not counted. A point on the ground
+matched to a viaduct over it is taken to be on the viaduct.

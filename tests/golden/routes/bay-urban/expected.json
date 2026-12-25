@@ -573,7 +573,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "ef5d608440c566251599059813628b2f5c717c0aaf1e6807541f5085b05f8d01",
+  "measurements_sha256": "8c35956c1ffee6cc94d5f49e80f70b9559491e3c1108f56cf4e29e3c2b67bf3b",
   "pacing": {
     "duration_s": 765.6,
     "finish": "2026-09-12T17:42:45"
@@ -1029,8 +1029,8 @@
       "mean_confidence": 1.0,
       "measured_segments": 52,
       "summary": {
-        "crossings": 1,
-        "crossings_per_km": 0.493,
+        "crossings": 4,
+        "crossings_per_km": 1.974,
         "grade_separated": 0,
         "signals_checked": true,
         "unsignalized": 0
