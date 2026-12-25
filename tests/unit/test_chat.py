@@ -438,7 +438,8 @@ def test_a_router_that_is_down_is_not_a_stretch_with_no_way_round(
     assert "could not be asked" in said(RouterUnavailable("connection refused"))
     assert "offline" in said(CacheMiss("graphhopper.route", "0" * 64, "static"))
     here = LatLon(lat=39.0, lon=-94.6)
-    assert "no other line was found" in said(NoRouteError(here, here))
+    # The line runs there already, so this is a router on another city's graph.
+    assert "does not know the ground" in said(NoRouteError(here, here))
 
 
 # --- explanations ----------------------------------------------------------------------

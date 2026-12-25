@@ -922,8 +922,13 @@ def router_offers(path: Path, settings: ToolSettings) -> Offers:
         try:
             with open_router([points[0], points[-1]], plan, settings, lambda _: None) as router:
                 lines = lines_past(plan, start_m, end_m, router)
-        except (RouterUnavailable, NoRouteError) as exc:
+        except RouterUnavailable as exc:
             raise CannotDo(f"The router could not be asked for another line: {exc}.") from exc
+        except NoRouteError as exc:
+            raise CannotDo(
+                "The router does not know the ground the line is on, so it cannot say whether "
+                f"there is another way: {exc}."
+            ) from exc
         except CacheMiss as exc:
             raise CannotDo(
                 "The router cannot be asked for another line offline, and none is recorded for "
