@@ -428,7 +428,9 @@ def _named(target: dict[str, Any]) -> str:
         why = (
             f"PAD-US has {len(found)} managers there: {', '.join(found)}"
             if named
-            else "PAD-US names no manager there, or its region was loaded before the name was read"
+            else "PAD-US names no manager for it, or its region was loaded before the name was read"
+            if found
+            else f"PAD-US has no park called {target.get('name')} there"
         )
     typer.echo(f"{was} names every such manager in the state, and {why}", err=True)
     return was

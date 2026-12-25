@@ -60,15 +60,23 @@ HTTP_TIMEOUT_S = 20.0
 #: How many bytes of a WZDx feed are read before it is refused (M18, `adapters.http`).
 MAX_FEED_BYTES = 32 * 1024 * 1024
 
-#: How long ago one publisher of a shared feed may last have sent it anything, by the feed's own
-#: `update_date` for it, and still speak for its own streets.
+#: How long ago a feed may last have been updated, by its own `update_date`, and its silence still
+#: be news. The same for each publisher of a shared feed, by the feed's date for it, where a
+#: town's own streets are that publisher's word.
 #:
 #: Maricopa County's feed has ten. On 2026-12-25 eight had been updated within three days, over
 #: Christmas; Peoria's date was a year old and Tempe's two, and neither had a record in force. A
 #: fortnight is several times the longest quiet spell of one that is alive, and a city with
 #: street works and none begun, changed or ended in it is rare. Too short costs a skipped check
-#: and too long a check passed over streets nobody has reported on, so it errs short.
+#: and too long a check passed over streets nobody has reported on, so it errs short. All 19 feeds
+#: that need no key were dated that day or the one before, as whole feeds.
+#:
+#: Not for the dates a state's feed gives its own sources: Washington's are of 2022 and 2025 and
+#: Illinois's of a midnight in January, over records changed this month.
 SOURCE_LAPSES_AFTER = timedelta(days=14)
+
+#: How far ahead of the clock here a feed's date may be: a date with no zone can be a day out.
+AHEAD_AT_MOST = timedelta(days=1)
 
 
 def wzdx_args(adapter: str, day: date | str) -> dict[str, Any]:
@@ -121,10 +129,8 @@ def fetch_feed(
         payload = fetch(ctx.cache, f"adapter.{adapter}", wzdx_args(adapter, day), day, produce)
     except Exception as exc:  # noqa: BLE001 - a feed that is down is a reason, not a crash
         return AdapterResult(reason=describe(exc), source_url=url)
-    result = _result(payload, url, kind, spec)
-    if not sources:
-        return result
-    return replace(result, lapsed=lapsed(payload, sources, _read_at(ctx.cache, adapter, day)))
+    dated = _dated(payload, sources, _read_at(ctx.cache, adapter, day))
+    return replace(_result(payload, url, kind, spec), **dated)
 
 
 def _read_at(cache: Any, adapter: str, day: date) -> datetime | None:
@@ -139,34 +145,55 @@ def _read_at(cache: Any, adapter: str, day: date) -> datetime | None:
     )
 
 
-def lapsed(
-    payload: Any, sources: Mapping[str, tuple[str, ...]], read_at: datetime | None
-) -> dict[str, str]:
-    """The places whose own source in a shared feed has stopped sending, and since when.
-
-    Held against when the feed was read, so that one frozen whole is seen as well, or against
-    the feed's own date where nobody kept that. A source with no date is taken at the feed's
-    word: `update_date` is optional, and a feed that leaves it out has not said it is old.
-    """
+def _dated(
+    payload: Any, sources: Mapping[str, tuple[str, ...]] | None, read_at: datetime | None
+) -> dict[str, Any]:
+    """What a feed's own dates say of it, as the fields of an `AdapterResult`."""
     info: dict[str, Any] = next(
         (payload[k] for k in ENVELOPE_KEYS if isinstance(payload.get(k), dict)), {}
     )
-    asked = read_at or parse_timestamp(info.get("update_date")) or datetime.now(UTC)
+    # Against when it was read and not against today, for one replayed or kept.
+    asked = (read_at or datetime.now(UTC)).replace(tzinfo=None)
+    return {
+        "stopped": _not_recent(info.get("update_date"), asked, "it was last updated"),
+        "lapsed": lapsed(info, sources or {}, asked),
+    }
+
+
+def lapsed(
+    info: dict[str, Any], sources: Mapping[str, tuple[str, ...]], asked: datetime
+) -> dict[str, str]:
+    """The places whose own source in a shared feed has stopped sending, and since when."""
     listed = info.get("data_sources")
     named = {
-        str(each.get("data_source_id")): parse_timestamp(each.get("update_date"))
+        str(each.get("data_source_id")): each.get("update_date")
         for each in (listed if isinstance(listed, list) else [])
         if isinstance(each, dict)
     }
     out: dict[str, str] = {}
     for place, wanted in sources.items():
         if missing := [name for name in wanted if name not in named]:
-            out[place] = f"no longer sent to this feed as {', '.join(missing)}"
+            out[place] = f"they are no longer sent to this feed as {', '.join(missing)}"
             continue
-        last = min((when for name in wanted if (when := named[name])), default=None)
-        if last is not None and asked.replace(tzinfo=None) - last > SOURCE_LAPSES_AFTER:
-            out[place] = f"last sent to this feed on {last:%Y-%m-%d}"
+        for name in wanted:
+            if why := _not_recent(named[name], asked, "they were last sent"):
+                out[place] = why
     return out
+
+
+def _not_recent(value: Any, asked: datetime, last: str) -> str | None:
+    """Why a feed's date is not a recent one, or `None` for one that is.
+
+    One it does not give, or gives in a way nobody can read, says nothing of when. Nor does one
+    in the future, past what two clocks can differ by.
+    """
+    when = parse_timestamp(value)
+    if when is None:
+        given = f"in a way nobody can read ({str(value)[:20]})" if value else "nowhere"
+        return f"the feed says {given} when {last}"
+    if when - asked > AHEAD_AT_MOST or asked - when > SOURCE_LAPSES_AFTER:
+        return f"{last} on {when:%Y-%m-%d}"
+    return None
 
 
 def replay_or_refuse(
@@ -194,7 +221,8 @@ def replay_or_refuse(
         return AdapterResult(reason=describe(exc), source_url=url)
     if payload is None:
         return AdapterResult(reason=key.missing_reason(), source_url=url, key_missing=True)
-    return _result(payload, url, kind, spec)
+    dated = _dated(payload, None, _read_at(ctx.cache, adapter, day))
+    return replace(_result(payload, url, kind, spec), **dated)
 
 
 def _result(payload: Any, url: str, kind: FeatureKind, spec: Spec = "wzdx") -> AdapterResult:

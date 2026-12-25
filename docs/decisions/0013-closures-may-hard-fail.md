@@ -197,22 +197,48 @@ coverage skips, whether the part is a jurisdiction, a feed, or whose roads were 
 Merriam`. [ADR 0120](0120-a-closure-source-says-whose-roads-it-covers.md) has how
 a source says what it covers.
 
-## Addendum, 2026-12-25: a road shut along the line, by a source that may not fail it
+## Addendum, 2026-12-25: a road shut along the line, by a record that may not fail it
 
-Gate 5 says whose word may fail a route, and a city's portal is not among them. It stays. But check 6
-passed as well. On 28 December, North 12th Street in Kansas City, Kansas is shut from 30 November to 11
-January, by the Unified Government's own layer. A line along it had that as one soft flag among others,
-and `no closure on this line` beside it.
+Gates 4 and 5 say what may fail a route, and a city's portal and a closure of more than half a year may
+not. They stay. But check 6 passed as well. On 28 December, North 12th Street in Kansas City, Kansas is
+shut from 30 November to 11 January, by the Unified Government's own layer. A line along it had that as
+one soft flag among others, and `no closure on this line` beside it. Three of the layer's seven full
+closures in force that day run for longer than 180 days.
 
-**Where a closure clears the first four gates and not the fifth, check 6 is `skipped` and names it**:
-what is closed, from when to when, and by whose word. It is neither a failure, which gate 5 forbids, nor
-a pass, which would be false. The check was made and could not be settled, so a plan with it has not
-passed. A hard closure still fails first.
+**Where a closure clears the first three gates and not the last two, check 6 is `skipped` and names it**:
+where on the line, what is closed, from when to when, how long it will have been shut when the runner
+gets there, and by whose word. An open-ended one and one with no dates are among them. It is neither a
+failure, which gates 4 and 5 forbid, nor a pass, which would be false. The check was made and could not
+be settled, so a plan with it has not passed. A hard closure still fails first.
 
-**The runner is told in a warning**, with where along the line it is. The flag is soft and its code is
-`closed_on_the_line`, so that it is not lost among closures near the route. A cross-street, a lane, a
-standing condition and a window the run misses fail an earlier gate and are as they were.
+**The runner is told in a warning**, in the same words. How old it is lets them judge: a street shut for a
+year may be open, or gone. The flag is soft and its code is `closed_on_the_line`, so that it is not lost
+among closures near the route. One closure that two sources give in the same words is said once.
 
 **And a park beside the line does not count.** A place that no source answers for skips the check when
 the line is in it. The managers of parks within 500 m are asked too, and one whose parks the line only
 goes past is a coverage line and no more.
+
+## Addendum, 2026-12-25: gate 2 is judged piece by piece
+
+Gate 2 compared one bearing of the route with one of the closure, at the one place where they came
+nearest. A run 138 m up that same North 12th Street that then turned off it crossed the closure's line at
+the corner, and it was the next street's bearing that was compared: a cross-street, and check 6 passed. So
+did a state's tier-1 feed, on a run 880 m along a shut street, and an L-shaped closure exactly under an
+L-shaped run. Missouri has 270 m of Benton Boulevard shut for a bridge, and a run from one end of that to
+the other was read as crossing it: where the two come nearest, the line crosses the street for 12 m.
+
+**The two are compared every 2 m, wherever they are within 20 m of each other** (`_alongside.py`): the way
+the line goes there against the way the nearest piece of the closure does, within the same 30°. Either may
+turn at the place, so the way to it and the way from it are both tried.
+
+* **Less than 30 m of that is a crossing.** A run over a staggered crossroads is on the shut street for as
+  long as the stagger, and gets across. A closure shorter than that is on the line when half of it is.
+* **Past the end of a closure is not along it.** One that begins where the run ends, or where it turns off,
+  was "along" it, and a tier-1 feed would have failed a line that is on none of it.
+* **An area is run along inside it**, except for a strip crossed from side to side, which is how a city draws
+  a carriageway. Beside a closed park is not in it.
+* **When it is met is where the runner first goes along it**, and the second time, where it is shut only
+  then. It was wherever the two came nearest, which could be the far end.
+
+A closure given as one point is as it was: placed, and never along the line.

@@ -760,10 +760,17 @@ class _Reach(NamedTuple):
 def _reach(jurisdiction: Jurisdiction, results: list[tuple[Adapter, AdapterResult]]) -> _Reach:
     """What the closure sources that answered for a body say they cover of it (ADR 0120)."""
     where = jurisdiction.id
+    old = {a.name: r.stopped for a, r in results if r.stopped and not _leaves_out(a)}
+    since = next((r.lapsed[where] for _, r in results if where in r.lapsed), None) or next(
+        (old[a.name] for a, _ in results if a.name in old and where in own_roads_of(a)), None
+    )
+    if old and len(old) == len(results):
+        limit = "only a feed not known to be current"
+        return _Reach(False, limit, f"{limit}: {next(iter(old.values()))}")
+    results = [(a, r) for a, r in results if a.name not in old]
     if any(answers_for_own_roads(a, where) and where not in r.lapsed for a, r in results):
         return _Reach(own=True)
     answered = [a for a, _ in results]
-    since = next((r.lapsed[where] for _, r in results if where in r.lapsed), None)
     mine = [covers_of(a) for a, r in results if where in own_roads_of(a) and where not in r.lapsed]
     if partial := [covers.without for covers in mine if covers and covers.without]:
         limit = f"only some closures ({'; '.join(dict.fromkeys(partial))})"
@@ -778,8 +785,15 @@ def _reach(jurisdiction: Jurisdiction, results: list[tuple[Adapter, AdapterResul
         False,
         limit,
         f"{limit.rstrip(',')}: its own {_ROADS[jurisdiction.level]} "
-        + (f"are out of date, {since}" if since else "were not looked up"),
+        + (f"are not known to be current: {since}" if since else "were not looked up"),
     )
+
+
+def _leaves_out(adapter: Adapter) -> bool:
+    """Whether a source says of itself that it is not whole. It clears nothing already, and that is
+    the better reason: nobody keeps the date of the parks' own feed, and its records are current."""
+    covers = covers_of(adapter)
+    return covers is not None and covers.without is not None
 
 
 def _clipped(result: AdapterResult, polygon: Any) -> AdapterResult:

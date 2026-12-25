@@ -284,8 +284,9 @@ def check_6_no_active_closures(
     reporting `passed` there is the vacuous pass this check exists to avoid. Nor has one where
     a feed that covers it gave no answer: `unanswered` is what was not heard, and from whom.
 
-    `shut` is what a source that may not fail a route says is closed along the line during the
-    run. It does not fail the check, and the check does not pass over it.
+    `shut` is what is closed along the line during the run by a record that may not fail a route:
+    a city portal's, or one of more than half a year or with no end. It does not fail the check,
+    and the check does not pass over it.
     """
     if closure_offenders:
         return _result(6, "no_active_closures", list(closure_offenders))
@@ -295,7 +296,7 @@ def check_6_no_active_closures(
         how = "every closure" if closure_offenders is not None else "any closure"
         short = f"not checked for {how}: {'; '.join(unanswered)}"
     if shut:
-        said = f"closed on this line, by a source that may not fail it: {'; '.join(shut)}"
+        said = f"closed on this line, by a record that may not fail it: {'; '.join(shut)}"
         found = _skip(6, "no_active_closures", f"{said}. Also {short}" if short else said)
         return found.model_copy(update={"undecided": True})
     if short:

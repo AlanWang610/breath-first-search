@@ -103,6 +103,9 @@ class AdapterResult:
     #: Whose own roads this answer does not have after all, by jurisdiction id, and since when:
     #: a city that has stopped sending to a feed several publishers share (ADR 0120).
     lapsed: dict[str, str] = field(default_factory=dict)
+    #: Since when the whole source has stood still, by its own date. What it has is still shown,
+    #: and that it has nothing for a place is no news of anywhere.
+    stopped: str | None = None
 
     @property
     def answered(self) -> bool:
