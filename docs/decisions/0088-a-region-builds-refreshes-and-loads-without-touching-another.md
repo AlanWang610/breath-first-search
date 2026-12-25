@@ -190,6 +190,8 @@ and Boston, 11 crossings would have become hard, at ten places. Looked at one by
 * **Four were the right street, in Boston and Cambridge, at 30 or 35.** Where two of those streets do
   have a sign, further along, it says 25. The state's record is behind the cities' limits: of 198
   primary ways there signed at 40 km/h or less, HPMS has 188 above it.
+  A sign of 25 mph is 40.2 km/h, just over scope 8.3's 40, so with the signs mapped these would be
+  hard crossings all the same. The flag would be right and the speed on it wrong.
 * One looked right.
 
 Matching by name would not sort them: neither California nor Arizona names its sections usably.
