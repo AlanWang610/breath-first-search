@@ -303,3 +303,39 @@ def test_a_feed_is_waited_for_through_two_passes_that_could_not_ask_it(
     assert _six(plan) == "skipped", "the city has not been heard since"
     city.up = True
     assert _six(desk.again(plan)) == "passed"
+
+
+def _as_main_stored(plan: Plan) -> Plan:
+    """A plan from before a flag named its sources and an answer named its adapters."""
+    plan = Plan.model_validate_json(plan.model_dump_json())
+    for result in plan.results:
+        unnamed: dict[str, Any] = {"sources": (), "about": None, "ground_m": ()}
+        result.flags = [f.model_copy(update=unnamed) for f in result.flags]
+        result.coverage = [
+            c.model_copy(update={"answered": (), "silent": ()}) for c in result.coverage
+        ]
+    return plan
+
+
+@pytest.mark.parametrize("quiet", [0, 1])
+@pytest.mark.parametrize("starts", [100.0, 120.0])
+def test_a_flag_stored_without_a_source_waits_for_the_feed_that_is_down(
+    tmp_path: Path, quiet: int, starts: float
+) -> None:
+    """Another feed's record that reads the same is not the silent one's word (review 47)."""
+    feeds = [
+        Feed("city.sf", SF, [_shut((100, 0), (900, 0), detail="water main")]),
+        Feed("wzdx.state", CA, [_shut((starts, 0), (900, 0), detail="water main")]),
+    ]
+    desk = Desk(tmp_path, *feeds)
+    plan = _as_main_stored(desk.first(_route(_along(0, 1600))))
+
+    feeds[quiet].up = False
+    plan = desk.again(plan)
+    feeds[1 - quiet].records = []
+    for _ in range(2):
+        plan = desk.again(plan)
+        assert any(a <= 500 <= b for f in _flags(plan) for a, b in f.ground_m)
+
+    feeds[quiet].up, feeds[quiet].records = True, []
+    assert _flags(desk.again(plan)) == []

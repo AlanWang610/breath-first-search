@@ -271,6 +271,13 @@ def keep(
         for index, other in enumerate(flags):
             if not _one_thing(flag, ground, other):
                 continue
+            # Unless nobody can say who the old one waits for: a plan stored before flags named
+            # their sources. As part of another feed's record it would go when that feed said so,
+            # so it is listed beside it until everybody has answered. Such a plan has only the
+            # first segment of a closure, and the record that reads the same has all of it.
+            if other.about and held.waits_unnamed(flag):
+                ground = tuple(joined([*ground, *other.ground_m]))
+                continue
             sources = tuple(dict.fromkeys((*other.sources, *said_by)))
             whole_of_it = joined([*other.ground_m, *ground]) if flag.about else other.ground_m
             flags[index] = other.model_copy(
@@ -353,13 +360,17 @@ class _Held:
     def spoke(self, name: str) -> bool:
         return _spoke(name, self._answered)
 
+    def waits_unnamed(self, flag: Flag) -> bool:
+        """Whether a flag that does not say who raised it may be from somebody silent."""
+        return not flag.sources and _could_be(flag.reason_code, self.kinds)
+
     def of(self, flag: Flag) -> tuple[tuple[str, ...], Ground] | None:
         """`(who still says it, all it is still about)`, or `None` when it is settled."""
         ground = flag.ground_m
         if not ground and flag.segment_id in self._extent:
             ground = (self._extent[flag.segment_id],)
         quiet = tuple(name for name in flag.sources if not self.spoke(name))
-        waits = quiet if flag.sources else _could_be(flag.reason_code, self.kinds)
+        waits = bool(quiet) or self.waits_unnamed(flag)
         # A record is up while any one publisher says so, so each that has taken it back is
         # off it. What was read from two layers together was said by neither alone, and is
         # settled only by both in one pass.

@@ -89,6 +89,8 @@ closure only the city publishes, and one agency's silence held a closure another
   flagged anything, and whether or not it has ever answered (ADR 0013, addendum).
 * A plan stored before this names neither. A feed that fails now, and that the old answer does
   not name among its failures, may have raised any of that place's flags, so they all stay.
+  Another feed's record that reads the same does not take such a flag over: both are listed,
+  the old one on all of that record's ground, until everybody has answered.
 
 The rule holds for `repair --out` too, when the folder has a plan of the same line in it. The
 sheet and the course beside a `plan.json` are written again with it, whichever command changed
