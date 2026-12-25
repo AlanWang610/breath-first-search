@@ -562,6 +562,7 @@ def test_refresh_as_the_scope_writes_it_keeps_the_plans_own_day_and_hour(tmp_pat
     runner.invoke(app, ["refresh", str(plan_path), "--date", "2026-03-20", *files], env=offline)
     after = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
     assert after.etas[0].isoformat() == "2026-03-20T08:30:00"
+    assert "2026-03-20" in (out / "sheet.md").read_text(encoding="utf-8"), "the old sheet stayed"
 
 
 def test_refresh_refuses_a_file_that_is_not_a_plan(tmp_path: Path) -> None:

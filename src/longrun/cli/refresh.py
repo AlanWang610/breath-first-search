@@ -133,8 +133,10 @@ def refresh(
     destination = out or plan_path
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(refreshed.plan.model_dump_json(indent=2), encoding="utf-8")
-    if out:
-        (out.parent / "sheet.md").write_text(render_markdown(refreshed.plan), encoding="utf-8")
+    sheet = destination.parent / "sheet.md"
+    # A sheet beside the plan is the plan's, and it is what gets read on the morning.
+    if out or sheet.exists():
+        sheet.write_text(render_markdown(refreshed.plan), encoding="utf-8", newline="\n")
 
     for line in refreshed.delta.lines():
         typer.echo(line)
