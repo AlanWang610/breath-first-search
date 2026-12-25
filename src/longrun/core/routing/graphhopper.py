@@ -51,6 +51,7 @@ from longrun.core.routing.custom_model import (
     UNPAVED_SURFACES,
 )
 from longrun.core.routing.detour import detour_area, detour_waypoints
+from longrun.core.routing.pieces import match_in_pieces
 from longrun.core.routing.tuning import RouteSummary, WayClass
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -556,30 +557,11 @@ class GraphHopperRouter:
         )
 
     def _match(self, track: Route, details: Sequence[str]) -> dict[str, Any] | None:
-        """One `POST /match`, or `None` when the server has no match to give."""
-        import httpx
-
-        from longrun.core.geo.gpx import gpx_string
-
-        # **A GPX body, not JSON.** `/match` is a different endpoint from `/route` with a
-        # different content type, and posting JSON to it returns `415 Unsupported Media
-        # Type` - which this used to swallow into "no match", so every generated route
-        # silently fell back to no way ids at all.
+        """The match with these details, or `None` when the server has no match to give."""
         try:
-            response = httpx.post(
-                f"{self.url}/match",
-                content=gpx_string(track).encode("utf-8"),
-                headers={"Content-Type": "application/gpx+xml"},
-                params={
-                    "profile": FOOT_PROFILE,
-                    "details": list(details),
-                    "points_encoded": "false",
-                    "ch.disable": "true",
-                },
-                timeout=self.timeout_s,
+            return match_in_pieces(
+                track, lambda piece: self._matched_piece(piece, details=list(details))
             )
-            response.raise_for_status()
-            paths = response.json().get("paths") or []
         except CacheMiss:
             # Never swallowed. `CacheMiss` is a `LookupError`, so the bare handler below
             # would turn an offline miss into a silent fall-back to geometric snapping -
@@ -588,7 +570,6 @@ class GraphHopperRouter:
             raise
         except Exception:  # noqa: BLE001 - matching is optional, geometry is not
             return None
-        return dict(paths[0]) if paths else None
 
     def match_cues(self, track: Route) -> CueSheet:
         """The turns along a line somebody already has, by matching it to the graph (7.2)."""
@@ -602,6 +583,16 @@ class GraphHopperRouter:
         Raises where `map_match` falls back. A route scores without its way ids, so a match
         that fails is a lowered confidence there; a cue sheet with no turns in it is a claim.
         """
+        return match_in_pieces(track, lambda piece: self._matched_piece(piece, instructions="true"))
+
+    def _matched_piece(self, track: Route, **asked: Any) -> dict[str, Any]:
+        """One `POST /match`, raising whatever kept it from being an answer.
+
+        **A GPX body, not JSON.** `/match` is a different endpoint from `/route` with a
+        different content type, and posting JSON to it returns `415 Unsupported Media Type` -
+        which this used to swallow into "no match", so every generated route silently fell
+        back to no way ids at all.
+        """
         import httpx
 
         from longrun.core.geo.gpx import gpx_string
@@ -613,9 +604,9 @@ class GraphHopperRouter:
                 headers={"Content-Type": "application/gpx+xml"},
                 params={
                     "profile": FOOT_PROFILE,
-                    "instructions": "true",
                     "points_encoded": "false",
                     "ch.disable": "true",
+                    **asked,
                 },
                 timeout=self.timeout_s,
             )

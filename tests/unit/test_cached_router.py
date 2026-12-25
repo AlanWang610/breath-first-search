@@ -449,3 +449,10 @@ def test_what_a_graph_holds_is_recorded_for_that_graph_and_not_for_an_unnamed_on
         router = CachedRouter(engine, cache, Budget(), graph=graph)
         assert router.encoded_values() == {"average_slope"}
         assert engine.asked == asked
+
+
+def test_a_long_match_is_charged_for_every_request_it_makes(cache: Any) -> None:
+    points = [RoutePoint(lat=38.0 + i * 0.01, lon=-94.0, cum_dist_m=i * 1112.0) for i in range(41)]
+    budget = Budget()
+    CachedRouter(FakeEngine(), cache, budget, graph="g").map_match(Route(id="t", points=points))
+    assert budget.api_calls_used == 4
