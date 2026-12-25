@@ -39,7 +39,7 @@ from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.warnings import said_of_the_start
-from longrun.core.plan.ways import ways_for
+from longrun.core.plan.ways import ways_for, with_way_ids
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
 
@@ -264,6 +264,7 @@ def rescore_plan(
     """
     if router is not None and ctx.router is None and stored.manifest.drawn_with is not None:
         ctx.router = router
+    stored = with_way_ids(stored)
     if route is not None and only is None and not line_moved(stored.route, route):
         # The stored line, not the redrawn copy of it: the stored one carries the elevations
         # and is what every measurement about to be carried was taken on.

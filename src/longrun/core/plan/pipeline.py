@@ -362,6 +362,7 @@ def build_plan(
         id=plan_id or f"{scored.route.id}-{uuid.uuid4().hex[:8]}",
         request=request,
         route=scored.route,
+        drawn_on_ways=all(point.way_id is not None for point in scored.route.points),
         segments=scored.segments,
         results=scored.results,
         etas=scored.etas,
