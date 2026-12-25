@@ -552,6 +552,43 @@ def test_alternatives_takes_a_segment_by_its_number_on_the_sheet(
     assert none["reason"] == f"no segment 99: the route has {len(drawn['ways'])}"
 
 
+def test_other_lines_for_a_plan_whose_street_had_to_be_opened(
+    routing_tools: dict[str, Any], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plan says "No line stays off East Camelback Road", and the tool answered with nothing
+    and no reason: it closed the street again and never opened it."""
+
+    def closed(areas: list[dict[str, Any]] | None) -> bool:
+        return any("multiply_by" not in area["properties"] for area in areas or [])
+
+    def alternatives(self: Any, line: Any, *around: Any, **kwargs: Any) -> list[Any]:
+        return [] if closed(kwargs["avoid_polygons"]) else [line]
+
+    monkeypatch.setattr(_Graph, "alternatives", alternatives, raising=False)
+    out = tmp_path / "mine.gpx"
+    routing_tools["route"](points=[[39.0, -94.6], [39.003, -94.6]], destination=str(out))
+
+    whole = routing_tools["alternatives"](gpx_path=str(out), avoid_names=["Main Street"])
+    [line] = whole["candidates"]
+    assert whole["notes"][1].startswith("No line stays off Main Street")
+    assert "run along Main Street, which you asked to avoid" in line["along_avoided"][0]
+    assert "reason" not in whole
+
+    other = routing_tools["alternatives"](gpx_path=str(out), avoid_names=["Highway 19"])
+    assert other["count"] == 1
+    said = "no street called Highway 19 was found near this route, so it was not avoided"
+    assert said in other["notes"][0]
+
+    # A part of the line has the way round the part closed as well, and that is never opened.
+    part = routing_tools["alternatives"](
+        gpx_path=str(out), avoid_names=["Main Street"], start_m=50, end_m=150
+    )
+    assert part["count"] == 0
+    assert part["reason"] == (
+        "the router has no other line for km 0.05 to 0.15 that stays off what it is to avoid"
+    )
+
+
 def test_alternatives_stay_off_what_the_plan_behind_the_line_was_to_stay_off(
     routing_tools: dict[str, Any], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -567,7 +604,7 @@ def test_alternatives_stay_off_what_the_plan_behind_the_line_was_to_stay_off(
 
     def alternatives(self: Any, line: Any, *around: Any, **kwargs: Any) -> list[Any]:
         asked.append(kwargs["avoid_polygons"])
-        return []
+        return [line]
 
     monkeypatch.setattr(_Graph, "alternatives", alternatives, raising=False)
     out = tmp_path / "mine.gpx"

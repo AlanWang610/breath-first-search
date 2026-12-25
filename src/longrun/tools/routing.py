@@ -18,6 +18,8 @@ from longrun.tools.base import ToolSettings, read_route, start_of, unavailable
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Route
+    from longrun.core.models.request import PlanRequest
+    from longrun.core.models.routing import RoutingPolicy
 
 
 def register(server: Any, settings: ToolSettings) -> None:
@@ -138,18 +140,22 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         `gpx_path` may be a stored plan.json: what that plan was to stay off, each of these
         stays off too. `avoid_names` are streets or places to stay off besides; `notes` says
-        what each name was taken for, or that it could not be honoured.
+        what each name was taken for, or that it could not be honoured. A street there is no
+        line without is opened, as it is for a plan, and `notes` says so; `along_avoided` is how
+        much of a candidate runs on it. With no candidates, `reason` says why.
 
         Name the part in metres (`start_m`, `end_m`) or as `segment_idx`, the number in a
         segment's id on the plan sheet. With neither, whole-route alternatives between the
         same two ends. Each candidate is written as a GPX of its own.
         """
-        from longrun.core.routing.base import RouterUnavailable
+        from longrun.core.models.geometry import LatLon
+        from longrun.core.plan.avoided import open_if_shut
+        from longrun.core.routing.base import NoRouteError, RouterUnavailable
         from longrun.core.routing.detour import variants
         from longrun.core.routing.graphhopper import GraphHopperRouter
         from longrun.core.routing.spurs import without_spurs
 
-        line, areas, notes = _staying_off(settings, gpx_path, avoid_names or [])
+        line, request, policy = _staying_off(settings, gpx_path, avoid_names or [])
         if segment_idx is not None:
             segments = _segments_of(settings, line)
             if not 0 <= segment_idx < len(segments):
@@ -162,20 +168,43 @@ def register(server: Any, settings: ToolSettings) -> None:
             router, model, vector = _vector(neutral, GraphHopperRouter(settings.router_url))
         except RouterUnavailable as exc:
             return unavailable("alternatives", str(exc))
-        if around is None:
-            drawn = router.alternatives(
-                line, None, k=k, avoid_polygons=areas or None, custom_model=model
-            )
-            found = [without_spurs(each) for each in drawn]
-        else:
-            found = variants(router, line, *around, k=k, custom_model=model, avoid_polygons=areas)
+
+        def others(areas: list[dict[str, Any]] | None) -> list[Route]:
+            if around is None:
+                drawn = router.alternatives(
+                    line, None, k=k, avoid_polygons=areas, custom_model=model
+                )
+                found = [without_spurs(each) for each in drawn]
+            else:
+                found = variants(
+                    router, line, *around, k=k, custom_model=model, avoid_polygons=areas or []
+                )
+            if not found:
+                raise NoRouteError(ends[0], ends[1])
+            return found
+
+        reason = None
+        ends = [LatLon(lat=p.lat, lon=p.lon) for p in (line.points[0], line.points[-1])]
+        points = [p for p in (request.start, *request.via, request.end) if p is not None]
+        try:
+            found, policy = open_if_shut(policy, points or ends, others)
+        except NoRouteError:
+            found = []
+            part = "" if around is None else f" for km {around[0] / 1000:g} to {around[1] / 1000:g}"
+            kept = " that stays off what it is to avoid" if policy.avoid_polygons else ""
+            reason = f"the router has no other line{part}{kept}"
         return {
             "count": len(found),
             "around_m": around,
-            "candidates": [{"id": each.id} | _line(settings, each, None) for each in found],
+            "candidates": [
+                {"id": each.id}
+                | _line(settings, each, None)
+                | {"along_avoided": _along(settings, each, request.avoid_names)}
+                for each in found
+            ],
             "drawn_with": router.settled(vector).text,
-            "notes": notes,
-        }
+            "notes": [*policy.notes, *([policy.opened] if policy.opened else [])],
+        } | ({} if reason is None else {"reason": reason})
 
     @server.tool(name="map_match", description="Scope 7.1: snap a track to the graph.")
     def map_match(gpx_path: str, destination: str | None = None) -> dict[str, Any]:
@@ -225,13 +254,27 @@ def register(server: Any, settings: ToolSettings) -> None:
         }
 
 
+def _along(settings: ToolSettings, line: Route, names: list[str]) -> list[str]:
+    """What the plan sheet would say of a line that is on a street it was to stay off."""
+    from longrun.core.plan.avoided import along_avoided
+    from longrun.tools.base import scoring_context
+
+    if not names:
+        return []
+    with scoring_context(settings, line, start_of("2026-01-01")) as ctx:
+        return along_avoided(line, names, ctx.layers)
+
+
 def _staying_off(
     settings: ToolSettings, path: str, names: list[str]
-) -> tuple[Route, list[dict[str, Any]], list[str]]:
-    """The line at `path`, the areas another line for it must stay out of, and what was said of
-    the names among them. A GPX says nothing of its own; a plan has a request behind it."""
+) -> tuple[Route, PlanRequest, RoutingPolicy]:
+    """The line at `path`, the request behind it, and what another line for it must stay out of.
+
+    A GPX has no request of its own; a plan has.
+    """
     from longrun.core.models.plan import Plan
     from longrun.core.models.request import PlanRequest
+    from longrun.core.models.routing import RoutingPolicy
     from longrun.core.plan.avoided import policy_for
     from longrun.tools.base import scoring_context
 
@@ -243,10 +286,9 @@ def _staying_off(
         line, request = read_route(path), PlanRequest(mode="repair", date=date.today())
     request = request.model_copy(update={"avoid_names": [*request.avoid_names, *names]})
     if not request.avoid_names:
-        return line, list(request.avoid_polygons), []
+        return line, request, RoutingPolicy(avoid_polygons=list(request.avoid_polygons))
     with scoring_context(settings, line, start_of(request.date.isoformat())) as ctx:
-        policy = policy_for(request, None, ctx, line)
-    return line, policy.avoid_polygons, policy.notes
+        return line, request, policy_for(request, None, ctx, line)
 
 
 def _line(
