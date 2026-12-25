@@ -25,6 +25,7 @@ from longrun.agent.chat import Proposal, Reply, Selection, Turn
 # At module level because FastAPI resolves a handler's annotations from its module's globals.
 # Not a cycle: `app.py` imports this module inside `create_app`.
 from longrun.api.app import JobView, _plan_path, _receipt
+from longrun.api.body import Body
 from longrun.core.plan.versions import PlanVersion
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -33,14 +34,14 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.jobs.runner import JobRunner
 
 
-class StatedPreference(BaseModel):
+class StatedPreference(Body):
     """What one axis becomes. Part of a compound value is enough: `{"cool": 0}` for sun."""
 
     value: Any
     weight: float | None = Field(default=None, description="Left out, it stays as it is.")
 
 
-class RefreshRequest(BaseModel):
+class RefreshRequest(Body):
     date: date_type = Field(description="The day to score the line for.")
     start: time_type | None = Field(default=None, description="HH:MM; the plan's own if absent.")
     every: bool = Field(default=False, description="Re-run every scorer, not the dated ones.")

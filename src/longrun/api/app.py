@@ -37,6 +37,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, model_validator
 
+from longrun.api.body import Body
+
 if TYPE_CHECKING:  # pragma: no cover
     from fastapi import FastAPI
 
@@ -48,7 +50,7 @@ if TYPE_CHECKING:  # pragma: no cover
 DEFAULT_PLANS_DIR = Path("plans")
 
 
-class PlanSubmission(BaseModel):
+class PlanSubmission(Body):
     """What the map view sends when somebody asks for a route.
 
     Deliberately the same fields `longrun plan` takes, and no others. A parameter that
@@ -137,7 +139,7 @@ class PlanSubmission(BaseModel):
         }
 
 
-class RangeEdit(BaseModel):
+class RangeEdit(Body):
     """A stretch of the stored line, in metres from its start.
 
     Metres rather than a segment id, and that is the same choice M11.3 made for carried
@@ -172,7 +174,7 @@ class UnlockEdit(RangeEdit):
     )
 
 
-class ViaEdit(BaseModel):
+class ViaEdit(Body):
     """Scope 7.8's `pin_waypoint`, arriving as a drag rather than as a command."""
 
     at: str = Field(description="The via point as 'lat,lon'.")
@@ -181,7 +183,7 @@ class ViaEdit(BaseModel):
     )
 
 
-class AvoidEdit(BaseModel):
+class AvoidEdit(Body):
     """Scope 10.3's drawn polygon, as GeoJSON the browser has not rounded.
 
     It is deliberately raw here. Rounding at `AREA_PRECISION` and the `MAX_AREA_KM2` check
@@ -213,7 +215,7 @@ class ChooseEdit(RangeEdit):
     )
 
 
-class RerouteEdit(BaseModel):
+class RerouteEdit(Body):
     """`longrun edit reroute`: draw the line again through the request as it now stands.
 
     No geometry and no router URL. The waypoints and avoid areas are the stored request's -

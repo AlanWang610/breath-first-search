@@ -12,11 +12,12 @@ from datetime import time as time_type
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 
 # At module level because FastAPI resolves a handler's return annotation from its module's
 # globals. Not a cycle: `app.py` imports this module inside `create_app`.
 from longrun.api.app import JobView, _plan_path
+from longrun.api.body import Body
 
 if TYPE_CHECKING:  # pragma: no cover
     from fastapi import FastAPI
@@ -29,7 +30,7 @@ if TYPE_CHECKING:  # pragma: no cover
 ALTERNATIVES_DIR = "alternatives"
 
 
-class AlternativesQuery(BaseModel):
+class AlternativesQuery(Body):
     """A stretch of the stored line, in metres, as every other gesture sends one."""
 
     start_m: float = Field(ge=0, description="Where the stretch begins, metres from the start.")
@@ -43,7 +44,7 @@ class AlternativesQuery(BaseModel):
         return self
 
 
-class StartEdit(BaseModel):
+class StartEdit(Body):
     """The hour the slider was left at. The date is the plan's own and is not on offer."""
 
     at: time_type = Field(description="The new start time, HH:MM.")

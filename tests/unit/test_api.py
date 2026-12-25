@@ -1097,3 +1097,13 @@ def test_a_misconfigured_provider_is_a_reason_and_not_a_500(
     assert response.status_code == 200
     assert response.json()["provider"] is None
     assert "LONGRUN_TILE_URL" in response.json()["reason"]
+
+
+def test_a_field_nobody_knows_is_refused_rather_than_dropped(client: Any) -> None:
+    """A misspelled `arrive_by` was a plan made without its last train."""
+    body = {"start": "39.0,-94.6", "end": "39.01,-94.6", "date": "2026-09-12"}
+
+    answer = client.post("/api/plans", json=body | {"arive_by": "21:00"})
+
+    assert answer.status_code == 422
+    assert "arive_by" in answer.text
