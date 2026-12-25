@@ -18,6 +18,7 @@ from typing import IO, TYPE_CHECKING, Any, cast
 
 import gpxpy
 import gpxpy.gpx
+from pydantic import ValidationError
 
 from longrun.core.models.geometry import Route, RoutePoint, RouteSource
 from longrun.core.models.waypoint import WaypointKind
@@ -219,12 +220,21 @@ def gpx_read(
     upload is an ordinary user event and the CLI has to report it as one.
     """
     gpx = _parse(source)
-    points = normalize(_points_from_gpx(gpx), dedupe_m=dedupe_m)
+    try:
+        points = normalize(_points_from_gpx(gpx), dedupe_m=dedupe_m)
+    except ValidationError as exc:
+        # `lat="95"` and `lat="nan"` are numbers to a parser and not places.
+        raise GpxError(f"GPX has a point that is not on the globe: {_first(exc)}") from exc
     if len(points) < 2:
         raise GpxError("GPX contains no track or route with at least two points")
 
     name = next((t.name for t in gpx.tracks if t.name), None)
     return Route(id=route_id, points=points, name=name, source=_source_of(gpx))
+
+
+def _first(exc: ValidationError) -> str:
+    error = exc.errors()[0]
+    return f"{'.'.join(str(part) for part in error['loc'])} is {error['input']}"
 
 
 #: The three `RouteSource` literals, as the strings a GPX track's `<type>` carries them in.

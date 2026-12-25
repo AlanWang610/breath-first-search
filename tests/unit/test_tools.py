@@ -180,6 +180,25 @@ def test_verifying_a_broken_file_fails_check_one_and_runs_nothing_else(
     assert answer["passed"] is False
 
 
+@pytest.mark.parametrize("lat", ["95", "nan"])
+def test_a_point_off_the_globe_fails_check_one(
+    tools: dict[str, Any], tmp_path: Any, lat: str
+) -> None:
+    """A number that is not a latitude raised, where a word that is not a number was an answer."""
+    path = tmp_path / "off.gpx"
+    path.write_text(
+        '<gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>'
+        f'<trkpt lat="37.1" lon="-122.4"/><trkpt lat="{lat}" lon="-122.4"/>'
+        "</trkseg></trk></gpx>",
+        encoding="utf-8",
+    )
+    answer = tools["gpx_verify"].fn(gpx_path=str(path), date="2026-03-15")
+    assert answer["passed"] is False
+    assert answer["checks"][0]["status"] == "failed"
+    assert any(f'lat "{lat}"' in offender for offender in answer["checks"][0]["offenders"])
+    assert tools["gpx_read"].fn(gpx_path=str(path))["checked"] is False
+
+
 def test_import_route_reads_a_real_gpx(tmp_path: Any) -> None:
     """`import_route` is `gpx_read` under the name scope 7.8 gives it."""
     from longrun.core.geo.gpx import gpx_write
