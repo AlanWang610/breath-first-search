@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from longrun.core.models.measurement import FlagKind
+from longrun.core.plan.versions import store_plan
 from longrun.tools.base import ToolSettings
 
 
@@ -198,7 +199,7 @@ def _run(
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
     plan_path, pad_path = directory / "plan.json", directory / "scratchpad.json"
-    plan_path.write_text(made.model_dump_json(indent=2), encoding="utf-8")
+    store_plan(made, plan_path)
     pad.save(pad_path)
     return {
         "checked": True,

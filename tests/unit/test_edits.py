@@ -458,3 +458,173 @@ def test_a_detour_that_runs_back_at_both_ends_still_turns_at_the_corner() -> Non
     assert (start_m, end_m) == pytest.approx((2801, 3400), abs=6)
     assert out.length_m == pytest.approx(5000 + 300, abs=10)
     assert _passes(out, 2700, 0) == 1 and _passes(out, 2801, 75) == 1
+
+
+# --- locks when the line under them moves ------------------------------------
+
+
+def _line(lats: list[float], step: float = 0.001) -> Route:
+    from longrun.core.geo.gpx import normalize
+
+    return Route(
+        id="r", points=normalize([(lat, -94.6 + i * step, None) for i, lat in enumerate(lats)])
+    )
+
+
+def test_a_lock_after_a_splice_moves_with_its_ground() -> None:
+    from longrun.core.plan.edits import locks_after_splice
+
+    locks = [
+        LockedRange(start_m=0, end_m=500),
+        LockedRange(start_m=2000, end_m=2400, reason="the bridge", source="loop"),
+        LockedRange(start_m=900, end_m=1500),
+    ]
+    moved = locks_after_splice(locks, 1000, 1200, 300.0)
+
+    assert [(k.start_m, k.end_m) for k in moved] == [(0, 500), (2300, 2700), (900, 1800)]
+    assert (moved[1].reason, moved[1].source) == ("the bridge", "loop")
+
+
+def test_a_lock_wholly_inside_a_replaced_stretch_is_gone_or_the_new_stretch() -> None:
+    """Its ground is not on the line any more, so nothing may still claim to hold it still."""
+    from longrun.core.plan.edits import locks_after_splice
+
+    inside = [LockedRange(start_m=1010, end_m=1020)]
+    assert locks_after_splice(inside, 1000, 1200, 300.0) == []
+
+
+def test_a_redraw_is_pinned_to_a_locked_stretch() -> None:
+    """Scope 6.4: a locked range is excluded from rerouting, by a redraw as by the loop."""
+    from longrun.core.plan.edits import redraw_waypoints
+
+    line = _line([39.0] * 41)
+    first, last = line.points[0], line.points[-1]
+    request = PlanRequest(
+        date=date(2026, 9, 1),
+        start=LatLon(lat=first.lat, lon=first.lon),
+        end=LatLon(lat=last.lat, lon=last.lon),
+        via=[LatLon(lat=39.0, lon=line.points[30].lon)],
+    )
+    assert redraw_waypoints(request, line) == [request.start, *request.via, request.end]
+
+    held = request.model_copy(update={"locked": [LockedRange(start_m=800, end_m=1400)]})
+    pinned = redraw_waypoints(held, line)
+    assert len(pinned) > 4
+    assert pinned[-2] == request.via[0], "the lock comes before the via, as the line runs"
+    lons = [p.lon for p in pinned]
+    assert lons == sorted(lons)
+
+
+def test_locks_follow_a_redrawn_line_and_a_lost_one_is_named() -> None:
+    from longrun.core.plan.edits import relocate_locks
+
+    before = _line([39.0] * 21)
+    # The first five steps swing north and back, so everything after is further along.
+    after = _line([39.0, 39.002, 39.002, 39.002, 39.0, *[39.0] * 16])
+    end = before.points[12].cum_dist_m
+    held = LockedRange(start_m=before.points[8].cum_dist_m, end_m=end)
+    crossed = LockedRange(start_m=before.points[1].cum_dist_m, end_m=before.points[3].cum_dist_m)
+
+    kept, lost = relocate_locks([held, crossed], before, after)
+
+    (lock,) = kept
+    assert lock.end_m == pytest.approx(after.points[12].cum_dist_m)
+    assert lock.end_m > end
+    assert len(lost) == 1 and "could not be kept" in lost[0]
+
+
+def _there_and_back(steps: int = 20) -> Route:
+    """2 km out along one street and home along it: every place on it is passed twice."""
+    from longrun.core.geo.gpx import normalize
+
+    lons = [*range(steps + 1), *range(steps - 1, -1, -1)]
+    return Route(id="oab", points=normalize([(39.0, -94.6 + i * 0.00116, None) for i in lons]))
+
+
+@pytest.mark.parametrize(
+    ("start_m", "end_m"), [(500, 900), (2600, 3100), (1800, 2200), (10, 60), (3950, 3990)]
+)
+def test_a_lock_on_an_out_and_back_stays_on_its_own_leg(start_m: float, end_m: float) -> None:
+    """Out, home, across the turn and at both ends. The nearest point alone put marks on
+    either leg, so the way home and the turn were lost: "runs up to 0 m from it"."""
+    from longrun.core.plan.edits import relocate_locks
+
+    line = _there_and_back()
+    kept, lost = relocate_locks([LockedRange(start_m=start_m, end_m=end_m)], line, line)
+
+    assert lost == []
+    assert (kept[0].start_m, kept[0].end_m) == pytest.approx((start_m, end_m), abs=1)
+
+
+def test_a_lock_on_the_way_home_follows_a_line_that_grew_before_it() -> None:
+    from longrun.core.geo.gpx import normalize
+    from longrun.core.plan.edits import relocate_locks
+
+    before = _there_and_back()
+    # The same line with a 1 km spur on the way out, so the way home is that much later.
+    out = [(p.lat, p.lon, None) for p in before.points]
+    spur = [(39.0 + i * 0.0009, -94.6 + 5 * 0.00116, None) for i in (1, 2, 3, 4, 5, 4, 3, 2, 1, 0)]
+    after = Route(id="oab", points=normalize([*out[:6], *spur, *out[6:]]))
+    grew = after.length_m - before.length_m
+
+    (lock,), lost = relocate_locks([LockedRange(start_m=2600, end_m=3100)], before, after)
+    assert lost == []
+    assert (lock.start_m, lock.end_m) == pytest.approx((2600 + grew, 3100 + grew), abs=1)
+
+
+def test_a_second_lap_keeps_its_lock_on_the_second_lap() -> None:
+    from longrun.core.geo.gpx import normalize
+    from longrun.core.plan.edits import relocate_locks
+
+    block = [(39.0, -94.6), (39.0, -94.59), (39.008, -94.59), (39.008, -94.6)]
+    laps = Route(id="laps", points=normalize([(a, b, None) for a, b in [*block, *block, block[0]]]))
+    held = LockedRange(start_m=laps.length_m * 0.6, end_m=laps.length_m * 0.7)
+
+    (lock,), _ = relocate_locks([held], laps, laps)
+    assert (lock.start_m, lock.end_m) == pytest.approx((held.start_m, held.end_m), abs=1)
+
+
+def test_a_street_run_the_other_way_is_not_the_locked_one() -> None:
+    from longrun.core.plan.edits import relocate_locks
+
+    before = _line([39.0] * 21)
+    turned = Route(
+        id="r",
+        points=[
+            p.model_copy(update={"cum_dist_m": before.length_m - p.cum_dist_m})
+            for p in reversed(before.points)
+        ],
+    )
+    kept, lost = relocate_locks([LockedRange(start_m=400, end_m=900)], before, turned)
+    assert kept == [] and len(lost) == 1
+
+
+def test_a_via_on_the_way_home_is_pinned_after_the_turn() -> None:
+    """Nearest-point put it on the way out, and the redraw was asked to double back."""
+    from longrun.core.plan.edits import redraw_waypoints
+
+    line = _there_and_back()
+
+    def at(index: int) -> LatLon:
+        return LatLon(lat=line.points[index].lat, lon=line.points[index].lon)
+
+    request = PlanRequest(
+        date=date(2026, 9, 1),
+        start=at(0),
+        end=at(40),
+        via=[at(20), at(35)],
+        locked=[LockedRange(start_m=2400, end_m=2600)],
+    )
+    points = redraw_waypoints(request, line)
+    turn, home = points.index(request.via[0]), points.index(request.via[1])
+    assert turn < home
+    assert home == len(points) - 2, "the lock lies between the turn and the via on the way home"
+
+
+def test_a_stretch_past_the_finish_cannot_be_locked() -> None:
+    from longrun.core.plan.edits import NotAnEdit, on_line
+
+    line = _line([39.0] * 21)
+    assert on_line(line, 100, 99_999) == (100, line.length_m)
+    with pytest.raises(NotAnEdit, match="m long"):
+        on_line(line, 100_000, 200_000)

@@ -15,6 +15,7 @@ from typing import Any, cast
 
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Plan
+from longrun.core.plan.versions import store_plan
 from longrun.tools.base import ToolSettings, read_route, scoring_context, start_of, unavailable
 
 
@@ -34,7 +35,7 @@ def _stored_plan(path: str) -> Plan | None:
 
 def _store(plan: Plan, path: str, **request: Any) -> None:
     edited = plan.model_copy(update={"request": plan.request.model_copy(update=request)})
-    Path(path).write_text(edited.model_dump_json(indent=2), encoding="utf-8")
+    store_plan(edited, Path(path))
 
 
 def _route_of(source: Plan | Route) -> Route:
@@ -227,7 +228,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         with scoring_context(pinned, stored.route, start_at) as ctx:
             out = rescore_plan(stored, ctx, start_at=start_at)
         if write:
-            _Path(plan_path).write_text(out.plan.model_dump_json(indent=2), encoding="utf-8")
+            store_plan(out.plan, _Path(plan_path))
         return {
             "plan_id": out.plan.id,
             "was": stored.request.date.isoformat(),
@@ -239,6 +240,41 @@ def register(server: Any, settings: ToolSettings) -> None:
             "verify": out.plan.verify.summary() if out.plan.verify else None,
             "written": plan_path if write else None,
         }
+
+    @server.tool(
+        name="plan_alternatives",
+        description="Scope 8.4, 10.3: other ways past a stretch of a stored plan, scored.",
+    )
+    def plan_alternatives(
+        plan_path: str, start_m: float, end_m: float, k: int = 3
+    ) -> dict[str, Any]:
+        """What the map draws dashed, with the same numbers. Changes nothing.
+
+        Separate from `alternatives`, which takes a GPX and returns unscored lengths: a score
+        delta needs the plan's date, hour, profile and vector.
+        """
+        from pathlib import Path as _Path
+
+        from longrun.alternatives import alternatives_for
+        from longrun.core.data.cache import CacheMiss
+        from longrun.core.models.plan import Plan
+        from longrun.core.routing.base import RoutingError
+
+        stored = Plan.model_validate_json(_Path(plan_path).read_text(encoding="utf-8"))
+        try:
+            found = alternatives_for(
+                stored,
+                start_m,
+                end_m,
+                root=settings.root,
+                k=k,
+                cache_path=settings.cache_path,
+                offline=settings.offline,
+                router_url=settings.router_url,
+            )
+        except (CacheMiss, RoutingError, ValueError) as exc:
+            return unavailable("plan_alternatives", f"{type(exc).__name__}: {exc}")
+        return {"name": "plan_alternatives", "checked": True, **found.model_dump(mode="json")}
 
     @server.tool(name="pin_waypoint", description="Scope 7.8: add a via point to a plan.")
     def pin_waypoint(

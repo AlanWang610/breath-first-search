@@ -41,11 +41,14 @@ from longrun.core.plan.edits import (
     NotAnEdit,
     insert_via,
     lock_range,
+    locks_after_splice,
+    on_line,
     scored_at,
     splice,
     unlock_range,
 )
 from longrun.core.plan.refresh import rescore_plan
+from longrun.core.plan.versions import store_plan
 from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.scorers.registry import SCORERS, StalePrior, UnknownScorer, closure
 from longrun.runtime import open_context
@@ -66,8 +69,7 @@ def _load(path: Path) -> Plan:
 
 
 def _write(plan: Plan, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+    store_plan(plan, path)
     typer.echo(f"wrote {path}")
 
 
@@ -89,6 +91,11 @@ def lock_command(
 ) -> None:
     """Exclude a range from rerouting (scope 6.4, 10.3)."""
     plan = _load(plan_path)
+    try:
+        start_m, end_m = on_line(plan.route, start_m, end_m)
+    except NotAnEdit as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
     locked = lock_range(plan.request.locked, start_m, end_m, reason, source="user")
     edited = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": locked})})
     typer.echo(f"locked {start_m:.0f}-{end_m:.0f} m; {len(locked)} lock(s) on this plan")
@@ -183,6 +190,79 @@ def avoid_command(
     _write(edited, plan_path)
 
 
+@edit.command("alternatives")
+def alternatives_command(
+    plan_path: Path = typer.Argument(..., help="Stored plan (plan.json)."),
+    start_m: float = typer.Option(..., "--from-m", help="Where the stretch begins."),
+    end_m: float = typer.Option(..., "--to-m", help="Where it ends."),
+    k: int = typer.Option(3, "--k", min=1, max=5, help="How many lines to ask the router for."),
+    router_url: str | None = typer.Option(None, "--router", help="GraphHopper base URL."),
+    region: str | None = typer.Option(None, "--region", help="Region whose graph to route on."),
+    fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
+    cache_path: Path | None = typer.Option(None, "--cache", help="Cache/cassette file."),
+    offline: bool = typer.Option(False, "--offline", help="Fail on a cache miss."),
+    out: Path | None = typer.Option(None, "--out", help="Write each line here as GPX."),
+) -> None:
+    """Find other ways past a stretch and score each one (scope 8.4, 10.3).
+
+    Changes nothing. With `--out` each line is a GPX that `longrun edit choose --alternative`
+    takes, and the command that would choose it is printed.
+    """
+    from longrun.alternatives import alternatives_for
+    from longrun.core.data.cache import CacheMiss
+    from longrun.core.geo.gpx import gpx_write, normalize
+    from longrun.core.models.geometry import Route
+    from longrun.core.models.measurement import Tier
+    from longrun.core.routing.base import RouterUnavailable
+
+    plan = _load(plan_path)
+    try:
+        found = alternatives_for(
+            plan,
+            start_m,
+            end_m,
+            root=fixtures or Path("data"),
+            k=k,
+            cache_path=cache_path,
+            offline=offline or offline_from_env(),
+            router_url=router_url,
+            region=region,
+            report=typer.echo,
+        )
+    except ValueError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    except RouterUnavailable as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+    except CacheMiss as exc:  # offline and unrecorded; `longrun plan`'s exit for the same
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=5) from exc
+
+    for note in found.notes:
+        typer.echo(note)
+    for option in found.options:
+        tiers = ", ".join(
+            f"{Tier(delta.tier).name.lower()} {delta.hard:+d} hard {delta.severity:+.2f}"
+            for delta in option.tiers
+        )
+        verdict = "scores better" if option.better else "scores no better"
+        typer.echo(f"{option.option}: {option.length_delta_m / 1000:+.2f} km; {tiers}; {verdict}")
+        for change in option.changes:
+            typer.echo(f"   {change}")
+        if out is not None:
+            out.mkdir(parents=True, exist_ok=True)
+            path = out / f"alternative-{option.option}.gpx"
+            gpx_write(
+                Route(id=option.option, points=normalize([(*p, None) for p in option.points])),
+                path,
+            )
+            typer.echo(
+                f"   longrun edit choose {plan_path} --from-m {option.start_m:.1f} "
+                f"--to-m {option.end_m:.1f} --alternative {path}"
+            )
+
+
 @edit.command("choose")
 def choose_command(
     plan_path: Path = typer.Argument(..., help="Stored plan (plan.json)."),
@@ -218,8 +298,14 @@ def choose_command(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
+    delta_m = line.length_m - plan.route.length_m
+    # The lock covers the new stretch, and locks after it move with the ground they hold.
     locked = lock_range(
-        plan.request.locked, start_m, end_m, reason="chose an alternative", source="user"
+        locks_after_splice(plan.request.locked, start_m, end_m, delta_m),
+        start_m,
+        end_m + delta_m,
+        reason="chose an alternative",
+        source="user",
     )
     stored = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": locked})})
     typer.echo(
@@ -254,9 +340,10 @@ def reroute_command(
     first half of a line was already drawn without would cost the invariant and buy a line
     that is half one thing and half another.
     """
+    from longrun.agent.edits import named_areas
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
-    from longrun.core.plan.edits import carrier, redraw
+    from longrun.core.plan.edits import carrier, redraw, relocate_locks
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
     from longrun.core.routing.cached import CachedRouter
     from longrun.core.routing.custom_model import drawn_with, hills_again
@@ -264,6 +351,7 @@ def reroute_command(
     from longrun.core.routing.hills import CheckedHills
     from longrun.regions.routers import resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S
+    from longrun.tools.base import ToolSettings
 
     plan = _load(plan_path)
     if plan.request.start is None or plan.request.end is None:
@@ -279,6 +367,16 @@ def reroute_command(
             update={"manifest": plan.manifest.model_copy(update={"drawn_with": hills_again(last)})}
         )
     pad = carrier(plan)
+    if plan.request.avoid_names:
+        # The names the plan was made with, resolved again: the areas they became were on the
+        # loop's scratchpad, so without this a redraw dropped them without a word.
+        settings = ToolSettings(
+            root=fixtures or Path("data"), cache_path=cache_path, offline=offline
+        )
+        areas, notes = named_areas(plan, settings)
+        for text in notes:
+            typer.echo(text)
+        pad.policy = pad.policy.model_copy(update={"avoid_polygons": areas})
     if plan.manifest.drawn_with is None:
         # Repair mode, or a plan stored before M24: nothing recorded a vector, so the line is
         # drawn neutral, and the stored plan now says so rather than "nobody routed this".
@@ -313,6 +411,11 @@ def reroute_command(
             update={"manifest": plan.manifest.model_copy(update={"drawn_with": settled})}
         )
     typer.echo(f"redrew {plan.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
+    if plan.request.locked:
+        kept, lost = relocate_locks(plan.request.locked, plan.route, line)
+        for text in lost:
+            typer.echo(text)
+        plan = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": kept})})
     _rescore(
         plan,
         line,

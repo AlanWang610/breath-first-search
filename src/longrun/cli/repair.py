@@ -26,6 +26,7 @@ from longrun.core.export.formats import export_plan
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan, SnapshotPins
+from longrun.core.plan.versions import store_plan
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
 from longrun.planning import (
@@ -203,7 +204,7 @@ def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Pla
     if rounds > 0:
         pad.save(out / "scratchpad.json")
     (out / "sheet.md").write_text(sheet, encoding="utf-8")
-    (out / "plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+    store_plan(plan, out / "plan.json")
     # Called `course.gpx` rather than `route.gpx`: it is the route *plus its waypoints*, a
     # different artefact from the line the runner handed in, and `longrun repair route.gpx
     # --out .` would otherwise overwrite their input.

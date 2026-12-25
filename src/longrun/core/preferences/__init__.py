@@ -8,5 +8,6 @@ Planned modules:
     store.py         versioned YAML at ~/.longrun/profile.yaml; per-run overrides that do
                      not persist unless confirmed
     floors.py        WBGT hard threshold, legality, hard crossings, LTS 4 - outside the profile
+    describe.py      each axis's name, unit, range and choices, for a form that edits it
     defaults.yaml    shipped defaults from the scope 6.3 table
 """

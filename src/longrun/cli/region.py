@@ -14,6 +14,7 @@ extract and a live PostGIS:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -349,33 +350,46 @@ def _spec_for_polygon(polygon: Path, name: str | None) -> Path:
 def region_status(
     region: str | None = typer.Argument(None, help="One region. Every spec without it."),
     dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
+    as_json: bool = typer.Option(
+        False, "--json", help="What each region loaded, as data. Asks the database nothing."
+    ),
 ) -> None:
-    """How old each region's sources are, against scope 5's refresh cadence. Changes nothing.
+    """Say what each region loaded, who can be asked there, and how old its sources are.
+
+    What loaded, at what resolution and under which adapters is read from what `build-region`
+    recorded, which is what the map's region panel shows. The ages are asked of the database,
+    against scope 5's refresh cadence. Changes nothing.
 
     Exits 1 when any source is past its cadence, so a scheduled job can act on it.
     """
     from longrun.regions.build import RegionSpec
     from longrun.regions.freshness import ages
+    from longrun.regions.status import SPECS_DIR, region_statuses, router_answers
 
-    folder = Path("deploy/regions")
-    paths = (
-        [folder / f"{region}.yaml"]
-        if region
-        else sorted(p for p in folder.glob("*.yaml") if p.name != "routers.yaml")
-    )
+    found = [s for s in region_statuses(probe=router_answers) if region in (None, s.name)]
+    if not found:
+        typer.echo(
+            f"error: no such region spec: {SPECS_DIR / f'{region}.yaml'}" if region else "no specs",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    if as_json:
+        typer.echo(json.dumps([s.model_dump(mode="json") for s in found], indent=2))
+        return
+    for status in found:
+        for line in status.lines():
+            typer.echo(line)
+
     stale = False
+    # After what the build recorded, which is worth reading on a machine with no database.
     with _connect(dsn) as connection:
-        for path in paths:
-            if not path.exists():
-                typer.echo(f"error: no such region spec: {path}", err=True)
-                raise typer.Exit(code=2)
-            spec = RegionSpec.load(path)
-            known = ages(connection, spec)
-            typer.echo(f"{spec.name}:" + ("" if known else " nothing loaded"))
+        for status in found:
+            path = SPECS_DIR / f"{status.name}.yaml"
+            known = ages(connection, RegionSpec.load(path))
+            typer.echo(f"{status.name}, by source:" + ("" if known else " nothing loaded"))
             for age in known:
                 typer.echo(f"  {age.line()}")
-            late = [age.source for age in known if age.stale]
-            if late:
+            if any(age.stale for age in known):
                 stale = True
                 typer.echo(f"  renew: uv run longrun build-region {path} --refresh stale")
     if stale:
@@ -542,7 +556,6 @@ def adapter_coverage(
     counted. A key that is not set counts as not covered - the adapter exists and nothing
     can ask it.
     """
-    import json
     from dataclasses import asdict
     from typing import get_args
 
@@ -751,8 +764,6 @@ def nps_units(
     work and public domain (`adapters/portals/nps_units.py` names the service). Deterministic,
     so a rebuild from the same download and date is the same bytes.
     """
-    import json
-
     from longrun.adapters.portals.nps_units import UNITS, build_units, write_units
 
     units = build_units(json.loads(boundaries.read_text(encoding="utf-8")), read_on=read_on)
@@ -914,7 +925,6 @@ def region_init(
     Dataset), GTFS feeds (the Mobility Database catalog), a port and a heap. What none of
     them can answer - FCC coverage, a feed's redistribution grant - is left out and said.
     """
-    import json
     import re
     import shutil
     from datetime import date

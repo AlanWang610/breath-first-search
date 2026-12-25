@@ -27,9 +27,10 @@ from collections.abc import Sequence
 from datetime import datetime, time
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.geo.follow import Track
 from longrun.core.geo.gpx import haversine_m, joined
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
-from longrun.core.models.request import LockedRange, LockSource
+from longrun.core.models.request import LockedRange, LockSource, PlanRequest
 from longrun.core.routing.base import NoRouteError
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -63,6 +64,19 @@ def lock_range(
     overlaps because it has to.
     """
     return [*locked, LockedRange(start_m=start_m, end_m=end_m, reason=reason, source=source)]
+
+
+def on_line(route: Route, start_m: float, end_m: float) -> tuple[float, float]:
+    """`start_m`-`end_m` as a stretch `route` has, cut at its finish.
+
+    A lock on ground past the finish holds nothing and says it does.
+    """
+    length_m = route.length_m
+    if start_m >= length_m:
+        raise NotAnEdit(
+            f"this line is {length_m:.0f} m long, so it has no {start_m:.0f}-{end_m:.0f} m"
+        )
+    return start_m, min(end_m, length_m)
 
 
 def unlock_range(
@@ -106,6 +120,165 @@ def unlock_range(
         if lock.end_m > end_m:
             kept.append(lock.model_copy(update={"start_m": end_m}))
     return kept, freed
+
+
+def locks_after_splice(
+    locked: Sequence[LockedRange], start_m: float, end_m: float, delta_m: float
+) -> list[LockedRange]:
+    """`locked` in the new line's metres, after `start_m`-`end_m` was replaced.
+
+    A lock is a pair of distances, and a splice changes every distance after it: a 200 m
+    stretch swapped for a 600 m one leaves a lock on "5000-5400 m" naming ground 400 m
+    short of the ground it was set on. A mark before the cut keeps its number, a mark after
+    it moves by `delta_m`, and a mark inside it lands on the nearer end of the new stretch -
+    there is no longer a "300 m into" a stretch that is gone.
+    """
+
+    def moved(at: float) -> float:
+        if at <= start_m:
+            return at
+        if at >= end_m:
+            return at + delta_m
+        return start_m if at - start_m < end_m - at else end_m + delta_m
+
+    out: list[LockedRange] = []
+    for lock in locked:
+        begins, ends = moved(lock.start_m), moved(lock.end_m)
+        if ends > begins:
+            out.append(lock.model_copy(update={"start_m": begins, "end_m": ends}))
+    return out
+
+
+def relocate_locks(
+    locked: Sequence[LockedRange], before: Route, after: Route
+) -> tuple[list[LockedRange], list[str]]:
+    """`locked` on a line drawn again from scratch, and what could not be kept.
+
+    `redraw` pins the router to a locked stretch, so the stretch is normally still there at
+    a different distance. When it is not - an avoid area laid over a lock, say - the two
+    requests contradict each other, and the runner is told which lock was lost rather than
+    left with one that names somebody else's street.
+    """
+    track = Track(after)
+    grew_m = after.length_m - before.length_m
+    kept: list[LockedRange] = []
+    lost: list[str] = []
+    for lock in locked:
+        held = _stretch_points(before, lock.start_m, lock.end_m)
+        found = _held_again(track, held, grew_m) if held else None
+        if found is None:
+            lost.append(
+                f"the lock on {lock.start_m:.0f}-{lock.end_m:.0f} m could not be kept: "
+                "the new line does not run along that stretch"
+            )
+            continue
+        kept.append(lock.model_copy(update={"start_m": found[0], "end_m": found[1]}))
+    return kept, lost
+
+
+def _held_again(
+    track: Track, held: Sequence[RoutePoint], grew_m: float
+) -> tuple[float, float] | None:
+    """Where the new line runs along `held`, in the same order and over the same length.
+
+    **Every pass is tried, and the direction is what tells them apart.** An out-and-back runs
+    along the locked street twice; only one of the two goes the way the lock does. A second lap
+    goes the same way too, so between those the nearer to where the lock was wins - counted from
+    the start, or from the finish, since a redraw may have grown the line before the lock.
+    """
+    from longrun.core.plan.diff import SAME_LINE_M
+
+    start_m, length_m = held[0].cum_dist_m, held[-1].cum_dist_m - held[0].cum_dist_m
+    slack_m = max(2 * SAME_LINE_M, length_m * 0.1)
+    best: tuple[float, float, float] | None = None
+    for begins in track.passes(held[0], SAME_LINE_M):
+        marks = track.follow(held, begins, SAME_LINE_M, slack_m)
+        ends = marks[-1].at_m
+        if ends is None or ends <= begins or any(mark.at_m is None for mark in marks):
+            continue
+        stretched = abs(ends - begins - length_m)
+        if stretched > slack_m:
+            continue
+        moved = min(abs(begins - start_m), abs(begins - start_m - grew_m))
+        if best is None or stretched + moved < best[0]:
+            best = (stretched + moved, begins, ends)
+    return None if best is None else best[1:]
+
+
+def _stretch_points(line: Route, start_m: float, end_m: float) -> list[RoutePoint]:
+    """The line from `start_m` to `end_m`, with a point put exactly at each end.
+
+    The ends matter: a lock read off the sampled points inside it lost up to a point spacing
+    at either end each time it was moved.
+    """
+    points = line.points
+    start_m, end_m = max(0.0, start_m), min(end_m, points[-1].cum_dist_m)
+    if end_m <= start_m:
+        return []
+
+    def at(metres: float) -> RoutePoint:
+        after = next(i for i, p in enumerate(points) if p.cum_dist_m >= metres)
+        a, b = points[max(0, after - 1)], points[after]
+        run = b.cum_dist_m - a.cum_dist_m
+        part = (metres - a.cum_dist_m) / run if run > 0 else 0.0
+        return RoutePoint(
+            lat=a.lat + (b.lat - a.lat) * part,
+            lon=a.lon + (b.lon - a.lon) * part,
+            cum_dist_m=metres,
+        )
+
+    inside = [p for p in points if start_m < p.cum_dist_m < end_m]
+    return [at(start_m), *inside, at(end_m)]
+
+
+#: How often a redraw is pinned to a locked stretch. Close enough that the router has no
+#: shorter street to take between two pins; far enough that a long lock is not a hundred vias.
+LOCK_PIN_M = 250.0
+
+
+def redraw_waypoints(request: PlanRequest, line: Route | None) -> list[LatLon]:
+    """What the router is asked to pass through: the ends, the vias, and every lock.
+
+    Scope 6.4 calls a locked range one "excluded from rerouting", and a redraw that sent
+    only the ends and the vias was free to draw straight over it. So a lock is sent as pins
+    along the stretch it holds, in the order the line runs, between whichever vias it lies
+    between. With no locks this is the loop's own list, exactly.
+    """
+    if request.start is None or request.end is None:
+        raise NotAnEdit("a redraw needs a start and an end; this request has neither")
+    if line is None or not request.locked:
+        return [request.start, *request.via, request.end]
+    marks = _via_marks(line, request.via)
+    for lock in request.locked:
+        inside = [p for p in line.points if lock.start_m <= p.cum_dist_m <= lock.end_m]
+        due = lock.start_m
+        for point in inside:
+            if point.cum_dist_m >= due or point is inside[-1]:
+                marks.append((point.cum_dist_m, LatLon(lat=point.lat, lon=point.lon)))
+                due = point.cum_dist_m + LOCK_PIN_M
+    ordered = [point for _, point in sorted(marks, key=lambda mark: mark[0])]
+    return [request.start, *ordered, request.end]
+
+
+def _via_marks(line: Route, vias: Sequence[LatLon]) -> list[tuple[float, LatLon]]:
+    """Each via at the pass of the line that visits it, given that they are visited in order.
+
+    The nearest place alone puts a via on the way home of an out-and-back at the same street on
+    the way out, ahead of the turn it comes after, and the redraw is then asked for a line that
+    doubles back.
+    """
+    from longrun.core.plan.diff import SAME_LINE_M
+
+    track = Track(line)
+    out: list[tuple[float, LatLon]] = []
+    reached = 0.0
+    for via in vias:
+        nearest = distance_along(line, via) or 0.0
+        where = RoutePoint(lat=via.lat, lon=via.lon, cum_dist_m=0.0)
+        later = [at for at in track.passes(where, SAME_LINE_M) if at >= reached]
+        reached = max(reached, later[0] if later else nearest)
+        out.append((reached, via))
+    return out
 
 
 def insert_via(
@@ -385,6 +558,20 @@ def carrier(plan: Plan) -> Scratchpad:
     )
 
 
+def avoid_areas(pad: Scratchpad) -> list[dict[str, Any]]:
+    """The areas a line drawn now must stay out of: the policy's and the request's, once each."""
+    import json
+
+    areas: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for area in [*pad.policy.avoid_polygons, *pad.request.avoid_polygons]:
+        key = json.dumps(area, sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            areas.append(area)
+    return areas
+
+
 def redraw(
     pad: Scratchpad,
     router: Router,
@@ -393,11 +580,11 @@ def redraw(
 ) -> Route:
     """The request's current waypoints, drawn again. Scope 10.3's add-a-via and avoid-polygon.
 
-    The waypoint list is built exactly as `agent.loop` builds it -
-    `[request.start, *request.via, request.end]`, with the points it chose for the length
-    threaded in along the line - because a redraw that used a different
-    list would produce a line the loop would not reproduce on its next round, and the two
-    would then disagree about what the plan is.
+    The waypoint list is built as `agent.loop` builds it - the start, the vias in order, the
+    end, with the points it chose for the length threaded in along the line - because a redraw
+    that used a different list would produce a line the loop would not reproduce on its next
+    round. A locked stretch adds pins to it (`redraw_waypoints`): the loop never reroutes a
+    lock either, so the two still agree about what the plan is.
 
     **The stored costing model, and the union of the stored and current avoid areas.** Those
     two halves of `RoutingPolicy` are treated differently on purpose. The costing model is
@@ -413,30 +600,19 @@ def redraw(
     rather than leaving half of it drawn without them. Deduplicated on the serialised area
     so that a polygon already resolved into the policy is not sent twice.
     """
-    import json
-
     request = pad.request
-    if request.start is None or request.end is None:
-        raise NotAnEdit("a redraw needs a start and an end; this request has neither")
     through: list[LatLon] = list(request.via)
     for point in request.shape_via:
         # What keeps a 30 km loop 30 km long when it is drawn again (ADR 0068).
         through, _ = insert_via(through, point, pad.route)
-
-    areas: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for area in [*pad.policy.avoid_polygons, *request.avoid_polygons]:
-        key = json.dumps(area, sort_keys=True)
-        if key not in seen:
-            seen.add(key)
-            areas.append(area)
+    areas = avoid_areas(pad)
 
     costing = custom_model if custom_model is not None else pad.policy.custom_model
 
     def draw(via: list[LatLon]) -> Route:
-        assert request.start is not None and request.end is not None
+        asked = request.model_copy(update={"via": via})
         return router.route(
-            [request.start, *via, request.end], avoid_polygons=areas or None, custom_model=costing
+            redraw_waypoints(asked, pad.route), avoid_polygons=areas or None, custom_model=costing
         )
 
     try:
@@ -453,13 +629,19 @@ def redraw(
 
 
 __all__ = [
+    "LOCK_PIN_M",
     "NotAnEdit",
+    "avoid_areas",
     "carrier",
     "distance_along",
     "insert_via",
     "lock_range",
+    "locks_after_splice",
+    "on_line",
     "redraw",
     "rejoin",
+    "redraw_waypoints",
+    "relocate_locks",
     "scored_at",
     "splice",
     "unlock_range",

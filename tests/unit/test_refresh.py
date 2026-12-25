@@ -7,7 +7,7 @@ they land in the same commit as the write-back.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, time
 from pathlib import Path
 
 import pytest
@@ -18,12 +18,13 @@ from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.plan import Manifest, Plan, SnapshotPins, TradeOff
-from longrun.core.models.request import PlanRequest
+from longrun.core.models.request import PlanRequest, TimeWindow
 from longrun.core.plan.pipeline import build_plan, score_once
-from longrun.core.plan.refresh import rescore_plan
+from longrun.core.plan.refresh import affected_scorers, line_moved, rescore_plan
 from longrun.core.preferences.store import load_defaults
 from longrun.core.routing.custom_model import CustomModelParams, DrawnWith
-from longrun.core.scorers.freshness import TIME_INDEPENDENT
+from longrun.core.scorers.freshness import TIME_INDEPENDENT, rescore_set
+from longrun.core.scorers.registry import SCORERS
 
 MADE_AT = datetime(2026, 3, 15, 7, 30)
 REFRESHED_AT = datetime(2026, 9, 20, 7, 30)
@@ -208,3 +209,64 @@ def test_the_refreshed_plan_round_trips_through_json(tmp_path: Path) -> None:
 
     reloaded = Plan.model_validate_json(out.plan.model_dump_json())
     assert {r.name for r in reloaded.results if r.carried} == TIME_INDEPENDENT
+
+
+# --- only the affected scorers (scope 10.3) -----------------------------------
+
+
+def _moved(route: Route, metres_north: float = 200.0) -> Route:
+    points = [
+        point.model_copy(
+            update={"lat": point.lat + (metres_north / 111_000 if 8 <= i <= 12 else 0)}
+        )
+        for i, point in enumerate(route.points)
+    ]
+    return route.model_copy(update={"points": points})
+
+
+def test_a_moved_line_affects_every_scorer(tmp_path: Path) -> None:
+    stored = _stored_plan(tmp_path)
+    assert affected_scorers(stored, start_at=MADE_AT, route=_moved(stored.route)) == set(SCORERS)
+
+
+def test_a_moved_hour_affects_only_what_reads_the_clock(tmp_path: Path) -> None:
+    stored = _stored_plan(tmp_path)
+    later = MADE_AT.replace(hour=9)
+    affected = affected_scorers(stored, start_at=later, route=stored.route)
+    assert affected == set(rescore_set())
+    assert not affected & TIME_INDEPENDENT
+
+
+def test_a_redraw_that_came_back_the_same_re_runs_nothing(tmp_path: Path) -> None:
+    """The router hands back its own point list for the same line, so the comparison is of
+    lines: here every other point is missing and the ground is identical."""
+    stored = _stored_plan(tmp_path)
+    again = stored.route.model_copy(update={"points": stored.route.points[::2]})
+    out = rescore_plan(stored, _ctx(tmp_path, MADE_AT), start_at=MADE_AT, route=again)
+    assert out.delta.rescored == ()
+    assert out.plan == stored
+
+
+def test_a_loop_drawn_the_other_way_round_has_moved(tmp_path: Path) -> None:
+    route = _route()
+    back = [
+        p.model_copy(update={"cum_dist_m": route.length_m - p.cum_dist_m})
+        for p in reversed(route.points)
+    ]
+    assert line_moved(route, route.model_copy(update={"points": back}))
+
+
+def test_re_scoring_a_plan_with_a_start_window_leaves_a_plan_that_still_opens(
+    tmp_path: Path,
+) -> None:
+    """`model_copy` does not validate, so the pass wrote a start time beside the window and
+    the stored plan could never be read again."""
+    stored = _stored_plan(tmp_path)
+    window = TimeWindow(earliest=time(6, 0), latest=time(9, 0))
+    request = stored.request.model_copy(update={"start_time": None, "start_window": window})
+    stored = stored.model_copy(update={"request": request})
+    later = MADE_AT.replace(hour=8)
+    out = rescore_plan(stored, _ctx(tmp_path, later), start_at=later)
+    back = Plan.model_validate_json(out.plan.model_dump_json())
+    assert back.request.start_window == window
+    assert back.etas[0] == later, "the hour it was scored at is on the ETAs"

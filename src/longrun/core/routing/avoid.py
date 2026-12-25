@@ -61,6 +61,9 @@ MAX_AREA_KM2 = 4.0
 #: subdivision in Topeka.
 NAME_SEARCH_M = 3000.0
 
+#: How far from the run's own points a *geocoded* place may be and still be the one meant.
+GEOCODE_REACH_M = 50_000.0
+
 #: Closed either side of a named street's centreline: its carriageways, its sidewalks and
 #: the median between them, and not the parallel street a block over.
 STREET_PAD_M = 20.0
@@ -101,9 +104,16 @@ def polygons_for_names(
         found = geocode(name, ctx)
         for entry in found.coverage():
             ctx.coverage.record(entry)
-        place = found.best
+        place, away_m = _nearest(found.places, near)
         if place is None:
             notes.append(f"avoid {name!r} was not honoured: {found.reason or 'no match'}")
+            continue
+        if away_m > _reach_m(near):
+            # Closing it would change nothing and report the avoid as kept.
+            notes.append(
+                f"avoid {name!r} was not honoured: the nearest place of that name is "
+                f"{away_m / 1000:,.0f} km from this run"
+            )
             continue
         area = area_for(place, area_id=f"avoid-{index}")
         if area is None:
@@ -115,6 +125,43 @@ def polygons_for_names(
             continue
         areas.append(area)
     return areas, notes
+
+
+def _nearest(places: Sequence[Place], near: Sequence[LatLon]) -> tuple[Place | None, float]:
+    """The match closest to the run, and how far it is from the run's nearest named point.
+
+    The geocoder ranks by its own idea of importance and is not told where the run is, so its
+    first "Broadway Boulevard" may be in another country. With no `near` its order stands.
+    """
+    from longrun.core.data.geocode import to_latlon
+    from longrun.core.geo.gpx import haversine_m
+
+    if not places:
+        return None, 0.0
+    if not near:
+        return places[0], 0.0
+
+    def away(place: Place) -> float:
+        at = to_latlon(place)
+        return min(haversine_m(at.lat, at.lon, p.lat, p.lon) for p in near)
+
+    best = min(places, key=away)
+    return best, away(best)
+
+
+def _reach_m(near: Sequence[LatLon]) -> float:
+    """How far from its named points a run could plausibly go.
+
+    A loop has one point and is up to 100 km round, so half of that; a run between two points
+    a long way apart may bulge by as much as they are apart.
+    """
+    from longrun.core.geo.gpx import haversine_m
+
+    if not near:
+        return float("inf")
+    first = near[0]
+    spread = max(haversine_m(first.lat, first.lon, p.lat, p.lon) for p in near)
+    return max(GEOCODE_REACH_M, spread)
 
 
 def street_area(

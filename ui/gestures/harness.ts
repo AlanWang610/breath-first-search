@@ -78,6 +78,7 @@ export interface StoredPlan {
   segments: { id: string; index: number; cum_start_m: number; length_m: number }[];
   results: {
     name: string;
+    measurements: { segment_id: string; values: Record<string, unknown> }[];
     flags: {
       scorer: string;
       segment_id: string;
@@ -88,6 +89,8 @@ export interface StoredPlan {
       detail: string | null;
     }[];
   }[];
+  waypoints: { kind: string; label: string; cum_dist_m: number }[];
+  etas: string[];
   /** ADR 0051's record, read by `vector.spec.ts`. `null` for a line nobody routed. */
   manifest: { drawn_with: { source: string; text: string } | null };
 }
@@ -171,7 +174,8 @@ export class App {
     const fraction = Math.min(1, Math.max(0, metres / total));
     await this.page.mouse.move(box.x + fraction * box.width, box.y + box.height / 2);
 
-    const marker = this.page.locator(".maplibregl-marker").first();
+    // An alternative's label is a marker too (ADR 0085); the pin is the one that is not.
+    const marker = this.page.locator(".maplibregl-marker:not(.option-label)").first();
     await expect(marker, "scrubbing the timeline should put a marker on the map").toBeVisible();
     const markerBox = await marker.boundingBox();
     if (!markerBox) throw new Error("the cursor marker has no box");
@@ -234,6 +238,20 @@ export class App {
     );
   }
 
+  /** The first pixel around `centre` whose popup matches, for a thing beside the route. */
+  async probe(centre: Pixel, text: RegExp, radius: number): Promise<{ pixel: Pixel; text: string } | null> {
+    for (let dx = 0; dx <= radius; dx += 6) {
+      for (let dy = 0; dy <= radius; dy += 6) {
+        for (const [sx, sy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          const pixel = { x: centre.x + dx * sx, y: centre.y + dy * sy };
+          const said = await this.hoverReason(pixel);
+          if (said && text.test(said)) return { pixel, text: said };
+        }
+      }
+    }
+    return null;
+  }
+
   private async segmentIdAt(metres: number): Promise<string> {
     const segments = await this.storedSegments();
     const found = segments.find(
@@ -261,7 +279,8 @@ export class App {
   async write(action: () => Promise<void>): Promise<void> {
     const reloaded = this.page.waitForResponse(
       (response) =>
-        response.url().includes(`/api/plans/${this.planId}`) &&
+        // The plan itself, and not its versions or its attribution, which are read with it.
+        new URL(response.url()).pathname === `/api/plans/${this.planId}` &&
         response.request().method() === "GET" &&
         response.status() === 200,
       { timeout: 60_000 },
@@ -275,12 +294,21 @@ export class App {
     await this.page.waitForTimeout(500);
   }
 
-  /** Drag the map, with the pause that stops MapLibre's inertia carrying it further. */
+  /**
+   * Drag the map, with the pause that stops MapLibre's inertia carrying it further.
+   *
+   * From bare ground, found by asking: a press that lands on the route bends the route
+   * (ADR 0085), and `fitBounds` puts a route through the middle of the canvas.
+   */
   async panBy(dx: number, dy: number): Promise<void> {
     const canvas = this.page.locator("canvas.maplibregl-canvas");
     const box = await canvas.boundingBox();
     if (!box) throw new Error("the map canvas has no box");
-    const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    let from = { x: 0, y: 0 };
+    for (const share of [0.25, 0.35, 0.7, 0.15]) {
+      from = { x: box.x + box.width * 0.4, y: box.y + box.height * share };
+      if ((await this.hoverReason(from)) === null) break;
+    }
     await this.page.mouse.move(from.x, from.y);
     await this.page.mouse.down();
     for (let step = 1; step <= 8; step += 1) {

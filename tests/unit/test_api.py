@@ -738,9 +738,10 @@ def test_choosing_an_alternative_splices_locks_and_rescores_in_one_request(
     assert after.route.source == "edited"
     assert after.route.length_m != before.route.length_m
     assert after.id == before.id, "the same plan with a different line"
-    assert [(lock.start_m, lock.end_m, lock.source) for lock in after.request.locked] == [
-        (800.0, 1300.0, "user")
-    ]
+    (lock,) = after.request.locked
+    assert (lock.start_m, lock.source) == (800.0, "user")
+    grew = after.route.length_m - before.route.length_m
+    assert lock.end_m == pytest.approx(1300.0 + grew), "the lock covers the line that was chosen"
 
 
 def test_the_new_stretch_of_an_edited_line_has_no_elevation_and_the_plan_says_so(

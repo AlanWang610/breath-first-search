@@ -21,6 +21,7 @@ from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.plan import Plan
 from longrun.core.plan.refresh import rescore_plan
+from longrun.core.plan.versions import store_plan
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, StalePrior, UnknownScorer, closure
 from longrun.runtime import open_context
@@ -37,6 +38,12 @@ def refresh(
         None, "--only", help="Comma-separated scorers to re-run, instead of the usual set."
     ),
     every: bool = typer.Option(False, "--all", help="Re-run every scorer, carrying none."),
+    saved_profile: bool = typer.Option(
+        False,
+        "--saved-profile",
+        help="Score against your profile as it is saved now, not the one the plan was made "
+        "with. Re-runs every scorer.",
+    ),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Say what would be re-run and carried, then stop."
     ),
@@ -60,6 +67,10 @@ def refresh(
         typer.echo("error: choose one of --only or --all", err=True)
         raise typer.Exit(code=2)
 
+    if saved_profile and only:
+        typer.echo("error: --saved-profile re-runs every scorer; drop --only", err=True)
+        raise typer.Exit(code=2)
+
     try:
         stored = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -73,7 +84,11 @@ def refresh(
         typer.echo(f"error: could not read --start {start!r}; expected HH:MM", err=True)
         raise typer.Exit(code=2) from exc
 
-    if every:
+    if saved_profile:
+        from longrun.core.preferences.store import load_profile
+
+        stored = stored.model_copy(update={"profile": load_profile(None)})
+    if every or saved_profile:
         requested = set(SCORERS)
     elif only:
         requested = {name.strip() for name in only.split(",") if name.strip()}
@@ -124,8 +139,7 @@ def refresh(
         )
 
     destination = out or plan_path
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(refreshed.plan.model_dump_json(indent=2), encoding="utf-8")
+    store_plan(refreshed.plan, destination)
     if out:
         (out.parent / "sheet.md").write_text(render_markdown(refreshed.plan), encoding="utf-8")
 
