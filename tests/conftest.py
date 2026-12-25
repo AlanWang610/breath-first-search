@@ -21,7 +21,16 @@ from pathlib import Path
 
 import pytest
 
+from longrun.goldens import UNREACHABLE_ROUTER
+from longrun.regions.routers import ENV_PREFIX, load_registry
+
 _ALLOWED_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+#: What names a router: the one for everywhere, and one for each region in the registry.
+_ROUTER_ENV = (
+    "LONGRUN_GRAPHHOPPER_URL",
+    *(f"{ENV_PREFIX}{region.upper()}" for region in load_registry()),
+)
 
 
 class NetworkAccessError(RuntimeError):
@@ -122,6 +131,11 @@ def _clear_longrun_env(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureR
         # A plan with no fixture reads the region database (ADR 0090), and localhost is not
         # blocked: without this a developer with a built region would test against their map.
         monkeypatch.setenv("LONGRUN_POSTGIS_DSN", "none")
+        # The same for the routers: with none named, a plan asks the port the registry gives its
+        # region, and a router listening there changes the sheet - or, when it is busy, costs
+        # every test thirty seconds of waiting and then changes it.
+        for name in _ROUTER_ENV:
+            monkeypatch.setenv(name, UNREACHABLE_ROUTER)
 
 
 def live_test_credentials() -> frozenset[str]:
