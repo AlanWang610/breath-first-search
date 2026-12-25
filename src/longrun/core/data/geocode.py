@@ -17,6 +17,9 @@ dedicated `BudgetExceeded` before the general handler.
 
 from __future__ import annotations
 
+import math
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -56,9 +59,10 @@ HTTP_TIMEOUT_S = 20.0
 #: `forecast.py` acquired that bug.
 SOURCE = "nominatim"
 
-#: Nominatim's policy caps automated use at one request a second. A plan geocodes its
-#: endpoints once and then replays them from the cache, so this is a ceiling nothing
-#: approaches - recorded because the next person to loop over a list should know it exists.
+#: Nominatim's policy caps automated use at one request a second.
+SPACING_S = 1.0
+
+#: The most places one plan looks up by name. It does so once, and replays them from the cache.
 MAX_LOOKUPS_PER_PLAN = 8
 
 
@@ -85,6 +89,8 @@ class Geocoded:
     query: str
     places: list[Place] = field(default_factory=list)
     reason: str | None = None
+    #: Nobody answered, as opposed to answering that there is nothing of that name.
+    failed: bool = False
 
     @property
     def answered(self) -> bool:
@@ -171,18 +177,23 @@ def parse_places(payload: Any) -> list[Place]:
     return out
 
 
-def geocode(query: str, ctx: Lookups, *, limit: int = 5) -> Geocoded:
+def geocode(
+    query: str, ctx: Lookups, *, limit: int = 5, viewbox: tuple[float, ...] | None = None
+) -> Geocoded:
     """Look a place name up, through the cache like every other external source.
+
+    With `viewbox`, (west, south, east, north), only what is in it is a match.
 
     The contact string is asked for only when a request would be made. A recorded answer
     replays without one, as a keyless adapter's does (`cache.peek`): kc-say's cassette
     holds its two places, and CI has no contact string by design (M28).
     """
-    args = geocode_args(query, limit=limit)
+    args = geocode_args(query, limit=limit, viewbox=viewbox)
     contact = user_agent()
     if contact is None and peek(ctx.cache, "nominatim.search", args, STATIC_DAY) is None:
         return Geocoded(
             query=query,
+            failed=True,
             reason=(
                 f"{USER_AGENT_ENV_VAR} is not set; Nominatim's usage policy requires a "
                 "contact string (https://operations.osmfoundation.org/policies/nominatim/)"
@@ -198,10 +209,11 @@ def geocode(query: str, ctx: Lookups, *, limit: int = 5) -> Geocoded:
     try:
         payload = fetch(ctx.cache, "nominatim.search", args, STATIC_DAY, producer)
     except BudgetExceeded:
-        return Geocoded(query=query, reason="external API budget exhausted for this plan")
+        reason = "external API budget exhausted for this plan"
+        return Geocoded(query=query, reason=reason, failed=True)
     except Exception as exc:  # noqa: BLE001 - a lookup that failed is a reason, not a crash
         reason = "not in the cassette" if isinstance(exc, CacheMiss) else f"{type(exc).__name__}"
-        return Geocoded(query=query, reason=reason)
+        return Geocoded(query=query, reason=reason, failed=True)
 
     places = parse_places(payload)
     return Geocoded(
@@ -217,10 +229,25 @@ def to_latlon(place: Place) -> LatLon:
     return LatLon(lat=place.lat, lon=place.lon)
 
 
+_TURN = threading.Lock()
+_last_asked = -math.inf
+
+
+def _wait_a_turn() -> None:
+    """Hold a request until `SPACING_S` after this process's last one."""
+    global _last_asked
+    with _TURN:
+        time.sleep(max(0.0, _last_asked + SPACING_S - time.monotonic()))
+        _last_asked = time.monotonic()
+
+
 def _get(args: Any, contact: str) -> Any:
     """The transport, and nothing else. `httpx` imported here, not at module scope."""
     import httpx
 
+    if "viewbox" in args:
+        args = {**args, "viewbox": ",".join(str(edge) for edge in args["viewbox"])}
+    _wait_a_turn()
     response = httpx.get(
         NOMINATIM_ROOT,
         params=args,

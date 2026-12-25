@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from longrun.core.data import geocode as module
 from longrun.core.data.cache import STATIC_DAY, SqliteCache, args_hash
 from longrun.core.data.geocode import (
     SOURCE,
@@ -114,6 +115,42 @@ def test_a_place_name_is_not_keyed_by_the_date(
 
     assert found.answered
     assert [(p.lat, p.lon) for p in found.places][0] == (37.7955, -122.3937)
+
+
+class _Answer:
+    def raise_for_status(self) -> None: ...
+
+    def json(self) -> list[dict[str, str]]:
+        return PAYLOAD
+
+
+def test_a_box_goes_out_as_nominatim_reads_one_and_no_two_requests_in_one_second(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reviews #55 and #64: a name is looked up only where the line can go. `httpx` writes a list
+    as one parameter for each of its items, and Nominatim answers that with an error."""
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "test (nobody@example.com)")
+    sent: list[dict[str, object]] = []
+    monkeypatch.setattr("httpx.get", lambda url, params, **_: sent.append(params) or _Answer())
+    now, slept = [100.0], []
+
+    def sleep(seconds: float) -> None:
+        slept.append(round(seconds, 3))
+        now[0] += seconds
+
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(module.time, "sleep", sleep)
+    monkeypatch.setattr(module, "_last_asked", 0.0)
+    ctx = _ctx(tmp_path)
+
+    assert geocode("Ferry Building", ctx, viewbox=(-122.6, 37.6, -122.2, 37.9)).answered
+    now[0] += 0.25
+    assert geocode("Loose Park", ctx).answered
+    geocode("Loose Park", ctx)
+
+    assert sent[0]["viewbox"] == "-122.6,37.6,-122.2,37.9" and sent[0]["bounded"] == 1
+    assert "viewbox" not in sent[1]
+    assert slept == [0.0, 0.75], "and a replay waits for nothing"
 
 
 # --- replay and budget -------------------------------------------------------
