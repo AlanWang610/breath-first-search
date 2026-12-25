@@ -245,6 +245,58 @@ def test_a_street_near_the_run_is_closed_along_its_length_not_where_a_geocoder_p
     assert not ctx.coverage.entries  # no geocoder call was made or refused
 
 
+#: The scope's own example: one street, whose name a town prefixes with a compass point.
+CAMINO = [
+    ("El Camino Real", None, [(-94.6100, 39.0300), (-94.6100, 39.0340)]),
+    ("South El Camino Real", None, [(-94.6100, 39.0340), (-94.6100, 39.0380)]),
+    ("West El Camino Real", None, [(-94.6100, 39.0380), (-94.6100, 39.0420)]),
+    ("El Camino Way", None, [(-94.6000, 39.0300), (-94.6000, 39.0600)]),
+    ("El Camino del Mar", None, [(-94.5900, 39.0300), (-94.5900, 39.0320)]),
+]
+
+
+@pytest.mark.parametrize(
+    ("asked", "closed_at", "said"),
+    [
+        ("El Camino Real", [39.0320, 39.0360, 39.0400], None),
+        ("West El Camino Real", [39.0400], None),
+        ("El Camino", [39.0320, 39.0360, 39.0400], "taken for El Camino Real"),
+    ],
+)
+def test_a_street_is_closed_in_every_town_that_puts_a_compass_point_on_it(
+    tmp_path: Path, asked: str, closed_at: list[float], said: str | None
+) -> None:
+    """A plan from San Francisco to San Jose told to avoid El Camino Real ran 16 km beside
+    the South, West and East of it."""
+    from shapely.geometry import Point, shape
+
+    _ways(tmp_path, CAMINO)
+    with SqliteCache(offline=True) as cache:
+        areas, notes = polygons_for_names([asked], _ctx(tmp_path, cache), near=_near())
+
+    [area] = areas
+    closed = shape(area["geometry"])
+    along = [39.0320, 39.0360, 39.0400]
+    assert [lat for lat in along if closed.contains(Point(-94.6100, lat))] == closed_at
+    assert not closed.contains(Point(-94.6000, 39.0450))  # El Camino Way is another street
+    assert not closed.contains(Point(-94.5900, 39.0310))  # and so is El Camino del Mar
+    assert [said in note for note in notes] == ([True] if said else [])
+
+
+def test_a_park_is_not_taken_for_the_street_named_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
+    _ways(tmp_path, [("Loose Park Drive", None, [(-94.6100, 39.0300), (-94.6100, 39.0400)])])
+    with SqliteCache() as cache:
+        _record(cache, "Loose Park", [_row(display_name="Loose Park")])
+        ctx = _ctx(tmp_path, cache)
+        areas, notes = polygons_for_names(["Loose Park"], ctx, near=_near())
+
+    assert len(areas) == 1 and notes == []
+    assert any(entry.source == SOURCE for entry in ctx.coverage.entries)
+
+
 def test_a_street_is_matched_by_its_ref_as_well_as_its_name(tmp_path: Path) -> None:
     _ways(tmp_path, [("Mission Road", "K 10", [(-94.6100, 39.0300), (-94.6100, 39.0400)])])
 

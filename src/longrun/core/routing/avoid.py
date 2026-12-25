@@ -27,6 +27,13 @@ names a street means the one near where they run, and the layer the scorers alre
 has it whole: every way of that name near the run's endpoints, buffered as lines, is the
 area. The geocoder is for what is not a street there - a park, a neighbourhood, a landmark.
 
+**One street has several names.** The scope's own example is "avoid El Camino", and on the
+ground that street is "El Camino Real" in one town and "South", "West" or "East El Camino
+Real" in the next. Matched on the bare name alone, a plan from San Francisco to San Jose
+kept off the first and ran 16 km beside the others. So a name given without a compass point
+takes every compass point's stretch of it (one given with, "West 63rd Street", means that
+one), and a name that is only the start of a street's - "El Camino" - is completed.
+
 Rounding is `detour.round_coordinates` at `AREA_PRECISION`, and sharing it is not cosmetic:
 an avoid-area travels inside `custom_model`, which `CachedRouter` hashes into its key, and
 M5.13 is the milestone that was spent finding out what unrounded coordinates do to a cache
@@ -65,6 +72,19 @@ NAME_SEARCH_M = 3000.0
 #: the median between them, and not the parallel street a block over.
 STREET_PAD_M = 20.0
 
+#: What a town puts before or after a street's name to say which part of it this is.
+COMPASS = frozenset(
+    "n s e w ne nw se sw north south east west northeast northwest southeast southwest".split()
+)
+
+#: Words that make a different thing of the name before them. "Loose Park" is a park and not
+#: the start of "Loose Park Drive", so a name is never completed with one of these.
+STREET_WORDS = frozenset(
+    "alley avenue ave boulevard blvd bridge bypass circle connector court crossing drive "
+    "expressway extension freeway frontage highway hwy lane loop parkway path pkwy place plaza "
+    "ramp road rd route square street st terrace trail tunnel walk way".split()
+)
+
 
 def polygons_for_names(
     names: Sequence[str], ctx: ScorerContext, *, near: Sequence[LatLon] = ()
@@ -73,7 +93,8 @@ def polygons_for_names(
 
     `near` is where the run is - its start, vias and end. With it, a name is first looked
     for as a street in the ways layer around them (`street_area`); without it, or when no
-    street there has that name, the geocoder answers.
+    street there has that name, the geocoder answers. A name that had to be completed is
+    noted with the street it was taken for.
 
     Returns the areas and the notes. Notes rather than exceptions, because scope 3.6's rule
     holds here too: a plan that quietly dropped an avoid is worse than one that says it
@@ -91,11 +112,13 @@ def polygons_for_names(
         )
 
     for index, name in enumerate(asked):
-        street, refused = street_area(name, ctx, near, area_id=f"avoid-{index}")
-        if refused is not None:
-            notes.append(f"avoid {name!r} was not honoured: {refused}")
+        street, said = street_area(name, ctx, near, area_id=f"avoid-{index}")
+        if street is None and said is not None:
+            notes.append(f"avoid {name!r} was not honoured: {said}")
             continue
         if street is not None:
+            if said is not None:
+                notes.append(f"avoid {name!r}: {said}")
             areas.append(street)
             continue
         found = geocode(name, ctx)
@@ -123,12 +146,14 @@ def street_area(
     """Every way called `name` near the run, as one area - or why it cannot be closed.
 
     Returns `(area, None)` when the ways layer has a street of that name within
-    `NAME_SEARCH_M` of the run's endpoints; `(None, reason)` when it has one too large to
-    close; and `(None, None)` when it has none, or there is no layer or nowhere to look,
-    which hands the name to the geocoder.
+    `NAME_SEARCH_M` of the run's endpoints, `(area, note)` when the name had to be completed
+    to find it; `(None, reason)` when it has one too large to close; and `(None, None)` when
+    it has none, or there is no layer or nowhere to look, which hands the name to the
+    geocoder.
 
-    Matched on `name` and on `ref`, case and spacing aside, never by substring: "Ward
-    Parkway" must not close "Ward Parkway Frontage Road" as well as the street asked about.
+    Matched on `name` and on `ref`, case, spacing and compass points aside (`_same_street`),
+    never by substring: "Ward Parkway" must not close "Ward Parkway Frontage Road" as well as
+    the street asked about. Only when nothing matches is the name completed (`_completed`).
     """
     if not near:
         return None, None
@@ -156,16 +181,19 @@ def street_area(
     except (LayerNotFound, FileNotFoundError, KeyError):
         return None, None
 
-    wanted = _spelling(name)
-    lines = [
-        shape
+    named = [
+        (_spelling(tags.get("name")), _spelling(tags.get("ref")), shape)
         for tags, shape in tagged_rows(ways)
-        if wanted in (_spelling(tags.get("name")), _spelling(tags.get("ref")))
-        and shape is not None
-        and not shape.is_empty
+        if shape is not None and not shape.is_empty
     ]
+    wanted, said = _spelling(name), None
+    lines = [s for called, ref, s in named if _same_street(wanted, called) or wanted == ref]
     if not lines:
-        return None, None
+        full = _completed(wanted, [(called, shape.length) for called, _, shape in named])
+        if full is None:
+            return None, None
+        said = f"taken for {full.title()}, the longest street near the run that starts with it"
+        lines = [shape for called, _, shape in named if _same_street(full, called)]
 
     centre = unary_union(lines).centroid
     crs = CRS.from_epsg(utm_epsg(centre.y, centre.x))
@@ -193,12 +221,48 @@ def street_area(
         "id": area_id,
         "properties": {},
         "geometry": round_coordinates(geometry),
-    }, None
+    }, said
 
 
 def _spelling(value: Any) -> str:
     """A street name compared the way a person would: case and runs of spaces aside."""
     return " ".join(str(value).split()).casefold() if isinstance(value, str) else ""
+
+
+def _bare(called: str) -> str:
+    """A spelled name without the compass point a town puts at either end of it."""
+    words = called.split()
+    if len(words) > 1 and words[0] in COMPASS:
+        words = words[1:]
+    if len(words) > 1 and words[-1] in COMPASS:
+        words = words[:-1]
+    return " ".join(words)
+
+
+def _same_street(wanted: str, called: str) -> bool:
+    """Whether `called` is the street asked for. Both spelled.
+
+    A name asked for with a compass point, "west 63rd street", is only that part. "North
+    Avenue" is safe too: what is left of it, "avenue", is nobody's street.
+    """
+    return bool(wanted) and wanted in (called, _bare(called))
+
+
+def _completed(wanted: str, named: Sequence[tuple[str, float]]) -> str | None:
+    """The street `wanted` is the start of: the one with the most metres near the run.
+
+    Two words at least, because "Ward" or "Main" starts too many things, and never completed
+    with a word that makes another thing of it (`STREET_WORDS`).
+    """
+    if len(wanted.split()) < 2:
+        return None
+    metres: dict[str, float] = {}
+    for called, length in named:
+        full = _bare(called)
+        rest = full.removeprefix(f"{wanted} ")
+        if rest != full and not STREET_WORDS & set(rest.split()):
+            metres[full] = metres.get(full, 0.0) + length
+    return max(sorted(metres), key=lambda full: metres[full]) if metres else None
 
 
 def area_from_polygon(

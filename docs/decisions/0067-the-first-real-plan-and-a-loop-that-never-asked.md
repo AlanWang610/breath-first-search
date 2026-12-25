@@ -166,3 +166,18 @@ winning.
 The runner asks to be asked. Rebuilding the pause would be the whole list above, and
 nothing in this change made it harder than it was in M7 - but it should come back from a
 request, not from a scope line.
+
+## Addendum, 2026-12-25: one street, several names
+
+The scope's first example, San Francisco to San Jose avoiding El Camino, ran 16.4 of its 82 km
+within 20 m of the street it was told to avoid. The street is "El Camino Real" in some towns and
+"South", "West" or "East El Camino Real" in others, and only the bare name was closed. The sheet
+did not show it, because sidewalks had no names then.
+
+A name given without a compass point now closes every compass point's stretch of that street. A
+name given with one still means that stretch. A name that matches nothing but starts one street's
+name ("El Camino") is completed, and the plan says what it was taken for. The same run now has no
+metre within 30 m of the street, at 82.5 km.
+
+An avoided street still cannot be crossed: its area is multiplied by zero. Palo Alto station to
+Stanford, 2.1 km across El Camino, becomes 10.9 km with it avoided, and the sheet does not say why.
