@@ -42,6 +42,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from geopandas import GeoDataFrame
 
     from longrun.core.data.realtime import LiveTransit
+    from longrun.core.models.context import Budget
     from longrun.core.models.geometry import Corridor, Route
     from longrun.core.models.plan import SnapshotPins
     from longrun.core.models.transit import DepartureBoard
@@ -132,8 +133,15 @@ class RegionSource:
 class RegionLayerStore:
     """Vector layers for one plan, read from PostGIS. Satisfies `core.data.base.LayerStore`."""
 
-    def __init__(self, connection: Any, region: str, source: RegionSource | None = None) -> None:
+    def __init__(
+        self,
+        connection: Any,
+        region: str,
+        source: RegionSource | None = None,
+        budget: Budget | None = None,
+    ) -> None:
         self.region = region
+        self._budget = budget
         self.source = source or RegionSource(region)
         self._db = PostGISLayerStore(connection, region=region)
         self._pieces: dict[str, list[_Piece]] = {}
@@ -235,6 +243,7 @@ class RegionLayerStore:
 
         from pandas import RangeIndex
 
+        began = 0.0 if self._budget is None else self._budget.elapsed_s
         wanted = geometry.buffer(FETCH_MARGIN_DEG, quad_segs=2).simplify(AREA_TOLERANCE_DEG)
         fresh = self.source.ask(lambda: self._db.fetch(layer, wanted, held=area))
         if len(fresh) or not pieces:
@@ -243,6 +252,8 @@ class RegionLayerStore:
             fresh.index = RangeIndex(first, first + len(fresh))
             pieces.append((fresh, _bounds(fresh)))
         self._areas[layer] = wanted if area is None else area.union(wanted)
+        if self._budget is not None:
+            self._budget.held_s += self._budget.elapsed_s - began
         return pieces
 
 

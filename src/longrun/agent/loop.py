@@ -306,13 +306,13 @@ def plan_route(
         _note_imagery(manifest)
     matcher = None if keep_line else router
 
-    began = ctx.budget.elapsed_s
+    began, held_s = ctx.budget.elapsed_s, ctx.budget.held_s
     scored = _score(
         pad, request, ctx, start_at=start_at, router=matcher, manifest=manifest, over=over
     )
     first_line, first_locks = scored.route, list(request.locked)
     search = _Search(
-        pass_s=_repeat_cost_s(ctx.budget.elapsed_s - began, manifest, ctx.budget.held_s),
+        pass_s=_repeat_cost_s(ctx.budget.elapsed_s - began, manifest, ctx.budget.held_s - held_s),
         first_length_m=scored.route.length_m,
         first_hard_m=_hard_ground_m(scored.results, scored.segments),
     )
@@ -546,7 +546,7 @@ def _repeat_cost_s(first_pass_s: float, manifest: Manifest, held_s: float = 0.0)
     A forecast or a closure feed is fetched once a plan. Counting that against every later
     pass left a 10 km run in Portland with six hard crossings, 108 s in hand and no round
     tried. A router call names a line, and the next line is new, so those stay in. `held_s` is
-    the same for the skylines, which belong to the ground and not to the line.
+    the same for the map and the skylines, which belong to the ground and not to the line.
     """
     fetched = sum(
         call.elapsed_s

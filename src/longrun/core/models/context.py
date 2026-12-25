@@ -128,8 +128,9 @@ class Budget:
     #: Written by whatever hit the ceiling - the adapter registry, since M17 - because the
     #: budget is the one object every such caller already holds.
     degradation: list[str] = field(default_factory=list)
-    #: Seconds spent on work this plan holds and will not do again - casting the skylines of
-    #: the ground it crosses. What is left is what scoring another line would cost.
+    #: Seconds spent on work this plan holds and will not do again - reading the map of the
+    #: ground it crosses, and casting its skylines. What is left is what scoring another line
+    #: would cost.
     held_s: float = 0.0
     #: Seconds kept back for writing the plan up while a detour is being scored: running out
     #: then loses a detour, and running out later loses the deadline (ADR 0090).

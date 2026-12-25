@@ -7,6 +7,7 @@ nowhere: an 88 km plan came back with no flags because no scorer had a layer to 
 from __future__ import annotations
 
 import socket
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,27 @@ def test_ground_is_fetched_once_and_a_detour_fetches_only_what_is_new() -> None:
     longer = store.points_in_corridor(corridor(_route(-94.505, -94.395)), [])
     assert longer["osm_id"].tolist() == [1, 2, 3]
     assert tables.fetches == [[1, 2], [3]], "only the new ground was asked for"
+
+
+def test_reading_the_map_is_work_the_plan_holds() -> None:
+    """A round is priced from the first pass, and an 82 km plan had 66 s left and tried none."""
+
+    class _Slow(_Tables):
+        def fetch(self, layer: str, area: Any, *, held: Any = None) -> Any:
+            time.sleep(0.05)
+            return super().fetch(layer, area, held=held)
+
+    budget = Budget()
+    store = RegionLayerStore(connection=None, region="kcmetro", budget=budget)
+    store._db = _Slow()  # type: ignore[assignment]
+    here = corridor(_route(-94.505, -94.475))
+
+    store.points_in_corridor(here, [])
+    read_s = budget.held_s
+    store.points_in_corridor(here, [])
+
+    assert read_s >= 0.05
+    assert budget.held_s == read_s, "what is already held costs nothing again"
 
 
 def test_a_table_another_region_filled_is_not_this_regions_layer() -> None:
