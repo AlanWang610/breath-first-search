@@ -2985,6 +2985,45 @@ def test_two_gaps_in_one_locked_stretch_are_each_asked_about_once() -> None:
     assert [round(end) for _, end in spans] == [round(end) for end in ends]
 
 
+@pytest.mark.parametrize(
+    ("cuts", "on_it", "left"),
+    [
+        ((range(200, 204), range(206, 210)), False, 0),
+        ((range(200, 202), range(203, 205)), True, 1),
+    ],
+    ids=["a lock between them", "a lock on the first"],
+)
+def test_one_of_two_gaps_in_a_locked_stretch_is_worth_closing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cuts: tuple[range, range],
+    on_it: bool,
+    left: int,
+) -> None:
+    """The way across was refused, because the stretch still failed for the other gap, and the
+    sheet said that the router had no other."""
+    from longrun.core.models.request import LockedRange
+    from longrun.core.verify.checks import gap_indices
+
+    _really_checked(monkeypatch)
+    line = _line_with_gaps(0.0, *cuts)
+    first, second = [
+        (line.points[i - 1].cum_dist_m, line.points[i].cum_dist_m) for i in gap_indices(line)
+    ]
+    low, high = first if on_it else (first[1], second[0])
+    lock = LockedRange(start_m=low + 5.0, end_m=high - 5.0)
+    outcome = plan_route(
+        _request().model_copy(update={"locked": [lock]}),
+        _ctx(tmp_path),
+        start_at=START,
+        route=line,
+        router=_RoundOrAcross(),
+    )
+    assert outcome.plan is not None
+    assert len(gap_indices(outcome.plan.route)) == left
+    assert [a.outcome for a in outcome.plan.attempts] == ["rerouted"] * (2 - left)
+
+
 def test_a_wall_a_hair_off_its_point_is_at_its_point() -> None:
     from longrun.core.models.geometry import LatLon
     from longrun.core.models.request import LockedRange
@@ -3097,6 +3136,30 @@ def test_a_timetable_gap_leaves_no_gap_open(
         # A way that was found and could not be checked is not "the router had no other".
         [tried] = outcome.plan.attempts
         assert tried.outcome == ("kept" if left else "rerouted")
+
+
+@pytest.mark.parametrize(("number", "rounds"), [(3, 1), (2, 0)])
+def test_only_a_gap_is_worth_a_way_no_timetable_is_known_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: int, rounds: int
+) -> None:
+    """A line off the network can be followed, and one with a gap cannot (ADR 0090)."""
+    from longrun.core.models.verification import VerifyReport
+
+    _gaps_at(monkeypatch, 10)
+    gaps = loop.score_once
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = gaps(route, *args, **kwargs)
+        assert made.verify is not None
+        checks = [c.model_copy(update={"number": number}) for c in made.verify.results]
+        rows = [SegmentMeasurement(segment_id=s.id, values={"m": 1.0}) for s in made.segments]
+        known = rows if all(_on_the_street(route, s) for s in made.segments) else []
+        results = [*made.results, ScorerResult(name="transit", measurements=known)]
+        return replace(made, results=results, verify=VerifyReport(results=checks))
+
+    monkeypatch.setattr(loop, "score_once", fake)
+    outcome = _verified(tmp_path, StubRouter())
+    assert outcome.scratchpad.round == rounds
 
 
 def _fails_at(monkeypatch: pytest.MonkeyPatch, **places: tuple[int, ...]) -> None:

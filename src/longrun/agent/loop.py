@@ -1847,9 +1847,10 @@ def _verify_rounds(
             if _newly_failed(tried, failed, weighed=weighed) or not mended:
                 passed.append((label, tried.route, tried.results))
                 continue
-            # A line nobody can follow is mended whatever a timetable has to say of the way, as
-            # one off closed ground is taken: a gap was left open for one stop's calendar.
-            silent, unknown = _silent(scored, tried, opens=opens or not stretch.runnable)
+            # Nobody can follow a line across a gap, so it is closed whatever a timetable has to
+            # say of the way, as one off closed ground is taken: a gap was left open for one
+            # stop's calendar.
+            silent, unknown = _silent(scored, tried, opens=opens or number == GAPS_CHECK)
             if silent:
                 passed.append((label, tried.route, tried.results))
                 ctx.budget.note(_unchecked(stretch.widest, silent))
@@ -1989,12 +1990,12 @@ def _failing(scored: ScoredRoute, number: int) -> tuple[int, float]:
     """How many separate places fail a check, and how many metres of the line they are."""
     if scored.verify is None:
         return 0, 0.0
-    ids = {
-        sid
-        for check in scored.verify.results
-        if check.number == number and check.status == "failed"
-        for sid in check.segment_ids
-    }
+    failed = [c for c in scored.verify.results if c.number == number and c.status == "failed"]
+    ids = {sid for check in failed for sid in check.segment_ids}
+    if number == GAPS_CHECK and any(check.offenders for check in failed):
+        # Two in one segment are two: closing one leaves the segment failing for the other.
+        points, gaps = scored.route.points, gap_indices(scored.route)
+        return len(gaps), sum(points[i].cum_dist_m - points[i - 1].cum_dist_m for i in gaps)
     bad = [segment.id in ids for segment in scored.segments]
     places = sum(now and not before for before, now in zip([False, *bad], bad, strict=False))
     return places, sum(s.length_m for s, is_bad in zip(scored.segments, bad, strict=True) if is_bad)
