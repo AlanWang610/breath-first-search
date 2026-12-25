@@ -22,8 +22,7 @@ exercised. This one starts from what a runner would type:
   recording closed the neighbourhood, and the route missed the boulevard by luck. This
   run's route passes 170 m from the nearest Ward Parkway way, so the closure does not
   change it; `test_avoid_names` is where closing it is shown.
-- **Route and layers:** routed live against the kcmetro graph (`…+3dep-13@2024-04-08`,
-  in `snapshot.json`), and `fixtures_from: kc-stateline` - the same ground.
+- **Route and layers:** routed live against the kcmetro graph `snapshot.json` names, and `fixtures_from: kc-stateline` - the same ground.
 - **Tier 4:** the route crosses the Nelson-Atkins' grounds, and the visit page was read for
   `access_hours` in the first recording (one billed call); the `extraction.read` row is the
   facts, and the page's text was deleted from the cassette before commit.
@@ -52,14 +51,18 @@ exercised. This one starts from what a runner would type:
 wrong points. With each id on its own ground the loop flags a different stretch and asks for a
 different detour, so that detour and its match were recorded from the same graph - it answers the
 opening request exactly as the recording does. The route is 3.86 km, and its
-174 points all carry a way: one round. It also enters a park whose manager PAD-US names only as `CITY`,
-which no adapter can be tied to, so `no_active_closures` is now `skipped` and says why.
+174 points all carry a way: one round. It also enters a park whose manager PAD-US names only as `CITY`;
+the state's feed answers for the ground it is on, so `no_active_closures` passes.
 
 **Four router answers added on 2026-12-25.** A road the route follows is now crossed where the route
 leaves it (ADR 0002, addendum), so the stretch flagged starts at 188 m and not 146 m and the detours
 asked for start there too. Those three routes and one match were recorded from the running kcmetro
 graph, with the areas the avoid now sends. The four they replace are gone. The plan is the same line,
 3.86 km. Nothing else was asked again.
+
+**On the graph of 24 December (2026-12-25).** kcmetro's streets and levels were loaded again and its graph
+rebuilt, so every router answer was asked of the new one (`tests/golden/rerecord.py`). The plan is the same
+line, and `expected.json` is unchanged.
 
 **What it does not show:** a close call. The route met no same-tier conflict, so the loop
 adopted one round with `status: complete` and `trade_offs` is empty; a close call being

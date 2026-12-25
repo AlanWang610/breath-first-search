@@ -26,14 +26,16 @@ shipped defaults, two rounds.
 - **Router:** the kcmetro graph named in `snapshot.json`. The golden runs offline against a
   closed port, so a question that is not in the cassette fails the test.
 - **Layers:** 500 m either side of the line, from the kcmetro region. There is no
-  `transit_stops` file because the region has no agency loaded: an empty layer would claim
-  there is no stop there, and `bailouts` must say it could not check.
+  `transit_stops` file because nobody has granted a slice of KCATA's feed to be committed
+  (ADR 0066): an empty layer would claim there is no stop there, and `bailouts` must say it
+  could not check.
 - **Terrain:** USGS 3DEP 1/3 arc-second clipped from the region's staged raster, no lidar or
   canopy, so the shade is terrain's alone and the sheet says so.
-- **Re-recording:** run `longrun.goldens.golden_args` for this directory with `--router`
-  pointed at that graph and without `LONGRUN_OFFLINE`, then `--update-golden`. Where only the
-  routing changed, delete the `graphhopper.*` rows first and the weather stays as it was. Expect the
-  weather to have moved on: a forecast is only served for days ahead, so change `date` too.
+- **Re-recording:** `python -m tests.golden.rerecord kc-long-loop`, then `--update-golden`. It asks
+  only the router again and the weather stays as it was; a forecast is served for days ahead
+  only, so asking for that too (`--tool`) means another `date`. Done on 2026-12-25, when the
+  region's streets, levels and graph were renewed: the same line, and one more place a crew
+  could wait, of the car parks OpenStreetMap draws as relations.
 
 - **Weather warnings** were recorded on 2026-12-25, the day before the run, by making this plan
   online with every other answer kept: NWS's flood and red-flag alerts in force across the country,

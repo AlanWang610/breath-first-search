@@ -23,7 +23,7 @@
       "reason": null,
       "source": "ways",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -32,7 +32,7 @@
       "reason": null,
       "source": "ways",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -41,7 +41,7 @@
       "reason": null,
       "source": "ways",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -50,7 +50,7 @@
       "reason": null,
       "source": "nodes",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -59,7 +59,7 @@
       "reason": null,
       "source": "nodes",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -68,7 +68,7 @@
       "reason": null,
       "source": "ways",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -86,7 +86,7 @@
       "reason": null,
       "source": "ways",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -95,7 +95,7 @@
       "reason": null,
       "source": "ways",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": false,
@@ -122,7 +122,7 @@
       "reason": null,
       "source": "ways",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -131,7 +131,7 @@
       "reason": null,
       "source": "railways",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -149,7 +149,7 @@
       "reason": null,
       "source": "nodes",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -302,7 +302,7 @@
       "reason": null,
       "source": "nodes",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -410,7 +410,7 @@
       "reason": null,
       "source": "nodes",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": false,
@@ -437,7 +437,7 @@
       "reason": null,
       "source": "ways",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -446,7 +446,7 @@
       "reason": null,
       "source": "amenities",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -455,7 +455,7 @@
       "reason": null,
       "source": "ways",
       "tier": null,
-      "vintage": "2026-12-18"
+      "vintage": "2026-12-24T21:21:14Z"
     },
     {
       "checked": true,
@@ -582,7 +582,7 @@
       }
     ]
   },
-  "measurements_sha256": "abd3aa23deaf8c42e6437114e944dbf8e405542003d1470279d3fec20f6ae654",
+  "measurements_sha256": "e3e1df799638f247287979bbd3151045f98cb96bb09136a8d4ce3dfc821a8551",
   "pacing": {
     "duration_s": 8515.1,
     "finish": "2026-12-26T09:21:55"
@@ -1321,16 +1321,16 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 14,
+      "measured_segments": 15,
       "summary": {
-        "car_parks_in_reach": 76,
-        "largest_gap_m": 4221.3,
-        "meet_points": 13,
+        "car_parks_in_reach": 78,
+        "largest_gap_m": 4116.0,
+        "meet_points": 14,
         "reach_m": 400.0,
         "road_access_checked": true
       },
       "waypoints": {
-        "crew": 13
+        "crew": 14
       },
       "worst": []
     },
@@ -1586,7 +1586,7 @@
         "hard": 0,
         "soft": 7
       },
-      "mean_confidence": 0.865,
+      "mean_confidence": 0.867,
       "measured_segments": 244,
       "summary": {
         "fraction_lts3_plus": 0.027,
@@ -1867,18 +1867,18 @@
   ],
   "waypoints": {
     "by_kind": {
-      "crew": 13,
+      "crew": 14,
       "food": 40,
       "hazard": 6,
       "water": 2
     },
     "by_scorer": {
-      "crew_points": 13,
+      "crew_points": 14,
       "hazards": 6,
       "resupply_schedule": 34,
       "services_along": 8
     },
     "max_offset_m": 377.9,
-    "total": 61
+    "total": 62
   }
 }

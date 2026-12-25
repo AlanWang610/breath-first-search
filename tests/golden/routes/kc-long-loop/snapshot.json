@@ -1,23 +1,23 @@
 {
-  "osm_extract_date": "2026-12-18",
-  "hpms_vintage": null,
+  "osm_extract_date": "2026-12-24T21:21:14Z",
+  "hpms_vintage": "KS2025.MO2025.59e764f4",
   "dem_resolution_m": 8.00129515476415,
   "canopy_version": null,
   "gtfs_feed_versions": {},
   "adapter_versions": {},
   "layer_vintages": {
-    "ways": "2026-12-18",
-    "nodes": "2026-12-18",
-    "amenities": "2026-12-18",
+    "ways": "2026-12-24T21:21:14Z",
+    "nodes": "2026-12-24T21:21:14Z",
+    "amenities": "2026-12-24T21:21:14Z",
     "parks": "padus-4.1",
-    "railways": "2026-12-18",
+    "railways": "2026-12-24T21:21:14Z",
     "flowlines": "nhd-hu4",
     "boundaries": "tiger-2025"
   },
   "region": "kcmetro",
-  "graph": "2026-12-18+lts1+aadtKS2025.MO2025+3dep-13@2024-04-08",
+  "graph": "2026-12-24T21:21:14Z+lts2+aadtKS2025.MO2025.59e764f4",
   "extra": {
-    "fixtures": "500 m either side of the line, from the kcmetro region. No transit_stops: the region has no agency loaded, and an empty layer would say there is no stop here.",
+    "fixtures": "500 m either side of the line, from the kcmetro region. No transit_stops: nobody has granted a slice of KCATA's feed to be committed (ADR 0066), and an empty layer would say there is no stop here.",
     "dem": "USGS 3DEP 1/3 arc-second, clipped from the region's staged terrain. No canopy or lidar, so shade is terrain only."
   }
 }

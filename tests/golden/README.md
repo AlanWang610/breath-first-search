@@ -22,6 +22,10 @@ uv run pytest -m golden
 uv run pytest -m golden --update-golden     # then read the diff before committing
 ```
 
+When a region's graph is rebuilt, a loop golden still replays, on a graph nobody has any more.
+`python -m tests.golden.rerecord NAME --router URL --graph IDENTITY` asks the router its questions
+again and leaves the forecast as recorded.
+
 ## Why this tier exists
 
 The unit tests pin each scorer against a corridor built for it. Nothing else pins the

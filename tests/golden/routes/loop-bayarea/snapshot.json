@@ -19,5 +19,5 @@
     "graph": "The graph the routes, detours and match in `cache.sqlite` were drawn on, which is newer than the layers. Recorded 2026-12-25 on the bayarea graph; the 2026-09-04 one no longer exists. See ADR 0017 for the key."
   },
   "region": "bayarea",
-  "graph": "2026-12-23T21:21:27Z+lts1+ss84abb487+aadtCA2025.5a383998"
+  "graph": "2026-12-24T21:21:14Z+lts2+ss84abb487+aadtCA2025.285a8219"
 }
