@@ -1253,6 +1253,44 @@ def _places(root: Path, rows: list[tuple[dict[str, Any], Point]]) -> None:
     _write(root / "places.gpkg", [r for r, _ in rows], [g for _, g in rows])
 
 
+def test_one_emergency_room_is_listed_once(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    """A hospital in OSM, its emergency room in Overture under two names, and the hospital in the
+    next block. 100 m of longitude here is 0.00114 degrees."""
+    root, route, segments = services_corridor
+    at = _lat(route, 20)
+    _write_points(
+        root,
+        [
+            {"kind": "hospital", "emergency": "yes", "name": "Boston Medical Center"},
+            {"kind": "hospital", "emergency": "yes", "name": "Boston Medical Center - Menino"},
+        ],
+        [Point(LON + 0.008, at), Point(LON + 0.010, at)],
+    )
+    er = "emergency_department"
+    _places(
+        root,
+        [
+            ({"place_id": "a", "kind": er, "name": "Emergency Room"}, Point(LON + 0.0092, at)),
+            (
+                {"place_id": "b", "kind": er, "name": "Trauma Services at Boston Medical Center."},
+                Point(LON + 0.0115, at),
+            ),
+            (
+                {"place_id": "c", "kind": er, "name": "Tufts Medical Center Emergency Department"},
+                Point(LON + 0.0118, at),
+            ),
+        ],
+    )
+    result = services_along(route, segments, _ctx(root))
+    assert [w.label for w in result.waypoints if w.kind == "medical"] == [
+        "Boston Medical Center",
+        "Tufts Medical Center Emergency Department",
+    ]
+    assert _summary(result)["medical_count"] == 2
+
+
 @pytest.mark.parametrize(
     ("tags", "category"),
     [
@@ -1270,6 +1308,14 @@ def _places(root: Path, rows: list[tuple[dict[str, Any], Point]]) -> None:
         ({"kind": "clinic", "name": "Eastside Dermatology"}, None),
         ({"kind": "clinic", "name": "Eastside Urgent Care"}, "medical"),
         ({"kind": "urgent_care"}, "medical"),
+        ({"kind": "emergency_department"}, "medical"),
+        ({"kind": "emergency_department", "name": "Mass General Hospital ER"}, "medical"),
+        ({"kind": "emergency_department", "name": "Florence Bourgeois, MD, MPH"}, None),
+        ({"kind": "emergency_department", "name": "Adrienne Hughes, M.D."}, None),
+        ({"kind": "emergency_department", "name": "Medical Pavilion Optical Shop"}, None),
+        ({"kind": "emergency_department", "name": "Emergency Pet Hospital"}, None),
+        ({"kind": "urgent_care", "name": "F. Thomas Meyer, MD"}, None),
+        ({"kind": "urgent_care", "name": "Banner Urgent Care | Mesa, Az | Crismon Rd"}, "medical"),
         ({"kind": "parking"}, None),
     ],
 )

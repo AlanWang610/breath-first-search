@@ -42,23 +42,20 @@ for a station with a train every twenty minutes, which is the one thing `in_serv
 tri-state exists to prevent — and it happened a layer below it, where the tri-state cannot
 see, because a dropped stop is not an unknown stop.
 
-**What an exception may and may not do to a day-type summary** is the decision inside that
-fix, and it is deliberately asymmetric:
+**A service speaks for a day type by the days it runs, whichever file says so** (ADR 0113). Its
+days are its `calendar.txt` pattern from the row's first date to its last, less the dates
+`calendar_dates.txt` takes away, and the dates it adds. A service that runs on fewer than
+`ORDINARY_SHARE` of the feed's weekdays is not what a weekday is like, and is left out of the
+weekday summary unless nothing else runs on one; the same for Saturdays and Sundays. So one
+added Saturday for a street fair does not give a weekday line Saturday departures, one cancelled
+Tuesday does not take its weekdays away, and a row whose start and end are both New Year's Eve
+is a holiday and not every Thursday. That last one was read as a pattern until ADR 0113, and
+91 of VTA's stops were served at 00:20 on any weekday by a service that ran once.
 
-*A service with no `calendar.txt` row takes its day types from its added dates.* There is no
-recurring pattern to contradict, and the added dates are the whole service calendar.
-
-*A service that has a `calendar.txt` row keeps it.* Additions do not widen it: a
-weekday-only service with one added Saturday for a street fair would otherwise report
-`saturday_departures` in the hundreds, and a runner finishing on an ordinary Saturday would
-be told the stop is served. Removals do not narrow it either: a summary keyed on *day type*
-cannot say "not this one Tuesday", and dropping "weekday" because one Tuesday is cancelled
-would under-claim the other 260. Both directions lose information the schema has no room
-for, and losing it loudly here is better than encoding it wrongly.
-
-Neither this nor `calendar.txt`'s own `start_date`/`end_date` is tested for validity, so a
-feed whose service ended last year still summarises as served. That is pre-existing and
-unchanged; the vintage on `meta.layer_vintage` is what a reader has to go on.
+**The summary is what an ordinary day is like, and a plan has a date.** Where a timetable is at
+hand, what a scorer says of a stop is read from it for that date (`timetable.leaving`), and the
+summary is not asked. It speaks where there is none: a corridor frozen without one, or a stop the
+frozen slice left out.
 
 **Since M26.15 a departure is one a passenger can board**: drop-off-only stop times and a
 trip's last stop are not counted, as the board (M26.5) never counted them. What the summary
@@ -84,7 +81,7 @@ import io
 import zipfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -98,7 +95,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from geopandas import GeoDataFrame
 
-    from longrun.core.data.timetable import TimetableSlice
+    from longrun.core.data.timetable import SliceFeed, TimetableSlice
 
 #: Where the summary lands, and the layer name a scorer asks for.
 GTFS_STOPS = NationalSource(
@@ -170,7 +167,14 @@ CALENDAR_DAYS: tuple[str, ...] = (
 
 @dataclass
 class StopSummary:
-    """One stop, with what serves it collapsed to the questions a scorer asks."""
+    """One stop, with what serves it collapsed to the questions a scorer asks.
+
+    A stop with rows in `stop_times.txt` and no service calendar anywhere - neither a
+    `calendar.txt` row that ever runs nor an added date - has an unreadable service pattern,
+    not an empty one. It is dropped (`served`), so `bailouts` reports the *stop* as absent
+    rather than as never served. One that only a holiday's service calls at is kept: no
+    ordinary day has a departure there, and the timetable of that date does.
+    """
 
     stop_id: str
     name: str
@@ -182,28 +186,15 @@ class StopSummary:
     departures: dict[str, int] = field(default_factory=lambda: defaultdict(int))
     #: First and last departure per day type, for the same reason the counts are per type.
     span: dict[str, tuple[int, int]] = field(default_factory=dict)
+    #: Whether anything leaves here on any date at all, an ordinary one or not.
+    served: bool = False
 
-    def observe(self, seconds: int, day_types: set[str]) -> None:
+    def observe(self, seconds: int, day_types: set[str], *, runs: bool = True) -> None:
+        self.served = self.served or runs
         for day_type in day_types:
             self.departures[day_type] += 1
             first, last = self.span.get(day_type, (seconds, seconds))
             self.span[day_type] = (min(first, seconds), max(last, seconds))
-
-    @property
-    def served(self) -> bool:
-        """Whether any timetable was found for this stop at all.
-
-        A stop with rows in `stop_times.txt` and no service calendar anywhere - neither a
-        `calendar.txt` row nor an added date in `calendar_dates.txt` - has an unreadable
-        service pattern, not an empty one, and a summary of it would be a confident zero.
-        Dropping it means `bailouts` reports the *stop* as absent rather than reporting it
-        as never served.
-
-        That is a real cost and it is why reading `calendar_dates.txt` mattered: on a
-        calendar-dates-only feed this was False for every stop, so an agency with a train
-        every twenty minutes summarised to nothing at all.
-        """
-        return bool(self.span)
 
 
 def parse_time(value: str) -> int | None:
@@ -220,23 +211,6 @@ def parse_time(value: str) -> int | None:
     except ValueError:
         return None
     return hours * 3600 + minutes * 60 + seconds
-
-
-def day_types(row: dict[str, str]) -> set[str]:
-    """Which of weekday / saturday / sunday a `calendar.txt` row runs on.
-
-    Weekday is any of Monday-Friday rather than all five: a commute-only service that runs
-    Monday to Thursday is still weekday service, and a runner asking whether they can get
-    home on a Tuesday is not helped by an all-five test.
-    """
-    found: set[str] = set()
-    if any(row.get(day) == "1" for day in CALENDAR_DAYS[:5]):
-        found.add("weekday")
-    if row.get("saturday") == "1":
-        found.add("saturday")
-    if row.get("sunday") == "1":
-        found.add("sunday")
-    return found
 
 
 def parse_service_date(value: str) -> date | None:
@@ -258,27 +232,25 @@ def parse_service_date(value: str) -> date | None:
 def day_types_for(day: date) -> set[str]:
     """Which day type a calendar date falls on.
 
-    The inverse of `day_types`, and the join between the two files: `calendar.txt` names
-    day types directly and `calendar_dates.txt` names dates, so an added date has to be
-    resolved to the same three buckets the schema stores.
+    Weekday is any of Monday to Friday: a commuter service that runs Monday to Thursday is
+    still weekday service, and a runner asking whether they can get home on a Tuesday is not
+    helped by an all-five test.
 
     Derived from `CALENDAR_DAYS` rather than from a second weekday tuple. `transit.py`
     carries its own `DAY_TYPES` for the read side and may not be imported from here — a
     data module reaching into `core/scorers` is the arrow `test_layering.py` forbids — so
     the constant stays single-sourced on this side at least.
     """
-    named = CALENDAR_DAYS[day.weekday()]
+    return _type_of(day.weekday())
+
+
+def _type_of(weekday: int) -> set[str]:
+    named = CALENDAR_DAYS[weekday]
     return {named if named in ("saturday", "sunday") else "weekday"}
 
 
 def added_service_days(rows: Any) -> dict[str, set[date]]:
-    """Dates each service is **added** on, from `calendar_dates.txt`.
-
-    `exception_type` 2 - a removal - is read and dropped on purpose. A summary keyed on day
-    type cannot express "not this one Tuesday", and removing the whole day type because one
-    Tuesday is cancelled would under-claim every other Tuesday of the year. See the module
-    docstring: both directions lose information the schema has no room for.
-    """
+    """Dates each service is **added** on, from `calendar_dates.txt`: how far a feed reaches."""
     added: dict[str, set[date]] = {}
     for row in rows:
         if (row.get("exception_type") or "").strip() != "1":
@@ -290,41 +262,66 @@ def added_service_days(rows: Any) -> dict[str, set[date]]:
     return added
 
 
-#: The least share of a feed's weekdays, Saturdays or Sundays a service run by date has to be on
-#: to say what an ordinary one is like. The holidays in the loaded feeds are on 1 to 5 in a
-#: hundred, and an agency that writes a service for each day of the week is on 20.
+#: The least share of a feed's weekdays, Saturdays or Sundays a service has to run on to say what
+#: an ordinary one is like. The holidays in the loaded feeds are on 1 to 5 in a hundred, and an
+#: agency that writes a service for each day of the week is on 20.
 ORDINARY_SHARE = 0.1
 
+#: The most days of a calendar that are counted. A row may run to 2099 for want of a last day.
+YEAR = 366
 
-def merge_service_days(
-    calendar: dict[str, set[str]],
-    added: dict[str, set[date]],
-    span: tuple[date, date] | None = None,
+#: A service as `calendar.txt` writes it: seven 0/1 characters, its first day and its last.
+Pattern = tuple[str, date | None, date | None]
+
+
+def service_day_types(
+    services: dict[str, Pattern], exceptions: dict[tuple[str, date], bool]
 ) -> dict[str, set[str]]:
-    """Day types per service, from `calendar.txt` widened only where it says nothing.
+    """The day types each service speaks for, by the days it runs. One that never runs is absent.
 
     **A row that names no day is no pattern.** C-TRAN writes seven zeros for every service and
     runs all of them by `calendar_dates.txt`; read as a description, that row said none of them
-    ever ran, and the feed loaded 182,040 departures and not one stop.
+    ever ran, and the feed loaded 182,040 departures and not one stop. Its dates are its days.
 
-    A service `calendar.txt` describes keeps its row: an added Saturday for a street fair
-    must not make a weekday-only line report hundreds of Saturday departures, because a
-    runner finishing on an ordinary Saturday would then be told the stop is served. A
-    service with no days in `calendar.txt` has no pattern to contradict, so its added dates
-    are its calendar - which is the whole of a calendar-dates-only feed.
+    **A date or two is not a day type**, whichever file names them. New Year's Eve has a service
+    of its own: C-TRAN's, added by date, made 205 stops served at 01:30 on any weekday, and VTA's
+    is a `calendar.txt` row that starts and ends on it. So a service speaks for a day type when it
+    is on `ORDINARY_SHARE` of such days between the feed's first and last, or when no service of
+    the feed speaks for that type otherwise.
 
-    **A date or two is still not a day type.** New Year's Eve has a service of its own, and it
-    made 205 of C-TRAN's stops served at 01:30 on any weekday. So a service run by date speaks for
-    a day type when it is on `ORDINARY_SHARE` of such days in `span`, the feed's first and last,
-    or when no service of the feed speaks for that type otherwise.
+    A row with no dates at all is taken at its word: there is nothing to count.
     """
-    merged = {service: set(kinds) for service, kinds in calendar.items()}
-    by_date = {service: dates for service, dates in added.items() if not merged.get(service)}
-    days = _days_by_type([*(span or ()), *(day for dates in by_date.values() for day in dates)])
+    stated = [day for _, first, last in services.values() for day in (first, last) if day]
+    span = [*stated, *(day for (_, day), added in exceptions.items() if added)]
+    days = _days_by_type(span)
+    runs: dict[str, Counter[str]] = {}
+    merged: dict[str, set[str]] = {}
+    for service, (pattern, first, last) in services.items():
+        named = {k for n, runs_on in enumerate(pattern) if runs_on == "1" for k in _type_of(n)}
+        if not named:
+            continue
+        if first is None or last is None:
+            merged[service] = named
+            continue
+        counted = min((last - first).days + 1, YEAR)
+        dates = (first + timedelta(days=n) for n in range(counted))
+        runs[service] = Counter(
+            kind
+            for day in dates
+            if pattern[day.weekday()] == "1" and exceptions.get((service, day), True)
+            for kind in day_types_for(day)
+        )
+    for (service, day), added in exceptions.items():
+        pattern, first, last = services.get(service, ("0" * 7, None, None))
+        listed = pattern[day.weekday()] == "1" and first and last and first <= day <= last
+        if added and not listed and service not in merged:
+            runs.setdefault(service, Counter()).update(day_types_for(day))
     rarely: list[tuple[str, str]] = []
-    for service, dates in by_date.items():
+    for service, counts in runs.items():
+        if not counts.total():
+            continue
         kinds = merged.setdefault(service, set())
-        for kind, count in Counter(k for day in dates for k in day_types_for(day)).items():
+        for kind, count in counts.items():
             if count >= ORDINARY_SHARE * days[kind]:
                 kinds.add(kind)
             else:
@@ -337,14 +334,12 @@ def merge_service_days(
 
 
 def _days_by_type(within: list[date]) -> Counter[str]:
-    """How many weekdays, Saturdays and Sundays there are from the first of these to the last.
-
-    Of a year at most: a calendar row may run to 2099 for want of a last day.
-    """
+    """How many weekdays, Saturdays and Sundays there are from the first of these to the last,
+    of a `YEAR` at most."""
     if not within:
         return Counter()
     first = min(within)
-    length = min((max(within) - first).days + 1, 366)
+    length = min((max(within) - first).days + 1, YEAR)
     return Counter(k for n in range(length) for k in day_types_for(first + timedelta(days=n)))
 
 
@@ -445,17 +440,7 @@ def summarise_feed(path: Path, feed: str) -> list[StopSummary]:
         # Both files, because either may be absent and `calendar.txt` is the optional one.
         # `_read_csv` already treats a missing member as an empty table, so a feed with
         # only one of them reads as it should rather than raising.
-        calendar: dict[str, set[str]] = {}
-        ends: list[date] = []
-        for row in _read_csv(archive, "calendar.txt"):
-            calendar[row.get("service_id") or ""] = day_types(row)
-            stated = (parse_service_date(row.get(k) or "") for k in ("start_date", "end_date"))
-            ends += [day for day in stated if day is not None]
-        services = merge_service_days(
-            calendar,
-            added_service_days(_read_csv(archive, "calendar_dates.txt")),
-            (min(ends), max(ends)) if ends else None,
-        )
+        services = service_day_types(*read_calendar(archive))
 
         trips: dict[str, tuple[str, str]] = {}
         for row in _read_csv(archive, "trips.txt"):
@@ -478,7 +463,9 @@ def summarise_feed(path: Path, feed: str) -> list[StopSummary]:
                 stop.routes.add(label)
             stop.modes.add(mode)
             for shift in shifts:
-                stop.observe(seconds + shift, services.get(service_id, set()))
+                stop.observe(
+                    seconds + shift, services.get(service_id, set()), runs=service_id in services
+                )
 
     return [s for s in stops.values() if s.served]
 
@@ -688,12 +675,18 @@ class FeedRecord:
     def warnings(self, today: date) -> list[str]:
         """What a region build's coverage report should say about this feed's windows.
 
-        Two facts, both of which a plan made from the feed would otherwise discover only as
-        a timetable that stops answering: a declared window that ends before the calendar
-        does (whose word to trust is ADR 0065's question, and the calendar wins), and a
-        calendar that runs out within `EXPIRY_WARNING_DAYS`.
+        What a plan made from the feed would otherwise discover only as a timetable that does
+        not answer: a calendar that has not begun, one that runs out within
+        `EXPIRY_WARNING_DAYS`, and a declared window that ends before the calendar does (whose
+        word to trust is ADR 0065's question, and the calendar wins).
         """
         found: list[str] = []
+        if (
+            (away := self.not_running(today))
+            and self.calendar_start
+            and today < self.calendar_start
+        ):
+            found.append(f"{away}; a plan before that has no times from it")
         if (
             self.declared_end is not None
             and self.calendar_end is not None
@@ -709,6 +702,18 @@ class FeedRecord:
             verb = "ended" if self.calendar_end < today else "ends"
             found.append(f"its calendar {verb} {self.calendar_end}; download a newer feed")
         return found
+
+    def not_running(self, today: date) -> str | None:
+        """That today is outside the feed's own calendar, however new its file is.
+
+        An agency publishes the next timetable before this one ends, and a feed downloaded then
+        is current by its age and says nothing of today.
+        """
+        if self.calendar_start is not None and today < self.calendar_start:
+            return f"its calendar begins {self.calendar_start}"
+        if self.calendar_end is not None and today > self.calendar_end:
+            return f"its calendar ended {self.calendar_end}"
+        return None
 
 
 #: How close to the end of a feed's calendar the coverage report starts warning. A month is
@@ -934,22 +939,32 @@ def _stream_csv(archive: zipfile.ZipFile, member: str) -> Any:
     return csv.DictReader(io.TextIOWrapper(handle, encoding="utf-8-sig", newline=""))
 
 
-def read_timetable(archive: zipfile.ZipFile, feed: str) -> FeedTimetable:
-    """Everything but the departures: services, exceptions, and where each stop boards."""
-    table = FeedTimetable(feed=feed)
+def read_calendar(
+    archive: zipfile.ZipFile,
+) -> tuple[dict[str, Pattern], dict[tuple[str, date], bool]]:
+    """Each service's weekly pattern, and the dates added to one (`True`) or taken from it."""
+    services: dict[str, Pattern] = {}
     for row in _read_csv(archive, "calendar.txt"):
         days = "".join("1" if row.get(day) == "1" else "0" for day in CALENDAR_DAYS)
-        table.services[row.get("service_id") or ""] = (
+        services[row.get("service_id") or ""] = (
             days,
             parse_service_date(row.get("start_date") or ""),
             parse_service_date(row.get("end_date") or ""),
         )
+    exceptions: dict[tuple[str, date], bool] = {}
     for row in _read_csv(archive, "calendar_dates.txt"):
         when = parse_service_date(row.get("date") or "")
         kind = (row.get("exception_type") or "").strip()
         if when is None or kind not in ("1", "2"):
             continue
-        table.exceptions[(row.get("service_id") or "", when)] = kind == "1"
+        exceptions[(row.get("service_id") or "", when)] = kind == "1"
+    return services, exceptions
+
+
+def read_timetable(archive: zipfile.ZipFile, feed: str) -> FeedTimetable:
+    """Everything but the departures: services, exceptions, and where each stop boards."""
+    table = FeedTimetable(feed=feed)
+    table.services, table.exceptions = read_calendar(archive)
 
     rows = {row.get("stop_id") or "": row for row in _read_csv(archive, "stops.txt")}
     for stop_id, row in rows.items():
@@ -1148,7 +1163,9 @@ def load_timetable(
     }
 
 
-def timetable_slice(connection: Any, stop_keys: Any, *, schema: str = "gtfs") -> TimetableSlice:
+def timetable_slice(
+    connection: Any, stop_keys: Any, *, schema: str = "gtfs", every_trip: bool = False
+) -> TimetableSlice:
     """The part of a region's timetable these stops board from, for a fixture (M26.7).
 
     Each stop brings its station's other platforms and any stop of its feed within
@@ -1157,10 +1174,13 @@ def timetable_slice(connection: Any, stop_keys: Any, *, schema: str = "gtfs") ->
     those stops, the services and exceptions those departures name, and each feed's record
     - licence, attribution and redistribution basis included - so the slice carries the
     terms it was committed under.
+
+    `every_trip` keeps the trip behind every departure, which is how a board tells one bus at
+    two of a station's stops from two buses. A slice that is only held in memory asks for it; a
+    fixture is a file in the repository, and names the trips of a feed that can be asked live.
     """
     from longrun.core.data.timetable import (
         CLUSTER_M,
-        SliceFeed,
         SliceService,
         SliceStop,
         TimetableSlice,
@@ -1239,28 +1259,15 @@ def timetable_slice(connection: Any, stop_keys: Any, *, schema: str = "gtfs") ->
             (f"{feed}:{service_id}", day, bool(added))
             for feed, service_id, day, added in cursor.fetchall()
         ]
-        names = ["feed", *(name for name in FEEDS_COLUMNS if name != "region")]
-        names = [n for n in names if n == "feed" or ("feeds", n) in there]
-        cursor.execute(
-            f"SELECT {', '.join(names)} FROM {schema}.feeds WHERE feed = ANY(%s)",
-            (sorted(feeds_used | {key.partition(":")[0] for key in keys}),),
+        feeds = _slice_feeds(
+            cursor, sorted(feeds_used | {key.partition(":")[0] for key in keys}), schema, there
         )
-        feeds = {
-            row[0]: SliceFeed(
-                **{
-                    name: value
-                    for name, value in zip(names, row, strict=True)
-                    if name in SliceFeed.model_fields
-                }
-            )
-            for row in cursor.fetchall()
-        }
-        # Trip and route ids are carried only for a feed a plan can ask about live, so a slice
-        # of any other feed stays the size it was.
+        # Trip and route ids are otherwise carried only for a feed a plan can ask about live, so
+        # a frozen slice of any other feed stays the size it was.
         live = {name for name, feed in feeds.items() if feed.realtime_trips}
         alerted = {name for name, feed in feeds.items() if feed.realtime_alerts}
         trips = [
-            trip if key.partition(":")[0] in live else ""
+            trip if every_trip or key.partition(":")[0] in live else ""
             for trip, (key, *_) in zip(trips, departures, strict=True)
         ]
         routes: dict[str, str] = {}
@@ -1285,6 +1292,103 @@ def timetable_slice(connection: Any, stop_keys: Any, *, schema: str = "gtfs") ->
         trips=trips if any(trips) else [],
         routes=routes,
     )
+
+
+def feed_calendars(
+    connection: Any, feeds: Collection[str], *, schema: str = "gtfs"
+) -> TimetableSlice:
+    """What runs when in these feeds, with no stop and no departure: which services are on a date
+    is a question about the whole feed, and is asked once however many stops ask it."""
+    from longrun.core.data.timetable import SliceService, TimetableSlice
+
+    wanted = sorted(feeds)
+    with connection.cursor() as cursor:
+        named = _slice_feeds(cursor, wanted, schema, _columns(cursor, schema))
+        cursor.execute(
+            f"SELECT feed, service_id, days, start_date, end_date FROM {schema}.services "
+            "WHERE feed = ANY(%s)",
+            (wanted,),
+        )
+        services = {
+            f"{feed}:{service_id}": SliceService(days=days, start=start, end=end)
+            for feed, service_id, days, start, end in cursor.fetchall()
+        }
+        cursor.execute(
+            f"SELECT feed, service_id, day, added FROM {schema}.service_dates WHERE feed = ANY(%s)",
+            (wanted,),
+        )
+        exceptions = [
+            (f"{feed}:{service_id}", day, bool(added))
+            for feed, service_id, day, added in cursor.fetchall()
+        ]
+    return TimetableSlice(feeds=named, services=services, exceptions=exceptions)
+
+
+def departure_times(
+    connection: Any,
+    stop_keys: Collection[str],
+    runs: Collection[tuple[str, datetime, int, int]],
+    *,
+    schema: str = "gtfs",
+) -> dict[str, list[datetime]]:
+    """When these services leave each stop that is in the timetable, earliest first.
+
+    `runs` is `timetable.service_runs`: a "feed:service_id", its day's midnight, and the seconds
+    after it to look between.
+    """
+    keys = sorted(set(stop_keys))
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT stop_key FROM {schema}.stations WHERE stop_key = ANY(%s)",
+            (keys,),
+        )
+        found: dict[str, list[datetime]] = {key: [] for (key,) in cursor.fetchall()}
+        if not found or not runs:
+            return found
+        services, midnights, lows, highs = zip(*runs, strict=True)
+        # The stops first: they are what the table is indexed on, and a service names a city.
+        cursor.execute(
+            f"WITH here AS MATERIALIZED (SELECT stop_key, feed || ':' || service_id AS service, "
+            f"departure_s FROM {schema}.departures WHERE stop_key = ANY(%s) "
+            "AND departure_s BETWEEN %s AND %s) "
+            "SELECT DISTINCT h.stop_key, r.midnight + h.departure_s * interval '1 second' "
+            "FROM here h JOIN unnest(%s::text[], %s::timestamp[], %s::int[], %s::int[]) "
+            "AS r(service, midnight, low, high) "
+            "ON h.service = r.service AND h.departure_s BETWEEN r.low AND r.high "
+            "ORDER BY 1, 2",
+            (
+                sorted(found),
+                min(lows),
+                max(highs),
+                list(services),
+                list(midnights),
+                list(lows),
+                list(highs),
+            ),
+        )
+        for key, leaves in cursor.fetchall():
+            found[key].append(leaves)
+    return found
+
+
+def _slice_feeds(
+    cursor: Any, feeds: list[str], schema: str, there: set[tuple[str, str]]
+) -> dict[str, SliceFeed]:
+    from longrun.core.data.timetable import SliceFeed
+
+    names = ["feed", *(name for name in FEEDS_COLUMNS if name != "region")]
+    names = [n for n in names if n == "feed" or ("feeds", n) in there]
+    cursor.execute(f"SELECT {', '.join(names)} FROM {schema}.feeds WHERE feed = ANY(%s)", (feeds,))
+    return {
+        row[0]: SliceFeed(
+            **{
+                name: value
+                for name, value in zip(names, row, strict=True)
+                if name in SliceFeed.model_fields
+            }
+        )
+        for row in cursor.fetchall()
+    }
 
 
 def _columns(cursor: Any, schema: str) -> set[tuple[str, str]]:
@@ -1464,14 +1568,15 @@ __all__ = [
     "added_service_days",
     "check_feed",
     "drop_feeds",
-    "day_types",
     "day_types_for",
     "Departure",
     "FeedTimetable",
     "Headways",
     "read_headways",
     "TIMETABLE_DDL",
+    "departure_times",
     "departures",
+    "feed_calendars",
     "feed_gaps",
     "describe_feed",
     "load_timetable",
@@ -1479,7 +1584,7 @@ __all__ = [
     "load_gtfs",
     "read_feed_records",
     "record_feed",
-    "merge_service_days",
+    "service_day_types",
     "parse_service_date",
     "parse_time",
     "summaries_to_frame",

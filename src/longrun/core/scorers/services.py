@@ -21,6 +21,11 @@ Three details worth stating:
   is the ornamental kind by definition, and drinkable where it also says `drinking_water=yes`.
   Counting every one as a refill put 19 basins tagged `drinking_water=no` into the water of
   a desert golden, and hid the dry gap a runner would have carried for.
+* **Urgent care is a place, once** (ADR 0113). Overture files physicians, wards and a pet
+  hospital under `emergency_department`, and lists one emergency room under each of its doctors;
+  OSM draws the hospital round them all. So an emergency department has to say it is one, a
+  doctor's name is not a place to be taken to, and a hospital with its emergency room is one
+  entry.
 * **A missing parks layer degrades one value, not the scorer.** `in_park` becomes unknown,
   confidence drops, and an unchecked coverage entry says so — while water and toilets carry
   on being reported (scope 3.6).
@@ -105,6 +110,29 @@ PLACES_LAYER = "places"
 SAME_PLACE_M = 40.0
 SAME_NAME_M = 150.0
 
+#: An emergency room this near a hospital, or another emergency room, is that hospital's: a
+#: ward block across, and less than from one hospital of a medical district to the next.
+SAME_WARD_M = 150.0
+
+#: Two medical places of one name this near one another are one campus, drawn at its middle by
+#: one source and at its door by the other.
+SAME_CAMPUS_M = 400.0
+
+#: What a hospital's name says besides which one it is.
+CARE_WORDS = frozenset(
+    "a and at the of er ed emergency room department dept division urgent care walk in clinic "
+    "hospital medical medicine center centre health healthcare campus services trauma".split()
+)
+
+#: How an emergency department's name says that it is one, rather than a doctor or a ward of it.
+SAYS_EMERGENCY = re.compile(
+    r"\b(emergenc|emergeny|urgent|hospital\b|medical cent|express ?care|complete care|er\b|ed\b)",
+    re.IGNORECASE,
+)
+
+#: A clinician's degree, after a name: "Florence Bourgeois, MD, MPH", "Adrienne Hughes, M.D.".
+DEGREE = re.compile(r"[\s,](M\.? ?[Dd]|D\.?O|D\.?P\.?M|PA-C|[AFP]?\.?N\.?P)\.?(?=$|[\s,:|])")
+
 #: The adapter kind that holds a city's own fountains and toilets, and what coverage calls it.
 FACILITY_KIND: FeatureKind = "park_facility"
 
@@ -143,14 +171,19 @@ def _drinkable(kind: str, tags: dict[str, Any]) -> bool:
 
 def _takes_walk_ins(kind: str, tags: dict[str, Any]) -> bool:
     """Whether a runner who is hurt can turn up. An OSM `hospital` may be a psychiatric
-    unit and a `clinic` a dermatologist, so those two must say so."""
+    unit and a `clinic` a dermatologist, so those two must say so. Overture's own category says
+    it of the rest, except of a doctor, or of an "emergency department" that is a laboratory."""
+    name = str(tags.get("name", "") or "")
     if kind not in ("hospital", "clinic"):
-        return True
+        # A surgeon's own name can hold the word: "Physician, MD: Emergency Medicine".
+        if DEGREE.search(name) or re.search(r"\bpet\b|veterinar", name, re.IGNORECASE):
+            return False
+        return kind != "emergency_department" or not name or bool(SAYS_EMERGENCY.search(name))
     if str(tags.get("emergency", "") or "").strip().lower() == "yes":
         return True
     if str(tags.get("urgent_care", "") or "").strip().lower() == "yes":
         return True
-    return kind == "clinic" and "urgent" in str(tags.get("name", "") or "").lower()
+    return kind == "clinic" and "urgent" in name.lower()
 
 
 def all_kinds(categories: Iterable[WaypointKind] = RESUPPLY_CATEGORIES) -> list[str]:
@@ -210,7 +243,7 @@ def find_services(
         # A second pass of one place carries the very same tags, and is not a duplicate of it.
         if not any(held.tags is not place.tags and _same_place(place, held) for held in found):
             found.append(place)
-    return found
+    return _each_campus_once(found) if "medical" in categories else found
 
 
 class CityLists(NamedTuple):
@@ -321,8 +354,38 @@ def _same_place(place: Service, held: Service) -> bool:
     apart = haversine_m(place.lat, place.lon, held.lat, held.lon)
     if apart <= SAME_PLACE_M:
         return True
+    if place.category == "medical":
+        kinds = {str(s.tags.get("kind") or "") for s in (place, held)}
+        ward = "emergency_department" in kinds and kinds <= {"emergency_department", "hospital"}
+        return (ward and apart <= SAME_WARD_M) or _same_campus(place, held)
     name, other = (str(s.tags.get("name") or "").casefold().strip() for s in (place, held))
     return bool(name) and name == other and apart <= SAME_NAME_M
+
+
+def _same_campus(place: Service, held: Service) -> bool:
+    """Whether two medical places are one by name: "Boston Medical Center" and "Trauma and
+    Emergency Services at Boston Medical Center"."""
+    if haversine_m(place.lat, place.lon, held.lat, held.lon) > SAME_CAMPUS_M:
+        return False
+    which, other = (
+        frozenset(
+            re.findall(r"[^\W_]+", re.sub(r"['’.]", "", str(s.tags.get("name") or "")).lower())
+        )
+        - CARE_WORDS
+        for s in (place, held)
+    )
+    return bool(which and other) and (which <= other or other <= which)
+
+
+def _each_campus_once(found: list[Service]) -> list[Service]:
+    """A hospital and its wing, both tagged in OSM, as the nearer of the two."""
+    kept: list[Service] = []
+    for service in sorted(found, key=lambda s: s.offset_m if s.category == "medical" else -1.0):
+        if service.category != "medical" or not any(
+            held.category == "medical" and _same_campus(service, held) for held in kept
+        ):
+            kept.append(service)
+    return kept
 
 
 def max_gap_m(positions: list[float], length_m: float) -> float:

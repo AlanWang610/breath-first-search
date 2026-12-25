@@ -240,7 +240,7 @@ def test_the_stops_a_line_is_about_to_ask_for_are_read_at_once(
 
     reads: list[list[str]] = []
 
-    def sliced(_connection: Any, stop_keys: Any) -> TimetableSlice:
+    def sliced(_connection: Any, stop_keys: Any, **_: Any) -> TimetableSlice:
         reads.append(list(stop_keys))
         place = {"station": "t:S", "name": "A stop", "lat": 45.5, "lon": -122.6}
         return TimetableSlice(stops={key: SliceStop(**place) for key in stop_keys})

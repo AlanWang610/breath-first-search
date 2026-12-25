@@ -7,8 +7,10 @@ is a private fire track is not a pickup point. So each segment gets two independ
 measurements and a flag only where both fail:
 
 * **metres to the nearest transit stop that is in service at that segment's ETA** —
-  service tested per day type against what `core.data.gtfs` precomputed, so a Sunday
-  afternoon run is not told about a commuter-peak station;
+  something leaves it within a departure board's two hours of the runner getting there, on
+  that date, so a run on Christmas Day is not told about a weekday's buses (ADR 0113). A
+  stop no timetable is at hand for is judged by the summary `core.data.gtfs` precomputed
+  for that kind of day, and one whose timetable does not cover the date is not known;
 * **metres to the nearest place a car could plausibly pick you up** — a public street is
   `likely`; a car-park aisle, an unnamed service road, a dirt road or a trunk road is
   `possible`; a motorway, a driveway and a gated road are not pickup points at all, however
@@ -29,12 +31,14 @@ on the route — which is the failure ADR 0002 described.
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.timetable import HORIZON_MIN
 from longrun.core.geo.segments import DEFAULT_CORRIDOR_BUFFER_M, corridor
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon, Route, Segment
@@ -49,14 +53,16 @@ from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, WAYS_LAYER, frame_tags
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.transit import (
+    NO_CALENDAR,
     STOPS_LAYER,
-    day_type,
+    WALK_TO_STOP_M_PER_S,
     departure_board,
     in_service,
     record_departures,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.data.timetable import StopTimes
     from longrun.core.models.context import ScorerContext
 
 name = "bailouts"
@@ -239,22 +245,23 @@ def bailouts(
     worst_m = 0.0
     flagged = 0
     doubtful = 0
-    unknown_service = 0
+    unknown_service: list[str] = []
     markers: list[tuple[PlanWaypoint, _Pickup]] = []
 
     reached = [_eta_for(etas, segment, route, index) for index, segment in enumerate(segments)]
-    served = [exits.nearest_served(*each) for each in zip(midpoints, reached, strict=True)]
+    served = exits.nearest_served(midpoints, reached, _asking(route, ctx, reached))
     if ctx.timetable is not None:
         ctx.timetable.hold(
             str(row["stop_key"])
-            for stop_m, _at, row, _unreadable in served
+            for stop_m, _at, row, _unread in served
             if row and row.get("stop_key") and stop_m is not None and stop_m <= BAILOUT_REACH_M
         )
 
     for index, segment in enumerate(segments):
         midpoint, eta = midpoints[index], reached[index]
-        stop_m, stop_at, stop_row, unreadable = served[index]
-        unknown_service += 1 if unreadable else 0
+        stop_m, stop_at, stop_row, unread = served[index]
+        if unread is not None:
+            unknown_service.append(unread)
         road_m = _nearest_road(road_tree, midpoint)
 
         pickup = _best_pickup(pickups, midpoint)
@@ -304,7 +311,7 @@ def bailouts(
                     )
                 )
             if pickup.distance_m >= PICKUP_MARKER_M:
-                _mark_pickup(markers, pickup, segment, eta, crs)
+                _mark_pickup(markers, pickup, segment, eta, crs, known=unread is None)
 
         result.measurements.append(
             SegmentMeasurement(
@@ -383,7 +390,7 @@ def _record(
     ctx: ScorerContext,
     stops: Any,
     ways: Any,
-    unknown_service: int,
+    unknown_service: list[str],
 ) -> None:
     """Two sources, two coverage entries, and neither absence hidden by the other."""
     if stops is None:
@@ -402,8 +409,8 @@ def _record(
                 kind="bailout_transit",
                 checked=False,
                 reason=(
-                    f"{unknown_service} segment(s) had stops whose feed carried no calendar; "
-                    f"service at the ETA not established"
+                    f"{len(unknown_service)} segment(s) had a nearer stop whose service at the "
+                    f"ETA is not established: {unknown_service[0]}"
                 ),
             )
         )
@@ -451,13 +458,48 @@ def _eta_for(
     return etas[min(segment.start_idx, len(etas) - 1)]
 
 
+class _Served(NamedTuple):
+    """The nearest stop in service: how far, where and what."""
+
+    distance_m: float | None = None
+    at: LatLon | None = None
+    stop: dict[str, Any] | None = None
+    #: Why a nearer stop could not be judged, when one could not.
+    unread: str | None = None
+
+
+#: The longest walk to a stop allowed for in asking whether it is served. A stop beyond the reach
+#: is reported for its distance, and not as somewhere a runner would arrive in three hours.
+LONGEST_WALK = timedelta(seconds=BAILOUT_REACH_M / WALK_TO_STOP_M_PER_S)
+
+#: How many of each segment's nearest stops are asked about first. By day one of them is served,
+#: and a city's other five thousand need not be read; each time none is, four times as many are.
+FIRST_ASKED = 8
+
+#: The departure times of these stops while the route is run, as `Timetable.leaving` gives them.
+_Asking = Callable[[list[str]], "dict[str, StopTimes]"]
+
+
+def _asking(route: Route, ctx: ScorerContext, reached: list[datetime | None]) -> _Asking | None:
+    """The timetable, asked for the hours of this run, or `None` with none configured."""
+    from longrun.core.geo.solar import utc_offset_for
+
+    timetable = ctx.timetable
+    times = [at for at in reached if at is not None]
+    if timetable is None or not times:
+        return None
+    start = min(times)
+    end = max(times) + LONGEST_WALK + timedelta(minutes=HORIZON_MIN)
+    where = route.points[0]
+    offset, _how = utc_offset_for(where.lat, where.lon, start, ctx.utc_offset_hours)
+    return lambda keys: timetable.leaving(keys, start, end, utc_offset_hours=offset)
+
+
 class _Stops:
-    """The corridor's stops, asked once per segment which is nearest and running.
+    """The corridor's stops, asked for each segment which is nearest and running.
 
     A long run has thousands of stops in reach and hundreds of segments, so the question is
-    put to the nearest stops first and stops at the first that answers. Whether a stop's
-    service can be *read* depends on the kind of day and not on the time, so the unreadable
-    ones are found once per kind of day.
+    put to the nearest stops first and stops at the first that answers.
     """
 
     def __init__(self, frame: Any, to_local: Any) -> None:
@@ -471,39 +513,82 @@ class _Stops:
                 rows.append(row)
                 places.append(LatLon(lat=geometry.y, lon=geometry.x))
         self._rows, self._places = rows, places
+        self._keys = [str(row.get("stop_key") or "") for row in rows]
         self._at = np.array([to_local.transform(p.lon, p.lat) for p in places]).reshape(-1, 2)
-        self._unread: dict[str, frozenset[int]] = {}
-
-    def _unreadable(self, when: datetime) -> frozenset[int]:
-        kind = day_type(when)
-        if kind not in self._unread:
-            self._unread[kind] = frozenset(
-                index for index, row in enumerate(self._rows) if in_service(row, when) is None
-            )
-        return self._unread[kind]
+        self._times: dict[str, StopTimes] = {}
+        self._asked: set[str] = set()
+        #: The stops nothing leaves at any hour of the run. At night that is thousands of them,
+        #: and every segment comes past them all.
+        self._idle: set[int] = set()
 
     def nearest_served(
-        self, where: Any, when: datetime | None
-    ) -> tuple[float | None, LatLon | None, dict[str, Any] | None, bool]:
-        """The nearest stop in service: how far, where, what, and whether any was unreadable.
+        self, wheres: list[Any], reached: list[datetime | None], asking: _Asking | None
+    ) -> list[_Served]:
+        """For each place and time, the nearest stop something leaves.
 
-        A stop whose service is unreadable is skipped rather than counted either way, and the
-        caller is told it happened - reporting an unknown as an exit is the failure this
-        scorer exists to avoid, and reporting it as no exit is the opposite one.
+        A stop whose service is not known is skipped rather than counted either way, and the
+        caller is told why - reporting an unknown as an exit is the failure this scorer exists
+        to avoid, and reporting it as no exit is the opposite one.
 
         The winner's position and attributes used to be dropped on the return. They are the
         only bailout worth putting on a course: a *named place* a runner can walk to and
         leave from.
         """
-        if not self._rows:
-            return None, None, None, False
-        unread = frozenset[int]() if when is None else self._unreadable(when)
+        found: dict[int, _Served] = {}
+        unread: dict[int, str] = {}
+        looked = 0
+        size = FIRST_ASKED
+        while len(found) < len(wheres):
+            size = min(size, len(self._rows))
+            near = {
+                i: self._nearest(where, size) for i, where in enumerate(wheres) if i not in found
+            }
+            self._ask({n for order, _ in near.values() for n in order[looked:]}, asking)
+            for i, (order, away) in near.items():
+                for n in order[looked:]:
+                    if n in self._idle:
+                        continue
+                    distance = float(away[n])
+                    served, why = self._served(n, reached[i], distance)
+                    if served:
+                        found[i] = _Served(distance, self._places[n], self._rows[n], unread.get(i))
+                        break
+                    if why is not None:
+                        unread.setdefault(i, why)
+                else:
+                    if size == len(self._rows):
+                        found[i] = _Served(unread=unread.get(i))
+            looked, size = size, size * 4
+        return [found[i] for i in range(len(wheres))]
+
+    def _nearest(self, where: Any, size: int) -> tuple[list[int], Any]:
+        """The nearest `size` stops in order, ties in the layer's, and every stop's distance."""
         away = np.hypot(self._at[:, 0] - where.x, self._at[:, 1] - where.y)
-        for index in np.argsort(away, kind="stable").tolist():
-            if index in unread or (when is not None and not in_service(self._rows[index], when)):
-                continue
-            return float(away[index]), self._places[index], self._rows[index], bool(unread)
-        return None, None, None, bool(unread)
+        return np.argsort(away, kind="stable")[:size].tolist(), away
+
+    def _ask(self, stops: set[int], asking: _Asking | None) -> None:
+        keys = {self._keys[n] for n in stops if self._keys[n]} - self._asked
+        if asking is not None and keys:
+            self._asked |= keys
+            self._times.update(asking(sorted(keys)))
+            for n in stops:
+                times = self._times.get(self._keys[n])
+                if times is not None and not (times.times or times.unread or times.partial):
+                    self._idle.add(n)
+
+    def _served(
+        self, n: int, when: datetime | None, distance_m: float
+    ) -> tuple[bool | None, str | None]:
+        if when is None:
+            return True, None
+        times = self._times.get(self._keys[n])
+        if times is None:
+            # No timetable of this stop is at hand: what an ordinary such day is like.
+            served = in_service(self._rows[n], when)
+            return served, None if served is not None else NO_CALENDAR
+        walk = min(timedelta(seconds=distance_m / WALK_TO_STOP_M_PER_S), LONGEST_WALK)
+        served = times.served(when + walk)
+        return served, None if served is not None else times.why(when + walk)
 
 
 class _Pickups(NamedTuple):
@@ -589,6 +674,8 @@ def _mark_pickup(
     segment: Segment,
     eta: datetime | None,
     crs: Any,
+    *,
+    known: bool,
 ) -> None:
     """One marker per stretch that would leave by the same road, at its nearest approach."""
     from longrun.core.geo.projections import transformer_from
@@ -610,7 +697,8 @@ def _mark_pickup(
                 scorer=name,
                 offset_m=round(pickup.distance_m, 1),
                 eta=eta,
-                detail=f"{pickup.plausibility} car pickup; no transit in reach",
+                detail=f"{pickup.plausibility} car pickup; "
+                + ("no transit in reach" if known else "whether transit runs is not known"),
             ),
             pickup,
         )

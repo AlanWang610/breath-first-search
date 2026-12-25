@@ -318,6 +318,8 @@ def freeze_fixture(
                 # carries it: every other OSM layer came out of the same file.
                 if layer == "ways":
                     pins.osm_extract_date = vintage
+                    # And its traffic counts and posted speeds are on the ways.
+                    pins.hpms_vintage = store.schema_vintage("hpms")
             typer.echo(f"froze {layer}: {count} features, vintage {vintage or 'unrecorded'}")
 
         if "transit_timetable" in wanted:
@@ -474,6 +476,7 @@ def _merge_pins(
         merged.canopy_version = fresh.canopy_version
     if fresh.osm_extract_date is not None:
         merged.osm_extract_date = fresh.osm_extract_date
+        merged.hpms_vintage = fresh.hpms_vintage
     return merged
 
 

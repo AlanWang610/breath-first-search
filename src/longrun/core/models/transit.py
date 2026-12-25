@@ -142,8 +142,12 @@ class DepartureBoard(BaseModel):
             if self.caveat is not None:
                 text = f"{text} ({self.caveat})"
             return f"{text}{self._notices()}"
+        return f"{self.nothing()}{self._notices()}"
+
+    def nothing(self) -> str:
+        """What a board with no departures on it says, and when the next one is."""
         later = f"; next {self.first_after:%a %H:%M}" if self.first_after is not None else ""
-        return f"{self.reason}{later}{self._notices()}"
+        return f"{self.reason}{later}"
 
     def notes(self) -> list[str]:
         """Everything true beside the times, one line each, for a sheet or a terminal."""

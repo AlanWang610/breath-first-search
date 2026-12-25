@@ -65,11 +65,23 @@ def bailout_rows(plan: Plan) -> list[BailoutRow]:
 
 
 def unread(plan: Plan) -> list[str]:
-    """Why a board could not be read, one line per kind that could not, for the sheet."""
+    """Why a board could not be read, one line per kind that could not, for the sheet.
+
+    A stop passed over because nobody knows whether anything leaves it that day has no board to
+    say so, and the runner standing beside it should be told.
+    """
+    from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+
+    bailouts = plan.result("bailouts")
+    looked = bailouts is not None and any(
+        m.segment_id == ROUTE_SUMMARY_ID and m.values.get("transit_checked")
+        for m in bailouts.measurements
+    )
     return [
         f"{entry.kind.replace('_', ' ')}: not read - {entry.reason}"
         for entry in plan.coverage.entries
-        if entry.source == "transit_timetable" and not entry.checked
+        if not entry.checked
+        and (entry.source == "transit_timetable" or (looked and entry.kind == "bailout_transit"))
     ]
 
 

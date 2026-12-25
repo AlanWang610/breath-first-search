@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from geopandas import GeoDataFrame
     from numpy.typing import NDArray
 
+    from longrun.core.data.timetable import StopTimes
     from longrun.core.models.features import FeatureKind, FeatureSet
     from longrun.core.models.geometry import BBox, Corridor, Route
     from longrun.core.models.jurisdiction import AdapterInfo, Jurisdiction
@@ -247,6 +248,21 @@ class Timetable(Protocol):
         self, stop_key: str, arrive_at: datetime, *, utc_offset_hours: float | None
     ) -> DepartureBoard:
         """What leaves `stop_key`'s station after `arrive_at`. Never raises."""
+        ...
+
+    def leaving(
+        self,
+        stop_keys: Iterable[str],
+        start: datetime,
+        end: datetime,
+        *,
+        utc_offset_hours: float | None,
+    ) -> dict[str, StopTimes]:
+        """When things leave each of these stops between two times, on those dates (ADR 0113).
+
+        A stop there is no timetable at hand for is not in the answer, and only of such a stop
+        does the stop layer's day-type summary still say whether it is served.
+        """
         ...
 
     def vintage(self) -> str | None:

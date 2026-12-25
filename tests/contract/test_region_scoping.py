@@ -242,3 +242,17 @@ def test_a_plan_is_pinned_to_the_ground_its_graph_was_built_over(conn: Any) -> N
         assert pinned() == f"2026+lts1+{ground}"
     record_elevation(conn, HERE, None)
     assert pinned() == "2026+lts1"
+
+
+def test_a_plan_is_pinned_to_the_traffic_counts_its_ways_carry(conn: Any) -> None:
+    """The sheet had a line for it that nothing ever set (results/90)."""
+    from longrun.core.data.live import pin_region
+    from longrun.core.models.plan import SnapshotPins
+
+    assert pin_region(SnapshotPins(), conn, HERE).hpms_vintage is None
+    conn.execute(
+        "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage) "
+        "VALUES ('hpms', 'hpms', %s, 'KS2025.MO2025')",
+        (HERE,),
+    )
+    assert pin_region(SnapshotPins(), conn, HERE).hpms_vintage == "KS2025.MO2025"

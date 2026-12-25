@@ -233,6 +233,20 @@ def test_what_a_build_did_not_believe_is_printed_kept_and_read_back(
     assert _status(monkeypatch).output.count(report) == 1, "said once, whoever saw it first"
 
 
+def test_a_fresh_feed_that_has_not_begun_is_not_current_alone() -> None:
+    """BART's file was a day old and "current", and had nothing in it before 11 January."""
+    from datetime import date
+
+    from longrun.regions.freshness import Age
+
+    feeds = Age("gtfs", date(2026, 12, 25), 0, 7, ("gtfs-bart@72",))
+    assert feeds.line().startswith("gtfs: current, as of 2026-12-25")
+    why = ("for bart its calendar begins 2027-01-11", "for vine its calendar ended 2026-12-20")
+    late = Age("gtfs", date(2026, 12, 25), 0, 7, ("gtfs-bart@72",), but=why)
+    assert late.line().startswith(f"gtfs: current, but {why[0]} and {why[1]}, as of 2026-12-25")
+    assert late.state == "current", "fetching it again gives the same file"
+
+
 # --- the build's graph step ----------------------------------------------------
 
 
