@@ -38,6 +38,7 @@ from longrun.core.models.request import TimeWindow
 from longrun.core.preferences.standing import Standing, load_standing
 
 if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.data.base import Cache
     from longrun.core.routing.cached import CachedRouter
 
 #: Scope 6.4: "target end-to-end latency <= ~3 min". Enforced from M5.2 rather than only
@@ -133,7 +134,7 @@ def open_context(
             ),
             cache=cache,
             clock=FrozenClock(start_at),
-            made_on=None if offline else datetime.now().date(),
+            made_on=None if offline and not _is_own_cache(cache) else datetime.now().date(),
             coverage=CoverageManifest(),
             profile=profile,
             budget=budget,
@@ -153,6 +154,16 @@ def open_context(
 
             ctx.router = router_along(route, ctx, graph=snapshot.graph_identity)
         yield ctx
+
+
+def _is_own_cache(cache: Cache) -> bool:
+    """Whether this is the runner's own cache and not a recording somebody named.
+
+    A plan made offline from the first is made today, from what was heard before. One made from a
+    recording is a replay, and has no today.
+    """
+    path = getattr(cache, "path", None)
+    return path is not None and path == cache_path_from_env()
 
 
 #: Set `LONGRUN_POSTGIS_DSN` to this to plan without a database at all.

@@ -5,9 +5,10 @@ attaches no sign (scope 3.2). Choosing is this side's job: `core/plan` is where 
 meet measurements. ADR 0033 left it open - "nobody has asked for it yet" - and the full
 scope is the asking (ADR 0069).
 
-Ordered as scope 8.4 orders everything: a broken time limit and hard heat first, then soft
-heat, then darkness and services, then the runner's own sign on sun. The planner never asks
-(ADR 0067), so the hour is taken and the sheet says which and why.
+Ordered as scope 8.4 orders everything: hours clear of a flood or red-flag warning before any
+that is not, then a broken time limit and hard heat, then soft heat, then darkness and services,
+then the runner's own sign on sun. The planner never asks (ADR 0067), so the hour is taken and
+the sheet says which and why.
 """
 
 from __future__ import annotations
@@ -46,15 +47,20 @@ def choose_start(
     constraints: TimeConstraints,
     window: TimeWindow | None = None,
     place: LatLon | None = None,
+    warned: Sequence[tuple[datetime | None, datetime | None]] = (),
 ) -> StartChoice | None:
     """The best start in the sweep, or `None` when there was nothing to choose between.
 
     `window` is the one that was swept, which says whether a row's hour is after midnight, and
-    `place` is where the clock hangs, for a night it changes.
+    `place` is where the clock hangs, for a night it changes. `warned` is when each weather
+    warning on the line is in force: an hour under one is chosen only when all of them are.
     """
     if not rows or not etas:
         return None
     duration = etas[-1] - etas[0]
+    considered = len(rows)
+    clear = [row for row in rows if not _is_warned(_at(row, etas[0], window), duration, warned)]
+    rows, all_warned = clear or rows, not clear
 
     def first(remarks: bool) -> tuple[tuple[float, ...], dict[str, Any]]:
         return min(
@@ -79,9 +85,24 @@ def choose_start(
     key, best = first(remarks=True)
     start = _at(best, etas[0], window)
     reason = _why(best, key, constraints, start, duration)
+    if all_warned:
+        reason += ", and a weather warning is in force at every start in the window"
+    elif len(clear) < considered:
+        reason += ", clear of the weather warning that other starts would be out in"
     if best is not (beaten := first(remarks=False)[1]):
         reason += _settled_by_remarks(best, beaten, profile)
-    return StartChoice(start=start, reason=reason, considered=len(rows))
+    return StartChoice(start=start, reason=reason, considered=considered)
+
+
+def _is_warned(
+    start: datetime,
+    duration: timedelta,
+    warned: Sequence[tuple[datetime | None, datetime | None]],
+) -> bool:
+    return any(
+        (begins is None or begins <= start + duration) and (ends is None or ends >= start)
+        for begins, ends in warned
+    )
 
 
 def _at(row: dict[str, Any], scored: datetime, window: TimeWindow | None) -> datetime:

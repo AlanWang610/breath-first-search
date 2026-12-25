@@ -1,64 +1,113 @@
-"""NWS watches, warnings and advisories along a route (scope 7.6).
+"""NWS watches, warnings and advisories along a route (scope 7.6, ADR 0110).
 
 `hazards` needs two things the OSM and NHD layers cannot answer: whether a river a route
 fords is in flood on the day, and whether the day carries a red-flag fire warning. Both are
 NWS alert products, and both are properties of a *date and a place* rather than of the
-terrain — which is why they belong here, behind the cache, and not in a layer.
+terrain - which is why they belong here, behind the cache, and not in a layer.
 
-Structurally this is `forecast.py`'s smaller sibling and deliberately so: same
-`ForecastSite` sampling, same `fetch(cache, tool, args, day, producer)` door, same
-`LONGRUN_NWS_USER_AGENT` requirement, same refusal to invent a contact string. A scorer
-therefore replays alerts from the same cassette that carries its forecast.
+**One question, for the whole country.** NWS is asked for every flood and fire-weather alert in
+force, and which of them are on the line is worked out here. Asked about points instead, a
+warning drawn round one creek was missed when it lay between two of them, however long or short
+the route. It is one request of about 100 kB for any line, and every candidate line of a plan
+reads the same answer.
 
-**Alerts are near-term by nature, and the module says so rather than pretending.** NWS
-publishes active and recently expired alerts, not an archive: a plan for a date three weeks
-out will correctly get nothing, and that is *not* the same claim as "no flood warning is in
-force". `RouteAlerts.horizon_days` carries how far ahead the query could see, and
-`hazards` turns a query beyond it into an `unknown`, never into an all-clear.
+**An alert is on the line by its polygon, or by the zones it names when it has none.** Flood
+warnings are drawn; red-flag warnings, watches and coastal floods are for a zone or a county. So
+the zones the line runs through are found as well (`_zones_along`): NWS is asked whose ground the
+middle of a stretch is and for that zone's outline, until no stretch is left. A stretch nobody
+could name is reported by its kilometres, because a zone's warning there would not be seen.
+
+**Silence is worth something for three days.** NWS says what is in force and not what will be, and
+it does not warn further ahead than that. So "nothing in force" about a run next week is not an
+all-clear, and neither is one given half an hour ago. `RouteAlerts.unknown` says which it was, and
+`hazards` turns it into a check that was not made, never into a clear one.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.cache import COORD_PRECISION, Ahead, answer, fetch_ahead, past_its_age
+from longrun.core.data.cache import (
+    COORD_PRECISION,
+    FRESH_MINUTES,
+    Ahead,
+    answer,
+    args_hash,
+    fetch,
+    fetch_ahead,
+    past_its_age,
+)
 from longrun.core.data.forecast import (
     HTTP_TIMEOUT_S,
     NWS_ROOT,
     USER_AGENT_ENV_VAR,
-    Failed,
-    ForecastSite,
     ask,
     describe_failure,
-    sites_for,
     user_agent,
 )
-from longrun.core.data.outage import within
+from longrun.core.data.outage import MAX_SILENCES, within
+from longrun.core.geo.unmoved import Span, joined, shared, without
 from longrun.core.models.context import BudgetExceeded
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route
 
-#: Alert sites are much sparser than forecast sites. An NWS alert is issued over a county
-#: or a fire-weather zone, so sampling every 5 km asks the same zone the same question ten
-#: times and spends ten API calls doing it.
-DEFAULT_ALERT_SPACING_M = 30_000.0
-
-#: At most this many sites, however long the route. A 100 km route is four.
-MAX_ALERT_SITES = 6
-
-#: How far ahead NWS alerts are meaningful. Warnings run hours to a few days; a plan for a
-#: date beyond this gets `unknown`, which is the honest answer and not an all-clear.
+#: How far ahead NWS is asked about at all. A river's warning can name an end five or six days
+#: off, so one in force now can still be in force for a run this far out.
 ALERT_HORIZON_DAYS = 7
 
-#: The `event` values scope 7.6 names, matched case-insensitively as substrings because NWS
-#: publishes "Flood Warning", "Flash Flood Watch" and "Red Flag Warning" as distinct events
-#: and the family is what matters.
+#: How far ahead NWS warns, so how far ahead "nothing in force" means anything. Of the 1,194
+#: flood and red-flag warnings issued in the week to 2026-12-25 the earliest came 69 hours before
+#: what it warned of.
+WARNED_AHEAD_DAYS = 3
+
+#: The words that make an `event` one of scope 7.6's, matched without regard to case.
 WANTED_EVENTS: tuple[str, ...] = ("flood", "red flag", "fire weather")
+
+#: Every event type with one of those words in it, from `/alerts/types`. Asked for by name: all
+#: that is in force is four times as much, most of it winter weather. A name NWS does not know
+#: is passed over, and `tests/contract/test_alerts_live.py` says when it has a new one.
+EVENT_TYPES: tuple[str, ...] = (
+    "Coastal Flood Advisory",
+    "Coastal Flood Statement",
+    "Coastal Flood Warning",
+    "Coastal Flood Watch",
+    "Fire Weather Watch",
+    "Flash Flood Statement",
+    "Flash Flood Warning",
+    "Flash Flood Watch",
+    "Flood Advisory",
+    "Flood Statement",
+    "Flood Warning",
+    "Flood Watch",
+    "Lakeshore Flood Advisory",
+    "Lakeshore Flood Statement",
+    "Lakeshore Flood Warning",
+    "Lakeshore Flood Watch",
+    "Red Flag Warning",
+)
+
+ALERTS_TOOL = "nws.alerts"
+ZONES_AT_TOOL = "nws.zones_at"
+ZONE_TOOL = "nws.zone"
+
+#: The kind of zone every place on land is in one of. Looked up whatever the alerts name, since
+#: a place NWS has no zone for is one it does not warn about: over the border, most likely.
+LAND = "forecast"
+
+#: How much of the line one question about zones is put to. A county is about this wide.
+ASK_EVERY_M = 25_000.0
+
+#: At most this many places are asked about for one line. 80 km takes three to eight.
+MAX_PLACES = 40
+
+#: A stretch shorter than this between two zones is where their outlines do not quite meet.
+SLIVER_M = 100.0
 
 #: Severity ordering as NWS publishes it, worst first.
 SEVERITY_ORDER: tuple[str, ...] = ("Extreme", "Severe", "Moderate", "Minor", "Unknown")
@@ -78,6 +127,10 @@ class Alert:
     expires: str | None
     #: The id NWS gives this issue of it, where the answer carried one.
     ref: str | None = None
+    #: The ground it was drawn round, as GeoJSON, or `None` for one that is for whole zones.
+    shape: dict[str, Any] | None = field(default=None, compare=False)
+    #: The zones it is for, as `county/MOC095`. On a line, those of them the line is in.
+    zones: tuple[str, ...] = ()
 
     @property
     def identity(self) -> str:
@@ -98,51 +151,41 @@ class Alert:
         return "flood" if "flood" in lowered else "fire_weather"
 
 
-@dataclass
-class SiteAlerts:
-    """What one sampled point got back."""
+@dataclass(frozen=True)
+class Unread:
+    """A stretch of the line whose zones nobody could name, so whose zone warnings are unheard."""
 
-    site: ForecastSite
-    alerts: list[Alert] = field(default_factory=list)
-    reason: str | None = None
-    #: When it said so (UTC), where that is too long ago and NWS would not say it again. What it
-    #: warned of then still stands. That there was nothing is no longer an answer.
-    as_of: str | None = None
+    span: Span
+    lat: float
+    lon: float
+    reason: str
 
-    @property
-    def answered(self) -> bool:
-        return self.reason is None and self.as_of is None
+    def __str__(self) -> str:
+        return f"km {self.span[0] / 1000:.1f}-{self.span[1] / 1000:.1f}: {self.reason}"
 
 
 @dataclass
 class RouteAlerts:
-    """Every site's answer, plus how far ahead the question could be asked."""
+    """What is in force on the line, and what about it could not be told."""
 
-    sites: list[SiteAlerts] = field(default_factory=list)
-    horizon_days: int = ALERT_HORIZON_DAYS
-    beyond_horizon: bool = False
+    alerts: list[Alert] = field(default_factory=list)
+    #: The zones the line runs through, by name.
+    zones: tuple[str, ...] = ()
+    #: Ground whose zones are not known.
+    unread: list[Unread] = field(default_factory=list)
+    #: Why nothing listed is no all-clear: NWS did not answer, or not lately, or could not know.
+    unknown: str | None = None
 
     @property
     def answered(self) -> bool:
-        return any(site.answered for site in self.sites)
-
-    @property
-    def all_alerts(self) -> list[Alert]:
-        """Each warning once: adjacent sites share a warning zone."""
-        seen: dict[str, Alert] = {}
-        for site in self.sites:
-            for alert in site.alerts:
-                seen.setdefault(alert.identity, alert)
-        return sorted(seen.values(), key=lambda a: _severity_rank(a.severity))
+        """Whether NWS said what is in force, in time for it to be about this run."""
+        return self.unknown is None
 
     @property
     def reasons(self) -> list[str]:
-        """Why some points have no answer from now."""
-        old = [s.as_of for s in self.sites if s.as_of is not None]
-        given = (
-            [f"NWS did not answer again; its last word is from {min(old)[:16]} UTC"] if old else []
-        )
-        return [*given, *sorted({s.reason for s in self.sites if s.reason is not None})]
+        """Everything that was not answered, for a reader."""
+        said = [] if self.unknown is None else [self.unknown]
+        return [*said, *(str(each) for each in self.unread)]
 
 
 def _severity_rank(severity: str) -> int:
@@ -152,24 +195,49 @@ def _severity_rank(severity: str) -> int:
         return len(SEVERITY_ORDER)
 
 
-def alert_args(lat: float, lon: float, day: date) -> dict[str, Any]:
-    """What is asked and for which day, rounded so two nearby sites share a key.
+def alert_args() -> dict[str, Any]:
+    """What is asked: the whole country's flood and fire weather, whatever the line is.
 
-    A named function with a stability test, for the reason `forecast.py` gives: the
-    cassette is produced through this same path, so a rounding change that nobody noticed
-    would invalidate every recorded key at once.
+    A named function with a stability test, for the reason `forecast.py` gives: a recording is
+    made through this same path, so a change nobody noticed would lose every one of them.
     """
-    return {
-        "point": f"{round(lat, COORD_PRECISION)},{round(lon, COORD_PRECISION)}",
-        "start": f"{day.isoformat()}T00:00:00Z",
-        "end": f"{day.isoformat()}T23:59:59Z",
-    }
+    return {"status": "actual", "event": ",".join(EVENT_TYPES)}
+
+
+def zones_at_args(lat: float, lon: float) -> dict[str, Any]:
+    return {"point": f"{round(lat, COORD_PRECISION)},{round(lon, COORD_PRECISION)}"}
+
+
+def _vtec(properties: dict[str, Any]) -> list[str]:
+    """The lines NWS's own machines read: what a message does, to which event, from when to when."""
+    return (properties.get("parameters") or {}).get("VTEC") or []
+
+
+def _end(properties: dict[str, Any]) -> str | None:
+    """When the event is over, `None` for until further notice.
+
+    `expires` is when the message lapses, and stands in only where nothing says when the event
+    does. A river's `ends` is null for as long as it is high, and its VTEC line then gives the
+    end as zeros.
+    """
+    if properties.get("ends"):
+        return str(properties["ends"])
+    if any(str(line).rstrip("/").endswith("-000000T0000Z") for line in _vtec(properties)):
+        return None
+    return properties.get("expires")
 
 
 def _superseded(properties: dict[str, Any], replaced: set[str]) -> bool:
-    """Whether NWS has taken a message back, replaced it, or never meant it."""
+    """Whether NWS has taken a message back, replaced it, or never meant it.
+
+    One that takes a warning back can be sent as an `Alert` like any other, headed "The Flood
+    Warning has been cancelled", and says so only in its VTEC line. `EXP` is not one of those: it
+    is sent up to an hour before the end it gives, and until then the warning stands.
+    """
+    actions = {str(line).split(".")[1] for line in _vtec(properties) if line.count(".") > 1}
     return (
         str(properties.get("messageType") or "").lower() == "cancel"
+        or (bool(actions) and actions <= {"CAN", "UPG"})
         or str(properties.get("status") or "Actual").lower() != "actual"
         or bool(properties.get("replacedBy"))
         or str(properties.get("id") or "") in replaced
@@ -183,13 +251,14 @@ def parse_alerts(payload: Any) -> list[Alert]:
     last word on each is one: an earlier issue names hours that have since been changed.
     """
     out: list[Alert] = []
-    found = [f.get("properties") or {} for f in (payload or {}).get("features") or []]
+    features = (payload or {}).get("features") or []
+    found = [f.get("properties") or {} for f in features]
     replaced = {
         str(earlier.get("identifier"))
         for properties in found
         for earlier in properties.get("references") or []
     }
-    for properties in found:
+    for feature, properties in zip(features, found, strict=True):
         event = str(properties.get("event") or "").strip()
         if not any(word in event.lower() for word in WANTED_EVENTS):
             continue
@@ -201,8 +270,10 @@ def parse_alerts(payload: Any) -> list[Alert]:
                 severity=str(properties.get("severity") or "Unknown"),
                 headline=str(properties.get("headline") or event),
                 onset=properties.get("onset") or properties.get("effective"),
-                expires=properties.get("ends" if "ends" in properties else "expires"),
+                expires=_end(properties),
                 ref=properties.get("id") or None,
+                shape=feature.get("geometry"),
+                zones=tuple(_zone_name(url) for url in properties.get("affectedZones") or []),
             )
         )
     return out
@@ -229,66 +300,342 @@ def _describe(exc: Exception) -> str:
     return describe_failure(exc)
 
 
-def _site_day(site: ForecastSite, ctx: ScorerContext, day: date, agent: str) -> Ahead:
-    headers = {"User-Agent": agent, "Accept": "application/geo+json"}
-    args = alert_args(site.lat, site.lon, day)
-    # Its own service, not `NWS_ROOT`: a gridpoint that answers 500 says nothing about whether
-    # a flood warning is in force. A host that hangs costs one more timeout, no more.
-    service = f"{NWS_ROOT}/alerts"
-    # The place and not the day: NWS reads `start` and `end` as when a warning was *sent*,
-    # so asking for tomorrow gave nothing while tonight's flood warning ran to Sunday.
-    # `covers_day` and the hours of the run decide which of them are this run's.
-    get = partial(_get_json, service, {"point": args["point"]}, headers)
-    return Ahead("nws.alerts", args, day, partial(ask, ctx, service, get))
+def _zone_name(url: str) -> str:
+    """`county/MOC095` for the address of a zone. A forecast zone and a fire-weather zone can
+    share a code and not an outline, so the kind is part of the name."""
+    return "/".join(str(url).rstrip("/").split("/")[-2:])
 
 
-def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date, failed: Failed) -> SiteAlerts:
-    agent = user_agent()
-    if agent is None:
-        return SiteAlerts(
-            site=site,
-            reason=f"{USER_AGENT_ENV_VAR} is not set; NWS requires a contact string",
+#: What is kept of a message: what `parse_alerts` reads, and not the thousand words of advice.
+_KEPT = frozenset(
+    "id event status messageType severity headline onset effective expires ends replacedBy "
+    "references affectedZones".split()
+)
+
+
+def _get_alerts(headers: dict[str, str]) -> Any:
+    payload = _get_json(f"{NWS_ROOT}/alerts/active", alert_args(), headers)
+    return {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "geometry": feature.get("geometry"),
+                "properties": {key: value for key, value in said.items() if key in _KEPT}
+                | {"parameters": {"VTEC": _vtec(said)}},
+            }
+            for feature in payload["features"]
+            if (said := feature.get("properties"))
+        ],
+    }
+
+
+def _get_zones_at(args: dict[str, Any], headers: dict[str, str]) -> Any:
+    found = _get_json(f"{NWS_ROOT}/zones", args, headers)["features"]
+    return {"zones": [_zone_name(zone["properties"]["@id"]) for zone in found]}
+
+
+def _get_zone(name: str, headers: dict[str, str]) -> Any:
+    return {"geometry": _get_json(f"{NWS_ROOT}/zones/{name}", {}, headers).get("geometry")}
+
+
+# --- where on the line -----------------------------------------------------------------------
+
+
+class _Line:
+    """The route by the metre, for asking which of it is inside an outline."""
+
+    def __init__(self, route: Route) -> None:
+        import numpy as np
+        import shapely
+
+        self.at = np.array([(p.lon, p.lat) for p in route.points])
+        self.cum = np.array([p.cum_dist_m for p in route.points])
+        last = self.at[1:] if len(self.at) > 1 else self.at
+        self.edges = shapely.linestrings(np.stack([self.at[: len(last)], last], axis=1))
+
+    @property
+    def whole(self) -> Span:
+        return float(self.cum[0]), float(self.cum[-1])
+
+    def place(self, cum_m: float) -> tuple[float, float]:
+        """`(lat, lon)` that far along."""
+        import numpy as np
+
+        lon, lat = (float(np.interp(cum_m, self.cum, self.at[:, axis])) for axis in (0, 1))
+        return lat, lon
+
+    def inside(self, geometry: dict[str, Any] | None) -> list[Span]:
+        """The stretches in an outline: a touch counts, and one it cannot read holds none."""
+        import numpy as np
+        import shapely
+
+        if not geometry:
+            return []
+        shape = shapely.make_valid(shapely.geometry.shape(geometry))
+        shapely.prepare(shape)
+        held = shapely.covers(shape, self.edges)
+        spans = [(float(self.cum[i]), self._end(i)) for i in np.flatnonzero(held).tolist()]
+        for i in np.flatnonzero(shapely.intersects(shape, self.edges) & ~held).tolist():
+            start, end = float(self.cum[i]), self._end(i)
+            for part in shapely.get_parts(shapely.intersection(shape, self.edges[i])):
+                along = shapely.line_locate_point(
+                    self.edges[i], shapely.points(shapely.get_coordinates(part)), normalized=True
+                )
+                spans.append(
+                    tuple(start + float(f) * (end - start) for f in (min(along), max(along)))  # type: ignore[arg-type]
+                )
+        return joined(spans)
+
+    def _end(self, edge: int) -> float:
+        return float(self.cum[min(edge + 1, len(self.cum) - 1)])
+
+
+def _zones_along(
+    line: _Line, ctx: ScorerContext, day: date, kinds: Sequence[str], headers: dict[str, str]
+) -> tuple[list[str], list[Unread]]:
+    """The zones of these kinds that the line runs through, and where nobody could say.
+
+    Whose ground is the middle of each stretch, what is that zone's outline, and what of the line
+    is left: an 80 km line is in two or three zones of a kind and takes as many rounds. Outlines
+    change a few times a year, so an answer is held for the month.
+    """
+    month = day.replace(day=1)
+    service = f"{NWS_ROOT}/zones"
+
+    def wanted(tool: str, args: dict[str, Any], get: partial[Any]) -> Ahead:
+        return Ahead(tool, args, month, partial(ask, ctx, service, get, patience=MAX_SILENCES))
+
+    def read(wants: Sequence[Ahead]) -> list[Any]:
+        failed = fetch_ahead(ctx.cache, wants)
+        out: list[Any] = []
+        for one in wants:
+            try:
+                out.append(answer(ctx.cache, failed, one.tool, one.args, month, one.call))
+            except Exception as exc:  # noqa: BLE001 - one place's failure is not the route's
+                out.append(_describe(exc))
+        return out
+
+    def ask_at(places: Sequence[tuple[float, float]]) -> list[Any]:
+        wants = []
+        for lat, lon in places:
+            args = zones_at_args(lat, lon)
+            wants.append(wanted(ZONES_AT_TOOL, args, partial(_get_zones_at, args, headers)))
+        said = read(wants)
+        outlines(said)
+        return said
+
+    known: dict[str, list[Span] | str] = {}
+
+    def outlines(said: Sequence[Any]) -> None:
+        names = {name for each in said if isinstance(each, dict) for name in each["zones"]}
+        new = sorted(n for n in names if n not in known and n.partition("/")[0] in kinds)
+        wants = [
+            wanted(ZONE_TOOL, {"zone": name}, partial(_get_zone, name, headers)) for name in new
+        ]
+        for name, found in zip(new, read(wants), strict=True):
+            known[name] = line.inside(found["geometry"]) if isinstance(found, dict) else found
+            if isinstance(found, dict):
+                for kind in (each for each in kinds if _is_of(name, each)):
+                    left[kind] = without(left[kind], line.inside(found["geometry"]))
+
+    left: dict[str, list[Span]] = {kind: [line.whole] for kind in kinds}
+    unread: list[Unread] = []
+    # Another line of this plan has asked already, and what it asked settles most of this one.
+    asked = ctx.budget.asked_at.setdefault("nws.zones", [])
+    ask_at(list(asked))
+    places = 0
+    while todo := sorted({s for spans in left.values() for s in spans if s[1] - s[0] >= SLIVER_M}):
+        parts = [part for span in todo for part in _parts(span)][: MAX_PLACES - places]
+        if not parts:
+            unread += [Unread(s, *line.place(sum(s) / 2), "too many zones to ask of") for s in todo]
+            break
+        places += len(parts)
+        at = [line.place(sum(part) / 2) for part in parts]
+        said = ask_at(at)
+        for part, place, zones in zip(parts, at, said, strict=True):
+            why = zones if isinstance(zones, str) else None
+            if why is None and place not in asked:
+                asked.append(place)
+            if why is None:
+                why = next((v for n in zones["zones"] if isinstance(v := known.get(n), str)), None)
+            if why is None and not zones["zones"]:
+                why = "NWS has no zone there, so it warns of nothing"
+            middle = sum(part) / 2
+            # What this place has settled, whatever the outlines said: without it a place on the
+            # wrong side of an outline would be asked about for ever.
+            done = (middle - SLIVER_M, middle + SLIVER_M) if why is None else _half(part)
+            if why is not None:
+                unread.append(Unread(done, *place, why))
+            left = {kind: without(spans, [done]) for kind, spans in left.items()}
+    held = {name: spans for name, spans in known.items() if not isinstance(spans, str)}
+    # A place with no answer spoke for the ground round it, some of which is in an outline since.
+    for kind in kinds:
+        inside = [s for name, spans in held.items() if _is_of(name, kind) for s in spans]
+        left[kind] = without([line.whole], inside)
+    nowhere = joined([span for spans in left.values() for span in spans])
+    rest = [replace(each, span=s) for each in unread for s in shared([each.span], nowhere)]
+    return sorted(name for name, spans in held.items() if spans), _together(rest)
+
+
+def _is_of(name: str, kind: str) -> bool:
+    """Whether a zone answers for a kind. Water is in a marine zone and in no other, and nothing
+    on land is, so that one answers for them all."""
+    return name.partition("/")[0] == kind or _is_marine(name)
+
+
+def _is_marine(name: str) -> bool:
+    """Whether a zone is of water. NWS lists those with the forecast zones, by a sea's letters
+    (`PZZ530`, `LMZ779`) where a state's would be."""
+    return name.partition("/")[2][:2] in _SEAS
+
+
+_SEAS = frozenset("AM AN GM LC LE LH LM LO LS PH PK PM PS PZ SL".split())
+
+
+def _parts(span: Span) -> list[Span]:
+    """A long stretch as several to ask of at once, each about as long as a county is wide."""
+    count = max(1, round((span[1] - span[0]) / ASK_EVERY_M))
+    step = (span[1] - span[0]) / count
+    return [(span[0] + i * step, span[0] + (i + 1) * step) for i in range(count)]
+
+
+def _half(span: Span) -> Span:
+    """What one place without an answer says of the stretch it is the middle of: the half round
+    it, or all of a short one. The rest may be in a zone that has one."""
+    start, end = span
+    if end - start <= 2_000.0:
+        return span
+    return start + (end - start) / 4, end - (end - start) / 4
+
+
+def _together(unread: Sequence[Unread]) -> list[Unread]:
+    """Stretches that touch and have one reason, as one."""
+    out: list[Unread] = []
+    for each in sorted(unread, key=lambda one: one.span):
+        if out and out[-1].reason == each.reason and each.span[0] <= out[-1].span[1] + SLIVER_M:
+            out[-1] = replace(out[-1], span=(out[-1].span[0], max(out[-1].span[1], each.span[1])))
+        else:
+            out.append(each)
+    return out
+
+
+# --- the question ----------------------------------------------------------------------------
+
+
+def _cannot_know(first: date, last: date, today: date) -> str | None:
+    """Why what is in force now says nothing of a run on these days."""
+    if last < today:
+        return "the run is over, and NWS says only what is in force now"
+    if (first - today).days > ALERT_HORIZON_DAYS:
+        return (
+            f"the run is more than {ALERT_HORIZON_DAYS} days out; NWS publishes "
+            f"active alerts, not forecasts of them"
         )
+    return None
 
-    one = _site_day(site, ctx, day, agent)
-    try:
-        payload = answer(ctx.cache, failed, one.tool, one.args, day, one.call)
-    except Exception as exc:  # noqa: BLE001 - one site's failure is not the route's
-        return SiteAlerts(site=site, reason=_describe(exc))
-    old = past_its_age(ctx.cache, one.tool, one.args, day)
-    return SiteAlerts(site=site, alerts=parse_alerts(payload), as_of=old)
+
+def _too_soon(last: date, today: date) -> str | None:
+    if (last - today).days <= WARNED_AHEAD_DAYS:
+        return None
+    ask_from = last - timedelta(days=WARNED_AHEAD_DAYS)
+    return (
+        f"NWS warns at most {WARNED_AHEAD_DAYS} days ahead, so what is not in force yet says "
+        f"nothing of this run; look again from {ask_from.isoformat()}"
+    )
+
+
+def _given_at(ctx: ScorerContext, args: dict[str, Any], day: date) -> datetime | None:
+    """When the answer in hand was given (UTC), where the cache can say."""
+    look = getattr(ctx.cache, "stored_at", None)
+    stored = None if look is None else look(ALERTS_TOOL, args_hash(args), day.isoformat())
+    return None if stored is None else datetime.fromisoformat(stored).replace(tzinfo=UTC)
+
+
+def _old(ctx: ScorerContext, args: dict[str, Any], day: date) -> str | None:
+    """When the answer in hand was given, where that is too long ago to be an all-clear.
+
+    Offline nobody is asked again, so nothing says it is old but the hour on it. A replay has no
+    now to be old by: `made_on` is `None` there.
+    """
+    said = past_its_age(ctx.cache, ALERTS_TOOL, args, day)
+    if said is not None or ctx.made_on is None or not ctx.cache.offline:
+        return said
+    given = _given_at(ctx, args, day)
+    fresh = timedelta(minutes=FRESH_MINUTES[ALERTS_TOOL])
+    if given is None or datetime.now(UTC) - given <= fresh:
+        return None
+    return f"{given:%Y-%m-%d %H:%M}"
+
+
+def _today(route: Route, ctx: ScorerContext, args: dict[str, Any], day: date) -> date | None:
+    """The day it is, never the plan's own: in a replay, the day its answer was recorded."""
+    from longrun.core.geo.solar import utc_offset_for
+
+    if ctx.made_on is not None:
+        return ctx.made_on
+    given = _given_at(ctx, args, day)
+    if given is None:
+        return None
+    first = route.points[0]
+    offset, _ = utc_offset_for(first.lat, first.lon, given.replace(tzinfo=None), None)
+    return (given + timedelta(hours=offset)).date()
 
 
 def route_alerts(
-    route: Route,
-    ctx: ScorerContext,
-    day: date,
-    *,
-    spacing_m: float = DEFAULT_ALERT_SPACING_M,
-    max_points: int = MAX_ALERT_SITES,
+    route: Route, ctx: ScorerContext, day: date, until: date | None = None
 ) -> RouteAlerts:
-    """Flood and fire-weather alerts along a route, for one day (scope 7.6).
+    """Flood and fire-weather alerts on a line, for a run from `day` to `until` (scope 7.6).
 
-    Returns `beyond_horizon` rather than an empty list when the plan date is further out
-    than NWS publishes for. The distinction is the whole point: "nothing is in force" and
-    "nobody can know yet" are different claims, and only the first is an all-clear.
+    `unknown` says why an empty list is no all-clear. "Nothing is in force" and "nobody can know
+    yet" are different claims, and what *is* in force is listed under either.
 
     An answer is held under the day of the run, and asked for again when it is half an hour
     old (`cache.FRESH_MINUTES`).
     """
-    reference = ctx.made_on or ctx.clock.now().date()
-    result = RouteAlerts(beyond_horizon=(day - reference) > timedelta(days=ALERT_HORIZON_DAYS))
-    if result.beyond_horizon:
-        return result
-
-    sites = sites_for(route, ctx, "alerts", spacing_m=spacing_m, max_points=max_points)
+    until = until or day
+    if ctx.made_on is not None and (why := _cannot_know(day, until, ctx.made_on)):
+        return RouteAlerts(unknown=why)
     agent = user_agent()
-    failed: Failed = {}
-    if agent is not None:
-        failed = fetch_ahead(ctx.cache, [_site_day(site, ctx, day, agent) for site in sites])
-    for site in sites:
-        result.sites.append(_site_alerts(site, ctx, day, failed))
-    return result
+    if agent is None:
+        return RouteAlerts(
+            unknown=f"{USER_AGENT_ENV_VAR} is not set; NWS requires a contact string"
+        )
+
+    headers = {"User-Agent": agent, "Accept": "application/geo+json"}
+    args = alert_args()
+    # Its own service, not `NWS_ROOT`: a gridpoint that answers 500 says nothing about whether
+    # a flood warning is in force. A host that hangs costs one more timeout, no more.
+    get = partial(ask, ctx, f"{NWS_ROOT}/alerts", partial(_get_alerts, headers))
+    try:
+        payload = fetch(ctx.cache, ALERTS_TOOL, args, day, get)
+    except Exception as exc:  # noqa: BLE001 - reported, as every silence here is
+        return RouteAlerts(unknown=_describe(exc))
+    today = _today(route, ctx, args, day)
+    if today is not None and (why := _cannot_know(day, until, today)):
+        return RouteAlerts(unknown=why)
+
+    alerts = parse_alerts(payload)
+    line = _Line(route)
+    named = {zone.partition("/")[0] for a in alerts if a.shape is None for zone in a.zones}
+    zones, unread = _zones_along(line, ctx, day, sorted(named | {LAND}), headers)
+    on_line = []
+    for alert in alerts:
+        if alert.shape is not None:
+            if line.inside(alert.shape):
+                on_line.append(replace(alert, zones=()))
+        elif here := tuple(zone for zone in zones if zone in alert.zones):
+            on_line.append(replace(alert, zones=here))
+    old = _old(ctx, args, day)
+    return RouteAlerts(
+        alerts=sorted(on_line, key=lambda a: _severity_rank(a.severity)),
+        zones=tuple(zones),
+        unread=unread,
+        unknown=f"NWS did not answer again; its last word is from {old[:16]} UTC"
+        if old is not None
+        else None
+        if today is None
+        else _too_soon(until, today),
+    )
 
 
 def covers_day(alert: Alert, day: date) -> bool | None:
@@ -332,14 +679,15 @@ def _parse_time(value: str | None) -> datetime | None:
 
 
 __all__ = [
+    "ALERTS_TOOL",
     "ALERT_HORIZON_DAYS",
-    "DEFAULT_ALERT_SPACING_M",
-    "MAX_ALERT_SITES",
+    "EVENT_TYPES",
     "SEVERITY_ORDER",
     "WANTED_EVENTS",
+    "WARNED_AHEAD_DAYS",
     "Alert",
     "RouteAlerts",
-    "SiteAlerts",
+    "Unread",
     "alert_args",
     "covers_day",
     "parse_alerts",

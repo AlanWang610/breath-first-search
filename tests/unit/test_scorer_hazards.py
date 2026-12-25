@@ -21,15 +21,13 @@ import pytest
 from shapely.geometry import LineString, Point
 
 from longrun.core.data.alerts import (
-    ALERT_HORIZON_DAYS,
     Alert,
     RouteAlerts,
-    SiteAlerts,
     alert_args,
     covers_day,
     parse_alerts,
 )
-from longrun.core.data.cache import SqliteCache
+from longrun.core.data.cache import SqliteCache, args_hash
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.forecast import ForecastSite, HourlyPoint, RouteForecast, SiteForecast
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
@@ -467,33 +465,11 @@ def test_an_alert_is_placed_against_the_day_it_covers() -> None:
     assert covers_day(alert, date(2026, 9, 20)) is False
 
 
-def test_a_run_beyond_the_alert_horizon_is_unknown_not_an_all_clear() -> None:
-    """NWS publishes active alerts, not forecasts of them. Silence at three weeks out is
-    not the same claim as "no flood warning is in force"."""
-    from longrun.core.data.alerts import route_alerts
-
-    far = date(2026, 9, 12).replace(day=12).toordinal() + ALERT_HORIZON_DAYS + 5
-    result = route_alerts(_route(), _ctx(_Layers()), date.fromordinal(far))
-    assert result.beyond_horizon
-    assert not result.sites
-
-
-def test_alerts_are_deduplicated_across_sites() -> None:
-    """Adjacent sample points share a warning zone, so the same alert comes back twice."""
-    alert = Alert("Flood Warning", "Severe", "same headline", None, None)
-    from longrun.core.data.forecast import ForecastSite
-
-    site = ForecastSite(index=0, route_index=0, lat=LAT, lon=LON, cum_dist_m=0.0)
-    route_result = RouteAlerts(
-        sites=[SiteAlerts(site=site, alerts=[alert]), SiteAlerts(site=site, alerts=[alert])]
+def test_the_question_is_the_same_for_every_line() -> None:
+    """A recording is found by it, so a change here loses every one of them."""
+    assert args_hash(alert_args()) == (
+        "5fa7023d49a3091d4ae99ed488a537f7ba636d2077e77db37659ea6692d735f9"
     )
-    assert len(route_result.all_alerts) == 1
-
-
-def test_the_alert_cache_key_rounds_so_nearby_sites_share_it() -> None:
-    a = alert_args(37.795512, -122.400031, date(2026, 9, 12))
-    b = alert_args(37.795489, -122.399977, date(2026, 9, 12))
-    assert a == b
 
 
 def test_alerts_are_recorded_against_the_route_not_a_segment(monkeypatch: Any) -> None:
@@ -509,12 +485,7 @@ def test_alerts_are_recorded_against_the_route_not_a_segment(monkeypatch: Any) -
         "2026-09-11T00:00:00+00:00",
         "2026-09-13T00:00:00+00:00",
     )
-    site = alerts_mod.ForecastSite(index=0, route_index=0, lat=LAT, lon=LON, cum_dist_m=0.0)
-    monkeypatch.setattr(
-        alerts_mod,
-        "route_alerts",
-        lambda *a, **k: RouteAlerts(sites=[SiteAlerts(site=site, alerts=[alert])]),
-    )
+    monkeypatch.setattr(alerts_mod, "route_alerts", lambda *a, **k: RouteAlerts(alerts=[alert]))
     result = _run(_Layers())
     flood = [f for f in result.flags if f.reason_code == "flood_warning"]
     assert flood and flood[0].segment_id == ROUTE_SUMMARY_ID
