@@ -138,7 +138,8 @@ def _clear_longrun_env(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureR
     than a stale shell. A test that wants one of these sets it explicitly.
     """
     live = request.node.get_closest_marker("network") is not None
-    kept = live_test_credentials() if live else frozenset()
+    # The database too: a live test that is told to use another must not read the default one.
+    kept = live_test_credentials() | {"LONGRUN_POSTGIS_DSN"} if live else frozenset()
     for name in [key for key in os.environ if key.startswith("LONGRUN_") and key not in kept]:
         monkeypatch.delenv(name, raising=False)
     # `ANTHROPIC_API_KEY` does not start with `LONGRUN_`, so the loop above never saw it -
