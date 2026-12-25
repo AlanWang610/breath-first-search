@@ -592,6 +592,63 @@ def test_what_two_runs_said_settles_a_draw_and_only_a_draw(
         assert "what you said after earlier runs settled it (scenery)" in said
 
 
+class _BothSides(StubRouter):
+    """A block to the north, and its mirror to the south."""
+
+    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
+        north = super().alternatives(gpx, around, k, **kw)
+        self.block = -self.block
+        south = super().alternatives(gpx, around, k, **kw)
+        self.block = -self.block
+        return [*north, *south]
+
+
+def test_remarks_cost_one_margin_when_every_round_makes_the_line_safer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 68. Both ways round clear one safety flag, which is why the round takes one, and the
+    southern is a little less comfortable and further off the street."""
+    from longrun.core.models.measurement import SegmentMeasurement
+    from longrun.core.plan.arbitrate import TRADEOFF_MARGIN, score_candidate
+    from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+
+    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
+        segments = segment_route(route, max_len_m=1000.0)
+        moved = [s for s in segments if not _on_the_street(route, s)]
+        south = [
+            s
+            for s in moved
+            if any(p.lat < STREET - 1e-9 for p in route.points[s.start_idx : s.end_idx + 1])
+        ]
+        flags = []
+        for lon in (-122.40, -122.33, -122.26, -122.19, -122.15):
+            here = next(s for s in segments if route.points[s.end_idx].lon >= lon)
+            flags.append(_flag(here.id, 0.56 if here in south else 0.5))
+            if here not in moved:
+                flags.append(_flag(here.id).model_copy(update={"tier": Tier.SAFETY}))
+        off_street = SegmentMeasurement(
+            segment_id=ROUTE_SUMMARY_ID,
+            values={"off_street_fraction": (len(moved) + len(south)) / (2 * len(segments))},
+        )
+        scored = _scored(route, flags)
+        scored.results.append(ScorerResult(name="scenery", measurements=[off_street]))
+        return scored
+
+    monkeypatch.setattr(loop, "score_once", fake)
+
+    def key(runs: int) -> tuple[float, ...]:
+        ctx = _likes_the_next_street(_ctx(tmp_path), runs)
+        plan = plan_route(
+            _request(), ctx, start_at=START, route=_route(), router=_BothSides(), max_rounds=5
+        ).plan
+        assert plan is not None
+        return score_candidate("x", plan.results, plan.segments, plan.route.length_m).tier_key()
+
+    without, leaned = key(1), key(2)
+    assert leaned[:-1] == pytest.approx(without[:-1]), "as safe as it would have been"
+    assert 0 < leaned[-1] - without[-1] < TRADEOFF_MARGIN
+
+
 def test_remarks_cost_one_margin_however_many_rounds_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

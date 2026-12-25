@@ -99,8 +99,9 @@ class PacingCurves(BaseModel):
     grade_elevation: Literal["terrain", "device"] | None = None
 
     #: Runs whose finish time or recording moved this curve (ADR 0095). Zero in every file:
-    #: `remarks.profile_in_use` moves the curve again each time.
-    reported_runs: int = Field(default=0, ge=0)
+    #: `remarks.profile_in_use` moves the curve again each time. Not written when it is zero, so
+    #: a plan nobody has remarked on is stored as it was before there were remarks.
+    reported_runs: int = Field(default=0, ge=0, exclude_if=lambda runs: runs == 0)
 
     def moved_by(self, scale: float, runs: int, longest_m: float) -> PacingCurves:
         """This curve made faster or slower throughout, by what `runs` runs took."""

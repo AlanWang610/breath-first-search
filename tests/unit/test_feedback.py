@@ -298,7 +298,17 @@ def test_the_margin_is_what_is_left_of_it_after_earlier_rounds() -> None:
     assert given_up(better, better, here, 0.1) == 0.0
     assert given_up(here, better, here, 0.1) == pytest.approx(0.2)
     safer = _candidate("original", 0.5, {"hills": 0.4}, hard=1)
-    assert given_up(here, here, safer, 0.1) == 0.0, "worse in a tier above, so not the best"
+    assert given_up(here, here, safer, 0.1) == pytest.approx(0.1), "still a detour from that line"
+
+
+def test_a_curve_nobody_reported_a_run_for_is_stored_without_saying_so() -> None:
+    """So a plan with no remarks is the plan it was before there were any (review 68)."""
+    curves = load_defaults().pacing.value
+    assert "reported_runs" not in curves.model_dump(mode="json")
+    moved = curves.moved_by(1.02, 2, 10_000)
+    stored = moved.model_dump(mode="json")
+    assert stored["reported_runs"] == 2
+    assert type(moved).model_validate(stored) == moved
 
 
 def test_a_line_s_cost_is_what_it_has_of_what_was_said() -> None:

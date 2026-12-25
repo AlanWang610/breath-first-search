@@ -109,7 +109,9 @@ def register(server: Any, settings: ToolSettings) -> None:
         name="feedback",
         description=(
             "Scope 6.3: what the runner volunteered about a run they did from a stored plan; "
-            "never ask for it. `said` maps a topic to a word: " + _vocabulary() + ". Answers "
+            "never ask for it. `said` maps a topic to a word: " + _vocabulary() + ". What is said "
+            "raises no flag. Two finish times that agree do move the pace, and flags that read "
+            "the clock can follow. Answers "
             "what it would infer and what was said before; saves only with confirmed=true, after "
             "the runner has said yes."
         ),

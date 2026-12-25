@@ -75,11 +75,17 @@ def given_up(kept: Candidate, taken: Candidate, present: Candidate, so_far: floa
     `taken` is what the tier key chose this round. The `present` line was itself `so_far` worse
     than the best line on record, so that one is still the best unless `taken` beats it. It is kept
     as a difference because a new start hour scores every line again.
+
+    When `taken` is better in a tier above, the line on record is no longer the best, but `taken`
+    is a detour from the present one and still carries what that gave up. That can say too much,
+    where the detour replaced the very stretch, and then a remark only does less.
     """
-    best = taken.tier_key()
-    if best[:_COMFORT] == present.tier_key()[:_COMFORT]:
-        best = min(best, (*best[:_COMFORT], present.tier_key()[_COMFORT] - so_far))
-    return max(0.0, kept.tier_key()[_COMFORT] - best[_COMFORT])
+    best, here = taken.tier_key(), present.tier_key()
+    if best[:_COMFORT] == here[:_COMFORT]:
+        comfort = min(best[_COMFORT], here[_COMFORT] - so_far)
+    else:
+        comfort = best[_COMFORT] - so_far
+    return max(0.0, kept.tier_key()[_COMFORT] - comfort)
 
 
 def settle(
