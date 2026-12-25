@@ -338,6 +338,36 @@ def test_a_start_on_the_avoided_street_still_gets_a_line(
         assert len(said) == planned
 
 
+def test_no_detour_runs_back_along_a_street_that_could_only_be_made_dear(
+    tmp_path: Path, improving: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sent round another flagged stretch, a detour took the shortest way: 298 m of the avoided
+    street the opening line had gone round. Closed, the street needs no such look."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    from longrun.core.models.routing import RoutingPolicy
+    from longrun.core.routing.avoid import loosened
+
+    # The street a block north, which is the way round that the stub's detours take.
+    points = [(p.lon, p.lat + 0.0005) for p in _route().points]
+    gpd.GeoDataFrame(
+        {"name": ["Ward Parkway"], "ref": [None], "highway": ["primary"]},
+        geometry=[LineString(points)],
+        crs="EPSG:4326",
+    ).to_file(tmp_path / "ways.gpkg", driver="GPKG")
+    closed = [{"type": "Feature", "id": "avoid-0", "properties": {"street": "ward parkway"}}]
+    request = _request().model_copy(update={"avoid_names": ["Ward Parkway"]})
+    for areas, moved in ((closed, True), (loosened(closed), False)):
+        policy = RoutingPolicy(avoid_polygons=areas)
+        monkeypatch.setattr("longrun.agent.loop._policy", lambda *_, p=policy: p)
+        outcome = plan_route(
+            request, _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
+        )
+
+        assert (outcome.scratchpad.round > 0) == moved
+
+
 def test_a_plan_says_what_avoiding_a_place_cost_and_not_when_it_cost_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -35,6 +35,26 @@ COST_SAID = "Staying off "
 
 def along_avoided(route: Route, names: Sequence[str], layers: LayerStore | None) -> list[str]:
     """One line for each avoided street the route still runs along, and nothing otherwise."""
+    out = []
+    for name, runs in _runs_by_name(route, names, layers):
+        total = sum(length for _, length in runs)
+        where = ", ".join(f"{at / 1000:.1f}" for at, _ in runs[:5])
+        more = f" and {len(runs) - 5} more" if len(runs) > 5 else ""
+        out.append(
+            f"{total:.0f} m of this route run along {name}, which you asked to avoid, "
+            f"from km {where}{more}."
+        )
+    return out
+
+
+def metres_along(route: Route, names: Sequence[str], layers: LayerStore | None) -> float:
+    """How much of the route runs along the streets it was to stay off."""
+    return sum(m for _, runs in _runs_by_name(route, names, layers) for _, m in runs)
+
+
+def _runs_by_name(
+    route: Route, names: Sequence[str], layers: LayerStore | None
+) -> list[tuple[str, list[tuple[float, float]]]]:
     if not names or layers is None or len(route.points) < 2:
         return []
     try:
@@ -46,15 +66,8 @@ def along_avoided(route: Route, names: Sequence[str], layers: LayerStore | None)
     out = []
     for name in names:
         rows, _ = own_rows(name, tags, shapes)
-        runs = _runs(route, shapes[rows]) if rows.any() else []
-        if runs:
-            total = sum(length for _, length in runs)
-            where = ", ".join(f"{at / 1000:.1f}" for at, _ in runs[:5])
-            more = f" and {len(runs) - 5} more" if len(runs) > 5 else ""
-            out.append(
-                f"{total:.0f} m of this route run along {name}, which you asked to avoid, "
-                f"from km {where}{more}."
-            )
+        if rows.any() and (runs := _runs(route, shapes[rows])):
+            out.append((name, runs))
     return out
 
 
@@ -84,14 +97,18 @@ def _runs(route: Route, street: Any) -> list[tuple[float, float]]:
 def cost_of_avoiding(
     names: Sequence[str], with_m: float, without_m: float, tolerance_pct: float
 ) -> str | None:
-    """What staying off cost, when it is more than the runner said a detour may be."""
+    """What staying off cost, when it is more than the runner said a detour may be.
+
+    Both are the router's first line, not the route: the rounds move the route for other
+    reasons, and the difference would then be theirs too.
+    """
     if without_m <= 0 or with_m <= without_m * (1 + tolerance_pct / 100.0):
         return None
     return (
-        f"{COST_SAID}{' and '.join(names)} makes this route {with_m / 1000:.1f} km; without that "
-        f"the router's line is {without_m / 1000:.1f} km. That is more than the "
-        f"{tolerance_pct:g}% longer you accept for a detour."
+        f"{COST_SAID}{' and '.join(names)} makes the router's line {with_m / 1000:.1f} km "
+        f"instead of {without_m / 1000:.1f} km. That is more than the {tolerance_pct:g}% longer "
+        "you accept for a detour."
     )
 
 
-__all__ = ["BESIDE_M", "COST_SAID", "along_avoided", "cost_of_avoiding"]
+__all__ = ["BESIDE_M", "COST_SAID", "along_avoided", "cost_of_avoiding", "metres_along"]

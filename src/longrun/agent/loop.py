@@ -57,6 +57,7 @@ from longrun.core.verify.checks import MAX_MISS_M
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import date, datetime
 
+    from longrun.core.data.base import LayerStore
     from longrun.core.models.context import Budget, ScorerContext
     from longrun.core.models.geometry import Route, Segment
     from longrun.core.models.measurement import Flag, ScorerResult
@@ -340,7 +341,7 @@ def plan_route(
             )
             break
 
-        proposals = _propose(pad, router, stretch, search)[:fits]
+        proposals = _propose(pad, router, stretch, search, layers=ctx.layers)[:fits]
         search.tried.extend((s.start_m, s.end_m) for s in stretch.spans)
         winner = None
         if proposals:
@@ -865,6 +866,7 @@ def _propose(
     search: _Search,
     *,
     avoid: bool = True,
+    layers: LayerStore | None = None,
 ) -> list[_Proposal]:
     """Whole candidate lines for one stretch, each costed exactly as the present one was.
 
@@ -876,10 +878,12 @@ def _propose(
 
     What fails a cheap test is never scored: a detour that does not reach its pins, one that
     is longer than the runner tolerates for a complaint that is only a preference, and one
-    that takes the route off its asked-for length.
+    that takes the route off its asked-for length. So does one that runs further along a
+    street the runner asked to avoid, where that street could only be made dear.
     """
     assert pad.route is not None
     out: list[_Proposal] = []
+    more_of_it = _runs_further_along(pad, layers)
     for span in stretch.spans:
         pins = _pins(pad, span)
         if pins is None:
@@ -909,6 +913,8 @@ def _propose(
                 _same_line(line, other.route) for other in out
             ):
                 continue
+            if more_of_it(line):
+                continue
             out.append(_Proposal(line, start_m, end_m, pad.route.length_m))
             if isinstance(router, CheckedHills) and router.held:
                 note = (
@@ -918,6 +924,21 @@ def _propose(
                 if note not in pad.manifest.degradation:
                     pad.manifest.degradation.append(note)
     return out[:CANDIDATES_PER_ROUND]
+
+
+def _runs_further_along(pad: Scratchpad, layers: LayerStore | None) -> Callable[[Route], bool]:
+    """Whether a line has more of an avoided street than the present one. Asked only when the
+    street is dear and not closed: a detour with 20 to 1 against it still ran back along Ward
+    Parkway, because what it was sent round was closed."""
+    from longrun.core.plan.avoided import metres_along
+    from longrun.core.routing.avoid import LOOSENED
+
+    names = pad.request.avoid_names
+    if not any((a.get("properties") or {}).get(LOOSENED) for a in pad.policy.avoid_polygons):
+        return lambda _: False
+    assert pad.route is not None
+    standing = metres_along(pad.route, names, layers)
+    return lambda line: metres_along(line, names, layers) > standing + 1.0
 
 
 def _pins(pad: Scratchpad, span: _Span) -> tuple[int, int, float, float] | None:
@@ -1307,7 +1328,10 @@ def _verify_rounds(
         asked.add(number)
         # Off the network or across a gap, the ground is not what is wrong - the line is -
         # so nothing is closed and the router simply joins the two sides.
-        for proposal in _propose(pad, router, stretch, search, avoid=number not in (2, 3)):
+        ways_round = _propose(
+            pad, router, stretch, search, avoid=number not in (2, 3), layers=ctx.layers
+        )
+        for proposal in ways_round:
             tried = _score_in_time(
                 proposal.route,
                 pad,

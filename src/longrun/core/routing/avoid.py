@@ -235,6 +235,10 @@ def street_area(
     return areas, said
 
 
+#: On an area that would have been closed and is not: nothing keeps a line off that street.
+LOOSENED = "loosened"
+
+
 def loosened(areas: Sequence[dict[str, Any]]) -> list[dict[str, Any]] | None:
     """The areas with each named street dear instead of closed, or None if none is closed.
 
@@ -244,7 +248,7 @@ def loosened(areas: Sequence[dict[str, Any]]) -> list[dict[str, Any]] | None:
     from longrun.core.routing.street_block import CORNER_COST
 
     out = [
-        {**a, "properties": {**a["properties"], "multiply_by": 1 / CORNER_COST}}
+        {**a, "properties": {**a["properties"], "multiply_by": 1 / CORNER_COST, LOOSENED: True}}
         if (a.get("properties") or {}).get("street") and "multiply_by" not in a["properties"]
         else a
         for a in areas
@@ -415,6 +419,7 @@ __all__ = [
     "STREET_PAD_M",
     "area_for",
     "area_from_polygon",
+    "LOOSENED",
     "loosened",
     "own_rows",
     "polygons_for_names",
