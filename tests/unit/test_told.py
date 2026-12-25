@@ -210,11 +210,15 @@ def test_the_checks_nobody_could_make_are_one_warning() -> None:
     report = _report(*(CheckResult(number=n, name="x", status="skipped") for n in numbers))
     [said] = of_the_checks(report, SEGMENTS, [])
     assert said.startswith(f"{SKIPPED_SAID}2, ") and said.endswith(". The checklist says why.")
-    # Nothing was asked for 7 and 9, and what is not known of closures is said by place.
+    # Nothing was asked for 7 and 9. Of a town where only the state's roads were read, no other
+    # warning says that nobody looked at its own streets.
+    assert [n for n in numbers if f" {n}, " in said] == [2, 4, 5, 6, 8, 12]
+    nobody = "Nobody checked road and path closures or opening hours in Lenexa. Coverage says why."
+    [said] = of_the_checks(report, SEGMENTS, [nobody])
     assert [n for n in numbers if f" {n}, " in said] == [2, 4, 5, 8, 12]
     # Nor again what a warning beside it has given the reason of.
     [said] = of_the_checks(report, SEGMENTS, [f"{STOPPED_SAID.capitalize()}3 of 23."])
-    assert [n for n in numbers if f" {n}, " in said] == [2, 4]
+    assert [n for n in numbers if f" {n}, " in said] == [2, 4, 6]
     again = with_failed_checks(_plan(warnings=[f"{SKIPPED_SAID}1, old."], verify=_report()))
     assert again.warnings == []
 

@@ -1029,6 +1029,28 @@ def test_a_cap_reached_at_the_alternatives_keeps_the_plan(
     assert any("No alternatives were drawn" in line for line in plan.warnings)
 
 
+def test_an_alternative_with_less_known_of_it_says_so_in_its_warnings(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Written after that plan was made, it was one more note, and no warning (ADR 0117)."""
+    one = engine.paths
+
+    def paths(self: Any, body: dict[str, Any], waypoints: list[LatLon]) -> list[dict[str, Any]]:
+        found = one(self, body, waypoints)
+        if body.get("algorithm") != "alternative_route":
+            return found
+        middle = LatLon(lat=waypoints[0].lat + 0.002, lon=waypoints[0].lon)
+        return [*found, *one(self, body, [waypoints[0], middle, waypoints[-1]])]
+
+    monkeypatch.setattr(engine, "paths", paths)
+    monkeypatch.setattr("longrun.planning.unanswered", lambda main, other: ["closures"])
+    plan, _ = _plan(tmp_path, *STREET, "--alternatives", "1", "--rounds", "0")
+    assert plan is not None
+    stored = tmp_path / "out" / "alt-0" / "plan.json"
+    other = Plan.model_validate_json(stored.read_text(encoding="utf-8"))
+    assert any(text.startswith("Not to be compared with the main") for text in other.warnings)
+
+
 @pytest.mark.parametrize(
     ("asked", "why"),
     [

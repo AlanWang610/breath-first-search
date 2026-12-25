@@ -35,7 +35,9 @@ fails check 3 for as long as it is there.
 **A failed check is a warning,** by what the check is for and where it failed. It comes after closed
 ground and unread heat and before the rest. Closed ground is said once, by "DO NOT RUN" with the places,
 and not again by checks 5 and 6. The checks nobody could make are one line together, less those that
-another warning gives the reason of.
+another warning gives the reason of. Closures are among them where only a state's roads were
+read (ADR 0120): "Nobody checked road and path closures" is said of places no source answered for, so
+of such a town nothing was said.
 
 **A name is read as another only when it can be no other.** All of these have to hold:
 

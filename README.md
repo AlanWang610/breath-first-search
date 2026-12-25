@@ -52,7 +52,7 @@ exits 0 when it made a plan, also one that fails a check: a script reads `verify
 | 2 | the request cannot be read or contradicts itself |
 | 3 | no router answers |
 | 4 | no pedestrian route joins the two points |
-| 5 | `--offline`, and an answer was never recorded |
+| 5 | `--offline`, and an answer is not on this machine, or the ones that are no longer make the same plan (ADR 0116) |
 | 6 | a limit was reached before the first line was drawn |
 
 `python tests/bench/long_runs.py` times real plans of 20 to 100 km against the live routers and
@@ -85,7 +85,7 @@ failure in a new costume:
   suite checks the body the form sends and stops there.
 - **Tier 4 reads one reviewed page, and only with a key.** Every plan asks the extractor that reads
   `adapters/extraction/pages.yaml` (ADR 0062), but the list is new: one page adopted (the
-  Nelson-Atkins' grounds hours) and fifteen refused - every National Park Service page is
+  Nelson-Atkins' grounds hours) and seventeen refused - every National Park Service page is
   drawn by script. A reading needs `ANTHROPIC_API_KEY`; without one a recorded reading
   replays and nothing new is read. One golden, `kc-reading`, replays a recorded reading
   of that one adopted page (ADR 0063). Where nobody has decided a page, a plan with a key may

@@ -271,11 +271,19 @@ CHECK_SAID = "Failed check "
 SKIPPED_SAID = "Checks not made: "
 
 #: Those that are skipped for want of something to read. Of the others, 7, 9 and 10 are skipped when
-#: nothing was asked for, and whose closures nobody published is a warning by place already.
-_READ_FOR = (2, 4, 5, 8, 12)
+#: nothing was asked for.
+_READ_FOR = (2, 4, 5, 6, 8, 12)
+
+#: How it is said that nobody published a place's closures, which check 6 is skipped for. It is as
+#: well where only a state's roads were read (ADR 0120), and then no other warning says so.
+_NOBODY = "Nobody checked "
 
 #: Warnings that have said so of some of them, with the reason.
-_SKIPPED_FOR = {STOPPED_SAID: (5, 8, 12), "no map": (2, 5, 8)}
+_SKIPPED_FOR = {
+    STOPPED_SAID: (5, 8, 12),
+    "no map": (2, 5, 8),
+    f"{_NOBODY}{_ASKED['closures']}": (6,),
+}
 
 #: What `CLOSED_SAID` says with the places: no ground closed to people on foot, and no closure.
 _OF_CLOSED_GROUND = (5, 6)
@@ -662,11 +670,9 @@ def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) 
         if placed := [e for e in missing if e.jurisdiction]:
             nobody.setdefault(f"{_where(placed)}{again}", []).append(asked)
         elif not answered:
-            out.append(
-                f"Nobody checked {asked} anywhere on this route{again}: {missing[0].reason}."
-            )
+            out.append(f"{_NOBODY}{asked} anywhere on this route{again}: {missing[0].reason}.")
     said = [
-        f"Nobody checked {' or '.join(asked)} in {where}. Coverage says why."
+        f"{_NOBODY}{' or '.join(asked)} in {where}. Coverage says why."
         for where, asked in nobody.items()
     ]
     return said + out

@@ -117,10 +117,6 @@ SIDES: dict[str, tuple[str, str]] = {
         "the way round km 1.0 to 2.0 was taken for the ground it leaves, and less is known of it: "
         "closures had an answer for the line before and none for this one",
     ),
-    "not to be compared with the main line on {}: no answer for this one, or less of one": (
-        WARNING,
-        "not to be compared with the main line on closures: no answer for this one, or less of one",
-    ),
     "what you said after earlier runs could not be read and is not counted: {} is where it was "
     "put. Mend it and name it {}, or delete it": (
         WARNING,

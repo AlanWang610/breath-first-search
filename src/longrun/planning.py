@@ -1099,9 +1099,10 @@ def _run_plan(
                     **shared,
                 )
                 if other.plan is not None and (silent := unanswered(outcome.plan, other.plan)):
-                    other.plan.manifest.degradation.append(
-                        "not to be compared with the main line on "
-                        f"{', '.join(silent)}: no answer for this one, or less of one"
+                    # The plan is made, so a note would stay one (`told_apart`).
+                    other.plan.warnings.append(
+                        "Not to be compared with the main line on "
+                        f"{', '.join(silent)}: no answer for this one, or less of one."
                     )
                 others.append(other)
         if tape is not None and tape.following:
