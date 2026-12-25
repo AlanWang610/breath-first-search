@@ -22,7 +22,7 @@ exercised. This one starts from what a runner would type:
   recording closed the neighbourhood, and the route missed the boulevard by luck. This
   run's route passes 170 m from the nearest Ward Parkway way, so the closure does not
   change it; `test_avoid_names` is where closing it is shown.
-- **Route and layers:** routed live against the kcmetro graph (`2026-12-18+lts1+aadtKS2025.MO2025`,
+- **Route and layers:** routed live against the kcmetro graph (`…+3dep-13@2024-04-08`,
   in `snapshot.json`), and `fixtures_from: kc-stateline` - the same ground.
 - **Tier 4:** the route crosses the Nelson-Atkins' grounds, and the visit page was read for
   `access_hours` in the first recording (one billed call); the `extraction.read` row is the
@@ -32,11 +32,13 @@ exercised. This one starts from what a runner would type:
   after the avoid fix with no key: both readings replayed, no model call.
 - **Re-recorded in M34**, with no key: both readings replayed and only the router was asked
   again. The avoid now holds on the opening line (ADR 0070), and a detour is asked for around
-  the flagged stretch alone. Round 1 clears two unsignalized crossings of a primary road for
-  1.2 km more; round 2 finds no other line and stops. 4.87 km, where M28's loop took 4.21 km
-  with 81 stop-density flags to this one's 65.
-- **Timing:** about 21 s wall-clock for the plan, one round, against scope 6.4's ~180 s; no
-  scorer took longer than 1.7 s.
+  the flagged stretch alone.
+- **Routing recorded again on 2026-12-25**, on the graph with slopes, because a detour now
+  leaves the line at the last corner the two share. Round 1 clears an unsignalized crossing of
+  a primary road between 0.1 and 1.0 km; round 2 finds no other line and stops. 3.86 km, where
+  the recording before it went 1.2 km round for the same crossing and took 4.87.
+- **Timing:** 14 s wall-clock for the plan, one round, against scope 6.4's ~180 s; no scorer
+  took longer than 1.1 s, on a machine at load 100.
 
 **What it does not show:** a close call. The route met no same-tier conflict, so the loop
 adopted one round with `status: complete` and `trade_offs` is empty; a close call being

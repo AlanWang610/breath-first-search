@@ -8,10 +8,10 @@ quarter hours, forecasts at six sites, and nine jurisdictions asked about closur
 A loop of 21 to 24 km from 38.9560,-94.6090 in Leawood, Kansas, 2026-12-26 at 07:00 local,
 shipped defaults, two rounds.
 
-- **The line:** 22,159 m, inside the target, all 244 segments joined to a way. The router's
+- **The line:** 21,980 m, inside the target, all 243 segments joined to a way. The router's
   first answers miss the distance; the search that brings it into the range is ADR 0068's,
   and every question it asked is in the cassette.
-- **Two reroutes, two locks:** 13,325 to 13,983 m, then 11,191 to 11,947 m. Each records a
+- **Two reroutes, two locks:** 13,146 to 13,803 m, then 11,191 to 11,858 m. Each records a
   close call in `trade_offs`, which no other golden has.
 - **Verification fails, and should:** check 8 names two crossings of fast roads with no
   signal that no detour removed. The run finishes `complete` because the flags were tried
@@ -31,7 +31,8 @@ shipped defaults, two rounds.
 - **Terrain:** USGS 3DEP 1/3 arc-second clipped from the region's staged raster, no lidar or
   canopy, so the shade is terrain's alone and the sheet says so.
 - **Re-recording:** run `longrun.goldens.golden_args` for this directory with `--router`
-  pointed at that graph and without `LONGRUN_OFFLINE`, then `--update-golden`. Expect the
+  pointed at that graph and without `LONGRUN_OFFLINE`, then `--update-golden`. Where only the
+  routing changed, delete the `graphhopper.*` rows first and the weather stays as it was. Expect the
   weather to have moved on: a forecast is only served for days ahead, so change `date` too.
 
 **What it does not show:** 50 to 100 km. Those are measured live by `tests/bench/long_runs.py`
