@@ -74,6 +74,16 @@ def test_no_cover_is_an_empty_answer() -> None:
     assert derive.choose_extracts(box(10, 10, 11, 11), INDEX) == []
 
 
+def test_a_polygon_outside_the_states_is_told_from_one_that_crosses_a_shore() -> None:
+    """London was derived without a word, and the terrain step failed with an IndexError."""
+    britain = _extract("europe/great-britain", (-8, 50, 2, 59))
+    index = {"features": [*INDEX["features"], britain]}
+    assert derive.outside_us(box(-0.2, 51.4, 0.0, 51.6), index)
+    assert derive.outside_us(box(-30, 40, -29, 41), index), "open ocean"
+    assert not derive.outside_us(box(*KC), index)
+    assert not derive.outside_us(box(-102.3, 37, -101.1, 38), index), "a sixth of it outside"
+
+
 def test_basins_come_from_the_wbd_answer_sorted_and_deduplicated() -> None:
     payload = {
         "features": [
@@ -291,7 +301,7 @@ def test_region_init_writes_spec_polygon_router_entry_and_config(
     assert spec.huc4 == ["1030"] and list(spec.gtfs) == ["johnson-county-transit"]
     assert '"kcnew":\n  port: 8995\n  xmx: 2g' in Path("deploy/regions/routers.yaml").read_text()
     config = Path("deploy/graphhopper/config-kcnew-lts.yml").read_text()
-    assert "data/graphhopper/kcnew-lts-gh" in config
+    assert "data/graphhopper/kcnew-lts3d-gh" in config
 
     again = runner.invoke(app, ["region-init", str(polygon), "--name", "kcnew"])
     assert again.exit_code == 2 and "exists" in again.output

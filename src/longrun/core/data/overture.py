@@ -25,6 +25,8 @@ import collections
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.ddl import EmptyAnswer
+
 if TYPE_CHECKING:  # pragma: no cover
     from pathlib import Path
 
@@ -209,27 +211,28 @@ def load_buildings(
                     loaded.licences.update(row[4] or ["not stated"])
                 loaded.count += len(rows)
         source.close()
-        if loaded.count:
-            cursor.execute(
-                f"INSERT INTO {table} (id, height, num_floors, geom) "
-                "SELECT id, height, num_floors, geom FROM (SELECT DISTINCT ON (id) id, height, "
-                "num_floors, ST_Multi(ST_Force2D(ST_GeomFromWKB(wkb, 4326))) AS geom "
-                "FROM pg_temp.stage_buildings ORDER BY id) s "
-                "WHERE GeometryType(geom) = 'MULTIPOLYGON' "
-                "ON CONFLICT (id) DO UPDATE SET height = EXCLUDED.height, "
-                "num_floors = EXCLUDED.num_floors, geom = EXCLUDED.geom"
-            )
-            cursor.execute("CREATE INDEX ON pg_temp.stage_buildings (id)")
-            cursor.execute(
-                # The rule the query selects by: the south-west corner is in the box.
-                f"DELETE FROM {table} t WHERE t.geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326) "
-                "AND ST_XMin(t.geom) BETWEEN %s AND %s AND ST_YMin(t.geom) BETWEEN %s AND %s "
-                "AND NOT EXISTS (SELECT 1 FROM pg_temp.stage_buildings s WHERE s.id = t.id)",
-                (
-                    *(bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat),
-                    *(bbox.min_lon, bbox.max_lon, bbox.min_lat, bbox.max_lat),
-                ),
-            )
+        if not loaded.count:
+            raise EmptyAnswer(f"Overture's {release} release has no building in {region}'s box")
+        cursor.execute(
+            f"INSERT INTO {table} (id, height, num_floors, geom) "
+            "SELECT id, height, num_floors, geom FROM (SELECT DISTINCT ON (id) id, height, "
+            "num_floors, ST_Multi(ST_Force2D(ST_GeomFromWKB(wkb, 4326))) AS geom "
+            "FROM pg_temp.stage_buildings ORDER BY id) s "
+            "WHERE GeometryType(geom) = 'MULTIPOLYGON' "
+            "ON CONFLICT (id) DO UPDATE SET height = EXCLUDED.height, "
+            "num_floors = EXCLUDED.num_floors, geom = EXCLUDED.geom"
+        )
+        cursor.execute("CREATE INDEX ON pg_temp.stage_buildings (id)")
+        cursor.execute(
+            # The rule the query selects by: the south-west corner is in the box.
+            f"DELETE FROM {table} t WHERE t.geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326) "
+            "AND ST_XMin(t.geom) BETWEEN %s AND %s AND ST_YMin(t.geom) BETWEEN %s AND %s "
+            "AND NOT EXISTS (SELECT 1 FROM pg_temp.stage_buildings s WHERE s.id = t.id)",
+            (
+                *(bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat),
+                *(bbox.min_lon, bbox.max_lon, bbox.min_lat, bbox.max_lat),
+            ),
+        )
         cursor.execute("DROP TABLE IF EXISTS pg_temp.stage_buildings")
         cursor.execute(
             "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage, source_url) "

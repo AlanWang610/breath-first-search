@@ -17,7 +17,13 @@ from typing import Any
 
 import pytest
 
-from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, SqliteCache, args_hash
+from longrun.core.data.cache import (
+    AHEAD_AT_ONCE,
+    COORD_PRECISION,
+    STATIC_DAY,
+    SqliteCache,
+    args_hash,
+)
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.data.forecast import (
     DEFAULT_USER_AGENT,
@@ -718,10 +724,13 @@ def test_a_provider_that_stops_answering_is_not_waited_for_at_every_site(
     with SqliteCache() as cache:
         ctx = _ctx(tmp_path, cache)
         forecast = route_forecast(route, ctx, DAY)
+        first = sum("weather.gov" in url for url in asked)
         route_forecast(route, ctx, DAY)
 
-    assert len(forecast.sites) > 1
-    assert sum("weather.gov" in url for url in asked) == 1
+    # Asked about several sites at once, so waited for once; and then not again in this plan.
+    assert len(forecast.sites) > AHEAD_AT_ONCE
+    assert 1 <= first <= AHEAD_AT_ONCE
+    assert sum("weather.gov" in url for url in asked) == first
     # The second source still answered for every site.
     assert forecast.providers == {"open-meteo": len(forecast.sites)}
 

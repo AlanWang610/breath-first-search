@@ -26,6 +26,7 @@ from longrun.core.models.plan import Attempt, Manifest, TradeOff
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import LockedRange, LockSource, PlanRequest
 from longrun.core.models.routing import RoutingPolicy
+from longrun.core.plan.whole import write_whole
 
 JobStatus = Literal["running", "complete", "failed"]
 
@@ -147,8 +148,7 @@ class Scratchpad(BaseModel):
 
     def save(self, path: Path | str) -> Path:
         target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(self.model_dump_json(indent=2), encoding="utf-8")
+        write_whole(target, self.model_dump_json(indent=2))
         return target
 
     @classmethod

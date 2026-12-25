@@ -1,0 +1,404 @@
+"""Drawing a line that stays off what the runner named, and what that did to it (scope 6.4, 9).
+
+**One way to draw it.** A name is not stored as an area, so whoever draws a plan's line
+has to look it up: the loop when the plan is made, and an edit when it is redrawn in another
+process. Until this module had both, `longrun edit reroute` drew as if no street had been
+named. `policy_for` looks the names up and `draw_staying_off` draws under the answer:
+
+* where the line goes further than the names were looked up, they are looked up along it;
+* where a street shuts in a point the run has to pass, that street is opened near it, and
+  the others stay closed.
+
+**What the plan says.** Three things a runner who said "avoid El Camino" cannot see on a map
+of the result. That the line is on it after all for a stretch; that it had to be opened
+for there to be a line; and that staying off it is why the line is three kilometres longer than
+they expected.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import shapely
+from shapely.geometry import shape
+
+from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.frames import frame_tags
+from longrun.core.geo.gpx import haversine_m
+from longrun.core.geo.projections import local_crs, transformer_to
+from longrun.core.geo.segments import corridor, corridor_polygon
+from longrun.core.models.context import BudgetExceeded
+from longrun.core.models.geometry import LatLon
+from longrun.core.models.routing import RoutingPolicy
+from longrun.core.routing.avoid import (
+    NAME_SEARCH_M,
+    closed_streets,
+    ground,
+    loosened,
+    polygons_for_names,
+    without_streets,
+)
+from longrun.core.routing.base import NoRouteError, RoutingError
+from longrun.core.routing.hills import CheckedHills
+from longrun.core.routing.street_block import RUN_M, steps_beside
+from longrun.core.routing.street_match import BESIDE_M, own_rows
+
+if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Callable, Sequence
+
+    from longrun.core.data.base import LayerStore
+    from longrun.core.models.context import ScorerContext
+    from longrun.core.models.geometry import Route
+    from longrun.core.models.request import PlanRequest
+    from longrun.core.plan.scratchpad import Scratchpad
+    from longrun.core.routing.base import CostingModel, Router
+
+#: Steps along the street less than this apart are one stretch of it: a curb ramp, the kink of
+#: a driveway, the crosswalk of a side street that the line follows askew.
+JOINED_M = 10.0
+
+#: How the statements about the drawing start, which is how a refresh, which draws nothing,
+#: knows the ones it carries over.
+COST_SAID = "Staying off "
+OPENED_SAID = "No line stays off "
+AVOID_SAID = "avoid "
+
+#: How near a point the run has to pass a street that shuts it in is opened.
+OPENED_NEAR_M = 500.0
+
+#: How far inside the ground that was looked over a line has to stay for its detours to be
+#: inside it as well.
+EDGE_M = 1000.0
+
+#: How many times the names are looked up again along a line that went further.
+LOOKS = 2
+
+
+def reach_m(request: PlanRequest) -> float:
+    """How far past its own points a run can go: half of the length it has to spare.
+
+    Without an asked-for length nothing says, and `draw_staying_off` looks at the line.
+    """
+    if not request.target_distance_km or request.start is None or request.end is None:
+        return NAME_SEARCH_M
+    longest = request.target_distance_km * 1000.0 * (1 + request.distance_tolerance_pct / 100.0)
+    apart = haversine_m(request.start.lat, request.start.lon, request.end.lat, request.end.lon)
+    return max(NAME_SEARCH_M, (longest - apart) / 2)
+
+
+def policy_for(
+    request: PlanRequest,
+    custom_model: CostingModel | None,
+    ctx: ScorerContext | None,
+    line: Route | None = None,
+) -> RoutingPolicy:
+    """What every line drawn for this request must carry: its model and its areas (scope 6.4).
+
+    A name becomes an area here, because that needs a map and a geocoder and so a context. It
+    is looked for around the run's points and around `line`, where there is one already.
+    """
+    areas, notes = _named(request, ctx, _around(request, line))
+    return RoutingPolicy(
+        custom_model=dict(custom_model) if custom_model else None,
+        avoid_polygons=[*request.avoid_polygons, *areas],
+        notes=notes,
+    )
+
+
+def _named(
+    request: PlanRequest, ctx: ScorerContext | None, near: Sequence[LatLon]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    if not request.avoid_names:
+        return [], []
+    if ctx is None:
+        return [], [
+            f"{AVOID_SAID}{name!r} was not honoured: there was no map to look it up on"
+            for name in request.avoid_names
+        ]
+    return polygons_for_names(
+        request.avoid_names,
+        ctx,
+        near=near,
+        reach_m=reach_m(request),
+        home=_around(request, None),
+    )
+
+
+def _around(request: PlanRequest, line: Route | None) -> list[LatLon]:
+    """The points a run is around: its own, and the corners of a line's box."""
+    points = [p for p in (request.start, *request.via, request.end) if p is not None]
+    return points if line is None else [*points, *_corners(line)]
+
+
+def _corners(line: Route) -> list[LatLon]:
+    lats, lons = [p.lat for p in line.points], [p.lon for p in line.points]
+    return [LatLon(lat=min(lats), lon=min(lons)), LatLon(lat=max(lats), lon=max(lons))]
+
+
+def draw_staying_off(
+    pad: Scratchpad,
+    draw: Callable[[list[dict[str, Any]] | None], Route],
+    ctx: ScorerContext | None,
+) -> Route:
+    """`draw` under the plan's areas, which are left on `pad.policy` as they had to be.
+
+    `draw` is given the areas and raises `NoRouteError` where they leave no way through. For
+    a request that names nothing this is one call of it, with the areas the runner drew.
+    """
+    request = pad.request
+    looked = _around(request, pad.route)
+    line = _draw_or_open(pad, draw)
+    if not request.avoid_names or ctx is None:
+        return line
+    for _ in range(LOOKS):
+        if _holds(looked, reach_m(request) - EDGE_M, line):
+            return line
+        looked += _corners(line)
+        areas, notes = _named(request, ctx, looked)
+        found = [*request.avoid_polygons, *areas]
+        was = pad.policy
+        if found == was.avoid_polygons:
+            return line
+        pad.policy = was.model_copy(
+            update={"avoid_polygons": found, "notes": notes, "opened": None}
+        )
+        if was.opened is None and _touched(line, found) == _touched(line, was.avoid_polygons):
+            continue  # Nothing new is in its way, so it is still the line under these areas.
+        line = _draw_or_open(pad, draw)
+    if not _holds(looked, reach_m(request), line):
+        said = f"{AVOID_SAID}by name: the line goes further than the names were looked up"
+        pad.policy = pad.policy.model_copy(update={"notes": [*pad.policy.notes, said]})
+    return line
+
+
+def _holds(points: Sequence[LatLon], reach: float, line: Route) -> bool:
+    """Whether the box `reach` metres around `points` has the whole line in it."""
+    up = reach / 111_320
+    across = up / math.cos(math.radians(max(abs(p.lat) for p in points)))
+    low, high = _corners(line)
+    return (
+        min(p.lat for p in points) - up <= low.lat
+        and high.lat <= max(p.lat for p in points) + up
+        and min(p.lon for p in points) - across <= low.lon
+        and high.lon <= max(p.lon for p in points) + across
+    )
+
+
+def _touched(line: Route, areas: Sequence[dict[str, Any]]) -> tuple[int, int]:
+    """How many shapes in these areas the line touches: of the closed ones, and of the dear."""
+    path = shapely.linestrings([(p.lon, p.lat) for p in line.points])
+    counts = [0, 0]
+    for area in areas:
+        dots = shapely.get_parts(shape(area.get("geometry", area)))
+        dear = "multiply_by" in (area.get("properties") or {})
+        counts[dear] += int(shapely.intersects(dots, path).sum())
+    return counts[0], counts[1]
+
+
+def _draw_or_open(pad: Scratchpad, draw: Callable[[list[dict[str, Any]] | None], Route]) -> Route:
+    line, pad.policy = open_if_shut(pad.policy, _around(pad.request, None), draw)
+    return line
+
+
+def open_if_shut[T](
+    kept: RoutingPolicy,
+    points: Sequence[LatLon],
+    draw: Callable[[list[dict[str, Any]] | None], T],
+    *,
+    all_along: bool = True,
+) -> tuple[T, RoutingPolicy]:
+    """What `draw` gives with every named street closed, or with the ones in the way opened,
+    and the policy it was drawn under. `draw` raises `NoRouteError` where there is no line.
+
+    A street is in the way when there is no line with it alone closed. It is opened near the
+    run's own `points` first, and `all_along` only when that is not enough: a run has to have a
+    line, and another way past part of one does not.
+    """
+    try:
+        return draw(kept.areas), kept
+    except NoRouteError as exc:
+        failed = exc
+    names = closed_streets(kept.avoid_polygons)
+    if not names:
+        raise failed
+
+    def shuts(name: str) -> bool:
+        others = [other for other in names if other != name]
+        try:
+            draw(without_streets(kept.avoid_polygons, others) or None)
+        except NoRouteError:
+            return True
+        return False
+
+    shut = names if len(names) == 1 else [name for name in names if shuts(name)] or names
+    ways: list[tuple[list[str], float | None]] = [(shut, OPENED_NEAR_M), (shut, None)]
+    if shut != names:
+        ways.append((names, None))
+    for opened, within in ways if all_along else ways[:1]:
+        areas = loosened(kept.avoid_polygons, opened, near=points, within_m=within)
+        if areas == kept.avoid_polygons:
+            continue
+        try:
+            line = draw(areas)
+        except NoRouteError:
+            continue
+        said = _opened_said(opened, within)
+        return line, kept.model_copy(update={"avoid_polygons": areas, "opened": said})
+    raise failed
+
+
+def _opened_said(names: Sequence[str], within: float | None) -> str:
+    streets, them = " and ".join(names), "it" if len(names) == 1 else "them"
+    if within is None:
+        text = f"{OPENED_SAID}{streets}: this one runs along as little of {them} as it can."
+    else:
+        text = (
+            f"{OPENED_SAID}{streets} the whole way, because a point of this run is reached only "
+            f"along {them}. It may use {them} within {within:.0f} m of the run's own points, as "
+            "little as it can, and not beyond."
+        )
+    return f"{text} A stretch of {RUN_M:.0f} m or more is listed with its length."
+
+
+def price_avoiding(
+    pad: Scratchpad, router: Router, line: Route, through: Sequence[LatLon] | None = None
+) -> None:
+    """Draw the line once more without the named avoids, to say what they cost.
+
+    `through` is what `line` was sent past, where that is more than the request's own points: a
+    locked stretch is on both lines or its length is put down to the street.
+    A line drawn to a length is as long as it was asked to be, whatever it stays off.
+    """
+    request = pad.request
+    asked = {(a.get("properties") or {}).get("asked") for a in pad.policy.avoid_polygons}
+    names = [name for name in request.avoid_names if name in asked]
+    if not names or request.target_distance_km or request.start is None or request.end is None:
+        return
+    # Under the wrapper that checks hills: the line this is held against is already drawn.
+    plain = router.inner if isinstance(router, CheckedHills) else router
+    try:
+        without = plain.route(
+            list(through or [request.start, *request.via, request.end]),
+            avoid_polygons=list(request.avoid_polygons) or None,
+            custom_model=pad.policy.costing(),
+        )
+    except (RoutingError, BudgetExceeded):
+        return  # The plan has its line. What another would have measured is not worth it.
+    tolerance = pad.profile.detour_tolerance_pct.value
+    said = cost_of_avoiding(names, line.length_m, without.length_m, tolerance)
+    pad.policy = pad.policy.model_copy(update={"avoiding_cost": said})
+
+
+def said_of_drawing(policy: RoutingPolicy) -> list[str]:
+    """What the plan has to say about how its line was drawn, beside where it runs."""
+    return [said for said in (policy.opened, policy.avoiding_cost) if said]
+
+
+def along_avoided(route: Route, names: Sequence[str], layers: LayerStore | None) -> list[str]:
+    """One line for each avoided street the route still runs along, and nothing otherwise."""
+    out = []
+    for name, runs in _runs_by_name(route, names, layers):
+        total = sum(length for _, length in runs)
+        at = list(dict.fromkeys(f"{start / 1000:.1f}" for start, _ in runs))
+        where = ", ".join(at[:5])
+        more = f" and {len(at) - 5} more" if len(at) > 5 else ""
+        out.append(
+            f"{total:.0f} m of this route run along {name}, which you asked to avoid, "
+            f"from km {where}{more}."
+        )
+    return out
+
+
+def metres_along(route: Route, names: Sequence[str], layers: LayerStore | None) -> float:
+    """How much of the route runs along the streets it was to stay off."""
+    return sum(m for _, runs in _runs_by_name(route, names, layers) for _, m in runs)
+
+
+def _runs_by_name(
+    route: Route, names: Sequence[str], layers: LayerStore | None
+) -> list[tuple[str, list[tuple[float, float]]]]:
+    if not names or layers is None or len(route.points) < 2:
+        return []
+    try:
+        ways = layers.ways_in_corridor(corridor(route, buffer_m=2 * BESIDE_M))
+    except (LayerNotFound, FileNotFoundError, KeyError):
+        return []
+    tags = frame_tags(ways, only=("name", "ref"))
+    shapes = ways.geometry.to_numpy()
+    # As a name was looked up when the line was drawn: what is near its ends comes first.
+    first, last = route.points[0], route.points[-1]
+    ends = corridor_polygon(
+        ground([LatLon(lat=p.lat, lon=p.lon) for p in (first, last)], NAME_SEARCH_M)
+    )
+    out = []
+    for name in names:
+        rows = own_rows(name, tags, shapes, near=ends).rows
+        if rows.any() and (runs := _runs(route, shapes[rows])):
+            out.append((name, runs))
+    return out
+
+
+def _runs(route: Route, street: Any) -> list[tuple[float, float]]:
+    """Where the line is on the street or beside it for `RUN_M` or more: (from metre, metres)."""
+    to = transformer_to(local_crs(route)).transform
+    line = shapely.linestrings(
+        np.stack(to([p.lon for p in route.points], [p.lat for p in route.points]), axis=1)
+    )
+    steps = steps_beside(
+        np.array([line], dtype=object), shapely.transform(street, to, interleaved=False), BESIDE_M
+    )
+    if not len(steps.lines):
+        return []
+    lengths = shapely.length(steps.lines)
+    starts = np.r_[0.0, np.cumsum(lengths)[:-1]]
+    # The route's own metres, which the plan's kilometres are.
+    starts = starts * route.length_m / max(float(lengths.sum()), 1.0)
+    edges = np.flatnonzero(np.diff(np.r_[False, steps.parallel, False].astype(np.int8)))
+    runs: list[tuple[float, float]] = []
+    ended = -math.inf
+    for a, b in zip(edges[::2], edges[1::2], strict=True):
+        length = float(lengths[a:b].sum())
+        if starts[a] - ended <= JOINED_M:
+            at, before = runs.pop()
+            runs.append((at, before + float(starts[a] - ended) + length))
+        else:
+            runs.append((float(starts[a]), length))
+        ended = float(starts[a]) + length
+    return [(at, length) for at, length in runs if length >= RUN_M]
+
+
+def cost_of_avoiding(
+    names: Sequence[str], with_m: float, without_m: float, tolerance_pct: float
+) -> str | None:
+    """What staying off cost, when it is more than the runner said a detour may be.
+
+    Both are the router's first line, not the route: the rounds move the route for other
+    reasons, and the difference would then be theirs too.
+    """
+    if without_m <= 0 or with_m <= without_m * (1 + tolerance_pct / 100.0):
+        return None
+    return (
+        f"{COST_SAID}{' and '.join(names)} makes the router's line {with_m / 1000:.1f} km "
+        f"instead of {without_m / 1000:.1f} km. That is more than the {tolerance_pct:g}% longer "
+        "you accept for a detour."
+    )
+
+
+__all__ = [
+    "AVOID_SAID",
+    "BESIDE_M",
+    "COST_SAID",
+    "OPENED_NEAR_M",
+    "OPENED_SAID",
+    "along_avoided",
+    "cost_of_avoiding",
+    "draw_staying_off",
+    "metres_along",
+    "open_if_shut",
+    "policy_for",
+    "price_avoiding",
+    "reach_m",
+    "said_of_drawing",
+]

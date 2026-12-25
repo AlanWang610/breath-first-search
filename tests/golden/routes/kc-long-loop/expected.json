@@ -89,87 +89,6 @@
       "vintage": "2026-12-18"
     },
     {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "urgent_care",
-      "reason": "no places layer: urgent care near the route not established",
-      "source": "places",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "services",
-      "reason": null,
-      "source": "nodes",
-      "tier": null,
-      "vintage": "2026-12-18"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "park_boundaries",
-      "reason": null,
-      "source": "parks",
-      "tier": null,
-      "vintage": "padus-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "forecast",
-      "reason": "6 of 6 sites along the route",
-      "source": "nws",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": "no buildings layer in this store",
-      "source": "overture",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": "no canopy raster in this store",
-      "source": "canopy",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": null,
-      "source": "3dep",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "solar_geometry",
-      "reason": "UTC offset -6 h, stated",
-      "source": "pvlib",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "forecast",
-      "reason": "6 of 6 sites along the route",
-      "source": "nws",
-      "tier": null,
-      "vintage": null
-    },
-    {
       "checked": true,
       "jurisdiction": null,
       "kind": "lit_tags",
@@ -195,51 +114,6 @@
       "source": "pvlib",
       "tier": null,
       "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "air_quality",
-      "reason": "4 of 4 sites, modelled (CAMS) rather than measured",
-      "source": "open_meteo",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "aqi_forecast",
-      "reason": "no reporting area within 50 km has a forecast for this date",
-      "source": "airnow",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "pm2_5_observed",
-      "reason": "nearest monitor, up to 1.0 ug/m3 at 2026-12-24 21:00 UTC; preliminary, not a forecast",
-      "source": "airnow",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "pm2_5_observed",
-      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
-      "source": "purpleair",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "opening_hours",
-      "reason": null,
-      "source": "nodes",
-      "tier": null,
-      "vintage": "2026-12-18"
     },
     {
       "checked": true,
@@ -415,6 +289,132 @@
     {
       "checked": false,
       "jurisdiction": null,
+      "kind": "urgent_care",
+      "reason": "no places layer: urgent care near the route not established",
+      "source": "places",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "services",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-12-18"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "park_boundaries",
+      "reason": null,
+      "source": "parks",
+      "tier": null,
+      "vintage": "padus-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "forecast",
+      "reason": "6 of 6 sites along the route",
+      "source": "nws",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "no buildings layer in this store",
+      "source": "overture",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "no canopy raster in this store",
+      "source": "canopy",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": null,
+      "source": "3dep",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "solar_geometry",
+      "reason": "UTC offset -6 h, stated",
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "forecast",
+      "reason": "6 of 6 sites along the route",
+      "source": "nws",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "air_quality",
+      "reason": "4 of 4 sites, modelled (CAMS) rather than measured",
+      "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "aqi_forecast",
+      "reason": "no reporting area within 50 km has a forecast for this date",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "nearest monitor, up to 0.8 ug/m3 at 2026-12-25 00:00 UTC; preliminary, not a forecast",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
+      "source": "purpleair",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "opening_hours",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-12-18"
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
       "kind": "transit",
       "reason": "no transit stops layer: getting to and from not established",
       "source": "transit",
@@ -582,7 +582,7 @@
       }
     ]
   },
-  "measurements_sha256": "fdb2442fa4a9fdcf9bc45bfa65cbb53515ed8421fba889192360b0e3a077d5e7",
+  "measurements_sha256": "abd3aa23deaf8c42e6437114e944dbf8e405542003d1470279d3fec20f6ae654",
   "pacing": {
     "duration_s": 8515.1,
     "finish": "2026-12-26T09:21:55"
@@ -1251,10 +1251,10 @@
       "mean_confidence": 0.602,
       "measured_segments": 244,
       "summary": {
-        "max_observed_pm2_5_ug_m3": 1.0,
+        "max_observed_pm2_5_ug_m3": 0.8,
         "max_us_aqi": 38.0,
         "mean_us_aqi": 32.588,
-        "observed_at_utc": "2026-12-24T21:00:00",
+        "observed_at_utc": "2026-12-25T00:00:00",
         "reporting_area": null,
         "sites": 4,
         "sites_answered": 4,
@@ -1321,15 +1321,16 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 77,
+      "measured_segments": 14,
       "summary": {
+        "car_parks_in_reach": 76,
         "largest_gap_m": 4221.3,
-        "meet_points": 76,
+        "meet_points": 13,
         "reach_m": 400.0,
         "road_access_checked": true
       },
       "waypoints": {
-        "crew": 76
+        "crew": 13
       },
       "worst": []
     },
@@ -1866,18 +1867,18 @@
   ],
   "waypoints": {
     "by_kind": {
-      "crew": 76,
+      "crew": 13,
       "food": 40,
       "hazard": 6,
       "water": 2
     },
     "by_scorer": {
-      "crew_points": 76,
+      "crew_points": 13,
       "hazards": 6,
       "resupply_schedule": 34,
       "services_along": 8
     },
     "max_offset_m": 377.9,
-    "total": 124
+    "total": 61
   }
 }

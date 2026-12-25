@@ -32,8 +32,11 @@ from longrun.core.plan.edits import (
 from longrun.core.plan.versions import store_plan, store_rescored
 
 if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.data.base import Cache
+    from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon, Route
     from longrun.core.models.profile import PreferenceProfile
+    from longrun.core.models.routing import RoutingPolicy
     from longrun.core.routing.custom_model import DrawnWith
     from longrun.tools.base import ToolSettings
 
@@ -137,9 +140,12 @@ def reroute(
     `must_honour` that cannot be turned into an area fails the edit; one the plan already
     failed to honour is reported and drawn without, as the plan itself was.
     """
+    from longrun.core.plan.avoided import said_of_drawing
     from longrun.core.plan.edits import carrier, redraw
+    from longrun.core.routing.avoid import not_honoured
     from longrun.core.routing.custom_model import drawn_with, hills_again
     from longrun.core.routing.hills import CheckedHills
+    from longrun.planning import map_for_names
 
     stored = load_plan(path)
     if change is not None:
@@ -151,15 +157,6 @@ def reroute(
 
     if (last := stored.manifest.drawn_with) is not None:
         stored = _drawn_by(stored, hills_again(last))
-    pad = carrier(stored)
-    if request.avoid_names:
-        areas, notes = named_areas(stored, settings)
-        for text in notes:
-            if any(repr(name) in text for name in must_honour):
-                raise NotAnEdit(f"{text}; the plan was left as it was")
-            report(text)
-        pad.policy = pad.policy.model_copy(update={"avoid_polygons": areas})
-
     if stored.manifest.drawn_with is None:
         report("this plan records no vector (repair mode, or stored before M24): neutral")
         stored = _drawn_by(stored, drawn_with(None))
@@ -167,20 +164,33 @@ def reroute(
         report(f"drawing with the plan's own vector: {stored.manifest.drawn_with.text}")
 
     ends = [request.start, *request.via, request.end]
-    with open_router(ends, stored, settings, report) as router:
+    with open_router(ends, stored, settings, report) as (router, cache, budget):
         drawn = stored.manifest.drawn_with or drawn_with(None)
         checked = CheckedHills(router, drawn, stored.profile)
-        line = redraw(pad, checked)
+        with map_for_names(
+            stored,
+            root=settings.root,
+            cache=cache,
+            budget=budget,
+            offline=settings.offline,
+        ) as ctx:
+            pad = carrier(stored, ctx)
+            for name in must_honour:
+                if text := not_honoured(name, pad.policy):
+                    raise NotAnEdit(f"{text}; the plan was left as it was")
+            line = redraw(pad, checked, ctx=ctx)
     if (settled := checked.settled(drawn)) != drawn:
         report(f"drawn with {settled.text}")
         stored = _drawn_by(stored, settled)
+    for text in [*pad.policy.notes, *said_of_drawing(pad.policy)]:
+        report(text)
     report(f"redrew {stored.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
     if request.locked:
         kept, lost = relocate_locks(request.locked, stored.route, line)
         for text in lost:
             report(text)
         stored = with_request(stored, locked=kept)
-    return rescore_into(path, stored, line, settings, report, only=only)
+    return rescore_into(path, stored, line, settings, report, only=only, policy=pad.policy)
 
 
 def refresh(
@@ -240,8 +250,13 @@ def rescore_into(
     report: Report,
     *,
     only: set[str] | None = None,
+    policy: RoutingPolicy | None = None,
 ) -> Plan:
-    """Score an edited line against the stored plan, write it, and say what the carry cost."""
+    """Score an edited line against the stored plan, write it, and say what the carry cost.
+
+    `policy` is what a redraw drew the line under: what it cost to stay off a street, and
+    which had to be opened, go on the plan.
+    """
     from longrun.core.plan.refresh import rescore_plan
     from longrun.core.scorers.registry import closure
     from longrun.regions.routers import router_along
@@ -281,6 +296,7 @@ def rescore_into(
                 graph=stored.manifest.snapshot.graph_identity,
                 explicit=settings.router_url,
             ),
+            policy=policy,
         )
     store_rescored(rescored, path)
     for note in rescored.delta.lines():
@@ -291,8 +307,8 @@ def rescore_into(
 @contextmanager
 def open_router(
     waypoints: Sequence[Any], stored: Plan, settings: ToolSettings, report: Report
-) -> Iterator[Any]:
-    """The router a stored plan is redrawn on, behind the cache.
+) -> Iterator[tuple[Any, Cache, Budget]]:
+    """The router a stored plan is redrawn on, with the cache and the budget it is behind.
 
     The cache key carries the plan's own `graph_identity`, so a redraw against a router
     rebuilt since is a miss rather than a stale hit.
@@ -312,41 +328,21 @@ def open_router(
         chosen = resolve(points, explicit=settings.router_url)
         report(f"routing {len(points)} point(s) through {chosen.note}")
         budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
-        yield CachedRouter(
+        router = CachedRouter(
             GraphHopperRouter(chosen.url),
             cache,
             budget,
             graph=stored.manifest.snapshot.graph_identity,
         )
+        yield router, cache, budget
         if held := stood_in(budget):
             report(held)
-
-
-def named_areas(stored: Plan, settings: ToolSettings) -> tuple[list[dict[str, Any]], list[str]]:
-    """`request.avoid_names` as areas, numbered so they cannot share an id with a drawn one."""
-    from longrun.core.routing.avoid import polygons_for_names
-    from longrun.runtime import open_context
-
-    request = stored.request
-    near = [p for p in (request.start, *request.via, request.end) if p is not None]
-    with open_context(
-        route=stored.route,
-        root=settings.root,
-        snapshot=stored.manifest.snapshot,
-        start_at=scored_at(stored),
-        profile=stored.profile,
-        offline=settings.offline,
-        cache_path=settings.cache_path,
-    ) as ctx:
-        areas, notes = polygons_for_names(request.avoid_names, ctx, near=near)
-    return [{**area, "id": f"named-{i}"} for i, area in enumerate(areas)], notes
 
 
 __all__ = [
     "choose",
     "edit_request",
     "load_plan",
-    "named_areas",
     "open_router",
     "refresh",
     "reroute",

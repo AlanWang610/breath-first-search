@@ -22,7 +22,7 @@ from xml.etree import ElementTree
 
 import numpy as np
 
-from longrun.core.geo.dem import SPIKE_THRESHOLD_M
+from longrun.core.geo.dem import spikes
 from longrun.core.geo.gpx import gpx_string, haversine_m, off_line_m
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints
@@ -221,29 +221,21 @@ def check_3_no_gaps(route: Route) -> CheckResult:
     return _result(3, "no_gaps", offenders)
 
 
-def check_4_elevation_sane(elevations: list[float | None] | None) -> CheckResult:
+def check_4_elevation_sane(
+    elevations: list[float | None] | None, route: Route | None = None
+) -> CheckResult:
     """Elevation consistent with the DEM: no interpolation artifacts, no spikes."""
     if elevations is None:
         return _skip(4, "elevation_sane", "no elevation sampled")
     if elevations and all(each is None for each in elevations):
         # Nothing to be insane is not sane: a line off the edge of its terrain passed this.
         return _skip(4, "elevation_sane", "the terrain model covers none of the route")
-    offenders, spikes = [], []
-    for i in range(1, len(elevations) - 1):
-        prev, cur, nxt = elevations[i - 1], elevations[i], elevations[i + 1]
-        if prev is None or cur is None or nxt is None:
-            continue
-        if (
-            abs(cur - prev) > SPIKE_THRESHOLD_M
-            and abs(nxt - cur) > SPIKE_THRESHOLD_M
-            and abs(nxt - prev) < SPIKE_THRESHOLD_M
-        ):
-            offenders.append(f"elevation spike at point {i}: {cur:.0f} m")
-            spikes.append(i)
-    if not offenders and (blank := sum(height is None for height in elevations)):
+    found = [first for first, _ in spikes(elevations, route)]
+    if not found and (blank := sum(height is None for height in elevations)):
         # A spike is seen against its neighbours, so a point with no height hides three.
         return _skip(4, "elevation_sane", f"{blank} of {len(elevations)} points have no height")
-    return _result(4, "elevation_sane", offenders, points=spikes)
+    offenders = [f"elevation spike at point {i}: {elevations[i]:.0f} m" for i in found]
+    return _result(4, "elevation_sane", offenders, points=found)
 
 
 def check_5_no_illegal_ways(legality_offenders: list[str] | None) -> CheckResult:
@@ -419,6 +411,8 @@ def check_10_locks_intact(
     """
     if original is None:
         return _skip(10, "locks_intact", "no pre-edit route to compare against")
+    # The loop's own locks keep one round from undoing another. Nobody was promised that ground.
+    locked = [lock for lock in locked if lock.source != "loop"]
     if not locked:
         return _result(10, "locks_intact", [])
 

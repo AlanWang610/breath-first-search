@@ -53,7 +53,12 @@ WAYS: list[dict[str, Any]] = [
     {
         "way_id": 1,
         "geometry": LineString([(-122.3937, 37.7955), (-122.3900, 37.7955)]),
-        "tags": {"highway": "residential", "maxspeed": "25 mph", "sidewalk": "both"},
+        "tags": {
+            "highway": "residential",
+            "maxspeed": "25 mph",
+            "sidewalk": "both",
+            "name": "Pier St.",
+        },
     },
     {
         "way_id": 2,
@@ -244,6 +249,57 @@ def test_the_same_ways_are_in_the_corridor(
     # or two stores that both return nothing would agree perfectly and prove nothing.
     assert {1, 2, 3} <= from_db
     assert 9 not in from_db
+
+
+def test_the_same_ways_are_found_by_name(
+    postgis_store: PostGISLayerStore, file_store: FileLayerStore, route: Route
+) -> None:
+    window = corridor(route)
+    stores = (postgis_store, file_store)
+
+    def found(*words: str) -> list[set[int]]:
+        # Each word as the ways it may be written, with a bar between them.
+        either = [word.split("|") for word in words]
+        return [_ids(store.ways_named(window, either), "way_id") for store in stores]
+
+    assert found("pier") == found("pier", "st") == found("quay|pier") == [{1}, {1}]
+    assert found("pier", "avenue") == [set(), set()], "every word, not any"
+    everything = _ids(file_store.ways_in_corridor(window), "way_id")
+    assert found() == [everything, everything]
+
+
+def test_a_name_is_folded_alike_by_the_database_and_here(postgis_store: PostGISLayerStore) -> None:
+    """The database leaves ways out by this before anybody reads their names, so what it folds
+    otherwise is a street that is never found. Its own `lower` knows ASCII alone."""
+    from longrun.core.data.street_names import FOLDS, folded, sql_folded
+
+    names = [
+        "César E. Chávez BLVD",
+        "O\u2019Farrell-Street",
+        "St. Mary's (South) St",
+        "".join(FOLDS),
+    ]
+    said, folds = sql_folded("%s::text")
+    for name in names:
+        # The expression is in the SQL as often as it is named there.
+        held = said.count("%s::text")
+        assert held == 4
+        params = [name, name, name, *folds[:2], name, *folds[2:]]
+        with postgis_store._conn.cursor() as cur:
+            cur.execute(f"SELECT {said}", params)
+            assert cur.fetchone()[0] == folded(name)
+
+
+def test_the_same_ways_are_beside_a_line(
+    postgis_store: PostGISLayerStore, file_store: FileLayerStore
+) -> None:
+    lines = [WAYS[0]["geometry"], WAYS[2]["geometry"]]
+    beside = [
+        _ids(store.ways_beside(lines, 0.0001), "way_id") for store in (postgis_store, file_store)
+    ]
+
+    assert beside[0] == beside[1]
+    assert {1, 3} <= beside[0] and 9 not in beside[0]
 
 
 def test_way_tags_survive_the_jsonb_round_trip(

@@ -348,7 +348,7 @@ def _evaluate(
     return {
         "start": etas[0].strftime("%H:%M"),
         "finish": etas[-1].strftime("%H:%M"),
-        "sunlit_fraction": None if lit is None else round(float(np.mean(lit)), 3),
+        "sunlit_fraction": round(float(np.mean(lit[~horizons.uncast])), 3),
         "mean_clear_sky_w_m2": round(float(np.mean(ghi)), 1),
         "dark_minutes": round(float(np.mean(dark)) * minutes, 1),
         "peak_wbgt_c": None if peak_wbgt is None else round(peak_wbgt, 2),

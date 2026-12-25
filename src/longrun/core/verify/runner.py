@@ -11,7 +11,6 @@ from datetime import datetime
 
 from longrun.core.data.jurisdictions import UNQUALIFIED
 from longrun.core.geo.unmoved import LEFT_M
-from longrun.core.models.coverage import whole
 from longrun.core.models.features import is_a_reading
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import FlagKind, ScorerResult
@@ -135,10 +134,11 @@ def _weather(results: list[ScorerResult]) -> tuple[list[str], str | None] | None
         if f.kind is FlagKind.HARD and f.reason_code in WARNING_CODES
     ]
     entries = [entry for entry in result.coverage if entry.kind == "warnings"]
-    silent = [whole(name) for entry in entries for name in entry.silent]
     unheard = [entry.reason or "no reason given" for entry in entries if not entry.checked]
-    if silent:
-        unheard.append(f"{len(silent)} weather point(s) on the route did not answer")
+    for entry in entries:
+        if entry.checked and entry.silent:
+            some = f"{len(entry.silent)} weather point(s) on the route did not answer"
+            unheard.append(f"{some} ({entry.reason})" if entry.reason else some)
     if result.kept or any(entry.kind == "warnings" for entry in result.unrenewed) or not entries:
         unheard.append(result.not_renewed or "no weather service was asked")
     why = "; ".join(dict.fromkeys(unheard))
@@ -169,7 +169,7 @@ def gpx_verify(
             checks.check_1_valid_gpx(route),
             checks.check_2_on_network(route, snapped_distances_m),
             checks.check_3_no_gaps(route),
-            checks.check_4_elevation_sane(elevations),
+            checks.check_4_elevation_sane(elevations, route),
             checks.check_5_no_illegal_ways(
                 _offenders_from(scorer_results, "legality", requires="osm_access_tags")
             ),

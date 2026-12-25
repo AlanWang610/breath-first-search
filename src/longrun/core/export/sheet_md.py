@@ -690,7 +690,7 @@ def _cue_section(plan: Plan) -> list[str]:
     out += [summary, ""]
     turns = []
     for cue in sheet.cues:
-        street = cue.street_name or "unnamed way"
+        street = cue.street_name or cue.way or "unnamed way"
         line = f"- {cue.cum_dist_m / 1000:6.2f} km  {cue.manoeuvre:<12} {street}"
         if cue.ambiguous and cue.ambiguity:
             line += f"  — {cue.ambiguity}"

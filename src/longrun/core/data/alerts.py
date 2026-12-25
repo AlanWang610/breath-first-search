@@ -21,13 +21,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.cache import COORD_PRECISION, fetch
+from longrun.core.data.cache import COORD_PRECISION, Ahead, answer, fetch_ahead, past_its_age
 from longrun.core.data.forecast import (
     HTTP_TIMEOUT_S,
     NWS_ROOT,
     USER_AGENT_ENV_VAR,
+    Failed,
     ForecastSite,
     ask,
     describe_failure,
@@ -103,10 +105,13 @@ class SiteAlerts:
     site: ForecastSite
     alerts: list[Alert] = field(default_factory=list)
     reason: str | None = None
+    #: When it said so (UTC), where that is too long ago and NWS would not say it again. What it
+    #: warned of then still stands. That there was nothing is no longer an answer.
+    as_of: str | None = None
 
     @property
     def answered(self) -> bool:
-        return self.reason is None
+        return self.reason is None and self.as_of is None
 
 
 @dataclass
@@ -132,7 +137,12 @@ class RouteAlerts:
 
     @property
     def reasons(self) -> list[str]:
-        return sorted({s.reason for s in self.sites if s.reason is not None})
+        """Why some points have no answer from now."""
+        old = [s.as_of for s in self.sites if s.as_of is not None]
+        given = (
+            [f"NWS did not answer again; its last word is from {min(old)[:16]} UTC"] if old else []
+        )
+        return [*given, *sorted({s.reason for s in self.sites if s.reason is not None})]
 
 
 def _severity_rank(severity: str) -> int:
@@ -219,7 +229,20 @@ def _describe(exc: Exception) -> str:
     return describe_failure(exc)
 
 
-def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date, asked: date) -> SiteAlerts:
+def _site_day(site: ForecastSite, ctx: ScorerContext, day: date, agent: str) -> Ahead:
+    headers = {"User-Agent": agent, "Accept": "application/geo+json"}
+    args = alert_args(site.lat, site.lon, day)
+    # Its own service, not `NWS_ROOT`: a gridpoint that answers 500 says nothing about whether
+    # a flood warning is in force. A host that hangs costs one more timeout, no more.
+    service = f"{NWS_ROOT}/alerts"
+    # The place and not the day: NWS reads `start` and `end` as when a warning was *sent*,
+    # so asking for tomorrow gave nothing while tonight's flood warning ran to Sunday.
+    # `covers_day` and the hours of the run decide which of them are this run's.
+    get = partial(_get_json, service, {"point": args["point"]}, headers)
+    return Ahead("nws.alerts", args, day, partial(ask, ctx, service, get))
+
+
+def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date, failed: Failed) -> SiteAlerts:
     agent = user_agent()
     if agent is None:
         return SiteAlerts(
@@ -227,26 +250,13 @@ def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date, asked: date)
             reason=f"{USER_AGENT_ENV_VAR} is not set; NWS requires a contact string",
         )
 
-    headers = {"User-Agent": agent, "Accept": "application/geo+json"}
-    args = alert_args(site.lat, site.lon, day)
-
-    # Its own service, not `NWS_ROOT`: a gridpoint that answers 500 says nothing about whether
-    # a flood warning is in force. A host that hangs costs one more timeout, no more.
-    service = f"{NWS_ROOT}/alerts"
-
-    def produce() -> Any:
-        # The place and not the day: NWS reads `start` and `end` as when a warning was *sent*,
-        # so asking for tomorrow gave nothing while tonight's flood warning ran to Sunday.
-        # `covers_day` and the hours of the run decide which of them are this run's.
-        return ask(ctx, service, lambda: _get_json(service, {"point": args["point"]}, headers))
-
+    one = _site_day(site, ctx, day, agent)
     try:
-        # Held for the day it was asked on: what was in force on Monday says nothing on Friday
-        # about Saturday's run.
-        payload = fetch(ctx.cache, "nws.alerts", args, asked, produce)
+        payload = answer(ctx.cache, failed, one.tool, one.args, day, one.call)
     except Exception as exc:  # noqa: BLE001 - one site's failure is not the route's
         return SiteAlerts(site=site, reason=_describe(exc))
-    return SiteAlerts(site=site, alerts=parse_alerts(payload))
+    old = past_its_age(ctx.cache, one.tool, one.args, day)
+    return SiteAlerts(site=site, alerts=parse_alerts(payload), as_of=old)
 
 
 def route_alerts(
@@ -256,21 +266,28 @@ def route_alerts(
     *,
     spacing_m: float = DEFAULT_ALERT_SPACING_M,
     max_points: int = MAX_ALERT_SITES,
-    today: date | None = None,
 ) -> RouteAlerts:
     """Flood and fire-weather alerts along a route, for one day (scope 7.6).
 
     Returns `beyond_horizon` rather than an empty list when the plan date is further out
     than NWS publishes for. The distinction is the whole point: "nothing is in force" and
     "nobody can know yet" are different claims, and only the first is an all-clear.
+
+    An answer is held under the day of the run, and asked for again when it is half an hour
+    old (`cache.FRESH_MINUTES`).
     """
-    reference = today or ctx.clock.now().date()
+    reference = ctx.made_on or ctx.clock.now().date()
     result = RouteAlerts(beyond_horizon=(day - reference) > timedelta(days=ALERT_HORIZON_DAYS))
     if result.beyond_horizon:
         return result
 
-    for site in sites_for(route, ctx, "alerts", spacing_m=spacing_m, max_points=max_points):
-        result.sites.append(_site_alerts(site, ctx, day, reference))
+    sites = sites_for(route, ctx, "alerts", spacing_m=spacing_m, max_points=max_points)
+    agent = user_agent()
+    failed: Failed = {}
+    if agent is not None:
+        failed = fetch_ahead(ctx.cache, [_site_day(site, ctx, day, agent) for site in sites])
+    for site in sites:
+        result.sites.append(_site_alerts(site, ctx, day, failed))
     return result
 
 

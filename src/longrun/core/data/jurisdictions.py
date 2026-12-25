@@ -314,7 +314,7 @@ def park_spans(
     lons = np.array([p.lon for p in route.points], dtype=float)
     lats = np.array([p.lat for p in route.points], dtype=float)
     cum = [p.cum_dist_m for p in route.points]
-    points: Any = None
+    tree: Any = None
     found: dict[str, set[tuple[float, float]]] = {}
     for geometry, jurisdiction in rows:
         if geometry is None or geometry.is_empty:
@@ -323,8 +323,10 @@ def park_spans(
             inside = shapely.contains_xy(geometry, lons, lats)
             runs = _runs([bool(flag) for flag in inside], cum)
             if not runs:
-                points = shapely.points(lons, lats) if points is None else points
-                nearest = int(np.argmin(shapely.distance(geometry, points)))
+                # A tree of the route's points, not every point against every vertex: a river
+                # reserve has thousands of both, and a city has a hundred parks.
+                tree = shapely.STRtree(shapely.points(lons, lats)) if tree is None else tree
+                nearest = int(tree.query_nearest(geometry).min())
                 runs = [(cum[nearest], cum[nearest])]
         except Exception:  # noqa: BLE001, S112 - an invalid park polygon places nothing
             continue

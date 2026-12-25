@@ -37,6 +37,7 @@ from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import GpxError, gpx_read
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.plan import Plan
+from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.edits import (
     NotAnEdit,
     freed_note,
@@ -338,18 +339,18 @@ def reroute_command(
     first half of a line was already drawn without would cost the invariant and buy a line
     that is half one thing and half another.
     """
-    from longrun.agent.edits import named_areas
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
+    from longrun.core.plan.avoided import said_of_drawing
     from longrun.core.plan.edits import carrier, redraw, relocate_locks
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
     from longrun.core.routing.cached import CachedRouter, stood_in
     from longrun.core.routing.custom_model import drawn_with, hills_again
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.core.routing.hills import CheckedHills
+    from longrun.planning import map_for_names
     from longrun.regions.routers import resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S
-    from longrun.tools.base import ToolSettings
 
     plan = _load(plan_path)
     if plan.request.start is None or plan.request.end is None:
@@ -357,24 +358,10 @@ def reroute_command(
         raise typer.Exit(code=2)
 
     waypoints = [plan.request.start, *plan.request.via, plan.request.end]
-    # A scratchpad is what `redraw` reads, and the one this builds is a carrier rather than
-    # the loop's own state: the policy is the plan's own, so the new line is drawn with the costing
-    # model the old one was, plus whatever areas the request has grown since.
     if (last := plan.manifest.drawn_with) is not None:
         plan = plan.model_copy(
             update={"manifest": plan.manifest.model_copy(update={"drawn_with": hills_again(last)})}
         )
-    pad = carrier(plan)
-    if plan.request.avoid_names:
-        # The names the plan was made with, resolved again: the areas they became were on the
-        # loop's scratchpad, so without this a redraw dropped them without a word.
-        settings = ToolSettings(
-            root=fixtures or Path("data"), cache_path=cache_path, offline=offline
-        )
-        areas, notes = named_areas(plan, settings)
-        for text in notes:
-            typer.echo(text)
-        pad.policy = pad.policy.model_copy(update={"avoid_polygons": areas})
     if plan.manifest.drawn_with is None:
         # Repair mode, or a plan stored before M24: nothing recorded a vector, so the line is
         # drawn neutral, and the stored plan now says so rather than "nobody routed this".
@@ -394,10 +381,19 @@ def reroute_command(
             graph=plan.manifest.snapshot.graph_identity,
         )
         typer.echo(f"routing {len(waypoints)} point(s) through {chosen.note}")
+        root, offline_too = fixtures or Path("data"), offline or offline_from_env()
         try:
             drawn = plan.manifest.drawn_with or drawn_with(None)
             checked = CheckedHills(router, drawn, plan.profile)
-            line = redraw(pad, checked)
+            with map_for_names(
+                plan, root=root, cache=cache, budget=budget, offline=offline_too
+            ) as ctx:
+                # A scratchpad is what `redraw` reads, and the one this builds is a carrier
+                # rather than the loop's own state: the policy is the plan's own, so the new line
+                # is drawn with the costing model the old one was, off the streets it named, plus
+                # whatever areas the request has grown since.
+                pad = carrier(plan, ctx)
+                line = redraw(pad, checked, ctx=ctx)
         except (RouterUnavailable, NoRouteError, NotAnEdit) as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=3) from exc
@@ -410,6 +406,8 @@ def reroute_command(
         plan = plan.model_copy(
             update={"manifest": plan.manifest.model_copy(update={"drawn_with": settled})}
         )
+    for said in [*pad.policy.notes, *said_of_drawing(pad.policy)]:
+        typer.echo(said)
     typer.echo(f"redrew {plan.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
     if plan.request.locked:
         kept, lost = relocate_locks(plan.request.locked, plan.route, line)
@@ -429,6 +427,7 @@ def reroute_command(
         out,
         region=region,
         router_url=router_url,
+        policy=pad.policy,
     )
 
 
@@ -446,6 +445,7 @@ def _rescore(
     *,
     region: str | None = None,
     router_url: str | None = None,
+    policy: RoutingPolicy | None = None,
 ) -> None:
     """Score the edited line against the stored plan, and say what the carry cost.
 
@@ -483,7 +483,13 @@ def _rescore(
             explicit=router_url,
         )
         rescored = rescore_plan(
-            stored, ctx, start_at=start_at, route=line, only=wanted, router=router
+            stored,
+            ctx,
+            start_at=start_at,
+            route=line,
+            only=wanted,
+            router=router,
+            policy=policy,
         )
 
     destination = out or plan_path

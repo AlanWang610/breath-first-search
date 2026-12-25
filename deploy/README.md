@@ -7,9 +7,9 @@ assumes a hosted deployment (multi-user auth and hosted regions are explicit non
 deploy/
   docker-compose.yml    postgis only - see below
   docker-compose.router.yml  one region's router in a container; `router-serve --docker`
-  graphhopper/          config per region: profiles, encoded values (incl. LTS),
+  graphhopper/          config per region: profiles, encoded values (incl. LTS and slopes),
                         custom-model defaults, LM preparation for flexible mode;
-                        the LTS import module (`longrun router-import` runs it)
+                        the import module for both (`longrun router-import` runs it)
   postgis/init/         init SQL: extensions, schema per layer, the vintage ledger,
                         and the index convention the loaders follow
 ```
@@ -34,7 +34,7 @@ they replaced three PowerShell scripts that had a Windows JDK path baked in.
 |---|---|
 | Docker + Compose | `docker.io` and `docker-compose-v2` from apt (needs root once), or Docker Desktop |
 | JDK 17+ (21 used) | any distribution; Adoptium Temurin unpacks without root. Set `JAVA_HOME` |
-| Maven 3.9 | builds the four-class wrapper once; unpacks without root |
+| Maven 3.9 | builds the import wrapper once; unpacks without root |
 | `uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
 | Node 24 | the UI's type check, `npm test` and the Playwright tier (`npx playwright install chromium`); the nodejs.org tarball unpacks without root |
 
@@ -42,7 +42,7 @@ they replaced three PowerShell scripts that had a Windows JDK path baked in.
 uv sync --extra dev --extra tools --extra agent --extra history --extra api --extra ingest
 docker compose -f deploy/docker-compose.yml up -d
 uv run longrun router-jar                                   # graphhopper-web-11.0.jar, sha1-checked
-mvn -f deploy/graphhopper/lts-wrapper/pom.xml package       # the LTS import wrapper
+mvn -f deploy/graphhopper/lts-wrapper/pom.xml package       # the import wrapper: LTS and heights
 # then a region: deploy/graphhopper/README.md, "Region build, start to finish"
 ```
 
@@ -52,6 +52,50 @@ runs again.
 
 Region data is built by `longrun build-region` into `data/`, not baked into an image.
 There are no pre-built tiles for the whole country; regions are stood up on demand.
+
+## Building a region, and keeping it current
+
+```bash
+uv run longrun build-region deploy/regions/boston.yaml   # a spec, or any polygon: my-town.geojson
+uv run longrun router-serve boston                       # on its port in routers.yaml
+uv run longrun region-status boston                      # each source's age, and the graph; exits 1 unless all are current
+uv run longrun build-region deploy/regions/boston.yaml --refresh stale   # or: all, or names
+```
+
+A build that stops resumes at the step it stopped in; `--force` starts again. A refresh that stops
+has renewed only what it finished: `region-status` still says the rest is old, and `--refresh stale`
+fetches it. Regions share one
+database, and a load replaces only its own region's rows (ADR 0088). A server that is running keeps
+its old graph until it is restarted. Nothing schedules a refresh: `region-status`'s exit code is
+what a cron line would act on.
+
+| Refreshed | Sources |
+|---|---|
+| weekly | OSM, GTFS, Overture places, and the graph with them |
+| quarterly | Overture buildings |
+| yearly | HPMS, PAD-US, NHD, TIGER, 3DEP and canopy |
+
+What the shipped regions cost in December 2026, on one 24-core machine that was busy with other
+work, so every time is an upper bound:
+
+| | Ozarks | Boston | Phoenix | Bay Area |
+|---|---|---|---|---|
+| OSM ways loaded | 1,657 | 72,045 | 641,638 | 962,605 |
+| buildings loaded | 2,511 | 84,155 | 1,601,854 | 2,075,518 |
+| layers, downloads included | 4 min | 6 min | 37 min | 32 min |
+| traffic counts (HPMS) | 19 s | 66 s | 27 min | 9 min |
+| level of traffic stress | 2 s | 8 s | 4 min | 2 min |
+| terrain, canopy and lidar | 2 min | not timed | 11 min | 20 min |
+| router graph | seconds | 2 min | 25 min | 34 min |
+| graph on disk | 10 MB | 33 MB | 262 MB | 396 MB |
+| terrain on disk | 548 MB | 37 MB | 1.4 GB | 2.8 GB |
+| router's heap | 1 GB | 2 GB | 4 GB | 6 GB |
+
+Before any of that the region is clipped out of its state's extract, which reads the whole state:
+13 minutes for a 2 MB town, 33 for the Bay Area. A bare polygon with no spec (Columbia, Missouri)
+took 18 minutes from the polygon to a graph, 13 of them that clip. State extracts, basins and
+county files stay under `data/` (2.1 GB and 2.6 GB for these six regions), so the next region in
+the same state starts from them.
 
 ## The one errand a build cannot run for you
 

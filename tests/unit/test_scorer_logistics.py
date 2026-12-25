@@ -205,6 +205,24 @@ def test_meet_point_order_is_stable_across_runs() -> None:
     assert first == second
 
 
+def test_one_car_park_a_stretch_is_offered_and_the_gap_is_over_all_of_them() -> None:
+    """82 km past 5,996 car parks was a tour of 5,996 stops and a course as long."""
+    names = [None, "Oak Street Lot", "Library Garage"]
+    parking = _frame(
+        [{"kind": "parking", "name": name} for name in names],
+        [
+            Point(LON + 5 * STEP, LAT + 0.0001),
+            Point(LON + 5 * STEP, LAT + 0.0009),
+            Point(LON + 5 * STEP, LAT + 0.0005),
+        ],
+    )
+    result = _run_crew(_Layers(amenities=parking, ways=_road()))
+    # One a driver can look up, though an unnamed one is nearer; then the nearest of those.
+    assert [w.label for w in result.waypoints] == ["Library Garage"]
+    assert _summary(result)["meet_points"] == 1
+    assert _summary(result)["car_parks_in_reach"] == 3
+
+
 def test_drive_time_is_reported_as_unknown_on_every_run() -> None:
     """Scope 7.7 asks for drive time and repair mode has no router. A crew table with a
     made-up drive time is worse than one that says the drive was not computed."""
@@ -246,6 +264,7 @@ def _fake_horizons() -> Any:
     class _Horizons:
         horizons = np.zeros((21, 8))
         svf = np.ones(21)
+        uncast = np.zeros(21, dtype=bool)
         coverage = _Coverage()
 
     def build(route: Any, ctx: Any) -> Any:
@@ -382,6 +401,7 @@ def test_the_sweep_builds_the_horizons_once(monkeypatch: pytest.MonkeyPatch) -> 
     class _Horizons:
         horizons = np.zeros((21, 8))
         svf = np.ones(21)
+        uncast = np.zeros(21, dtype=bool)
 
         class coverage:  # noqa: N801 - a stand-in for the real manifest
             @staticmethod
@@ -458,6 +478,7 @@ def _patch_horizons(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Horizons:
         horizons = np.zeros((21, 8))
         svf = np.ones(21)
+        uncast = np.zeros(21, dtype=bool)
         coverage = _Coverage()
 
     monkeypatch.setattr(sweep, "corridor_horizons", lambda route, ctx: _Horizons())

@@ -89,6 +89,114 @@
       "vintage": "2026-09-04"
     },
     {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "lit_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-04"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "solar_geometry",
+      "reason": "UTC offset -7 h, stated",
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_hazard_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-04"
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "rail_crossings",
+      "reason": "no railways layer: at-grade rail crossings not established",
+      "source": "railways",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "water_crossings",
+      "reason": "no flowlines layer: water crossings not established",
+      "source": "flowlines",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "cattle_grids",
+      "reason": "no nodes layer: cattle grids not established",
+      "source": "nodes",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "seasonal_snow",
+      "reason": "107 segment(s) have no elevation; snow not established",
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "warnings",
+      "reason": null,
+      "source": "nws_alerts",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "closures",
+      "reason": "no boundaries layer: not in this fixture",
+      "source": "closures",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "closures",
+      "reason": "no parks layer: not in this fixture",
+      "source": "closures",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "trail_status",
+      "reason": "no parks layer: not in this fixture",
+      "source": "trail_status",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "access_hours",
+      "reason": "no parks layer: not in this fixture",
+      "source": "access_hours",
+      "tier": null,
+      "vintage": null
+    },
+    {
       "checked": false,
       "jurisdiction": null,
       "kind": "urgent_care",
@@ -172,24 +280,6 @@
     {
       "checked": true,
       "jurisdiction": null,
-      "kind": "lit_tags",
-      "reason": null,
-      "source": "ways",
-      "tier": null,
-      "vintage": "2026-09-04"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "solar_geometry",
-      "reason": "UTC offset -7 h, stated",
-      "source": "pvlib",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
       "kind": "air_quality",
       "reason": "2 of 2 sites, modelled (CAMS) rather than measured",
       "source": "open_meteo",
@@ -238,96 +328,6 @@
       "kind": "opening_hours",
       "reason": "1 service(s) carry opening_hours this parser does not read; counted as available rather than closed",
       "source": "nodes",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "osm_hazard_tags",
-      "reason": null,
-      "source": "ways",
-      "tier": null,
-      "vintage": "2026-09-04"
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "rail_crossings",
-      "reason": "no railways layer: at-grade rail crossings not established",
-      "source": "railways",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "water_crossings",
-      "reason": "no flowlines layer: water crossings not established",
-      "source": "flowlines",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "cattle_grids",
-      "reason": "no nodes layer: cattle grids not established",
-      "source": "nodes",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "seasonal_snow",
-      "reason": "107 segment(s) have no elevation; snow not established",
-      "source": "dem",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "warnings",
-      "reason": "not in the cassette",
-      "source": "nws_alerts",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "closures",
-      "reason": "no boundaries layer: not in this fixture",
-      "source": "closures",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "closures",
-      "reason": "no parks layer: not in this fixture",
-      "source": "closures",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "trail_status",
-      "reason": "no parks layer: not in this fixture",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "access_hours",
-      "reason": "no parks layer: not in this fixture",
-      "source": "access_hours",
       "tier": null,
       "vintage": null
     },
@@ -493,7 +493,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "07650c797a8a7a4503b3ae63c7080da2edec402d324bd6cdfb9319b682ab72c2",
+  "measurements_sha256": "8fef1de2b4d56bcd1537d531bb35f2ddc22f4510acd44e2dd43566d56cda3f26",
   "pacing": {
     "duration_s": 2838.3,
     "finish": "2026-09-15T08:47:18"
@@ -972,15 +972,16 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 110,
+      "measured_segments": 6,
       "summary": {
+        "car_parks_in_reach": 109,
         "largest_gap_m": 4725.5,
-        "meet_points": 109,
+        "meet_points": 5,
         "reach_m": 400.0,
         "road_access_checked": true
       },
       "waypoints": {
-        "crew": 109
+        "crew": 5
       },
       "worst": []
     },
@@ -1028,8 +1029,8 @@
       "measured_segments": 139,
       "summary": {
         "hazards": 0,
-        "sources_checked": 1,
-        "sources_missing": 5
+        "sources_checked": 2,
+        "sources_missing": 4
       },
       "waypoints": {},
       "worst": []
@@ -1378,24 +1379,24 @@
       "name": "no_weather_warning",
       "number": 12,
       "offenders": 0,
-      "status": "skipped"
+      "status": "passed"
     }
   ],
   "waypoints": {
     "by_kind": {
       "bailout": 6,
-      "crew": 109,
+      "crew": 5,
       "food": 252,
       "toilet": 11,
       "water": 4
     },
     "by_scorer": {
       "bailouts": 6,
-      "crew_points": 109,
+      "crew_points": 5,
       "resupply_schedule": 210,
       "services_along": 57
     },
     "max_offset_m": 422.4,
-    "total": 382
+    "total": 278
   }
 }

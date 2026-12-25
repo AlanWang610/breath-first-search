@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
-    from longrun.core.models.context import ScorerContext
+    from longrun.core.data.base import Cache
+    from longrun.core.models.context import Budget, ScorerContext
     from longrun.core.models.geometry import Route
     from longrun.core.models.plan import Plan
     from longrun.core.plan.alternatives import StretchAlternatives, StretchLine
@@ -53,14 +54,27 @@ def alternatives_for(
     ends = [LatLon(lat=p.lat, lon=p.lon) for p in (stored.route.points[0], stored.route.points[-1])]
     chosen = resolve(ends, region=region, explicit=router_url)
     with SqliteCache(cache_path or cache_path_from_env(), offline=offline) as cache:
+        budget = Budget(latency_budget_s=RESCORE_LATENCY_BUDGET_S)
         router = CachedRouter(
             GraphHopperRouter(chosen.url),
             cache,
-            Budget(latency_budget_s=RESCORE_LATENCY_BUDGET_S),
+            budget,
             graph=stored.manifest.snapshot.graph_identity,
         )
         report(f"asking {chosen.note} for other ways past {start_m:.0f}-{end_m:.0f} m")
-        lines = lines_past(stored, start_m, end_m, router, k=k)
+        notes: list[str] = []
+        lines = lines_past(
+            stored,
+            start_m,
+            end_m,
+            router,
+            k=k,
+            root=root,
+            cache=cache,
+            budget=budget,
+            offline=offline,
+            report=notes.append,
+        )
 
         def context(line: Route) -> AbstractContextManager[ScorerContext]:
             return open_context(
@@ -76,13 +90,25 @@ def alternatives_for(
                 cache=cache,
             )
 
-        return score_alternatives(
+        found = score_alternatives(
             stored, start_m, end_m, lines, context, router=router, report=report
         )
+        found.notes[:0] = notes
+        return found
 
 
 def lines_past(
-    stored: Plan, start_m: float, end_m: float, router: CachedRouter, *, k: int = 3
+    stored: Plan,
+    start_m: float,
+    end_m: float,
+    router: CachedRouter,
+    *,
+    k: int = 3,
+    root: Path = Path("data"),
+    cache: Cache | None = None,
+    budget: Budget | None = None,
+    offline: bool = False,
+    report: Callable[[str], object] = lambda _message: None,
 ) -> list[StretchLine]:
     """The router's other lines past a stretch, unscored. Raises when it did not answer.
 
@@ -93,12 +119,14 @@ def lines_past(
 
     On a plan that routes hills these are asked for as a redraw asks: tried on hills again, and
     checked against the same lines without them (ADR 0072). What the runner picks from must not
-    hold busier roads than the redraw would have accepted.
+    hold busier roads than the redraw would have accepted. And they stay off what a redraw
+    stays off, the streets the plan names looked up again on its own map under `root`.
     """
     from longrun.core.models.geometry import LatLon
     from longrun.core.plan.alternatives import propose, stretch_of
     from longrun.core.routing.custom_model import hills_again
     from longrun.core.routing.hills import CheckedHills
+    from longrun.planning import map_for_names
 
     asked = stored
     asker: Router = router
@@ -107,7 +135,8 @@ def lines_past(
         manifest = stored.manifest.model_copy(update={"drawn_with": drawn})
         asked = stored.model_copy(update={"manifest": manifest})
         asker = CheckedHills(router, drawn, stored.profile)
-    lines = propose(asked, start_m, end_m, asker, k=k)
+    with map_for_names(asked, root=root, cache=cache, budget=budget, offline=offline) as ctx:
+        lines = propose(asked, start_m, end_m, asker, k=k, ctx=ctx, report=report)
     if not lines:
         cut, _ = stretch_of(stored.route, start_m, end_m)
         router.route([LatLon(lat=p.lat, lon=p.lon) for p in (cut.points[0], cut.points[-1])])

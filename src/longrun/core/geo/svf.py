@@ -5,12 +5,11 @@ join: walk the tiles, cast from the route points each tile owns, and assemble on
 `(n_points, n_azimuths)` horizon array for the route — which is what `sun_exposure` needs
 for direct sun and, through `sky_view_factor`, for diffuse.
 
-**No COG tile cache, and that is a decision rather than an omission.** Scope 5 specifies
-sky view factor "cached as COG tiles keyed by tile ID", and its stated reason is cost:
-region-wide SVF is 10⁹–10¹⁰ pixels for a metro area. ADR 0003 measured the per-corridor
-cost at 0.46 s for a 100 km route. A cache that saves half a second, in exchange for an
-invalidation problem the moment a canopy vintage or a building footprint changes, is not
-worth having. Recomputing is cheaper than remembering here.
+**Kept per point, not as COG tiles.** Scope 5 specifies sky view factor "cached as COG tiles
+keyed by tile ID", computed on first use. ADR 0003 dropped the cache on a cost of 0.46 s for
+100 km, which was the arithmetic alone; reading and warping the ground under it is most of a
+minute on a busy machine. `core.geo.skylines` keeps the horizon at each route point, from
+which both halves of shade come, and says why a tile of view factors is the wrong unit.
 
 The corridor is walked once and the horizons are kept; the tiles are not. A horizon array
 for a 100 km route at 72 azimuths is 1000 x 72 floats — half a megabyte — while the tiles
@@ -20,6 +19,7 @@ reason the tile is the unit of work.
 
 from __future__ import annotations
 
+import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -31,7 +31,6 @@ from longrun.core.geo.dsm import (
     BUILDINGS_LAYER,
     CANOPY_LAYER,
     DEM_LAYER,
-    LayerContribution,
     accumulate_coverage,
     build_tile,
     cell_for,
@@ -39,13 +38,14 @@ from longrun.core.geo.dsm import (
     tile_specs,
 )
 from longrun.core.geo.raycast import LADDER, horizon_profile, sky_view_factor
+from longrun.core.geo.skylines import Skyline, source_key
 
 if TYPE_CHECKING:  # pragma: no cover
     from numpy.typing import NDArray
 
-    from longrun.core.geo.dsm import DsmCoverage, TileSpec
+    from longrun.core.geo.dsm import DsmCoverage, LayerContribution, TileSpec
     from longrun.core.geo.raycast import RaycastSettings
-    from longrun.core.models.context import ScorerContext
+    from longrun.core.models.context import Budget, ScorerContext
     from longrun.core.models.geometry import Route
 
 
@@ -55,6 +55,12 @@ MOSTLY_CAST = 0.75
 
 #: Tiles built at once.
 TILE_THREADS = 6
+
+#: The share of the plan's time that casting has to be done by, and the least it is given
+#: however late it starts. Shade can fail no route, and what runs after it can (scope 8.3): an
+#: 86 km route through San Francisco spent 499 s here and thirteen scorers never ran.
+SHADE_DONE_BY = 0.6
+SHADE_AT_LEAST = 0.1
 
 
 @dataclass(frozen=True)
@@ -66,6 +72,9 @@ class CorridorHorizons:
     support: NDArray[np.float64]
     coverage: DsmCoverage
     settings: RaycastSettings
+    #: Points nobody cast for, because the plan's time was going. Their horizon reads as open
+    #: sky, which is a guess and not a measurement: a caller must leave them out of any figure.
+    uncast: NDArray[np.bool_]
 
     @property
     def azimuths(self) -> int:
@@ -128,8 +137,13 @@ def corridor_horizons(
     count = len(route.points)
     horizons = np.zeros((count, config.azimuths), dtype=np.float64)
     support = np.zeros(count, dtype=np.float64)
+    uncast = np.zeros(count, dtype=np.bool_)
 
     held = skylines.setdefault((config, cell_m, layers), {})
+    store = ctx.skylines
+    source = None if store is None else source_key(ctx, config, cell_m, layers)
+    if store is not None and source is not None:
+        held.update(store.read(source, [key for key in keys if key not in held]))
     fresh = [index for index, key in enumerate(keys) if key not in held]
     if fresh:
         began = ctx.budget.elapsed_s
@@ -139,32 +153,56 @@ def corridor_horizons(
         # more than half of what was being warped.
         specs = tile_specs(wanted, cell_m=cell_m, settings=config, corridor_m=0.0)
 
-        def cast(spec: TileSpec) -> list[_Skyline]:
+        stop_at = _cast_until(ctx.budget)
+        # Under way before the clock is looked at, so there is always a part that was measured.
+        first = {spec.index for spec in specs[:TILE_THREADS]}
+
+        def cast(spec: TileSpec) -> list[Skyline] | None:
+            if spec.index not in first and ctx.budget.elapsed_s > stop_at:
+                return None
             tile = build_tile(spec, wanted, ctx, layers=layers)
             rows, cols = tile_rows_cols(spec, wanted)
             skyline = horizon_profile(tile.surface, tile.cell_m, rows, cols, config)
             # How much of each sample's surroundings the tile actually knew. A point whose
             # neighbourhood is half nodata has a horizon built partly from ground never seen.
             known = float(tile.valid.mean())
-            return [_Skyline(horizon, known, tile.contributions) for horizon in skyline]
+            if source is not None:
+                # As the store will hand it back, so a plan and its refresh read one shade.
+                skyline = skyline.astype(np.float32).astype(np.float64)
+            return [Skyline(horizon, known, tile.contributions) for horizon in skyline]
 
         # Reading and warping rasters is nine tenths of this and GDAL does it outside the
         # interpreter lock. A tile lives only as long as its own cast, so what is resident is
         # one tile per thread whatever the route's length (ADR 0003).
         with ThreadPoolExecutor(max_workers=TILE_THREADS) as pool:
             for spec, cast_here in zip(specs, pool.map(cast, specs), strict=True):
-                for index, skyline in zip(spec.point_indices, cast_here, strict=True):
-                    held[keys[fresh[index]]] = skyline
+                for position, index in enumerate(spec.point_indices):
+                    # None is remembered too: what this plan had no time for it does not
+                    # start on again for the next scorer that asks.
+                    held[keys[fresh[index]]] = None if cast_here is None else cast_here[position]
+        if store is not None and source is not None:
+            cast_now = {keys[index]: held[keys[index]] for index in fresh}
+            store.write(source, {key: each for key, each in cast_now.items() if each is not None})
         ctx.budget.held_s += ctx.budget.elapsed_s - began
 
     contributions: list[LayerContribution] = []
     tiles: set[int] = set()
     for index, key in enumerate(keys):
         found = held[key]
+        if found is None:
+            uncast[index] = True
+            continue
         horizons[index], support[index] = found.horizon, found.support
         if id(found.contributions) not in tiles:
             tiles.add(id(found.contributions))
             contributions.extend(found.contributions)
+
+    if uncast.any():
+        done = float(1.0 - uncast.mean())
+        ctx.budget.note(
+            f"shade worked out for {done:.0%} of the route: the rest was left so that what can "
+            "fail a route still ran"
+        )
 
     return CorridorHorizons(
         horizons=horizons,
@@ -172,16 +210,22 @@ def corridor_horizons(
         support=support,
         coverage=accumulate_coverage(len(tiles), contributions, cell_m),
         settings=config,
+        uncast=uncast,
     )
 
 
-@dataclass(frozen=True)
-class _Skyline:
-    """One point's horizon, and the tile it was cast in."""
-
-    horizon: NDArray[np.float64]
-    support: float
-    contributions: tuple[LayerContribution, ...]
+def _cast_until(budget: Budget) -> float:
+    """The plan's elapsed second after which no further tile is begun."""
+    if budget.latency_budget_s is None:
+        return math.inf
+    if budget.reserve_s:
+        # A detour. Few of its tiles are new, and it is dropped whole if time runs out.
+        return budget.latency_budget_s - budget.reserve_s
+    share = max(
+        SHADE_DONE_BY * budget.latency_budget_s,
+        budget.elapsed_s + SHADE_AT_LEAST * budget.latency_budget_s,
+    )
+    return min(share, budget.latency_budget_s)
 
 
 #: Skylines already cast, per raster store - so per plan - and settings. A skyline belongs to
@@ -189,7 +233,8 @@ class _Skyline:
 #: candidate in the loop differs from the route it would replace by a few hundred points out
 #: of thousands (ADR 0090). A hundred kilometres is three thousand points of 72 numbers.
 _HELD: WeakKeyDictionary[
-    Any, dict[tuple[RaycastSettings, float, tuple[str, ...]], dict[tuple[float, float], _Skyline]]
+    Any,
+    dict[tuple[RaycastSettings, float, tuple[str, ...]], dict[tuple[float, float], Skyline | None]],
 ] = WeakKeyDictionary()
 
 

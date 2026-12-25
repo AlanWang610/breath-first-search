@@ -53,17 +53,20 @@ from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavaila
 from longrun.core.routing.detour import detour_area, detour_waypoints, round_coordinates
 from longrun.core.routing.graphhopper import (
     FOOT_PROFILE,
+    TIMEOUT_S,
     WAY_ID_DETAIL,
     DriveLeg,
     cue_sheet_of,
     drive_body,
     legs_of,
+    lines_of,
     no_route,
     path_to_route,
     route_body,
     summaries_of,
     summary_details,
 )
+from longrun.core.routing.pieces import requests_for
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache
@@ -135,6 +138,24 @@ def _rounded(waypoints: list[LatLon]) -> list[list[float]]:
     ]
 
 
+#: What a request is given to answer when the plan's time is all but gone.
+LEAST_WAIT_S = 5.0
+
+#: How long the line itself is waited for, and the most of what is left it may use. Every other
+#: request improves a plan and this one is the plan: the same 80 km search over a 9-county graph
+#: answered in 3 s and in 42 s on one afternoon, and giving up at thirty lost the plan.
+LINE_WAIT_S = 75.0
+LINE_SHARE = 0.5
+
+
+class _Unmatched(Exception):
+    """A match that named no way, from a router that cannot say why (`match_ids`).
+
+    `map_match` answers with the line it was given when it fails, and that answer was filed as
+    the graph's - so one timeout left a line without its ways in every later plan.
+    """
+
+
 class CachedRouter:
     """Wraps any `Router`, recording what it answered and charging what it cost."""
 
@@ -172,7 +193,8 @@ class CachedRouter:
         body = route_body(
             waypoints, profile, avoid_polygons, custom_model, details=(WAY_ID_DETAIL,)
         )
-        paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))
+        wait_s = max(TIMEOUT_S, min(LINE_WAIT_S, LINE_SHARE * self.budget.time_left_s))
+        paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints, wait_s))
         return path_to_route(paths[0], route_id="generated")
 
     def route_cues(
@@ -266,7 +288,7 @@ class CachedRouter:
             paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))
         except (RouterUnavailable, NoRouteError):
             return []
-        return [path_to_route(path, route_id=f"alt-{i}") for i, path in enumerate(paths)]
+        return lines_of(paths, "alt")
 
     def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
         """Matching is cached on the track's geometry, not on its GPX serialisation.
@@ -284,11 +306,14 @@ class CachedRouter:
 
         # An outage and another city's router leave a track as unmatched as a track nothing
         # comes near, and recorded they would leave it so for good.
-        ask = getattr(self.inner, "match_ids", self.inner.map_match)
+        tells = getattr(self.inner, "match_ids", None)
+        ask = tells or self.inner.map_match
 
         def producer() -> Any:
-            self.budget.spend_api_call()
+            self._charge(requests=requests_for(track.length_m))
             matched, way_ids = ask(track)
+            if tells is None and not any(way_id is not None for way_id in way_ids):
+                raise _Unmatched
             return {
                 "points": [[p.lon, p.lat] for p in matched.points],
                 "way_ids": list(way_ids),
@@ -296,7 +321,7 @@ class CachedRouter:
 
         try:
             payload = self._fetch(MATCH_TOOL, args, producer)
-        except RouterUnavailable:
+        except (RouterUnavailable, _Unmatched):
             return track, [None] * len(track.points)
         points = payload.get("points") or []
         if len(points) < 2:
@@ -327,7 +352,7 @@ class CachedRouter:
         }
 
         def producer() -> Any:
-            self.budget.spend_api_call()
+            self._charge(requests=requests_for(track.length_m))
             path = self.inner.match_path(track)
             return {key: path[key] for key in ("points", "instructions") if key in path}
 
@@ -345,9 +370,22 @@ class CachedRouter:
 
     # -- the one door ----------------------------------------------------------
 
-    def inner_paths(self, body: dict[str, Any], waypoints: list[LatLon]) -> list[dict[str, Any]]:
+    def _charge(self, wait_s: float = TIMEOUT_S, *, requests: int = 1) -> None:
+        """What is about to be asked is spent, and given no longer to answer than the plan has left.
+
+        A line that leaves the network can keep a match busy past any limit, and the turns are
+        asked for when the plan is already written: a repair of a line that ran into the bay
+        waited thirty seconds for its way ids and thirty more for its turns.
+        """
+        self.budget.spend_api_call(requests)
+        if hasattr(self.inner, "timeout_s"):
+            self.inner.timeout_s = min(wait_s, max(LEAST_WAIT_S, self.budget.time_left_s))
+
+    def inner_paths(
+        self, body: dict[str, Any], waypoints: list[LatLon], wait_s: float = TIMEOUT_S
+    ) -> list[dict[str, Any]]:
         """Charge the budget, then ask. Spent inside the producer, so a hit is free."""
-        self.budget.spend_api_call()
+        self._charge(wait_s)
         paths = self.inner.paths(body, waypoints)
         return list(paths)
 

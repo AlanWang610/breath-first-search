@@ -4,9 +4,10 @@ Advertised in `cli/__init__.py` since the first commit and built in M10. Argumen
 context and output; the work is `core.plan.refresh.rescore_plan`, which the `refresh_plan`
 MCP tool calls too - one function, two doors.
 
-`--date` is required rather than defaulting to today. A command that reads the wall clock is
-one the golden harness cannot freeze and one whose output is not reproducible, which is scope
-3.3's rule applied to a CLI. "Same date, fresher adapters" is served by passing it again.
+`longrun refresh plan.json`, as scope 10.1 writes it, asks again about the plan's own day and
+hour: the weather and the closures may have changed since. `--date` and `--start` move it. It
+never defaults to today: a command that reads the wall clock is one the golden harness cannot
+freeze, which is scope 3.3's rule applied to a CLI.
 """
 
 from __future__ import annotations
@@ -30,8 +31,12 @@ from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
 
 def refresh(
     plan_path: Path = typer.Argument(..., help="Stored plan (plan.json) to re-score."),
-    date: datetime = typer.Option(..., "--date", formats=["%Y-%m-%d"], help="New run date."),
-    start: str = typer.Option("07:00", "--start", help="Start time, HH:MM."),
+    date: datetime | None = typer.Option(
+        None, "--date", formats=["%Y-%m-%d"], help="New run date. Default: the plan's own."
+    ),
+    start: str | None = typer.Option(
+        None, "--start", help="New start time, HH:MM. Default: the plan's own."
+    ),
     out: Path | None = typer.Option(
         None, "--out", help="Write here instead of over the stored plan."
     ),
@@ -82,9 +87,9 @@ def refresh(
         raise typer.Exit(code=2) from exc
 
     try:
-        hour, _, minute = start.partition(":")
-        at = time_type(int(hour), int(minute or 0))
-        start_at = scored_at(stored, on=date.date(), at=at)
+        hour, _, minute = (start or "").partition(":")
+        at = time_type(int(hour), int(minute or 0)) if start else None
+        start_at = scored_at(stored, on=date.date() if date else None, at=at)
     except ValueError as exc:
         typer.echo(f"error: could not read --start {start!r}; expected HH:MM", err=True)
         raise typer.Exit(code=2) from exc
@@ -151,8 +156,10 @@ def refresh(
     except OutOfTime as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
-    if out:
-        (out.parent / "sheet.md").write_text(render_markdown(refreshed.plan), encoding="utf-8")
+    sheet = destination.parent / "sheet.md"
+    # A sheet beside the plan is the plan's, and it is what gets read on the morning.
+    if out or sheet.exists():
+        sheet.write_text(render_markdown(refreshed.plan), encoding="utf-8", newline="\n")
 
     for line in refreshed.delta.lines():
         typer.echo(line)

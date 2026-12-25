@@ -357,9 +357,21 @@ def record_spend(manifest: Manifest, budget: Budget) -> None:
         + budget.spot_checks_max,
         **({"seconds": budget.latency_budget_s} if budget.latency_budget_s else {}),
     }
-    for note in budget.degradation:
+    for note in (*budget.degradation, *_past_their_age(manifest)):
         if note not in manifest.degradation:
             manifest.degradation.append(note)
+
+
+def _past_their_age(manifest: Manifest) -> list[str]:
+    """A line for each service whose old answers this plan had to go by, with their date."""
+    given: dict[str, list[str]] = {}
+    for call in manifest.tool_calls:
+        if call.as_of is not None:
+            given.setdefault(call.tool, []).append(call.as_of)
+    return [
+        f"{tool} did not answer this time; used what it said on {min(when)[:16]} UTC"
+        for tool, when in sorted(given.items())
+    ]
 
 
 def build_plan(
@@ -371,8 +383,12 @@ def build_plan(
     manifest: Manifest,
     plan_id: str | None = None,
     cues: CueSheet | None = None,
+    warnings: Sequence[str] = (),
 ) -> Plan:
-    """Assemble the stored plan from one pass's output."""
+    """Assemble the stored plan from one pass's output.
+
+    `warnings` are the caller's own, said before what the pass itself could not check.
+    """
     return Plan(
         id=plan_id or f"{scored.route.id}-{uuid.uuid4().hex[:8]}",
         request=request,
@@ -389,6 +405,7 @@ def build_plan(
         pacing_caveats=scored.caveats,
         waypoints=merge_waypoints(scored.results),
         warnings=[
+            *warnings,
             *clock_change(scored.route, scored.etas),
             *explicit_warnings(scored.results, scored.segments, coverage),
         ],

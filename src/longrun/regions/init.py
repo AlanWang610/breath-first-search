@@ -116,6 +116,26 @@ class Derived:
     notes: list[str] = field(default_factory=list)
 
 
+def outside_us(shape: Any, index: Mapping[str, Any]) -> bool:
+    """Whether less than half of a polygon is in the states Geofabrik publishes.
+
+    The terrain, basins, traffic counts, parks and boundaries are all federal, so a region
+    anywhere else would be derived without a word and then fail at the terrain step.
+    """
+    from shapely import unary_union
+    from shapely.geometry import shape as to_shape
+
+    states = [
+        boundary
+        for feature in index.get("features", [])
+        if "us" in str((feature.get("properties") or {}).get("id")).split("/")[:-1]
+        and feature.get("geometry")
+        and (boundary := to_shape(feature["geometry"])).intersects(shape)
+    ]
+    inside = unary_union(states).intersection(shape).area if states else 0.0
+    return bool(inside < shape.area / 2)
+
+
 def choose_extracts(
     shape: Any, index: Mapping[str, Any], *, most: int = MOST_PARTS
 ) -> list[Extract]:

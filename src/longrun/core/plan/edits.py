@@ -36,6 +36,7 @@ from longrun.core.routing.base import NoRouteError
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import date as date_type
 
+    from longrun.core.models.context import ScorerContext
     from longrun.core.models.plan import Plan
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.routing.base import CostingModel, Router
@@ -491,7 +492,9 @@ def _cut(
     return [_at(points, from_m), *inside, _at(points, to_m)]
 
 
-def _run_along(path: Sequence[RoutePoint], line: Sequence[RoutePoint]) -> tuple[float, float]:
+def _run_along(
+    path: Sequence[RoutePoint], line: Sequence[RoutePoint], near_m: float = RETRACE_M
+) -> tuple[float, float]:
     """How far `path` runs along `line` from where both begin: metres of each, or zeros.
 
     A router puts a pin on the nearest path it may use, so with the street closed there the
@@ -499,7 +502,7 @@ def _run_along(path: Sequence[RoutePoint], line: Sequence[RoutePoint]) -> tuple[
     or the line went to the pin and back for nothing.
 
     In step, so two lines that meet again later are not one run. The end is the last place
-    they were truly together: a side street is still within `RETRACE_M` of the corner for the
+    they were truly together: a side street is still within `near_m` of the corner for the
     first few metres of it.
     """
     if len(line) < 2:
@@ -515,13 +518,13 @@ def _run_along(path: Sequence[RoutePoint], line: Sequence[RoutePoint]) -> tuple[
         window = range(at, min(at + 4, len(b)))
         gaps = [haversine_m(*a[i], *b[j]) for j in window]
         best = min(gaps)
-        if best > RETRACE_M:
+        if best > near_m:
             break
         at = window[gaps.index(best)]
         last = (i, at)
         if best <= RETRACE_EVERY_M / 2:
             exact = last
-    if last[0] - exact[0] <= 2 * RETRACE_M / RETRACE_EVERY_M:
+    if last[0] - exact[0] <= 2 * near_m / RETRACE_EVERY_M:
         last = exact
     if last[0] * RETRACE_EVERY_M <= RETRACE_M or last[1] == first[1]:
         last = first
@@ -541,7 +544,7 @@ def _every(points: Sequence[RoutePoint]) -> list[tuple[float, float]]:
     return list(zip(lat.tolist(), lon.tolist(), strict=True))
 
 
-def carrier(plan: Plan) -> Scratchpad:
+def carrier(plan: Plan, ctx: ScorerContext | None = None) -> Scratchpad:
     """A scratchpad to redraw a stored plan through, carrying the vector its line was drawn with.
 
     `Plan` stores no `RoutingPolicy` - only the scratchpad does - so a redraw from a stored
@@ -557,10 +560,12 @@ def carrier(plan: Plan) -> Scratchpad:
     M24 - has nothing to carry and is drawn neutral; `drawn_with(None)` says so in the same
     words a neutral plan's sheet uses.
 
-    The avoid areas are the request's: `redraw` adds them itself, and an area resolved from a
-    name was never stored on the plan to be carried.
+    The avoid areas are the request's, and an area resolved from a name was never stored on
+    the plan to be carried. So the names are looked up again in `ctx`: a caller with a plan
+    that names any and no context gets a policy whose notes say they are not honoured, where it
+    used to get a line drawn down the street the runner had asked to stay off.
     """
-    from longrun.core.models.routing import RoutingPolicy
+    from longrun.core.plan.avoided import policy_for
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.routing.custom_model import costing, drawn_with
 
@@ -571,7 +576,7 @@ def carrier(plan: Plan) -> Scratchpad:
         request=plan.request,
         route=plan.route,
         profile=plan.profile,
-        policy=RoutingPolicy(custom_model=dict(model) if model else None),
+        policy=policy_for(plan.request, model, ctx, plan.route),
     )
 
 
@@ -594,6 +599,7 @@ def redraw(
     router: Router,
     *,
     custom_model: CostingModel | None = None,
+    ctx: ScorerContext | None = None,
 ) -> Route:
     """The request's current waypoints, drawn again. Scope 10.3's add-a-via and avoid-polygon.
 
@@ -616,7 +622,13 @@ def redraw(
     a policy applies to *a line*, and this draws a whole new line under one set of areas
     rather than leaving half of it drawn without them. Deduplicated on the serialised area
     so that a polygon already resolved into the policy is not sent twice.
+
+    **A street named is stayed off as the first line stayed off it** (`draw_staying_off`):
+    opened where it shuts in a point of the run, and looked up in `ctx` along a line that went
+    further. `pad.policy` is left as the line was drawn, with what the plan has to say of it.
     """
+    from longrun.core.plan.avoided import draw_staying_off, price_avoiding
+
     request = pad.request
     through: list[LatLon] = list(request.via)
     for point in request.shape_via:
@@ -624,22 +636,28 @@ def redraw(
         through, _ = insert_via(through, point, pad.route)
     areas = avoid_areas(pad)
 
-    costing = custom_model if custom_model is not None else pad.policy.custom_model
+    if custom_model is not None:
+        pad.policy = pad.policy.model_copy(update={"custom_model": dict(custom_model)})
+    pad.policy = pad.policy.model_copy(update={"avoid_polygons": areas})
 
-    def draw(via: list[LatLon]) -> Route:
-        asked = request.model_copy(update={"via": via})
-        return router.route(
-            redraw_waypoints(asked, pad.route), avoid_polygons=areas or None, custom_model=costing
-        )
+    def points(via: list[LatLon]) -> list[LatLon]:
+        return redraw_waypoints(request.model_copy(update={"via": via}), pad.route)
 
-    try:
-        drawn = draw(through)
-    except NoRouteError:
-        if not request.shape_via:
-            raise
-        # A shaping point is the planner's own, so one the runner has just closed off gives
-        # way. Their points never do.
-        drawn = draw(list(request.via))
+    def draw(via: list[LatLon], under: list[dict[str, Any]] | None) -> Route:
+        return router.route(points(via), avoid_polygons=under, custom_model=pad.policy.costing())
+
+    def shaped(under: list[dict[str, Any]] | None) -> Route:
+        try:
+            return draw(through, under)
+        except NoRouteError:
+            if not request.shape_via:
+                raise
+            # A shaping point is the planner's own, so one the runner has just closed off gives
+            # way. Their points never do.
+            return draw(list(request.via), under)
+
+    drawn = draw_staying_off(pad, shaped, ctx)
+    price_avoiding(pad, router, drawn, points(list(request.via)))
     return drawn.model_copy(
         update={"id": pad.route.id if pad.route else drawn.id, "source": "edited"}
     )

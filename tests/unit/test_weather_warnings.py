@@ -69,6 +69,7 @@ def _ctx(tmp: Path, **more: Any) -> ScorerContext:
         coverage=CoverageManifest(),
         profile=load_defaults(),
         budget=Budget(),
+        made_on=more.pop("made_on", None),
     )
 
 
@@ -269,14 +270,110 @@ def test_nws_is_asked_about_the_place_and_not_about_when_it_was_sent(
     assert seen and all(set(params) == {"point"} for params in seen)
 
 
-def test_an_answer_is_good_for_the_day_it_was_given(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+TODAY = datetime.now().date()
+
+
+def _about(day: date, *said: dict[str, Any]) -> dict[str, Any]:
+    """In force all of that day."""
+    hours = {"onset": f"{day}T00:00:00-07:00", "ends": f"{day}T23:59:00-07:00"}
+    return _payload(*({**each, **hours} for each in said))
+
+
+def _aged(cache: SqliteCache, minutes: int) -> None:
+    cache._conn.execute("UPDATE cache SET stored_at = datetime('now', ?)", (f"-{minutes} minutes",))
+
+
+@pytest.mark.parametrize("ahead", [0, 1])
+def test_no_warning_is_believed_for_half_an_hour(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ahead: int
 ) -> None:
-    """A plan made on Friday for Saturday asks again on Saturday morning."""
+    """NWS can issue one at any minute, and what it said this morning is not this evening's."""
+    day = TODAY + timedelta(days=ahead)
     cache = SqliteCache(tmp_path / "c.sqlite")
     _asked(monkeypatch, _payload())
-    assert not _events(alerts.route_alerts(ROUTE, _ctx(tmp_path, cache=cache), DAY))
-    seen = _asked(monkeypatch, _payload(_said()))
-    assert not _events(alerts.route_alerts(ROUTE, _ctx(tmp_path, cache=cache), DAY)) and not seen
-    on_the_day = _ctx(tmp_path, cache=cache, now=START)
-    assert _events(alerts.route_alerts(ROUTE, on_the_day, DAY)) == ["Flood Warning"]
+    assert not _events(alerts.route_alerts(ROUTE, _ctx(tmp_path, cache=cache, made_on=TODAY), day))
+
+    _aged(cache, 20)
+    seen = _asked(monkeypatch, _about(day, _said()))
+    assert (
+        not _events(alerts.route_alerts(ROUTE, _ctx(tmp_path, cache=cache, made_on=TODAY), day))
+        and not seen
+    )
+
+    _aged(cache, 31)
+    found = alerts.route_alerts(ROUTE, _ctx(tmp_path, cache=cache, made_on=TODAY), day)
+    assert seen and _events(found) == ["Flood Warning"] and found.answered
+
+
+@pytest.mark.parametrize("said", [(), ("Flood Warning",)])
+def test_an_old_answer_nobody_will_renew_is_no_all_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, said: tuple[str, ...]
+) -> None:
+    """What it warned of still stands. That there was nothing to warn of does not."""
+    from longrun.core.models.plan import PlanRequest
+
+    cache = SqliteCache(tmp_path / "c.sqlite")
+    _asked(monkeypatch, _about(TODAY, *(_said(event) for event in said)))
+    alerts.route_alerts(ROUTE, _ctx(tmp_path, cache=cache, made_on=TODAY), TODAY)
+    _aged(cache, 31)
+
+    def down(*_: Any) -> Any:
+        raise TimeoutError("no answer")
+
+    monkeypatch.setattr(alerts, "_get_json", down)
+    start = datetime.combine(TODAY, datetime.min.time().replace(hour=9))
+    etas = [start + timedelta(seconds=30 * i) for i in range(41)]
+    ctx = _ctx(tmp_path, cache=cache, made_on=TODAY, now=start)
+    [result] = [
+        r for r in run_scorers(ROUTE, SEGMENTS, ctx, etas, only={"hazards"}) if r.name == "hazards"
+    ]
+    report = gpx_verify(
+        ROUTE,
+        PlanRequest(mode="repair", date=TODAY),
+        segments=SEGMENTS,
+        results=[result],
+        etas=etas,
+    )
+    check = next(c for c in report.results if c.number == 12)
+    [entry] = [e for e in result.coverage if e.source == "nws_alerts"]
+    assert not entry.checked
+    assert "NWS did not answer again; its last word is from" in str(entry.reason)
+    if said:
+        assert check.status == "failed" and "Flood Warning" in check.offenders[0]
+    else:
+        assert check.status == "skipped" and "did not answer again" in str(check.detail)
+
+
+def test_how_far_ahead_is_counted_from_the_day_the_plan_is_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plan's clock is its start, so a run three weeks out was looked at as today's was."""
+    seen = _asked(monkeypatch, _payload())
+    cache = SqliteCache(tmp_path / "c.sqlite")
+
+    def asked(days_before: int) -> RouteAlerts:
+        made_on = DAY - timedelta(days=days_before)
+        ctx = _ctx(tmp_path, cache=cache, now=START, made_on=made_on)
+        return alerts.route_alerts(ROUTE, ctx, DAY)
+
+    far = asked(21)
+    assert far.beyond_horizon and not far.answered and not seen
+    near = asked(3)
+    assert near.answered and seen
+
+
+def test_a_plan_made_online_knows_what_day_it_is_made(tmp_path: Path) -> None:
+    from longrun.core.models.plan import SnapshotPins
+    from longrun.runtime import open_context
+
+    for offline, made_on in ((False, TODAY), (True, None)):
+        with open_context(
+            route=ROUTE,
+            root=tmp_path,
+            snapshot=SnapshotPins(),
+            start_at=START,
+            profile=load_defaults(),
+            offline=offline,
+            cache_path=tmp_path / "c.sqlite",
+        ) as ctx:
+            assert ctx.made_on == made_on

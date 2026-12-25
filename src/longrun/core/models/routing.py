@@ -49,6 +49,14 @@ class RoutingPolicy(BaseModel):
     #: silently.
     notes: list[str] = Field(default_factory=list)
 
+    #: What staying off the named places cost, when it was more than the runner accepts for a
+    #: detour. Known only when the opening line is drawn, and said on the plan.
+    avoiding_cost: str | None = None
+
+    #: Which of the streets to stay off had to be opened for there to be a line at all, and
+    #: how far. Said on the plan, like the cost.
+    opened: str | None = None
+
     @property
     def areas(self) -> list[dict[str, Any]] | None:
         """The avoid list in the shape the router protocol takes: `None` when empty."""
@@ -105,6 +113,10 @@ class Cue(BaseModel):
     #: `None` is *unknown*, not *unnamed* - scope 12's rule. An unnamed way and a way whose
     #: name the extract does not carry are different facts.
     street_name: str | None = None
+    #: What an unnamed way is, as somebody standing there would say it: "sidewalk along State
+    #: Line Road". From the map and not the router (`core.plan.unnamed`), and None where the map
+    #: was not read or does not say.
+    way: str | None = None
     lat: float = 0.0
     lon: float = 0.0
     #: Metres from this cue to the next, as the engine measured this instruction's span.
@@ -121,13 +133,18 @@ class Cue(BaseModel):
 #: this a scorer rather than a decoder.
 AMBIGUOUS_GAP_M = 25.0
 
+#: A `Cue.way` that says what a way is and still not which one.
+UNNAMED_STREET = "unnamed street"
+
 
 def flag_ambiguity(cues: list[Cue]) -> list[Cue]:
-    """Scope 7.2's ambiguity flags: an unnamed way, and two turns too close to separate."""
+    """Scope 7.2's ambiguity flags: a way nothing identifies, and two turns too close to
+    separate."""
     out: list[Cue] = []
     for index, cue in enumerate(cues):
         reasons: list[str] = []
-        if cue.street_name is None and cue.manoeuvre not in ("arrive", "arrive at via point"):
+        told = cue.street_name or (cue.way if cue.way != UNNAMED_STREET else None)
+        if told is None and cue.manoeuvre not in ("arrive", "arrive at via point"):
             reasons.append("the way carries no name")
         if index + 1 < len(cues):
             gap = cues[index + 1].cum_dist_m - cue.cum_dist_m

@@ -37,11 +37,13 @@ def _heat(values: list[float | None]) -> list[ScorerResult]:
     ]
 
 
-def _flags(marks: list[float], wbgt: list[float | None]) -> list[Any]:
+def _flags(
+    marks: list[float], wbgt: list[float | None], food: list[float] | None = None
+) -> list[Any]:
     gaps = _gaps(marks, 300.0, _wbgt_by_minute(_heat(wbgt), SEGMENTS, ETAS))
     result = ScorerResult(name="resupply_schedule")
     limits = {"water_max": 90.0, "water_hard": DRY_GAP_HARD_MIN, "toilet_max": 120.0}
-    _flag_gaps(result, ROUTE, SEGMENTS, ETAS, gaps, [], **limits)
+    _flag_gaps(result, ROUTE, SEGMENTS, ETAS, gaps, [], food or [], **limits)
     return result.flags
 
 
@@ -114,3 +116,12 @@ def test_a_runner_who_tolerates_no_dry_gap_is_told_of_every_one(
     dry = [f for f in result.flags if f.reason_code.startswith("dry_gap")]
     # Four hours to the one fountain and one after it: a floor broken, and a tolerance.
     assert [f.kind for f in dry] == [FlagKind.HARD, FlagKind.SOFT]
+
+
+def test_a_gap_with_shops_in_it_says_so_and_is_no_shorter_for_it() -> None:
+    """Ten hours "without open water" past a shop every half hour is not a desert."""
+    cool: list[float | None] = [10.0] * 10
+    bare, shops = _flags([], cool), _flags([], cool, food=[60.0, 100.0, 240.0])
+    assert "selling food" not in bare[0].detail
+    assert shops[0].detail.endswith("; 3 places selling food on the way, at most 140 min apart")
+    assert [(f.kind, f.severity) for f in shops] == [(f.kind, f.severity) for f in bare]

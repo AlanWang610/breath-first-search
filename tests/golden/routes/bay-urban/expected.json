@@ -87,87 +87,6 @@
       "vintage": "2026-09-04"
     },
     {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "urgent_care",
-      "reason": "no places layer: urgent care near the route not established",
-      "source": "places",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "services",
-      "reason": null,
-      "source": "nodes",
-      "tier": null,
-      "vintage": "2026-09-04"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "park_boundaries",
-      "reason": null,
-      "source": "parks",
-      "tier": null,
-      "vintage": "padus-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "forecast",
-      "reason": "2 of 2 sites along the route",
-      "source": "open_meteo",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": "332 footprint read(s) across tiles carried no height and were not raised",
-      "source": "overture",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": "no canopy raster in this store",
-      "source": "canopy",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": null,
-      "source": "3dep",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "solar_geometry",
-      "reason": "UTC offset -7 h, zone America/Los_Angeles",
-      "source": "pvlib",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "forecast",
-      "reason": "2 of 2 sites along the route",
-      "source": "open_meteo",
-      "tier": null,
-      "vintage": null
-    },
-    {
       "checked": true,
       "jurisdiction": null,
       "kind": "lit_tags",
@@ -184,51 +103,6 @@
       "source": "pvlib",
       "tier": null,
       "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "air_quality",
-      "reason": "2 of 2 sites, modelled (CAMS) rather than measured",
-      "source": "open_meteo",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "aqi_forecast",
-      "reason": "forecast for San Francisco, CA: AQI 44, Good; data from Bay Area Air District",
-      "source": "airnow",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "pm2_5_observed",
-      "reason": "nearest monitor, up to 6.0 ug/m3 at 2026-09-13 03:00 UTC; preliminary, not a forecast",
-      "source": "airnow",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "pm2_5_observed",
-      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
-      "source": "purpleair",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "opening_hours",
-      "reason": null,
-      "source": "nodes",
-      "tier": null,
-      "vintage": "2026-09-04"
     },
     {
       "checked": true,
@@ -373,6 +247,132 @@
       "source": "access_hours",
       "tier": null,
       "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "urgent_care",
+      "reason": "no places layer: urgent care near the route not established",
+      "source": "places",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "services",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-09-04"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "park_boundaries",
+      "reason": null,
+      "source": "parks",
+      "tier": null,
+      "vintage": "padus-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "forecast",
+      "reason": "2 of 2 sites along the route",
+      "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "332 footprint read(s) across tiles carried no height and were not raised",
+      "source": "overture",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "no canopy raster in this store",
+      "source": "canopy",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": null,
+      "source": "3dep",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "solar_geometry",
+      "reason": "UTC offset -7 h, zone America/Los_Angeles",
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "forecast",
+      "reason": "2 of 2 sites along the route",
+      "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "air_quality",
+      "reason": "2 of 2 sites, modelled (CAMS) rather than measured",
+      "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "aqi_forecast",
+      "reason": "forecast for San Francisco, CA: AQI 44, Good; data from Bay Area Air District",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "nearest monitor, up to 6.0 ug/m3 at 2026-09-13 03:00 UTC; preliminary, not a forecast",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
+      "source": "purpleair",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "opening_hours",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-09-04"
     },
     {
       "checked": true,
@@ -529,7 +529,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "fe41c54a2e8a81ce5209944232a3066be4e0fc18b6268bbb5f5849a6d09c03a8",
+  "measurements_sha256": "7b9c7cd8301c580880f95973f984af03c6d8c42408531bb4af0cfe480a3937c4",
   "pacing": {
     "duration_s": 795.6,
     "finish": "2026-09-12T17:43:15"
@@ -920,15 +920,16 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 29,
+      "measured_segments": 10,
       "summary": {
+        "car_parks_in_reach": 28,
         "largest_gap_m": 478.7,
-        "meet_points": 28,
+        "meet_points": 9,
         "reach_m": 400.0,
         "road_access_checked": true
       },
       "waypoints": {
-        "crew": 28
+        "crew": 9
       },
       "worst": []
     },
@@ -1430,7 +1431,7 @@
   "waypoints": {
     "by_kind": {
       "bailout": 1,
-      "crew": 28,
+      "crew": 9,
       "food": 39,
       "hazard": 1,
       "toilet": 15,
@@ -1438,12 +1439,12 @@
     },
     "by_scorer": {
       "bailouts": 1,
-      "crew_points": 28,
+      "crew_points": 9,
       "hazards": 1,
       "resupply_schedule": 58,
       "services_along": 5
     },
     "max_offset_m": 423.1,
-    "total": 93
+    "total": 74
   }
 }

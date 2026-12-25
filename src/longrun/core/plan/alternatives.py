@@ -26,16 +26,19 @@ from collections.abc import Callable, Collection, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
 from longrun.core.geo.gpx import normalize
-from longrun.core.models.geometry import Route
+from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.measurement import ScorerResult, Tier
 from longrun.core.plan.arbitrate import Candidate, score_candidate
+from longrun.core.plan.avoided import open_if_shut
 from longrun.core.plan.edits import avoid_areas, carrier, scored_at, splice
 from longrun.core.plan.refresh import rescore_plan, unreached
+from longrun.core.routing.avoid import not_honoured
+from longrun.core.routing.base import NoRouteError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, index_at_distance
 from longrun.core.scorers.kept import renewed, went_silent
 from longrun.core.scorers.registry import SCORERS, closure
@@ -145,11 +148,22 @@ def stretch_of(route: Route, start_m: float, end_m: float) -> tuple[Route, float
 
 
 def propose(
-    stored: Plan, start_m: float, end_m: float, router: Router, *, k: int = DEFAULT_K
+    stored: Plan,
+    start_m: float,
+    end_m: float,
+    router: Router,
+    *,
+    k: int = DEFAULT_K,
+    ctx: ScorerContext | None = None,
+    report: Callable[[str], object] = lambda _message: None,
 ) -> list[StretchLine]:
     """Up to `k` other lines past `start_m`-`end_m`, drawn with the plan's own vector.
 
-    The avoid areas are the ones a redraw would use, so an area the runner drew still holds.
+    The avoid areas are the ones a redraw would use, so an area the runner drew still holds, and
+    a street they named is looked up in `ctx` and stayed off. One that shuts in a point of the
+    run is opened near it, as it is for the line itself (`open_if_shut`), and never further: the
+    line there is stands when nothing else stays off the street. `report` is told of a name that
+    could not be kept off, and of a street that was opened.
     """
     if end_m <= start_m:
         raise ValueError("a stretch must have positive length")
@@ -157,15 +171,34 @@ def propose(
         raise ValueError(
             f"the stretch starts at {start_m:.0f} m of a {stored.route.length_m:.0f} m route"
         )
-    pad = carrier(stored)
+    pad = carrier(stored, ctx)
     cut, offset_m = stretch_of(stored.route, start_m, end_m)
-    found = router.alternatives(
-        cut,
-        (start_m - offset_m, min(end_m - offset_m, cut.length_m)),
-        k=k,
-        avoid_polygons=avoid_areas(pad) or None,
-        custom_model=pad.policy.custom_model,
-    )
+    ends = [LatLon(lat=p.lat, lon=p.lon) for p in (cut.points[0], cut.points[-1])]
+    for name in stored.request.avoid_names:
+        if text := not_honoured(name, pad.policy):
+            report(text)
+
+    def others(areas: list[dict[str, Any]] | None) -> list[Route]:
+        drawn = router.alternatives(
+            cut,
+            (start_m - offset_m, min(end_m - offset_m, cut.length_m)),
+            k=k,
+            avoid_polygons=areas,
+            custom_model=pad.policy.costing(),
+        )
+        if not drawn:
+            raise NoRouteError(ends[0], ends[1])
+        return drawn
+
+    request = stored.request
+    points = [p for p in (request.start, *request.via, request.end) if p is not None]
+    kept = pad.policy.model_copy(update={"avoid_polygons": avoid_areas(pad)})
+    try:
+        found, policy = open_if_shut(kept, points or ends, others, all_along=False)
+    except NoRouteError:
+        return []
+    if policy.opened:
+        report(policy.opened)
     out: list[StretchLine] = []
     for candidate in found:
         line = _where_it_differs(cut, candidate, offset_m, stored.route.length_m)

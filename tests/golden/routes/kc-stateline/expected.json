@@ -87,87 +87,6 @@
       "vintage": "2026-09-11"
     },
     {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "urgent_care",
-      "reason": "no places layer: urgent care near the route not established",
-      "source": "places",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "services",
-      "reason": null,
-      "source": "nodes",
-      "tier": null,
-      "vintage": "2026-09-11"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "park_boundaries",
-      "reason": null,
-      "source": "parks",
-      "tier": null,
-      "vintage": "padus-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "forecast",
-      "reason": "2 of 2 sites along the route",
-      "source": "open_meteo",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": "no buildings layer in this store",
-      "source": "overture",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": "no canopy raster in this store",
-      "source": "canopy",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": null,
-      "source": "3dep",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "solar_geometry",
-      "reason": "UTC offset -5 h, stated",
-      "source": "pvlib",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "forecast",
-      "reason": "2 of 2 sites along the route",
-      "source": "open_meteo",
-      "tier": null,
-      "vintage": null
-    },
-    {
       "checked": true,
       "jurisdiction": null,
       "kind": "lit_tags",
@@ -184,51 +103,6 @@
       "source": "pvlib",
       "tier": null,
       "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "air_quality",
-      "reason": "2 of 2 sites, modelled (CAMS) rather than measured",
-      "source": "open_meteo",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "aqi_forecast",
-      "reason": "forecast for Kansas City, MO: AQI 49, Good; data from Mid-America Regional Council",
-      "source": "airnow",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "pm2_5_observed",
-      "reason": "nearest monitor, up to 0.7 ug/m3 at 2026-09-16 03:00 UTC; preliminary, not a forecast",
-      "source": "airnow",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "pm2_5_observed",
-      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
-      "source": "purpleair",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "opening_hours",
-      "reason": null,
-      "source": "nodes",
-      "tier": null,
-      "vintage": "2026-09-11"
     },
     {
       "checked": true,
@@ -355,6 +229,132 @@
       "source": "access_hours",
       "tier": null,
       "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "urgent_care",
+      "reason": "no places layer: urgent care near the route not established",
+      "source": "places",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "services",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-09-11"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "park_boundaries",
+      "reason": null,
+      "source": "parks",
+      "tier": null,
+      "vintage": "padus-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "forecast",
+      "reason": "2 of 2 sites along the route",
+      "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "no buildings layer in this store",
+      "source": "overture",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "no canopy raster in this store",
+      "source": "canopy",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": null,
+      "source": "3dep",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "solar_geometry",
+      "reason": "UTC offset -5 h, stated",
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "forecast",
+      "reason": "2 of 2 sites along the route",
+      "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "air_quality",
+      "reason": "2 of 2 sites, modelled (CAMS) rather than measured",
+      "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "aqi_forecast",
+      "reason": "forecast for Kansas City, MO: AQI 49, Good; data from Mid-America Regional Council",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "nearest monitor, up to 0.7 ug/m3 at 2026-09-16 03:00 UTC; preliminary, not a forecast",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
+      "source": "purpleair",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "opening_hours",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-09-11"
     },
     {
       "checked": true,
@@ -493,7 +493,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "064c4e24144a43ba7f2edebadbd23d7ce5b3b7bd884bd1f84d164502d5d90ca1",
+  "measurements_sha256": "8df76197b72190d619a1c6e25336675be31db79dc963cba081b90d242185c568",
   "pacing": {
     "duration_s": 1170.3,
     "finish": "2026-09-15T08:19:30"
@@ -648,15 +648,16 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 113,
+      "measured_segments": 9,
       "summary": {
+        "car_parks_in_reach": 112,
         "largest_gap_m": 1028.0,
-        "meet_points": 112,
+        "meet_points": 8,
         "reach_m": 400.0,
         "road_access_checked": true
       },
       "waypoints": {
-        "crew": 112
+        "crew": 8
       },
       "worst": []
     },
@@ -1089,16 +1090,16 @@
   ],
   "waypoints": {
     "by_kind": {
-      "crew": 112,
+      "crew": 8,
       "food": 33,
       "water": 1
     },
     "by_scorer": {
-      "crew_points": 112,
+      "crew_points": 8,
       "resupply_schedule": 27,
       "services_along": 7
     },
-    "max_offset_m": 386.6,
-    "total": 146
+    "max_offset_m": 305.1,
+    "total": 42
   }
 }

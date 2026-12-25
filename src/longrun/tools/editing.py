@@ -244,9 +244,11 @@ def register(server: Any, settings: ToolSettings) -> None:
 
     @server.tool(name="refresh_plan", description="Scope 7.8: re-score a stored plan.")
     def refresh_plan(
-        plan_path: str, date: str, start: str = "07:00", write: bool = False
+        plan_path: str, date: str | None = None, start: str | None = None, write: bool = False
     ) -> dict[str, Any]:
         """The same function `longrun refresh` calls, so the two cannot drift.
+
+        Without `date` or `start` it asks again about the plan's own.
 
         Re-scores the stored *route* rather than re-drawing it: a refresh answers "is this
         still true today", and re-routing would answer a different question.
@@ -269,8 +271,10 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
 
         stored = Plan.model_validate_json(_Path(plan_path).read_text(encoding="utf-8"))
-        asked = start_of(date, start)
-        start_at = scored_at(stored, on=asked.date(), at=asked.time())
+        asked = start_of(date or stored.request.date.isoformat(), start or "00:00")
+        start_at = scored_at(
+            stored, on=asked.date() if date else None, at=asked.time() if start else None
+        )
         with open_context(
             route=stored.route,
             root=settings.root,

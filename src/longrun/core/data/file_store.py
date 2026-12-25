@@ -24,6 +24,7 @@ import geopandas as gpd
 import numpy as np
 
 from longrun.core.data.base import RasterWindow
+from longrun.core.data.street_names import folded
 from longrun.core.geo.segments import corridor_polygon
 from longrun.core.models.geometry import BBox, Corridor, Route
 
@@ -99,6 +100,24 @@ class FileLayerStore:
 
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._clip("ways", corridor_polygon(corridor))
+
+    def ways_named(self, corridor: Corridor, words: Sequence[Sequence[str]]) -> GeoDataFrame:
+        """The corridor's ways whose name or ref has one of each of `words` in it somewhere."""
+        ways = self.ways_in_corridor(corridor)
+        said = np.full(len(ways), "", dtype=object)
+        for column in ("name", "ref"):
+            if column in ways.columns:
+                said = said + " " + ways[column].fillna("").astype(str).to_numpy(dtype=object)
+        held = [
+            all(any(word in text for word in either) for either in words)
+            for text in map(folded, said)
+        ]
+        return ways[np.array(held, dtype=bool)]
+
+    def ways_beside(self, lines: Any, reach_deg: float) -> GeoDataFrame:
+        frame = self._load("ways")
+        found = frame.sindex.query(lines, predicate="dwithin", distance=reach_deg)[1]
+        return frame.iloc[np.unique(found)]
 
     def points_in_corridor(
         self, corridor: Corridor, kinds: list[str], layer: str = "amenities"
@@ -235,6 +254,20 @@ class FileRasterStore:
             except (RasterioIOError, _OutsideRaster):
                 continue
         return _mosaic(windows)
+
+    def fingerprint(self, layer: str) -> list[list[Any]] | None:
+        """What a layer is read from - path, size, time - or None where it is not a file here.
+
+        For whatever is worked out from a raster and kept: the file is replaced when a region
+        is staged again, and a name alone would not say so.
+        """
+        local = self.root / f"{layer}.tif"
+        files = [local] if local.exists() else list(self.staged.get(layer, ()))
+        try:
+            stats = [(path, path.stat()) for path in files]
+        except OSError:
+            return None
+        return [[str(p.resolve()), s.st_size, s.st_mtime_ns] for p, s in stats] or None
 
     def resolution_m(self, layer: str) -> float | None:
         """Ground resolution in **metres**, recorded in the manifest (1 m vs 10 m 3DEP)."""

@@ -150,3 +150,9 @@ supports that: per-corridor is cheap enough that precomputation buys nothing.
 
 If `start_time_optimizer` turns out to sweep more than ~33 start times, the profile wins on
 performance too, and this ADR's central caveat simply stops mattering.
+
+## Addendum, 2026-12-25: the grid, and what the whole step costs
+
+The surface is built on the grid its rasters have, 2 m where none is finer. The cost measured
+here was the cast, on a surface in memory. On a real corridor nine tenths of the time is
+reading and warping the rasters, so horizons are kept between plans (ADR 0090).

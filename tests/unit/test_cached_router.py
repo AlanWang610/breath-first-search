@@ -22,8 +22,10 @@ import respx
 from longrun.core.data.cache import STATIC_DAY, CacheMiss, SqliteCache, args_hash
 from longrun.core.models.context import Budget
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
-from longrun.core.routing.base import NoRouteError, RouterUnavailable
+from longrun.core.routing.base import NoRouteError, RouterTooSlow, RouterUnavailable
 from longrun.core.routing.cached import (
+    LEAST_WAIT_S,
+    LINE_WAIT_S,
     MATCH_TOOL,
     ROUTE_TOOL,
     CachedRouter,
@@ -363,6 +365,83 @@ def test_turns_along_a_line_are_recorded_under_their_own_key() -> None:
         replay.match_cues(_track())
 
 
+def test_a_match_that_named_no_way_is_an_outage_and_never_a_recording(cache: Any) -> None:
+    """One timeout used to leave a line without its ways in every later plan of it."""
+
+    class _Down(FakeEngine):
+        def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+            self.calls += 1
+            return track, [None] * len(track.points)
+
+    down = _Down()
+    line, ways = CachedRouter(down, cache, Budget(), graph="g").map_match(_track())
+    assert line == _track() and set(ways) == {None}
+
+    up = FakeEngine()
+    _, ways = CachedRouter(up, cache, Budget(), graph="g").map_match(_track())
+    assert up.matches == 1 and any(way is not None for way in ways)
+
+
+def test_a_router_is_waited_for_no_longer_than_the_plan_has_left(cache: Any) -> None:
+    class _Slow(FakeEngine):
+        timeout_s = 30.0
+
+    fresh, late = _Slow(), _Slow()
+    CachedRouter(fresh, cache, Budget(latency_budget_s=180.0), graph="a").map_match(_track())
+    assert fresh.timeout_s == 30.0
+
+    spent = Budget(latency_budget_s=180.0)
+    spent.started_at -= 170.0
+    CachedRouter(late, cache, spent, graph="b").map_match(_track())
+    assert LEAST_WAIT_S <= late.timeout_s <= 10.0
+
+
+def test_the_line_itself_is_waited_for_longer_than_what_improves_it(cache: Any) -> None:
+    """The one request a plan cannot do without: 80 km over a wide graph took 42 s under load."""
+
+    class _Slow(FakeEngine):
+        timeout_s = 30.0
+
+    engine = _Slow()
+    router = CachedRouter(engine, cache, Budget(latency_budget_s=180.0), graph="a")
+    router.route([FERRY, DEYOUNG])
+    assert engine.timeout_s == LINE_WAIT_S
+    router.alternatives(_track(), k=2)
+    assert engine.timeout_s == 30.0
+
+
+class _Answer:
+    status_code = 400
+    text = ""
+
+    def json(self) -> dict[str, Any]:
+        return {"message": "Connection between locations not found"}
+
+
+@pytest.mark.parametrize(
+    ("took_s", "error"), [(0.5, NoRouteError), (12.0, RouterTooSlow)], ids=["no path", "cut off"]
+)
+def test_a_search_cut_off_at_its_limit_is_not_read_as_no_route(
+    took_s: float, error: type[Exception], monkeypatch: pytest.MonkeyPatch, cache: Any
+) -> None:
+    """GraphHopper answers both in the same words, and only one of them may be recorded."""
+    clock = iter([0.0, took_s])
+    sent: list[dict[str, Any]] = []
+
+    def post(url: str, *, json: dict[str, Any], timeout: float) -> _Answer:
+        sent.append({**json, "waited": timeout})
+        return _Answer()
+
+    monkeypatch.setattr("httpx.post", post)
+    monkeypatch.setattr("longrun.core.routing.graphhopper.time.monotonic", lambda: next(clock))
+    body = route_body([FERRY, DEYOUNG])
+    with pytest.raises(error):
+        GraphHopperRouter("http://router.invalid", timeout_s=10.0).paths(body, [FERRY, DEYOUNG])
+    # The server stops when nobody is waiting, and the question it is keyed on is unchanged.
+    assert sent[0]["timeout_ms"] == 10_000 and sent[0]["waited"] > 10.0
+    assert "timeout_ms" not in body
+
+
 def test_what_a_graph_holds_is_recorded_for_that_graph_and_not_for_an_unnamed_one(
     cache: Any,
 ) -> None:
@@ -500,3 +579,23 @@ def test_the_wrong_router_is_named(cache: Any) -> None:
         with pytest.raises(NoRouteError, match=r"router at http://r\.test is another area's"):
             ask()
     assert cache.keys() == []
+
+
+def test_a_long_match_is_charged_for_every_request_it_makes(cache: Any) -> None:
+    points = [RoutePoint(lat=38.0 + i * 0.01, lon=-94.0, cum_dist_m=i * 1112.0) for i in range(41)]
+    budget = Budget()
+    CachedRouter(FakeEngine(), cache, budget, graph="g").map_match(Route(id="t", points=points))
+    assert budget.api_calls_used == 4
+
+
+def test_a_detour_between_two_ends_in_one_place_is_no_detour(cache: Any) -> None:
+    """A line that runs up a street and back can have both ends of a flagged stretch on one
+    spot. The repair of an 80 km GPX died on it."""
+
+    class Engine(FakeEngine):
+        def paths(self, body: dict[str, Any], waypoints: Any) -> list[dict[str, Any]]:
+            here = (-122.4, 37.79)
+            return [_path(here, here), *super().paths(body, waypoints)]
+
+    (found,) = CachedRouter(Engine(), cache, Budget(), graph="a").alternatives(_track())
+    assert found.length_m > 7_000

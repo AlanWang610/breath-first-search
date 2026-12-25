@@ -33,8 +33,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.ddl import EmptyAnswer, ensure, fetched_at, record_vintage
+
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
+    from datetime import datetime
     from pathlib import Path
 
     from geopandas import GeoDataFrame
@@ -440,6 +443,8 @@ def load_frame(
     source_url: str | None = None,
     source: str | None = None,
     replaces: tuple[float, float, float, float] | None = None,
+    as_of: datetime | None = None,
+    record: bool = True,
 ) -> int:
     """Upsert a normalised frame into its table and record the vintage.
 
@@ -455,8 +460,12 @@ def load_frame(
 
     `replaces` is a west, south, east, north box the frame is the source's whole answer for.
     A row meeting it that the frame does not carry has been withdrawn, and is removed: an
-    upsert alone keeps every park and stream that ever was. Never applied to an empty frame,
-    because a service that answered nothing has not said the region is empty.
+    upsert alone keeps every park and stream that ever was. An empty frame over a box that has
+    rows is refused: a service that answered nothing has not said the region is empty.
+
+    `as_of` is when the frame's file was fetched, if it was read from one (`record_vintage`). A
+    source of several files dated by its first would be current with the rest never loaded, so a
+    loader of one says `record=False` and dates the whole when it has it.
     """
     names = [spec.key, *spec.columns, "geom"]
     types = ["text", *spec.columns.values(), "text"]
@@ -465,7 +474,7 @@ def load_frame(
 
     with connection.cursor() as cursor:
         for statement in create_statements(spec):
-            cursor.execute(statement)
+            ensure(cursor, statement)
 
         cursor.execute(f"DROP TABLE IF EXISTS pg_temp.{staging}")
         columns = ", ".join(f"{name} {sql}" for name, sql in spec.columns.items())
@@ -483,6 +492,15 @@ def load_frame(
                     copy.write_row(row)
             written += len(batch)
 
+        if not written and replaces is not None:
+            cursor.execute(
+                f"SELECT EXISTS (SELECT 1 FROM {spec.qualified} t "
+                f"WHERE ST_Intersects(t.geom, ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})))",
+                replaces,
+            )
+            held = cursor.fetchone()
+            if held and held[0]:
+                raise EmptyAnswer(f"{spec.source} answered nothing over a box that has rows")
         if written:
             updates = ", ".join(f"{n} = EXCLUDED.{n}" for n in names if n != spec.key)
             joined = ", ".join(names)
@@ -503,13 +521,16 @@ def load_frame(
                 )
         cursor.execute(f"DROP TABLE IF EXISTS pg_temp.{staging}")
 
-        cursor.execute(
-            "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage, source_url) "
-            "VALUES (%s, %s, %s, %s, %s) "
-            "ON CONFLICT (layer_schema, source, region) DO UPDATE SET "
-            "vintage = EXCLUDED.vintage, source_url = EXCLUDED.source_url, loaded_at = now()",
-            (spec.schema, source or spec.source, region, vintage or spec.vintage, source_url),
-        )
+        if record:
+            record_vintage(
+                cursor,
+                spec.schema,
+                source or spec.source,
+                region,
+                vintage or spec.vintage,
+                source_url,
+                as_of=as_of,
+            )
     connection.commit()
     return written
 
@@ -645,39 +666,55 @@ def normalise_fcc_bdc(frame: GeoDataFrame, statefp: str) -> GeoDataFrame:
 def load_tiger(
     connection: Any,
     region: str,
-    states: list[str],
+    states: Sequence[str] | Callable[[], Sequence[str]],
     *,
     into: Path | None = None,
     levels: list[str] | None = None,
     year: str = TIGER_YEAR,
+    refresh: bool = False,
 ) -> dict[str, int]:
     """Load state, county and place boundaries into `tiger.boundaries`.
 
     `states` are two-digit FIPS codes, and they are required rather than optional because
     places are published per state: there is no national place file, so a build has to know
     which states its polygon touches before it can ask. A region crossing a state line — §11
-    names one deliberately — passes both.
+    names one deliberately — passes both. A build finds out from the state boundaries, so it
+    gives a function, called when those are loaded.
+
+    The levels are one source and are dated together, when the last of them is in.
     """
     from pathlib import Path as _Path
 
     directory = into or _Path(DEFAULT_DOWNLOAD_DIR)
     counts: dict[str, int] = {}
+    archives: list[Path] = []
+    url = ""
 
     for level in levels or list(TIGER_LEVELS):
         kind, scope = TIGER_LEVELS[level]
-        scopes = [scope] if scope is not None else states
+        if scope is not None:
+            scopes: Sequence[str] = [scope]
+        else:
+            scopes = states() if callable(states) else states
         for one in scopes:
             url = TIGER.url(year=year, kind=kind, scope=one, lower=level)
-            frame = read_zipped_vector(download(url, directory))
-            written = load_frame(
-                connection,
-                normalise_tiger(frame, level),
-                TIGER,
-                region=region,
-                vintage=f"tiger-{year}",
-                source_url=url,
+            archives.append(download(url, directory, refresh=refresh))
+            frame = normalise_tiger(read_zipped_vector(archives[-1]), level)
+            counts[f"{level}:{one}"] = load_frame(
+                connection, frame, TIGER, region=region, record=False
             )
-            counts[f"{level}:{one}"] = written
+    if archives:
+        with connection.cursor() as cursor:
+            record_vintage(
+                cursor,
+                TIGER.schema,
+                TIGER.source,
+                region,
+                f"tiger-{year}",
+                url,
+                as_of=fetched_at(*archives),
+            )
+        connection.commit()
     return counts
 
 
@@ -758,6 +795,7 @@ def load_nhd(
             source=f"nhd_{huc4}",
             vintage=nhd_vintage(archive),
             source_url=url,
+            as_of=fetched_at(archive),
         )
     if counts:
         with connection.cursor() as cursor:

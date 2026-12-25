@@ -13,7 +13,8 @@ region registry and the clock on the wall, none of which `core/` may.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date as date_type
 from datetime import datetime, timedelta
@@ -29,11 +30,12 @@ from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or
 from longrun.core.plan.warnings import next_day
 from longrun.core.routing.base import RouterUnavailable
 from longrun.core.routing.cached import stood_in
+from longrun.core.routing.spurs import without_spurs
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
     from longrun.core.data.base import Cache
-    from longrun.core.models.context import Budget
+    from longrun.core.models.context import Budget, ScorerContext
     from longrun.core.models.plan import Plan
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.preferences.standing import Standing
@@ -926,9 +928,16 @@ def run_plan(
             if not lines:
                 outcome.plan.manifest.degradation.append(f"no alternatives were drawn: {why}")
                 report(outcome.plan.manifest.degradation[-1])
+            else:
+                # An empty answer is also what a refusal looks like: with via points, or over
+                # 80 km of a busy graph, the search for alternatives does not finish.
+                if len(lines) < alternatives:
+                    note = f"the router offered {len(lines)} of {alternatives} alternatives"
+                    outcome.plan.manifest.degradation.append(note)
+                    report(note)
             if shared["drawn_with"] is not None:
                 shared["drawn_with"] = checked.settled(drawn)
-            for candidate in lines[:alternatives]:
+            for candidate in (without_spurs(line, request.via) for line in lines[:alternatives]):
                 others.append(
                     plan_route(
                         request,
@@ -940,6 +949,40 @@ def run_plan(
                     )
                 )
     return Ran(outcome, drawn, others)
+
+
+@contextmanager
+def map_for_names(
+    plan: Plan,
+    *,
+    root: Path,
+    cache: Any = None,
+    budget: Budget | None = None,
+    offline: bool = False,
+) -> Iterator[ScorerContext | None]:
+    """Where a stored plan's `avoid_names` are looked up when its line is drawn again.
+
+    The map the plan was made on. `carrier` and `redraw` both take it: the first looks the names
+    up, the second does again along a line that went further. None for a plan that names nothing,
+    which is drawn without a map.
+    """
+    from longrun.core.plan.edits import scored_at
+    from longrun.runtime import open_context
+
+    if not plan.request.avoid_names:
+        yield None
+        return
+    with open_context(
+        route=plan.route,
+        root=root,
+        snapshot=plan.manifest.snapshot.model_copy(deep=True),
+        start_at=scored_at(plan),
+        profile=plan.profile,
+        offline=offline,
+        cache=cache,
+        budget=budget,
+    ) as ctx:
+        yield ctx
 
 
 @dataclass(frozen=True)

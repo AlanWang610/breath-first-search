@@ -17,12 +17,12 @@ exercised. This one starts from what a runner would type:
   museum at 39.04497,-94.58096. Both answers are in the cassette (ODbL, with their licence
   line).
 - **The avoid:** Ward Parkway resolves to its ways in kc-stateline's own layer, near the
-  run's endpoints, buffered 20 m - not to Nominatim's best answer, which was a
+  run's endpoints, each stretch of it closed and the crossings left open - not to Nominatim's best answer, which was a
   *neighbourhood* of that name five kilometres south. That was the M28 finding: the first
   recording closed the neighbourhood, and the route missed the boulevard by luck. This
   run's route passes 170 m from the nearest Ward Parkway way, so the closure does not
   change it; `test_avoid_names` is where closing it is shown.
-- **Route and layers:** routed live against the kcmetro graph (`2026-12-18+lts1+aadtKS2025.MO2025`,
+- **Route and layers:** routed live against the kcmetro graph (`…+3dep-13@2024-04-08`,
   in `snapshot.json`), and `fixtures_from: kc-stateline` - the same ground.
 - **Tier 4:** the route crosses the Nelson-Atkins' grounds, and the visit page was read for
   `access_hours` in the first recording (one billed call); the `extraction.read` row is the
@@ -32,24 +32,34 @@ exercised. This one starts from what a runner would type:
   after the avoid fix with no key: both readings replayed, no model call.
 - **Re-recorded in M34**, with no key: both readings replayed and only the router was asked
   again. The avoid now holds on the opening line (ADR 0070), and a detour is asked for around
-  the flagged stretch alone. Round 1 clears two unsignalized crossings of a primary road for
-  1.2 km more; round 2 finds no other line and stops. 4.87 km, where M28's loop took 4.21 km
-  with 81 stop-density flags to this one's 65.
-- **Timing:** about 21 s wall-clock for the plan, one round, against scope 6.4's ~180 s; no
-  scorer took longer than 1.7 s.
+  the flagged stretch alone.
+- **Routing recorded again on 2026-12-25**, on the graph with slopes, because a detour now
+  leaves the line at the last corner the two share. Round 1 clears an unsignalized crossing of
+  a primary road between 0.1 and 1.0 km; round 2 finds no other line and stops. 3.86 km, where
+  the recording before it went 1.2 km round for the same crossing and took 4.87.
+- **And once more that day**, when an avoided street became one that can be crossed: the area
+  sent to the router is another, so every route is asked for under a new key. Eleven router
+  answers, one of them the line without the avoid, which is what the cost of avoiding is
+  measured against. The plan came back the same to the byte, and `expected.json` is unchanged.
+- **A third time**, when a piece of way that is only partly along the avoided street came to cost
+  for that part instead of being closed: the areas are others again. Seven router answers are new
+  and the ones nothing asks for any more are gone; every other row is as it was, and so is
+  `expected.json`.
+- **Timing:** 14 s wall-clock for the plan, one round, against scope 6.4's ~180 s; no scorer
+  took longer than 1.1 s, on a machine at load 100.
 
 **Re-recorded on 2026-12-24 (ADR 0017, amended).** The recorded matches had their way ids joined to the
 wrong points. With each id on its own ground the loop flags a different stretch and asks for a
 different detour, so that detour and its match were recorded from the same graph - it answers the
 opening request exactly as the recording does. The route is 3.86 km, and its
-174 points all carry a way: one round, locked from 188 to 1,032 m. It also enters a park whose manager PAD-US names only as `CITY`,
+174 points all carry a way: one round. It also enters a park whose manager PAD-US names only as `CITY`,
 which no adapter can be tied to, so `no_active_closures` is now `skipped` and says why.
 
 **Four router answers added on 2026-12-25.** A road the route follows is now crossed where the route
 leaves it (ADR 0002, addendum), so the stretch flagged starts at 188 m and not 146 m and the detours
 asked for start there too. Those three routes and one match were recorded from the running kcmetro
-graph; it was asked the six requests already held as well, and answered each exactly as recorded.
-The plan is the same line, 3.86 km. Nothing else was asked again.
+graph, with the areas the avoid now sends. The four they replace are gone. The plan is the same line,
+3.86 km. Nothing else was asked again.
 
 **What it does not show:** a close call. The route met no same-tier conflict, so the loop
 adopted one round with `status: complete` and `trade_offs` is empty; a close call being

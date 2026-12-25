@@ -11,12 +11,12 @@ shipped defaults, two rounds.
 - **The line:** 21,980 m, inside the target, all 243 segments joined to a way. The router's
   first answers miss the distance; the search that brings it into the range is ADR 0068's,
   and every question it asked is in the cassette.
-- **Two reroutes, two locks:** 13,146 to 13,803 m, then 11,191 to 11,857 m. Each records a
+- **Two reroutes, two locks:** 13,146 to 13,803 m, then 11,191 to 11,858 m. Each records a
   close call in `trade_offs`, which no other golden has.
 - **Verification fails, and should:** check 8 names two crossings of fast roads with no
   signal that no detour removed. The run finishes `complete` because the flags were tried
   and are reported, not because they went away.
-- **A winter dawn:** the start is dark for 812 m of the route, and no way there says whether
+- **A winter dawn:** the start is dark for 927 m of the route, and no way there says whether
   it is lit.
 - **What is quiet is quiet on evidence:** 9 of 9 jurisdictions answered with no closure,
   6 of 6 hazard sources were read, and 6 of 6 sites had a National Weather Service forecast.
@@ -31,7 +31,8 @@ shipped defaults, two rounds.
 - **Terrain:** USGS 3DEP 1/3 arc-second clipped from the region's staged raster, no lidar or
   canopy, so the shade is terrain's alone and the sheet says so.
 - **Re-recording:** run `longrun.goldens.golden_args` for this directory with `--router`
-  pointed at that graph and without `LONGRUN_OFFLINE`, then `--update-golden`. Expect the
+  pointed at that graph and without `LONGRUN_OFFLINE`, then `--update-golden`. Where only the
+  routing changed, delete the `graphhopper.*` rows first and the weather stays as it was. Expect the
   weather to have moved on: a forecast is only served for days ahead, so change `date` too.
 
 **What it does not show:** 50 to 100 km. Those are measured live by `tests/bench/long_runs.py`

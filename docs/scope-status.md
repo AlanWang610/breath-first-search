@@ -1,7 +1,10 @@
 # Where each clause of the scope stands
 
-A draft against `docs/long-run-planner-scope.md`, on the branch `full-scope`, 25 December 2026. Two
-streams are not merged here yet: **long** (task 9) and **regions** (8 and 52).
+A draft against `docs/long-run-planner-scope.md`, 25 December 2026. The code of **regions**
+(tasks 8 and 52) is merged. A row that says `waits: regions` waits for what it brings to be loaded: map
+data, terrain and the routers' new graphs. An older copy of **long** (task 9) came with it, and its later
+work is still to come, so `waits: long` rows are to be tried again after that. The runs below are from
+before both.
 
 Each row was judged by reading the clause and then trying it on a surface. What was tried is named by the
 runs below, or by a command, a test or a file. A state says what *this* tree does:
@@ -266,7 +269,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 10.1 `plan request.yaml` | met | REQ |
 | 10.1 `repair route.gpx` | met | FIX |
 | 10.1 `build-region poly.geojson` | waits: regions | run to the end there on Columbia, Missouri |
-| 10.1 `refresh plan.json` | waits: long | wants `--date` here |
+| 10.1 `refresh plan.json` | test | the plan's own day and hour without `--date` and `--start`; `test_refresh.py`, `test_doors.py` |
 | 10.1 `export plan.json --fit` | met | EDIT; a course needs `--out` |
 | 10.1 Goldens run through the CLI | met | SUITE |
 | 10.2 "use B for segment 14" | met | `longrun chat`: "replaces km 0.44 to 0.87 (+88 m), locks it" |

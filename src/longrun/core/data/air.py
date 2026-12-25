@@ -21,15 +21,17 @@ and both ask for every UTC day the plan touches (`forecast.utc_days`, ADR 0075).
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
-from longrun.core.data.cache import COORD_PRECISION, fetch
+from longrun.core.data.cache import COORD_PRECISION, Ahead, answer, fetch_ahead
 from longrun.core.data.forecast import (
     DEFAULT_SPACING_M,
     MAX_SAMPLE_POINTS,
     MAX_SILENCES,
+    Failed,
     ForecastSite,
     as_naive_utc,
     ask,
@@ -200,17 +202,21 @@ def _get(args: dict[str, Any]) -> Any:
     return response.json()
 
 
-def _site_hours(site: ForecastSite, ctx: ScorerContext, days: Sequence[date]) -> AirSite:
+def _site_day(site: ForecastSite, ctx: ScorerContext, day: date) -> Ahead:
+    args = air_args(site.lat, site.lon, day)
+    call = partial(ask, ctx, OPEN_METEO_AIR_ROOT, partial(_get, args), patience=MAX_SILENCES)
+    return Ahead("open_meteo.air_quality", args, day, call)
+
+
+def _site_hours(
+    site: ForecastSite, ctx: ScorerContext, days: Sequence[date], failed: Failed
+) -> AirSite:
     hours: list[AirHour] = []
     reason = "no hours returned"
     for day in days:
-        args = air_args(site.lat, site.lon, day)
-
-        def producer(args: dict[str, Any] = args) -> Any:
-            return ask(ctx, OPEN_METEO_AIR_ROOT, lambda: _get(args), patience=MAX_SILENCES)
-
+        one = _site_day(site, ctx, day)
         try:
-            payload = fetch(ctx.cache, "open_meteo.air_quality", args, day, producer)
+            payload = answer(ctx.cache, failed, one.tool, one.args, day, one.call)
         except BudgetExceeded:
             raise
         except Exception as exc:  # one day missing does not take the others with it
@@ -239,10 +245,13 @@ def route_air_quality(
     results: list[AirSite] = []
     exhausted = False
 
-    for site in sites_for(route, ctx, "air", spacing_m=spacing_m, max_points=max_points):
+    sites = sites_for(route, ctx, "air", spacing_m=spacing_m, max_points=max_points)
+    ahead = [_site_day(site, ctx, day) for site in sites for day in days]
+    failed = fetch_ahead(ctx.cache, ahead)
+    for site in sites:
         if not exhausted:
             try:
-                results.append(_site_hours(site, ctx, days))
+                results.append(_site_hours(site, ctx, days, failed))
                 continue
             except BudgetExceeded:
                 exhausted = True

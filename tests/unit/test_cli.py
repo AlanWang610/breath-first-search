@@ -550,6 +550,28 @@ def test_refresh_dry_run_says_what_it_would_do_and_writes_nothing(tmp_path: Path
     assert plan_path.stat().st_mtime_ns == stamp, "--dry-run wrote to the plan"
 
 
+def test_refresh_as_the_scope_writes_it_keeps_the_plans_own_day_and_hour(tmp_path: Path) -> None:
+    """`longrun refresh plan.json` was refused for want of a date, and an 08:30 start given a
+    date and no hour was quietly moved to 07:00."""
+    directory = Path("tests/golden/routes/synthetic-hazards")
+    out = tmp_path / "out"
+    files = ["--fixtures", str(directory / "fixtures"), "--cache", str(directory / "cache.sqlite")]
+    offline = {"LONGRUN_OFFLINE": "1"}
+    args = ["repair", str(directory / "route.gpx"), "--date", "2026-03-15", "--start", "08:30"]
+    runner.invoke(app, [*args, *files, "--out", str(out)], env=offline)
+    plan_path = out / "plan.json"
+
+    result = runner.invoke(app, ["refresh", str(plan_path), *files], env=offline)
+    assert result.exit_code == 0, result.output
+    after = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
+    assert after.etas[0].isoformat() == "2026-03-15T08:30:00"
+
+    runner.invoke(app, ["refresh", str(plan_path), "--date", "2026-03-20", *files], env=offline)
+    after = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
+    assert after.etas[0].isoformat() == "2026-03-20T08:30:00"
+    assert "2026-03-20" in (out / "sheet.md").read_text(encoding="utf-8"), "the old sheet stayed"
+
+
 def test_refresh_refuses_a_file_that_is_not_a_plan(tmp_path: Path) -> None:
     bad = tmp_path / "not-a-plan.json"
     bad.write_text("{}", encoding="utf-8")

@@ -928,8 +928,18 @@ def router_offers(path: Path, settings: ToolSettings) -> Offers:
         plan = load_plan(path)
         points = plan.route.points
         try:
-            with open_router([points[0], points[-1]], plan, settings, lambda _: None) as router:
-                lines = lines_past(plan, start_m, end_m, router)
+            with open_router([points[0], points[-1]], plan, settings, lambda _: None) as opened:
+                router, cache, budget = opened
+                lines = lines_past(
+                    plan,
+                    start_m,
+                    end_m,
+                    router,
+                    root=settings.root,
+                    cache=cache,
+                    budget=budget,
+                    offline=settings.offline,
+                )
         except RouterUnavailable as exc:
             raise CannotDo(f"The router could not be asked for another line: {exc}.") from exc
         except NoRouteError as exc:

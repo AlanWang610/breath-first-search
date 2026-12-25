@@ -100,3 +100,8 @@ extract turns an OSM rename into a false regression. That argument is untouched.
 
 M6's rule — *"look at what got slow, not raise it again"* — was the right rule and it
 returned the right answer the first time it was actually applied.
+
+## Addendum, 2026-12-25: the same cap, zipped
+
+A frozen layer over 1 MiB is committed as `<layer>.gpkg.zip`. That made room for a 22 km
+golden without raising the cap (ADR 0091).

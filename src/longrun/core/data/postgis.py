@@ -21,8 +21,8 @@ than in every scorer is what keeps the seam a seam.
 ever loaded the water layer" are different claims and only the first is evidence (scope
 3.6), so an absent table can never reach a scorer as an empty result.
 
-The tables named below are the contract the `regions/build.py` loaders (M3) must satisfy.
-Nothing creates them yet.
+The tables named below are the contract the loaders in `regions/` satisfy. A plan given no
+fixture reads them, for the region its route is in (ADR 0090).
 """
 
 from __future__ import annotations
@@ -30,8 +30,11 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any
 
+import shapely
+
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.frames import TAGS_COLUMN
+from longrun.core.data.street_names import sql_folded
 from longrun.core.geo.segments import corridor_polygon
 from longrun.core.routing.lts import (
     AADT_CONFLATED_COLUMN,
@@ -41,7 +44,7 @@ from longrun.core.routing.lts import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from geopandas import GeoDataFrame
 
@@ -93,6 +96,9 @@ SURVEY_TABLE = "speed_survey.way_speed"
 #: The HPMS volume conflation `regions/lts` prefers to OSM's tag. Nothing writes it today
 #: (ADR 0012); when something does, the scorer reads it through the same join.
 AADT_TABLE = "osm.way_aadt"
+
+#: `meta.layer_vintage`'s name for a region's routing graph, whose one row is its ground.
+GRAPH_SCHEMA = "graph"
 
 #: Layers that share a schema with another source's layer, and the source that is theirs. A
 #: vintage is recorded per schema and source, and buildings are not as old as places.
@@ -180,6 +186,48 @@ class PostGISLayerStore:
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._intersecting("ways", corridor_polygon(corridor).wkt)
 
+    def ways_named(self, corridor: Corridor, words: Sequence[Sequence[str]]) -> GeoDataFrame:
+        """The corridor's ways whose name or ref has one of each of `words` in it somewhere."""
+        table = self._require_table("ways")
+        said, folds = sql_folded("concat_ws(' ', tags->>'name', tags->>'ref')")
+        # A name is folded once however many words it is held against.
+        having = " AND ".join(
+            "(" + " OR ".join(["strpos(said, %s) > 0"] * len(either)) + ")" for either in words
+        )
+        return self._rows(
+            f"SELECT way_id, tags, ST_AsBinary({GEOM_COLUMN}) AS wkb FROM {table} "
+            f"WHERE ST_Intersects({GEOM_COLUMN}, ST_GeomFromText(%s, {WGS84}))"
+            + (f" AND EXISTS (SELECT FROM (SELECT {said} OFFSET 0) way(said) WHERE {having})")
+            * bool(words)
+            + " ORDER BY way_id",
+            [
+                corridor_polygon(corridor).wkt,
+                *(folds if words else ()),
+                *(word for either in words for word in either),
+            ],
+        )
+
+    def ways_beside(self, lines: Any, reach_deg: float) -> GeoDataFrame:
+        """Ways within reach of any line, by a lookup in the index for each.
+
+        Lateral, because the server cannot guess how few that finds: joined, it read the whole
+        table instead and took five seconds for what takes a quarter of one.
+        """
+        table = self._require_table("ways")
+        return self._rows(
+            "WITH line AS MATERIALIZED "
+            f"(SELECT ST_GeomFromWKB(wkb, {WGS84}) AS geom FROM unnest(%s::bytea[]) AS given(wkb)) "
+            "SELECT DISTINCT ON (way_id) found.* FROM line CROSS JOIN LATERAL "
+            f"(SELECT way_id, tags, ST_AsBinary(w.{GEOM_COLUMN}) AS wkb FROM {table} w "
+            f"WHERE ST_DWithin(w.{GEOM_COLUMN}, line.geom, %s) OFFSET 0) found ORDER BY way_id",
+            [[bytes(line) for line in shapely.to_wkb(lines)], reach_deg],
+        )
+
+    def _rows(self, sql: str, params: list[Any]) -> GeoDataFrame:
+        with self._conn.cursor() as cur:
+            cur.execute(sql, params)
+            return _to_geodataframe(cur.fetchall(), ["way_id", "tags", "wkb"], spread=False)
+
     def points_in_corridor(
         self, corridor: Corridor, kinds: list[str], layer: str = "amenities"
     ) -> GeoDataFrame:
@@ -196,22 +244,25 @@ class PostGISLayerStore:
     def fetch(self, layer: str, area: Any, *, held: Any = None) -> GeoDataFrame:
         """Every row touching `area` and not already touching `held` (M34).
 
-        What `RegionLayerStore` grows its in-memory window with. The exclusion is in the
-        query, so ground fetched twice cannot bring a row twice and no layer needs a key
-        this method would have to know the name of.
+        What `RegionLayerStore` grows its in-memory window with. The exclusion is by geometry,
+        so ground fetched twice cannot bring a row twice and no layer needs a key this method
+        would have to know the name of. It runs here and not in the query: the area held grows
+        with every fetch, and the server tested each row against all of it - a tenth of a
+        second for the first tile of a long route and four for the thirtieth (ADR 0090).
 
         `tags` stays the one column it is in the table, a dict per row: `frame_tags` reads it.
         """
-        return self._intersecting(
-            layer, area.wkt, held_wkt=None if held is None else held.wkt, spread=False
-        )
+        frame = self._intersecting(layer, area.wkt, spread=False)
+        if held is None or frame.empty:
+            return frame
+        shapely.prepare(held)
+        return frame[~shapely.intersects(frame.geometry.to_numpy(), held)]
 
     def _intersecting(
         self,
         layer: str,
         geometry_wkt: str,
         kinds: list[str] | None = None,
-        held_wkt: str | None = None,
         spread: bool = True,
     ) -> GeoDataFrame:
         """Index pass then exact predicate, which is what `ST_Intersects` plans to.
@@ -231,9 +282,6 @@ class PostGISLayerStore:
             f'WHERE ST_Intersects("{GEOM_COLUMN}", ST_GeomFromText(%s, {WGS84}))'
         )
         params: list[Any] = [geometry_wkt]
-        if held_wkt is not None:
-            sql += f' AND NOT ST_Intersects("{GEOM_COLUMN}", ST_GeomFromText(%s, {WGS84}))'
-            params.append(held_wkt)
         if kinds and "kind" in columns:
             sql += " AND kind = ANY(%s)"
             params.append(list(kinds))
@@ -307,6 +355,10 @@ class PostGISLayerStore:
                 row = cur.fetchone()
             return None if row is None else str(row[0])
         return self._region_vintage(schema, LAYER_SOURCES.get(layer))
+
+    def schema_vintage(self, schema: str) -> str | None:
+        """This region's vintage for something built from the layers rather than one of them."""
+        return self._region_vintage(schema)
 
     def _region_vintage(self, schema: str, only: str | None = None) -> str | None:
         """This region's vintage for a schema, or the national one, or `None` (M26.3).

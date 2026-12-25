@@ -19,7 +19,9 @@ import json
 import os
 import sqlite3
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -116,6 +118,16 @@ def cache_path_from_env(env: Mapping[str, str] | None = None) -> Path | str:
     return Path(directory).expanduser() / "cache.sqlite"
 
 
+#: How long an answer about today or a day to come is believed. A forecast for Saturday read on
+#: Monday was still Monday's on Friday, whatever was refreshed, because its key is Saturday
+#: (ADR 0090). What was said about a day that is over is final, and nobody can ask again.
+FRESH_HOURS = 3
+
+#: The same for a tool whose answer can fail a plan and can change at any minute. "No flood
+#: warning" was still being read three hours after one was issued (ADR 0011).
+FRESH_MINUTES = {"nws.alerts": 30}
+
+
 class SqliteCache:
     """A `Cache` backed by SQLite. Satisfies `core.data.base.Cache`."""
 
@@ -132,6 +144,11 @@ class SqliteCache:
         self._conn.commit()
 
     @property
+    def path(self) -> Path | None:
+        """The file behind it, or None in memory: what else is kept is kept beside it."""
+        return None if self._path == ":memory:" else Path(self._path)
+
+    @property
     def offline(self) -> bool:
         return self._offline
 
@@ -140,9 +157,35 @@ class SqliteCache:
 
         Offline mode raises `CacheMiss` instead of returning None, because a caller that
         treats a miss as "no data" would silently produce a plan with an unreported gap.
+
+        Online, an answer about today or later that is over `FRESH_HOURS` old, or over the
+        tool's own `FRESH_MINUTES`, is a miss.
         """
+        return self._read(tool, key, day, any_age=self._offline)
+
+    def kept(self, tool: str, key: str, day: str) -> Any | None:
+        """`get`, however old the answer is: for `peek`, whose caller will not ask again."""
+        return self._read(tool, key, day, any_age=True)
+
+    def stored_at(self, tool: str, key: str, day: str) -> str | None:
+        """When an answer was put here, in UTC, for one that is used past its age."""
         row = self._conn.execute(
-            "SELECT value FROM cache WHERE tool=? AND args_hash=? AND day=?",
+            "SELECT stored_at FROM cache WHERE tool=? AND args_hash=? AND day=?", (tool, key, day)
+        ).fetchone()
+        return None if row is None else str(row[0])
+
+    def _read(self, tool: str, key: str, day: str, *, any_age: bool) -> Any | None:
+        # Days are ISO dates, so they compare as text; `STATIC_DAY` sorts after every one and
+        # is excluded by name.
+        minutes = FRESH_MINUTES.get(tool, FRESH_HOURS * 60)
+        fresh = (
+            ""
+            if any_age
+            else f" AND (day = '{STATIC_DAY}' OR day < date('now', '-1 day')"
+            f" OR stored_at >= datetime('now', '-{minutes} minutes'))"
+        )
+        row = self._conn.execute(
+            f"SELECT value FROM cache WHERE tool=? AND args_hash=? AND day=?{fresh}",
             (tool, key, day),
         ).fetchone()
         if row is None:
@@ -218,6 +261,14 @@ class RoutedCache:
     def get(self, tool: str, args_hash: str, day: str) -> Any | None:
         return self._to(tool).get(tool, args_hash, day)
 
+    def kept(self, tool: str, args_hash: str, day: str) -> Any | None:
+        room = self._to(tool)
+        return getattr(room, "kept", room.get)(tool, args_hash, day)
+
+    def stored_at(self, tool: str, args_hash: str, day: str) -> str | None:
+        found = getattr(self._to(tool), "stored_at", None)
+        return None if found is None else found(tool, args_hash, day)
+
     def put(self, tool: str, args_hash: str, day: str, value: Any) -> None:
         self._to(tool).put(tool, args_hash, day, value)
 
@@ -248,6 +299,9 @@ def fetch(
     `fresh` asks again whatever is held, and holds the new answer in its place: for a caller
     whose key cannot tell a good recording from a bad one. Offline it changes nothing, since
     a recording is then the only answer there is.
+
+    An answer too old to be believed is still the last one there is when nobody will give
+    another: it is used, and the call is logged with when it was given, for the sheet to say.
     """
     key = args_hash(args)
     day_str = day.isoformat() if isinstance(day, date) else str(day)
@@ -257,7 +311,15 @@ def fetch(
     if hit is not None:
         _record(cache, tool, key, started, cached=True)
         return hit
-    value = producer()
+    try:
+        value = producer()
+    except Exception:
+        # One asked again for not being believed is no better for being the last one there is.
+        old = None if ask else _aged(cache, tool, key, day_str)
+        if old is None:
+            raise
+        _record(cache, tool, key, started, cached=True, as_of=old[1])
+        return old[0]
     if value is None:
         raise ValueError(
             f"{tool} producer returned None; return a structured empty payload instead, "
@@ -266,6 +328,111 @@ def fetch(
     cache.put(tool, key, day_str, value)
     _record(cache, tool, key, started, cached=False)
     return value
+
+
+def _aged(cache: Cache, tool: str, key: str, day: str) -> tuple[Any, str] | None:
+    """An answer past its age and when it was given, or `None` when there never was one."""
+    kept, stored_at = (getattr(cache, name, None) for name in ("kept", "stored_at"))
+    if cache.offline or kept is None or stored_at is None:
+        return None
+    value, when = kept(tool, key, day), stored_at(tool, key, day)
+    return None if value is None or when is None else (value, when)
+
+
+def past_its_age(cache: Cache, tool: str, args: Any, day: date | str) -> str | None:
+    """When the answer `fetch` last gave for this was given, if nobody would give a newer one."""
+    key = args_hash(args)
+    for call in reversed(getattr(cache, "calls", None) or []):
+        if call.tool == tool and call.args_hash == key:
+            return None if call.as_of is None else str(call.as_of)
+    return None
+
+
+@dataclass(frozen=True)
+class Ahead:
+    """One answer that is about to be asked for with `fetch`, and how to get it."""
+
+    tool: str
+    args: Any
+    day: date | str
+    #: The request. It runs on another thread, so it may not touch the cache, and the budget
+    #: only through `outage.ask`, which counts under a lock.
+    call: Callable[[], Any]
+
+
+#: Requests in flight at once, to one service. Its answers are small and it is a public one.
+AHEAD_AT_ONCE = 6
+
+
+def fetch_ahead(
+    cache: Cache, wanted: Sequence[Ahead], spend: Callable[[], None] = lambda: None
+) -> dict[tuple[str, str, str], Exception]:
+    """Fetch what a loop of `fetch` calls is about to ask for, several at a time.
+
+    A hundred kilometres is a dozen to two dozen sites of weather, asked one after another at
+    up to a second each: a sixth of a 110 km plan (ADR 0090). What arrives is in the cache for
+    `fetch` to find, so nothing downstream changes, and what failed is returned by key for the
+    caller to raise where it would have failed. `spend` is called here, once for each request
+    that does not charge itself; when it refuses, the rest are left for `fetch`, which will be
+    refused in turn.
+
+    Offline this does nothing: `fetch` says what is missing, and says it once.
+    """
+    if cache.offline:
+        return {}
+    todo: dict[tuple[str, str, str], Ahead] = {}
+    for each in wanted:
+        day = each.day.isoformat() if isinstance(each.day, date) else str(each.day)
+        key = (each.tool, args_hash(each.args), day)
+        if key in todo or cache.get(*key) is not None:
+            continue
+        try:
+            spend()
+        except RuntimeError:
+            break
+        todo[key] = each
+    if not todo:
+        return {}
+
+    def attempt(each: Ahead) -> tuple[Any, Exception | None]:
+        try:
+            return each.call(), None
+        except Exception as exc:  # noqa: BLE001 - handed back, to be raised where it belongs
+            return None, exc
+
+    started = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=AHEAD_AT_ONCE) as pool:
+        answers = list(pool.map(attempt, todo.values()))
+    # Each is logged with its share of the wait and not its own time, so that what a plan
+    # spent fetching adds up to the time it spent.
+    share = (time.perf_counter() - started) / len(todo)
+    failed: dict[tuple[str, str, str], Exception] = {}
+    for key, (value, refusal) in zip(todo, answers, strict=True):
+        if refusal is not None:
+            failed[key] = refusal
+        elif value is not None:
+            cache.put(*key, value)
+            _record(cache, key[0], key[1], time.perf_counter() - share, cached=False)
+    return failed
+
+
+def answer(
+    cache: Cache,
+    failed: Mapping[tuple[str, str, str], Exception],
+    tool: str,
+    args: Any,
+    day: date | str,
+    producer: Callable[[], Any],
+) -> Any:
+    """`fetch`, after `fetch_ahead`: a request that failed there fails here, unasked again."""
+    key = (tool, args_hash(args), day.isoformat() if isinstance(day, date) else str(day))
+
+    def produce() -> Any:
+        if key in failed:
+            raise failed[key]
+        return producer()
+
+    return fetch(cache, tool, args, day, produce)
 
 
 def peek(cache: Cache, tool: str, args: Any, day: date | str) -> Any | None:
@@ -279,12 +446,15 @@ def peek(cache: Cache, tool: str, args: Any, day: date | str) -> Any | None:
 
     Offline or not, a miss is `None` rather than `CacheMiss`: the caller never meant to
     fetch, so "not in the cassette" would misstate why nothing came back.
+
+    Whatever its age: the source cannot be asked, or has been paid for its answer already
+    (a model's reading carries the day it was read), so an old answer is the one there is.
     """
     key = args_hash(args)
     day_str = day.isoformat() if isinstance(day, date) else str(day)
     started = time.perf_counter()
     try:
-        hit = cache.get(tool, key, day_str)
+        hit = getattr(cache, "kept", cache.get)(tool, key, day_str)
     except CacheMiss:
         return None
     if hit is not None:
@@ -292,7 +462,9 @@ def peek(cache: Cache, tool: str, args: Any, day: date | str) -> Any | None:
     return hit
 
 
-def _record(cache: Cache, tool: str, key: str, started: float, *, cached: bool) -> None:
+def _record(
+    cache: Cache, tool: str, key: str, started: float, *, cached: bool, as_of: str | None = None
+) -> None:
     """Log one trip through the door, hit or miss.
 
     A miss that *raised* - an offline `CacheMiss`, a dead endpoint, a budget refusal - is
@@ -310,5 +482,6 @@ def _record(cache: Cache, tool: str, key: str, started: float, *, cached: bool) 
             elapsed_s=time.perf_counter() - started,
             args_hash=key,
             cached=cached,
+            as_of=as_of,
         )
     )

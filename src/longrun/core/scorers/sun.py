@@ -124,10 +124,27 @@ def sun_exposure(
     direct, diffuse = irradiance(position, sky, horizons.svf, cloud, lit)
 
     result = ScorerResult(name=name)
+    # A stretch nobody cast for has no shade figure, rather than one of open sky: `heat_stress`
+    # then says its own reading there took no account of the sun.
+    segments = [s for s in segments if not horizons.uncast[s.start_idx : s.end_idx + 1].any()]
     _measure_segments(result, segments, etas, direct, diffuse, lit, horizons, forecast)
     _measure_person(result, segments, hours, direct, diffuse, position, horizons.svf)
     _summarise(result, etas, direct, diffuse, lit, horizons, offset, guessed, how)
     _flag_against_preference(result, segments, ctx, lit, forecast, etas)
+    if horizons.uncast.any():
+        missed = [p for p, gone in zip(route.points, horizons.uncast, strict=True) if gone]
+        result.coverage.append(
+            CoverageEntry(
+                source="3dep",
+                kind="surface_model",
+                checked=False,
+                reason=(
+                    f"shade not worked out for {horizons.uncast.mean():.0%} of the route, "
+                    f"between km {missed[0].cum_dist_m / 1000:.1f} and "
+                    f"{missed[-1].cum_dist_m / 1000:.1f}: the plan's time was going"
+                ),
+            )
+        )
 
     for entry in horizons.coverage.entries():
         result.coverage.append(entry)
@@ -297,6 +314,9 @@ def _summarise(
     guessed: bool,
     how: str,
 ) -> None:
+    # Over what was cast. The energy is not: it is a sum along the clock, and ground nobody
+    # cast for is in it as open sky, which is its upper bound.
+    seen = ~horizons.uncast
     total = direct + diffuse
     elapsed = np.array([(when - etas[0]).total_seconds() for when in etas], dtype=float)
     energy = float(np.trapezoid(total, elapsed)) if total.size > 1 else 0.0
@@ -304,8 +324,8 @@ def _summarise(
         SegmentMeasurement(
             segment_id=ROUTE_SUMMARY_ID,
             values={
-                "shaded_fraction": float(1.0 - np.mean(lit.astype(float))),
-                "mean_sky_view_factor": float(np.mean(horizons.svf)),
+                "shaded_fraction": float(1.0 - np.mean(lit[seen].astype(float))),
+                "mean_sky_view_factor": float(np.mean(horizons.svf[seen])),
                 "peak_irradiance_w_m2": float(np.max(total)) if total.size else 0.0,
                 "energy_j_m2": energy,
                 "surface": horizons.coverage.describe(),
@@ -314,7 +334,7 @@ def _summarise(
                 "utc_offset_source": how,
                 "raycast_rung": horizons.settings.rung,
             },
-            confidence=float(horizons.coverage.confidence),
+            confidence=float(horizons.coverage.confidence) * float(np.mean(seen)),
         )
     )
 

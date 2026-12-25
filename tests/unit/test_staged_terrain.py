@@ -104,6 +104,191 @@ def test_tiles_for_names_every_degree_and_none_it_only_touches() -> None:
     assert terrain.tiles_for((-123.0, 37.0, -122.0, 38.0)) == ["n38w123"]
 
 
+def test_a_degree_of_open_ocean_has_no_tile_and_a_failure_is_not_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Bay Area's extract runs over the Farallones, where USGS publishes no ground."""
+    import httpx
+
+    codes = {"n38w124": 404, "n38w123": 200, "n37w124": 503}
+    monkeypatch.setattr(
+        httpx,
+        "head",
+        lambda url, timeout: httpx.Response(next(c for t, c in codes.items() if t in url)),
+    )
+    monkeypatch.setattr(terrain, "tiles_for", lambda bounds: list(codes))
+    assert terrain.published_tiles((0, 0, 0, 0)) == ["n38w123", "n37w124"]
+
+
+def test_the_ground_for_the_graph_reaches_as_far_as_the_extract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The staged DEM where it covers the extract, else a wider one, fetched once."""
+    west, south, east, north = BOX
+    _stage(tmp_path, "r", BOX, dem=_degrees(tmp_path / "r" / "dem.tif", 5.0))
+    inside = (west + 0.001, south + 0.001, east - 0.001, north - 0.001)
+    assert terrain.graph_ground("r", inside, root=tmp_path) == (tmp_path / "r/dem.tif", "dem@r")
+
+    wide = (west - 0.01, south, east, north)
+    fetched: list[Any] = []
+
+    def stage_dem(bounds: Any, tiles: Any, target: Path) -> Path:
+        fetched.append(bounds)
+        return Path(_degrees(target, 6.0, bounds))
+
+    monkeypatch.setattr(terrain, "published_tiles", lambda bounds: ["n43w072"])
+    monkeypatch.setattr(terrain, "stage_dem", stage_dem)
+    monkeypatch.setattr(terrain, "_dated", lambda urls, name: f"{name}@2026-03-23")
+    for _ in range(2):
+        assert terrain.graph_ground("r", wide, root=tmp_path) == (
+            tmp_path / "r/dem-graph.tif",
+            "3dep-13@2026-03-23",
+        )
+    assert fetched == [wide]
+    assert terrain.held_ground("r", wide, root=tmp_path) == (
+        tmp_path / "r/dem-graph.tif",
+        "3dep-13@2026-03-23",
+    )
+
+    # The terrain is renewed: the wider file is of the ground before, and is fetched again.
+    index = tmp_path / "r" / "index.json"
+    index.write_text(index.read_text(encoding="utf-8").replace("dem@r", "dem@later"))
+    assert terrain.held_ground("r", wide, root=tmp_path) is None
+    terrain.graph_ground("r", wide, root=tmp_path)
+    assert fetched == [wide, wide]
+
+
+def test_a_staging_that_dies_leaves_the_terrain_there_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refresh wrote over `dem.tif` in place, under an index that still named the old one."""
+    dem = tmp_path / "r" / "dem.tif"
+    canopy = tmp_path / "r" / "canopy.tif"
+
+    def put(text: str) -> Any:
+        return lambda *args: Path(args[-1]).write_text(text, encoding="utf-8") and args[-1]
+
+    class Index:
+        def raise_for_status(self) -> None: ...
+        def json(self) -> dict[str, Any]:
+            return {}
+
+    tile = {"id": "1", "bbox": BOX}
+    monkeypatch.setattr("httpx.get", lambda *a, **k: Index())
+    monkeypatch.setattr(terrain, "index_bounds", lambda payload: {"tiles": [tile]})
+    monkeypatch.setattr(terrain, "published_tiles", lambda box: ["n39w095"])
+    monkeypatch.setattr(terrain, "_dated", lambda urls, name: f"{name}@1")
+    monkeypatch.setattr(terrain, "find_lidar", lambda box, get: [])
+    monkeypatch.setattr(terrain, "stage_canopy", put("old"))
+    monkeypatch.setattr(terrain, "stage_dem", put("old"))
+
+    def stage() -> Any:
+        return terrain.stage_region("r", BOX, root=tmp_path, force=True, get=lambda *_: {})
+
+    stage()
+    before = (tmp_path / "r" / "index.json").read_text(encoding="utf-8")
+
+    def dies(*_: Any) -> Path:
+        raise OSError("the network went")
+
+    monkeypatch.setattr(terrain, "stage_dem", put("new"))
+    monkeypatch.setattr(terrain, "_dated", lambda urls, name: f"{name}@2")
+    monkeypatch.setattr(terrain, "stage_canopy", dies)
+    with pytest.raises(OSError, match="the network went"):
+        stage()
+    assert dem.read_text(encoding="utf-8") == "old"
+    assert (tmp_path / "r" / "index.json").read_text(encoding="utf-8") == before
+
+    # Killed part way through moving a whole one in: the next run finishes the move.
+    monkeypatch.setattr(terrain, "stage_canopy", put("new"))
+    whole = terrain._adopt
+    calls: list[Path] = []
+
+    def killed(folder: Path) -> None:
+        calls.append(folder)
+        if len(calls) == 2:
+            (folder / "incoming" / "canopy.tif").replace(folder / "canopy.tif")
+            raise KeyboardInterrupt
+        whole(folder)
+
+    monkeypatch.setattr(terrain, "_adopt", killed)
+    with pytest.raises(KeyboardInterrupt):
+        stage()
+    monkeypatch.setattr(terrain, "_adopt", whole)
+    whole(tmp_path / "r")
+    assert dem.read_text(encoding="utf-8") == canopy.read_text(encoding="utf-8") == "new"
+    index = json.loads((tmp_path / "r" / "index.json").read_text(encoding="utf-8"))
+    assert index["layers"]["dem"]["vintage"] == "3dep-13@2"
+    assert not (tmp_path / "r" / "incoming").exists()
+
+
+def test_terrain_is_as_old_as_the_oldest_layer_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #55, item 3: a build that kept every file called them all fetched today."""
+    index = tmp_path / "r" / "index.json"
+    fetched: list[str] = []
+
+    def put(name: str) -> Any:
+        def stage(*args: Any) -> Any:
+            fetched.append(name)
+            Path(args[-1]).write_bytes(b"x")
+            return args[-1]
+
+        return stage
+
+    class Index:
+        def raise_for_status(self) -> None: ...
+        def json(self) -> dict[str, Any]:
+            return {}
+
+    monkeypatch.setattr("httpx.get", lambda *a, **k: Index())
+    monkeypatch.setattr(terrain, "index_bounds", lambda _: {"tiles": [{"id": "1", "bbox": BOX}]})
+    monkeypatch.setattr(terrain, "published_tiles", lambda box: ["n39w095"])
+    monkeypatch.setattr(terrain, "_dated", lambda urls, name: f"{name}@1")
+    monkeypatch.setattr(terrain, "find_lidar", lambda box, get: [])
+    monkeypatch.setattr(terrain, "stage_canopy", put("canopy"))
+    monkeypatch.setattr(terrain, "stage_dem", put("dem"))
+
+    def stage(old: str | None, *, each: bool) -> dict[str, Any]:
+        """What the index says after a build over one that says `old`, whose canopy is gone."""
+        held = json.loads(index.read_text(encoding="utf-8"))
+        held["staged_at"] = old
+        for entry in held["layers"].values():
+            entry.update(staged_at=old) if each else entry.pop("staged_at", None)
+        index.write_text(json.dumps(held), encoding="utf-8")
+        (tmp_path / "r" / "canopy.tif").unlink()
+        fetched.clear()
+        terrain.stage_region("r", BOX, root=tmp_path, get=lambda *_: {})
+        assert fetched == ["canopy"]
+        return dict(json.loads(index.read_text(encoding="utf-8")))
+
+    terrain.stage_region("r", BOX, root=tmp_path, get=lambda *_: {})
+    long_ago = "2025-01-02T00:00:00+00:00"
+    for each in (True, False):  # An index from before each layer had a date of its own.
+        now = stage(long_ago, each=each)
+        assert now["staged_at"] == now["layers"]["dem"]["staged_at"] == long_ago
+        assert now["layers"]["canopy"]["staged_at"] > "2026"
+    assert stage(None, each=True)["staged_at"] is None, "of no known age, and not of today"
+
+
+def test_the_grid_the_importer_maps_is_the_dem_with_its_holes_named(tmp_path: Path) -> None:
+    """The layout `GroundGrid.java` reads: its header, then rows from the north."""
+    import struct
+
+    from rasterio.transform import from_origin
+
+    ground = np.arange(12, dtype="float32").reshape(3, 4)
+    ground[1, 2] = -9999.0
+    dem = _write(tmp_path / "d.tif", ground, from_origin(-71, 42, 0.25, 0.5), "EPSG:4326", -9999.0)
+    raw = terrain.write_grid(Path(dem), tmp_path / "g.grid").read_bytes()
+    header = struct.unpack_from(terrain.GRID_HEADER, raw)
+    assert struct.calcsize(terrain.GRID_HEADER) == 48
+    assert header == (b"LRGRID01", 4, 3, -71.0, 42.0, 0.25, 0.5)
+    cells = np.frombuffer(raw, "<f4", offset=48).reshape(3, 4)
+    assert np.isnan(cells[1, 2]) and cells[0, 3] == 3 and cells[2, 0] == 8
+
+
 @pytest.mark.parametrize("above", [0, 6, 7])
 def test_canopy_is_staged_across_two_tiles_and_keeps_the_tallest_pixel(
     tmp_path: Path, above: int

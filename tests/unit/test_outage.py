@@ -6,9 +6,11 @@ on the plan's own clock rather than the test's.
 
 from __future__ import annotations
 
+import time
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Lock
 
 import httpx
 import pytest
@@ -16,7 +18,7 @@ import respx
 
 from longrun.adapters.base import AdapterContext, describe
 from longrun.adapters.http import FeedRefused, get_json, get_public_bytes
-from longrun.core.data.cache import SqliteCache
+from longrun.core.data.cache import AHEAD_AT_ONCE, SqliteCache
 from longrun.core.data.outage import (
     ENOUGH_S,
     MAX_SILENCES,
@@ -51,18 +53,29 @@ HOSTS = (
 )
 
 
+#: One lot of requests side by side, beside the two that NWS's warnings, which nothing stands
+#: behind, are asked for.
+GIVEN_UP_AFTER = AHEAD_AT_ONCE + MAX_SILENCES
+
+
 def _score(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, hung: str
 ) -> tuple[dict[str, ScorerResult], Counter[str], Budget]:
     """Every scorer over 22 km of San Francisco while `hung` never answers."""
     budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
     asked: Counter[str] = Counter()
+    one_at_a_time = Lock()
 
     def answer(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
         host = request.url.host
-        asked[host] += 1
+        with one_at_a_time:
+            asked[host] += 1
         if hung in (host, EVERYTHING):
-            budget.started_at -= request.extensions["timeout"]["read"]
+            # Those asked side by side hang side by side, and cost the plan one wait.
+            given_up_s = budget.elapsed_s + request.extensions["timeout"]["read"]
+            time.sleep(0.05)
+            with one_at_a_time:
+                budget.started_at -= max(0.0, given_up_s - budget.elapsed_s)
             raise httpx.ReadTimeout("hung", request=request)
         return httpx.Response(404, request=request)
 
@@ -101,7 +114,7 @@ def test_a_service_that_hangs_costs_a_plan_no_scorer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, hung: str
 ) -> None:
     results, asked, budget = _score(monkeypatch, tmp_path, hung)
-    assert 1 <= asked[hung] <= MAX_SILENCES
+    assert 1 <= asked[hung] <= GIVEN_UP_AFTER
     assert budget.elapsed_s < PLAN_LATENCY_BUDGET_S / 2
     assert not [name for name, result in results.items() if _out_of_time(result)]
 
@@ -110,7 +123,7 @@ def test_when_everything_hangs_what_is_safe_is_still_scored(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     results, asked, budget = _score(monkeypatch, tmp_path, EVERYTHING)
-    assert max(asked.values()) <= MAX_SILENCES
+    assert max(asked.values()) <= GIVEN_UP_AFTER
     assert not [name for name in SAFETY_FIRST if _out_of_time(results[name])]
     assert "hung" in str(results["microclimate"].coverage), "and the rest say why"
     assert budget.elapsed_s < PLAN_LATENCY_BUDGET_S / 2

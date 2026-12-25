@@ -103,6 +103,7 @@ def _horizons(monkeypatch: pytest.MonkeyPatch, angle_rad: float) -> None:
         horizons = np.full((POINTS, 8), angle_rad)
         svf = np.full(POINTS, float(np.cos(angle_rad) ** 2))
         support = np.ones(POINTS)
+        uncast = np.zeros(POINTS, dtype=bool)
         coverage = _Coverage()
         settings = _Settings()
 

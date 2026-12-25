@@ -1,0 +1,240 @@
+"""Whether what a region is made of has fallen behind what it was made from (ADR 0088).
+
+The rule under test: "current" is said only of something that was looked for, found, and holds
+the vintages that are here now. Everything else has a word of its own and an exit code of 1.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from longrun.cli.main import app
+from longrun.regions import state
+from longrun.regions.build import BuildContext, BuildManifest, RegionSpec, StepRecord, behind
+
+DAY = "2026-12-20T00:00:00Z"
+LEVELS = f"{DAY}+lts1"
+GROUND = "3dep-13@2024-04-08"
+
+
+@pytest.fixture
+def region(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """A region built from one extract, whole. A test moves one thing and asks."""
+    from longrun.core.data import osm
+    from longrun.regions import lts, terrain
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LONGRUN_TERRAIN_ROOT", raising=False)
+    here: dict[str, Any] = {"extract": DAY, "loaded": DAY, "levels": LEVELS, "volumes": None}
+    here["ground"] = GROUND
+    monkeypatch.setattr(osm, "extract_vintage", lambda path: here["extract"])
+    monkeypatch.setattr(state, "loaded_osm", lambda connection, name: here["loaded"])
+    monkeypatch.setattr(lts, "recorded_vintage", lambda connection, name: here["levels"])
+    monkeypatch.setattr(
+        lts,
+        "current_vintage",
+        lambda connection, name, extract: f"{extract}+lts1{here['volumes'] or ''}",
+    )
+    monkeypatch.setattr(
+        terrain,
+        "held_ground",
+        lambda *_, **__: here["ground"] and (Path("dem.tif"), here["ground"]),
+    )
+
+    regions = Path("deploy/regions")
+    regions.mkdir(parents=True)
+    ring = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]
+    (regions / "here.geojson").write_text(json.dumps({"type": "Polygon", "coordinates": [ring]}))
+    (regions / "here.yaml").write_text(
+        "name: here\npolygon: here.geojson\nosm_extract: here.osm.pbf\n"
+    )
+    for near in (Path("here.osm.pbf"), regions / "here.osm.pbf"):
+        near.write_bytes(b"pbf")
+    (regions / "routers.yaml").write_text("here:\n  port: 8993\n  xmx: 2g\n")
+    config = Path("deploy/graphhopper/config-here-lts.yml")
+    config.parent.mkdir(parents=True)
+    config.write_text(
+        "graphhopper:\n  datareader.file: data/osm/here-lts.osm.pbf\n"
+        "  graph.location: data/graphhopper/here-gh\n  graph.elevation.provider: hgt\n"
+    )
+    graph = Path("data/graphhopper/here-gh")
+    graph.mkdir(parents=True)
+    (graph / "properties").write_text("whole")
+    (graph / "longrun-graph.json").write_text(json.dumps({"graph": LEVELS, "elevation": GROUND}))
+    return here
+
+
+def _spec() -> RegionSpec:
+    return RegionSpec.load(Path("deploy/regions/here.yaml"))
+
+
+def _graph() -> tuple[str, str]:
+    return state.graph_state(_spec(), None)
+
+
+def test_a_graph_of_what_is_here_is_current(region: dict[str, Any]) -> None:
+    assert _graph() == ("current", f"{Path('data/graphhopper/here-gh')}, of {LEVELS}")
+
+
+@pytest.mark.parametrize(
+    ("moved", "to", "word", "why"),
+    [
+        ("levels", "2026-12-24T00:00:00Z+lts1", "STALE", "the levels here are of 2026-12-24"),
+        ("extract", "2026-12-24T00:00:00Z", "STALE", "would be of 2026-12-24"),
+        ("volumes", "+aadt2025", "STALE", "would be of 2026-12-20T00:00:00Z+lts1+aadt2025"),
+        ("ground", "3dep-13@2026-01-01", "STALE", "the ground here is 3dep-13@2026-01-01"),
+        ("ground", None, "unknown", "that ground is not staged here"),
+        ("levels", None, "unknown", "no levels are loaded"),
+    ],
+)
+def test_a_graph_older_than_anything_it_was_made_from_is_not(
+    region: dict[str, Any], moved: str, to: str | None, word: str, why: str
+) -> None:
+    region[moved] = to
+    said, because = _graph()
+    assert said == word and why in because
+
+
+def test_no_graph_half_a_graph_and_one_that_does_not_say_are_three_things(
+    region: dict[str, Any],
+) -> None:
+    graph = Path("data/graphhopper/here-gh")
+    (graph / "longrun-graph.json").unlink()
+    assert _graph()[0] == "unknown" and "does not say" in _graph()[1]
+    (graph / "properties").unlink()
+    assert _graph() == ("missing", f"an unfinished graph at {graph}")
+    graph.rmdir()
+    assert _graph() == ("missing", f"no graph at {graph}")
+
+
+def test_a_finished_step_is_behind_when_its_input_has_moved(region: dict[str, Any]) -> None:
+    spec = _spec()
+    ctx = BuildContext(
+        spec=spec,
+        connection=None,
+        manifest=BuildManifest(region="here"),
+        manifest_path=Path("b.json"),
+    )
+    done = StepRecord(status="done", built_from=DAY)
+    steps = ("layers", "speed_surveys", "hpms", "way_lts", "graph")
+    assert [behind(ctx, step, done) for step in steps] == [None] * 5
+    assert "no " in str(behind(ctx, "terrain", done)), "a staged index that is not there"
+
+    region["extract"] = "2026-12-24T00:00:00Z"
+    moved = [step for step in steps if behind(ctx, step, done)]
+    assert moved == ["layers", "way_lts", "graph"]
+    region["loaded"] = "2026-12-24T00:00:00Z"
+    moved = [step for step in steps if behind(ctx, step, done)]
+    assert moved == ["speed_surveys", "hpms", "way_lts", "graph"]
+
+
+# --- region-status -----------------------------------------------------------
+
+
+class _Connection:
+    """No row in any table, as for a region that was never built."""
+
+    def __enter__(self) -> _Connection:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        return None
+
+    cursor = __enter__
+
+    def execute(self, *_: Any) -> None: ...
+
+    def fetchone(self) -> tuple[str]:
+        return ("meta.layer_vintage",)
+
+    def fetchall(self) -> list[Any]:
+        return []
+
+
+def _status(monkeypatch: pytest.MonkeyPatch) -> Any:
+    from longrun.cli import region as cli
+
+    monkeypatch.setattr(cli, "_connect", lambda dsn: _Connection())
+    return CliRunner().invoke(app, ["region-status", "here"])
+
+
+def test_a_region_never_built_says_so_and_does_not_exit_0(
+    region: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It printed "nothing loaded" and exited 0, which a scheduled job reads as fine."""
+    result = _status(monkeypatch)
+    assert result.exit_code == 1
+    assert "osm: missing, not loaded" in result.output and "terrain: missing" in result.output
+    assert "current" not in result.output.replace("graph: current", "")
+
+
+@pytest.mark.parametrize(
+    ("graph", "code"), [("current", 0), ("STALE", 1), ("missing", 1), ("unknown", 1)]
+)
+def test_the_exit_code_is_0_only_when_everything_is_current(
+    region: dict[str, Any], monkeypatch: pytest.MonkeyPatch, graph: str, code: int
+) -> None:
+    from longrun.regions import freshness
+
+    monkeypatch.setattr(freshness, "ages", lambda connection, spec: [])
+    monkeypatch.setattr(state, "graph_state", lambda spec, connection: (graph, "because"))
+    result = _status(monkeypatch)
+    assert result.exit_code == code and f"graph: {graph}, because" in result.output
+    assert ("--only graph --force" in result.output) == (graph == "unknown")
+
+
+# --- the build's graph step ----------------------------------------------------
+
+
+def test_an_import_that_fails_in_a_build_is_tried_again_by_the_next(
+    region: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It was recorded `blocked`, which counts as complete: nothing ever tried it again."""
+    from longrun.regions import build, graphhopper, lts, tags, terrain
+
+    class Tagged:
+        roads = missing = 0
+
+    class Rolled:
+        def rollback(self) -> None: ...
+
+    def fails(*_: Any, **__: Any) -> Path:
+        raise graphhopper.ImportFailed(137, "the import exited 137 and left no graph")
+
+    monkeypatch.setattr(terrain, "graph_ground", lambda *_, **__: (Path("dem.tif"), GROUND))
+    monkeypatch.setattr(graphhopper, "require_importer", lambda: Path("java"))
+    monkeypatch.setattr(graphhopper, "build_graph", fails)
+    monkeypatch.setattr(tags, "tag_extract", lambda *_, **__: Tagged())
+    monkeypatch.setattr(lts, "lookup", lambda connection: {})
+    Path("data/osm").mkdir(parents=True)
+    region["levels"] = region["extract"] = "2026-12-24T00:00:00Z"
+    region["levels"] += "+lts1"
+    ctx = BuildContext(
+        spec=_spec(),
+        connection=Rolled(),
+        manifest=BuildManifest(region="here"),
+        manifest_path=Path("b.json"),
+        log=lambda _: None,
+    )
+    record = build.step_graph(ctx)
+    assert record.status == "failed" and "exited 137" in record.detail and not record.complete
+    assert Path("data/osm/here-lts.osm.pbf.from").read_text().strip() == region["levels"]
+
+
+def test_a_graph_is_never_built_with_another_days_levels(region: dict[str, Any]) -> None:
+    from longrun.regions import build
+
+    region["extract"] = "2026-12-24T00:00:00Z"
+    ctx = BuildContext(
+        spec=_spec(),
+        connection=None,
+        manifest=BuildManifest(region="here"),
+        manifest_path=Path("b.json"),
+    )
+    record = build.step_graph(ctx)
+    assert record.status == "failed" and "run the way_lts step first" in record.detail

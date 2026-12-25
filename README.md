@@ -29,12 +29,17 @@ longrun plan --say "20 miles from ..."    # the same, read from a sentence (need
 longrun repair my-route.gpx --date 2027-03-06 --lock 0-2000 --out plans/mine
 longrun repair my-route.gpx --date 2027-03-06 --score-only   # measure it and change nothing
 longrun repair plans/loop/plan.json --forget avoid_names --out plans/loop2   # improve it again
+longrun refresh plans/loop/plan.json      # weather and closures again, same day and hour
+longrun export plans/loop/plan.json --fit --out course.fit
 ```
 
 `--from` and `--to` take `lat,lon`, a place name or `stop:NAME` for a transit stop. `--set
 sun.hot=-1` changes a preference for one plan. The MCP tools `plan` and `repair` take the same
 fields. A target distance shapes the line (ADR 0068), and a start window is settled on one hour
 with the reason on the sheet (ADR 0069).
+
+`python tests/bench/long_runs.py` times real plans of 20 to 100 km against the live routers and
+exits 1 when one takes over 180 s (ADR 0091). `--list` names the runs.
 
 What is **not** here, stated because a status line that only lists successes is the same
 failure in a new costume:

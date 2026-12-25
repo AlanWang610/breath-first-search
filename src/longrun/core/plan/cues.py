@@ -11,15 +11,19 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_left
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from longrun.core.data.cache import CacheMiss
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import Route
 from longrun.core.models.routing import NO_ROUTER, Cue, CueSheet, flag_ambiguity
 from longrun.core.plan.diff import SAME_LINE_M
+from longrun.core.plan.unnamed import describe_ways
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.scorers._common import RouteFrame
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.data.base import LayerStore
 
 
 @runtime_checkable
@@ -29,12 +33,12 @@ class CueSource(Protocol):
     def match_cues(self, track: Route) -> CueSheet: ...
 
 
-def cues_for(route: Route, router: object | None) -> CueSheet:
+def cues_for(route: Route, router: object | None, layers: LayerStore | None = None) -> CueSheet:
     """The turns along `route`, or why there are none. Never raises for a missing answer.
 
     A cue sheet is the last thing a finished plan needs and never a reason to lose the plan,
     so a router that is down, a spent budget and a replay with no recording each become the
-    sheet's reason.
+    sheet's reason. `layers` is where a turn onto a way with no name learns what the way is.
     """
     if router is None:
         return CueSheet(reason=NO_ROUTER)
@@ -50,13 +54,14 @@ def cues_for(route: Route, router: object | None) -> CueSheet:
         return sheet
     kept = _along(route, sheet.cues)
     matched_m = max((cue.cum_dist_m for cue in sheet.cues), default=0.0)
-    return sheet.model_copy(
+    sheet = sheet.model_copy(
         update={
             "cues": flag_ambiguity(kept),
             "left_out": len(sheet.cues) - len(kept),
             "frame_shift_m": abs(route.length_m - matched_m),
         }
     )
+    return describe_ways(route, sheet, layers)
 
 
 def _along(route: Route, cues: list[Cue]) -> list[Cue]:

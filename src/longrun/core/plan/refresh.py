@@ -29,15 +29,23 @@ from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Any
 
+from longrun.core.data.base import LayerStore
 from longrun.core.geo.dem import sample_elevation
 from longrun.core.geo.unmoved import UNMOVED_M, Piece, unmoved_pieces, within
 from longrun.core.models.context import DEADLINE_REASON, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Manifest, Plan
-from longrun.core.models.routing import REROUTED, CueSheet
+from longrun.core.models.routing import REROUTED, CueSheet, RoutingPolicy
 from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.attempts import carried
+from longrun.core.plan.avoided import (
+    AVOID_SAID,
+    COST_SAID,
+    OPENED_SAID,
+    along_avoided,
+    said_of_drawing,
+)
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON
@@ -222,14 +230,14 @@ def affected_scorers(stored: Plan, *, start_at: datetime, route: Route | None = 
     return set(rescore_set()) if start_at != _measured_at(stored) else set()
 
 
-def _cues(stored: Plan, line: Route, router: object | None) -> CueSheet:
+def _cues(stored: Plan, line: Route, router: object | None, layers: LayerStore) -> CueSheet:
     """The stored turns while they are still about this line, and new ones when they are not."""
     moved = route_diff(stored.route, line)
     if not moved.spans and not moved.added:
         return stored.cues
     if router is None:
         return CueSheet(reason=REROUTED)
-    return cues_for(line, router)
+    return cues_for(line, router, layers)
 
 
 def _metrics(stored: Plan, built: Plan) -> dict[str, Any]:
@@ -328,6 +336,7 @@ def rescore_plan(
     manifest: Manifest | None = None,
     resample_elevation: bool = False,
     router: object | None = None,
+    policy: RoutingPolicy | None = None,
 ) -> Refreshed:
     """Re-score the scorers that need it; carry the rest, and say which was which.
 
@@ -360,6 +369,11 @@ def rescore_plan(
     `router` is only ever asked about an edited line: which ways it is on, and its turns, and
     the crew's drives where a router drew the plan. Nothing is routed, and the line stays the
     one it was handed.
+
+    `policy` is what a redrawn line was drawn under, for what the sheet says of the streets it
+    was to stay off. Without it the line is the stored one, or that with a stretch replaced, and
+    what the stored plan said still holds - except what avoiding them cost, which was of one
+    line.
     """
     if router is not None and ctx.router is None and stored.manifest.drawn_with is not None:
         ctx.router = router
@@ -369,7 +383,8 @@ def rescore_plan(
         only = affected_scorers(stored, start_at=start_at)
         route = None
         if not only:
-            return Refreshed(plan=stored, delta=_unmoved(stored))
+            again = stored if policy is None else _said_of(stored, policy, ctx.layers)
+            return Refreshed(plan=again, delta=_unmoved(stored))
     edited = route is not None
     line = route if route is not None else stored.route
     if only is None:
@@ -402,6 +417,13 @@ def rescore_plan(
         snapshot=stored.manifest.snapshot.model_copy(deep=True),
         drawn_with=stored.manifest.drawn_with,
     )
+    if policy is not None:
+        said, notes = said_of_drawing(policy), policy.notes
+    else:
+        still = (OPENED_SAID,) if edited else (OPENED_SAID, COST_SAID)
+        said = [w for w in stored.warnings if w.startswith(still)]
+        notes = [n for n in stored.manifest.degradation if n.startswith(AVOID_SAID)]
+    manifest.degradation.extend(notes)
 
     scored = score_once(
         line,
@@ -435,7 +457,8 @@ def rescore_plan(
         manifest=manifest,
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
-        cues=_cues(stored, scored.route, router),
+        cues=_cues(stored, scored.route, router, ctx.layers),
+        warnings=[*along_avoided(scored.route, request.avoid_names, ctx.layers), *said],
     )
     plan = built.model_copy(
         # `build_plan` writes what a scoring pass knows and the loop patches the rest
@@ -492,6 +515,24 @@ def rescore_plan(
     return Refreshed(
         plan=plan, delta=delta, cut_short=tuple(sorted(unreached(plan) - unreached(stored)))
     )
+
+
+def _said_of(stored: Plan, policy: RoutingPolicy, layers: LayerStore) -> Plan:
+    """`stored`, whose line came back the same, with what that drawing says of avoided streets.
+
+    A street named since the plan was made may not be in the line's way, or may have had to be
+    opened, and nothing else on the plan would say which.
+    """
+    before = along_avoided(stored.route, stored.request.avoid_names, layers)
+    kept = [
+        line
+        for line in stored.warnings
+        if not line.startswith((OPENED_SAID, COST_SAID)) and line not in before
+    ]
+    notes = [n for n in stored.manifest.degradation if not n.startswith(AVOID_SAID)]
+    manifest = stored.manifest.model_copy(update={"degradation": [*notes, *policy.notes]})
+    said = [*before, *said_of_drawing(policy), *kept]
+    return stored.model_copy(update={"warnings": said, "manifest": manifest})
 
 
 def _heights(line: Route, ctx: ScorerContext, *, fill: bool) -> list[float | None]:

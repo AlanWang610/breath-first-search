@@ -184,14 +184,62 @@ def test_age_counts_from_the_data_and_not_from_when_it_was_loaded(tmp_path: Path
         today=TODAY,
         terrain=tmp_path,
     )
-    assert [(a.source, a.days, a.stale) for a in found] == [
+    assert [(a.source, a.days, a.stale) for a in found if a.state != "missing"] == [
         ("osm", 34, True),
         ("gtfs", 9, True),
         ("buildings", 100, True),
         ("tiger", 30, False),
     ]
     assert "STALE" in found[0].line() and "refresh every 7" in found[0].line()
-    assert freshness.resolve(["stale"], found) == ["osm", "gtfs", "buildings"]
+    # Review #17, item 7: what a region does not have was not mentioned, and read as fine.
+    lacking = [a.source for a in found if a.state == "missing"]
+    assert lacking == ["places", "hpms", "padus", "terrain"]
+    assert freshness.resolve(["stale"], found) == [a.source for a in found if a.source != "tiger"]
+
+
+def test_a_feed_the_spec_dropped_is_not_stale_for_ever_and_one_never_loaded_is_missing(
+    tmp_path: Path,
+) -> None:
+    spec = _spec(tmp_path, gtfs={"bus": FeedSource(path=tmp_path / "bus.zip")})
+    old = ("gtfs", "gtfs_tram", "gtfs-tram@1", _loaded(400))
+
+    def gtfs(*rows: Any) -> freshness.Age:
+        found = freshness.ages(_Connection(*rows), spec, today=TODAY, terrain=tmp_path)
+        return next(a for a in found if a.source == "gtfs")
+
+    assert gtfs(old).line() == "gtfs: missing, not loaded: bus"
+    assert gtfs(old, ("gtfs", "gtfs_bus", "gtfs-bus@1", _loaded(0))).state == "current"
+
+
+def test_a_basin_the_spec_gained_is_missing_and_one_it_dropped_is_not_old(tmp_path: Path) -> None:
+    """Review #55, item 3: `region-status` called the streams of a new basin current."""
+    spec = _spec(tmp_path, huc4=["1030", "1024"])
+
+    def nhd(*rows: Any) -> freshness.Age:
+        found = freshness.ages(_Connection(*rows), spec, today=TODAY, terrain=tmp_path)
+        return next(a for a in found if a.source == "nhd")
+
+    first = ("nhd", "nhd_1030", "nhd-1030@1", _loaded(1))
+    second = ("nhd", "nhd_1024", "nhd-1024@1", _loaded(400))
+    dropped = ("nhd", "nhd_0109", "nhd-0109@1", _loaded(900))
+
+    assert nhd(first, dropped).line() == "nhd: missing, not loaded: 1024"
+    assert nhd(first, second, dropped).days == 400
+    # One row for them all, from a build before there was one for each.
+    assert nhd(("nhd", "nhd", "nhd@1", _loaded(30))).state == "current"
+
+
+def test_terrain_of_no_known_date_is_not_current(tmp_path: Path) -> None:
+    (tmp_path / "here").mkdir()
+    (tmp_path / "here" / "dem.tif").write_bytes(b"")
+    dem = {"vintage": "3dep-13@1", "files": ["dem.tif"], "staged_at": None}
+    (tmp_path / "here" / "index.json").write_text(
+        json.dumps({"staged_at": None, "layers": {"dem": dem}}), encoding="utf-8"
+    )
+
+    found = freshness.ages(_Connection(), _spec(tmp_path), today=TODAY, terrain=tmp_path)
+
+    assert next(a for a in found if a.source == "terrain").state != "current"
 
 
 def test_staged_terrain_has_an_age(tmp_path: Path) -> None:
@@ -200,18 +248,33 @@ def test_staged_terrain_has_an_age(tmp_path: Path) -> None:
         json.dumps(
             {
                 "staged_at": "2025-12-01T00:00:00+00:00",
-                "layers": {"dem": {"vintage": "3dep-13@2025-01-01"}, "lidar": {"vintage": None}},
+                "layers": {
+                    "dem": {"vintage": "3dep-13@2025-01-01", "files": ["dem.tif"]},
+                    "lidar": {"vintage": None, "files": []},
+                },
             }
         ),
         encoding="utf-8",
     )
-    (age,) = freshness.ages(_Connection(), _spec(tmp_path), today=TODAY, terrain=tmp_path)
+
+    def staged() -> freshness.Age:
+        found = freshness.ages(_Connection(), _spec(tmp_path), today=TODAY, terrain=tmp_path)
+        return next(a for a in found if a.source == "terrain")
+
+    assert staged().state == "missing" and "dem.tif, which is not there" in staged().line()
+    (tmp_path / "here" / "dem.tif").write_bytes(b"")
+    age = staged()
     assert (age.source, age.days, age.stale, age.vintages) == (
         "terrain",
         388,
         True,
         ("3dep-13@2025-01-01",),
     )
+    index = tmp_path / "here" / "index.json"
+    index.write_text(index.read_text(encoding="utf-8")[:60], encoding="utf-8")
+    assert staged().state == "missing" and "cannot be read" in staged().line()
+    index.unlink()
+    assert staged().state == "missing"
 
 
 def test_a_source_nothing_knows_is_refused() -> None:

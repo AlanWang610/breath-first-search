@@ -87,6 +87,114 @@
       "vintage": "2026-09-01"
     },
     {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "lit_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-01"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "solar_geometry",
+      "reason": "UTC offset -7 h, stated",
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_hazard_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-01"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "rail_crossings",
+      "reason": null,
+      "source": "railways",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "water_crossings",
+      "reason": null,
+      "source": "flowlines",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "cattle_grids",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-09-01"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "seasonal_snow",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "warnings",
+      "reason": "not in the cassette",
+      "source": "nws_alerts",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": "San Francisco County (tiger:county:06075)",
+      "kind": "closures",
+      "reason": "tier 1 wzdx.sfbay: LONGRUN_511SF_API_KEY is not set; 511 SF Bay needs a free key (https://511.org/open-data/token)",
+      "source": "closures",
+      "tier": 2,
+      "vintage": "caltrans-lcs"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "San Francisco (tiger:place:0667000)",
+      "kind": "closures",
+      "reason": "tier 1 wzdx.sfbay: LONGRUN_511SF_API_KEY is not set; 511 SF Bay needs a free key (https://511.org/open-data/token). Then tier 3 portal.socrata.sf-temporary-street-closures: not in the cassette",
+      "source": "closures",
+      "tier": 2,
+      "vintage": "caltrans-lcs"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "trail_status",
+      "reason": "1 park polygon(s) on this route name no managing agency, so there was nobody to ask",
+      "source": "trail_status",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "access_hours",
+      "reason": "1 park polygon(s) on this route name no managing agency, so there was nobody to ask",
+      "source": "access_hours",
+      "tier": null,
+      "vintage": null
+    },
+    {
       "checked": false,
       "jurisdiction": null,
       "kind": "urgent_care",
@@ -179,24 +287,6 @@
     {
       "checked": true,
       "jurisdiction": null,
-      "kind": "lit_tags",
-      "reason": null,
-      "source": "ways",
-      "tier": null,
-      "vintage": "2026-09-01"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "solar_geometry",
-      "reason": "UTC offset -7 h, stated",
-      "source": "pvlib",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
       "kind": "air_quality",
       "reason": "2 of 2 sites, modelled (CAMS) rather than measured",
       "source": "open_meteo",
@@ -238,96 +328,6 @@
       "source": "nodes",
       "tier": null,
       "vintage": "2026-09-01"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "osm_hazard_tags",
-      "reason": null,
-      "source": "ways",
-      "tier": null,
-      "vintage": "2026-09-01"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "rail_crossings",
-      "reason": null,
-      "source": "railways",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "water_crossings",
-      "reason": null,
-      "source": "flowlines",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "cattle_grids",
-      "reason": null,
-      "source": "nodes",
-      "tier": null,
-      "vintage": "2026-09-01"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "seasonal_snow",
-      "reason": null,
-      "source": "dem",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "warnings",
-      "reason": "not in the cassette",
-      "source": "nws_alerts",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": "San Francisco County (tiger:county:06075)",
-      "kind": "closures",
-      "reason": "tier 1 wzdx.sfbay: LONGRUN_511SF_API_KEY is not set; 511 SF Bay needs a free key (https://511.org/open-data/token)",
-      "source": "closures",
-      "tier": 2,
-      "vintage": "caltrans-lcs"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "San Francisco (tiger:place:0667000)",
-      "kind": "closures",
-      "reason": "tier 1 wzdx.sfbay: LONGRUN_511SF_API_KEY is not set; 511 SF Bay needs a free key (https://511.org/open-data/token). Then tier 3 portal.socrata.sf-temporary-street-closures: not in the cassette",
-      "source": "closures",
-      "tier": 2,
-      "vintage": "caltrans-lcs"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "trail_status",
-      "reason": "1 park polygon(s) on this route name no managing agency, so there was nobody to ask",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "access_hours",
-      "reason": "1 park polygon(s) on this route name no managing agency, so there was nobody to ask",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
     },
     {
       "checked": false,
@@ -475,7 +475,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "b546da12b09661afb974969806ac9afe722024f2390804d3ddf43d8181826560",
+  "measurements_sha256": "1bbea29b753b1b20153fdc5f04f2478499ceb030a48708fd8f17471d48426de3",
   "pacing": {
     "duration_s": 1698.2,
     "finish": "2026-09-12T07:28:18"
@@ -854,6 +854,7 @@
       "mean_confidence": 1.0,
       "measured_segments": 1,
       "summary": {
+        "car_parks_in_reach": 0,
         "largest_gap_m": 3954.0,
         "meet_points": 0,
         "reach_m": 400.0,

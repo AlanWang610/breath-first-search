@@ -276,29 +276,17 @@ def test_an_avoided_name_reaches_the_router_as_an_area(
 ) -> None:
     """Scope 6.4 admits a must-avoid by *name*, and `avoid_names` was written by
     `agent/intent.py` and read by nothing - so "avoid El Camino" was stored and ignored."""
-    from longrun.core.data.cache import STATIC_DAY, SqliteCache, args_hash
-    from longrun.core.data.geocode import USER_AGENT_ENV_VAR, geocode_args
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.data.geocode import USER_AGENT_ENV_VAR
 
     monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
     request = _request().model_copy(update={"avoid_names": ["El Camino Real"]})
     router = RecordingRouter()
+    at = _route().points[0]
+    beside = {"display_name": "El Camino Real", "lat": str(at.lat), "lon": str(at.lon + 0.005)}
+    monkeypatch.setattr("longrun.core.data.geocode._get", lambda args, contact: [beside])
 
     with SqliteCache() as cache:
-        cache.put(
-            "nominatim.search",
-            args_hash(geocode_args("El Camino Real")),
-            # A place name is not date-dependent (M5.8), so the day column is static.
-            STATIC_DAY,
-            [
-                {
-                    "display_name": "El Camino Real",
-                    "lat": "37.4200",
-                    "lon": "-122.1400",
-                    "type": "primary",
-                    "boundingbox": ["37.4190", "37.4260", "-122.1450", "-122.1380"],
-                }
-            ],
-        )
         ctx = _ctx(tmp_path)
         ctx.cache = cache
         plan_route(request, ctx, start_at=START, route=_route(), router=router)
@@ -306,6 +294,140 @@ def test_an_avoided_name_reaches_the_router_as_an_area(
     assert router.detoured, "the loop asked for no detour at all"
     ids = {area.get("id") for call in router.detoured for area in call.get("avoid_polygons") or []}
     assert any(str(i).startswith("avoid-") for i in ids)
+
+
+def test_a_street_that_is_not_there_is_said_on_the_sheet_and_in_the_plans_notes(
+    tmp_path: Path, improving: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #55, item 1. The notes are what `plan` answers over MCP as well."""
+    from longrun.core.data.geocode import USER_AGENT_ENV_VAR
+    from longrun.core.export.sheet_html import render_html
+    from longrun.core.export.sheet_md import render_markdown
+
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
+    abroad = {"display_name": "Broadway", "lat": "-37.8931", "lon": "144.62"}
+    monkeypatch.setattr("longrun.core.data.geocode._get", lambda args, contact: [abroad])
+    router = RecordingRouter()
+    with SqliteCache() as cache:
+        ctx = _ctx(tmp_path)
+        ctx.cache = cache
+        request = _request().model_copy(update={"avoid_names": ["Broadway"]})
+        plan = plan_route(request, ctx, start_at=START, route=_route(), router=router).plan
+
+    assert plan is not None
+    said = "no street called Broadway was found near this route, so it was not avoided"
+    assert any(said in note for note in plan.manifest.degradation)
+    assert said in render_markdown(plan) and said in render_html(plan)
+    ids = {area.get("id") for call in router.detoured for area in call.get("avoid_polygons") or []}
+    assert not any(str(i).startswith("avoid-") for i in ids)
+
+
+def test_a_start_on_the_avoided_street_still_gets_a_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A house on Ward Parkway: nothing reaches it without the street, so the street is made
+    dear instead of closed, for this line and every later one. A drawn polygon stays closed."""
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.models.routing import RoutingPolicy
+    from longrun.core.routing.base import NoRouteError
+
+    first, last = (LatLon(lat=p.lat, lon=p.lon) for p in (_route().points[0], _route().points[-1]))
+
+    class Enclosed(RecordingRouter):
+        def route(self, waypoints: Any, *a: Any, **k: Any) -> Route:
+            if any("multiply_by" not in a["properties"] for a in k["avoid_polygons"] or []):
+                raise NoRouteError(first, last)
+            return super().route(waypoints, *a, **k)
+
+    dot = {"type": "MultiPolygon", "coordinates": [[[[-94.0, 39.0]] * 4]]}
+    ward = {"street": "ward parkway", "asked": "Ward Parkway"}
+    street = {"type": "Feature", "id": "a", "properties": ward, "geometry": dot}
+    drawn = {"type": "Feature", "id": "b", "properties": {}, "geometry": dot}
+    request = _request().model_copy(update={"mode": "generate", "start": first, "end": last})
+    for areas, planned in (([street], True), ([street, drawn], False), ([drawn], False)):
+        policy = RoutingPolicy(avoid_polygons=areas)
+        monkeypatch.setattr("longrun.agent.loop.policy_for", lambda *_, p=policy: p)
+        outcome = plan_route(
+            request, _ctx(tmp_path), start_at=START, router=Enclosed(), max_rounds=0
+        )
+
+        assert (outcome.plan is not None) == planned
+        said = [w for w in outcome.plan.warnings if "as little of it" in w] if outcome.plan else []
+        assert len(said) == planned
+
+
+def test_no_detour_runs_back_along_a_street_that_could_only_be_made_dear(
+    tmp_path: Path, improving: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sent round another flagged stretch, a detour took the shortest way: 298 m of the avoided
+    street the opening line had gone round. Closed, the street needs no such look."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    from longrun.core.models.routing import RoutingPolicy
+    from longrun.core.routing.avoid import loosened
+
+    # The street a block north, which is the way round that the stub's detours take.
+    points = [(p.lon, p.lat + 0.0005) for p in _route().points]
+    gpd.GeoDataFrame(
+        {"name": ["Ward Parkway"], "ref": [None], "highway": ["primary"]},
+        geometry=[LineString(points)],
+        crs="EPSG:4326",
+    ).to_file(tmp_path / "ways.gpkg", driver="GPKG")
+    ward = {"street": "ward parkway", "asked": "Ward Parkway"}
+    closed = [{"type": "Feature", "id": "avoid-0", "properties": ward}]
+    request = _request().model_copy(update={"avoid_names": ["Ward Parkway"]})
+    for areas, moved in ((closed, True), (loosened(closed, ["Ward Parkway"]), False)):
+        policy = RoutingPolicy(avoid_polygons=areas)
+        monkeypatch.setattr("longrun.agent.loop.policy_for", lambda *_, p=policy: p)
+        outcome = plan_route(
+            request, _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
+        )
+
+        assert (outcome.scratchpad.round > 0) == moved
+
+
+def test_a_plan_says_what_avoiding_a_place_cost_and_not_when_it_cost_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2.1 km became 10.9 and the sheet did not say why. The line is drawn once more without
+    the name, and both lengths are said when they differ by more than a detour may."""
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.models.routing import RoutingPolicy
+    from longrun.core.plan.avoided import COST_SAID
+
+    class Roundabout(RecordingRouter):
+        def route(self, *args: Any, **kwargs: Any) -> Route:
+            drawn = _route()
+            if not kwargs.get("avoid_polygons") or not closed_costs:
+                return drawn
+            points = [p.model_copy(update={"cum_dist_m": p.cum_dist_m * 3}) for p in drawn.points]
+            return drawn.model_copy(update={"points": points})
+
+    dot = {"type": "MultiPolygon", "coordinates": [[[[-94.0, 39.0]] * 4]]}
+    area = {"type": "Feature", "id": "a", "properties": {"asked": "El Camino"}, "geometry": dot}
+    monkeypatch.setattr(
+        "longrun.agent.loop.policy_for", lambda *_: RoutingPolicy(avoid_polygons=[area])
+    )
+    for closed_costs in (True, False):
+        first, last = _route().points[0], _route().points[-1]
+        request = _request().model_copy(
+            update={
+                "mode": "generate",
+                "avoid_names": ["El Camino", "Nowhere Road"],
+                "start": LatLon(lat=first.lat, lon=first.lon),
+                "end": LatLon(lat=last.lat, lon=last.lon),
+            }
+        )
+        outcome = plan_route(
+            request, _ctx(tmp_path), start_at=START, router=Roundabout(), max_rounds=0
+        )
+
+        assert outcome.plan is not None
+        said = [w for w in outcome.plan.warnings if w.startswith(f"{COST_SAID}El Camino")]
+        assert len(said) == closed_costs
+        # A name that was not honoured cost nothing, and is not said to have.
+        assert not any("Nowhere Road makes" in w for w in outcome.plan.warnings)
 
 
 def test_a_per_run_override_reaches_the_plan_and_not_the_disk(
@@ -1210,6 +1332,37 @@ def test_a_detour_that_goes_back_first_is_joined_where_it_leaves_the_line(
     assert lock.start_m <= moved[0] and moved[-1] <= lock.end_m
 
 
+def test_a_detour_that_runs_up_a_dead_end_half_way_is_taken_without_it(
+    tmp_path: Path, improving: None
+) -> None:
+    """GraphHopper's alternatives go by way of some junction, wherever it is: an 80 km line ran
+    1.2 km up a service road and back (ADR 0090)."""
+
+    class Wanders(StubRouter):
+        def alternatives(
+            self, gpx: Route, around: Any = None, k: int = 3, **kw: Any
+        ) -> list[Route]:
+            (path,) = super().alternatives(gpx, around, k, **kw)
+            at = len(path.points) // 2
+            tip = path.points[at]
+            up = [(tip.lat + i * 0.0003, tip.lon, None) for i in range(1, 12)]
+            line = [(p.lat, p.lon, None) for p in path.points]
+            points = [*line[: at + 1], *up, *up[-2::-1], *line[at:]]
+            return [Route(id=path.id, points=normalize(points))]
+
+    outcome = plan_route(
+        _request(),
+        _ctx(tmp_path),
+        start_at=START,
+        route=_route(),
+        router=Wanders(),
+        max_rounds=1,
+    )
+    line = outcome.scratchpad.route
+    assert outcome.scratchpad.round == 1 and line is not None
+    assert max(p.lat for p in line.points) <= STREET + StubRouter().block + 1e-6
+
+
 def test_a_router_nobody_may_ask_again_ends_the_rounds_and_not_the_plan(
     tmp_path: Path, improving: None
 ) -> None:
@@ -1323,3 +1476,40 @@ def test_a_spot_check_that_breaks_costs_the_look_and_not_the_plan(
     ).plan
     assert plan is not None and plan.observations == []
     assert "step 8 stopped: no eyes" in plan.manifest.degradation
+
+
+def test_a_detour_may_run_back_over_the_loops_own_lock_and_not_the_runners() -> None:
+    """The next detour ended by running straight back along the last one, 1.2 km each way in an
+    80 km line, and the lock the last round had left kept both (ADR 0090)."""
+    from longrun.core.models.request import LockedRange
+    from longrun.core.plan.scratchpad import Scratchpad
+
+    def reach(source: Any) -> tuple[float, float, float]:
+        lock = LockedRange(start_m=12_000.0, end_m=14_000.0, source=source)
+        pad = Scratchpad(plan_id="p", request=_request(), route=_route())
+        pad.locked = [lock]
+        pins = loop._pins(pad, loop._Span(10_000.0, 11_900.0))
+        assert pins is not None and pad.route is not None
+        return pad.route.points[pins[1]].cum_dist_m, pins[2], pins[3]
+
+    assert reach("user") == (12_000.0, 0.0, 12_000.0)
+    # The pin still stops at it: only what a detour retraces is given up.
+    assert reach("loop") == (12_000.0, 0.0, 25_000.0)
+
+
+def test_a_lock_a_detour_ran_back_over_ends_with_the_new_line() -> None:
+    from longrun.core.models.request import LockedRange
+    from longrun.core.plan.scratchpad import Scratchpad
+
+    pad = Scratchpad(plan_id="p", request=_request(), route=_route())
+    pad.locked = [
+        LockedRange(start_m=12_000.0, end_m=14_000.0, source="loop"),
+        LockedRange(start_m=20_000.0, end_m=21_000.0),
+    ]
+    taken = loop._Proposal(_route(), 10_000.0, 13_000.0, before_m=25_500.0)
+    loop._settle(pad, loop._Search(pass_s=1.0, first_length_m=25_500.0), taken, "why")
+    assert [(k.start_m, k.end_m) for k in pad.locked] == [
+        (10_000.0, 13_500.0),
+        (19_500.0, 20_500.0),
+        (10_000.0, 12_500.0),
+    ]

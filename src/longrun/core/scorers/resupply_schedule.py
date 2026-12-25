@@ -221,6 +221,7 @@ def resupply_schedule(
         etas,
         gaps["water"],
         gaps["toilet"],
+        sorted(open_at["food"]),
         water_max=water_max,
         water_hard=water_hard,
         toilet_max=toilet_max,
@@ -342,6 +343,7 @@ def _flag_gaps(
     etas: list[datetime],
     water: list[_Gap],
     toilet: list[_Gap],
+    food: list[float],
     *,
     water_max: float,
     water_hard: float,
@@ -376,7 +378,7 @@ def _flag_gaps(
                 reason_code="dry_gap_above_hard_floor" if hard else "dry_gap_above_tolerance",
                 detail=(
                     f"{gap.minutes:.0f} min without open water against {soft:.0f} min{note}, "
-                    f"from {gap.start_min:.0f} min in"
+                    f"from {gap.start_min:.0f} min in{_sold_on_the_way(gap, food)}"
                 ),
                 ground_m=(_stretch(gap, route, etas),),
             )
@@ -398,6 +400,22 @@ def _flag_gaps(
                 ground_m=(_stretch(gap, route, etas),),
             )
         )
+
+
+def _sold_on_the_way(gap: _Gap, food: list[float]) -> str:
+    """Where water could be bought in a gap that no tap interrupts, or nothing to add.
+
+    The limit stays on taps: a shop may be shut and sells rather than gives. But ten hours
+    "without open water" over a line with a shop every half hour reads as a day to call off,
+    and the runner needs both numbers to tell that from one that is (ADR 0090).
+    """
+    inside = [m for m in food if gap.start_min < m < gap.end_min]
+    if not inside:
+        return ""
+    marks = [gap.start_min, *inside, gap.end_min]
+    longest = max(b - a for a, b in zip(marks[:-1], marks[1:], strict=True))
+    places = "place" if len(inside) == 1 else "places"
+    return f"; {len(inside)} {places} selling food on the way, at most {longest:.0f} min apart"
 
 
 score = resupply_schedule

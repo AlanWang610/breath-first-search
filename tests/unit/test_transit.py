@@ -529,6 +529,28 @@ def test_a_named_street_is_preferred_to_a_nearer_car_park_aisle() -> None:
     assert abs(result.waypoints[0].position.lat - (LAT + 0.006)) < 1e-4
 
 
+def test_roads_are_read_no_further_out_than_the_answer_needs() -> None:
+    """8 km either side of an 85 km line was 138,000 ways, to find the street beside it."""
+    asked: list[float] = []
+
+    class _Counting(_Layers):
+        def ways_in_corridor(self, corridor: Any) -> Any:
+            asked.append(corridor.buffer_m)
+            return super().ways_in_corridor(corridor)
+
+    def road(offset: float) -> Any:
+        line = LineString([(LON, LAT + offset), (LON + 0.04, LAT + offset)])
+        return _ways([{"way_id": 1, "highway": "residential"}], [line])
+
+    _run_bailouts(_Counting(ways=road(0.0002)))
+    assert asked == [bailouts_mod.ROAD_STRIPS_M[0]]
+    asked.clear()
+    # 5.5 km off: past the reach, and still reported as how far the nearest exit is.
+    far = _run_bailouts(_Counting(ways=road(0.05)))
+    assert asked == list(bailouts_mod.ROAD_STRIPS_M)
+    assert 5000 < _summary(far)["worst_exit_m"] < 6000
+
+
 def test_a_segment_whose_only_exit_is_doubtful_says_so() -> None:
     road = LineString([(LON, LAT + 0.0002), (LON + 0.04, LAT + 0.0002)])
     result = _run_bailouts(_Layers(ways=_ways([{"way_id": 1, "highway": "service"}], [road])))

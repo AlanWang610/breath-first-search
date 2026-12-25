@@ -90,3 +90,61 @@ re-runs the steps that read them.
 
 Regions that overlap. Two builds of one city would prune each other's edges only where both
 answer for the same ground, but which one's pin is right would need a row per region.
+
+## Addendum, 2026-12-25: a build that dies
+
+A review killed builds part way and found good things replaced by nothing. An interrupted import
+left half a graph in the good one's place, and the next forced one deleted the good one. A refresh
+that failed after loading new streets left the graph of the old ones, under a manifest that called
+the build complete. `region-status` said "current" of things it had not found.
+
+**Nothing that works is replaced until its replacement is whole.** An import goes into a folder of
+its own beside the graph, through a copy of the config that names it. It takes the graph's place
+when the importer exited 0, wrote `properties` last, and stored a level and, over ground, a slope
+on some edge. Terrain is staged into `<region>/incoming` and moved in when all of it is there, its
+index last. A half-finished swap of either is finished or undone by the next command that looks.
+
+**A graph with no slopes was not a guess.** A wrapper jar built before ADR 0089 ignores the ground
+it is handed, imports flat and exits 0. It is refused by name, with the command that builds it.
+
+**What is built says what it was built from**, and `regions/state.py` holds that against what is
+here now: streets against the extract, levels against the streets, surveys and volumes, a graph
+against the levels and the ground, terrain against its own index. A build runs again whatever has
+fallen behind, whatever its manifest says. A refresh also marks the steps it will re-run before the
+first one starts. A failed import is `failed` and tried again; it had been `blocked`, which counts
+as complete. A step that raises is rolled back.
+
+**A source that answers nothing is a read that failed.** Places, buildings, parks and streams, and
+an extract with no street in it, raise before they touch the rows or the date.
+
+**An older extract does not speak for ground a newer one covers.** `osm.loads` records each
+region's box and day. A region loaded before this has no row until it is loaded again.
+
+**`region-status` has four words**: current, STALE, missing and unknown. It lists every source the
+spec asks for and the graph, and exits 1 unless all are current. `--refresh stale` renews all that
+are not. A feed the spec no longer names is removed with its date.
+
+**`region-init` refuses a polygon mostly outside the United States**, where no source here answers.
+
+## Addendum, 2026-12-25: what a source is dated by
+
+A review killed a refresh before its first download. The next plain build loaded last year's files
+again and `region-status` called them new.
+
+**A source is dated by a load that finished, and by when its data was fetched.** `loaded_at` in
+`meta.layer_vintage` is now the day the file was downloaded, or the oldest of them where there are
+several, and is written with the last of the rows. Loading the same file again renews nothing. So a
+plain build after a refresh that was killed or failed leaves the old date, `region-status` says
+STALE and exits 1, and `--refresh stale` fetches what the first did not get. TIGER has one row for all
+its levels, written after the last. In the terrain index each layer has its own date, and the
+region has the oldest.
+
+**A basin that a spec gained is missing until it is loaded**, as a feed is.
+
+**What a killed import left goes at the next build.** The folder it was writing is as big as the graph
+and stayed for a day, and the config beside it stayed for ever. The config now says which process on
+which machine it is for. When that process has gone, both are removed. Where nothing says, or another
+machine made them, a day is still the limit. Killing only the Python process leaves the importer
+running until it is done; what it writes goes at the build after that.
+
+A region loaded before this keeps the date it had, which is the day it was loaded.

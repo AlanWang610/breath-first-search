@@ -11,6 +11,7 @@ One host down is that host's trouble. Several is usually the network's, so a pla
 from __future__ import annotations
 
 from contextvars import ContextVar
+from threading import Lock
 from typing import TYPE_CHECKING, Protocol
 
 from longrun.core.data.cache import CacheMiss
@@ -41,6 +42,10 @@ SHORT_S = 5.0
 #: The plan whose request is being made, for `within`: a transport function is handed a URL and
 #: its parameters, and has no other way to know how much time there is.
 _ASKING: ContextVar[Budget | None] = ContextVar("asking", default=None)
+
+#: Several requests to one service are in flight at once (`cache.fetch_ahead`), and each that
+#: hangs adds itself to one count.
+_COUNTING = Lock()
 
 
 def within(usual_s: float) -> float:
@@ -91,8 +96,10 @@ def guarded[T](budget: Budget, service: str, call: Callable[[], T], *, patience:
         return call()
     except Exception as exc:
         if went_silent(exc):
-            budget.silences[service] = (failures + 1, describe_failure(exc))
-            _count_hang(budget, exc, begun_s)
+            with _COUNTING:
+                before = budget.silences.get(service, (0, ""))[0]
+                budget.silences[service] = (before + 1, describe_failure(exc))
+                _count_hang(budget, exc, begun_s)
         raise
     finally:
         _ASKING.reset(asking)
@@ -112,7 +119,8 @@ def ask[T](ctx: Charged, service: str, call: Callable[[], T], *, patience: int =
     """`guarded`, charged to the plan as one API call when the service is asked."""
 
     def charged() -> T:
-        ctx.budget.spend_api_call()
+        with _COUNTING:
+            ctx.budget.spend_api_call()
         return call()
 
     return guarded(ctx.budget, service, charged, patience=patience)

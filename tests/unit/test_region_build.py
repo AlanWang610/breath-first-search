@@ -221,6 +221,8 @@ def steps(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
         return run
 
     monkeypatch.setattr(mod, "STEP_FUNCTIONS", {name: recorder(name) for name in STEPS})
+    # These build nothing, so what a step made is always as new as what it read.
+    monkeypatch.setattr(mod, "behind", lambda ctx, step, record: None)
     return ran
 
 
@@ -313,6 +315,7 @@ def test_an_extract_that_arrives_after_a_build_re_runs_what_reads_it(
     functions = {name: recorder(name) for name in STEPS}
     functions["osm_graph"] = mod.step_osm_graph  # the real one, which reads the extract
     monkeypatch.setattr(mod, "STEP_FUNCTIONS", functions)
+    monkeypatch.setattr(mod, "behind", lambda ctx, step, record: None)
 
     path = tmp_path / "build.json"
     manifest = BuildManifest(region="testregion")
@@ -375,6 +378,81 @@ def test_a_refresh_re_runs_what_reads_the_source_and_nothing_else(
         "graph",
         "coverage_report",
     ]
+
+
+def test_new_terrain_is_new_slopes_in_the_graph(tmp_path: Path, steps: dict) -> None:
+    """Review #17, item 5: the graph kept the slopes of the ground before."""
+    _run(tmp_path)
+    steps["order"].clear()
+    _run(tmp_path, refresh=["terrain"])
+    assert steps["order"] == ["terrain", "graph", "coverage_report"]
+
+
+@pytest.mark.parametrize("death", [RuntimeError("the disk filled"), KeyboardInterrupt()])
+def test_a_refresh_that_dies_is_taken_up_by_the_next_build(
+    tmp_path: Path, steps: dict, monkeypatch: pytest.MonkeyPatch, death: BaseException
+) -> None:
+    """Review #17, item 4. New streets were loaded, the levels failed, and the next build ran the
+    levels alone and called itself complete with a graph of the old streets."""
+    from longrun.regions import build as mod
+
+    _run(tmp_path)
+    working = dict(mod.STEP_FUNCTIONS)
+
+    def dies(ctx: BuildContext) -> StepRecord:
+        raise death
+
+    monkeypatch.setitem(mod.STEP_FUNCTIONS, "way_lts", dies)
+    if isinstance(death, KeyboardInterrupt):
+        with pytest.raises(KeyboardInterrupt):
+            _run(tmp_path, refresh=["osm"])
+    else:
+        assert not _run(tmp_path, refresh=["osm"]).complete
+    saved = BuildManifest.load_or_new(tmp_path / "build.json", "testregion", tmp_path)
+    assert not saved.steps["graph"].complete, "the record of the old graph is not left standing"
+
+    monkeypatch.setattr(mod, "STEP_FUNCTIONS", working)
+    steps["order"].clear()
+    assert _run(tmp_path).complete
+    assert steps["order"] == ["way_lts", "graph", "coverage_report"]
+
+
+def test_a_step_runs_again_when_what_it_was_built_from_has_moved(
+    tmp_path: Path, steps: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever the manifest says: it may be true of a build before the one that died."""
+    from longrun.regions import build as mod
+
+    _run(tmp_path)
+    steps["order"].clear()
+    stale = {"graph": "the graph is of last week's levels"}
+    monkeypatch.setattr(mod, "behind", lambda ctx, step, record: stale.get(step))
+    said: list[str] = []
+    spec = RegionSpec.load(_spec_dir(tmp_path))
+    build_region(spec, None, tmp_path / "build.json", log=said.append)
+    assert steps["order"] == ["graph", "coverage_report"]
+    assert "graph: the graph is of last week's levels" in said
+
+
+def test_half_a_step_is_rolled_back_and_not_committed(
+    tmp_path: Path, steps: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.regions import build as mod
+
+    class Connection:
+        undone = 0
+
+        def rollback(self) -> None:
+            self.undone += 1
+
+    def dies(ctx: BuildContext) -> StepRecord:
+        raise RuntimeError("half way")
+
+    monkeypatch.setitem(mod.STEP_FUNCTIONS, "osm_graph", dies)
+    connection = Connection()
+    spec = RegionSpec.load(_spec_dir(tmp_path))
+    build_region(spec, connection, tmp_path / "build.json", log=lambda _: None)
+    assert connection.undone == 1
 
 
 def test_the_graph_can_be_left_out(tmp_path: Path, steps: dict) -> None:

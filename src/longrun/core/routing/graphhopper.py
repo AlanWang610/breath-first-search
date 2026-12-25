@@ -31,6 +31,7 @@ than fails.
 from __future__ import annotations
 
 import re
+import time
 from bisect import bisect_right
 from typing import TYPE_CHECKING, Any
 
@@ -38,13 +39,19 @@ from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.gpx import DEFAULT_DEDUPE_M, cumulative_after_normalize, densify, normalize
 from longrun.core.models.geometry import LatLon, Route, RoutePoint, RouteSource
 from longrun.core.models.routing import NOT_REQUESTED, NOT_RETURNED, Cue, CueSheet, flag_ambiguity
-from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavailable
+from longrun.core.routing.base import (
+    CostingModel,
+    NoRouteError,
+    RouterTooSlow,
+    RouterUnavailable,
+)
 from longrun.core.routing.custom_model import (
     COLLECTOR_ROAD_CLASSES,
     PATH_ROAD_CLASSES,
     UNPAVED_SURFACES,
 )
 from longrun.core.routing.detour import detour_area, detour_waypoints
+from longrun.core.routing.pieces import match_in_pieces
 from longrun.core.routing.tuning import RouteSummary, WayClass
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -58,6 +65,9 @@ URL_ENV_VAR = "LONGRUN_GRAPHHOPPER_URL"
 #: Seconds. A pedestrian route across a region is well under a second; this is the budget
 #: for a server that is starting up or swapping, not for the routing itself.
 TIMEOUT_S = 30.0
+
+#: How much longer than its limit the server has to send what it found.
+ANSWER_GRACE_S = 2.0
 
 #: GraphHopper's own profile names, as `deploy/graphhopper/config-bayarea-lts.yml` defines
 #: them. `car` exists for `crew_points`' drive times (scope 7.7), not for runners.
@@ -102,6 +112,15 @@ def _area_ids(polygons: list[dict[str, Any]]) -> list[str]:
             area_id = f"{area_id}_{index}"
         out.append(area_id)
     return out
+
+
+def _area_priority(polygon: dict[str, Any]) -> str:
+    """What an area multiplies priority by: closed, unless it is one that says otherwise.
+
+    Only `avoid.street_area` says so, for the corners beside a street's crossings.
+    """
+    said = (polygon.get("properties") or {}).get("multiply_by")
+    return f"{float(said):g}" if said else "0"
 
 
 def route_body(
@@ -155,8 +174,8 @@ def route_body(
         }
         model.setdefault("priority", [])
         model["priority"] = list(model["priority"]) + [
-            {"if": f"in_{feature['id']}", "multiply_by": "0"}
-            for feature in model["areas"]["features"]
+            {"if": f"in_{area_id}", "multiply_by": _area_priority(polygon)}
+            for area_id, polygon in zip(ids, avoid_polygons, strict=True)
         ]
     if model:
         body["custom_model"] = model
@@ -503,7 +522,7 @@ class GraphHopperRouter:
             # An alternatives failure degrades scope 8.1 step 6 to flag-but-don't-fix,
             # exactly as `NullRouter` does. It must never take a plan down.
             return []
-        return [path_to_route(path, route_id=f"alt-{index}") for index, path in enumerate(paths)]
+        return lines_of(paths, "alt")
 
     def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
         """Snap a track to the graph, returning per-point OSM way ids where the server can.
@@ -556,31 +575,11 @@ class GraphHopperRouter:
         )
 
     def _match(self, track: Route, details: Sequence[str]) -> dict[str, Any] | None:
-        """One `POST /match`, or `None` when this ground's graph has no match to give."""
-        import httpx
-
-        from longrun.core.geo.gpx import gpx_string
-
-        # **A GPX body, not JSON.** `/match` is a different endpoint from `/route` with a
-        # different content type, and posting JSON to it returns `415 Unsupported Media
-        # Type` - which this used to swallow into "no match", so every generated route
-        # silently fell back to no way ids at all.
+        """The match with these details, or `None` when this ground's graph has none to give."""
         try:
-            response = httpx.post(
-                f"{self.url}/match",
-                content=gpx_string(track).encode("utf-8"),
-                headers={"Content-Type": "application/gpx+xml"},
-                params={
-                    "profile": FOOT_PROFILE,
-                    "details": list(details),
-                    "points_encoded": "false",
-                    "ch.disable": "true",
-                },
-                timeout=self.timeout_s,
+            return match_in_pieces(
+                track, lambda piece: self._matched_piece(piece, details=list(details))
             )
-            if response.status_code >= 400:
-                raise self._refused(response, track.points, says_edges=False)
-            paths = response.json().get("paths") or []
         except NoRouteError as exc:
             if exc.elsewhere(track.points):
                 raise RouterUnavailable(str(exc)) from exc
@@ -593,7 +592,6 @@ class GraphHopperRouter:
             raise
         except Exception as exc:  # matching is optional, so `map_match` falls back
             raise RouterUnavailable(f"no match from GraphHopper at {self.url}: {exc}") from exc
-        return dict(paths[0]) if paths else None
 
     def match_cues(self, track: Route) -> CueSheet:
         """The turns along a line somebody already has, by matching it to the graph (7.2)."""
@@ -607,6 +605,16 @@ class GraphHopperRouter:
         Raises where `map_match` falls back. A route scores without its way ids, so a match
         that fails is a lowered confidence there; a cue sheet with no turns in it is a claim.
         """
+        return match_in_pieces(track, lambda piece: self._matched_piece(piece, instructions="true"))
+
+    def _matched_piece(self, track: Route, **asked: Any) -> dict[str, Any]:
+        """One `POST /match`, raising whatever kept it from being an answer.
+
+        **A GPX body, not JSON.** `/match` is a different endpoint from `/route` with a
+        different content type, and posting JSON to it returns `415 Unsupported Media Type` -
+        which this used to swallow into "no match", so every generated route silently fell
+        back to no way ids at all.
+        """
         import httpx
 
         from longrun.core.geo.gpx import gpx_string
@@ -618,9 +626,9 @@ class GraphHopperRouter:
                 headers={"Content-Type": "application/gpx+xml"},
                 params={
                     "profile": FOOT_PROFILE,
-                    "instructions": "true",
                     "points_encoded": "false",
                     "ch.disable": "true",
+                    **asked,
                 },
                 timeout=self.timeout_s,
             )
@@ -662,12 +670,27 @@ class GraphHopperRouter:
         """
         import httpx
 
+        # The server is told the limit too. Without it a search nobody is waiting for any more
+        # goes on at full tilt: one abandoned set of alternatives over 80 km kept the graph
+        # busy for minutes, and every later request timed out behind it (ADR 0090). It goes in
+        # here and not in `route_body`, whose contents are what a recording is keyed on.
+        limit_s = self.timeout_s
+        sent = {**body, "timeout_ms": int(limit_s * 1000)}
+        too_slow = f"GraphHopper at {self.url} did not finish within {limit_s:.0f} s"
+        begun = time.monotonic()
         try:
-            response = httpx.post(f"{self.url}/route", json=body, timeout=self.timeout_s)
+            response = httpx.post(f"{self.url}/route", json=sent, timeout=limit_s + ANSWER_GRACE_S)
+        except httpx.ReadTimeout as exc:
+            raise RouterTooSlow(too_slow) from exc
         except httpx.HTTPError as exc:
             raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
 
         if response.status_code >= 400:
+            # A search cut off at its limit answers "Connection between locations not found",
+            # word for word what it says of two points with no path between them. Recorded as
+            # that, it would be believed for as long as the graph lasts.
+            if time.monotonic() - begun >= limit_s:
+                raise RouterTooSlow(too_slow)
             raise self._refused(response, waypoints)
         paths = response.json().get("paths") or []
         if not paths:
@@ -737,6 +760,19 @@ def legs_of(path: dict[str, Any]) -> list[DriveLeg]:
             details.get("leg_time") or [], details.get("leg_distance") or [], strict=True
         )
     ]
+
+
+def lines_of(paths: list[dict[str, Any]], name: str) -> list[Route]:
+    """Every path that goes anywhere. The two ends of a flagged stretch can be one place, on a
+    line that runs up a street and back, and the way between them is then no line at all: it
+    took down the repair of an 80 km GPX."""
+    out = []
+    for index, path in enumerate(paths):
+        try:
+            out.append(path_to_route(path, route_id=f"{name}-{index}"))
+        except NoRouteError:
+            continue
+    return out
 
 
 def summaries_of(paths: list[dict[str, Any]], name: str) -> list[tuple[Route, RouteSummary]]:

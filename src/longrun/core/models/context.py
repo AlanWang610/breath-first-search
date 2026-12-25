@@ -15,13 +15,14 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from longrun.core.preferences.standing import NOTHING_STANDING, Standing
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache, FeatureSource, LayerStore, RasterStore, Timetable
+    from longrun.core.geo.skylines import SkylineStore
     from longrun.core.models.coverage import CoverageManifest
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.models.request import TimeWindow
@@ -254,6 +255,9 @@ class ScorerContext:
     #: default, because "no registry was configured" and "a registry, but nobody covers
     #: this county" are different claims and the sheet has to be able to make both.
     features: FeatureSource | None = None
+    #: The day the plan is being made, which `clock` is not: that one stands at the run's own
+    #: start. For a source that only knows about now. `None` in a replay, which has no today.
+    made_on: date | None = None
     #: Hours **from** UTC, in `datetime.utcoffset`'s sense: -7 for Pacific Daylight Time.
     #: Subtracted from a naive plan time to reach UTC, never added - this said "hours to
     #: add ... to get UTC" until ADR 0045, which is the opposite sign from every reader of it
@@ -286,6 +290,9 @@ class ScorerContext:
     #: repair mode unless `LONGRUN_GRAPHHOPPER_URL` names one: a supplied line needs none. A
     #: stored plan that a router drew has it back on every refresh and edit.
     router: Any = None
+    #: Skylines kept between plans (`core.geo.skylines`). `None` in a replay, which may not
+    #: depend on what this machine has worked out before, and where nothing is kept on disk.
+    skylines: SkylineStore | None = None
     #: Raised safety floors, notes on places and the accepted roads: what the runner keeps
     #: beside the profile (ADR 0071). Read from disk by `runtime.open_context`; empty here,
     #: so a scorer never has to ask whether it was given one.

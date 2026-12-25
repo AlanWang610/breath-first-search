@@ -99,6 +99,25 @@ def test_a_cached_answer_keeps_its_posted_speed(tmp_path: Path) -> None:
     assert len(asked) == 1
 
 
+def test_a_cache_write_that_dies_leaves_nothing_to_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    whole = Path.write_text
+
+    def dies(self: Path, data: str, **kwargs: Any) -> int:
+        whole(self, data[: len(data) // 2], **kwargs)
+        raise OSError("the disk filled")
+
+    def get(url: str, params: dict[str, str]) -> dict[str, Any]:
+        return {"features": []}
+
+    monkeypatch.setattr(Path, "write_text", dies)
+    with pytest.raises(OSError, match="the disk filled"):
+        hpms.cached_sections("MO", 2025, (0, 0, 1, 1), root=tmp_path, get=get)
+    monkeypatch.undo()
+    assert hpms.cached_sections("MO", 2025, (0, 0, 1, 1), root=tmp_path, get=get) == []
+
+
 def test_the_newest_year_answering_without_a_token_is_used() -> None:
     def probe(url: str) -> dict[str, Any]:
         if "_2025/" in url:

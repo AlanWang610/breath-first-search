@@ -33,9 +33,11 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from longrun.core.data.ddl import ensure, fetched_at, record_vintage
 from longrun.regions.speed_surveys import (
     MATCH_BEARING_DEG,
     MATCH_DISTANCE_M,
@@ -391,13 +393,16 @@ def compute(
     region: str,
     region_wkt: str,
     sections: Mapping[str, tuple[int, Sequence[Section]]],
+    as_of: datetime | None = None,
     log: Callable[[str], None] = lambda _: None,
 ) -> tuple[HpmsReport, bool]:
-    """Match a region's sections to its ways and write `osm.way_aadt`; `changed` second."""
+    """Match a region's sections to its ways and write `osm.way_aadt`; `changed` second.
+
+    `as_of` is when the sections were fetched (`sections_fetched_at`)."""
     report = HpmsReport()
     with connection.cursor() as cursor:
         for statement in create_statements():
-            cursor.execute(statement)
+            ensure(cursor, statement)
         cursor.execute(
             f"SELECT way_id, aadt, speed_limit_kph FROM {TABLE} WHERE region = %s", (region,)
         )
@@ -456,16 +461,25 @@ def compute(
                 (VINTAGE_SCHEMA, region),
             )
         else:
-            cursor.execute(
-                "INSERT INTO meta.layer_vintage "
-                "(layer_schema, source, region, vintage, source_url) VALUES (%s, %s, %s, %s, %s) "
-                "ON CONFLICT (layer_schema, source, region) DO UPDATE SET "
-                "vintage = EXCLUDED.vintage, source_url = EXCLUDED.source_url, loaded_at = now()",
-                (VINTAGE_SCHEMA, "hpms", region, report.vintage, SERVICE.split("/HPMS_FULL")[0]),
-            )
+            url = SERVICE.split("/HPMS_FULL")[0]
+            record_vintage(cursor, VINTAGE_SCHEMA, "hpms", region, report.vintage, url, as_of=as_of)
     connection.commit()
     log(f"  {report.summary()}")
     return report, after != before
+
+
+def _cache_file(state: str, year: int, bounds: tuple[float, ...], root: Path) -> Path:
+    # The fields are in the key: a file written before one was asked for cannot answer for it.
+    key = hashlib.sha256(json.dumps([state, year, bounds, FIELDS]).encode()).hexdigest()[:16]
+    return root / f"{state}_{year}_{key}.geojson"
+
+
+def sections_fetched_at(
+    asked: Mapping[str, int], bounds: tuple[float, float, float, float], *, root: Path
+) -> datetime:
+    """When the oldest of the answers `cached_sections` gave was fetched; `asked` is the year of
+    each state."""
+    return fetched_at(*(_cache_file(state, year, bounds, root) for state, year in asked.items()))
 
 
 def cached_sections(
@@ -481,14 +495,14 @@ def cached_sections(
     and a refresh does not."""
     from shapely.geometry import mapping
 
-    # The fields are in the key: a file written before one was asked for cannot answer for it.
-    key = hashlib.sha256(json.dumps([state, year, bounds, FIELDS]).encode()).hexdigest()[:16]
-    target = root / f"{state}_{year}_{key}.geojson"
+    target = _cache_file(state, year, bounds, root)
     if target.exists() and not refresh:
         return sections_from_geojson(json.loads(target.read_text(encoding="utf-8")), year=year)
     found = fetch_sections(state, year, bounds, get)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
+    # Renamed when whole: half a file here would answer every later build that asked.
+    partial = target.with_suffix(".part")
+    partial.write_text(
         json.dumps(
             {
                 "type": "FeatureCollection",
@@ -511,6 +525,7 @@ def cached_sections(
         ),
         encoding="utf-8",
     )
+    partial.replace(target)
     return found
 
 
@@ -528,6 +543,7 @@ __all__ = [
     "newest_year",
     "query_params",
     "resolve_conflicts",
+    "sections_fetched_at",
     "sections_from_geojson",
     "vintage_of",
 ]

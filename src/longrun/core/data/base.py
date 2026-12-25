@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from datetime import date, datetime
 
     from geopandas import GeoDataFrame
+    from numpy.typing import NDArray
 
     from longrun.core.models.features import FeatureKind, FeatureSet
     from longrun.core.models.geometry import BBox, Corridor, Route
@@ -32,6 +33,20 @@ class LayerStore(Protocol):
 
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         """OSM ways with tags intersecting the corridor."""
+        ...
+
+    def ways_named(self, corridor: Corridor, words: Sequence[Sequence[str]]) -> GeoDataFrame:
+        """OSM ways in the corridor whose name or ref has one of each of `words` in it.
+
+        Each of `words` is the ways one word may be written (`street_names.telling`), and the
+        text is folded first (`street_names.folded`). At least those ways: a store may give more,
+        and the caller compares the names. For a street looked for over a whole region, where
+        every way in it is a million rows (scope 6.4).
+        """
+        ...
+
+    def ways_beside(self, lines: NDArray[Any], reach_deg: float) -> GeoDataFrame:
+        """OSM ways that come within `reach_deg` degrees of any of these WGS84 lines."""
         ...
 
     def points_in_corridor(
@@ -216,8 +231,7 @@ class Timetable(Protocol):
 
     A seam of its own rather than a fifth kind of `LayerStore` method. Every `LayerStore`
     method is a corridor query, and a board is a lookup by `(stop, time)` - ADR 0043's first
-    obstacle. A plan always reads files, so a `PostGISLayerStore` implementation would be
-    code nothing calls. Coverage is not lost by the bypass: a `DepartureBoard` carries
+    obstacle. Coverage is not lost by the bypass: a `DepartureBoard` carries
     `checked`, a reason and a vintage, which is what a scorer records coverage from.
     """
 

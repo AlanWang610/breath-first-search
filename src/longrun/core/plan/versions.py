@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
+from longrun.core.plan.whole import write_whole
+
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.plan import Plan
     from longrun.core.plan.refresh import Refreshed
@@ -71,8 +73,7 @@ def store_plan(plan: Plan, path: Path) -> Path:
         (directory / f"{number:04d}.json").write_bytes(previous)
         for old in numbers[: max(0, len(numbers) + 1 - KEEP)]:
             (directory / f"{old:04d}.json").unlink(missing_ok=True)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="")
+    write_whole(path, text)
     _write_beside(plan, path)
     return path
 

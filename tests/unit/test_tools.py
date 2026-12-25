@@ -789,3 +789,84 @@ def test_the_cue_sheet_of_a_stored_plan_says_which_signals_to_cross_at(tmp_path:
     answer = server._tool_manager.get_tool("cue_sheet").fn(path=str(path))
 
     assert answer["checked"] and answer["cross_at"] == [{"cum_dist_m": 50.0, "text": said}]
+
+
+def test_other_lines_for_a_plan_whose_street_had_to_be_opened(
+    routing_tools: dict[str, Any], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plan says "No line stays off East Camelback Road", and the tool answered with nothing
+    and no reason: it closed the street again and never opened it."""
+
+    def closed(areas: list[dict[str, Any]] | None) -> bool:
+        return any("multiply_by" not in area["properties"] for area in areas or [])
+
+    def alternatives(self: Any, line: Any, *around: Any, **kwargs: Any) -> list[Any]:
+        return [] if closed(kwargs["avoid_polygons"]) else [line]
+
+    monkeypatch.setattr(_Graph, "alternatives", alternatives, raising=False)
+    out = tmp_path / "mine.gpx"
+    routing_tools["route"](points=[[39.0, -94.6], [39.003, -94.6]], destination=str(out))
+
+    whole = routing_tools["alternatives"](gpx_path=str(out), avoid_names=["Main Street"])
+    [line] = whole["candidates"]
+    assert whole["notes"][1].startswith("No line stays off Main Street")
+    assert "run along Main Street, which you asked to avoid" in line["along_avoided"][0]
+    assert "reason" not in whole
+
+    other = routing_tools["alternatives"](gpx_path=str(out), avoid_names=["Highway 19"])
+    assert other["count"] == 1
+    said = "no street called Highway 19 was found near this route, so it was not avoided"
+    assert said in other["notes"][0]
+
+    # A part of the line has the way round the part closed as well, and that is never opened.
+    part = routing_tools["alternatives"](
+        gpx_path=str(out), avoid_names=["Main Street"], start_m=50, end_m=150
+    )
+    assert part["count"] == 0
+    assert part["reason"] == (
+        "the router has no other line for km 0.05 to 0.15 that stays off what it is to avoid"
+    )
+
+
+def test_alternatives_stay_off_what_the_plan_behind_the_line_was_to_stay_off(
+    routing_tools: dict[str, Any], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A GPX says nothing of what the runner asked for, so other lines came back along it."""
+    from datetime import date
+
+    from longrun.core.geo.gpx import gpx_read
+    from longrun.core.models.plan import Manifest, Plan
+    from longrun.core.models.request import PlanRequest
+    from longrun.core.preferences.store import load_defaults
+
+    asked: list[Any] = []
+
+    def alternatives(self: Any, line: Any, *around: Any, **kwargs: Any) -> list[Any]:
+        asked.append(kwargs["avoid_polygons"])
+        return [line]
+
+    monkeypatch.setattr(_Graph, "alternatives", alternatives, raising=False)
+    out = tmp_path / "mine.gpx"
+    routing_tools["route"](points=[[39.0, -94.6], [39.003, -94.6]], destination=str(out))
+    request = PlanRequest(mode="repair", date=date(2026, 3, 15), avoid_names=["Main Street"])
+    plan = Plan(
+        id="p",
+        request=request,
+        route=gpx_read(out),
+        segments=[],
+        results=[],
+        manifest=Manifest(),
+        profile=load_defaults(),
+    )
+    stored = tmp_path / "plan.json"
+    stored.write_text(plan.model_dump_json(), encoding="utf-8")
+
+    from_plan = routing_tools["alternatives"](gpx_path=str(stored))
+    from_name = routing_tools["alternatives"](gpx_path=str(out), avoid_names=["Main Street"])
+    routing_tools["alternatives"](gpx_path=str(out))
+
+    for areas in asked[:2]:
+        assert areas and {area["properties"]["asked"] for area in areas} == {"Main Street"}
+    assert asked[2] is None, "nothing named, nothing said to the router"
+    for answer in (from_plan, from_name):
+        assert "avoid 'Main Street': closed to running along it" in answer["notes"][0]

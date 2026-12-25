@@ -32,8 +32,10 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.ddl import EmptyAnswer
+
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
     from pathlib import Path
 
 WGS84 = 4326
@@ -226,6 +228,12 @@ def create_statements(schema: str = DEFAULT_SCHEMA) -> list[str]:
     # on it, and without this the corridor rows are all re-read to discard most of them.
     for table in ("nodes", "amenities"):
         statements.append(f"CREATE INDEX IF NOT EXISTS {table}_kind_idx ON {schema}.{table} (kind)")
+    # Where each region's extract was whole and of what day, so that an older one loaded over
+    # its edge does not take out the streets a newer one brought (ADR 0088).
+    statements.append(
+        f"CREATE TABLE IF NOT EXISTS {schema}.loads (region text PRIMARY KEY, "
+        f"vintage text NOT NULL, box geometry(Polygon, {WGS84}) NOT NULL)"
+    )
     return statements
 
 
@@ -481,7 +489,9 @@ class _Sink:
         self.written += len(self._buffer)
         self._buffer.clear()
 
-    def commit(self, box: tuple[float, float, float, float] | None = None) -> int:
+    def commit(
+        self, box: tuple[float, float, float, float] | None = None, newer: Sequence[str] = ()
+    ) -> int:
         """Upsert everything staged into the live table and drop the staging table.
 
         `box` is where the extract is complete. A row with a vertex inside it that the
@@ -489,9 +499,21 @@ class _Sink:
         upsert alone keeps every demolished street, and a weekly refresh would only ever
         add. A vertex inside, not merely a line across, because that is the rule the clip
         keeps ways by.
+
+        `newer` names regions whose own load is of a later day. Where one of their boxes meets
+        this one, theirs is the ground's answer and this extract says nothing about it.
         """
         self.flush()
+        theirs = (
+            f"EXISTS (SELECT 1 FROM {self._schema}.loads n WHERE n.region = ANY(%s) "
+            "AND {0}.geom && n.box AND ST_Intersects(ST_Points({0}.geom), n.box))"
+        )
         if self.written:
+            if newer:
+                self._cursor.execute(
+                    f"DELETE FROM pg_temp.{self._staging} s WHERE {theirs.format('s')}",
+                    (list(newer),),
+                )
             updates = ", ".join(
                 f"{name} = EXCLUDED.{name}" for name in self._names if name != self._key
             )
@@ -511,8 +533,9 @@ class _Sink:
                     f"DELETE FROM {self._schema}.{self._table} t USING box "
                     "WHERE t.geom && box.g AND ST_Intersects(ST_Points(t.geom), box.g) "
                     f"AND NOT EXISTS (SELECT 1 FROM pg_temp.{self._staging} s "
-                    f"WHERE s.{self._key} = t.{self._key})",
-                    box,
+                    f"WHERE s.{self._key} = t.{self._key})"
+                    + (f" AND NOT {theirs.format('t')}" if newer else ""),
+                    (*box, list(newer)) if newer else box,
                 )
                 self.removed = self._cursor.rowcount
         self._cursor.execute(f"DROP TABLE IF EXISTS pg_temp.{self._staging}")
@@ -552,15 +575,33 @@ def load_extract(
         if truncate:
             for table in TABLES:
                 cursor.execute(f"TRUNCATE {schema}.{table}")
+        newer: list[str] = []
+        if box is not None:
+            cursor.execute(
+                f"SELECT region FROM {schema}.loads WHERE region <> %s AND vintage > %s "
+                f"AND box && ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})",
+                (region, vintage, *box),
+            )
+            newer = [str(row[0]) for row in cursor.fetchall()]
 
         for reader in (read_ways, read_points):
             sinks = {table: _Sink(cursor, schema, table) for table in TABLES}
             for row in reader(path):
                 sinks[row.table].add(row)
             for table, sink in sinks.items():
-                report.counts[table] = report.counts.get(table, 0) + sink.commit(box)
+                report.counts[table] = report.counts.get(table, 0) + sink.commit(box, newer)
                 report.removed += sink.removed
 
+        if not report.counts.get("ways"):
+            raise EmptyAnswer(f"{path} has no way in it that anybody could walk")
+        if box is not None:
+            cursor.execute(
+                f"INSERT INTO {schema}.loads (region, vintage, box) "
+                f"VALUES (%s, %s, ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})) "
+                "ON CONFLICT (region) DO UPDATE SET vintage = EXCLUDED.vintage, "
+                "box = EXCLUDED.box",
+                (region, vintage, *box),
+            )
         cursor.execute(
             "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage, source_url) "
             "VALUES (%s, %s, %s, %s, %s) "

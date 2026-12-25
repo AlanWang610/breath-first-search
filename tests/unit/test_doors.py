@@ -1,0 +1,460 @@
+"""Every door to a plan keeps the same three promises.
+
+A plan is made, redrawn, refreshed and offered other lines from a shell, a page, a chat and an
+agent's tools. Each of the promises was once kept by some of these doors and not by others:
+
+* it is made with the profile the runner has now, what they said after earlier runs included
+  (`profile_in_use`, ADR 0095);
+* a line drawn for it stays off the streets it names, looked up again (ADR 0090);
+* a flag whose source did not answer this time stays (ADR 0092).
+
+A new door goes in the table here.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import geopandas as gpd
+import pytest
+from shapely.geometry import LineString, Point, shape
+from typer.testing import CliRunner
+
+from longrun.cli.main import app as cli
+from longrun.core.geo.gpx import densify, gpx_write, normalize
+from longrun.core.models.coverage import CoverageEntry
+from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+from longrun.core.models.plan import Plan
+from longrun.core.preferences import remarks
+from longrun.core.routing.base import NoRouteError
+from longrun.tools.base import ToolSettings
+from longrun.tools.server import build_server
+
+fastapi = pytest.importorskip("fastapi", reason="the api extra is not installed")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from longrun.api.app import create_app  # noqa: E402
+from longrun.jobs.runner import JobRunner, JobStore  # noqa: E402
+
+LAT, LON, STEP, POINTS = 37.7749, -122.4194, 0.00114, 21
+ENDS = [LatLon(lat=LAT, lon=LON), LatLon(lat=LAT, lon=LON + STEP * (POINTS - 1))]
+DAY = "2026-03-15"
+#: A mark only `profile_in_use` puts on a profile here, as feedback after a run would.
+SAID = date(2001, 2, 3)
+SHUT = "closure_on_route"
+#: Where a line drawn again leaves the one there was: far from the closed segment.
+FAR = (LON + 13 * STEP, LON + 17 * STEP)
+
+
+class _Router:
+    """A straight line, and one beside it for each other way; remembers what it was to avoid."""
+
+    name = "stub"
+    asked: list[list[dict[str, Any]]] = []
+
+    def __init__(self, url: str = "", *_: Any, **__: Any) -> None:
+        self.url = url
+
+    def encoded_values(self) -> frozenset[str]:
+        return frozenset()
+
+    def route(self, waypoints: list[LatLon], **asked: Any) -> Route:
+        self.asked.append(asked.get("avoid_polygons") or [])
+        line = densify(normalize([(p.lat, p.lon, None) for p in waypoints]), 50)
+        moved = [(p.lat + (0.002 if FAR[0] <= p.lon <= FAR[1] else 0.0), p.lon, None) for p in line]
+        return Route(id="drawn", points=normalize(moved), source="generated")
+
+    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **asked: Any) -> list[Route]:
+        self.asked.append(asked.get("avoid_polygons") or [])
+        last = len(gpx.points) - 1
+        beside = [
+            (p.lat + (0.002 if last // 5 <= i <= last - last // 5 else 0.0), p.lon, None)
+            for i, p in enumerate(gpx.points)
+        ]
+        return [Route(id="beside", points=normalize(beside), source="generated")]
+
+    def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+        return track, [None] * len(track.points)
+
+    def match_cues(self, track: Route) -> Any:
+        raise NoRouteError(ENDS[0], ENDS[1])
+
+
+@dataclass
+class House:
+    """A machine with one street on its map, one plan, and every door to it."""
+
+    root: Path
+    client: Any
+    jobs: JobRunner
+
+    @property
+    def path(self) -> Path:
+        return self.root / "plans" / "one" / "plan.json"
+
+    def plan(self) -> Plan:
+        return Plan.model_validate_json(self.path.read_text(encoding="utf-8"))
+
+    def shell(self, *args: str) -> str:
+        # `chat` takes its map from the settings, as the tools do; the others are told it.
+        told = () if args[0] == "chat" else ("--fixtures", str(self.root))
+        ran = CliRunner().invoke(cli, [*args, *told])
+        assert ran.exit_code == 0, ran.output or ran.exception
+        return ran.output
+
+    def post(self, path: str, body: dict[str, Any]) -> str:
+        answered = self.client.post(path, json=body)
+        assert answered.status_code == 202, answered.text
+        job = answered.json()["job_id"]
+        pad = self.jobs.wait(job, timeout=120)
+        assert pad.status == "complete", [e.message for e in self.jobs.events(job)]
+        return str(pad.plan_id)
+
+    def tool(self, name: str, **args: Any) -> dict[str, Any]:
+        settings = ToolSettings.from_env()
+        answer = build_server(settings)._tool_manager.get_tool(name).fn(**args)
+        assert answer.get("checked", True), answer
+        return dict(answer)
+
+
+@pytest.fixture(scope="module")
+def stored(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """A plan along Main Street that was to stay off it, with a closure a city's feed gave."""
+    from datetime import datetime
+
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.data.file_store import FileLayerStore, FileRasterStore
+    from longrun.core.models.context import Budget, FrozenClock, ScorerContext
+    from longrun.core.models.coverage import CoverageManifest
+    from longrun.core.models.plan import Manifest
+    from longrun.core.models.request import PlanRequest
+    from longrun.core.plan.pipeline import build_plan, score_once
+    from longrun.core.preferences.store import load_defaults
+
+    at = datetime.fromisoformat(f"{DAY}T07:30")
+    line = Route(
+        id="one", points=normalize([(LAT, LON + i * STEP, 100.0 + i) for i in range(POINTS)])
+    )
+    request = PlanRequest(
+        mode="generate",
+        date=at.date(),
+        start_time=at.time(),
+        start=ENDS[0],
+        end=ENDS[1],
+        avoid_names=["Main Street"],
+    )
+    nothing = tmp_path_factory.mktemp("nothing")
+    ctx = ScorerContext(
+        layers=FileLayerStore(nothing),
+        rasters=FileRasterStore(nothing),
+        cache=SqliteCache(offline=True),
+        clock=FrozenClock(at),
+        coverage=CoverageManifest(),
+        profile=load_defaults(),
+        budget=Budget(),
+    )
+    scored = score_once(line, request, ctx, start_at=at)
+    shut = Flag(
+        scorer="closures",
+        segment_id=scored.segments[3].id,
+        kind=FlagKind.HARD,
+        tier=Tier.SAFETY,
+        severity=1.0,
+        reason_code=SHUT,
+        detail="the bridge is out",
+        ground_m=((scored.segments[3].cum_start_m, scored.segments[3].cum_end_m),),
+    )
+    heard = CoverageEntry(source="the city", kind="closures", checked=True)
+    scored.results[:] = [
+        ScorerResult(name="closures", flags=[shut], coverage=[heard]) if r.name == "closures" else r
+        for r in scored.results
+    ]
+    plan = build_plan(
+        scored, request, profile=load_defaults(), coverage=scored.coverage, manifest=Manifest()
+    )
+    return plan.model_dump_json(indent=2)
+
+
+@pytest.fixture
+def house(stored: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[House]:
+    corners = [(LON + i * STEP, LAT) for i in range(POINTS)]
+    blocks = [LineString(pair) for pair in zip(corners, corners[1:], strict=False)]
+    street = {
+        "name": ["Main Street"] * len(blocks),
+        "ref": [None] * len(blocks),
+        "highway": ["primary"] * len(blocks),
+    }
+    gpd.GeoDataFrame(street, geometry=blocks, crs="EPSG:4326").to_file(
+        tmp_path / "ways.gpkg", driver="GPKG"
+    )
+    monkeypatch.setenv("LONGRUN_FIXTURES", str(tmp_path))
+    monkeypatch.setenv("LONGRUN_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("LONGRUN_GRAPHHOPPER_URL_BAYAREA", "http://router.test:8989")
+    monkeypatch.setattr("longrun.core.routing.graphhopper.GraphHopperRouter", _Router)
+    monkeypatch.setattr("longrun.core.routing.cached.CachedRouter", lambda inner, *_, **__: inner)
+    monkeypatch.setattr("longrun.planning._answers", lambda _url: True)
+    monkeypatch.setattr(_Router, "asked", [])
+
+    infer = remarks.infer
+
+    def said(profile: Any, kept: Any) -> Any:
+        found = infer(profile, kept)
+        marked = found.profile.traffic_tolerance.model_copy(update={"updated": SAID})
+        return replace(
+            found, profile=found.profile.model_copy(update={"traffic_tolerance": marked})
+        )
+
+    monkeypatch.setattr(remarks, "infer", said)
+    plans = tmp_path / "plans"
+    (plans / "one").mkdir(parents=True)
+    (plans / "one" / "plan.json").write_text(stored, encoding="utf-8")
+    jobs = JobRunner(JobStore(plans / "jobs"))
+    with TestClient(create_app(jobs, plans_dir=plans)) as client:
+        yield House(tmp_path, client, jobs)
+    jobs.shutdown()
+
+
+def _kept_off(asked: list[list[dict[str, Any]]]) -> bool:
+    """Whether the first line, and every line but the one that prices the avoid, was kept off."""
+    named = [any((a["properties"] or {}).get("asked") for a in areas) for areas in asked]
+    return bool(named) and named[0] and named.count(False) <= 1
+
+
+def _beside(house: House) -> list[tuple[float, float]]:
+    points = house.plan().route.points[8:12]
+    return [(p.lat + (0.002 if 0 < i < 3 else 0.0), p.lon) for i, p in enumerate(points)]
+
+
+def _choose_from_shell(house: House) -> None:
+    line = house.root / "beside.gpx"
+    gpx_write(
+        Route(id="b", points=normalize([(lat, lon, None) for lat, lon in _beside(house)])), line
+    )
+    house.shell("edit", "choose", str(house.path), "--from-m", "800", "--to-m", "1100",
+                "--alternative", str(line))  # fmt: skip
+
+
+SHELL = "http://router.test:8989"
+#: The stretch another way is asked for, clear of the closed segment.
+STRETCH = {"start_m": 800, "end_m": 1100}
+
+#: Doors that draw a stored plan again.
+REDRAWS: dict[str, Callable[[House], Any]] = {
+    "shell: edit reroute": lambda h: h.shell("edit", "reroute", str(h.path), "--router", SHELL),
+    "shell: chat, redraw it": lambda h: h.shell("chat", str(h.path), "redraw it", "--yes"),
+    "page: reroute": lambda h: h.post("/api/plans/one/reroute", {}),
+    "page: a chat button": lambda h: h.post(
+        "/api/plans/one/actions", {"operation": "reroute", "summary": ""}
+    ),
+    "tool: edit_plan reroute": lambda h: h.tool(
+        "edit_plan", plan_path=str(h.path), operation="reroute"
+    ),
+    "tool: edit_plan via": lambda h: h.tool(
+        "edit_plan", plan_path=str(h.path), operation="via", place=f"{LAT},{LON + 10 * STEP}"
+    ),
+}
+
+#: Doors that score a stored plan again on the line it has, or with one stretch of it replaced.
+RESCORES: dict[str, Callable[[House], Any]] = {
+    "shell: refresh": lambda h: h.shell("refresh", str(h.path), "--date", DAY),
+    "shell: edit choose": _choose_from_shell,
+    "page: refresh": lambda h: h.post("/api/plans/one/refresh", {"date": DAY, "every": True}),
+    "page: start": lambda h: h.post("/api/plans/one/start", {"at": "09:30"}),
+    "page: choose": lambda h: h.post(
+        "/api/plans/one/choose", {**STRETCH, "alternative": [f"{a},{b}" for a, b in _beside(h)]}
+    ),
+    "tool: refresh_plan": lambda h: h.tool("refresh_plan", plan_path=str(h.path), write=True),
+    "tool: edit_plan refresh": lambda h: h.tool(
+        "edit_plan", plan_path=str(h.path), operation="refresh"
+    ),
+    "tool: edit_plan choose": lambda h: h.tool(
+        "edit_plan", plan_path=str(h.path), operation="choose", points=_beside(h), **STRETCH
+    ),
+}
+
+#: Doors that offer other lines for a stored plan, and change nothing.
+OFFERS: dict[str, Callable[[House], Any]] = {
+    "shell: edit alternatives": lambda h: h.shell(
+        "edit", "alternatives", str(h.path), "--from-m", "800", "--to-m", "1100"
+    ),
+    "shell: chat, use B": lambda h: h.shell("chat", str(h.path), "use B for segment 8"),
+    "page: find other ways": lambda h: h.post("/api/plans/one/alternatives", STRETCH),
+    "page: a chat message": lambda h: h.client.post(
+        "/api/plans/one/messages", json={"text": "use B for segment 8"}
+    ).raise_for_status(),
+    "tool: plan_alternatives": lambda h: h.tool(
+        "plan_alternatives", plan_path=str(h.path), **STRETCH
+    ),
+    "tool: read_reply": lambda h: h.tool(
+        "read_reply", plan_path=str(h.path), message="use B for segment 8"
+    ),
+    "tool: alternatives": lambda h: h.tool("alternatives", gpx_path=str(h.path), **STRETCH),
+}
+
+
+def _made(house: House, *args: str) -> Plan:
+    house.shell(*args, "--date", DAY, "--avoid-name", "Main Street", "--rounds", "0",
+                "--out", str(house.root / "new"))  # fmt: skip
+    return Plan.model_validate_json((house.root / "new" / "plan.json").read_text(encoding="utf-8"))
+
+
+def _line(house: House) -> str:
+    path = house.root / "line.gpx"
+    gpx_write(house.plan().route, path)
+    return str(path)
+
+
+def _made_by_tool(house: House, name: str, **args: Any) -> Plan:
+    out = house.root / "new"
+    house.tool(name, date=DAY, out_dir=str(out), avoid_names=["Main Street"], rounds=0, **args)
+    return Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+
+
+def _made_on_the_page(house: House) -> Plan:
+    body = {"start": FROM, "end": TO, "date": DAY, "avoid_names": ["Main Street"], "rounds": 0}
+    name = house.post("/api/plans", body)
+    return Plan.model_validate(house.client.get(f"/api/plans/{name}").json())
+
+
+FROM, TO = (f"{p.lat},{p.lon}" for p in ENDS)
+
+#: Doors that make a plan. A repair has its line, and draws only for what it finds on it.
+MAKES: dict[str, Callable[[House], Plan]] = {
+    "shell: plan": lambda h: _made(h, "plan", "--from", FROM, "--to", TO),
+    "shell: repair": lambda h: _made(h, "repair", _line(h)),
+    "page: plan": _made_on_the_page,
+    "tool: plan": lambda h: _made_by_tool(h, "plan", start=FROM, end=TO),
+    "tool: repair": lambda h: _made_by_tool(h, "repair", gpx_path=_line(h)),
+}
+
+
+@pytest.mark.parametrize("door", MAKES)
+def test_a_plan_is_made_with_the_profile_in_use_and_off_the_streets_it_names(
+    house: House, door: str
+) -> None:
+    plan = MAKES[door](house)
+    assert plan.profile.traffic_tolerance.updated == SAID
+    assert plan.request.avoid_names == ["Main Street"]
+    if "repair" not in door:
+        assert _kept_off(_Router.asked), _Router.asked
+    assert any("avoid 'Main Street': closed" in note for note in plan.manifest.degradation)
+    assert any("run along Main Street, which you asked" in w for w in plan.warnings)
+
+
+@pytest.mark.parametrize("door", REDRAWS)
+def test_a_redraw_stays_off_the_streets_the_plan_names(house: House, door: str) -> None:
+    REDRAWS[door](house)
+    assert _kept_off(_Router.asked), _Router.asked
+    plan = house.plan()
+    assert plan.route.source == "edited"
+    assert any("avoid 'Main Street': closed" in note for note in plan.manifest.degradation)
+
+
+@pytest.mark.parametrize("door", OFFERS)
+def test_another_way_offered_stays_off_them_too(house: House, door: str) -> None:
+    before = house.path.read_text(encoding="utf-8")
+    OFFERS[door](house)
+    assert _Router.asked
+    assert all(any(a["properties"].get("asked") for a in areas) for areas in _Router.asked)
+    assert house.path.read_text(encoding="utf-8") == before, "looking changes nothing"
+
+
+@pytest.mark.parametrize("door", [*REDRAWS, *RESCORES])
+def test_a_closure_whose_feed_did_not_answer_is_still_there(house: House, door: str) -> None:
+    (REDRAWS | RESCORES)[door](house)
+    plan = house.plan()
+    kept = [f for r in plan.results for f in r.flags if f.reason_code == SHUT]
+    assert len(kept) == 1 and kept[0].kind is FlagKind.HARD
+    assert any(f.reason_code == SHUT for f in plan.residual_flags)
+    said = next(r for r in plan.results if r.name == "closures")
+    assert not any(e.checked and e.source == "the city" for e in said.coverage) or said.not_renewed
+
+
+@pytest.mark.parametrize("name", ["plan_alternatives", "alternatives"])
+def test_a_street_is_not_opened_in_the_middle_of_a_run_for_another_way_past_it(
+    house: House, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A run has to have a line, and a second one past part of it does not (`open_if_shut`)."""
+    middle = Point(LON + 9.5 * STEP, LAT)
+    beside = _Router.alternatives
+
+    def shut(self: _Router, gpx: Route, *args: Any, **asked: Any) -> list[Route]:
+        found = beside(self, gpx, *args, **asked)
+        closed = any(
+            shape(a["geometry"]).covers(middle)
+            for a in self.asked[-1]
+            if a["properties"].get("asked") and "multiply_by" not in a["properties"]
+        )
+        return [] if closed else found
+
+    monkeypatch.setattr(_Router, "alternatives", shut)
+    plan = {"plan_alternatives": "plan_path", "alternatives": "gpx_path"}[name]
+    tool = build_server(ToolSettings.from_env())._tool_manager.get_tool(name).fn
+    answer = tool(**{plan: str(house.path)}, **STRETCH)
+    assert len(_Router.asked) > 1, "it was tried with the street open near the ends"
+    assert not (answer.get("options") or answer.get("candidates")), answer
+
+
+def test_no_way_past_a_closure_is_better_while_its_feed_is_silent(house: House) -> None:
+    found = house.tool("plan_alternatives", plan_path=str(house.path), start_m=250, end_m=600)
+    assert found["options"], found
+    for option in found["options"]:
+        assert not option["better"] and "closures" in option["without"]
+
+
+@pytest.mark.parametrize(
+    "door",
+    [
+        lambda h: h.shell("refresh", str(h.path), "--date", DAY, "--saved-profile"),
+        lambda h: h.post("/api/plans/one/refresh", {"date": DAY, "saved_profile": True}),
+    ],
+    ids=["shell", "page"],
+)
+def test_a_refresh_against_the_saved_profile_reads_the_one_in_use(
+    house: House, door: Callable[[House], Any]
+) -> None:
+    door(house)
+    assert house.plan().profile.traffic_tolerance.updated == SAID
+
+
+def test_the_tools_that_draw_with_no_plan_read_it_too(
+    house: House, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.core.routing import custom_model
+
+    seen: list[Any] = []
+
+    class Reached(Exception):
+        """The line itself is not what is asked here."""
+
+    def drawn(profile: Any, **asked: Any) -> Any:
+        seen.append(profile)
+        raise Reached
+
+    monkeypatch.setattr(custom_model, "drawn_with", drawn)
+    with pytest.raises(Reached):
+        house.tool("route", points=[[p.lat, p.lon] for p in ENDS])
+    assert seen and seen[0].traffic_tolerance.updated == SAID
+
+
+def test_a_name_that_cannot_be_kept_off_changes_nothing(house: House) -> None:
+    """ "Avoid Elm Street" is one act: a plan that says it does and does not is worse."""
+    before = house.path.read_text(encoding="utf-8")
+    settings = ToolSettings.from_env()
+    edit = build_server(settings)._tool_manager.get_tool("edit_plan").fn
+    refused = edit(plan_path=str(house.path), operation="avoid", place="Elm Street")
+    assert refused["checked"] is False and "was not honoured" in refused["reason"]
+    assert not _Router.asked and house.path.read_text(encoding="utf-8") == before
+
+    plan = json.loads(before)
+    plan["request"]["avoid_names"] = []
+    house.path.write_text(json.dumps(plan), encoding="utf-8")
+    done = edit(plan_path=str(house.path), operation="avoid", place="Main Street")
+    assert done["checked"] and _kept_off(_Router.asked)
+    assert house.plan().request.avoid_names == ["Main Street"]

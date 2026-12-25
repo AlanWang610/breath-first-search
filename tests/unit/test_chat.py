@@ -430,7 +430,8 @@ def test_a_router_that_is_down_is_not_a_stretch_with_no_way_round(
 
     def said(raises: Exception) -> str:
         monkeypatch.setattr(
-            "longrun.agent.edits.open_router", lambda *_: nullcontext(_Router(raises))
+            "longrun.agent.edits.open_router",
+            lambda *_: nullcontext((_Router(raises), None, None)),
         )
         offers = chat.router_offers(path, ToolSettings())
         return _read("use B for segments 4 to 6", offers=offers).text

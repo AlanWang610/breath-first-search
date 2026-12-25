@@ -728,17 +728,6 @@ def _alerts(
         )
         return
 
-    if not found.answered:
-        result.coverage.append(
-            CoverageEntry(
-                source="nws_alerts",
-                kind="warnings",
-                checked=False,
-                reason="; ".join(found.reasons) or "no site answered",
-            )
-        )
-        return
-
     first = route.points[0]
     offset, _ = utc_offset_for(
         first.lat, first.lon, etas[0] if etas else ctx.clock.now(), ctx.utc_offset_hours
@@ -766,12 +755,14 @@ def _alerts(
             raise_flag(raised)
 
     # A warning is issued for a zone, and the point that did not answer may be in another one.
-    # So each point is a source of its own, and speaks for the warnings it was given.
+    # So each point is a source of its own, and speaks for the warnings it was given. One whose
+    # last word is old is silent now: what it warned of is flagged above, and it clears nothing.
     result.coverage.append(
         CoverageEntry(
             source="nws_alerts",
             kind="warnings",
-            checked=True,
+            checked=found.answered,
+            reason="; ".join(found.reasons) or (None if found.answered else "no site answered"),
             answered=tuple(dict.fromkeys(_site(s) for s in found.sites if s.answered)),
             silent=tuple(dict.fromkeys(_site(s) for s in found.sites if not s.answered)),
         )

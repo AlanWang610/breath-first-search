@@ -104,8 +104,14 @@ plan verified.
 * **The last word.** A message that was cancelled, replaced or a test is not a warning.
 * **NWS is asked about the place and not the time.** `/alerts` takes `start` and `end` and reads them
   as when a warning was *sent*, so asking for tomorrow got nothing under a warning in force until
-  the day after. An answer is held for the day it was asked on.
-* **Nobody answering is a skip**, and so is a date beyond the week NWS can speak for. A warning that
+  the day after.
+* **An answer is good for half an hour.** "No warnings" is about the minute it was given. For a run
+  of today or tomorrow an older one is asked for again (`FRESH_MINUTES`, `core/data/cache.py`).
+  Where nobody answers, what the old one warned of is still said, with how old it is; that it
+  warned of nothing is not taken for an all-clear, and the check is a skip. Offline, and for a
+  golden, a recording is what there is, and it is dated.
+* **Nobody answering is a skip**, and so is a date beyond the week NWS can speak for, counted from
+  the day the plan is made (`ScorerContext.made_on`) and not from its own start. A warning that
   could not be asked about again is kept as ADR 0092 says, and read against the new hours: a run
   moved past its end is not failed by it.
 
