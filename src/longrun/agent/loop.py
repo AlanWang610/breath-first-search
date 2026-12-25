@@ -39,6 +39,7 @@ from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.arbitrate import arbitrate, rank_flags, score_candidate
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.scratchpad import Scratchpad
+from longrun.core.routing.hills import CheckedHills
 
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import date, datetime
@@ -408,13 +409,19 @@ def _propose(pad: Scratchpad, router: Router | None, span: tuple[float, float]) 
     """
     if router is None or pad.route is None:
         return []
-    return router.alternatives(
+    found = router.alternatives(
         pad.route,
         span,
         k=CANDIDATES_PER_ROUND,
         avoid_polygons=pad.policy.areas,
         custom_model=pad.policy.costing(),
     )
+    if isinstance(router, CheckedHills) and router.held:
+        km = span[0] / 1000.0
+        pad.manifest.degradation.append(
+            f"a way round km {km:.1f} was drawn without your hills preference: {router.held}"
+        )
+    return found
 
 
 def _arbitrate(

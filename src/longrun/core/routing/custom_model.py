@@ -36,7 +36,9 @@ exists where the graph was imported with elevation, and a model naming one the g
 is refused as a routing error - as "no route exists", the wrong answer to "wrong graph".
 So `with_hills` asks the router what it holds, and only when the runner has said something
 about hills. On a graph without slopes the preference is scored (`scorers/grade.py`), not
-routed, and the plan's "drawn with" line says so.
+routed, and the plan's "drawn with" line says so. **Hills never buy traffic**: no slope term
+outweighs a stress term, and `hills.CheckedHills` compares the line drawn with the one hills
+would not have touched.
 
 The `lts` encoded value is ADR 0001's, present only on a graph built by the LTS importer.
 `to_custom_model` takes `has_lts` and drops those three terms when it is false, for the
@@ -45,7 +47,7 @@ same reason.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -316,8 +318,20 @@ def _sidewalk_terms(params: CustomModelParams) -> list[dict[str, str]]:
     return _term(_any_of("road_class", COLLECTOR_ROAD_CLASSES), params.missing_sidewalk)
 
 
-def _slope_terms(profile: PreferenceProfile | None) -> list[dict[str, str]]:
-    """Scope 7.1's hills term: seek or avoid, then the stated limits by direction of travel."""
+def _slope_terms(
+    params: CustomModelParams, profile: PreferenceProfile | None, *, strict: bool = False
+) -> list[dict[str, Any]]:
+    """Scope 7.1's hills term: seek or avoid, then the stated limits by direction of travel.
+
+    No slope outweighs a stress term. A road busier than the runner tolerates, and LTS 4 always,
+    is as dear as the slope terms can make a calmer one, whatever its own slope, wherever the
+    vector has a term against it. What that term takes off already counts: charged twice, one
+    kilometre of highway was worth a detour of four times the route.
+
+    The shipped vector has no such term. `strict` holds every busy road dear all the same, and
+    `hills.CheckedHills` asks for it only when a line has come back busier: asked for always, it
+    drew "avoid hills" up the quiet hills of the Ozarks to stay off roads the runner was on.
+    """
     if profile is None:
         return []
     grade = profile.grade.value
@@ -325,18 +339,43 @@ def _slope_terms(profile: PreferenceProfile | None) -> list[dict[str, str]]:
     for pct in HILL_STEPS_PCT:
         hilly = f"{SLOPE_VALUE} >= {pct} || {SLOPE_VALUE} <= -{pct}"
         terms += _term(hilly, HILL_MULTIPLIER ** -float(grade.hills))
-    if _limits_are_stated(profile):
+    dearest = HILL_MULTIPLIER ** (len(HILL_STEPS_PCT) * abs(float(grade.hills)))
+    limits = _stated_limits(profile)
+    if "max_climb_pct" in limits:
         terms += _term(f"{SLOPE_VALUE} > {grade.max_climb_pct:g}", PAST_LIMIT_MULTIPLIER)
+    if "max_descent_pct" in limits:
         terms += _term(f"{SLOPE_VALUE} < -{grade.max_descent_pct:g}", PAST_LIMIT_MULTIPLIER)
-    return terms
+    if not terms:
+        return []
+    if limits:
+        dearest *= PAST_LIMIT_MULTIPLIER
+    busy: list[dict[str, Any]] = []
+    for level in range(min(int(profile.traffic_tolerance.value), 3) + 1, 5):
+        already = min(1.0, {2: params.lts2, 3: params.lts3, 4: params.lts4}[level])
+        if already == 1.0 and not strict:
+            continue
+        condition = "else_if" if busy else "if"
+        by = _number(min(1.0, dearest / already))
+        busy.append({condition: f"lts == {level}", "multiply_by": by})
+    return [*busy, {"else": "", "do": terms}] if busy else terms
 
 
-def _limits_are_stated(profile: PreferenceProfile) -> bool:
-    """The shipped 10% is nobody's statement, and routing on it would make every plan on a
-    graph with slopes something other than neutral (ADR 0021)."""
-    from longrun.core.models.profile import Provenance
+def _stated_limits(profile: PreferenceProfile) -> set[str]:
+    """The grade limits somebody said. The shipped 10% is nobody's statement, and routing on it
+    would make a plan something other than neutral (ADR 0021); so would an inferred one.
 
-    return bool(profile.grade.provenance == Provenance.STATED)
+    A profile written before parts were recorded, or by hand, does not say which it means. There
+    a limit that is not the shipped one was somebody's.
+    """
+    from longrun.core.models.profile import GradePreference, Provenance
+
+    entry, shipped = profile.grade, GradePreference()
+    limits = {"max_climb_pct", "max_descent_pct"}
+    if entry.stated_parts:
+        return limits & set(entry.stated_parts)
+    if entry.provenance == Provenance.INFERRED:
+        return set()
+    return {name for name in limits if getattr(entry.value, name) != getattr(shipped, name)}
 
 
 def to_custom_model(
@@ -345,6 +384,7 @@ def to_custom_model(
     *,
     has_lts: bool = True,
     has_slopes: bool = False,
+    strict_hills: bool = False,
 ) -> CostingModel:
     """Build the GraphHopper custom model this parameter vector and profile imply.
 
@@ -356,13 +396,13 @@ def to_custom_model(
     The hard excludes are not here. They are in the server profile, which a query-time
     model is merged with rather than replacing - see this module's docstring.
     """
-    priority: list[dict[str, str]] = []
+    priority: list[dict[str, Any]] = []
     if has_lts:
         priority.extend(_lts_terms(params))
     priority.extend(_surface_terms(params, profile))
     priority.extend(_sidewalk_terms(params))
-    if has_slopes:
-        priority.extend(_slope_terms(profile))
+    if has_slopes and has_lts:
+        priority.extend(_slope_terms(params, profile, strict=strict_hills))
     model: dict[str, object] = {"priority": priority} if priority else {}
     directness = 0.0 if profile is None else -float(profile.scenery_vs_directness.value)
     if directness > 0:
@@ -392,6 +432,11 @@ def describe(params: CustomModelParams) -> str:
 #: which: a runner who asked for neutral over their own fit should not read "unfitted".
 DrawnBy = Literal["neutral", "fitted", "asked-neutral", "avoid-high-stress"]
 
+#: Whether a hills preference drew the line, and if not, what stopped it.
+HillsAre = Literal["routed", "graph-has-no-slopes", "graph-has-no-lts", "busier-roads"]
+
+_ROUTED = "; routed on your hills preference"
+
 
 class DrawnWith(BaseModel):
     """The vector a plan's lines were drawn with, and why that one (ADR 0021, ADR 0051).
@@ -407,7 +452,7 @@ class DrawnWith(BaseModel):
     params: CustomModelParams = NEUTRAL
     source: DrawnBy = "neutral"
     #: What became of the runner's `grade` preference, where they have one. `None`: nothing said.
-    hills: Literal["routed", "graph-has-no-slopes"] | None = None
+    hills: HillsAre | None = None
     #: The sheet's line, composed once here so the CLI, the API and MCP cannot word it apart.
     text: str = ""
 
@@ -426,21 +471,36 @@ def with_hills(
     The router is asked only when there is something to route, so a plan with no view on
     hills makes the requests it always made.
     """
-    if not _slope_terms(profile):
+    if not _slope_terms(drawn.params, profile):
         return drawn
-    if SLOPE_VALUE in router.encoded_values():
-        said = "routed on your hills preference"
-        return drawn.model_copy(update={"hills": "routed", "text": f"{drawn.text}; {said}"})
-    said = "your hills preference is scored but not routed: this graph has no slopes"
+    if drawn.source == "asked-neutral":
+        return drawn.model_copy(
+            update={"text": f"{drawn.text}; your hills preference was not used"}
+        )
+    held = router.encoded_values()
+    if SLOPE_VALUE not in held:
+        return hills_unused(drawn, "graph-has-no-slopes", "this graph has no slopes")
+    if "lts" not in held:
+        why = "this graph does not rate traffic, which hills may not make worse"
+        return hills_unused(drawn, "graph-has-no-lts", why)
+    return drawn.model_copy(update={"hills": "routed", "text": f"{drawn.text}{_ROUTED}"})
+
+
+def hills_unused(drawn: DrawnWith, hills: HillsAre, why: str) -> DrawnWith:
+    """`drawn`, without hills and saying why."""
+    said = f"; your hills preference is scored but not routed: {why}"
     return drawn.model_copy(
-        update={"hills": "graph-has-no-slopes", "text": f"{drawn.text}; {said}"}
+        update={"hills": hills, "text": f"{drawn.text.removesuffix(_ROUTED)}{said}"}
     )
 
 
-def costing(drawn: DrawnWith, profile: PreferenceProfile | None) -> CostingModel | None:
+def costing(
+    drawn: DrawnWith, profile: PreferenceProfile | None, *, strict_hills: bool = False
+) -> CostingModel | None:
     """The model a line is drawn with, or `None` for none. A redraw of a stored plan rebuilds
     it from the plan's own record, so it needs no second answer from the router."""
-    model = to_custom_model(drawn.params, profile, has_slopes=drawn.hills == "routed")
+    routed = drawn.hills == "routed"
+    model = to_custom_model(drawn.params, profile, has_slopes=routed, strict_hills=strict_hills)
     return model or None
 
 
@@ -472,7 +532,7 @@ def drawn_with(
             source="avoid-high-stress",
             text=f"avoid-high-stress, as asked: {describe(AVOID_HIGH_STRESS)}{unused}",
         )
-    if fitted.is_neutral:
+    if fitted.is_neutral and not neutral:
         return DrawnWith(text=describe(NEUTRAL))
     if neutral:
         return DrawnWith(
@@ -504,6 +564,8 @@ __all__: list[str] = [
     "AVOID_HIGH_STRESS",
     "DrawnBy",
     "DrawnWith",
+    "HillsAre",
+    "hills_unused",
     "costing",
     "drawn_with",
     "with_hills",

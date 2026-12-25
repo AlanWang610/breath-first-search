@@ -175,6 +175,20 @@ def _numbers(value: Any) -> Iterator[tuple[str, float]]:
             yield (f".{name}" if name else ""), part
 
 
+def _parts_said(entry: PreferenceEntry[Any], shipped: PreferenceEntry[Any]) -> set[str]:
+    """The parts of an entry somebody named. One stated before parts were recorded, or by hand,
+    named the parts that are not the shipped ones, as far as anybody can tell."""
+    if entry.stated_parts or entry.provenance != Provenance.STATED:
+        return set(entry.stated_parts)
+    return _moved(entry.value, shipped.value)
+
+
+def _moved(value: Any, other: Any) -> set[str]:
+    return {
+        name for name in type(value).model_fields if getattr(value, name) != getattr(other, name)
+    }
+
+
 def state_entry(
     profile: PreferenceProfile,
     key: str,
@@ -195,17 +209,26 @@ def state_entry(
     if key not in PreferenceProfile.model_fields or key == "version":
         raise ProfileError(f"unknown preference {key!r}")
     current: PreferenceEntry[Any] = getattr(profile, key)
+    parts: tuple[str, ...] = ()
     if isinstance(value, dict) and hasattr(current.value, "model_dump"):
         unknown = set(value) - set(type(current.value).model_fields)
         if unknown:
             raise ProfileError(f"{key} has no part called {', '.join(sorted(unknown))}")
+        said = set(value) | _parts_said(current, type(profile).model_fields[key].default)
+        parts = tuple(name for name in type(current.value).model_fields if name in said)
         value = {**current.value.model_dump(), **value}
     if weight is None:
         weight = current.weight
         if key == "surface" and current.provenance < Provenance.STATED:
             weight = 0.1 if value == "mixed" else STATED_SURFACE_WEIGHT
 
-    entry = {"value": value, "weight": weight, "provenance": Provenance.STATED, "updated": on}
+    entry = {
+        "value": value,
+        "weight": weight,
+        "provenance": Provenance.STATED,
+        "updated": on,
+        "stated_parts": parts,
+    }
     try:
         stated = PreferenceProfile.model_validate({**profile.model_dump(), key: entry})
     except ValidationError as exc:
@@ -258,7 +281,17 @@ def apply_overrides(profile: PreferenceProfile, overrides: dict[str, Any]) -> Pr
         else:
             data[key] = {**data[key], "value": value}
 
-    return _check_floors(PreferenceProfile.model_validate(data))
+    applied = PreferenceProfile.model_validate(data)
+    for key in overrides:
+        before, after = getattr(profile, key), getattr(applied, key)
+        # The parts this run names, so that a limit given for one run is somebody's word.
+        if hasattr(after.value, "model_dump") and (moved := _moved(after.value, before.value)):
+            shipped = type(profile).model_fields[key].default
+            named = tuple(sorted(moved | _parts_said(before, shipped)))
+            applied = applied.model_copy(
+                update={key: after.model_copy(update={"stated_parts": named})}
+            )
+    return _check_floors(applied)
 
 
 def merge(

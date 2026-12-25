@@ -47,6 +47,7 @@ from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.routing.cached import CachedRouter
 from longrun.core.routing.custom_model import costing, drawn_with, with_hills
+from longrun.core.routing.hills import CheckedHills
 from longrun.runtime import PLAN_LATENCY_BUDGET_S
 
 #: The hour a plan is paced and scored at when nothing names one.
@@ -262,8 +263,12 @@ def plan(
         try:
             drawn = with_hills(drawn, profile, router)
             typer.echo(f"drawn with {drawn.text}")
+            checked = CheckedHills(router, drawn, profile)
+            route = checked.route(waypoints, custom_model=costing(drawn, profile))
+            if (settled := checked.settled(drawn)) != drawn:
+                drawn = settled
+                typer.echo(f"drawn with {drawn.text}")
             model = costing(drawn, profile)
-            route = router.route(waypoints, custom_model=model)
         except RouterUnavailable as exc:
             # Distinct exits, because they need different things done about them: a missing
             # router is a service to start, and a missing route is a route to change.
@@ -314,7 +319,7 @@ def plan(
             "offline": offline,
             "remote_rasters": remote_rasters,
             "utc_offset": utc_offset,
-            "router": router,
+            "router": checked,
             "cache": cache,
             "budget": budget,
             # Every plan this command writes - the loop's, `--rounds 0`'s and each
@@ -339,10 +344,11 @@ def plan(
         # until M5.4. And no request at all when none were asked for: `--alternatives 0`
         # used to build a body, post it, and slice the answer away.
         candidates = (
-            router.alternatives(route, None, k=alternatives + 1, custom_model=model)[1:]
+            checked.alternatives(route, None, k=alternatives + 1, custom_model=model)[1:]
             if alternatives > 0
             else []
         )
+        shared["drawn_with"] = checked.settled(drawn)
         for index, candidate in enumerate(candidates[:alternatives]):
             # Scored, not compared. Scope 8.1 step 6 chooses between candidates and that is
             # arbitration's job with the agent driving it (M5.5); what this produces is the
