@@ -253,3 +253,6 @@ def test_a_posted_limit_from_hpms_speaks_only_where_osm_has_none() -> None:
     signed = {**bare, "maxspeed": "25 mph"}
     assert lts_for_way({**signed, HPMS_SPEED_COLUMN: 72.4}) == lts_for_way(signed)
     assert lts_for_way({**bare, HPMS_SPEED_COLUMN: float("nan")}) == lts_for_way(bare)
+    # A slip road is given the speed of the road beside it.
+    slip = {**bare, "highway": "primary_link"}
+    assert lts_for_way({**slip, HPMS_SPEED_COLUMN: 104.6}) == lts_for_way(slip)

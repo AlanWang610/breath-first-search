@@ -195,7 +195,13 @@ def survey_speed_of(tags: dict[str, Any]) -> float | None:
 
 
 def hpms_speed_of(tags: dict[str, Any]) -> float | None:
-    """The posted limit HPMS publishes for this way, or `None`; a frame's NaN is `None` too."""
+    """The posted limit HPMS publishes for this way, or `None`; a frame's NaN is `None` too.
+
+    `None` for a slip road whatever is there. It is given the speed of the road beside it: where
+    one has a sign, up to a third of what HPMS says is 15 mph or more out (ADR 0088).
+    """
+    if str(tags.get("highway", "")).lower().endswith("_link"):
+        return None
     try:
         value = float(tags[HPMS_SPEED_COLUMN])
     except (KeyError, TypeError, ValueError):

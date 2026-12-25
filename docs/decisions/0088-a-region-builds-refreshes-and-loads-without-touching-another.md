@@ -195,7 +195,8 @@ and Boston, 11 crossings would have become hard, at ten places. Looked at one by
 * One looked right.
 
 Matching by name would not sort them: neither California nor Arizona names its sections usably.
-A level still reads HPMS's speed on a slip road. It moves 55 of 1,595 without a sign, and is left.
+A level does not read HPMS's speed on a slip road either. It moved 55 of 1,595 without a sign, on
+a number that is often the next road's.
 
 **A calendar row that names no day is no pattern.** C-TRAN's services all have one and run by
 `calendar_dates.txt`, so the feed loaded 182,040 departures and no stops. A feed with departures and

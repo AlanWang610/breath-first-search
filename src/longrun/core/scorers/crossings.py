@@ -325,8 +325,7 @@ def _crossing(
         speed_kph = parse_maxspeed(tags.get("maxspeed"))
         code = classify(CLASS_RANK[_class(tags["highway"])], speed_kph, floor_kph)
         apart = not meeting.own and (overhead or all(grade_separated(each, tags) for each in on))
-        slip = _class(tags["highway"]).endswith("_link")
-        recorded = None if slip or speed_kph is not None else hpms_speed_of(tags)
+        recorded = None if speed_kph is not None else hpms_speed_of(tags)
         found.append(_Crossing((meeting,), tags, speed_kph, recorded, code, apart))
     met = [each for each in found if not each.apart]
     return max(met or found, key=lambda each: each.badness)
