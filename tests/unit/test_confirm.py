@@ -27,7 +27,10 @@ from longrun.core.geo.segments import segment_route
 from longrun.core.models.geometry import Route
 from longrun.core.models.measurement import FlagKind, ScorerResult
 from longrun.core.models.plan import Plan
+from longrun.core.models.profile import PreferenceProfile
 from longrun.core.plan.warnings import explicit_warnings
+from longrun.core.preferences.standing import NOTHING_STANDING
+from longrun.core.scorers.hostility import segment_hostility
 from longrun.core.scorers.legality import legality
 from longrun.core.verify.runner import gpx_verify
 
@@ -288,3 +291,82 @@ def test_an_exact_run_through_a_tunnel_is_not_the_footways_over_it() -> None:
     segments = segment_route(route, way_ids=assign_way_ids(route, ways).way_ids)
     ctx = SimpleNamespace(layers=Layers(ways), matcher=Above(), drawn=False)
     assert {f.reason_code for f in legality(route, segments, ctx).flags} == {"access_no"}
+
+
+# --- traffic ----------------------------------------------------------------------
+
+
+def _avenue(north_m: float) -> gpd.GeoDataFrame:
+    """The same street, and in the drive's place an avenue no runner should be on."""
+    ways = _ways(north_m).assign(access=None, lanes=[None, "5"], maxspeed=[None, "50 mph"])
+    ways["highway"] = ["residential", "primary"]
+    return ways
+
+
+def _both(north_m: float) -> gpd.GeoDataFrame:
+    """The drive's place, private and fast: one stretch both scorers have something to say of."""
+    ways = _avenue(north_m)
+    ways["access"] = [None, "private"]
+    return ways
+
+
+def _hostility(
+    route: Route, ways: gpd.GeoDataFrame, matcher: Any, *, drawn: bool = False
+) -> ScorerResult:
+    ctx = SimpleNamespace(
+        layers=Layers(ways),
+        matcher=matcher,
+        drawn=drawn,
+        profile=PreferenceProfile(),
+        standing=NOTHING_STANDING,
+    )
+    return segment_hostility(
+        route, segment_route(route, way_ids=assign_way_ids(route, ways).way_ids), ctx
+    )
+
+
+def _hard(result: ScorerResult) -> list[Any]:
+    return [flag for flag in result.flags if flag.kind is FlagKind.HARD]
+
+
+def test_a_quiet_street_beside_an_avenue_is_unverified_and_not_a_flag_of_any_kind() -> None:
+    result = _hostility(_route(_wander), _avenue(12), Matcher())
+
+    doubted = [m for m in result.measurements if m.values.get("unverified")]
+    assert doubted and {m.values["unverified"] for m in doubted} == {"lts_4"}
+    assert all(m.confidence <= 0.3 for m in doubted)
+    assert result.flags == [], "a soft flag moves the line as well as a hard one"
+    total = next(m for m in result.measurements if m.segment_id == "route")
+    assert total.values["lts4_count"] == 0 and total.values["unverified_m"] > 0
+    assert total.values["fraction_lts3_plus"] == 0, "neither calm nor stressful is not stressful"
+
+
+def test_a_run_along_the_avenue_is_a_hard_flag_with_the_same_watch() -> None:
+    result = _hostility(_route(_on_the_drive), _avenue(30), Matcher())
+    assert {flag.reason_code for flag in _hard(result)} == {"lts_4"}
+    assert not any(m.values.get("unverified") for m in result.measurements)
+
+
+def test_the_router_on_the_avenue_elsewhere_does_not_put_the_runner_on_it_here() -> None:
+    """Every road is in the foot graph, so its line may touch the avenue anywhere."""
+
+    class Crosses(Matcher):
+        def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+            matched, ids = super().map_match(track)
+            return matched, [DRIVE, *ids[1:]]
+
+    assert _hard(_hostility(_route(_wander), _avenue(12), Crosses())) == []
+
+
+def test_with_no_router_traffic_is_flagged_as_it_was_and_says_so() -> None:
+    result = _hostility(_route(_wander), _avenue(12), None)
+    assert _hard(result)
+    assert all("not confirmed: no router was there" in (f.detail or "") for f in _hard(result))
+
+
+def test_a_plan_a_router_drew_is_not_asked_about_after_an_edit_either() -> None:
+    """An edit hands the line on without the ways it was drawn on."""
+    matcher = Matcher()
+    result = _hostility(_route(_wander), _avenue(12), matcher, drawn=True)
+    assert matcher.asked == []
+    assert _hard(result) and "not confirmed" not in (_hard(result)[0].detail or "")

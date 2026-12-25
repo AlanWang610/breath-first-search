@@ -12,6 +12,12 @@ different places on purpose:
   lean on that cap: the hard test is written against the floor directly, so a hand-built
   profile cannot silence it.
 
+**A supplied line is not known to be on the road it was snapped to.** A watch a few metres out puts
+a stretch of a quiet street on the avenue beside it, and each hard flag moved the runner's line. A
+stretch past the floor is asked of the router's map match first, as `legality` asks (`confirm`):
+where another way fits the line as well there is no flag and the measurement says `unverified`,
+which the plan's warnings say in words. Where nobody can be asked the flag stands and says so.
+
 Two priors move the **soft** flags and never the hard one (ADR 0071). Roads the runner's
 history used twice or more weigh half, because they have run them knowing what they are. A
 note the runner wrote on a way or an area is a flag of its own where it says to avoid, and
@@ -59,6 +65,7 @@ from longrun.core.scorers._common import (
     way_tags_in_corridor,
 )
 from longrun.core.scorers.base import record_coverage, unavailable
+from longrun.core.scorers.confirm import UNVERIFIED_CONFIDENCE, confirmed
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -101,6 +108,14 @@ def segment_hostility(
     scored_m = 0.0
     high_stress_m = 0.0
     hard_count = 0
+    unverified_m = 0.0
+    past = [
+        segment
+        for segment in segments
+        if (known := segment_tags(segment, by_way)) is not None
+        and lts_for_way(known).level >= floor
+    ]
+    on = {s.id: stretch for stretch in confirmed(route, past, ctx) for s in stretch.segments}
 
     for segment in segments:
         notes = _notes_on(route, segment, ctx)
@@ -134,6 +149,21 @@ def segment_hostility(
             values["speed_85_kph"] = surveyed
             values["speed_source"] = str(tags.get(SURVEY_SOURCE_COLUMN) or "survey")
 
+        stretch = on.get(segment.id)
+        if stretch is not None and not stretch.on_it:
+            # Neither calm nor stressful: out of the share of length at LTS 3 altogether, and no
+            # soft flag in place of the hard one, since either of them moves the line.
+            values["unverified"] = f"lts_{lts.level}"
+            unverified_m += segment.length_m
+            result.measurements.append(
+                SegmentMeasurement(
+                    segment_id=segment.id,
+                    values=values,
+                    confidence=min(lts.confidence, UNVERIFIED_CONFIDENCE),
+                )
+            )
+            continue
+
         result.measurements.append(
             SegmentMeasurement(segment_id=segment.id, values=values, confidence=lts.confidence)
         )
@@ -146,6 +176,7 @@ def segment_hostility(
         # constructed — can suppress it (scope 6.3).
         if lts.level >= floor:
             hard_count += 1
+            unasked = stretch.unasked if stretch is not None else None
             result.flags.append(
                 Flag(
                     scorer=name,
@@ -155,7 +186,8 @@ def segment_hostility(
                     # 1.0 as every hard flag is, where the runner raised the floor too.
                     severity=1.0,
                     reason_code=f"lts_{lts.level}",
-                    detail=f"LTS {lts.level} ({'; '.join(lts.reasons)})",
+                    detail=f"LTS {lts.level} ({'; '.join(lts.reasons)})"
+                    + (f"; not confirmed: {unasked}" if unasked else ""),
                 )
             )
         elif lts.level > tolerance:
@@ -183,6 +215,7 @@ def segment_hostility(
                 "fraction_lts3_plus": (high_stress_m / scored_m) if scored_m else None,
                 "lts4_count": hard_count,
                 "traffic_tolerance": tolerance,
+                **({"unverified_m": unverified_m} if unverified_m else {}),
             },
             confidence=1.0 if scored_m else 0.0,
         )
