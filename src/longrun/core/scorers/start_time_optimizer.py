@@ -53,6 +53,7 @@ from longrun.core.geo.raycast import is_sunlit
 from longrun.core.geo.segments import corridor
 from longrun.core.geo.solar import (
     CIVIL_TWILIGHT_DEG,
+    HIGH_SUN_DEG,
     ClearSky,
     SolarPosition,
     clear_sky,
@@ -212,6 +213,10 @@ def start_time_optimizer(
             # because only then is an hour chosen - and `_summary_values` gives the reason a
             # key may not be added to every plan.
             row["mean_temp_c"] = _mean_temp(route, shifted, forecast)
+            if row["peak_wbgt_c"] is None:
+                # Where the sun is stands in for a forecast nobody has made yet (ADR 0115).
+                row["high_sun_minutes"] = _high_sun_minutes(shifted, lat, lon, offset)
+                row["noon_sun_deg"] = _noon_sun_deg(shifted[0], lat, lon, offset)
         rows.append(row)
 
     # One measurement per candidate rather than a table nested inside one. `values` holds
@@ -246,7 +251,7 @@ def start_time_optimizer(
                 source="forecast",
                 kind="start_time_heat",
                 checked=False,
-                reason="no forecast: the sweep compares sun and daylight only",
+                reason="no forecast: the sweep compares the sun, the dark and what is open",
             )
         )
     if water is None:
@@ -360,6 +365,21 @@ def _evaluate(
         "water_open": open_now,
         "finish_served": None,
     }
+
+
+def _high_sun_minutes(etas: list[datetime], lat: float, lon: float, offset: float) -> float:
+    """Minutes of the run with the sun above `HIGH_SUN_DEG`."""
+    high = solar_positions(etas, lat, lon, offset).elevation > np.radians(HIGH_SUN_DEG)
+    seconds = np.array([(eta - etas[0]).total_seconds() for eta in etas])
+    # Each step of the line counts by its time and not as one point of many.
+    return round(float((np.diff(seconds) * high[1:]).sum()) / 60.0, 1)
+
+
+def _noon_sun_deg(start: datetime, lat: float, lon: float, offset: float) -> float:
+    """How high the sun gets that day, whatever hours are asked about."""
+    midnight = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    day = [midnight + timedelta(minutes=10 * step) for step in range(144)]
+    return round(float(np.degrees(solar_positions(day, lat, lon, offset).elevation.max())), 1)
 
 
 def _mean_temp(route: Route, etas: list[datetime], forecast: Any) -> float | None:

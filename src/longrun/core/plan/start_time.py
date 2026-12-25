@@ -9,6 +9,10 @@ Ordered as scope 8.4 orders everything: hours clear of a flood or red-flag warni
 that is not, then a broken time limit and hard heat, then soft heat, then darkness and services,
 then the runner's own sign on sun. The planner never asks (ADR 0067), so the hour is taken and
 the sheet says which and why.
+
+Where nobody has forecast the day, heat used to tie and the count of open shops settled it: a
+50 km loop in July was given ten in the morning. The sun is known for any day, so there it takes
+the forecast's place, ahead of the shops, and the reason says that it did (ADR 0115).
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from collections.abc import Sequence
 from datetime import datetime, time, timedelta
 from typing import Any
 
+from longrun.core.geo.solar import HIGH_SUN_DEG
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import ScorerResult
 from longrun.core.models.plan import StartChoice
@@ -64,6 +69,7 @@ def choose_start(
     # After the warned hours are gone: measured beside one of those, a clear hour that lacks a
     # reading would be set aside for it.
     rows = _measured_alike(clear or rows, f"{etas[0]:%H:%M}")
+    unforecast = all(row.get("peak_wbgt_c") is None for row in rows)
 
     def first(remarks: bool) -> tuple[tuple[float, ...], dict[str, Any]]:
         return min(
@@ -77,6 +83,7 @@ def choose_start(
                         constraints,
                         place,
                         remarks,
+                        unforecast,
                     ),
                     row,
                 )
@@ -87,7 +94,7 @@ def choose_start(
 
     key, best = first(remarks=True)
     start = _at(best, etas[0], window)
-    reason = _why(best, key, constraints)
+    reason = _why(best, key, constraints, unforecast)
     if all_warned:
         reason += ", and a weather warning is in force at every start in the window"
     elif len(clear) < considered:
@@ -137,6 +144,10 @@ def _at(row: dict[str, Any], scored: datetime, window: TimeWindow | None) -> dat
     return window.at(window.day_of(scored), clock)
 
 
+#: Where `_strength` stands in the key.
+_STRENGTH = 7
+
+
 def _key(
     row: dict[str, Any],
     start: datetime,
@@ -145,44 +156,73 @@ def _key(
     constraints: TimeConstraints,
     place: LatLon | None,
     remarks: bool = True,
+    unforecast: bool = False,
 ) -> tuple[float, ...]:
     """Lower is better. An axis with no data ties, so it cannot decide."""
     late = sum(overruns_min(constraints, start, start + duration, place).values())
     peak = row.get("peak_wbgt_c")
     heat = 0.0 if peak is None else float(peak)
     dark = 0.0 if profile.darkness_tolerance.value else float(row.get("dark_minutes") or 0.0)
+    sunlit = float(row.get("sunlit_fraction") or 0.0)
+    sun = round(-_sun_sign(row, profile) * sunlit, 2)
     return (
         round(late),
         1.0 if heat > WBGT_HARD_C else 0.0,
         # Half a degree and five minutes are the resolution of the inputs, not of the sort.
         round(max(0.0, heat - WBGT_SOFT_C) * 2) / 2,
         round(dark / 5.0),
+        # Ten minutes, for the same reason. Heat outranks the last train, so its stand-in does.
+        _high_sun(row) if unforecast else 0.0,
         1.0 if row.get("finish_served") is False else 0.0,
+        sun if unforecast else 0.0,
+        # A run longer than the high sun lasts is out in all of it from any start (96 km in July).
+        _strength(row) if unforecast else 0.0,
         -float(row.get("water_open") or 0),
-        round(-_sun_sign(row, profile) * float(row.get("sunlit_fraction") or 0.0), 2),
+        0.0 if unforecast else sun,
         # Last before the clock: remarks after runs settle a draw and outrank nothing (ADR 0095).
-        round(-_sun_leaning(row, profile) * float(row.get("sunlit_fraction") or 0.0), 2)
-        if remarks
-        else 0.0,
+        round(-_sun_leaning(row, profile) * sunlit, 2) if remarks else 0.0,
         (start - datetime.min).total_seconds(),
     )
 
 
-def _sun_sign(row: dict[str, Any], profile: PreferenceProfile) -> float:
-    """The runner's weight on sun at this hour's temperature; 0 when either is unknown."""
-    temp = row.get("mean_temp_c")
-    if temp is None:
+def _is_cool(row: dict[str, Any], profile: PreferenceProfile) -> bool | None:
+    """Which side of the runner's sun pivot an hour falls on, or `None` when nothing says.
+
+    With no temperature the day's own noon answers: a sun that never gets high is a cool day's.
+    That is a season and not a reading, and a warm November in Phoenix is taken for a cool one.
+    """
+    if (temp := row.get("mean_temp_c")) is not None:
+        return float(temp) < profile.sun.value.pivot_c
+    noon = row.get("noon_sun_deg")
+    return None if noon is None else float(noon) <= HIGH_SUN_DEG
+
+
+def _high_sun(row: dict[str, Any]) -> float:
+    return round(float(row.get("high_sun_minutes") or 0.0) / 10.0)
+
+
+def _strength(row: dict[str, Any]) -> float:
+    """How strong a clear sky's sun is over the run, in steps of 25 W/m2. Nothing where the run is
+    out in no high sun: Kansas City's reaches 45 degrees on 6 March, and is not to be fled."""
+    if not _high_sun(row):
         return 0.0
-    sun = profile.sun.value
-    return float(sun.cool if float(temp) < sun.pivot_c else sun.hot)
+    return round(float(row.get("mean_clear_sky_w_m2") or 0.0) / 25.0)
+
+
+def _sun_sign(row: dict[str, Any], profile: PreferenceProfile) -> float:
+    """The runner's weight on sun at this hour; 0 when nothing says if it is a hot one."""
+    cool = _is_cool(row, profile)
+    if cool is None:
+        return 0.0
+    return float(profile.sun.value.cool if cool else profile.sun.value.hot)
 
 
 def _sun_leaning(row: dict[str, Any], profile: PreferenceProfile) -> float:
-    """What the runner's remarks say about sun at this hour's temperature."""
-    temp = row.get("mean_temp_c")
-    if temp is None:
+    """What the runner's remarks say about sun at this hour."""
+    cool = _is_cool(row, profile)
+    if cool is None:
         return 0.0
-    part = "cool" if float(temp) < profile.sun.value.pivot_c else "hot"
+    part = "cool" if cool else "hot"
     return sum(e.leaning for e in profile.sun.inferred_from if e.counts and e.part == part)
 
 
@@ -204,8 +244,9 @@ def _why(
     row: dict[str, Any],
     key: tuple[float, ...],
     constraints: TimeConstraints,
+    unforecast: bool,
 ) -> str:
-    parts = []
+    parts = ["chosen without a heat forecast"] if unforecast else []
     if constraints.any:
         parts.append(
             "no start in the window meets every time limit; this one misses by least"
@@ -215,6 +256,15 @@ def _why(
     if row.get("peak_wbgt_c") is not None:
         parts.append(f"peak WBGT {float(row['peak_wbgt_c']):.1f} C")
     parts.append(f"{float(row.get('dark_minutes') or 0.0):.0f} min in the dark")
+    if unforecast:
+        if (high := row.get("high_sun_minutes")) is not None:
+            parts.append(f"{float(high):.0f} min with the sun over {HIGH_SUN_DEG:.0f} degrees up")
+        if key[_STRENGTH]:
+            parts.append(
+                f"clear-sky sun of {float(row['mean_clear_sky_w_m2']):.0f} W/m2 on average"
+            )
+        if row.get("sunlit_fraction") is not None:
+            parts.append(f"{float(row['sunlit_fraction']):.0%} of the line in the sun")
     if row.get("water_open") is not None:
         parts.append(f"{row['water_open']} water or food stop(s) open on arrival")
     # Not the finish: the line may be rerouted after this is written, and the summary has it.
