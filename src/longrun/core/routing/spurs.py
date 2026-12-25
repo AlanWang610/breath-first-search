@@ -7,8 +7,14 @@ junction, which can be at the end of anything. An 80 km line ran 1.2 km out alon
 and back for the second reason, and a 100 km loop did it three times, 2.1 to 3.9 km each way,
 for the first.
 
-The line is cut at the mouth of the dead end and joined there. Every metre left is still the
-router's. A place the runner asked to pass is never cut off.
+**A dead end is one way run out and straight back, and only the map can say so.** The two halves
+of it are the same edges, so they are the same line to the centimetre and carry the same way
+ids. The legs of a switchback, the turns of a ramp and the two sidewalks of a street are within
+a few metres of each other and are different ground: taken for one, they were cut across where
+no way runs, in 37 of 1,000 lines that had no dead end at all.
+
+The line is cut at the mouth of the dead end, which is a place on both halves. Every metre left
+is still the router's. A place the runner asked to pass is never cut off.
 """
 
 from __future__ import annotations
@@ -18,18 +24,26 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from longrun.core.geo.gpx import haversine_m, joined
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.geo.gpx import joined, off_line_m
+from longrun.core.models.geometry import LatLon, Route, RoutePoint
 
 #: A dead end this long each way is worth cutting. A shorter one is a corner, or a crossing.
 SPUR_M = 60.0
-#: Out and back are the same street this close together: its two sidewalks are.
-SAME_STREET_M = 15.0
-#: How often a line is looked at, and how far either side of a place it must have turned round.
+#: Out and back over one edge are the same line, but `normalize` drops points a metre apart and
+#: may drop different ones each way. Two ways drawn side by side are further apart than this.
+SAME_GROUND_M = 1.5
+#: How far either side of a place is looked at to see that the line turned round there.
+TURN_M = 10.0
+#: How far round a turning circle or a triangle of paths is, at the end of a dead end.
+ROUND_M = 150.0
+#: How often the way back is held against the way out.
 EVERY_M = 5.0
-TURN_M = 20.0
+#: How far back from where two halves part their corner is looked for, and how near one point
+#: is to being the other: both are the router's own, written to six decimals.
+CORNER_M = 15.0
+CORNER_GAP_M = 0.3
 #: What cutting may add to how far the line stays from a place the runner asked for.
-MISS_M = 20.0
+MISS_M = 5.0
 #: Dead ends off dead ends come out one at a time.
 MOST = 40
 
@@ -50,56 +64,159 @@ def without_spurs(line: Route, keep: Sequence[LatLon] = ()) -> Route:
 
 def _cut_one(line: Route, keep: Sequence[LatLon], kept: set[tuple[float, float]]) -> Route | None:
     """`line` without its first dead end. `kept` remembers the tips that are to stay."""
-    from longrun.core.plan.edits import _at, _run_along
-
-    for tip_m in _turns(line):
-        here = _at(line.points, tip_m)
-        name = (round(here.lat, 4), round(here.lon, 4))
-        if name in kept:
+    if len(line.points) < 3:
+        return None
+    ground = _Ground(line)
+    for first, last in ground.turns():
+        here = line.points[first]
+        if (here.lat, here.lon) in kept:
             continue
-        ahead = [here, *(p for p in line.points if p.cum_dist_m > tip_m)]
-        behind = [here, *(p for p in reversed(line.points) if p.cum_dist_m < tip_m)]
-        back_m, out_m = _run_along(ahead, behind, SAME_STREET_M)
+        begin_m, end_m = here.cum_dist_m, line.points[last].cum_dist_m
+        out_m, back_m = ground.retraced(begin_m, end_m)
         if min(out_m, back_m) < SPUR_M:
             continue
-        from_m, to_m = max(tip_m - out_m, 0.0), min(tip_m + back_m, line.length_m)
-        points = joined(
-            [
-                *(p for p in line.points if p.cum_dist_m < from_m),
-                _at(line.points, from_m),
-                *(p for p in line.points if p.cum_dist_m > to_m),
-            ]
-        )
+        from_m, to_m = begin_m - out_m, end_m + back_m
+        before = [p for p in line.points if p.cum_dist_m < from_m - 0.01]
+        points = joined([*(before or line.points[:1]), *ground.onward(to_m)])
         if len(points) < 2:
             continue
         cut = line.model_copy(update={"points": points})
-        if any(_off_m(cut, p) > _off_m(line, p) + MISS_M for p in keep):
-            kept.add(name)
+        if any(
+            off_line_m(cut.points, p.lat, p.lon) > off_line_m(line.points, p.lat, p.lon) + MISS_M
+            for p in keep
+        ):
+            kept.add((here.lat, here.lon))
             continue
         return cut
     return None
 
 
-def _turns(line: Route) -> list[float]:
-    """Where the line turns back on itself, in metres along it."""
-    first = line.points[0]
-    scale = 111_195.0 * math.cos(math.radians(first.lat))
-    cum = np.array([p.cum_dist_m for p in line.points])
-    at = np.arange(0.0, cum[-1], EVERY_M)
-    x = np.interp(at, cum, [(p.lon - first.lon) * scale for p in line.points])
-    y = np.interp(at, cum, [(p.lat - first.lat) * 111_195.0 for p in line.points])
-    k = int(TURN_M / EVERY_M)
-    if len(at) <= 2 * k:
-        return []
-    apart = np.hypot(x[2 * k :] - x[: -2 * k], y[2 * k :] - y[: -2 * k])
-    near = np.flatnonzero(apart < SAME_STREET_M)
-    # One turn is near itself for several looks in a row: the tightest of them is the tip.
-    runs = np.split(near, np.flatnonzero(np.diff(near) > 1) + 1) if len(near) else []
-    return [float(at[run[np.argmin(apart[run])] + k]) for run in runs]
+class _Ground:
+    """A line in metres, to be held against itself."""
 
+    def __init__(self, line: Route) -> None:
+        first = line.points[0]
+        scale = 111_195.0 * math.cos(math.radians(first.lat))
+        self.points = line.points
+        self.cum = np.array([p.cum_dist_m for p in line.points])
+        self.x = np.array([(p.lon - first.lon) * scale for p in line.points])
+        self.y = np.array([(p.lat - first.lat) * 111_195.0 for p in line.points])
 
-def _off_m(line: Route, point: LatLon) -> float:
-    return min(haversine_m(point.lat, point.lon, p.lat, p.lon) for p in line.points)
+    def at(self, metres: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return np.interp(metres, self.cum, self.x), np.interp(metres, self.cum, self.y)
+
+    def turns(self) -> list[tuple[int, int]]:
+        """Where the line turns round and goes back over the ground it came by: the points it
+        gets there at and leaves from, which are one unless it went round something small."""
+        ax, ay = self.at(self.cum - TURN_M)
+        bx, by = self.at(self.cum + TURN_M)
+        inside = (self.cum >= TURN_M) & (self.cum <= self.cum[-1] - TURN_M)
+        # Twice the slack: a point dropped at the tip itself is a metre lost on one side.
+        back = np.hypot(ax - bx, ay - by) <= 2 * SAME_GROUND_M
+        found = [(int(i), int(i)) for i in np.flatnonzero(inside & back)]
+        before: dict[tuple[float, float], int] = {}
+        for i, p in enumerate(self.points):
+            place = (round(p.lat, 6), round(p.lon, 6))
+            last = before.get(place)
+            if last is not None and self.cum[i] - self.cum[last] <= ROUND_M:
+                found.append((last, i))
+            before[place] = i
+        return sorted(found)
+
+    def retraced(self, begin_m: float, end_m: float) -> tuple[float, float]:
+        """How far the line runs back over itself from its turn: metres before it, and after."""
+        out_m = back_m = 0.0
+        while (step := self._step(begin_m, end_m, out_m, back_m, EVERY_M)) is not None:
+            out_m, back_m = step
+        # The mouth is a corner between two looks, or an end of the line.
+        for finer_m in (1.0, 0.1):
+            for _ in range(10):
+                step = self._step(begin_m, end_m, out_m, back_m, finer_m)
+                if step is None:
+                    break
+                out_m, back_m = step
+        return self._corner(begin_m, end_m, out_m, back_m) or (out_m, back_m)
+
+    def _corner(
+        self, begin_m: float, end_m: float, out_m: float, back_m: float
+    ) -> tuple[float, float] | None:
+        """The corner both halves turn off at, when the look went a little past it.
+
+        Two streets that part at a narrow angle are within `SAME_GROUND_M` for some metres
+        more, and a line joined out there steps from one to the other.
+        """
+        out = self._between(begin_m - out_m, begin_m - out_m + CORNER_M)
+        back = self._between(end_m + back_m - CORNER_M, end_m + back_m)
+        for i in out:
+            for j in reversed(back):
+                if math.hypot(self.x[i] - self.x[j], self.y[i] - self.y[j]) <= CORNER_GAP_M:
+                    return begin_m - float(self.cum[i]), float(self.cum[j]) - end_m
+        return None
+
+    def _between(self, from_m: float, to_m: float) -> range:
+        first, last = np.searchsorted(self.cum, (from_m - 0.01, to_m + 0.01))
+        return range(int(first), int(last))
+
+    def _step(
+        self, begin_m: float, end_m: float, out_m: float, back_m: float, step_m: float
+    ) -> tuple[float, float] | None:
+        """One step further out, and where on the way back that is, or `None` if it is not."""
+        out_m += step_m
+        if out_m > begin_m:
+            return None
+        x, y = self.at(np.array([begin_m - out_m]))
+        nearest = self._nearest(
+            float(x[0]), float(y[0]), end_m + back_m, end_m + back_m + 2 * step_m + 1.0
+        )
+        if nearest is None or nearest[0] > SAME_GROUND_M:
+            return None
+        found_m = nearest[1]
+        if not self._ways(begin_m - out_m, step_m) & self._ways(found_m, step_m):
+            return None
+        return out_m, found_m - end_m
+
+    def _nearest(
+        self, x: float, y: float, from_m: float, to_m: float
+    ) -> tuple[float, float] | None:
+        """How near the line comes to a place between two distances along it, and where."""
+        to_m = min(to_m, float(self.cum[-1]))
+        if to_m <= from_m:
+            return None
+        first, last = np.searchsorted(self.cum, (from_m, to_m))
+        marks = np.array([from_m, *self.cum[first:last], to_m])
+        xs, ys = self.at(marks)
+        best: tuple[float, float] | None = None
+        for i in range(len(marks) - 1):
+            dx, dy = xs[i + 1] - xs[i], ys[i + 1] - ys[i]
+            length = dx * dx + dy * dy
+            f = 0.0
+            if length > 0:
+                f = min(max(((x - xs[i]) * dx + (y - ys[i]) * dy) / length, 0.0), 1.0)
+            off = math.hypot(xs[i] + f * dx - x, ys[i] + f * dy - y)
+            if best is None or off < best[0]:
+                best = off, float(marks[i] + f * (marks[i + 1] - marks[i]))
+        return best
+
+    def _ways(self, at_m: float, reach_m: float) -> set[int | None]:
+        """The ways the line is on about there; every line without ids is on one, `None`.
+
+        A point says which way it enters, so the two halves change ids a point apart.
+        """
+        reach_m = max(reach_m, 2.0)
+        first, last = np.searchsorted(self.cum, (at_m - reach_m, at_m + reach_m), side="right")
+        return {p.way_id for p in self.points[max(int(first) - 1, 0) : int(last)]}
+
+    def onward(self, at_m: float) -> list[RoutePoint]:
+        """The line from there to its end, beginning on the way it is on there."""
+        after = int(np.searchsorted(self.cum, at_m - 1.0))
+        if after < len(self.cum) and self.cum[after] <= at_m + 1.0:
+            return self.points[after:]
+        lat, lon = (
+            float(np.interp(at_m, self.cum, [getattr(p, axis) for p in self.points]))
+            for axis in ("lat", "lon")
+        )
+        here = self.points[after - 1].model_copy(update={"lat": lat, "lon": lon, "ele_m": None})
+        return [here, *self.points[after:]]
 
 
 __all__ = ["SPUR_M", "without_spurs"]

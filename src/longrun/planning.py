@@ -35,6 +35,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache
     from longrun.core.models.context import Budget
     from longrun.core.models.profile import PreferenceProfile
+    from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.preferences.standing import Standing
     from longrun.core.routing.custom_model import DrawnWith
 
@@ -881,7 +882,8 @@ def run_plan(
                     report(note)
             if shared["drawn_with"] is not None:
                 shared["drawn_with"] = checked.settled(drawn)
-            for candidate in (without_spurs(line, request.via) for line in lines[:alternatives]):
+            wanted = _places_wanted(outcome.scratchpad)
+            for candidate in (without_spurs(line, wanted) for line in lines[:alternatives]):
                 other = plan_route(
                     request,
                     ctx,
@@ -904,6 +906,20 @@ def run_plan(
                     )
                 others.append(other)
     return Ran(outcome, drawn, others)
+
+
+def _places_wanted(pad: Scratchpad) -> list[LatLon]:
+    """Where the runner asked to be: the points to pass, and the stretches they locked."""
+    points = [] if pad.route is None else pad.route.points
+    held = [lock for lock in pad.locked if lock.source != "loop"]
+    return [
+        *pad.request.via,
+        *(
+            LatLon(lat=p.lat, lon=p.lon)
+            for p in points
+            if any(lock.start_m <= p.cum_dist_m <= lock.end_m for lock in held)
+        ),
+    ]
 
 
 @dataclass(frozen=True)

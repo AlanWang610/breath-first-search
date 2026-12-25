@@ -62,8 +62,11 @@ too long, and every line drawn is a candidate. At most 60 are asked for. Where n
 any good, two or three clean loops from the same start are run one after another.
 
 **A dead end nobody asked for is cut off at its mouth**, in a detour, an alternative and a loop.
-One that leads to a place the runner named stays. A line that still repeats more than a tenth
-of itself says so.
+It is one way run out and straight back, by the ground it is on: two legs of a switchback ten
+metres apart are two ways, and so are the two sidewalks of a street. (Decided by distance at first,
+it cut 74 of 798 plain shortest paths, which have no dead end. It now cuts none of 1,040.) The line
+is joined on the way itself. A dead end that leads to a place the runner named or a stretch they
+locked stays. A line that still repeats more than a tenth of itself says so.
 
 **An unnamed way is described**: "sidewalk along State Line Road", "crossing of Wornall Road".
 14 of the 260 are left.

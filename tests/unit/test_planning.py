@@ -20,11 +20,12 @@ from typer.testing import CliRunner
 
 from longrun.cli.main import app
 from longrun.core.geo.gpx import gpx_write, haversine_m, normalize
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.plan import Plan
-from longrun.core.models.request import PlanRequest
+from longrun.core.models.request import LockedRange, PlanRequest
+from longrun.core.plan.scratchpad import Scratchpad
 from longrun.core.routing.base import NoRouteError
-from longrun.planning import BadRequest, best_stop, build_request, parse_overrides
+from longrun.planning import BadRequest, _places_wanted, best_stop, build_request, parse_overrides
 
 DAY = "2026-03-15"
 FERRY, PARK = "37.7955,-122.3937", "37.7825,-122.4200"
@@ -760,3 +761,19 @@ def test_the_eleventh_tile_is_refused_and_the_plan_is_not(tmp_path: Path) -> Non
     assert plan is not None and len(looked) == 10
     assert plan.manifest.imagery_tiles_used == 10
     assert "step 8 stopped: imagery budget exhausted (10 tiles)" in plan.manifest.degradation
+
+
+def test_an_alternative_keeps_a_dead_end_the_runner_asked_for() -> None:
+    """By a point to pass, or by locking the stretch. What the loop locked is its own."""
+    points = [RoutePoint(lat=39.0 + i * 0.001, lon=-94.6, cum_dist_m=i * 111.2) for i in range(20)]
+    start, via, end = (LatLon(lat=lat, lon=-94.6) for lat in (39.0, 39.0155, 39.019))
+    pad = Scratchpad(
+        plan_id="p",
+        request=PlanRequest(start=start, end=end, via=[via], date=date(2026, 9, 5)),
+        route=Route(id="r", points=points),
+        locked=[
+            LockedRange(start_m=400, end_m=600),
+            LockedRange(start_m=1_000, end_m=1_200, source="loop"),
+        ],
+    )
+    assert _places_wanted(pad) == [via, *(LatLon(lat=p.lat, lon=p.lon) for p in points[4:6])]
