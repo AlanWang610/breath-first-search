@@ -60,7 +60,6 @@ TIME_INDEPENDENT = frozenset(
         "surface_profile",
         "grade",
         "scenery",
-        "services_along",
         "cell_coverage",
     }
 )
