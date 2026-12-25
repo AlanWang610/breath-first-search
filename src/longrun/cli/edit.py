@@ -39,6 +39,7 @@ from longrun.core.models.geometry import LatLon
 from longrun.core.models.plan import Plan
 from longrun.core.plan.edits import (
     NotAnEdit,
+    freed_note,
     insert_via,
     lock_range,
     locks_after_splice,
@@ -124,10 +125,7 @@ def unlock_command(
     if not freed:
         typer.echo(f"nothing locked in {start_m:.0f}-{end_m:.0f} m")
     for lock in freed:
-        typer.echo(
-            f"released {lock.start_m:.0f}-{lock.end_m:.0f} m "
-            f"({lock.source}: {lock.reason or 'no reason given'})"
-        )
+        typer.echo(freed_note(lock, start_m, end_m))
     edited = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": kept})})
     _write(edited, plan_path)
 

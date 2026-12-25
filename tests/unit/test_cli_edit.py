@@ -134,6 +134,18 @@ def test_unlock_mine_leaves_the_loops_own_reroute_locks_standing(plan_file: Path
     assert "released" in result.output  # type: ignore[attr-defined]
 
 
+def test_unlock_says_which_part_of_a_lock_it_released(plan_file: Path) -> None:
+    _run("lock", str(plan_file), "--from-m", "500", "--to-m", "900", "--reason", "mine")
+
+    result = _run("unlock", str(plan_file), "--from-m", "600", "--to-m", "700")
+
+    assert [(r.start_m, r.end_m) for r in _plan(plan_file).request.locked] == [
+        (500.0, 600.0),
+        (700.0, 900.0),
+    ]
+    assert "released 600-700 m of 500-900 (user: mine)" in result.output  # type: ignore[attr-defined]
+
+
 def test_unlocking_where_nothing_is_locked_says_so_rather_than_failing(plan_file: Path) -> None:
     result = _run("unlock", str(plan_file), "--from-m", "0", "--to-m", "100")
     assert "nothing locked" in result.output  # type: ignore[attr-defined]

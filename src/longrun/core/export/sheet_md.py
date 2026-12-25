@@ -56,7 +56,8 @@ def _flag_line(plan: Plan, flag: Flag) -> str:
         f"  - `{flag.segment_id}`{where} [{mark}/{Tier(flag.tier).name.lower()}] "
         f"`{flag.reason_code}` severity {flag.severity:.2f}{detail}"
     )
-    rounds = [str(a.round) for a in attempts_on(plan, segment)] if segment else []
+    tried = attempts_on(plan, segment) if segment else []
+    rounds = list(dict.fromkeys(str(a.round) for a in tried))
     return line + (f" (tried in round {', '.join(rounds)}, below)" if rounds else "")
 
 

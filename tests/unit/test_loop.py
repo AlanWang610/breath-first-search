@@ -16,6 +16,7 @@ The four properties that matter, and what each prevents:
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -572,7 +573,8 @@ def test_the_whole_loop_runs_with_no_call_sites_configured(tmp_path: Path, tied:
 
     assert outcome.plan is not None
     assert outcome.plan.trade_offs
-    assert outcome.plan.trade_offs[0].comparison == "alternative 1 and original score within 0.15"
+    said = outcome.plan.trade_offs[0].comparison
+    assert re.fullmatch(r"original is [+-]\d+ m against alternative 1; \S+ .*\d.*", said), said
 
 
 def test_the_model_writes_the_comparison_and_not_the_choice(tmp_path: Path, tied: None) -> None:

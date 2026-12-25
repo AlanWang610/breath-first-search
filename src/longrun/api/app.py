@@ -606,17 +606,13 @@ def create_app(
         path = _writable(plan_id)
 
         def change(plan: Any) -> tuple[Any, str]:
-            from longrun.core.plan.edits import unlock_range
+            from longrun.core.plan.edits import freed_note, unlock_range
 
             kept, freed = unlock_range(
                 plan.request.locked, edit.start_m, edit.end_m, source="user" if edit.mine else None
             )
             note = (
-                "; ".join(
-                    f"released {lock.start_m:.0f}-{lock.end_m:.0f} m "
-                    f"({lock.source}: {lock.reason or 'no reason given'})"
-                    for lock in freed
-                )
+                "; ".join(freed_note(lock, edit.start_m, edit.end_m) for lock in freed)
                 if freed
                 else f"nothing locked in {edit.start_m:.0f}-{edit.end_m:.0f} m"
             )

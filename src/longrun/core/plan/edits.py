@@ -122,6 +122,19 @@ def unlock_range(
     return kept, freed
 
 
+def freed_note(lock: LockedRange, start_m: float, end_m: float) -> str:
+    """What was released of `lock`, which is only the part of it that was asked for."""
+    low, high = max(lock.start_m, start_m), min(lock.end_m, end_m)
+    rest = (
+        ""
+        if (low, high) == (lock.start_m, lock.end_m)
+        else (f" of {lock.start_m:.0f}-{lock.end_m:.0f}")
+    )
+    return (
+        f"released {low:.0f}-{high:.0f} m{rest} ({lock.source}: {lock.reason or 'no reason given'})"
+    )
+
+
 def locks_after_splice(
     locked: Sequence[LockedRange], start_m: float, end_m: float, delta_m: float
 ) -> list[LockedRange]:
@@ -638,6 +651,7 @@ __all__ = [
     "avoid_areas",
     "carrier",
     "distance_along",
+    "freed_note",
     "insert_via",
     "lock_range",
     "locks_after_splice",

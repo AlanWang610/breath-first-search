@@ -30,6 +30,7 @@ from longrun.core.geo.segments import position_fraction
 from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import TradeOff
+from longrun.core.plan.diff import score_deltas
 from longrun.core.plan.weighting import weighted_severity
 
 #: Within a tier, two candidates closer than this in weighted severity are a close call
@@ -73,6 +74,7 @@ class Candidate(BaseModel):
     """A scored route, reduced to what arbitration needs to compare it."""
 
     label: str
+    length_m: float = 0.0
     tiers: dict[int, TierScore] = Field(default_factory=dict)
     ranked: list[RankedFlag] = Field(default_factory=list)
 
@@ -158,7 +160,7 @@ def score_candidate(
         score.weighted_sum += item.weighted
         if item.flag.kind is FlagKind.HARD:
             score.hard_count += 1
-    return Candidate(label=label, tiers=tiers, ranked=ranked)
+    return Candidate(label=label, length_m=total_m, tiers=tiers, ranked=ranked)
 
 
 def compare(
@@ -186,8 +188,8 @@ def compare(
         winner = a if key_a < key_b else b
         return _outcome(winner=winner.label, ranked=winner.ranked)
 
-    comparison = describe(a, b) if describe else f"{a.label} and {b.label} score within {margin}"
-    winner = a if key_a < key_b else b
+    winner, other = (a, b) if key_a < key_b else (b, a)
+    comparison = (describe(a, b) if describe else "") or in_numbers(winner, other)
     return _outcome(
         winner=winner.label,
         ranked=winner.ranked,
@@ -225,6 +227,14 @@ def arbitrate(
     if len(ordered) == 1:
         return _outcome(winner=ordered[0].label, ranked=ordered[0].ranked)
     return compare(ordered[0], ordered[1], segment_id, describe=describe, margin=margin)
+
+
+def in_numbers(kept: Candidate, other: Candidate) -> str:
+    """The one-line comparison of scope 8.4 when no model wrote it: what the other line costs."""
+    changes = score_deltas([r.flag for r in kept.ranked], [r.flag for r in other.ranked])
+    return f"{other.label} is {other.length_m - kept.length_m:+.0f} m against {kept.label}; " + (
+        "; ".join(each.line() for each in changes) or "the same flags, at other places on the line"
+    )
 
 
 def _outcome(
