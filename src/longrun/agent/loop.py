@@ -1202,11 +1202,17 @@ def _choose_start(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute) ->
     """Scope 8.1 step 7, when the runner gave a window and there is a sweep to choose from."""
     if request.start_window is None:
         return None
+    from longrun.core.plan.constraints import start_of
     from longrun.core.plan.start_time import candidate_rows, choose_start
 
     rows = candidate_rows(pad.result("start_time_optimizer"))
     return choose_start(
-        rows, etas=scored.etas, profile=pad.profile, constraints=request.time_constraints
+        rows,
+        etas=scored.etas,
+        profile=pad.profile,
+        constraints=request.time_constraints,
+        window=request.start_window,
+        place=start_of(scored.route),
     )
 
 

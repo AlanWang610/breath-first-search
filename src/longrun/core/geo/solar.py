@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
@@ -35,6 +35,8 @@ if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Sequence
 
     from numpy.typing import NDArray
+
+    from longrun.core.models.geometry import LatLon
 
 #: Degrees of longitude per hour of solar time.
 DEGREES_PER_HOUR = 15.0
@@ -122,19 +124,52 @@ def utc_offset_for(
     """
     if stated is not None:
         return float(stated), "stated"
+    zone = _zone(lat, lon)
+    offset = None if zone is None else when.replace(tzinfo=zone).utcoffset()
+    if offset is not None:
+        return offset.total_seconds() / 3600.0, f"zone {zone}"
+    return utc_offset_from_longitude(lon), "derived from longitude"
+
+
+def _zone(lat: float, lon: float) -> tzinfo | None:
+    """The time zone a place keeps, or `None` where nothing knows."""
     try:
         from zoneinfo import ZoneInfo
 
         import tzfpy
 
-        zone = tzfpy.get_tz(lon, lat)
-        if zone:
-            offset = when.replace(tzinfo=ZoneInfo(zone)).utcoffset()
-            if offset is not None:
-                return offset.total_seconds() / 3600.0, f"zone {zone}"
+        name = tzfpy.get_tz(lon, lat)
+        return ZoneInfo(name) if name else None
     except Exception:  # pragma: no cover - no zone covers this coordinate, or no data
-        pass
-    return utc_offset_from_longitude(lon), "derived from longitude"
+        return None
+
+
+def wall_clock(start: datetime, later: datetime, lat: float, lon: float) -> datetime:
+    """What the clock on the wall says at `later`, a time counted on from `start`.
+
+    The same, except on a night the clocks change in between.
+    """
+    zone = _zone(lat, lon)
+    if zone is None:
+        return later
+    began = start.replace(tzinfo=zone).astimezone(UTC)
+    return (began + (later - start)).astimezone(zone).replace(tzinfo=None, fold=0)
+
+
+def minutes_past(limit: datetime, start: datetime, finish: datetime, place: LatLon | None) -> float:
+    """Minutes from a limit on the wall's clock to a finish counted on from `start`.
+
+    Negative when it is met. A limit in the hour a clock goes through twice is its first time
+    round, unless the run has not begun by then.
+    """
+    zone = None if place is None else _zone(place.lat, place.lon)
+    if zone is None:
+        return (finish - limit).total_seconds() / 60.0
+    began = start.replace(tzinfo=zone).astimezone(UTC)
+    due = limit.replace(tzinfo=zone).astimezone(UTC)
+    if due < began:
+        due = limit.replace(tzinfo=zone, fold=1).astimezone(UTC)
+    return (began + (finish - start) - due).total_seconds() / 60.0
 
 
 def _index(times: Sequence[datetime], utc_offset_hours: float) -> object:

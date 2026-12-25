@@ -101,8 +101,9 @@ def candidate_starts(
 ) -> list[datetime]:
     """Start times to evaluate: the request's window if it gave one, else a span either side.
 
-    Kept on the same calendar day: a forecast is fetched per day, and a candidate that
-    crossed midnight would silently compare one day's weather against another's.
+    A span nobody asked for is kept on the same calendar day. A window is swept as it was
+    given, past midnight when it runs past midnight: every hour asked about has its own day's
+    forecast fetched (`route_forecast`'s `also`).
 
     A supplied window is swept from `earliest` to `latest` inclusive, at the same half-hour
     resolution — the resolution argument is about what makes an answer actionable and does
@@ -130,10 +131,12 @@ def candidate_starts(
 
 
 def _across(start: datetime, window: TimeWindow, step_minutes: float) -> list[datetime]:
-    """Every step from `window.earliest` to `window.latest`, on `start`'s own day."""
-    day = start.date()
-    first = datetime.combine(day, window.earliest)
-    last = datetime.combine(day, window.latest)
+    """Every step from `window.earliest` to `window.latest`, on the day `start` belongs to.
+
+    That is the day before for a start after midnight in a window that opens in the evening:
+    once the planner has settled on 00:30, the next sweep must be of the same night.
+    """
+    first, last = window.on(window.day_of(start))
     out: list[datetime] = []
     candidate = first
     while candidate < last:

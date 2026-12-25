@@ -273,13 +273,14 @@ def rescore_plan(
         only = set(SCORERS) if edited else rescore_set()
     wanted = closure(only)
     as_of = _measured_at(stored)
+    window = stored.request.start_window
     request = stored.request.model_copy(
         update={
-            "date": start_at.date(),
+            "date": start_at.date() if window is None else window.day_of(start_at),
             # Never beside a window: `PlanRequest` holds one or the other, `model_copy` does
             # not check, and a stored plan with both could not be opened again. The hour this
             # pass was scored at is `etas[0]`, which is where `edits.scored_at` reads it.
-            "start_time": None if stored.request.start_window else start_at.time(),
+            "start_time": None if window else start_at.time(),
         }
     )
 

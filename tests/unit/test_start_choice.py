@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
 
+import pytest
+
+from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.models.profile import PreferenceProfile
-from longrun.core.models.request import TimeConstraints
+from longrun.core.models.request import TimeConstraints, TimeWindow
 from longrun.core.plan.constraints import time_constraint_result
 from longrun.core.plan.start_time import choose_start
+from longrun.core.plan.warnings import clock_change
+from longrun.core.verify.checks import check_9_time_constraints
 
 DAY = datetime(2026, 7, 15, 6, 0)
 ETAS = [DAY, DAY + timedelta(hours=3)]
@@ -85,3 +90,70 @@ def test_each_broken_limit_is_a_hard_safety_flag() -> None:
 
 def test_no_limit_is_not_a_limit_that_was_met() -> None:
     assert time_constraint_result(TimeConstraints(), ETAS) is None
+
+
+def test_a_start_after_midnight_is_ranked_and_said_on_its_own_day() -> None:
+    """00:30 in a 22:00-02:00 window comes after 23:00, and finishes three hours into the day
+    the limit is on."""
+    night = TimeWindow(earliest=time(22), latest=time(2))
+    evening = datetime(2026, 7, 15, 22)
+    asked: dict[str, Any] = {"profile": PreferenceProfile(), "window": night}
+    rows = [_row("22:00", peak_wbgt_c=31.0), _row("23:00", peak_wbgt_c=28.0), _row("00:30")]
+    for scored in (evening, datetime(2026, 7, 16, 0, 30)):
+        etas = [scored, scored + timedelta(hours=3)]
+        cool = choose_start(rows, etas=etas, constraints=TimeConstraints(), **asked)
+        assert cool is not None and cool.start == datetime(2026, 7, 16, 0, 30)
+        limits = TimeConstraints(arrive_by=datetime(2026, 7, 16, 2, 30))
+        back = choose_start(rows, etas=etas, constraints=limits, **asked)
+        assert back is not None and back.start == datetime(2026, 7, 15, 23)
+        alike = choose_start(
+            [_row("00:30"), _row("23:00")], etas=etas, constraints=TimeConstraints(), **asked
+        )
+        assert alike is not None and alike.start == datetime(2026, 7, 15, 23), "the earlier"
+
+
+SF = LatLon(lat=37.7749, lon=-122.4194)
+LINE = Route(
+    id="night",
+    points=[
+        RoutePoint(lat=SF.lat, lon=SF.lon, cum_dist_m=0.0),
+        RoutePoint(lat=SF.lat, lon=SF.lon + 0.01, cum_dist_m=880.0),
+    ],
+)
+
+
+@pytest.mark.parametrize(
+    ("start", "arrive_by", "late_min", "way"),
+    [
+        # Three hours from 00:30 end at 04:30 on the clock that has gone forward.
+        (datetime(2026, 3, 8, 0, 30), datetime(2026, 3, 8, 4, 0), 30.0, "forward"),
+        (datetime(2026, 3, 8, 0, 30), datetime(2026, 3, 8, 4, 30), 0.0, "forward"),
+        # And at 02:30 on the one that has gone back.
+        (datetime(2026, 11, 1, 0, 30), datetime(2026, 11, 1, 3, 0), 0.0, "back"),
+        (datetime(2026, 11, 1, 0, 30), datetime(2026, 11, 1, 2, 0), 30.0, "back"),
+        # An ordinary night.
+        (datetime(2026, 7, 15, 0, 30), datetime(2026, 7, 15, 3, 0), 30.0, None),
+    ],
+)
+def test_an_arrive_by_time_is_the_clock_on_the_wall_when_the_clocks_change(
+    start: datetime, arrive_by: datetime, late_min: float, way: str | None
+) -> None:
+    """The flag, check 9 and the choice of start all measure it the same way."""
+    etas = [start, start + timedelta(hours=3)]
+    limits = TimeConstraints(arrive_by=arrive_by)
+    result = time_constraint_result(limits, etas, SF)
+    assert result is not None
+    assert [f.reason_code for f in result.flags] == (["arrives_late"] if late_min else [])
+    check = check_9_time_constraints(limits, etas, SF)
+    assert check.offenders == ([f"finishes {late_min:.0f} min after arrive-by"] if late_min else [])
+    choice = choose_start(
+        [_row(f"{start:%H:%M}")],
+        etas=etas,
+        profile=PreferenceProfile(),
+        constraints=limits,
+        place=SF,
+    )
+    assert choice is not None
+    assert ("no start in the window meets" in choice.reason) is bool(late_min)
+    said = clock_change(LINE, etas)
+    assert [f"The clocks go {way}" in line for line in said] == ([True] if way else [])

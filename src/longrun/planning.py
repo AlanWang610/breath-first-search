@@ -183,10 +183,16 @@ def build_request(
             f"no start given: sweeping {window.earliest:%H:%M}-{window.latest:%H:%M} for one "
             f"that arrives by {arrive_by:%H:%M}"
         )
-    elif window is not None and earliest is not None and earliest.date() == day:
-        if window.latest < earliest.time():
+    elif window is not None and earliest is not None:
+        if _is_clock_only(given["earliest_start"]):
+            earliest = window.at(day, earliest.time())
+        first, last = window.on(day)
+        if last < earliest:
             raise BadRequest("the start window ends before the earliest start")
-        window = TimeWindow(earliest=max(window.earliest, earliest.time()), latest=window.latest)
+        # One that is itself past midnight is left to be ranked as a limit: a window cut to
+        # begin there would open on the next day.
+        if first < earliest and earliest.date() == day:
+            window = TimeWindow(earliest=earliest.time(), latest=window.latest)
     if start_at is None and window is None:
         usual, said = start_or_usual(None, curves or POPULATION_CURVES, DEFAULT_START)
         if said:

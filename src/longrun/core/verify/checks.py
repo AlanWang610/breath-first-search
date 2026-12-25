@@ -182,9 +182,15 @@ def check_8_no_dangerous_crossings(crossing_offenders: list[str] | None) -> Chec
 
 
 def check_9_time_constraints(
-    constraints: TimeConstraints, etas: list[datetime] | None
+    constraints: TimeConstraints, etas: list[datetime] | None, place: LatLon | None = None
 ) -> CheckResult:
-    """No hard time-constraint violation at projected pace."""
+    """No hard time-constraint violation at projected pace.
+
+    Measured by `overruns_min`, as the flag the loop arbitrates on is, so the check and the
+    flag cannot disagree about a night the clocks change.
+    """
+    from longrun.core.plan.constraints import overruns_min
+
     if etas is None or not etas:
         return _skip(9, "time_constraints", "no ETAs available")
     if (
@@ -194,17 +200,13 @@ def check_9_time_constraints(
     ):
         return _skip(9, "time_constraints", "no time constraints requested")
 
-    offenders = []
-    start, finish = etas[0], etas[-1]
-    if constraints.arrive_by and finish > constraints.arrive_by:
-        late = (finish - constraints.arrive_by).total_seconds() / 60
-        offenders.append(f"finishes {late:.0f} min after arrive-by")
-    if constraints.earliest_start and start < constraints.earliest_start:
-        early = (constraints.earliest_start - start).total_seconds() / 60
-        offenders.append(f"starts {early:.0f} min before the earliest permitted start")
-    if constraints.total_budget and (finish - start) > constraints.total_budget:
-        over = ((finish - start) - constraints.total_budget).total_seconds() / 60
-        offenders.append(f"exceeds the time budget by {over:.0f} min")
+    said = {
+        "arrives_late": "finishes {:.0f} min after arrive-by",
+        "starts_early": "starts {:.0f} min before the earliest permitted start",
+        "over_time_budget": "exceeds the time budget by {:.0f} min",
+    }
+    broken = overruns_min(constraints, etas[0], etas[-1], place)
+    offenders = [said[code].format(minutes) for code, minutes in broken.items()]
     return _result(9, "time_constraints", offenders)
 
 

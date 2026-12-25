@@ -42,6 +42,18 @@ when a limit was given.
 **A limit with no start time makes a window.** "Finish by noon" with no hour is swept over the
 hours that could meet it.
 
+**A window may run past midnight.** `22:00-02:00` is how a runner leaves the heat behind, and
+it was refused as ending before it began. It is swept through the night, on each hour's own
+day's forecast. The plan's date is the evening the window opens, and every clock time read back
+against such a plan goes through `TimeWindow.at`, because its 00:30 is the next day: taken from
+the start instead, each re-score moved the plan a day on. A night longer than twelve hours is
+still refused, since `09:00-06:00` is nearly always two hours the wrong way round.
+
+**An arrive-by time is what the clock on the wall will say.** A finish is the start plus the
+time taken, so on a night the clocks change the two were an hour apart and the sheet could only
+warn of it. `overruns_min` now compares them as moments where the run starts, for the flag, the
+choice of start and check 9 alike.
+
 ## Consequences
 
 The window's table still ranks nothing. No golden moves for this, because none sets a window.

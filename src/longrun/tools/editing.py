@@ -220,12 +220,14 @@ def register(server: Any, settings: ToolSettings) -> None:
         from pathlib import Path as _Path
 
         from longrun.core.models.plan import Plan
+        from longrun.core.plan.edits import scored_at
         from longrun.core.plan.refresh import rescore_plan
         from longrun.core.plan.versions import OutOfTime, store_rescored
         from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
 
         stored = Plan.model_validate_json(_Path(plan_path).read_text(encoding="utf-8"))
-        start_at = start_of(date, start)
+        asked = start_of(date, start)
+        start_at = scored_at(stored, on=asked.date(), at=asked.time())
         with open_context(
             route=stored.route,
             root=settings.root,

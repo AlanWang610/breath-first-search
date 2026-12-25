@@ -20,6 +20,7 @@ import typer
 from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.plan import Plan
+from longrun.core.plan.edits import scored_at
 from longrun.core.plan.refresh import rescore_plan
 from longrun.core.plan.versions import OutOfTime, store_rescored
 from longrun.core.scorers.freshness import rescore_set
@@ -79,7 +80,8 @@ def refresh(
 
     try:
         hour, _, minute = start.partition(":")
-        start_at = datetime.combine(date.date(), time_type(int(hour), int(minute or 0)))
+        at = time_type(int(hour), int(minute or 0))
+        start_at = scored_at(stored, on=date.date(), at=at)
     except ValueError as exc:
         typer.echo(f"error: could not read --start {start!r}; expected HH:MM", err=True)
         raise typer.Exit(code=2) from exc

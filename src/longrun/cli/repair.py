@@ -55,7 +55,9 @@ def repair(
         None, "--start", help=f"Start time, HH:MM. Default: your usual start, or {DEFAULT_START}."
     ),
     start_window: str | None = typer.Option(
-        None, "--start-window", help="Acceptable start times as HH:MM-HH:MM; the best is chosen."
+        None,
+        "--start-window",
+        help="Acceptable start times as HH:MM-HH:MM, past midnight if need be; the best is chosen.",
     ),
     earliest_start: str | None = typer.Option(
         None, "--earliest-start", help="Do not start before HH:MM."
@@ -194,7 +196,8 @@ def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Pla
         typer.echo(f"loop: {pad.round} round(s), status {pad.status}", err=out is None)
     if plan.start_choice is not None:
         chose = plan.start_choice
-        typer.echo(f"start {chose.start:%H:%M}: {chose.reason}", err=out is None)
+        when = "%H:%M" if chose.start.date() == plan.request.date else "%Y-%m-%d %H:%M"
+        typer.echo(f"start {chose.start:{when}}: {chose.reason}", err=out is None)
 
     sheet = render_markdown(plan)
     if out is None:

@@ -79,10 +79,10 @@ function Refresh({ plan, busy, onRefresh }: Pick<Props, "busy" | "onRefresh"> & 
   const [date, setDate] = useState("");
   const [start, setStart] = useState("");
   const [mine, setMine] = useState(false);
-  // The plan's own day and hour, until somebody types: `etas[0]` is local time with no zone,
-  // so it is cut and never parsed.
+  // The plan's own day and hour, until somebody types. The day is the request's and not the
+  // start's: in a window past midnight a 00:30 start belongs to the evening before.
   const first = plan.etas[0] ?? "";
-  const day = date || first.slice(0, 10);
+  const day = date || (plan.request?.date ?? first.slice(0, 10));
   return (
     <details>
       <summary>Refresh for a day</summary>

@@ -14,11 +14,13 @@ import pytest
 
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
+from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.plan import Manifest, Plan, SnapshotPins, TradeOff
 from longrun.core.models.request import PlanRequest, TimeWindow
+from longrun.core.plan.edits import scored_at
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.refresh import affected_scorers, line_moved, rescore_plan
 from longrun.core.preferences.store import load_defaults
@@ -270,3 +272,21 @@ def test_re_scoring_a_plan_with_a_start_window_leaves_a_plan_that_still_opens(
     back = Plan.model_validate_json(out.plan.model_dump_json())
     assert back.request.start_window == window
     assert back.etas[0] == later, "the hour it was scored at is on the ETAs"
+
+
+def test_a_plan_settled_on_after_midnight_stays_on_its_night(tmp_path: Path) -> None:
+    """Its date is the evening the window opens. Taken from the start instead, every re-score
+    moved the plan a day on, and a start move back to 23:00 landed on the wrong evening."""
+    evening = MADE_AT.date()
+    stored = _stored_plan(tmp_path)
+    window = TimeWindow(earliest=time(22), latest=time(2))
+    request = stored.request.model_copy(update={"start_time": None, "start_window": window})
+    stored = stored.model_copy(update={"request": request})
+    late = scored_at(stored, at=time(0, 30))
+    assert late == datetime(2026, 3, 16, 0, 30)
+    moved = rescore_plan(stored, _ctx(tmp_path, late), start_at=late).plan
+    assert (moved.request.date, moved.etas[0]) == (evening, late)
+    assert scored_at(moved) == late, "read back, it is the same start"
+    assert scored_at(moved, at=time(23)) == datetime(2026, 3, 15, 23)
+    assert "(start 00:30 on 2026-03-16, finish" in render_markdown(moved)
+    assert " on 2026-03-15" not in render_markdown(stored)

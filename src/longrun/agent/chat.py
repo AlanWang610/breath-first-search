@@ -577,13 +577,18 @@ class _Reader:
         )
 
     def refresh(self, day: date_type | None, at: time_type | None) -> Proposal:
+        from longrun.core.plan.edits import scored_at
+
         when = day or self.plan.request.date
+        # Named by the start's own day: 00:30 in a window past midnight is the day after the
+        # plan's.
+        said = when if at is None else scored_at(self.plan, on=when, at=at).date()
         return Proposal(
             operation="refresh",
             date=when,
             start_time=at,
             summary=(
-                f"Re-score this line for {when.isoformat()}"
+                f"Re-score this line for {said.isoformat()}"
                 + (f" at {at:%H:%M}" if at else "")
                 + ". The line stays where it is."
             ),

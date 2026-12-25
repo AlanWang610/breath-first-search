@@ -37,7 +37,7 @@ from longrun.core.models.verification import VerifyReport
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.pacing.on_route import pace_route
 from longrun.core.plan.arbitrate import residual_flags
-from longrun.core.plan.constraints import time_constraint_result
+from longrun.core.plan.constraints import start_of, time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
 from longrun.core.plan.warnings import clock_change, explicit_warnings
 from longrun.core.scorers.registry import run_scorers
@@ -247,7 +247,7 @@ def _score_pass(
         carried_segments=carried_segments,
     )
 
-    limits = time_constraint_result(request.time_constraints, eta_vector.etas)
+    limits = time_constraint_result(request.time_constraints, eta_vector.etas, start_of(route))
     if limits is not None:
         results.append(limits)
 

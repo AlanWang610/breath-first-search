@@ -82,6 +82,8 @@ def gpx_verify(
     skip rather than a pass — so a partially-built plan verifies honestly instead of
     claiming clearance it has not earned.
     """
+    from longrun.core.plan.constraints import start_of
+
     scorer_results = results or []
     report = VerifyReport(
         results=[
@@ -100,7 +102,7 @@ def gpx_verify(
             checks.check_8_no_dangerous_crossings(
                 _offenders_from(scorer_results, "crossings", requires="traffic_signals")
             ),
-            checks.check_9_time_constraints(request.time_constraints, etas),
+            checks.check_9_time_constraints(request.time_constraints, etas, start_of(route)),
             checks.check_10_locks_intact(route, request.locked, original),
         ]
     )

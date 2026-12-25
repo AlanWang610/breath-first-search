@@ -338,12 +338,16 @@ def scored_at(plan: Plan, *, on: date_type | None = None, at: time | None = None
     scores at the window's earliest, so a plan can have a window and no start time at all.
     Reading the clock is not among the options - `core/` may not, and an edit re-scored at
     the wall clock would answer a question nobody asked.
+
+    The day is the plan's, which for a window past midnight is the evening it opens: 00:30 in
+    one is the next day, and read as the plan's own date it would be the night before.
     """
     day = on if on is not None else plan.request.date
-    if at is not None:
-        return datetime.combine(day, at)
-    clock = plan.etas[0].time() if plan.etas else (plan.request.start_time or time())
-    return datetime.combine(day, clock)
+    clock = at
+    if clock is None:
+        clock = plan.etas[0].time() if plan.etas else (plan.request.start_time or time())
+    window = plan.request.start_window
+    return datetime.combine(day, clock) if window is None else window.at(day, clock)
 
 
 def splice(route: Route, start_m: float, end_m: float, replacement: Route) -> Route:

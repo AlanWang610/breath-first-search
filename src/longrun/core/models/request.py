@@ -22,8 +22,19 @@ EntryMode = Literal["generate", "repair"]
 LockSource = Literal["user", "loop"]
 
 
+#: The longest window read as running past midnight. "22:00-02:00" is a night; "09:00-06:00"
+#: is far more likely to be two hours the wrong way round than a wish to leave any time but
+#: breakfast.
+LONGEST_NIGHT = timedelta(hours=12)
+
+
 class TimeWindow(BaseModel):
-    """A range of acceptable start times, swept by `start_time_optimizer` (scope 7.7)."""
+    """A range of acceptable start times, swept by `start_time_optimizer` (scope 7.7).
+
+    One that ends earlier in the day than it begins runs past midnight, which is how a runner
+    leaves the heat behind. Its day is the evening it opens, and that is the plan's date: every
+    clock time read back against such a plan goes through `at`, because 00:30 is the next day.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -32,9 +43,28 @@ class TimeWindow(BaseModel):
 
     @model_validator(mode="after")
     def _check_order(self) -> TimeWindow:
-        if self.latest < self.earliest:
+        first, last = self.on(date(2000, 1, 1))
+        if last - first > LONGEST_NIGHT and self.past_midnight:
             raise ValueError("start window ends before it begins")
         return self
+
+    @property
+    def past_midnight(self) -> bool:
+        return self.latest < self.earliest
+
+    def at(self, day: date, clock: time) -> datetime:
+        """The moment a start at `clock` names in the window that opens on `day`."""
+        after = self.past_midnight and clock <= self.latest
+        return datetime.combine(day + timedelta(days=int(after)), clock)
+
+    def day_of(self, start: datetime) -> date:
+        """The day the window that holds `start` opens: the day before, after midnight."""
+        after = self.past_midnight and start.time() <= self.latest
+        return start.date() - timedelta(days=int(after))
+
+    def on(self, day: date) -> tuple[datetime, datetime]:
+        """The first and last starts of the window that opens on `day`."""
+        return datetime.combine(day, self.earliest), self.at(day, self.latest)
 
 
 class TimeConstraints(BaseModel):

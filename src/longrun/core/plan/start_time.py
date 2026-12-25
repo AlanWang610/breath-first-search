@@ -13,13 +13,14 @@ heat, then darkness and services, then the runner's own sign on sun. The planner
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
 
+from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import ScorerResult
 from longrun.core.models.plan import StartChoice
 from longrun.core.models.profile import PreferenceProfile
-from longrun.core.models.request import TimeConstraints
+from longrun.core.models.request import TimeConstraints, TimeWindow
 from longrun.core.plan.constraints import overruns_min
 from longrun.core.preferences.floors import WBGT_HARD_C
 
@@ -43,25 +44,36 @@ def choose_start(
     etas: Sequence[datetime],
     profile: PreferenceProfile,
     constraints: TimeConstraints,
+    window: TimeWindow | None = None,
+    place: LatLon | None = None,
 ) -> StartChoice | None:
-    """The best start in the sweep, or `None` when there was nothing to choose between."""
+    """The best start in the sweep, or `None` when there was nothing to choose between.
+
+    `window` is the one that was swept, which says whether a row's hour is after midnight, and
+    `place` is where the clock hangs, for a night it changes.
+    """
     if not rows or not etas:
         return None
     duration = etas[-1] - etas[0]
     ranked = sorted(
-        ((_key(row, _at(row, etas[0]), duration, profile, constraints), row) for row in rows),
+        (
+            (_key(row, _at(row, etas[0], window), duration, profile, constraints, place), row)
+            for row in rows
+        ),
         key=lambda pair: pair[0],
     )
     key, best = ranked[0]
-    start = _at(best, etas[0])
+    start = _at(best, etas[0], window)
     return StartChoice(
         start=start, reason=_why(best, key, constraints, start, duration), considered=len(rows)
     )
 
 
-def _at(row: dict[str, Any], day: datetime) -> datetime:
-    hour, _, minute = str(row["start"]).partition(":")
-    return day.replace(hour=int(hour), minute=int(minute), second=0, microsecond=0)
+def _at(row: dict[str, Any], scored: datetime, window: TimeWindow | None) -> datetime:
+    clock = time.fromisoformat(str(row["start"]))
+    if window is None:
+        return datetime.combine(scored.date(), clock)
+    return window.at(window.day_of(scored), clock)
 
 
 def _key(
@@ -70,9 +82,10 @@ def _key(
     duration: timedelta,
     profile: PreferenceProfile,
     constraints: TimeConstraints,
+    place: LatLon | None,
 ) -> tuple[float, ...]:
     """Lower is better. An axis with no data ties, so it cannot decide."""
-    late = sum(overruns_min(constraints, start, start + duration).values())
+    late = sum(overruns_min(constraints, start, start + duration, place).values())
     peak = row.get("peak_wbgt_c")
     heat = 0.0 if peak is None else float(peak)
     dark = 0.0 if profile.darkness_tolerance.value else float(row.get("dark_minutes") or 0.0)
@@ -85,7 +98,7 @@ def _key(
         1.0 if row.get("finish_served") is False else 0.0,
         -float(row.get("water_open") or 0),
         round(-_sun_sign(row, profile) * float(row.get("sunlit_fraction") or 0.0), 2),
-        start.hour * 60.0 + start.minute,
+        (start - datetime.min).total_seconds(),
     )
 
 

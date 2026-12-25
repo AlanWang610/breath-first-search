@@ -39,6 +39,10 @@ export function startRows(plan: Plan): StartRow[] {
 export function currentRow(plan: Plan, rows: StartRow[]): number {
   if (plan.etas.length === 0 || rows.length === 0) return 0;
   const now = clock(plan.etas[0]);
+  // Asked for first: the rows of a window past midnight run 22:00, 23:00, 00:00, which no
+  // comparison of clock times puts in order.
+  const exact = rows.findIndex((row) => row.start === now);
+  if (exact !== -1) return exact;
   const later = rows.findIndex((row) => row.start > now);
   return later === -1 ? rows.length - 1 : Math.max(0, later - 1);
 }

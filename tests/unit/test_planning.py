@@ -249,6 +249,33 @@ def test_a_window_is_settled_on_an_hour_the_sheet_explains(engine: Any, tmp_path
     assert plan.start_choice.reason in sheet
 
 
+def test_a_window_past_midnight_is_planned_from_end_to_end(engine: Any, tmp_path: Path) -> None:
+    """22:00-02:00 was refused as ending before it began."""
+    plan, said = _plan(
+        tmp_path,
+        *("--from", FERRY, "--to", PARK, "--start-window", "22:00-02:00", "--rounds", "0"),
+        *("--earliest-start", "00:15"),
+    )
+    assert plan is not None and plan.start_choice is not None
+    assert plan.request.date == date(2026, 3, 15)
+    assert plan.etas[0] == plan.start_choice.start == datetime(2026, 3, 16, 0, 30)
+    assert plan.start_choice.considered == 9, "the whole night, on every pass"
+    assert "start 2026-03-16 00:30" in said
+    sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    assert "This plan starts at 00:30 on 2026-03-16" in sheet
+
+
+def test_the_limits_of_a_night_are_on_the_right_side_of_midnight() -> None:
+    asked = _ask(start_window="22:00-02:00", arrive_by="04:00", earliest_start="23:00")
+    assert asked.start_at == datetime(2026, 3, 15, 23)
+    assert asked.request.time_constraints.arrive_by == datetime(2026, 3, 16, 4)
+    late = _ask(start_window="22:00-02:00", earliest_start="00:30").request
+    assert late.start_window is not None and late.start_window.earliest == time(22)
+    assert late.time_constraints.earliest_start == datetime(2026, 3, 16, 0, 30)
+    with pytest.raises(BadRequest, match="before the earliest start"):
+        _ask(start_window="22:00-02:00", earliest_start="2026-03-16T03:00")
+
+
 def test_no_route_names_the_two_points_that_do_not_join(engine: Any, tmp_path: Path) -> None:
     Engine.longest_hop_m = 5_000.0
     _, said = _plan(

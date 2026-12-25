@@ -42,6 +42,11 @@ def _fmt_time(when: datetime | None) -> str:
     return when.strftime("%H:%M") if when else "unknown"
 
 
+def _next_day(plan: Plan, start: datetime) -> str:
+    """Said of a start after midnight in a window that opened the evening before."""
+    return "" if start.date() == plan.request.date else f" on {start:%Y-%m-%d}"
+
+
 def _flag_line(plan: Plan, flag: Flag) -> str:
     mark = "HARD" if flag.kind is FlagKind.HARD else "soft"
     detail = f" — {flag.detail}" if flag.detail else ""
@@ -154,7 +159,8 @@ def _summary_section(plan: Plan, elevation: ElevationProfile | None) -> list[str
         total = (plan.etas[-1] - plan.etas[0]).total_seconds()
         out.append(
             f"- Projected duration: {_fmt_duration(total)} "
-            f"(start {_fmt_time(plan.etas[0])}, finish {_fmt_time(plan.finish_time)})"
+            f"(start {_fmt_time(plan.etas[0])}{_next_day(plan, plan.etas[0])}, "
+            f"finish {_fmt_time(plan.finish_time)})"
         )
     else:
         out.append("- Projected duration: not computed")
@@ -747,7 +753,8 @@ def _start_time_section(plan: Plan) -> list[str]:
     if plan.start_choice is not None:
         # ADR 0067: the planner takes a choice rather than asking about it, and says so.
         chose = plan.start_choice
-        out += ["", f"This plan starts at {chose.start:%H:%M}: {chose.reason}."]
+        when = f"{chose.start:%H:%M}{_next_day(plan, chose.start)}"
+        out += ["", f"This plan starts at {when}: {chose.reason}."]
     out.append("")
     return out
 

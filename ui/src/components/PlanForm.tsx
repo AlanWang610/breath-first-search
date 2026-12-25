@@ -108,6 +108,9 @@ export function PlanForm({
               Window to{" "}
               <input type="time" value={fields.windowTo} onChange={(e) => set("windowTo", e.target.value)} />
             </label>
+            {fields.windowTo && fields.windowTo < fields.windowFrom ? (
+              <p className="muted small">Until {fields.windowTo} the next morning.</p>
+            ) : null}
           </div>
         )}
         <details className="more">

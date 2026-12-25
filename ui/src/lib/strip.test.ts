@@ -280,6 +280,21 @@ describe("the start-time slider", () => {
     expect(winner(swept, "shadiest_start")).toBeNull();
   });
 
+  it("finds the hour in a window that runs past midnight", () => {
+    const night = plan(
+      [
+        scored("start_time_optimizer", {
+          "start@22:00": row(24),
+          "start@23:00": row(22),
+          "start@00:00": row(20),
+          "start@01:00": row(19),
+        }),
+      ],
+      { etas: ["2026-07-02T00:00:00"] },
+    );
+    expect(currentRow(night, startRows(night))).toBe(2);
+  });
+
   it("says an outcome was not measured rather than printing a zero", () => {
     const said = outcomes(startRows(swept)[0]);
     expect(said.find((each) => each.label === "Water and food open")?.value).toBe("not measured");

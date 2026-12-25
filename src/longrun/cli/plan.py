@@ -60,7 +60,9 @@ def plan(
         None, "--start", help=f"Start time, HH:MM. Default: your usual start, or {DEFAULT_START}."
     ),
     start_window: str | None = typer.Option(
-        None, "--start-window", help="Acceptable start times as HH:MM-HH:MM; the best is chosen."
+        None,
+        "--start-window",
+        help="Acceptable start times as HH:MM-HH:MM, past midnight if need be; the best is chosen.",
     ),
     earliest_start: str | None = typer.Option(
         None, "--earliest-start", help="Do not start before HH:MM."

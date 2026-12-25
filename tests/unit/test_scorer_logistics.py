@@ -297,6 +297,16 @@ def test_the_latest_time_a_runner_named_is_always_a_candidate() -> None:
     assert starts[-1].time() == time(8, 10)
 
 
+def test_a_window_past_midnight_is_swept_through_it_from_either_side() -> None:
+    """Swept again from the 00:30 it was settled on, it is the same night and not the next."""
+    night = TimeWindow(earliest=time(22), latest=time(2))
+    starts = sweep.candidate_starts(datetime(2026, 9, 12, 22), window=night)
+    assert starts[0] == datetime(2026, 9, 12, 22)
+    assert starts[-1] == datetime(2026, 9, 13, 2)
+    assert len(starts) == 9
+    assert sweep.candidate_starts(datetime(2026, 9, 13, 0, 30), window=night) == starts
+
+
 def test_a_supplied_window_replaces_the_default_span_rather_than_adding_to_it() -> None:
     """The two are different questions. Without a window the sweep asks "would earlier be
     better"; with one it asks "when, within the hours I can actually leave"."""

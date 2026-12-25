@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from longrun.core.geo.solar import minutes_past
+from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.measurement import (
     Flag,
     FlagKind,
@@ -31,12 +33,22 @@ WORST_MISS_MIN = 60.0
 
 
 def overruns_min(
-    constraints: TimeConstraints, start: datetime, finish: datetime
+    constraints: TimeConstraints,
+    start: datetime,
+    finish: datetime,
+    place: LatLon | None = None,
 ) -> dict[str, float]:
-    """Minutes past each limit that was broken, keyed by reason code."""
+    """Minutes past each limit that was broken, keyed by reason code.
+
+    An arrive-by time is what the clock on the wall will say, and `finish` is the start plus
+    the time taken. On a night the clocks change at `place` those are an hour apart, so the two
+    are compared as moments.
+    """
     out: dict[str, float] = {}
-    if constraints.arrive_by and finish > constraints.arrive_by:
-        out["arrives_late"] = (finish - constraints.arrive_by).total_seconds() / 60.0
+    if constraints.arrive_by:
+        late = minutes_past(constraints.arrive_by, start, finish, place)
+        if late > 0:
+            out["arrives_late"] = late
     if constraints.earliest_start and start < constraints.earliest_start:
         out["starts_early"] = (constraints.earliest_start - start).total_seconds() / 60.0
     if constraints.total_budget and finish - start > constraints.total_budget:
@@ -44,13 +56,18 @@ def overruns_min(
     return out
 
 
+def start_of(route: Route) -> LatLon | None:
+    """Where a route's clock hangs: its start, as `warnings.clock_change` reads it."""
+    return LatLon(lat=route.points[0].lat, lon=route.points[0].lon) if route.points else None
+
+
 def time_constraint_result(
-    constraints: TimeConstraints, etas: list[datetime]
+    constraints: TimeConstraints, etas: list[datetime], place: LatLon | None = None
 ) -> ScorerResult | None:
     """The hard flags, or `None` when no limit was given."""
     if not constraints.any or not etas:
         return None
-    broken = overruns_min(constraints, etas[0], etas[-1])
+    broken = overruns_min(constraints, etas[0], etas[-1], place)
     result = ScorerResult(name=NAME)
     result.measurements.append(
         SegmentMeasurement(
@@ -81,4 +98,4 @@ def time_constraint_result(
     return record_coverage(result, source="pacing_model", kind=NAME, confidence=1.0)
 
 
-__all__ = ["NAME", "overruns_min", "time_constraint_result"]
+__all__ = ["NAME", "overruns_min", "start_of", "time_constraint_result"]

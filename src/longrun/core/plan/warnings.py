@@ -12,7 +12,7 @@ one itself, in `Plan.pacing_caveats`.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, Segment
@@ -85,28 +85,21 @@ def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
     Times on a plan are the start plus the time taken, on the clock the run starts by, so the
     sun and the weather are read at the right moment and only the hour printed is out.
     """
-    from longrun.core.geo.solar import utc_offset_for
+    from longrun.core.geo.solar import wall_clock
 
     if len(etas) < 2:
         return []
     # One place, the start: a long line can cross into another zone, and that is not a clock
     # being changed.
     start, finish = route.points[0], etas[-1]
-    before, how = utc_offset_for(start.lat, start.lon, etas[0])
-    after, _ = utc_offset_for(start.lat, start.lon, finish)
-    if after == before:
-        # 02:50 on the night the clocks go forward is an hour nobody has, and reads as before
-        # the change. An hour on, it is plain which side of it the run is.
-        later, _ = utc_offset_for(start.lat, start.lon, finish + timedelta(hours=1))
-        after = max(before, later)
-    if not how.startswith("zone") or after == before:
+    wall = wall_clock(etas[0], finish, start.lat, start.lon)
+    if wall == finish:
         return []
-    moved = timedelta(hours=after - before)
-    way = "forward" if after > before else "back"
+    way = "forward" if wall > finish else "back"
     return [
         f"The clocks go {way} during this run. Times here are by the clock it starts on: it "
-        f"finishes at {etas[-1] + moved:%H:%M} by the new one, not {etas[-1]:%H:%M}, and a time "
-        f"limit after the change was checked against the old one."
+        f"finishes at {wall:%H:%M} by the new one, not {finish:%H:%M}, and an arrive-by time "
+        f"is checked against the new one."
     ]
 
 
