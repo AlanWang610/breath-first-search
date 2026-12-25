@@ -629,6 +629,74 @@ def test_every_layer_a_scorer_can_read_has_a_licence() -> None:
     assert not missing, f"layers with no licence entry: {missing}"
 
 
+def _recorded_sources() -> tuple[dict[str, str], list[str]]:
+    """Every source the code can record as read: name -> where, and the places that compute one.
+
+    Read off the calls themselves, so that a scorer nobody has a golden for is here too.
+    """
+    import ast
+    import importlib
+
+    import longrun
+
+    root = Path(longrun.__file__).parent
+    named: dict[str, str] = {}
+    computed: list[str] = []
+    for path in sorted(
+        p for part in ("core", "adapters", "agent") for p in (root / part).rglob("*.py")
+    ):
+        parts = path.relative_to(root.parent).with_suffix("").parts
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            called = getattr(node.func, "id", getattr(node.func, "attr", None))
+            if called not in ("CoverageEntry", "record_coverage"):
+                continue
+            given = {each.arg: each.value for each in node.keywords}
+            looked = given.get("checked")
+            if isinstance(looked, ast.Constant) and looked.value is False:
+                continue  # Nothing of it is on the sheet, so nothing is owed for it.
+            source = given["source"]
+            where = f"{'/'.join(parts[1:])}: {ast.unparse(source)}"
+            value: Any = None
+            if isinstance(source, ast.Constant):
+                value = source.value
+            elif isinstance(source, ast.Name):
+                value = getattr(importlib.import_module(".".join(parts)), source.id, None)
+            if isinstance(value, str):
+                named[value] = where
+            else:
+                computed.append(where)
+    return named, computed
+
+
+#: The sources a call computes, and every value each can have.
+_COMPUTED = {
+    "core/data/forecast: sources": ("nws", "open_meteo"),
+    "core/geo/dsm: sources.get(layer, layer)": ("3dep", "canopy", "overture"),
+    # `ScorerScan.coverage`'s, which is the scorer's name, and `record_coverage`'s own argument.
+    "core/models/features: source": ("closures", "trail_status", "access_hours"),
+    "core/scorers/base: source": (),
+    "core/scorers/cell_coverage: source": ("fcc_bdc", "fcc_lte"),
+}
+
+
+def test_every_source_a_scorer_can_record_has_a_licence() -> None:
+    """A runner with a note on a place had `place_notes.yaml (LICENCE NOT RECORDED)` on every
+    sheet: no golden has a note, so no test that reads a golden's sheet could see it."""
+    from longrun.adapters.registry import discover
+
+    named, computed = _recorded_sources()
+    assert len(named) > 15 and "place_notes.yaml" in named, "the calls were not found"
+    missing = {name: at for name, at in named.items() if attribution.licence_for(name) is None}
+    assert not missing, f"sources with no licence row: {missing}"
+
+    assert set(computed) == set(_COMPUTED), "a source is computed somewhere new: name its values"
+    values = [value for each in _COMPUTED.values() for value in each]
+    adapters, _ = discover()
+    assert attribution.unattributed([*values, *(each.source for each in adapters)]) == []
+
+
 def test_the_osm_layers_are_attributed_to_openstreetmap() -> None:
     """Not merely *a* licence: the right one. `ways` resolving to a public-domain row
     would pass the test above and still be a licence violation."""
