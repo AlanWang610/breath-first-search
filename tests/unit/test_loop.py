@@ -1022,6 +1022,37 @@ def test_a_detour_that_goes_back_first_is_joined_where_it_leaves_the_line(
     assert lock.start_m <= moved[0] and moved[-1] <= lock.end_m
 
 
+def test_a_detour_that_runs_up_a_dead_end_half_way_is_taken_without_it(
+    tmp_path: Path, improving: None
+) -> None:
+    """GraphHopper's alternatives go by way of some junction, wherever it is: an 80 km line ran
+    1.2 km up a service road and back (ADR 0090)."""
+
+    class Wanders(StubRouter):
+        def alternatives(
+            self, gpx: Route, around: Any = None, k: int = 3, **kw: Any
+        ) -> list[Route]:
+            (path,) = super().alternatives(gpx, around, k, **kw)
+            at = len(path.points) // 2
+            tip = path.points[at]
+            up = [(tip.lat + i * 0.0003, tip.lon, None) for i in range(1, 12)]
+            line = [(p.lat, p.lon, None) for p in path.points]
+            points = [*line[: at + 1], *up, *up[-2::-1], *line[at:]]
+            return [Route(id=path.id, points=normalize(points))]
+
+    outcome = plan_route(
+        _request(),
+        _ctx(tmp_path),
+        start_at=START,
+        route=_route(),
+        router=Wanders(),
+        max_rounds=1,
+    )
+    line = outcome.scratchpad.route
+    assert outcome.scratchpad.round == 1 and line is not None
+    assert max(p.lat for p in line.points) <= STREET + StubRouter().block + 1e-6
+
+
 def test_a_router_nobody_may_ask_again_ends_the_rounds_and_not_the_plan(
     tmp_path: Path, improving: None
 ) -> None:

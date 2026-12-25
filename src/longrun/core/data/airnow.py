@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from longrun.core.data.cache import fetch
 from longrun.core.data.forecast import DEFAULT_USER_AGENT, describe_failure
+from longrun.core.data.patience import waiting
 from longrun.core.geo.gpx import haversine_m
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -206,8 +207,9 @@ def _get_text(url: str, ctx: ScorerContext) -> str | None:
     """One file's text, or None where there is no such file."""
     import httpx
 
-    ctx.budget.spend_api_call()
-    response = httpx.get(url, headers={"User-Agent": DEFAULT_USER_AGENT}, timeout=HTTP_TIMEOUT_S)
+    with waiting(ctx.budget, url, HTTP_TIMEOUT_S) as timeout_s:
+        ctx.budget.spend_api_call()
+        response = httpx.get(url, headers={"User-Agent": DEFAULT_USER_AGENT}, timeout=timeout_s)
     if response.status_code == 404:
         return None
     response.raise_for_status()

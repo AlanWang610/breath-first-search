@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -11,11 +12,14 @@ import pytest
 
 from longrun.core.data.cache import (
     AHEAD_AT_ONCE,
+    STATIC_DAY,
     Ahead,
     CacheMiss,
     SqliteCache,
     answer,
+    fetch,
     fetch_ahead,
+    peek,
 )
 
 DAY = "2026-09-12"
@@ -106,3 +110,24 @@ def test_the_logged_times_add_up_to_the_wait() -> None:
         waited = time.perf_counter() - began
         logged = sum(each.elapsed_s for each in cache.calls)
     assert logged <= waited * 1.05
+
+
+def test_an_old_answer_about_a_day_to_come_is_asked_for_again(tmp_path: Path) -> None:
+    """Monday's forecast for Saturday was still Monday's on Friday, however often refreshed."""
+    today = datetime.now(UTC).date()
+    ahead, over = today + timedelta(days=5), today - timedelta(days=5)
+    path = tmp_path / "cache.sqlite"
+    with SqliteCache(path) as cache:
+        for day in (ahead, over, STATIC_DAY):
+            fetch(cache, "t", {}, day, lambda: "old")
+        assert fetch(cache, "t", {}, ahead, lambda: "new") == "old", "asked twice in one plan"
+        cache._conn.execute("UPDATE cache SET stored_at = datetime('now', '-4 hours')")
+        cache._conn.commit()
+        assert peek(cache, "t", {}, ahead) == "old", "a source that cannot be asked keeps its own"
+        assert fetch(cache, "t", {}, over, lambda: "new") == "old"
+        assert fetch(cache, "t", {}, STATIC_DAY, lambda: "new") == "old"
+    with SqliteCache(path, offline=True) as cache:
+        assert fetch(cache, "t", {}, ahead, lambda: "new") == "old", "a cassette does not age"
+    with SqliteCache(path) as cache:
+        assert fetch(cache, "t", {}, ahead, lambda: "new") == "new"
+        assert fetch(cache, "t", {}, ahead, lambda: "newer") == "new"

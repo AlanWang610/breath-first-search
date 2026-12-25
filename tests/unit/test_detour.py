@@ -230,3 +230,36 @@ def test_it_rounds_a_polygon_it_did_not_build() -> None:
     drawn = {"type": "Polygon", "coordinates": [[(1.123456789, 2.987654321)]]}
 
     assert round_coordinates(drawn)["coordinates"] == [[[1.123457, 2.987654]]]
+
+
+def test_variants_of_one_stretch_leave_the_rest_of_the_line_alone() -> None:
+    """Scope 7.1: k lines for one segment, rejoined to the route. Asked for the whole route
+    through two pins, the router can answer with one line and may move all of it."""
+    from longrun.core.geo.gpx import haversine_m, normalize
+    from longrun.core.models.geometry import Route
+    from longrun.core.routing.detour import variants
+
+    east = [(39.0, -94.6 + i * 0.0005, None) for i in range(101)]
+    line = Route(id="r", source="generated", points=normalize(east))
+
+    class Grid:
+        def alternatives(self, gpx: Route, around: object, k: int, **kw: object) -> list[Route]:
+            assert around is None and kw["avoid_polygons"]
+            a, *rest, b = [(p.lat, p.lon) for p in gpx.points]
+            return [
+                Route(
+                    id=f"alt-{n}",
+                    source="generated",
+                    points=normalize(
+                        [(*a, None), *((y + n * 0.001, x, None) for y, x in rest), (*b, None)]
+                    ),
+                )
+                for n in range(1, k + 1)
+            ]
+
+    found = variants(Grid(), line, 2000.0, 2200.0, k=2)  # type: ignore[arg-type]
+    assert [each.id for each in found] == ["alt-1", "alt-2"]
+    for each in found:
+        moved = [p for p in each.points if p.lat > 39.0001]
+        assert moved and all(1700 < haversine_m(39.0, -94.6, 39.0, p.lon) < 2500 for p in moved)
+        assert (each.points[0].lon, each.points[-1].lon) == (-94.6, line.points[-1].lon)

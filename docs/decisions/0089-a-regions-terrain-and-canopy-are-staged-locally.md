@@ -95,3 +95,9 @@ snapshot it was frozen with and replays as before.
 
 A first-return lidar surface. 3DEP publishes bare earth, so trees still come from a satellite
 estimate; a point cloud would give both, at a hundred times the bytes.
+
+## Addendum, 2026-12-25: a route that leaves its region
+
+A staged region answers for a route that is mostly in it, and what is past the edge is reported
+missing. One stretch 700 m outside had cost 110 km of elevation and shade (ADR 0090). With
+`--remote-rasters` the region must hold the whole route, since the rest can be read.

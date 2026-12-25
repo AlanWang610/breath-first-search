@@ -217,3 +217,33 @@ def test_a_search_cut_short_says_so_beside_the_line_it_settled_for() -> None:
 
     shaped = shape_to_distance(draw, [HOME, FAR], 90_000, 900)
     assert shaped.note is not None and "budget exhausted" in shaped.note
+
+
+def test_two_loops_from_one_start_when_no_single_one_fits() -> None:
+    """A 50 km loop from the middle of Portland was a third out-and-back: the map ends on one
+    side and there are rivers on two."""
+    town = Town()
+    km = 1 / 111.195
+
+    def two_banks(points: Sequence[LatLon]) -> tuple[Route, float]:
+        for p in points:
+            north, east = (p.lat - HOME.lat) / km, (p.lon - HOME.lon) / km * 0.777
+            if north * east < -0.5 or max(abs(north), abs(east)) > 5.3:
+                raise NoRouteError(HOME, p, detail="water")
+        return town.draw(points)
+
+    shaped = shape_to_distance(two_banks, [HOME, HOME], 40_000, 2_000)
+    assert abs(shaped.route.length_m - 40_000) <= 2_000
+    assert shaped.note is None and retraced(shaped.route) < 0.1
+    norths = [p.lat - HOME.lat for p in shaped.shape_via]
+    assert max(norths) > 2 * km and min(norths) < -2 * km, "one loop on each side"
+
+
+def test_a_line_that_has_to_repeat_itself_says_so() -> None:
+    town = Town()
+
+    def causeway(points: Sequence[LatLon]) -> tuple[Route, float]:
+        return town.draw([LatLon(lat=HOME.lat, lon=p.lon) for p in points])
+
+    shaped = shape_to_distance(causeway, [HOME, HOME], 20_000, 2_000)
+    assert shaped.note is not None and "run twice" in shaped.note

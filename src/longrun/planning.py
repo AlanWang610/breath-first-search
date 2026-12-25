@@ -27,6 +27,7 @@ from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
 from longrun.core.routing.base import RouterUnavailable
+from longrun.core.routing.spurs import without_spurs
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
@@ -879,7 +880,7 @@ def run_plan(
                     report(note)
             if shared["drawn_with"] is not None:
                 shared["drawn_with"] = checked.settled(drawn)
-            for candidate in lines[:alternatives]:
+            for candidate in (without_spurs(line, request.via) for line in lines[:alternatives]):
                 others.append(
                     plan_route(
                         request,

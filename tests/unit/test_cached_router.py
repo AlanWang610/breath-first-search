@@ -456,3 +456,16 @@ def test_a_long_match_is_charged_for_every_request_it_makes(cache: Any) -> None:
     budget = Budget()
     CachedRouter(FakeEngine(), cache, budget, graph="g").map_match(Route(id="t", points=points))
     assert budget.api_calls_used == 4
+
+
+def test_a_detour_between_two_ends_in_one_place_is_no_detour(cache: Any) -> None:
+    """A line that runs up a street and back can have both ends of a flagged stretch on one
+    spot. The repair of an 80 km GPX died on it."""
+
+    class Engine(FakeEngine):
+        def paths(self, body: dict[str, Any], waypoints: Any) -> list[dict[str, Any]]:
+            here = (-122.4, 37.79)
+            return [_path(here, here), *super().paths(body, waypoints)]
+
+    (found,) = CachedRouter(Engine(), cache, Budget(), graph="a").alternatives(_track())
+    assert found.length_m > 7_000

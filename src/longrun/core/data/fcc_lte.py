@@ -31,6 +31,7 @@ import numpy as np
 
 from longrun.core.data.cache import STATIC_DAY, fetch
 from longrun.core.data.forecast import DEFAULT_USER_AGENT, describe_failure
+from longrun.core.data.patience import waiting
 from longrun.core.data.tiles import MAX_LATITUDE
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -114,12 +115,13 @@ def unpack(mask: str) -> np.ndarray:
 def _fetch_tile(service: str, x: int, y: int, ctx: ScorerContext) -> dict[str, Any]:
     import httpx
 
-    ctx.budget.spend_api_call()
-    response = httpx.get(
-        f"{TILE_ROOT}/{service}/MapServer/tile/{ZOOM}/{y}/{x}",
-        headers={"User-Agent": DEFAULT_USER_AGENT},
-        timeout=HTTP_TIMEOUT_S,
-    )
+    with waiting(ctx.budget, TILE_ROOT, HTTP_TIMEOUT_S) as timeout_s:
+        ctx.budget.spend_api_call()
+        response = httpx.get(
+            f"{TILE_ROOT}/{service}/MapServer/tile/{ZOOM}/{y}/{x}",
+            headers={"User-Agent": DEFAULT_USER_AGENT},
+            timeout=timeout_s,
+        )
     if response.status_code == 404:
         # The service draws no tile where a carrier has nothing for a long way round.
         return {"status": 404}

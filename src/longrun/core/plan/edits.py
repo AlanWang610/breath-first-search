@@ -293,7 +293,9 @@ def _cut(
     return [_at(points, from_m), *inside, _at(points, to_m)]
 
 
-def _run_along(path: Sequence[RoutePoint], line: Sequence[RoutePoint]) -> tuple[float, float]:
+def _run_along(
+    path: Sequence[RoutePoint], line: Sequence[RoutePoint], near_m: float = RETRACE_M
+) -> tuple[float, float]:
     """How far `path` runs along `line` from where both begin: metres of each, or zeros.
 
     A router puts a pin on the nearest path it may use, so with the street closed there the
@@ -301,7 +303,7 @@ def _run_along(path: Sequence[RoutePoint], line: Sequence[RoutePoint]) -> tuple[
     or the line went to the pin and back for nothing.
 
     In step, so two lines that meet again later are not one run. The end is the last place
-    they were truly together: a side street is still within `RETRACE_M` of the corner for the
+    they were truly together: a side street is still within `near_m` of the corner for the
     first few metres of it.
     """
     if len(line) < 2:
@@ -317,13 +319,13 @@ def _run_along(path: Sequence[RoutePoint], line: Sequence[RoutePoint]) -> tuple[
         window = range(at, min(at + 4, len(b)))
         gaps = [haversine_m(*a[i], *b[j]) for j in window]
         best = min(gaps)
-        if best > RETRACE_M:
+        if best > near_m:
             break
         at = window[gaps.index(best)]
         last = (i, at)
         if best <= RETRACE_EVERY_M / 2:
             exact = last
-    if last[0] - exact[0] <= 2 * RETRACE_M / RETRACE_EVERY_M:
+    if last[0] - exact[0] <= 2 * near_m / RETRACE_EVERY_M:
         last = exact
     if last[0] * RETRACE_EVERY_M <= RETRACE_M or last[1] == first[1]:
         last = first

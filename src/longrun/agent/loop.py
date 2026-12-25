@@ -51,6 +51,7 @@ from longrun.core.plan.scratchpad import Scratchpad
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
 from longrun.core.routing.hills import CheckedHills
+from longrun.core.routing.spurs import without_spurs
 from longrun.core.verify.checks import MAX_MISS_M
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -847,7 +848,7 @@ def _propose(
             # The line in hand is scored and is a plan. What is over is the looking.
             search.spent = str(exc)
             break
-        for path in paths:
+        for path in map(without_spurs, paths):
             if not _meets(between, path):
                 continue
             line, start_m, end_m = rejoin(pad.route, a, b, path, low_m=low, high_m=high)

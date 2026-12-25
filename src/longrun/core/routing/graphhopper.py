@@ -513,7 +513,7 @@ class GraphHopperRouter:
             # An alternatives failure degrades scope 8.1 step 6 to flag-but-don't-fix,
             # exactly as `NullRouter` does. It must never take a plan down.
             return []
-        return [path_to_route(path, route_id=f"alt-{index}") for index, path in enumerate(paths)]
+        return lines_of(paths, "alt")
 
     def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
         """Snap a track to the graph, returning per-point OSM way ids where the server can.
@@ -702,6 +702,19 @@ def legs_of(path: dict[str, Any]) -> list[DriveLeg]:
             details.get("leg_time") or [], details.get("leg_distance") or [], strict=True
         )
     ]
+
+
+def lines_of(paths: list[dict[str, Any]], name: str) -> list[Route]:
+    """Every path that goes anywhere. The two ends of a flagged stretch can be one place, on a
+    line that runs up a street and back, and the way between them is then no line at all: it
+    took down the repair of an 80 km GPX."""
+    out = []
+    for index, path in enumerate(paths):
+        try:
+            out.append(path_to_route(path, route_id=f"{name}-{index}"))
+        except NoRouteError:
+            continue
+    return out
 
 
 def summaries_of(paths: list[dict[str, Any]], name: str) -> list[tuple[Route, RouteSummary]]:

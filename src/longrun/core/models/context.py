@@ -131,6 +131,10 @@ class Budget:
     asked_at: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     #: How often each provider has failed to answer at all, and the last reason.
     silences: dict[str, tuple[int, str]] = field(default_factory=dict)
+    #: How often each host has taken a request and never answered, and the seconds lost to it.
+    #: `data.patience` owns both.
+    hangs: dict[str, int] = field(default_factory=dict)
+    hung_s: float = 0.0
     #: Set when the budget is constructed, which is when the plan starts.
     started_at: float = field(default_factory=time.perf_counter, repr=False)
 

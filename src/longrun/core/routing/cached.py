@@ -58,6 +58,7 @@ from longrun.core.routing.graphhopper import (
     cue_sheet_of,
     drive_body,
     legs_of,
+    lines_of,
     no_route,
     path_to_route,
     route_body,
@@ -267,7 +268,7 @@ class CachedRouter:
             paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))
         except (RouterUnavailable, NoRouteError):
             return []
-        return [path_to_route(path, route_id=f"alt-{i}") for i, path in enumerate(paths)]
+        return lines_of(paths, "alt")
 
     def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
         """Matching is cached on the track's geometry, not on its GPX serialisation.

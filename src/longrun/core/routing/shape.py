@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from itertools import combinations
 
 import numpy as np
 
@@ -25,6 +26,7 @@ from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.routing.base import NoRouteError
+from longrun.core.routing.spurs import SPUR_M, without_spurs
 
 #: Draws one line through the points and says what share of it is LTS 3 or worse.
 Draw = Callable[[Sequence[LatLon]], tuple[Route, float]]
@@ -45,6 +47,15 @@ CLEAN = 0.1
 #: (scope 6.4): a 100 km loop spent 171 of them.
 MAX_DRAWS = 60
 
+#: Loops from one start that may be run one after another, and how many such pairings and
+#: threes are drawn, beyond `MAX_DRAWS`, when no single loop is any good.
+MOST_LEAVES = 3
+LEAF_DRAWS = 6
+#: How far short of the start one of them is let go of, on its way into the next.
+LEAF_JOIN_M = 200.0
+#: The grid their ground is compared on. A line has a point at least every 50 m.
+LEAF_CELL_M = 60.0
+
 #: How often one size may move a point no path comes near, and how far towards the middle.
 NUDGES = 3
 NUDGE = 0.15
@@ -59,9 +70,6 @@ WIGGLE = 1.25
 #: Two stretches this close, this far apart along the line, are the same street run twice.
 SAME_STREET_M = 15.0
 APART_M = 200.0
-
-#: A dead-end spur longer than this at a shaping point is worth moving the point for.
-SPUR_M = 60.0
 
 _M_PER_DEG = 111_195.0
 
@@ -144,6 +152,13 @@ def shape_to_distance(
         if ground.drawn >= MAX_DRAWS:
             break
 
+    clean = any(miss == 0 and poor <= CLEAN for (miss, poor), _ in tried)
+    if bare_loop and spent is None and not clean:
+        try:
+            tried += _clover(draw, points, target_m, tolerance_m, ground)
+        except BudgetExceeded as exc:
+            spent = exc
+
     # What cut the search short is the reason, whatever a shape before it ran into.
     stopped = f"; the search stopped early: {spent}" if spent is not None else ""
     if not tried:
@@ -164,7 +179,59 @@ def shape_to_distance(
             f"the closest line found is {best.route.length_m / 1000:.1f} km against the "
             f"{target_m / 1000:.1f} km asked for{stopped}",
         )
+    twice_m = retraced(best.route) * best.route.length_m / 2
+    if twice_m > CLEAN * best.route.length_m:
+        return Shaped(
+            best.route,
+            best.shape_via,
+            f"{twice_m / 1000:.1f} km of this line is run twice: no loop of that length that "
+            f"does not repeat itself was found here{stopped}",
+        )
     return best
+
+
+def _clover(
+    draw: Draw, points: list[LatLon], target_m: float, tolerance_m: float, ground: _Ground
+) -> list[tuple[tuple[float, float], Shaped]]:
+    """Two or three clean loops from the same start, run one after another.
+
+    The mapped ground can be too small or too cut up for one loop of the length asked for:
+    50 km from the middle of Portland's map runs into its edge on one side and a river on two,
+    and the best ring was a third out-and-back. 20 km south and then 29 km east is how a runner
+    does it, and they pass the start, where their water is, half way.
+    """
+    fit = _Fit(draw, points, _Layout(0, 0.0, ring=True), 0.0, target_m, tolerance_m, ground)
+    sets = []
+    for count in range(2, MOST_LEAVES + 1):
+        for some in combinations(ground.leaves, count):
+            length = sum(leaf.route.length_m for leaf in some)
+            miss = max(0.0, abs(length - target_m) - tolerance_m)
+            shared = sum(len(a.ground & b.ground) for a, b in combinations(some, 2))
+            poor = 2 * shared / sum(len(leaf.ground) for leaf in some)
+            poor += sum(leaf.stress * leaf.route.length_m for leaf in some) / length
+            sets.append((round(miss), poor, some))
+    sets.sort(key=lambda each: each[:2])
+    for _, _, some in sets[:LEAF_DRAWS]:
+        shape: list[LatLon] = []
+        for leaf in some:
+            shape += leaf.shape_via
+            if leaf is not some[-1]:
+                shape.append(_before_the_end(leaf.route))
+        try:
+            fit._draw(shape)
+        except NoRouteError:
+            continue
+        if fit.best is not None and fit.best[0][0] == 0 and fit.best[0][1] <= CLEAN:
+            break
+    return [fit.best] if fit.best is not None else []
+
+
+def _before_the_end(route: Route) -> LatLon:
+    """Not the start itself: a place the line passes twice has no one place along it, and the
+    points are put back in order by theirs when the line is drawn again."""
+    at_m = route.length_m - LEAF_JOIN_M
+    near = min(route.points, key=lambda p: abs(p.cum_dist_m - at_m))
+    return LatLon(lat=near.lat, lon=near.lon)
 
 
 def _layouts(points: list[LatLon]) -> list[_Layout]:
@@ -183,12 +250,31 @@ def _layouts(points: list[LatLon]) -> list[_Layout]:
     return [_Layout(leg, along + side, ring=False) for side in (90.0, -90.0)]
 
 
+@dataclass(frozen=True)
+class _Leaf:
+    route: Route
+    shape_via: list[LatLon]
+    stress: float
+    #: The squares of a grid that it passes through: what two of them share is run twice.
+    ground: frozenset[tuple[int, int]]
+
+
 @dataclass
 class _Ground:
     """What the search has learned of the graph: where it ends, and what was spent finding out."""
 
     bounds: tuple[float, float, float, float] | None = None
     drawn: int = 0
+    #: Clean loops that came out some other length, for `_clover`.
+    leaves: list[_Leaf] = field(default_factory=list)
+
+    def add(self, route: Route, shape: list[LatLon], stress: float) -> None:
+        x, y, _ = _local(route)
+        cells = zip((x // LEAF_CELL_M).tolist(), (y // LEAF_CELL_M).tolist(), strict=True)
+        ground = frozenset((int(a), int(b)) for a, b in cells)
+        # The same loop comes back from several sizes of ring.
+        if all(len(ground & leaf.ground) < 0.8 * len(ground) for leaf in self.leaves):
+            self.leaves.append(_Leaf(route, shape, stress, ground))
 
     def learn(self, refusal: NoRouteError) -> bool:
         """Whether this refusal says something new about the edges."""
@@ -297,26 +383,30 @@ class _Fit:
         return self._draw(shape)
 
     def _draw(self, shape: list[LatLon]) -> float:
-        """Draw it, and again with its dead ends left out. The length of the last drawn."""
-        route = self._consider(shape)
-        moved = _off_spurs(route, shape)
-        if moved != shape:
-            try:
-                route = self._consider(moved)
-            except NoRouteError:
-                pass
-        return route.length_m
+        """Draw it, and weigh it with its dead ends and without. The length without them.
 
-    def _consider(self, shape: list[LatLon]) -> Route:
+        A shaping point is a place on a map, not a place to visit: when the nearest street to
+        it is a cul-de-sac the line runs in and straight back out, for nothing. With them it is
+        still an answer, for ground where nothing else is long enough.
+        """
         self.ground.drawn += 1
         route, stress = self.draw(_threaded(self.points, self.layout.leg, shape))
+        self._consider(route, stress, shape)
+        cut = without_spurs(route, self.points)
+        if cut is not route:
+            self._consider(cut, stress, _onto(cut, shape))
+        return cut.length_m
+
+    def _consider(self, route: Route, stress: float, shape: list[LatLon]) -> None:
         miss = max(0.0, abs(route.length_m - self.target_m) - self.tolerance_m)
         # A metre run twice and a metre beside fast traffic cost the same here. The loop
         # weighs them properly; this only picks where it starts.
-        rank = (round(miss), retraced(route) + stress)
+        twice = retraced(route)
+        rank = (round(miss), twice + stress)
+        if self.layout.ring and miss and twice <= CLEAN / 2 and len(shape) == 3:
+            self.ground.add(route, shape, stress)
         if self.best is None or rank < self.best[0]:
             self.best = (rank, Shaped(route, shape))
-        return route
 
     def _next(
         self,
@@ -354,37 +444,13 @@ def retraced(route: Route) -> float:
     return len(np.unique(here[along > APART_M])) / len(x)
 
 
-def _off_spurs(route: Route, shape: list[LatLon]) -> list[LatLon]:
-    """`shape` with each point at the end of a dead end moved back to where it began.
-
-    A shaping point is a place on a map, not a place to visit: when the nearest street to it
-    is a cul-de-sac the line runs in and straight back out, for nothing.
-    """
-    x, y, cum = _local(route)
+def _onto(route: Route, shape: list[LatLon]) -> list[LatLon]:
+    """`shape` with each point the line no longer comes near moved to the line."""
     out = []
     for point in shape:
-        px = (
-            (point.lon - route.points[0].lon)
-            * _M_PER_DEG
-            * math.cos(math.radians(route.points[0].lat))
-        )
-        py = (point.lat - route.points[0].lat) * _M_PER_DEG
-        tip = int(np.argmin((x - px) ** 2 + (y - py) ** 2))
-        reach = 0
-        while (
-            tip - reach - 1 >= 0
-            and tip + reach + 1 < len(x)
-            and math.hypot(
-                x[tip - reach - 1] - x[tip + reach + 1], y[tip - reach - 1] - y[tip + reach + 1]
-            )
-            < SAME_STREET_M
-        ):
-            reach += 1
-        if reach and cum[tip] - cum[tip - reach] > SPUR_M:
-            mouth = route.points[tip - reach]
-            out.append(LatLon(lat=mouth.lat, lon=mouth.lon))
-        else:
-            out.append(point)
+        near = min(route.points, key=lambda p: haversine_m(p.lat, p.lon, point.lat, point.lon))
+        off_m = haversine_m(near.lat, near.lon, point.lat, point.lon)
+        out.append(LatLon(lat=near.lat, lon=near.lon) if off_m > SPUR_M else point)
     return out
 
 

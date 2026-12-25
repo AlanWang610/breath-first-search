@@ -59,3 +59,11 @@ each. Eight directions leave enough on land in the regions built so far.
 
 A runner wants the loop to go somewhere in particular. That is a via point, which already
 works, or a scenery score, which is another scorer's business.
+
+## Addendum, 2026-12-25: rings at 100 km
+
+ADR 0090 changes how the search runs, and not what it is. A ring that would leave the graph is
+pressed against its edge; sizes narrow between one too short and one too long; at most 60 lines
+are asked for. Dead ends are cut out of a line instead of being drawn round. Where no single
+ring is any good, two or three clean loops from the same start are run one after another. A
+line that repeats more than a tenth of itself says so.

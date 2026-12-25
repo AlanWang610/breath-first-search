@@ -200,9 +200,11 @@ def register(server: Any, settings: ToolSettings) -> None:
 
     @server.tool(name="refresh_plan", description="Scope 7.8: re-score a stored plan.")
     def refresh_plan(
-        plan_path: str, date: str, start: str = "07:00", write: bool = False
+        plan_path: str, date: str | None = None, start: str | None = None, write: bool = False
     ) -> dict[str, Any]:
         """The same function `longrun refresh` calls, so the two cannot drift.
+
+        Without `date` or `start` it asks again about the plan's own.
 
         Re-scores the stored *route* rather than re-drawing it: a refresh answers "is this
         still true today", and re-routing would answer a different question.
@@ -219,10 +221,12 @@ def register(server: Any, settings: ToolSettings) -> None:
         from pathlib import Path as _Path
 
         from longrun.core.models.plan import Plan
+        from longrun.core.plan.edits import scored_at
         from longrun.core.plan.refresh import rescore_plan
 
         stored = Plan.model_validate_json(_Path(plan_path).read_text(encoding="utf-8"))
-        start_at = start_of(date, start)
+        planned = scored_at(stored)
+        start_at = start_of(date or planned.date().isoformat(), start or f"{planned:%H:%M}")
         pinned = _replace(settings, snapshot=stored.manifest.snapshot)
         with scoring_context(pinned, stored.route, start_at) as ctx:
             out = rescore_plan(stored, ctx, start_at=start_at)
