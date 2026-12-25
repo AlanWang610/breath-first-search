@@ -27,6 +27,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime, time
 
+from longrun.core.data.base import LayerStore
 from longrun.core.models.context import ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
@@ -139,13 +140,13 @@ def _measured_at(stored: Plan) -> datetime:
     return datetime.combine(stored.request.date, stored.request.start_time or time.min)
 
 
-def _cues(stored: Plan, line: Route, router: object | None) -> CueSheet:
+def _cues(stored: Plan, line: Route, router: object | None, layers: LayerStore) -> CueSheet:
     """The stored turns while they are still about this line, and new ones when they are not."""
     if not route_diff(stored.route, line).spans and not route_diff(line, stored.route).spans:
         return stored.cues
     if router is None:
         return CueSheet(reason=REROUTED)
-    return cues_for(line, router)
+    return cues_for(line, router, layers)
 
 
 def rescore_plan(
@@ -240,7 +241,7 @@ def rescore_plan(
         manifest=manifest,
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
-        cues=_cues(stored, scored.route, router),
+        cues=_cues(stored, scored.route, router, ctx.layers),
     ).model_copy(
         # `build_plan` writes what a scoring pass knows and the loop patches the rest
         # back. Nothing patched them here, so a refresh discarded the close calls the loop had

@@ -122,7 +122,9 @@ def course_points(waypoints: Sequence[PlanWaypoint], cues: Sequence[Cue] = ()) -
     """Everything a course should announce, in the order it is reached."""
     points = [CoursePoint(w.kind, w.cum_dist_m, w.label, w.detail) for w in waypoints]
     points += [
-        CoursePoint("turn", c.cum_dist_m, c.text or c.manoeuvre, c.street_name, c.manoeuvre)
+        CoursePoint(
+            "turn", c.cum_dist_m, c.text or c.manoeuvre, c.street_name or c.way, c.manoeuvre
+        )
         for c in cues
         if c.manoeuvre not in _NOT_A_TURN
     ]

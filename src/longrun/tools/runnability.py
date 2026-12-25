@@ -8,10 +8,18 @@ that found nothing.
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Any
 
-from longrun.tools.base import ToolSettings, read_route, register_scorers, unavailable
+from longrun.tools.base import (
+    ToolSettings,
+    read_route,
+    register_scorers,
+    scoring_context,
+    start_of,
+    unavailable,
+)
 
 #: Scope 7 tool name -> the scorer that answers it.
 TOOLS = {
@@ -47,6 +55,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.models.geometry import LatLon
         from longrun.core.models.plan import Plan
         from longrun.core.plan.cues import cues_for
+        from longrun.core.plan.ways import describe_ways
         from longrun.core.routing.base import NoRouteError, RouterUnavailable
         from longrun.core.routing.graphhopper import GraphHopperRouter
 
@@ -70,6 +79,9 @@ def register(server: Any, settings: ToolSettings) -> None:
                 # rather than a gap in the build.
                 return unavailable("cue_sheet", f"{type(exc).__name__}: {exc}")
 
+        if any(cue.street_name is None and cue.way is None for cue in sheet.cues):
+            with scoring_context(settings, route, start_of(date.today().isoformat())) as ctx:
+                sheet = describe_ways(route, sheet, ctx.layers)
         return {
             "name": "cue_sheet",
             "checked": sheet.checked,

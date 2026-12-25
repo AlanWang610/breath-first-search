@@ -387,7 +387,7 @@ def plan_route(
     observations = _spot_check(pad, ctx, sites, manifest)
     pad.status = "complete"
     # Last, because only now is this the line the runner gets.
-    cues = cues_for(scored.route, router)
+    cues = cues_for(scored.route, router, ctx.layers)
     record_spend(manifest, ctx.budget)
     plan = _finish(pad, request, scored, manifest, cues)
     plan = plan.model_copy(
