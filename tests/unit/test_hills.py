@@ -214,6 +214,31 @@ def test_a_redraw_is_checked_again(surfaces: Path, monkeypatch: pytest.MonkeyPat
     assert redrawn.manifest.drawn_with.hills == "busier-roads"
 
 
+@pytest.mark.parametrize("door", ["shell", "http"])
+def test_a_redraw_after_a_fallback_tries_hills_again(
+    surfaces: Path, monkeypatch: pytest.MonkeyPatch, door: str
+) -> None:
+    """The first line was busier on hills. The next is not, and the old reason goes with it."""
+    from longrun.api.app import _reroute
+
+    stored = _plan(surfaces, "--rounds", "0")
+    path = surfaces / "out" / "plan.json"
+    monkeypatch.setattr(_Graph, "hilly", (1, 1))
+    if door == "shell":
+        where = ["--fixtures", str(surfaces / "empty"), "--cache", str(surfaces / "d.sqlite")]
+        result = CliRunner().invoke(app, ["edit", "reroute", str(path), *where])
+        assert result.exit_code == 0, result.output
+    else:
+        monkeypatch.setenv("LONGRUN_CACHE_DIR", str(surfaces / "cache"))
+        _reroute(path, stored.id, None, lambda *said: None)
+
+    redrawn = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    assert _went_on_hills(redrawn.route) and redrawn.manifest.drawn_with is not None
+    assert redrawn.manifest.drawn_with.hills == "routed"
+    assert "not routed" not in redrawn.manifest.drawn_with.text
+    assert redrawn.manifest.drawn_with.text.count("hills preference") == 1
+
+
 def test_the_http_plan_and_the_chat_tool_fall_back_too(surfaces: Path) -> None:
     from longrun.api.app import PlanSubmission, _run_plan
 

@@ -943,7 +943,7 @@ def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> An
     from longrun.core.models.plan import Plan
     from longrun.core.plan.edits import carrier, redraw
     from longrun.core.routing.cached import CachedRouter
-    from longrun.core.routing.custom_model import drawn_with
+    from longrun.core.routing.custom_model import drawn_with, hills_again
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.core.routing.hills import CheckedHills
     from longrun.regions.routers import resolve
@@ -955,6 +955,12 @@ def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> An
     if request.start is None or request.end is None:  # pragma: no cover - the handler refuses
         raise ValueError("this plan's request has no start and end to route between")
     waypoints = [request.start, *request.via, request.end]
+    if (last := stored.manifest.drawn_with) is not None:
+        stored = stored.model_copy(
+            update={
+                "manifest": stored.manifest.model_copy(update={"drawn_with": hills_again(last)})
+            }
+        )
     pad = carrier(stored)
     if stored.manifest.drawn_with is None:
         report("this plan records no vector (repair mode, or stored before M24): neutral")

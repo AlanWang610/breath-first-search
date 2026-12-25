@@ -436,6 +436,7 @@ DrawnBy = Literal["neutral", "fitted", "asked-neutral", "avoid-high-stress"]
 HillsAre = Literal["routed", "graph-has-no-slopes", "graph-has-no-lts", "busier-roads"]
 
 _ROUTED = "; routed on your hills preference"
+_NOT_ROUTED = "; your hills preference is scored but not routed: "
 
 
 class DrawnWith(BaseModel):
@@ -488,10 +489,20 @@ def with_hills(
 
 def hills_unused(drawn: DrawnWith, hills: HillsAre, why: str) -> DrawnWith:
     """`drawn`, without hills and saying why."""
-    said = f"; your hills preference is scored but not routed: {why}"
-    return drawn.model_copy(
-        update={"hills": hills, "text": f"{drawn.text.removesuffix(_ROUTED)}{said}"}
-    )
+    before = drawn.text.removesuffix(_ROUTED)
+    return drawn.model_copy(update={"hills": hills, "text": f"{before}{_NOT_ROUTED}{why}"})
+
+
+def hills_again(drawn: DrawnWith) -> DrawnWith:
+    """`drawn`, for a new line: hills that put the last one on busier roads are tried again.
+
+    That was measured on a line about to be replaced, and says nothing about the next. What
+    the graph lacks it lacks still, so the other two reasons stand.
+    """
+    if drawn.hills != "busier-roads":
+        return drawn
+    before = drawn.text.partition(_NOT_ROUTED)[0]
+    return drawn.model_copy(update={"hills": "routed", "text": f"{before}{_ROUTED}"})
 
 
 def costing(
