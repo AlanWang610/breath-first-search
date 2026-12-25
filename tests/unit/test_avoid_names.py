@@ -420,6 +420,97 @@ def test_a_road_with_a_number_is_matched_by_its_ref(
         assert notes[0].endswith(f"not to crossing it: {closed} (1 piece)")
 
 
+@pytest.mark.parametrize(
+    ("asked", "answers", "named"),
+    [
+        ("Cleaver", [("highway", "primary", "Emanuel Cleaver II Boulevard")], "Emanuel Cleaver II"),
+        # The building on the street is the nearer, and is not what was meant either.
+        (
+            "Emanuel Cleaver",
+            [
+                ("building", "yes", "Two Emanuel Cleaver II Blvd."),
+                ("highway", "primary", "Emanuel Cleaver II Boulevard"),
+            ],
+            "Emanuel Cleaver II Boulevard for it",
+        ),
+        ("Cleaver", [("highway", "bus_stop", "On Cleaver at Oak")], "a stop or a junction"),
+    ],
+)
+def test_one_block_of_a_street_is_not_closed_as_if_it_were_the_street(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    asked: str,
+    answers: list[tuple[str, str, str]],
+    named: str,
+) -> None:
+    """Review 70. The geocoder gives a street as one of its many ways. That box was closed, the
+    note said "closed whole", and the run kept 3.7 km of the street."""
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
+    _ways(tmp_path, [("Main Street", None, [(-94.6100, 39.0300), (-94.6100, 39.0400)])])
+    rows = [
+        _loose_park(display_name=f"{title}, Kansas City", category=category, type=kind)
+        for category, kind, title in answers
+    ]
+    with SqliteCache() as cache:
+        _record(cache, asked, rows)
+        areas, notes = polygons_for_names([asked], _ctx(tmp_path, cache), near=_near())
+
+    assert areas == []
+    assert notes[0].startswith(NOT_FOUND.format(asked)) and named in notes[0]
+
+
+def test_a_park_with_a_road_of_its_name_through_it_is_the_park(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
+    _ways(tmp_path, [("Main Street", None, [(-94.6100, 39.0300), (-94.6100, 39.0400)])])
+    road = _loose_park(display_name="Loose Park Drive", category="highway", type="service")
+    with SqliteCache() as cache:
+        _record(cache, "Loose Park", [road, _loose_park(category="leisure", type="park")])
+        areas, notes = polygons_for_names(["Loose Park"], _ctx(tmp_path, cache), near=_near())
+
+    assert len(areas) == 1 and notes[0].endswith("as a place and not a street: Loose Park")
+
+
+@pytest.mark.parametrize(
+    ("asked", "piece", "whole", "same"),
+    [
+        ("Trolley Track Trail", "Trolley Track Trail", "Harry Wiggins Trolley Track Trail", True),
+        ("Santa Fe Trail", "Santa Fe Trail", "Old Santa Fe Trail", False),
+        ("Park Avenue", "Park Avenue", "Menlo Park Avenue", False),
+    ],
+)
+def test_a_name_that_is_the_end_of_a_longer_one_takes_that_street_too(
+    tmp_path: Path, asked: str, piece: str, whole: str, same: bool
+) -> None:
+    """Review 70. One 13 m way was called just that, and it alone was closed of a 10 km trail."""
+    long = [(-94.6100, 39.0300), (-94.6100, 39.0400)]
+    _ways(
+        tmp_path, [(piece, None, [(-94.6200, 39.0400), (-94.6200, 39.0401)]), (whole, None, long)]
+    )
+    with SqliteCache(offline=True) as cache:
+        areas, _ = polygons_for_names([asked], _ctx(tmp_path, cache), near=_near())
+    assert _closes(areas, long) is same
+
+
+@pytest.mark.parametrize(
+    ("asked", "ref", "same"),
+    [("93", "I 93", True), ("99E", "OR 99E", True), ("19", "MO 119", False), ("19", "19", False)],
+)
+def test_a_number_alone_is_the_road_and_not_a_house(
+    tmp_path: Path, asked: str, ref: str, same: bool
+) -> None:
+    """The geocoder closed the house at 19, Circle B Road, and left MO 19 open. A ref that is only
+    a number does not say whose it is."""
+    line = [(-94.6100, 39.0300), (-94.6100, 39.0400)]
+    _ways(tmp_path, [("", ref, line)])
+    with SqliteCache(offline=True) as cache:
+        areas, notes = polygons_for_names([asked], _ctx(tmp_path, cache), near=_near())
+    assert _closes(areas, line) is same
+    if not same:
+        assert notes == [NOT_FOUND.format(asked)]
+
+
 def test_a_road_that_has_only_a_number_can_be_opened_where_there_is_no_other(
     tmp_path: Path,
 ) -> None:

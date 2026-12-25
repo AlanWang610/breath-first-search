@@ -74,6 +74,8 @@ class Place:
     lat: float
     lon: float
     kind: str | None = None
+    #: What sort of thing `kind` is one of, as Nominatim has it: "highway", "leisure".
+    category: str | None = None
     #: Nominatim's `boundingbox`, as `(min_lat, max_lat, min_lon, max_lon)`. Kept because a
     #: named *road* is a line and its point is one arbitrary spot on it - scope 6.4's
     #: "must-avoid ways/areas by name" needs the extent, and a disc around the point would
@@ -169,6 +171,7 @@ def parse_places(payload: Any) -> list[Place]:
                     lat=float(row["lat"]),
                     lon=float(row["lon"]),
                     kind=row.get("type"),
+                    category=row.get("category"),
                     bbox=_bbox(row.get("boundingbox")),
                 )
             )

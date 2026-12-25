@@ -90,6 +90,14 @@ MAX_STREET_KM = 600.0
 NAME_SEARCH_M = 3000.0
 
 
+#: What Nominatim calls ground that has a name of its own, so that a street called after it does
+#: not make a street of it.
+GROUNDS = frozenset({"boundary", "landuse", "leisure", "natural", "place", "tourism"})
+
+#: What is mapped on a street and named for it, or for two of them.
+NOT_A_STREET = frozenset({"bus_stop", "crossing", "platform", "stop", "traffic_signals"})
+
+
 class Looked(NamedTuple):
     """What looking a name up among the streets gave."""
 
@@ -161,6 +169,11 @@ def ground(near: Sequence[LatLon], buffer_m: float) -> Corridor:
     return Corridor(route_id="avoid", buffer_m=buffer_m, bbox=box)
 
 
+def _title(place: Place) -> str:
+    """What a place is called, without where it is."""
+    return place.name.partition(",")[0].strip()
+
+
 def _place_area(
     name: str,
     ctx: ScorerContext,
@@ -180,8 +193,9 @@ def _place_area(
     from shapely.geometry import MultiPoint, Point, box
 
     from longrun.core.data.geocode import geocode
-    from longrun.core.data.street_names import says_a_street
+    from longrun.core.data.street_names import says_a_street, spelled
     from longrun.core.geo.segments import corridor_polygon
+    from longrun.core.routing.street_match import shown
 
     if not near:
         return None, "the run has no point yet for it to be near, so it was not avoided"
@@ -208,8 +222,18 @@ def _place_area(
     if not close:
         failed = f". It could not be looked up as a place: {found.reason}" if found.failed else ""
         return None, none + failed
+    exact = [p for p in close if p.category in GROUNDS and spelled(_title(p)) == spelled(name)]
+    if not exact and (roads := [p for p in close if p.category == "highway"]):
+        # The box of one block of it would be closed, and the rest of the street left open.
+        called = dict.fromkeys(shown(_title(p)) for p in roads if p.kind not in NOT_A_STREET)
+        if not called:
+            return None, f"{none}. What the geocoder has of that name is a stop or a junction"
+        return None, (
+            f"{none}. The geocoder has {' and '.join(called)} for it: a street is avoided by "
+            "the name it has on the map"
+        )
     points = MultiPoint([(p.lon, p.lat) for p in near])
-    place = min(close, key=lambda place: extent(place).distance(points))
+    place = min(exact or close, key=lambda place: extent(place).distance(points))
     area = area_for(place, area_id=area_id)
     if area is None:
         return None, (

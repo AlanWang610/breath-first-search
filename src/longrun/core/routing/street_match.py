@@ -20,6 +20,7 @@ from longrun.core.data.street_names import (
     PLACES,
     STREET_WORDS,
     answers,
+    asked_road,
     bare,
     folded,
     fronted,
@@ -88,7 +89,7 @@ def own_rows(
     metres = np.array([0.0 if s is None else s.length for s in shapes])
     here = lines if near is None else lines & shapely.intersects(shapes, near)
 
-    road = road_of(name)
+    road = asked_road(name)
 
     def said(asked: str) -> list[str | None]:
         match = _matcher(asked, road)
@@ -206,15 +207,20 @@ def _completed(wanted: str, named: Sequence[tuple[str, float]]) -> str | None:
     Two words at least, because "Ward" or "Main" starts too many things; none that says a
     kind of street or a place, which is a whole name; and never completed with a word that makes
     another thing of it (`STREET_WORDS`).
+
+    A name that does say its kind may be the end of one: the Harry Wiggins Trolley Track Trail
+    is the "Trolley Track Trail" to everybody. Three words at least, because "Park Avenue" ends
+    too many, and "Old" before a name is another road.
     """
     words = wanted.split()
-    if len(words) < 2 or words[-1] in KINDS | PLACES:
+    ends = len(words) > 2 and words[-1] in KINDS
+    if not ends and (len(words) < 2 or words[-1] in KINDS | PLACES):
         return None
     metres: dict[str, float] = {}
     for called, length in named:
         full = bare(called)
-        rest = full.removeprefix(f"{wanted} ")
-        if rest != full and not (STREET_WORDS | COMPASS) & set(rest.split()):
+        rest = full.removesuffix(f" {wanted}") if ends else full.removeprefix(f"{wanted} ")
+        if rest != full and not (STREET_WORDS | COMPASS | {"old", "new"}) & set(rest.split()):
             metres[full] = metres.get(full, 0.0) + length
     return max(sorted(metres), key=lambda full: metres[full]) if metres else None
 
@@ -229,11 +235,11 @@ def what_it_took(labels: Sequence[str], street: Any) -> str:
     ways: dict[str, int] = {}
     as_written: dict[str, dict[str, float]] = {}
     for label, line in zip(labels, street, strict=True):
-        key, shown = bare(spelled(label)), _shown(label)
+        key, written = bare(spelled(label)), shown(label)
         metres[key] = metres.get(key, 0.0) + line.length
         ways[key] = ways.get(key, 0) + 1
         spellings = as_written.setdefault(key, {})
-        spellings[shown] = spellings.get(shown, 0.0) + line.length
+        spellings[written] = spellings.get(written, 0.0) + line.length
     order = sorted(metres, key=lambda key: (-metres[key], key))
     listed = [
         f"{max(as_written[key], key=lambda s: as_written[key][s])} "
@@ -248,7 +254,7 @@ def what_it_took(labels: Sequence[str], street: Any) -> str:
     return text + (f", {apart} separate streets" if apart > 1 else "")
 
 
-def _shown(label: str) -> str:
+def shown(label: str) -> str:
     """A street's name as the map has it, without the compass point its town gave it."""
     words, whole = label.split(), spelled(label)
     plain = bare(whole).split()
@@ -261,4 +267,4 @@ def _shown(label: str) -> str:
     return " ".join(words)
 
 
-__all__ = ["APART_M", "BESIDE_M", "STREET_PAD_M", "Matched", "own_rows", "what_it_took"]
+__all__ = ["APART_M", "BESIDE_M", "STREET_PAD_M", "Matched", "own_rows", "shown", "what_it_took"]

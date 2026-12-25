@@ -308,6 +308,9 @@ as people write them.
 **A name is looked for only where the line can go.** "Broadway", in a part of the Ozarks that has
 none, was closed in Melbourne, and "Highway 19" in Kazakhstan, and the plan said it had stayed off
 them. The geocoder is now asked within the ground the run can use and nothing outside that is closed.
+When what it finds there is a street, nothing is closed: it gives one block of it, and closing that
+block left 3.7 km of Emanuel Cleaver II Boulevard open to a runner who had typed "Cleaver". The plan
+says the avoid was not honoured and gives the street's name on the map.
 A name that says it is a street or a numbered road is not put to it at all where the streets here
 are loaded. Finding nothing, the plan closes nothing and says: *no street called Broadway was found
 near this route, so it was not avoided*, on the sheet, in the plan's notes, on a reroute, and from the

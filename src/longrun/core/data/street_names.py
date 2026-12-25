@@ -219,11 +219,20 @@ def kindless(called: str) -> str:
     return " ".join(rest)
 
 
+def asked_road(name: str) -> NumberedRoad | None:
+    """`road_of` what a runner typed, who may give only the number: "93", or "99E".
+
+    Not for a ref on the map, where a number alone is as often a trail's or a county's.
+    """
+    alone = re.fullmatch(r"\d+[nsew]?", folded(name).strip())
+    return road_of(f"Highway {name}" if alone else name)
+
+
 def says_a_street(name: str) -> bool:
     """Whether a name can only be a street's: it has a number, or says what kind of street."""
     words = bare(spelled(name)).split()
     either = {"loop", "path", "trail", "walk"}  # A place on the map as often as a way.
-    return road_of(name) is not None or (len(words) > 1 and words[-1] in KINDS - either)
+    return asked_road(name) is not None or (len(words) > 1 and words[-1] in KINDS - either)
 
 
 _FRONTAGE = re.compile(
@@ -385,7 +394,7 @@ def telling(name: str) -> list[tuple[str, ...]]:
     So that a store can leave most ways out before anybody reads their names. None of what
     `answers` forgives - a compass point, the kind of street - unless it is all there is.
     """
-    if (road := road_of(name)) is not None:
+    if (road := asked_road(name)) is not None:
         return [(road.number,)]
     words = spelled(name).split()
     said = [word for word in words if word not in KINDS | COMPASS] or words
@@ -413,6 +422,7 @@ __all__ = [
     "STREET_WORDS",
     "NumberedRoad",
     "answers",
+    "asked_road",
     "bare",
     "folded",
     "fronted",
