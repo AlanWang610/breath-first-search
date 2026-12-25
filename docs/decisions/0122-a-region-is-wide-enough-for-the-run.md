@@ -9,8 +9,9 @@ Status: **accepted**, 2026-12-25. Follows
 Scope 1 promises runs of 20 to 100 km, from one place to another and round. A route is drawn on one
 region's graph, so both ends have to be in one region, and the shipped regions were small boxes round
 a city's centre. Portland's was 12 by 20 km: Union Station to Gresham was refused, and an 80 km loop
-came out at 73. Kansas City's was 35 by 31 km and refused Olathe. The refusals were right. The regions
-were not.
+came out at 73. Kansas City's was 35 by 31 km and refused Olathe. Boston's was 11 by 10 km, where
+15 km is the longest straight line, an 80 km loop came out at 52 and one of 100 was refused. The
+refusals were right. The regions were not.
 
 And Kansas City had one of its two bus networks. A run that finished in Shawnee Mission Park on a
 Monday was told that the nearest transit was 16.7 km away, with a stop of Johnson County Transit
@@ -22,15 +23,21 @@ Monday was told that the nearest transit was 16.7 km away, with a stop of Johnso
 name as an end inside it and not on its edge. That holds 40 to 70 km between two points in a straight
 line, 100 km with places in between, and a loop of 100.
 
-| | Kansas City, before | now | Portland, before | now |
-|---|---|---|---|---|
-| box, km | 35 by 31 | 61 by 62 | 12 by 20 | 55 by 56 |
-| now holds | | Olathe, Gardner, Lee's Summit, Blue Springs, Independence, Liberty | | Hillsboro, Gresham, Oregon City, Vancouver, Battle Ground |
-| ways | 159,653 | 326,756 | 56,843 | 334,913 |
-| buildings | 362,571 | 732,205 | 155,544 | 871,025 |
-| transit stops in the box | 2,059 | 2,813 | 2,213 | 7,162 |
-| jurisdictions with a closure source | 51 of 56 | 83 of 94 | 14 of 27 | 82 of 101 |
-| graph on disk | 72 MB | 143 MB | 28 MB | 142 MB |
+| | Kansas City, before | now | Portland, before | now | Boston, before | now |
+|---|---|---|---|---|---|---|
+| box, km | 35 by 31 | 61 by 62 | 12 by 20 | 55 by 56 | 11 by 10 | 63 by 56 |
+| now holds | | Olathe, Gardner, Lee's Summit, Blue Springs, Independence, Liberty | | Hillsboro, Gresham, Oregon City, Vancouver, Battle Ground | | Hopkinton, Framingham, Concord, Bedford, Salem, Marblehead, Quincy, the Blue Hills |
+| ways | 159,653 | 326,756 | 56,843 | 334,913 | 72,062 | 393,051 |
+| buildings | 362,571 | 732,205 | 155,544 | 871,025 | 84,155 | 965,002 |
+| transit stops in the box | 2,059 | 2,813 | 2,213 | 7,162 | 1,711 | 7,515 |
+| jurisdictions with a closure source | 51 of 56 | 83 of 94 | 14 of 27 | 82 of 101 | 23 of 23 | 95 of 95 |
+| graph on disk | 72 MB | 143 MB | 28 MB | 142 MB | 33 MB | 166 MB |
+
+**Boston's box starts at Hopkinton and ends past Marblehead.** The Boston Marathon is the run a
+person would ask this region for first, and its start is 42 km west of its finish: the box's west
+edge is 3.5 km beyond it. North of the city it takes in Concord, Bedford and Salem, which the
+Minuteman Bikeway and the coast lead to, and south of it the Blue Hills. All of it is in
+Massachusetts, so one state's extract and one closure source serve it.
 
 **Every active feed of the Mobility Database that needs no key and has a trip at a stop in the box is
 loaded, once, but for the kinds below.**
@@ -53,18 +60,16 @@ Sacramento's is the largest, with 93 stops.
 **A feed with no stated licence is loaded and says so.** Johnson County's states none, in the file or
 on its page in the catalog. It is read here and committed nowhere (ADR 0066).
 
-**The other four keep their boxes, and Boston's cannot hold the scope's lengths.** Tried on the live
-routers on 25 December 2026, with no improvement rounds:
+**The other three keep their boxes.** Tried on the live routers on 25 December 2026, with no
+improvement rounds:
 
 | region | box, km | between two points | loops: asked, drawn |
 |---|---|---|---|
 | Bay Area | 92 by 111 | 109 km, San Jose to San Rafael | 100, 117 |
 | Phoenix | 93 by 67 | 76 and 113 km | 100, 98 |
 | Ozarks | 36 by 39 | 69 km, corner to corner | 20, 19; 50, 51; 100, 104 |
-| Boston | 11 by 10 | 15 km is the longest straight line | 20, 20; 40, 37; 80, 52; 100, refused |
 
-The Bay Area's 117 is not for want of ground. Boston is the test region for a dense, cold city and a
-golden is recorded in it; a runner who wants 40 km there builds a wider one with one command.
+The Bay Area's 117 is not for want of ground.
 
 ## Consequences
 
@@ -86,9 +91,9 @@ golden is recorded in it; a runner who wants 40 km there builds a wider one with
   rounds would need. Every one of these ten keeps a crossing of a busy road with no signal, and
   its sheet names each.
 * Terrain went from 0.3 to 1.2 GB in Kansas City and from 0.1 to 0.8 in Portland, most of it lidar.
-* The planner reads every folder in `data/terrain` that has an index, and takes the smaller box when
-  two hold a route. So an old copy of a region's terrain may not be kept in there: for 13 minutes of
-  the swap one was, and Kansas City was planned on it.
+* A folder in `data/terrain` serves a region only when it has the region's name. For 13 minutes of the
+  first swap an old copy of Kansas City's lay there under another one, was the smaller box of the two,
+  and was read; such a folder is now passed over.
 * 57 of Portland's 82 closure sources wait on Oregon's key, as before; the box holds more of them.
 * A row of a region's old box that is still true is the same row: loads are upserts on the source's
   own id (ADR 0010), so nothing outside these two boxes moved.
