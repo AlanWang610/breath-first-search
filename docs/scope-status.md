@@ -40,8 +40,8 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 | Look at the five labels written by `claude` or `synthetic` | they are no ground truth | the same |
 | Decide on a fit of your 50 pairs | until it is saved every plan is drawn neutral (7.1) | `longrun tune`, then `--save` |
 | `ANTHROPIC_API_KEY` | item 1 above: nothing that needs a model has run live | environment |
-| `LONGRUN_MASSDOT_API_KEY` | all 23 of Boston's closure jurisdictions | https://api-app.massdot-swzm.com/ |
-| `LONGRUN_511SF_API_KEY` | closures for 165 of the Bay Area's 187 jurisdictions, and the timetables of SamTrans, SMART and ACE | https://511.org/open-data/token |
+| `LONGRUN_MASSDOT_API_KEY` | every closure source Boston has (counted in section 13) | https://api-app.massdot-swzm.com/ |
+| `LONGRUN_511SF_API_KEY` | closures for most of the Bay Area (counted in section 13), and the timetables of SamTrans, SMART and ACE | https://511.org/open-data/token |
 | An API token of AC Transit | the buses of Oakland and Berkeley: `bailouts` is thin there without them | AC Transit |
 | `LONGRUN_NPS_API_KEY` | closures in national parks, everywhere | https://www.nps.gov/subjects/developer/ |
 | `LONGRUN_ORDOT_API_KEY` | Oregon's roads: Portland's check 6 is skipped for it | https://apiportal.odot.state.or.us/ |
@@ -59,6 +59,7 @@ date; `longrun build-region NAME --refresh SOURCE` renews it.
 | When | What |
 |---|---|
 | 31 December to 15 January | the calendars of nine Bay Area feeds end: Vine 31 December, Commute.org 1 January, Capitol Corridor 3, County Connection and Golden Gate Transit 9, Marin Transit and VTA 10, Mission Bay TMA 12, SFMTA 15. After its day a plan says it has no times from that agency |
+| 31 December and 15 January | Johnson County Transit, Kansas City: eight of its nine routes end on the first day and the ninth on the second. No newer file was out on 25 December; `build-region kcmetro --refresh gtfs` in the first days of January |
 | from 1 January | OpenStreetMap is over a week old in every region, and with it levels and graphs (`osm`, then the graph) |
 | from 2 January | feeds and places are over a week old (`gtfs`, `places`) |
 | until 3 and 11 January | Kansas City's bus calendar begins 3 January and BART's 11 January. A plan before that has no times from them, and says so |
@@ -91,7 +92,7 @@ the 180 s, which it no longer does (ADR 0090).
 | A sentence becomes a verified route and a sheet | person | `plan --say` with no key says why and stops. `kc-say` replays a recorded reading |
 | A supplied GPX becomes one | met | FIX |
 | The example itself | met | SFSJ kept off the street by name, but 12 of 23 scorers ran. It now takes 138 s with all of them (ADR 0090), and "South El Camino Real" and its kind are avoided too |
-| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). An 80 km loop in Portland comes out at 73 km, for want of a wider graph |
+| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). Since Kansas City and Portland were widened (ADR 0122), 42 to 102 km between two places and an 80 km loop in each: ten runs, 125 to 171 s. At 80 and 100 km between two places no time is left to improve the first line, and each of the ten keeps a crossing of a busy road with no signal, named on its sheet. Boston is too small: a 40 km loop there comes out at 37 and one of 80 at 52 |
 | Anywhere in the United States | met | the default sources are national. A place in no region is refused, and told `longrun build-region AREA.geojson` |
 
 ## 2. Non-goals
@@ -124,7 +125,7 @@ Respected: no navigation, lodging, training plan, sharing, watch app or push to 
 | 4.2 Pauses and `needs_input` | changed | ADR 0067: the planner never asks. It settles a close call and says so |
 | 4.3 Custom models, areas, matching, elevation | met | MCP `route`, `alternatives`, `map_match`; the graphs carry heights, so hills can be avoided |
 | 4.4 GraphHopper in Docker per region | partly | one router per region from the jar, all six answering; in Docker never started, item 5 above |
-| 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 4.3 million buildings |
+| 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 5.4 million buildings |
 | 4.4 Rasters as COGs, windowed | met | terrain and canopy staged for the six regions (ADR 0089). LIVE: every plan has heights and check 4 passes in all twelve |
 | 4.4 Region build as idempotent steps with a manifest | met | `build-region` from a bare polygon, run to the end on Columbia, Missouri |
 | 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went. Changes to one plan take turns: `test_api_turns.py` |
@@ -139,12 +140,12 @@ refresh the scope sets.
 | Store | State | Evidence |
 |---|---|---|
 | Graph with LTS, foot and car profiles, weekly | met | six routers answer; crew drive times use the car profile |
-| OSM ways and tags, weekly | met | 1.7 million ways in the six regions, of 24 December. pyosmium, not osm2pgsql (ADR 0010) |
+| OSM ways and tags, weekly | met | 2.1 million ways in the six regions, of 24 December. pyosmium, not osm2pgsql (ADR 0010) |
 | HPMS volume, class, posted speed, yearly | met | 2025, six states. LIVE: "40 mph by the state's record (HPMS), no sign in OSM". Ozarks and slip roads take no speed from it, for want of signs to check it by |
 | Overture buildings, quarterly | met | all six regions, release of 16 December |
 | Places, weekly | met | all six, 23 thousand, the same release |
-| PAD-US, NHD, TIGER, yearly | met | 27 thousand, 85 thousand and 288 rows in the six regions |
-| GTFS, weekly | met | the Ozarks have none to load. Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
+| PAD-US, NHD, TIGER, yearly | met | 42 thousand, 113 thousand and 395 rows in the six regions |
+| GTFS, weekly | met | the Ozarks have none to load. Every active feed without a key that has trips in a region was looked for in the Mobility Database on 25 December, and each spec lists what it leaves out (ADR 0122). Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
 | DEM, canopy | met | staged by region (ADR 0089); LIVE: gain on every sheet, canopy checked |
 | Sky view factor tiles | changed | ADR 0005; kept as skylines per point |
 | Weather, air, closures cache | met | forecasts, AirNow and closures in SF's manifest: 173 calls. The same command with `--offline` makes the same plan from its cache with no request, also where the first ran out of time (30 and 48 km in San Francisco), and says first how old its answers are; or it fails and says what is missing or has changed (ADR 0116) |
@@ -220,7 +221,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. A park is asked about under its own manager, and every park the line enters is named (ADR 0121, `test_park_managers.py`). Tides: `test_scorer_access.py` |
 | 7.6 `legality` | met | MCP. A flag on a supplied line is checked against the router's match first; what that does with a noisy one is measured below |
 | 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and red-flag warnings, and no other kind of warning (item 3). A Warning in force during the run is hard, wherever on the line it is; silence counts for three days ahead (ADR 0110): `test_weather_warnings`. A railway in its own tunnel or on its own bridge is not a crossing |
-| 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston; Kansas City says it has no timetable |
+| 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston, Johnson County until 31 December; Kansas City's own buses from 3 January, and until then it says so |
 | 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible. LIVE: next departures at each |
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router |
 | 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |
@@ -340,8 +341,22 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 
 | Clause | State | Evidence |
 |---|---|---|
-| Steps 1 to 5, from a polygon to a region that plans | met | `region-init` stood up Portland; `build-region` ran to the end on Columbia, Missouri. `region-status` lists what each holds, how old it is and who can be asked: with no key set, a closure source answers for every state, county and town of the Bay Area (167), Kansas City (50), Phoenix (40) and the Ozarks (5), for 5 of Portland's 13 and for none of Boston's 13. One of the place's own roads answers for 8 of them in Phoenix, 4 in Kansas City, and for the state alone in the Bay Area, the Ozarks and Portland (counted 25 December, ADR 0120) |
+| Steps 1 to 5, from a polygon to a region that plans | met | `region-init` stood up Portland; `build-region` ran to the end on Columbia, Missouri. `region-status` lists what each holds, how old it is and who can be asked, counted below |
 | California-only code lives in adapters | met | checked by reading every module for place names, coordinates and state codes, not by a text search only. The form opened on San Francisco with a fixed date, three messages named `bayarea`, and departures read one region's feed. All fixed. `test_jurisdiction_code_stays_in_adapters.py` holds it. Credits naming a Californian agency remain in `attribution.py` |
+
+**Whose closures can be asked about.** Every state, county, town and manager of a park that a region meets,
+as step 4 of `build-region` counts them. A feed that waits on a key nobody has set is a source, and answers
+nothing. A state's feed covers every town in it and holds the state's roads, so check 6 needs the last
+column (ADR 0120). Counted 25 December, before the managers of city parks were loaded.
+
+| Region | They number | With a closure source | Of those, wait on a key | With one for their own roads |
+|---|---|---|---|---|
+| Bay Area | 187 | 187 | 165 | 1 |
+| Boston | 23 | 23 | 23 | 0 |
+| Phoenix | 54 | 54 | 0 | 8 |
+| Ozarks | 9 | 9 | 0 | 1 |
+| Kansas City | 98 | 98 | 0 | 4 |
+| Portland | 108 | 108 | 75 | 1 |
 
 ## 14. Licensing
 

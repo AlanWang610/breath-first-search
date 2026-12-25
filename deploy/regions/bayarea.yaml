@@ -120,6 +120,13 @@ gtfs:
     url: https://gtfs.mvcommunityshuttle.com/gtfs.zip
     licence_url: https://opendatacommons.org/licenses/by/summary/
 
+# Left out, from the Mobility Database catalog of 2026-12-25, each file read (ADR 0122):
+#   - AC Transit, ACE, SamTrans and SMART: active, and behind a key
+#   - buses and trains that reach the box's edge for a stop or a few, on their way elsewhere: RTD
+#     San Joaquin (1 stop in the box), StaRT (1), Amtrak's Gold Runner (9)
+#   - MOVE Stanislaus: 3 stops in the box and no trip at any
+#   - the Alcatraz ferry: 2 stops, and no way home
+
 # Endpoint pairs for `verify_lts_routing.py`, which defaults to this region: the four ADR 0001
 # measured, so its numbers can be asked for again.
 verify_pairs:
