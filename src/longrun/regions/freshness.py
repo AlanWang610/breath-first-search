@@ -102,7 +102,7 @@ class Age:
         shown = ", ".join(self.vintages[:3]) + (
             f" and {len(self.vintages) - 3} more" if len(self.vintages) > 3 else ""
         )
-        but = f", but {'; '.join(self.but)}" if self.but else ""
+        but = f", but {' and '.join(self.but)}" if self.but else ""
         return (
             f"{self.source}: {state}{but}, as of {self.as_of.isoformat()} ({self.days} day(s) old, "
             f"refresh every {self.cadence_days}), {shown}"

@@ -243,7 +243,7 @@ def test_a_fresh_feed_that_has_not_begun_is_not_current_alone() -> None:
     assert feeds.line().startswith("gtfs: current, as of 2026-12-25")
     why = ("for bart its calendar begins 2027-01-11", "for vine its calendar ended 2026-12-20")
     late = Age("gtfs", date(2026, 12, 25), 0, 7, ("gtfs-bart@72",), but=why)
-    assert late.line().startswith(f"gtfs: current, but {why[0]}; {why[1]}, as of 2026-12-25")
+    assert late.line().startswith(f"gtfs: current, but {why[0]} and {why[1]}, as of 2026-12-25")
     assert late.state == "current", "fetching it again gives the same file"
 
 
