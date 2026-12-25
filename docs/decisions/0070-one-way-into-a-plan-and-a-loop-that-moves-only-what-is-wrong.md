@@ -34,6 +34,8 @@ the runner's own points. Neighbouring segments with one complaint are one stretc
 length, one that is another candidate again. Out after scoring: one that fails a check the
 present line passes, and one the clock cut short.
 
+*Amended 2026-12-25: a detour for a hard flag has a length it may not pass either (ADR 0097).*
+
 **A miss moves on.** Six stretches with scored candidates and no better line, or three for one
 scorer, end the search. So do five rounds.
 

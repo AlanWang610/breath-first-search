@@ -1198,7 +1198,8 @@ def timetable_slice(connection: Any, stop_keys: Any, *, schema: str = "gtfs") ->
         keys = sorted(stops)
         # A region loaded before ADR 0079 has no trip ids and no routes table. Its slice is
         # what it always was, and a board against it says a live feed could not be used.
-        named = _has_column(cursor, schema, "departures", "trip_id")
+        there = _columns(cursor, schema)
+        named = ("departures", "trip_id") in there
         cursor.execute(
             f"SELECT stop_key, feed, service_id, departure_s, route, mode, headsign, "
             f"{'trip_id' if named else 'NULL'} "
@@ -1239,7 +1240,7 @@ def timetable_slice(connection: Any, stop_keys: Any, *, schema: str = "gtfs") ->
             for feed, service_id, day, added in cursor.fetchall()
         ]
         names = ["feed", *(name for name in FEEDS_COLUMNS if name != "region")]
-        names = [n for n in names if n == "feed" or _has_column(cursor, schema, "feeds", n)]
+        names = [n for n in names if n == "feed" or ("feeds", n) in there]
         cursor.execute(
             f"SELECT {', '.join(names)} FROM {schema}.feeds WHERE feed = ANY(%s)",
             (sorted(feeds_used | {key.partition(":")[0] for key in keys}),),
@@ -1263,7 +1264,7 @@ def timetable_slice(connection: Any, stop_keys: Any, *, schema: str = "gtfs") ->
             for trip, (key, *_) in zip(trips, departures, strict=True)
         ]
         routes: dict[str, str] = {}
-        if alerted and _has_column(cursor, schema, "routes", "label"):
+        if alerted and ("routes", "label") in there:
             cursor.execute(
                 f"SELECT feed, route_id, label FROM {schema}.routes WHERE feed = ANY(%s)",
                 (sorted(alerted),),
@@ -1284,6 +1285,16 @@ def timetable_slice(connection: Any, stop_keys: Any, *, schema: str = "gtfs") ->
         trips=trips if any(trips) else [],
         routes=routes,
     )
+
+
+def _columns(cursor: Any, schema: str) -> set[tuple[str, str]]:
+    """Every `(table, column)` of a schema, in one question: a plan takes a slice for each stop
+    it passes, and asked one column at a time that was 18 more a stop."""
+    cursor.execute(
+        "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = %s",
+        (schema,),
+    )
+    return {(table, column) for table, column in cursor.fetchall()}
 
 
 def _has_column(cursor: Any, schema: str, table: str, column: str) -> bool:

@@ -146,7 +146,7 @@ def corridor_horizons(
         held.update(store.read(source, [key for key in keys if key not in held]))
     fresh = [index for index, key in enumerate(keys) if key not in held]
     if fresh:
-        began = ctx.budget.elapsed_s
+        began, held_s = ctx.budget.elapsed_s, ctx.budget.held_s
         wanted = route.model_copy(update={"points": [route.points[index] for index in fresh]})
         # No corridor either side: rays start from the route's own points, so the search
         # radius is all the ground a tile needs, and the 400 m the tiler adds by default is
@@ -183,7 +183,8 @@ def corridor_horizons(
         if store is not None and source is not None:
             cast_now = {keys[index]: held[keys[index]] for index in fresh}
             store.write(source, {key: each for key, each in cast_now.items() if each is not None})
-        ctx.budget.held_s += ctx.budget.elapsed_s - began
+        # Not added to what the tiles' own reads of the map counted, which is in this time.
+        ctx.budget.held_s = held_s + ctx.budget.elapsed_s - began
 
     contributions: list[LayerContribution] = []
     tiles: set[int] = set()

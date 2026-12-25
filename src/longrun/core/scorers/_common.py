@@ -177,6 +177,8 @@ class RouteFrame:
         self._step_sq = np.where(self._lengths > 0, self._lengths**2, 1.0)
         self._marks = np.concatenate([[0.0], np.cumsum(self._lengths)[:-1]])
         self._edges = shapely.linestrings(np.stack([self.xy[:-1], self.xy[1:]], axis=1))
+        self._tree = shapely.STRtree(self._edges)
+        self._cum_m = np.asarray(self.cum, dtype=float)
 
     def locate(self, lon: float, lat: float) -> tuple[float, float]:
         """`(cum_dist_m of the nearest point on the route, perpendicular distance in m)`."""
@@ -242,13 +244,12 @@ class RouteFrame:
         import shapely
 
         point = Point(*self._to_local.transform(lon, lat))
-        near = []
-        for edge in np.flatnonzero(shapely.dwithin(self._edges, point, within_m)):
-            part = self._edges[edge].project(point, normalized=True)
-            cum_m = float(self.cum[edge] + part * (self.cum[edge + 1] - self.cum[edge]))
-            near.append((self._edges[edge].distance(point), cum_m))
-        if not near:
+        at = self._edges_within(point, within_m)
+        if not at.size:
             return []
+        edges = self._edges[at]
+        cums = self._cum_on(at, shapely.line_locate_point(edges, point, normalized=True))
+        near = list(zip(shapely.distance(edges, point).tolist(), cums.tolist(), strict=True))
         # The circle `_beside` draws has corners, and a line just within reach can miss it.
         passes = self._beside(point, within_m * 1.02)
         each = ([one for one in near if a - 0.1 <= one[1] <= b + 0.1] for a, b in passes)
@@ -311,24 +312,43 @@ class RouteFrame:
         """
         return self._beside(self._local_shape(geometry), within_m)
 
+    def _edges_within(self, shape: Any, within_m: float) -> Any:
+        """The route's edges that come so near a shape, in the order they are run.
+
+        From an index: a city has thousands of signals beside a long line, and measuring every
+        edge for each was about half of what `crossings` cost at 80 km.
+        """
+        return np.sort(self._tree.query(shape, predicate="dwithin", distance=within_m))
+
+    def _cum_on(self, edges: Any, parts: Any) -> Any:
+        """The route's metres that share of the way along each of these edges."""
+        start = self._cum_m[edges]
+        return start + parts * (self._cum_m[edges + 1] - start)
+
     def _beside(self, shape: Any, within_m: float) -> tuple[Span, ...]:
         import shapely
 
         if shape is None or shape.is_empty:
             return ()
-        at = np.flatnonzero(shapely.dwithin(self._edges, shape, within_m))
+        at = self._edges_within(shape, within_m)
         parts, which = shapely.get_parts(
             shapely.intersection(self._edges[at], shape.buffer(within_m)), return_index=True
         )
-        spans = []
-        for part, edge in zip(parts, at[which], strict=True):
-            if part.is_empty:
-                continue
-            line, start, end = self._edges[edge], self.cum[edge], self.cum[edge + 1]
-            ends = [
-                line.project(Point(c), normalized=True) for c in (part.coords[0], part.coords[-1])
-            ]
-            spans.append((start + min(ends) * (end - start), start + max(ends) * (end - start)))
+        some = ~shapely.is_empty(parts)
+        parts, edges = parts[some], at[which[some]]
+        # Where an edge only touches the shape the part is a point, which is both its ends.
+        dot = shapely.get_type_id(parts) == shapely.GeometryType.POINT
+        ends = [
+            shapely.line_locate_point(
+                self._edges[edges],
+                np.where(dot, parts, shapely.get_point(parts, i)),
+                normalized=True,
+            )
+            for i in (0, -1)
+        ]
+        first = self._cum_on(edges, np.minimum(*ends))
+        last = self._cum_on(edges, np.maximum(*ends))
+        spans = list(zip(first.tolist(), last.tolist(), strict=True))
         return tuple((float(a), float(b)) for a, b in joined(spans))
 
     def ground(self, geometry: dict[str, Any], within_m: float, cum_m: float) -> tuple[Span, ...]:

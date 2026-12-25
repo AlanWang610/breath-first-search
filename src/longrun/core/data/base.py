@@ -11,7 +11,7 @@ Nothing above this module knows which one it has.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -237,6 +237,10 @@ class Timetable(Protocol):
 
     def has_timetable(self) -> bool:
         """Whether any timetable was frozen for this corridor at all."""
+        ...
+
+    def hold(self, stop_keys: Iterable[str]) -> None:
+        """Read these stops at once, because their boards are about to be asked for."""
         ...
 
     def board(

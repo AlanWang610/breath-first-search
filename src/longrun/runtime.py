@@ -280,7 +280,7 @@ def _layers_for(
             from longrun.core.data.live import RegionLayerStore, RegionSource, RegionTimetable
 
             source = RegionSource(region, budget.degradation.append, connection)
-            layers = RegionLayerStore(connection, region, source)
+            layers = RegionLayerStore(connection, region, source, budget)
             present = layers.has_layer("transit_stops")
             if not layers.has_layer("ways") and source.lost is None:
                 budget.degradation.append(

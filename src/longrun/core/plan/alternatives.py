@@ -260,11 +260,13 @@ def score_alternatives(
 ) -> StretchAlternatives:
     """Score each line in place of the stretch, against the stored line scored the same way.
 
-    `context` opens a scoring context for one line. One each rather than one for all, because
-    the latency budget lives on the context: the third candidate must not report fewer flags
-    for having run out of the first one's time. A scorer that ran out of time on either line
-    is left out of that comparison and named, since one that never ran would read as one with
-    nothing to flag; and a comparison with any left out marks no line as the better one.
+    `context` gives the scoring context for one line, with the whole latency budget ahead of it:
+    the third candidate must not report fewer flags for having run out of the first one's time.
+    A scorer that ran out of time on either line is left out of that comparison and named, since
+    one that never ran would read as one with nothing to flag; and a comparison with any left out
+    marks no line as the better one.
+
+    `report` is told of each line as it is scored: a long one is half a minute's work.
 
     `router` says which ways each line is on. The stored line knows its own; a line scored
     without them would have no traffic stress to compare.
@@ -333,6 +335,9 @@ def score_alternatives(
                 without=sorted(without),
             )
         )
+        made = found.options[-1]
+        verdict = "scores better" if made.better else "scores no better"
+        report(f"{option} is {made.length_delta_m / 1000:+.2f} km and {verdict}")
     return found
 
 

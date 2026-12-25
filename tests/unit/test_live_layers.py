@@ -7,6 +7,7 @@ nowhere: an 88 km plan came back with no flags because no scorer had a layer to 
 from __future__ import annotations
 
 import socket
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,27 @@ def test_ground_is_fetched_once_and_a_detour_fetches_only_what_is_new() -> None:
     longer = store.points_in_corridor(corridor(_route(-94.505, -94.395)), [])
     assert longer["osm_id"].tolist() == [1, 2, 3]
     assert tables.fetches == [[1, 2], [3]], "only the new ground was asked for"
+
+
+def test_reading_the_map_is_work_the_plan_holds() -> None:
+    """A round is priced from the first pass, and an 82 km plan had 66 s left and tried none."""
+
+    class _Slow(_Tables):
+        def fetch(self, layer: str, area: Any, *, held: Any = None) -> Any:
+            time.sleep(0.05)
+            return super().fetch(layer, area, held=held)
+
+    budget = Budget()
+    store = RegionLayerStore(connection=None, region="kcmetro", budget=budget)
+    store._db = _Slow()  # type: ignore[assignment]
+    here = corridor(_route(-94.505, -94.475))
+
+    store.points_in_corridor(here, [])
+    read_s = budget.held_s
+    store.points_in_corridor(here, [])
+
+    assert read_s >= 0.05
+    assert budget.held_s == read_s, "what is already held costs nothing again"
 
 
 def test_a_table_another_region_filled_is_not_this_regions_layer() -> None:
@@ -208,6 +230,31 @@ def test_a_database_that_goes_away_leaves_what_was_read_and_says_so_once(
         "kc:1", datetime(2026, 9, 5, 9), utc_offset_hours=-5
     )
     assert not board.checked and said in str(board.reason)
+
+
+def test_the_stops_a_line_is_about_to_ask_for_are_read_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An hour's edit read 106 stops of Portland one at a time, seven queries to each."""
+    from longrun.core.data.timetable import SliceStop, TimetableSlice
+
+    reads: list[list[str]] = []
+
+    def sliced(_connection: Any, stop_keys: Any) -> TimetableSlice:
+        reads.append(list(stop_keys))
+        place = {"station": "t:S", "name": "A stop", "lat": 45.5, "lon": -122.6}
+        return TimetableSlice(stops={key: SliceStop(**place) for key in stop_keys})
+
+    monkeypatch.setattr("longrun.core.data.gtfs.timetable_slice", sliced)
+    timetable = RegionTimetable(None, present=True)
+    timetable.hold(["t:2", "t:1", "t:2"])
+    timetable.hold(["t:1", "t:3"])
+    for key in ("t:1", "t:2", "t:3"):
+        timetable.board(key, datetime(2026, 9, 5, 9), utc_offset_hours=-7)
+    assert reads == [["t:1", "t:2"], ["t:3"]]
+
+    RegionTimetable(None, present=False).hold(["t:9"])
+    assert len(reads) == 2, "a region with no timetable is not asked"
 
 
 @pytest.mark.parametrize("broken", [False, True])

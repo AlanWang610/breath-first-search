@@ -37,6 +37,8 @@ from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.transit import BoardLine, DepartureBoard
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Iterable
+
     from longrun.core.data.realtime import LiveTransit, LiveTrips
 
 #: The file a freeze writes beside a fixture's GeoPackages.
@@ -56,6 +58,9 @@ PER_LINE = 3
 #: Stops of one feed within this distance of the asked stop board together, so the bus stop
 #: across the street from the one the route passes is on the same board.
 CLUSTER_M = 150.0
+
+#: Degrees of latitude that are further than that everywhere: 220 m.
+CLUSTER_LAT_DEG = 0.002
 
 #: "Tonight" ends here, for the last-departure-tonight line: a train at 00:57 is tonight's.
 NIGHT_ENDS = time(4, 0)
@@ -439,7 +444,9 @@ def _cluster(index: _Index, feed: str, stop_key: str, stop: SliceStop) -> list[s
         if key.startswith(f"{feed}:")
         and (
             other.station == stop.station
-            or haversine_m(stop.lat, stop.lon, other.lat, other.lon) <= CLUSTER_M
+            # A slice may hold a whole line's stops, and most are nowhere near this one.
+            or abs(other.lat - stop.lat) < CLUSTER_LAT_DEG
+            and haversine_m(stop.lat, stop.lon, other.lat, other.lon) <= CLUSTER_M
         )
     ]
 
@@ -673,6 +680,9 @@ class FileTimetable:
 
     def has_timetable(self) -> bool:
         return self._load() is not None
+
+    def hold(self, stop_keys: Iterable[str]) -> None:
+        """Nothing to do: the slice is one file."""
 
     def feeds(self) -> list[SliceFeed]:
         index = self._load()

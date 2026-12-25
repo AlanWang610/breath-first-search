@@ -36,12 +36,13 @@ from longrun.core.data.timetable import TimetableSlice, _Index, board
 from longrun.core.geo.segments import corridor_polygon
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
     from datetime import datetime
 
     from geopandas import GeoDataFrame
 
     from longrun.core.data.realtime import LiveTransit
+    from longrun.core.models.context import Budget
     from longrun.core.models.geometry import Corridor, Route
     from longrun.core.models.plan import SnapshotPins
     from longrun.core.models.transit import DepartureBoard
@@ -132,8 +133,15 @@ class RegionSource:
 class RegionLayerStore:
     """Vector layers for one plan, read from PostGIS. Satisfies `core.data.base.LayerStore`."""
 
-    def __init__(self, connection: Any, region: str, source: RegionSource | None = None) -> None:
+    def __init__(
+        self,
+        connection: Any,
+        region: str,
+        source: RegionSource | None = None,
+        budget: Budget | None = None,
+    ) -> None:
         self.region = region
+        self._budget = budget
         self.source = source or RegionSource(region)
         self._db = PostGISLayerStore(connection, region=region)
         self._pieces: dict[str, list[_Piece]] = {}
@@ -235,6 +243,7 @@ class RegionLayerStore:
 
         from pandas import RangeIndex
 
+        began = 0.0 if self._budget is None else self._budget.elapsed_s
         wanted = geometry.buffer(FETCH_MARGIN_DEG, quad_segs=2).simplify(AREA_TOLERANCE_DEG)
         fresh = self.source.ask(lambda: self._db.fetch(layer, wanted, held=area))
         if len(fresh) or not pieces:
@@ -243,6 +252,8 @@ class RegionLayerStore:
             fresh.index = RangeIndex(first, first + len(fresh))
             pieces.append((fresh, _bounds(fresh)))
         self._areas[layer] = wanted if area is None else area.union(wanted)
+        if self._budget is not None:
+            self._budget.held_s += self._budget.elapsed_s - began
         return pieces
 
 
@@ -286,12 +297,25 @@ class RegionTimetable:
         feeds = {k: feed for held in self._held.values() for k, feed in held.slice.feeds.items()}
         return "+".join(feeds[name].vintage for name in sorted(feeds)) or None
 
-    def _index(self, stop_key: str) -> _Index:
-        if stop_key not in self._held:
+    def hold(self, stop_keys: Iterable[str]) -> None:
+        """Read these stops in one go. A stop at a time was most of 20 s of a 50 km plan's
+        first pass in a city with a bus stop on every corner (ADR 0090)."""
+        if self._present:
+            # What could not be read is said by the board of whichever stop is asked for.
+            with suppress(LayerNotFound):
+                self._read(stop_keys)
+
+    def _read(self, stop_keys: Iterable[str]) -> None:
+        new = sorted({key for key in stop_keys if key not in self._held})
+        if new:
             from longrun.core.data.gtfs import timetable_slice
 
-            found = self._source.ask(lambda: timetable_slice(self._connection, [stop_key]))
-            self._held[stop_key] = _Index(found if found.stops else TimetableSlice())
+            found = self._source.ask(lambda: timetable_slice(self._connection, new))
+            index = _Index(found if found.stops else TimetableSlice())
+            self._held.update(dict.fromkeys(new, index))
+
+    def _index(self, stop_key: str) -> _Index:
+        self._read([stop_key])
         return self._held[stop_key]
 
     def board(

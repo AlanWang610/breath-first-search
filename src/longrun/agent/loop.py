@@ -40,7 +40,7 @@ from longrun.core.geo.gpx import haversine_m, off_line_m
 from longrun.core.geo.segments import locked_segment_ids
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon
-from longrun.core.models.measurement import FlagKind
+from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.models.plan import Observation, Plan, TradeOff
 from longrun.core.plan.arbitrate import arbitrate, in_numbers, rank_flags, score_candidate
 from longrun.core.plan.attempts import attempt, carried
@@ -58,6 +58,7 @@ from longrun.core.plan.pipeline import build_plan, record_spend, score_once
 from longrun.core.plan.refresh import standing as stands_on
 from longrun.core.plan.refresh import still_failing
 from longrun.core.plan.scratchpad import Scratchpad
+from longrun.core.plan.warnings import lengths_said
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
 from longrun.core.routing.hills import CheckedHills
@@ -119,6 +120,14 @@ THROUGH_M = MAX_MISS_M
 #: Seconds of the plan's clock that no detour may use: the cue sheet, the checks, the files,
 #: and the second or two a busy machine takes to start (ADR 0090).
 WRITE_UP_S = 15.0
+
+#: What a metre of hard-flagged road is worth in metres of way round it, once the run is past
+#: the length it may be: one. As a priority, half, because a router that is to pay one metre
+#: more to stay off a metre of road must count that metre twice (ADR 0097).
+DEAR = 0.5
+
+#: Scorers whose hard flags say that nobody can run there. A way round is then as long as it is.
+IMPASSABLE = frozenset({"closures", "legality", "gpx_verify"})
 
 #: Extra rounds a failing verification may ask for (scope 8.1 step 9).
 MAX_VERIFY_ROUNDS = 2
@@ -298,14 +307,15 @@ def plan_route(
         _note_imagery(manifest)
     matcher = None if keep_line else router
 
-    began = ctx.budget.elapsed_s
+    began, held_s = ctx.budget.elapsed_s, ctx.budget.held_s
     scored = _score(
         pad, request, ctx, start_at=start_at, router=matcher, manifest=manifest, over=over
     )
     first_line, first_locks = scored.route, list(request.locked)
     search = _Search(
-        pass_s=_repeat_cost_s(ctx.budget.elapsed_s - began, manifest, ctx.budget.held_s),
+        pass_s=_repeat_cost_s(ctx.budget.elapsed_s - began, manifest, ctx.budget.held_s - held_s),
         first_length_m=scored.route.length_m,
+        first_hard_m=_hard_ground_m(scored.results, scored.segments),
     )
 
     def settle_start() -> bool:
@@ -389,8 +399,7 @@ def plan_route(
                 manifest=manifest,
                 scored=scored,
                 candidates=[p.route for p in proposals],
-                segment_id=stretch.segment_id,
-                span=stretch.widest,
+                stretch=stretch,
                 sites=sites,
             )
             search.saw_pass((ctx.budget.elapsed_s - began) / len(proposals))
@@ -429,7 +438,7 @@ def plan_route(
     # Last, because only now is this the line the runner gets.
     cues = cues_for(scored.route, router, ctx.layers)
     record_spend(manifest, ctx.budget)
-    plan = _finish(pad, request, scored, manifest, cues, ctx)
+    plan = _finish(pad, search, request, scored, manifest, cues, ctx)
     plan = plan.model_copy(
         update={"start_choice": search.start_choice, "observations": observations}
     )
@@ -453,7 +462,13 @@ class _Stretch:
     segment_id: str
     scorer: str
     hard: bool
+    tier: Tier
     spans: list[_Span]
+
+    @property
+    def runnable(self) -> bool:
+        """Whether it is bad ground and not shut ground, so that its length can be weighed."""
+        return self.scorer not in IMPASSABLE
 
     @property
     def widest(self) -> tuple[float, float]:
@@ -479,6 +494,8 @@ class _Search:
     #: What scoring one more line costs. An estimate until a round has scored one.
     pass_s: float
     first_length_m: float
+    #: Ground with a hard flag on the line the search began from.
+    first_hard_m: float = 0.0
     timed: bool = False
     tried: list[tuple[float, float]] = field(default_factory=list)
     misses: Counter[str] = field(default_factory=Counter)
@@ -512,13 +529,17 @@ class _Search:
         return self.tries >= MAX_TRIES or sum(self.misses.values()) >= MAX_MISSES
 
     def time_for(self, budget: Budget, passes: int) -> bool:
-        """Whether that many more passes fit, with a third to spare for the write-up."""
+        """Whether that many more passes fit beside the write-up."""
         return self.passes_left(budget) >= passes
 
     def passes_left(self, budget: Budget) -> int:
         if self.pass_s <= 0 or budget.time_left_s == float("inf"):
             return MAX_TRIES
-        return int(max(0.0, budget.time_left_s - WRITE_UP_S) / (1.3 * self.pass_s))
+        # A third to spare for a machine that gets busier, once a pass has been timed. The
+        # estimate before that errs high by about as much, and a detour that runs out is set
+        # aside (`_score_in_time`), so trying the first one loses nothing.
+        spare = 1.3 if self.timed else 1.0
+        return int(max(0.0, budget.time_left_s - WRITE_UP_S) / (spare * self.pass_s))
 
 
 # --- the steps ---------------------------------------------------------------
@@ -530,7 +551,7 @@ def _repeat_cost_s(first_pass_s: float, manifest: Manifest, held_s: float = 0.0)
     A forecast or a closure feed is fetched once a plan. Counting that against every later
     pass left a 10 km run in Portland with six hard crossings, 108 s in hand and no round
     tried. A router call names a line, and the next line is new, so those stay in. `held_s` is
-    the same for the skylines, which belong to the ground and not to the line.
+    the same for the map and the skylines, which belong to the ground and not to the line.
     """
     fetched = sum(
         call.elapsed_s
@@ -834,6 +855,7 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
             segment_id=segment.id,
             scorer=flag.scorer,
             hard=flag.kind is FlagKind.HARD,
+            tier=flag.tier,
             spans=_spans(pad.segments, at, _alike(item, ranked)),
         )
     return None
@@ -906,43 +928,42 @@ def _propose(
     is longer than the runner tolerates for a complaint that is only a preference, and one
     that takes the route off its asked-for length. So does one that runs further along a
     street the runner asked to avoid, where that street could only be made dear.
+
+    Closing a dangerous road closes the short pieces of it that lead to the quiet one beside
+    it. Where that leaves nothing, or only ways past the length the run may be, the router is
+    asked once more with the road dear and open.
     """
     assert pad.route is not None
+    route = pad.route
     out: list[_Proposal] = []
     more_of_it = _runs_further_along(pad, layers)
-    for span in stretch.spans:
+
+    def ask(span: _Span, area: dict[str, Any] | None) -> None:
         pins = _pins(pad, span)
         if pins is None:
-            continue
+            return
         a, b, low, high = pins
-        between = pad.route.model_copy(update={"points": _rebased(pad.route.points[a : b + 1])})
-        areas = list(pad.policy.avoid_polygons)
-        if avoid:
-            areas.append(detour_area(pad.route, span.start_m, span.end_m))
-        try:
-            paths = router.alternatives(
-                between,
-                None,
-                k=PATHS_PER_SPAN,
-                avoid_polygons=areas,
-                custom_model=pad.policy.costing(),
-            )
-        except BudgetExceeded as exc:
-            # The line in hand is scored and is a plan. What is over is the looking.
-            search.spent = str(exc)
-            break
+        between = route.model_copy(update={"points": _rebased(route.points[a : b + 1])})
+        areas = [*pad.policy.avoid_polygons, *([] if area is None else [area])]
+        paths = router.alternatives(
+            between,
+            None,
+            k=PATHS_PER_SPAN,
+            avoid_polygons=areas,
+            custom_model=pad.policy.costing(),
+        )
         join = joiner(router, areas, pad.policy.costing())
         for path in (without_doubling(without_spurs(path), join) for path in paths):
             if not _meets(between, path):
                 continue
-            line, start_m, end_m = rejoin(pad.route, a, b, path, low_m=low, high_m=high)
+            line, start_m, end_m = rejoin(route, a, b, path, low_m=low, high_m=high)
             if _unwanted(pad, line, stretch, search) or any(
                 _same_line(line, other.route) for other in out
             ):
                 continue
             if more_of_it(line):
                 continue
-            out.append(_Proposal(line, start_m, end_m, pad.route.length_m))
+            out.append(_Proposal(line, start_m, end_m, route.length_m))
             if isinstance(router, CheckedHills) and router.held:
                 note = (
                     f"a way round km {span.start_m / 1000:.1f} was drawn without your hills "
@@ -950,7 +971,53 @@ def _propose(
                 )
                 if note not in pad.manifest.degradation:
                     pad.manifest.degradation.append(note)
+
+    try:
+        for span in stretch.spans:
+            ask(span, detour_area(route, span.start_m, span.end_m) if avoid else None)
+        roomy = any(not _too_long(pad, search, each.route.length_m) for each in out)
+        if avoid and stretch.hard and stretch.runnable and stretch.tier is Tier.SAFETY:
+            if not roomy:
+                span = stretch.spans[-1]
+                area = detour_area(route, span.start_m, span.end_m, area_id="detour_dear")
+                ask(span, {**area, "properties": {"multiply_by": DEAR}})
+    except BudgetExceeded as exc:
+        # The line in hand is scored and is a plan. What is over is the looking.
+        search.spent = str(exc)
+    # Where there is no time to score them all, it is the longest that go.
+    out.sort(
+        key=lambda each: each.route.length_m if _too_long(pad, search, each.route.length_m) else 0.0
+    )
     return out[:CANDIDATES_PER_ROUND]
+
+
+def _too_long(pad: Scratchpad, search: _Search, length_m: float) -> bool:
+    """Whether a line is past the length this run may be, and longer than the one that stands.
+
+    The length is the one the search began from, give or take the request's own tolerance: a
+    runner who hands in 10 km has said how far they mean to run. A target distance is a
+    constraint that `_unwanted` keeps.
+    """
+    return length_m > max(_most_m(pad.request, search), _total(pad))
+
+
+def _most_m(request: PlanRequest, search: _Search) -> float:
+    if request.target_distance_km:
+        return float("inf")
+    return search.first_length_m * (1.0 + request.distance_tolerance_pct / 100.0)
+
+
+def _hard_ground_m(
+    results: Iterable[ScorerResult], segments: list[Segment], tier: Tier | None = None
+) -> float:
+    """Metres of the line with a hard flag on them, of one tier or of any."""
+    flagged = {
+        flag.segment_id
+        for result in results
+        for flag in result.flags
+        if flag.kind is FlagKind.HARD and tier in (None, flag.tier)
+    }
+    return sum(segment.length_m for segment in segments if segment.id in flagged)
 
 
 def _runs_further_along(pad: Scratchpad, layers: LayerStore | None) -> Callable[[Route], bool]:
@@ -1135,8 +1202,7 @@ def _arbitrate(
     manifest: Manifest,
     scored: ScoredRoute,
     candidates: list[Route],
-    segment_id: str,
-    span: tuple[float, float],
+    stretch: _Stretch,
     sites: CallSites,
 ) -> tuple[str | None, ScoredRoute]:
     """Score the field and choose - and when the choice was close, say so on the sheet.
@@ -1144,9 +1210,13 @@ def _arbitrate(
     Returns the adopted candidate's label and its scoring, or `None` and the route as it
     stands when the original holds. A close call is settled the same way and recorded in
     `pad.trade_offs` with what was kept (ADR 0067).
+
+    One that is better and past the length this run may be has to pay for it: it takes off at
+    least as many metres of hard-flagged ground as it adds, or it is recorded and not taken.
     """
     from longrun.core.plan import leaning
 
+    segment_id, span = stretch.segment_id, stretch.widest
     total = _total(pad)
 
     def lined_up(
@@ -1159,6 +1229,8 @@ def _arbitrate(
     field: list[Candidate] = [lined_up("original", pad.results, pad.segments, total)]
     scoredby: dict[str, ScoredRoute] = {}
     unchecked: dict[str, None] = {}
+    overlong: list[tuple[str, Route, list[ScorerResult]]] = []
+    hard_m = _hard_ground_m(pad.results, pad.segments, stretch.tier)
     before = _failed_checks(scored)
     for index, candidate in enumerate(candidates):
         label = f"alternative {index + 1}"
@@ -1184,6 +1256,16 @@ def _arbitrate(
             if entry.tier_key() < field[0].tier_key():
                 unchecked.update(dict.fromkeys(silent))
             continue
+        if (
+            stretch.hard
+            and stretch.runnable
+            and _too_long(pad, search, entry.length_m)
+            and entry.tier_key() < field[0].tier_key()
+        ):
+            left_m = _hard_ground_m(pass_result.results, pass_result.segments, stretch.tier)
+            if entry.length_m - total > hard_m - left_m:
+                overlong.append((label, pass_result.route, pass_result.results))
+                continue
         scoredby[label] = pass_result
         field.append(entry)
 
@@ -1198,7 +1280,9 @@ def _arbitrate(
                 segment_id=segment_id,
                 span=span,
                 kept=("original", pad.route, pad.results),
+                passed_over=overlong,
                 flag=_worst_flag(pad, segment_id),
+                too_long=bool(overlong),
             )
         )
         return None, scored
@@ -1233,8 +1317,12 @@ def _arbitrate(
         segment_id=segment_id,
         span=span,
         kept=(kept, *lines[kept]),
-        passed_over=[(label, *each) for label, each in lines.items() if label != kept],
+        passed_over=[
+            *overlong,
+            *((label, *each) for label, each in lines.items() if label != kept),
+        ],
         flag=_worst_flag(pad, segment_id),
+        too_long=bool(overlong),
     )
     if adopted is None:
         pad.attempts.append(record)
@@ -1434,7 +1522,9 @@ def _failing_stretch(
         if pad.segments[at[0]].id in locked:
             continue
         spans = _spans(pad.segments, at[0], ids - locked)
-        return check.number, _Stretch(pad.segments[at[0]].id, "gpx_verify", True, spans[::-1])
+        return check.number, _Stretch(
+            pad.segments[at[0]].id, "gpx_verify", True, Tier.SAFETY, spans[::-1]
+        )
     return None
 
 
@@ -1477,6 +1567,7 @@ def _spot_check(
 
 def _finish(
     pad: Scratchpad,
+    search: _Search,
     request: PlanRequest,
     scored: ScoredRoute,
     manifest: Manifest,
@@ -1494,6 +1585,13 @@ def _finish(
         warnings=[
             *along_avoided(scored.route, request.avoid_names, ctx.layers),
             *said_of_drawing(pad.policy),
+            *lengths_said(
+                scored.route.length_m,
+                search.first_length_m,
+                off_m=search.first_hard_m - _hard_ground_m(scored.results, scored.segments),
+                past=scored.route.length_m > _most_m(request, search),
+                attempts=pad.attempts,
+            ),
         ],
     )
     return plan.model_copy(

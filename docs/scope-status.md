@@ -2,9 +2,9 @@
 
 A draft against `docs/long-run-planner-scope.md`, 25 December 2026. The code of **regions**
 (tasks 8 and 52) is merged. A row that says `waits: regions` waits for what it brings to be loaded: map
-data, terrain and the routers' new graphs. An older copy of **long** (task 9) came with it, and its later
-work is still to come, so `waits: long` rows are to be tried again after that. The runs below are from
-before both.
+data, terrain and the routers' new graphs. **long** (task 9) is merged too: the rows on length and time were
+measured again with it, and a row that still says `waits: long` is to be tried again. The runs below are
+from before both.
 
 Each row was judged by reading the clause and then trying it on a surface. What was tried is named by the
 runs below, or by a command, a test or a file. A state says what *this* tree does:
@@ -23,7 +23,8 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 1. **Nothing that needs a model has been run live**: reading a sentence (`plan --say`, 8.1 step 1), the
    trade-off sentence (8.4), tier-4 extraction and search (7.10), the imagery check (8.1 step 8), free chat
    (10.2). There is no API key. Each says so and falls back.
-2. **8.2, "converges in 2-3 rounds".** Not so at length. **long** measured 2 to 5 rounds, ended by the clock.
+2. **8.2, "converges in 2-3 rounds".** Not so at length. 18 runs of 20 to 100 km made 0 to 5
+   rounds, and most were ended by the clock (ADR 0090).
 3. **8.3, "hazards: hard, any".** Partly. A National Weather Service flood or red-flag Warning in force
    during the run is hard and fails check 12, and the sheet says to pick another day or place. A watch, a level
    crossing, a tunnel, a ford, a cattle grid and a windy bridge are soft by ADR 0011. That is a choice, and it
@@ -59,8 +60,8 @@ SFSJ and SF ran before this task's last commits, and with 0 improvement rounds: 
 |---|---|---|
 | A sentence becomes a verified route and a sheet | person | `plan --say` with no key says why and stops. `kc-say` replays a recorded reading |
 | A supplied GPX becomes one | met | FIX |
-| The example itself | waits: long | SFSJ kept off the street by name, but 12 of 23 scorers ran. **long** does it in 143 s with all of them. **regions** closes "South El Camino Real" and its kind too |
-| Point-to-point and loops of 20-100 km | waits: long | SF here. **long** has 18 runs of 20 to 100 km, each under 162 s |
+| The example itself | met | SFSJ kept off the street by name, but 12 of 23 scorers ran. With **long** merged it takes 138 s with all of them (ADR 0090). **regions** closes "South El Camino Real" and its kind too |
+| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). An 80 km loop in Portland comes out at 73 km, for want of a wider graph |
 | Anywhere in the United States | met | the default sources are national. A place in no region is refused, and told `longrun build-region AREA.geojson` |
 
 ## 2. Non-goals
@@ -151,8 +152,8 @@ refresh the scope sets.
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
 | 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT |
 | 6.4 Locks and pins | met | FIX, EDIT |
-| 6.4 About 3 minutes, caps on calls and tiles | waits: long | caps are in the manifest here (200 calls, 10 tiles, 180 s); keeping to them at length is **long's** |
-| 6.4 The ray-cast coarsens before time runs out | waits: long | `sun_exposure` alone took 154 s on SFSJ |
+| 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090) |
+| 6.4 The ray-cast coarsens before time runs out | test | `test_raycast.py`. No run of 20 to 100 km needed it: shade took 11 to 37 s (ADR 0090) |
 | 6.4 Snapshot pins | met | SF's manifest: OSM date, feed versions, graph |
 | 6.4 No route names the pair that failed | met | Boston to a harbour island: names the two points and why |
 
@@ -225,7 +226,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 8.1 step 1 parse | person | `kc-say` replayed; form, flags and request file need no model |
 | 8.1 step 2 history, profile, notes | met | HIST, EDIT |
 | 8.1 steps 3-5 draw, pace, score | met | BOS, FIX |
-| 8.1 step 6 alternatives, locks, 5 rounds | met | BOS and FIX tried several stretches each. Longer lines get their rounds in **long** |
+| 8.1 step 6 alternatives, locks, 5 rounds | met | BOS and FIX tried several stretches each. Longer lines get theirs too, and a way round costs no more metres than it takes off the road (ADR 0097) |
 | 8.1 step 6 conflicts put to the user | changed | ADR 0067 |
 | 8.1 step 7 sweep before the last round | met | REQ |
 | 8.1 step 8 imagery | person | built, `agent/spot_check.py` (ADR 0083), and never run with a real model; the manifest says it was skipped |

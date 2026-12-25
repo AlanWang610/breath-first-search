@@ -951,6 +951,9 @@ class _Timetable:
     def has_timetable(self) -> bool:
         return True
 
+    def hold(self, stop_keys: Any) -> None:
+        self.held = sorted(set(stop_keys))
+
     def vintage(self) -> str | None:
         return "gtfs-t@1"
 
@@ -1031,12 +1034,14 @@ def test_a_bailout_waypoint_says_when_the_next_train_leaves() -> None:
     near = Point(LON + 30 * STEP, LAT + 0.0002)
     frame = _stops_frame([_stop() | {"stop_id": "S1", "stop_key": "t:S1"}], [near])
     route = _route()
+    timetable = _Timetable()
     result = bailouts_mod.bailouts(
         route,
         _segments(route),
-        _ctx_with(_Layers(transit_stops=frame), _Timetable()),
+        _ctx_with(_Layers(transit_stops=frame), timetable),
         [MONDAY] * len(route.points),
     )
+    assert timetable.held == [key for key, *_ in timetable.asked] == ["t:S1"]
 
     (waypoint,) = result.waypoints
     assert waypoint.detail is not None and waypoint.detail.startswith("1 to Home ")

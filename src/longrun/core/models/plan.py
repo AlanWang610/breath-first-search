@@ -236,8 +236,10 @@ class Attempt(BaseModel):
     scorer: str | None = None
     reason_code: str | None = None
     #: `rerouted`: an alternative was adopted. `kept`: alternatives were scored and none was
-    #: better. `no_alternative`: the router had none to offer.
-    outcome: Literal["rerouted", "kept", "no_alternative"]
+    #: better. `too_long`: the first option was better, and adds more metres to a run already as
+    #: long as it may be than it takes off hard-flagged ground. `no_alternative`: the router had
+    #: none to offer.
+    outcome: Literal["rerouted", "kept", "too_long", "no_alternative"]
     #: Which line was kept, by its loop label.
     kept: str = "original"
     options: list[Alternative] = Field(default_factory=list)

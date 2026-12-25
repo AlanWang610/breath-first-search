@@ -457,6 +457,7 @@ def _kept_section(plan: Plan) -> list[str]:
 _OUTCOMES = {
     "rerouted": "rerouted",
     "kept": "kept the line; no alternative scored better",
+    "too_long": "kept the line; the better way round is too much longer",
     "no_alternative": "kept the line; the router had no other",
 }
 

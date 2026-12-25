@@ -242,11 +242,18 @@ def bailouts(
     unknown_service = 0
     markers: list[tuple[PlanWaypoint, _Pickup]] = []
 
-    for index, segment in enumerate(segments):
-        midpoint = midpoints[index]
-        eta = _eta_for(etas, segment, route, index)
+    reached = [_eta_for(etas, segment, route, index) for index, segment in enumerate(segments)]
+    served = [exits.nearest_served(*each) for each in zip(midpoints, reached, strict=True)]
+    if ctx.timetable is not None:
+        ctx.timetable.hold(
+            str(row["stop_key"])
+            for stop_m, _at, row, _unreadable in served
+            if row and row.get("stop_key") and stop_m is not None and stop_m <= BAILOUT_REACH_M
+        )
 
-        stop_m, stop_at, stop_row, unreadable = exits.nearest_served(midpoint, eta)
+    for index, segment in enumerate(segments):
+        midpoint, eta = midpoints[index], reached[index]
+        stop_m, stop_at, stop_row, unreadable = served[index]
         unknown_service += 1 if unreadable else 0
         road_m = _nearest_road(road_tree, midpoint)
 

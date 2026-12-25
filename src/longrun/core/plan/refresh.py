@@ -51,7 +51,13 @@ from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_di
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON
 from longrun.core.plan.pipeline import ScoredRoute, build_plan, score_once
 from longrun.core.plan.unverified import sentences, unverified_in
-from longrun.core.plan.warnings import kept_line, less_checked, said_of_the_start
+from longrun.core.plan.warnings import (
+    LONGER_SAID,
+    TOO_LONG_SAID,
+    kept_line,
+    less_checked,
+    said_of_the_start,
+)
 from longrun.core.plan.ways import ways_for, with_way_ids
 from longrun.core.scorers.evidence import unanswered
 from longrun.core.scorers.freshness import rescore_set
@@ -458,7 +464,7 @@ def rescore_plan(
     if policy is not None:
         said, notes = said_of_drawing(policy), policy.notes
     else:
-        still = (OPENED_SAID,) if edited else (OPENED_SAID, COST_SAID)
+        still = (OPENED_SAID,) if edited else (OPENED_SAID, COST_SAID, LONGER_SAID, TOO_LONG_SAID)
         said = [w for w in stored.warnings if w.startswith(still)]
         notes = [n for n in stored.manifest.degradation if n.startswith(AVOID_SAID)]
     manifest.degradation.extend(notes)

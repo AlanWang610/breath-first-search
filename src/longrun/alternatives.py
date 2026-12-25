@@ -7,8 +7,8 @@ endpoint, beside `runtime.py` for the reason that file gives: it may see `region
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -76,23 +76,29 @@ def alternatives_for(
             report=notes.append,
         )
 
-        def context(line: Route) -> AbstractContextManager[ScorerContext]:
-            return open_context(
-                route=line,
-                root=root,
-                snapshot=stored.manifest.snapshot,
-                start_at=scored_at(stored),
-                profile=stored.profile,
-                offline=offline,
-                utc_offset=stored.request.utc_offset_hours,
-                start_window=stored.request.start_window,
-                latency_budget_s=RESCORE_LATENCY_BUDGET_S,
-                cache=cache,
-            )
+        # One context, because these lines pass the same stops and the same ground: with one
+        # each, Portland's timetable was read again for every line, most of its twelve seconds.
+        with open_context(
+            route=stored.route,
+            root=root,
+            snapshot=stored.manifest.snapshot,
+            start_at=scored_at(stored),
+            profile=stored.profile,
+            offline=offline,
+            utc_offset=stored.request.utc_offset_hours,
+            start_window=stored.request.start_window,
+            cache=cache,
+            budget=Budget(latency_budget_s=RESCORE_LATENCY_BUDGET_S),
+        ) as ctx:
 
-        found = score_alternatives(
-            stored, start_m, end_m, lines, context, router=router, report=report
-        )
+            @contextmanager
+            def context(_line: Route) -> Iterator[ScorerContext]:
+                ctx.budget.restart()
+                yield ctx
+
+            found = score_alternatives(
+                stored, start_m, end_m, lines, context, router=router, report=report
+            )
         found.notes[:0] = notes
         return found
 

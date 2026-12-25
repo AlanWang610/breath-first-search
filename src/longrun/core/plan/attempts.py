@@ -49,11 +49,13 @@ def attempt(
     kept: Scored,
     passed_over: Sequence[Scored] = (),
     flag: Flag | None = None,
+    too_long: bool = False,
 ) -> Attempt:
     """One round's record, measured along the line that was kept.
 
     `span` is the flagged stretch on the line as it was. When an alternative was adopted the
     stretch is the one that replaced it, since the flagged ground may be off the line now.
+    `too_long`: the first of `passed_over` was better, and set aside for its length.
     """
     options: list[Alternative] = []
     for each in passed_over:
@@ -61,7 +63,8 @@ def attempt(
         if option is not None:
             options.append(option)
     # A router that hands back the line it was asked to improve on has offered nothing.
-    outcome: Literal["rerouted", "kept", "no_alternative"] = "kept" if options else "no_alternative"
+    outcome: Literal["rerouted", "kept", "too_long", "no_alternative"]
+    outcome = "no_alternative" if not options else "too_long" if too_long else "kept"
     start, end = span
     if kept[0] != "original":
         outcome = "rerouted"

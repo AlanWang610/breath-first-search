@@ -346,3 +346,22 @@ def test_a_service_a_plan_only_sometimes_asks_is_given_up_on_too(
         assert 1 <= len(given) <= MAX_SILENCES
         assert all(0 < each <= 60.0 for each in given), "and none waits for ever"
     assert all("ReadTimeout" in each or "ServiceDown" in each for each in reasons), reasons
+
+
+def test_a_budget_that_starts_again_remembers_who_is_silent() -> None:
+    """One context scores several lines: each has the whole clock, and a silence is met once."""
+    budget = Budget(latency_budget_s=60.0, api_calls_max=5)
+    notes = budget.degradation
+    budget.spend_api_call(5)
+    budget.note("stopped scoring")
+    budget.silences["a"] = (2, "hung")
+    budget.hung_s, budget.hung_until_s, budget.reserve_s = 31.0, 50.0, 15.0
+    budget.started_at -= 100
+
+    budget.restart()
+
+    assert budget.time_left_s > 59 and budget.latency_budget_s == 60.0
+    assert budget.api_calls_used == 0 and budget.api_calls_max == 5
+    assert budget.hung_until_s == 0.0 and budget.reserve_s == 0.0
+    assert budget.degradation is notes and not notes, "the database still writes to this list"
+    assert budget.silences == {"a": (2, "hung")} and budget.hung_s == 31.0
