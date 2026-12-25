@@ -14,9 +14,17 @@ import pytest
 
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
+from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
+from longrun.core.models.measurement import (
+    Flag,
+    FlagKind,
+    ScorerResult,
+    SegmentMeasurement,
+    Tier,
+)
 from longrun.core.models.plan import Manifest, Observation, Plan, SnapshotPins, TradeOff
 from longrun.core.models.request import PlanRequest, TimeWindow
 from longrun.core.plan.pipeline import build_plan, score_once
@@ -83,6 +91,37 @@ def test_a_plan_made_for_a_window_can_be_refreshed(tmp_path: Path) -> None:
     ).plan
     assert refreshed.request.start_time == REFRESHED_AT.time()
     assert refreshed.request.start_window is None
+
+
+def test_a_refresh_without_the_ways_keeps_the_flags_it_carries(tmp_path: Path) -> None:
+    """The line was cut again without its ways, and "gone: motorway" was said of the same line."""
+    stored = _stored_plan(tmp_path)
+    cut = segment_route(stored.route, way_ids=[1] * 7 + [2] * 14)
+    assert [s.cum_end_m for s in cut] != [s.cum_end_m for s in stored.segments]
+    legality = ScorerResult(
+        name="legality",
+        measurements=[SegmentMeasurement(segment_id=s.id) for s in cut],
+        flags=[
+            Flag(
+                scorer="legality",
+                segment_id=s.id,
+                kind=FlagKind.HARD,
+                tier=Tier.SAFETY,
+                severity=1.0,
+                reason_code="motorway",
+            )
+            for s in cut
+        ],
+    )
+    results = [legality if r.name == "legality" else r for r in stored.results]
+    out = rescore_plan(
+        stored.model_copy(update={"segments": cut, "results": results}),
+        _ctx(tmp_path, REFRESHED_AT),
+        start_at=REFRESHED_AT,
+    )
+    kept = out.plan.result("legality")
+    assert kept is not None and len(kept.flags) == len(cut)
+    assert out.delta.regrounded == ()
 
 
 def test_a_refreshed_plan_keeps_its_identity(tmp_path: Path) -> None:

@@ -235,10 +235,10 @@ def rescore_plan(
         only=wanted,
         carried=stored.results,
         carried_as_of=as_of,
-        # The stored plan's own line and its own cut of it. A refresh re-derives both from
-        # the same route, so `map_segments` finds them unchanged and every carried result
-        # keeps every measurement it had - which is what keeps a refresh what it was before
-        # M11.3. An edit moves them, and that is the case the map exists for.
+        # The stored plan's own line and its own cut of it. A refresh keeps both, so
+        # `map_segments` finds them unchanged and every carried result keeps every
+        # measurement it had, whether or not the ways answer today. An edit moves them, and
+        # that is the case the map exists for.
         carried_route=stored.route,
         carried_segments=stored.segments,
         # Terrain does not change between Tuesday and Friday, and reading a DEM this machine

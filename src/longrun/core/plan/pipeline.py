@@ -107,8 +107,8 @@ def score_once(
     and what segmentation those stored results were measured against, and `run_scorers`
     refuses to carry anything without them: a `segment_id` is positional, so across a
     geometry edit a carried measurement's id is an index into a list that no longer exists
-    (ADR 0032). A refresh passes the stored plan's own route and segments, which are the same
-    ones this pass rebuilds, so nothing moves and nothing is dropped.
+    (ADR 0032). A refresh passes the stored plan's own route and segments, and the pass keeps
+    that cut, so nothing moves and nothing is dropped.
 
     `elevations` supplies the per-point terrain heights instead of reading the DEM. A refresh
     passes the stored route's, which is both the semantically right answer - terrain does not
@@ -145,6 +145,27 @@ def score_once(
         return replace(scored, coverage=ctx.coverage)
     finally:
         ctx.coverage = outer
+
+
+def _kept_cut(
+    route: Route,
+    only: Collection[str] | None,
+    carried: Sequence[ScorerResult],
+    carried_route: Route | None,
+    carried_segments: Sequence[Segment] | None,
+) -> list[Segment] | None:
+    """The stored segments, when results are carried on a line that has not moved.
+
+    Cutting it again gives the same segments only while the same ways answer. With no ways
+    layer, or a line a router matched and this pass snapped, the cut moves, and every carried
+    flag on it is dropped: a refresh then says a motorway is gone from a line nobody changed.
+    """
+    if only is None or not carried_segments or carried_route is None:
+        return None
+    if all(result.name in only for result in carried):
+        return None
+    same = [(p.lat, p.lon) for p in route.points] == [(p.lat, p.lon) for p in carried_route.points]
+    return list(carried_segments) if same else None
 
 
 def _score_pass(
@@ -193,7 +214,8 @@ def _score_pass(
         snapped = [0.0] * len(route.points)
     else:
         match = match_ways(route, ctx)
-        segments = segment_route(route, way_ids=match.way_ids if match else None)
+        kept = _kept_cut(route, only, carried, carried_route, carried_segments)
+        segments = kept or segment_route(route, way_ids=match.way_ids if match else None)
         snapped = walkable_distances(route, ctx, match) if match is not None else None
         if match is not None:
             ctx.coverage.record(matching_coverage(match))
