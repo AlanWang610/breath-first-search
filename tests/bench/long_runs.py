@@ -121,6 +121,12 @@ RUNS: dict[str, Run] = {
     "pdx-32-loop": Run("pdxvan", 32, _loop(_PDX["psq"], 32)),
     "pdx-50-loop": Run("pdxvan", 50, _loop(_PDX["psq"], 50)),
     "pdx-80-loop": Run("pdxvan", 80, _loop(_PDX["psq"], 80)),
+    # Scope section 1's own example.
+    "bay-80-p2p": Run(
+        "bayarea",
+        80,
+        (*_at("37.7766,-122.3947", "37.3297,-121.9020"), "--avoid-name", "El Camino Real"),
+    ),
 }
 
 
