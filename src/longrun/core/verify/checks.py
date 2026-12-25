@@ -210,14 +210,27 @@ def gap_indices(route: Route) -> list[int]:
     ]
 
 
-def check_3_no_gaps(route: Route) -> CheckResult:
-    """No inter-point gap greater than 100 m."""
+def check_3_no_gaps(route: Route, locked: Sequence[LockedRange] = ()) -> CheckResult:
+    """No inter-point gap greater than 100 m.
+
+    One in a stretch the runner locked says so: no round may close it, and only they can.
+    """
     offenders = []
-    for i in range(1, len(route.points)):
+    for i in gap_indices(route):
         a, b = route.points[i - 1], route.points[i]
         gap = haversine_m(a.lat, a.lon, b.lat, b.lon)
-        if gap > MAX_POINT_GAP_M:
-            offenders.append(f"{gap:.0f} m gap between points {i - 1} and {i}")
+        said = f"{gap:.0f} m gap between points {i - 1} and {i}"
+        held = [
+            f"{lock.start_m:.0f}-{lock.end_m:.0f} m"
+            for lock in locked
+            if lock.source != "loop" and lock.holds(a.cum_dist_m, b.cum_dist_m)
+        ]
+        if held:
+            said += (
+                f", at km {a.cum_dist_m / 1000:.1f}: left open, because you locked "
+                f"{' and '.join(held)}. Unlock it to have the gap closed"
+            )
+        offenders.append(said)
     return _result(3, "no_gaps", offenders)
 
 
@@ -431,7 +444,7 @@ def check_10_locks_intact(
     offenders: list[str] = []
     for lock in locked:
         before = len(offenders)
-        moved = [s for s in spans if s.start_m < lock.end_m and s.end_m > lock.start_m]
+        moved = [s for s in spans if lock.holds(s.start_m, s.end_m)]
         if moved:
             worst = max(s.max_offset_m for s in moved)
             offenders.append(

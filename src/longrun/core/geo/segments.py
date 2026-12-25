@@ -223,13 +223,11 @@ def locked_segment_ids(segments: list[Segment], locked: list[LockedRange]) -> fr
     Overlap, not containment: a lock that covers half a segment still means the loop may
     not reroute through it, so the whole segment is excluded from the worst-N candidates.
     """
-    ids: set[str] = set()
-    for segment in segments:
-        for lock in locked:
-            if segment.cum_start_m < lock.end_m and segment.cum_end_m > lock.start_m:
-                ids.add(segment.id)
-                break
-    return frozenset(ids)
+    return frozenset(
+        segment.id
+        for segment in segments
+        if any(lock.holds(segment.cum_start_m, segment.cum_end_m) for lock in locked)
+    )
 
 
 @dataclass(frozen=True)

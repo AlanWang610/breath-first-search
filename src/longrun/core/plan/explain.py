@@ -114,7 +114,7 @@ def explain_segment(plan: Plan, segment: Segment) -> list[str]:
     if not flags and not doubts:
         lines.append("Nothing is flagged here.")
     for lock in plan.request.locked:
-        if lock.start_m < end and lock.end_m > start:
+        if lock.holds(start, end):
             who = "you" if lock.source == "user" else "the planner"
             lines.append(f"Locked by {who}{f' ({lock.reason})' if lock.reason else ''}.")
     for trade in plan.trade_offs:

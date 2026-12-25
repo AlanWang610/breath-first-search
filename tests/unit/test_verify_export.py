@@ -11,6 +11,7 @@ import json
 from datetime import date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -299,6 +300,67 @@ def test_a_gap_fails_check_three_and_names_the_points() -> None:
     failure = next(c for c in report.results if c.number == 3)
     assert failure.status == "failed"
     assert "gap between points 0 and 1" in failure.offenders[0]
+
+
+def _jumps() -> Route:
+    """1 km, a gap of 300 m, and 1 km more."""
+    at = [i * 50.0 for i in range(21)] + [1300.0 + i * 50.0 for i in range(21)]
+    return Route(
+        id="g",
+        points=[RoutePoint(lat=37.77 + m / 111_195, lon=-122.4, cum_dist_m=m) for m in at],
+    )
+
+
+def test_a_gap_is_in_the_segment_that_holds_it_and_not_in_the_one_after() -> None:
+    """The round after a failed check 3 asked about the road past the gap, and the sheet said that
+    the router had no other."""
+    from longrun.core.geo.segments import segment_route
+
+    route = _jumps()
+    segments = segment_route(route)
+    check = _check(gpx_verify(route, _request(), segments), 3)
+    [held] = [s for s in segments if s.id in check.segment_ids]
+    assert (held.cum_start_m, held.cum_end_m) == (1000.0, 1300.0)
+
+    # A point off the network is in both of the segments that share it.
+    off = [0.0] * len(route.points)
+    off[held.end_idx] = 40.0
+    check = _check(gpx_verify(route, _request(), segments, snapped_distances_m=off), 2)
+    assert check.segment_ids == [held.id, segments[held.index + 1].id]
+
+
+def test_a_gap_in_a_lock_says_whose_it_is() -> None:
+    def said(**lock: Any) -> str:
+        locked = [LockedRange.model_validate(lock)]
+        return _check(gpx_verify(_jumps(), _request(locked=locked)), 3).offenders[0]
+
+    assert "because you locked 1100-1200 m" in said(start_m=1100, end_m=1200)
+    # Beside it is not on it, and the loop's own lock is not the runner's.
+    for lock in (
+        {"start_m": 500, "end_m": 1000.0000001},
+        {"start_m": 1299.9999999, "end_m": 1500},
+        {"start_m": 1100, "end_m": 1200, "source": "loop"},
+    ):
+        assert "locked" not in said(**lock), lock
+
+
+def test_a_lock_holds_what_it_is_on_and_not_what_it_touches() -> None:
+    from longrun.core.geo.segments import locked_segment_ids, segment_route
+    from longrun.core.plan.edits import unlock_range
+
+    segments = segment_route(_route(n=60))
+    first, second, third = segments[:3]
+    for off in (-5e-12, 0.0, 5e-12, 0.05):
+        lock = LockedRange(start_m=second.cum_start_m - off, end_m=second.cum_end_m + off)
+        assert locked_segment_ids(segments, [lock]) == {second.id}, off
+        # Released to where it ends, give or take the same, there is nothing left of it.
+        kept, freed = unlock_range([lock], second.cum_start_m, second.cum_end_m)
+        assert (kept, freed) == ([], [lock]), off
+        assert unlock_range([lock], first.cum_start_m, first.cum_end_m) == ([lock], []), off
+    part = LockedRange(start_m=second.cum_end_m - 1.0, end_m=third.cum_start_m + 1.0)
+    assert locked_segment_ids(segments, [part]) == {second.id, third.id}
+    # A step shorter than the tolerance is still inside a lock it is inside.
+    assert LockedRange(start_m=0, end_m=100).holds(50.0, 50.05)
 
 
 def test_elevation_spike_fails_check_four() -> None:

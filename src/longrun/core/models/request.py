@@ -82,6 +82,12 @@ class TimeConstraints(BaseModel):
         return any((self.arrive_by, self.earliest_start, self.total_budget))
 
 
+#: Two places along a line this near each other are one place, in metres. Distances are summed
+#: from the start and rounded at the last bit, so a lock that ends where a stretch begins can say
+#: that it ends 5e-12 m into it; and one read off a sheet is given to a tenth.
+TOUCH_M = 0.1
+
+
 class LockedRange(BaseModel):
     """A stretch the loop may not reroute (scope 6.4).
 
@@ -118,6 +124,20 @@ class LockedRange(BaseModel):
         if self.end_m <= self.start_m:
             raise ValueError("locked range must have positive length")
         return self
+
+    def holds(self, start_m: float, end_m: float) -> bool:
+        """Whether some of a stretch is locked. One that only touches the lock's end is not.
+
+        The one place a lock is compared with a stretch (ADR 0123): with bare `<` a lock left by
+        the round before held the gap that begins where it ends, and nobody was asked to close it.
+        """
+        if end_m - start_m <= 2 * TOUCH_M:
+            return self.start_m < (start_m + end_m) / 2.0 < self.end_m
+        return min(self.end_m, end_m) - max(self.start_m, start_m) > TOUCH_M
+
+    def covers(self, at_m: float) -> bool:
+        """Whether a place is in the lock, either end included."""
+        return self.start_m - TOUCH_M <= at_m <= self.end_m + TOUCH_M
 
 
 class PlanRequest(BaseModel):

@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.geo.follow import Track
 from longrun.core.geo.gpx import haversine_m, joined
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
-from longrun.core.models.request import LockedRange, LockSource, PlanRequest
+from longrun.core.models.request import TOUCH_M, LockedRange, LockSource, PlanRequest
 from longrun.core.routing.base import NoRouteError
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -110,15 +110,15 @@ def unlock_range(
     freed: list[LockedRange] = []
     for lock in locked:
         selected = source is None or lock.source == source
-        if not selected or lock.end_m <= start_m or lock.start_m >= end_m:
+        if not selected or not lock.holds(start_m, end_m):
             kept.append(lock)
             continue
         freed.append(lock)
         # Up to two survivors: the head before the released range and the tail after it.
         # Both, for a lock the range falls strictly inside.
-        if lock.start_m < start_m:
+        if lock.start_m < start_m - TOUCH_M:
             kept.append(lock.model_copy(update={"end_m": start_m}))
-        if lock.end_m > end_m:
+        if lock.end_m > end_m + TOUCH_M:
             kept.append(lock.model_copy(update={"start_m": end_m}))
     return kept, freed
 
@@ -269,7 +269,7 @@ def _marks(request: PlanRequest, line: Route) -> list[tuple[float, LatLon]]:
     """The vias and the pins of every lock, each at its distance along `line`, in order."""
     marks = _via_marks(line, request.via)
     for lock in request.locked:
-        inside = [p for p in line.points if lock.start_m <= p.cum_dist_m <= lock.end_m]
+        inside = [p for p in line.points if lock.covers(p.cum_dist_m)]
         due = lock.start_m
         for point in inside:
             if point.cum_dist_m >= due or point is inside[-1]:

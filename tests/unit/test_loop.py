@@ -16,6 +16,7 @@ The four properties that matter, and what each prevents:
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import replace
 from datetime import datetime
@@ -41,7 +42,7 @@ from longrun.core.models.measurement import (
     SegmentMeasurement,
     Tier,
 )
-from longrun.core.models.plan import Observation, Plan
+from longrun.core.models.plan import Attempt, Observation, Plan
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.lengths import (
     LONGER_SAID,
@@ -59,8 +60,8 @@ from longrun.core.preferences.store import load_defaults
 
 START = datetime(2026, 3, 15, 7, 30)
 
-#: The latitude `_route` runs along.
-STREET = 37.7749
+#: The latitude `_route` runs along, and the longitude it starts at.
+STREET, LON0 = 37.7749, -122.4194
 
 
 def _route(route_id: str = "r", n: int = 251) -> Route:
@@ -2840,3 +2841,286 @@ def test_a_check_is_not_mended_by_more_closed_ground_in_one_place(
     _checked_too(monkeypatch, private_under_m=2_000)
     outcome = _verified(tmp_path, _OnlyFor(1_500, lambda start, end: end - start > 1_000))
     assert outcome.scratchpad.round == 0 and _shut_left(outcome) == 5
+
+
+# --- what a lock holds, and whose turn it is (ADR 0123) ---------------------------
+
+
+class _RoundOrAcross(StubRouter):
+    """A block to the north round what is closed. Along the road where nothing is, or `off` it."""
+
+    def __init__(self, *, off: float = 0.0) -> None:
+        super().__init__()
+        self.off = off
+
+    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
+        if kw.get("avoid_polygons"):
+            return super().alternatives(gpx, around, k, **kw)
+        self.asked += 1
+        a, b = gpx.points[0], gpx.points[-1]
+        steps = max(2, int(gpx.length_m / 50))
+        lons = [a.lon + (b.lon - a.lon) * i / steps for i in range(steps + 1)]
+        return [
+            Route(
+                id="road",
+                points=normalize(
+                    [
+                        (a.lat if lon in (a.lon, b.lon) else a.lat + self.off, lon, None)
+                        for lon in lons
+                    ]
+                ),
+            )
+        ]
+
+
+def _line_with_gaps(wave: float, *cut: range) -> Route:
+    """A street of points 44 m apart, give or take a `wave`, with some of them missing."""
+    left = [i for i in range(400) if not any(i in each for each in cut)]
+    return Route(
+        id="r",
+        points=normalize(
+            [(STREET, LON0 + i * 0.0005 + 1e-5 * math.sin(i * wave), None) for i in left]
+        ),
+    )
+
+
+def _really_checked(
+    monkeypatch: pytest.MonkeyPatch, *, bad: tuple[float, float] = (1.0, 1.0), silent: str = ""
+) -> None:
+    """The checks as they are, and a street flagged between two longitudes. `silent` is a scorer
+    with an answer for the street alone."""
+    from longrun.core.verify.runner import gpx_verify
+
+    def fake(route: Route, request: Any, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        on_it = [s for s in made.segments if _on_the_street(route, s)]
+        flags = [
+            _flag(s.id) for s in on_it if bad[0] <= route.points[s.start_idx].lon - LON0 <= bad[1]
+        ]
+        rows = [SegmentMeasurement(segment_id=s.id, values={"m": 1.0}) for s in made.segments]
+        results = [ScorerResult(name="segment_hostility", flags=flags, measurements=rows)]
+        if silent and len(route.points) == silent_at:
+            results.append(ScorerResult(name=silent, measurements=rows))
+        report = gpx_verify(route, request, made.segments)
+        report = report.model_copy(update={"results": [c for c in report.results if c.number == 3]})
+        return replace(made, results=results, verify=report)
+
+    silent_at = len(_line_with_gaps(0.0, range(200, 206)).points)
+    monkeypatch.setattr(loop, "score_once", fake)
+
+
+def test_a_lock_that_ends_where_a_gap_begins_does_not_hold_the_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The way round the road before a gap was locked to 5e-12 m past where the gap begins, so
+    the gap was locked too: the round asked about the road after it, and the sheet said that the
+    router had no other. In Kansas City, on a line with two of them."""
+    from longrun.core.verify.checks import gap_indices
+
+    _really_checked(monkeypatch, bad=(0.070, 0.0975))
+    past: list[float] = []
+    for wave in (17, 20, 22, 24, 29, 36):
+        line = _line_with_gaps(1 + wave / 7, range(200, 206), range(300, 306))
+        assert len(gap_indices(line)) == 2
+        seen: list[Any] = []
+        real = loop._failing_stretch
+
+        def watch(pad: Any, *args: Any, seen: Any = seen, real: Any = real) -> Any:
+            seen.append((pad.route, list(pad.locked)))
+            return real(pad, *args)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(loop, "_failing_stretch", watch)
+            outcome = plan_route(
+                _request(), _ctx(tmp_path), start_at=START, route=line, router=_RoundOrAcross()
+            )
+        route, locks = seen[0]
+        begins = route.points[gap_indices(route)[0] - 1].cum_dist_m
+        [beside] = [lock.end_m for lock in locks if abs(lock.end_m - begins) < 1.0]
+        past.append(beside - begins)
+        assert outcome.plan is not None and gap_indices(outcome.plan.route) == [], wave
+    assert 0 < max(past) < 1e-6, "no lock here ends a rounding past the gap, so nothing was tried"
+
+
+def test_a_wall_a_hair_off_its_point_is_at_its_point() -> None:
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.models.request import LockedRange
+
+    hair = 5e-12 * 1e3
+    pad = Scratchpad(plan_id="p", request=_request(), route=_route())
+    assert pad.route is not None
+    for off in (-hair, 0.0, hair):
+        pad.locked = [
+            LockedRange(start_m=8_000.0, end_m=10_000.0 + off),
+            LockedRange(start_m=11_000.0 + off, end_m=12_000.0),
+        ]
+        pins = loop._pins(pad, loop._Span(10_000.0, 11_000.0))
+        assert pins is not None and pins[:2] == (100, 110), off
+        # A point to pass at either end of the stretch is no more inside it.
+        pad.locked = []
+        ends = [LatLon(lat=STREET, lon=pad.route.points[i].lon) for i in (100, 110)]
+        pad.request = _request().model_copy(update={"via": ends})
+        pins = loop._pins(pad, loop._Span(10_000.0 - off, 11_000.0 + off))
+        assert pins is not None and pins[:2] == (100, 110), off
+        pad.request = _request()
+    # Inside it, one still is.
+    pad.locked = [LockedRange(start_m=10_400.0, end_m=10_600.0)]
+    assert loop._pins(pad, loop._Span(10_000.0, 11_000.0)) is None
+
+
+def test_a_lock_beside_what_was_replaced_does_not_grow_over_it() -> None:
+    """A lock of the runner's that ended a rounding past the pin was carried to the far end of
+    the detour, and one that began a rounding before the other pin to its beginning."""
+    from longrun.core.models.request import LockedRange
+
+    for off in (-5e-9, 0.0, 5e-9):
+        pad = Scratchpad(plan_id="p", request=_request(), route=_route())
+        pad.locked = [
+            LockedRange(start_m=8_000.0, end_m=10_000.0 + off),
+            LockedRange(start_m=13_000.0 + off, end_m=14_000.0),
+        ]
+        taken = loop._Proposal(_route(), 10_000.0, 13_000.0, before_m=24_500.0)
+        loop._settle(pad, loop._Search(pass_s=1.0, first_length_m=24_500.0), taken, "why")
+        ends = [(round(k.start_m, 3), round(k.end_m, 3)) for k in pad.locked]
+        assert ends == [(8_000, 10_000), (13_500, 14_500), (10_000, 13_500)], off
+
+
+def test_a_gap_the_runner_locked_spends_no_round_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.core.models.request import LockedRange
+
+    _really_checked(monkeypatch)
+    # Over a part of the gap, which is at 8.8 to 9.1 km.
+    lock = LockedRange(start_m=8_900.0, end_m=9_000.0)
+    router = _RoundOrAcross()
+    outcome = plan_route(
+        _request().model_copy(update={"locked": [lock]}),
+        _ctx(tmp_path),
+        start_at=START,
+        route=_line_with_gaps(0.0, range(200, 206)),
+        router=router,
+    )
+    assert outcome.plan is not None and router.asked == 0 and outcome.plan.attempts == []
+    sheet = render_markdown(outcome.plan)
+    assert "at km 8.7: left open, because you locked 8900-9000 m" in sheet
+    assert "Unlock it to have the gap closed" in sheet
+
+
+def test_a_lock_on_a_gap_is_named_where_the_rounds_have_moved_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each round is checked before the locks are moved onto its line, so what is said at the end
+    is of the line the runner gets."""
+    from longrun.core.models.request import LockedRange
+
+    _really_checked(monkeypatch, bad=(0.020, 0.030))
+    line = _line_with_gaps(0.0, range(200, 206))
+    lock = LockedRange(start_m=8_900.0, end_m=9_000.0)
+    outcome = plan_route(
+        _request().model_copy(update={"locked": [lock]}),
+        _ctx(tmp_path),
+        start_at=START,
+        route=line,
+        router=_RoundOrAcross(),
+    )
+    assert outcome.plan is not None and outcome.scratchpad.round >= 1
+    grew = outcome.plan.route.length_m - line.length_m
+    assert grew > 50
+    [held] = [k for k in outcome.plan.request.locked if k.source == "user"]
+    [three] = [c for c in outcome.plan.verify.results if c.number == 3]  # type: ignore[union-attr]
+    assert f"you locked {held.start_m:.0f}-{held.end_m:.0f} m" in three.offenders[0]
+    assert held.start_m == pytest.approx(8_900 + grew, abs=0.1)
+
+
+def test_a_timetable_gap_leaves_no_gap_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0090's rule for closed ground, for a line nobody can follow: Kansas City's bus calendar
+    began a week after the run, and a gap of 281 m was left for it."""
+    from longrun.core.verify.checks import gap_indices
+
+    for scorer, left in (("transit", 0), ("heat_stress", 1)):
+        _really_checked(monkeypatch, silent=scorer)
+        outcome = plan_route(
+            _request(),
+            _ctx(tmp_path),
+            start_at=START,
+            route=_line_with_gaps(0.0, range(200, 206)),
+            router=_RoundOrAcross(off=0.0005),
+        )
+        assert outcome.plan is not None
+        assert len(gap_indices(outcome.plan.route)) == left, scorer
+        # A way that was found and could not be checked is not "the router had no other".
+        [tried] = outcome.plan.attempts
+        assert tried.outcome == ("kept" if left else "rerouted")
+
+
+def _fails_at(monkeypatch: pytest.MonkeyPatch, **places: tuple[int, ...]) -> None:
+    """Lines that fail check N in these kilometres, whatever is done about it."""
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        checks = [
+            CheckResult(
+                number=int(number.removeprefix("c")),
+                name=number,
+                status="failed",
+                segment_ids=[made.segments[i].id for i in at],
+            )
+            for number, at in places.items()
+        ]
+        return replace(made, verify=VerifyReport(results=checks))
+
+    monkeypatch.setattr(loop, "score_once", fake)
+
+
+class _NoWay(StubRouter):
+    def alternatives(self, gpx: Route, *args: Any, **kw: Any) -> list[Route]:
+        return []
+
+
+@pytest.mark.parametrize(
+    ("places", "turns"),
+    [
+        # Four places with no way off them, and a gap that was never asked about.
+        ({"c3": (20,), "c5": (2, 5, 8, 11, 14)}, ["c5", "c5", "c5", "c5", "c3"]),
+        (
+            {"c2": (18,), "c3": (20,), "c5": (2, 5, 8), "c6": (11, 14), "c8": (23,)},
+            ["c5", "c6", "c2", "c3", "c8"],
+        ),
+        ({"c5": (2, 5, 8, 11, 14)}, ["c5"] * 5),
+        ({"c2": (2, 5, 8, 11, 14), "c3": (20,)}, ["c2"] * 4 + ["c3"]),
+    ],
+)
+def test_every_kind_of_failure_has_a_round(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    places: dict[str, tuple[int, ...]],
+    turns: list[str],
+) -> None:
+    _fails_at(monkeypatch, **places)
+    outcome = _verified(tmp_path, _NoWay())
+    assert outcome.plan is not None
+    assert [a.reason_code for a in outcome.plan.attempts] == turns
+
+
+def test_a_gap_nobody_had_time_for_is_on_the_sheet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _really_checked(monkeypatch)
+    monkeypatch.setattr(loop._Search, "time_for", lambda *a: False)
+    monkeypatch.setattr(loop, "MAX_MISSES", 0)
+    line = _line_with_gaps(0.0, range(200, 206))
+    outcome = plan_route(
+        _request(), _ctx(tmp_path), start_at=START, route=line, router=_RoundOrAcross()
+    )
+    assert outcome.plan is not None
+    # Something else was tried, or the sheet says that nothing was and stops there.
+    other = Attempt(round=1, segment_id="s00001", outcome="no_alternative")
+    sheet = render_markdown(outcome.plan.model_copy(update={"attempts": [other]}))
+    assert (
+        "**Gaps in the line with no way across looked for**, at km 8.7: the time left would not "
+        "score another candidate."
+    ) in sheet
