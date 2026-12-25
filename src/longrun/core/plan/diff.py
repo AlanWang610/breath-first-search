@@ -25,7 +25,7 @@ and it needs two plans, because a GPX file carries no scores.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -34,7 +34,7 @@ import shapely
 
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import Route, Segment
-from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+from longrun.core.models.measurement import FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import ScoreDelta
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -195,6 +195,32 @@ def place_along(route: Route, lat: float, lon: float, near_m: float) -> float | 
     return min(found, key=lambda at: abs(at - near_m)) if found else None
 
 
+def scored(result: ScorerResult | None) -> bool:
+    """Whether a scorer measured anything, so that no flags means it found nothing.
+
+    A scorer out of time or without its layer leaves an empty result, and one whose every
+    source was down can leave zeros with every coverage entry unchecked. Neither is a clear
+    route, and a comparison that took them for one said the hazards had gone.
+    """
+    if result is None or not (result.measurements or result.flags):
+        return False
+    if result.flags or not result.coverage:
+        return True
+    return any(entry.checked for entry in result.coverage)
+
+
+def _went_silent(was: ScorerResult, now: ScorerResult) -> tuple[str, ...]:
+    """What answered `was` and was asked by `now` without an answer, named."""
+    answered = {(e.source, e.kind, e.jurisdiction) for e in was.coverage if e.checked}
+    again = {(e.source, e.kind, e.jurisdiction) for e in now.coverage if e.checked}
+    silent = (
+        e
+        for e in now.coverage
+        if (e.source, e.kind, e.jurisdiction) in answered - again and not e.checked
+    )
+    return tuple(dict.fromkeys(e.jurisdiction or e.source for e in silent))
+
+
 @dataclass(frozen=True)
 class ScorerDelta:
     """One scorer's flags, before and after a re-scoring."""
@@ -212,15 +238,38 @@ class ScorerDelta:
     #: Reason codes flagged after and not before, and vice versa.
     appeared: tuple[str, ...] = ()
     resolved: tuple[str, ...] = ()
+    #: Which scoring did not measure this at all: `before`, `after`, `both`, or neither.
+    unscored: str = ""
+    #: Sources that answered before and were asked again without an answer. A flag missing
+    #: after that is not known to be gone.
+    silent: tuple[str, ...] = ()
+
+    @property
+    def compared(self) -> bool:
+        return not self.unscored
 
     @property
     def moved(self) -> bool:
+        return self.compared and self._differs
+
+    @property
+    def _differs(self) -> bool:
         return bool(self.appeared or self.resolved) or (
             self.hard_before,
             self.soft_before,
         ) != (self.hard_after, self.soft_after)
 
     def line(self) -> str:
+        if self.unscored == "both":
+            return f"{self.name}: not scored either time"
+        if self.unscored == "after":
+            had = self.hard_before + self.soft_before
+            tail = f", so its {had} flag(s) may still be there" if had else ""
+            return f"{self.name}: not scored the second time{tail}"
+        if self.unscored:
+            now = f"{self.hard_after} hard, {self.soft_after} soft"
+            found = f" ({', '.join(self.appeared)})" if self.appeared else ""
+            return f"{self.name}: not scored the first time; now {now}{found}"
         parts: list[str] = []
         if self.hard_after != self.hard_before:
             parts.append(f"{self.hard_after - self.hard_before:+d} hard")
@@ -229,7 +278,10 @@ class ScorerDelta:
         if self.appeared:
             parts.append(f"new: {', '.join(self.appeared)}")
         if self.resolved:
-            parts.append(f"gone: {', '.join(self.resolved)}")
+            word = "not seen again" if self.silent else "gone"
+            parts.append(f"{word}: {', '.join(self.resolved)}")
+        if self.silent and parts:
+            parts.append(f"no answer this time from {', '.join(self.silent)}")
         return f"{self.name}: {'; '.join(parts) if parts else 'unchanged'}"
 
 
@@ -245,9 +297,25 @@ class ResultDiff:
 
     def summary(self) -> str:
         moved = self.moved
-        if not moved:
-            return "no scorer changed its flags"
-        return f"{len(moved)} scorer(s) changed: " + "; ".join(d.line() for d in moved)
+        said = (
+            f"{len(moved)} scorer(s) changed: " + "; ".join(d.line() for d in moved)
+            if moved
+            else "no scorer changed its flags"
+        )
+        apart = [d for d in self.scorers if not d.compared]
+        neither = [d.name for d in apart if d.unscored == "both"]
+        out = [said, *(d.line() for d in apart if d.unscored != "both")]
+        if neither:
+            out.append(f"not scored either time: {', '.join(neither)}")
+        return "; ".join(out)
+
+
+_UNSCORED = {
+    (True, True): "",
+    (False, True): "before",
+    (True, False): "after",
+    (False, False): "both",
+}
 
 
 def result_diff(before: Sequence[ScorerResult], after: Sequence[ScorerResult]) -> ResultDiff:
@@ -282,20 +350,45 @@ def result_diff(before: Sequence[ScorerResult], after: Sequence[ScorerResult]) -
                 soft_after=_count(now, FlagKind.SOFT),
                 appeared=tuple(sorted(codes_after - codes_before)),
                 resolved=tuple(sorted(codes_before - codes_after)),
+                unscored=_UNSCORED[scored(was), scored(now)],
+                silent=_went_silent(was, now) if was and now else (),
             )
         )
     return ResultDiff(scorers=tuple(deltas))
 
 
-def score_deltas(kept: Sequence[Flag], option: Sequence[Flag]) -> list[ScoreDelta]:
+def not_compared(kept: Sequence[ScorerResult], option: Sequence[ScorerResult]) -> list[str]:
+    """Scorers that measured one of two lines and not the other.
+
+    One that measured neither is not news about the difference: the coverage section has it.
+    Unless that is all of them, when nothing at all was compared.
+    """
+    a, b = ({r.name for r in results if scored(r)} for results in (kept, option))
+    named = dict.fromkeys(r.name for results in (kept, option) for r in results)
+    return [name for name in named if (name in a) != (name in b) or not a & b]
+
+
+def score_deltas(
+    kept: Sequence[ScorerResult],
+    option: Sequence[ScorerResult],
+    *,
+    kept_on: Collection[str] | None = None,
+    option_on: Collection[str] | None = None,
+) -> list[ScoreDelta]:
     """What `option` flags differently from `kept`, per scorer and tier: option minus kept.
+
+    Only scorers that measured both lines: one that never ran flags nothing, and its silence
+    is not a safer road. `kept_on` and `option_on` keep to those segments.
 
     Only what moved. Most important tier first, then by scorer, so the first line is the one
     arbitration would have read first (scope 8.4).
     """
+    apart = set(not_compared(kept, option))
     totals: dict[tuple[Tier, str], list[float]] = {}
-    for sign, flags in ((-1, kept), (1, option)):
-        for flag in flags:
+    for sign, results, on in ((-1, kept, kept_on), (1, option, option_on)):
+        for flag in (f for r in results if r.name not in apart for f in r.flags):
+            if on is not None and flag.segment_id not in on:
+                continue
             total = totals.setdefault((flag.tier, flag.scorer), [0, 0, 0.0])
             total[0 if flag.kind is FlagKind.HARD else 1] += sign
             total[2] += sign * flag.severity
@@ -324,13 +417,16 @@ class SpanDelta:
     b_end_m: float
     max_offset_m: float
     scores: tuple[ScoreDelta, ...] = ()
+    #: Whether every scorer measured both plans, so that silence means no difference.
+    complete: bool = True
 
     @property
     def length_delta_m(self) -> float:
         return (self.b_end_m - self.b_start_m) - (self.end_m - self.start_m)
 
     def line(self) -> str:
-        scores = "; ".join(delta.line() for delta in self.scores) or "no scorer differs"
+        same = "no scorer differs" if self.complete else "no scorer that ran on both differs"
+        scores = "; ".join(delta.line() for delta in self.scores) or same
         return (
             f"{self.start_m / 1000:.2f}-{self.end_m / 1000:.2f} km "
             f"({self.length_delta_m:+.0f} m, up to {self.max_offset_m:.0f} m apart): {scores}"
@@ -356,6 +452,7 @@ class PlanDiff:
 def plan_diff(a: Plan, b: Plan) -> PlanDiff:
     """Scope 7.8's `route_diff` in full: "geometry plus per-difference score deltas"."""
     geometry, pairs = _compared(a.route, b.route, SAME_LINE_M)
+    complete = not not_compared(a.results, b.results)
     return PlanDiff(
         geometry=geometry,
         results=result_diff(a.results, b.results),
@@ -366,8 +463,14 @@ def plan_diff(a: Plan, b: Plan) -> PlanDiff:
                 b_start_m=b_start,
                 b_end_m=b_end,
                 max_offset_m=offset,
+                complete=complete,
                 scores=tuple(
-                    score_deltas(_flags_within(a, start, end), _flags_within(b, b_start, b_end))
+                    score_deltas(
+                        a.results,
+                        b.results,
+                        kept_on=_ids_within(a, start, end),
+                        option_on=_ids_within(b, b_start, b_end),
+                    )
                 ),
             )
             for start, end, b_start, b_end, offset, _ in pairs
@@ -413,9 +516,8 @@ def _across(route: Route, other: Route, at_m: float, near_m: float) -> float:
     return 0.0 if at_m < route.length_m / 2 else other.length_m
 
 
-def _flags_within(plan: Plan, start_m: float, end_m: float) -> list[Flag]:
-    ids = {s.id for s in plan.segments if _overlaps(s, start_m, end_m)}
-    return [flag for result in plan.results for flag in result.flags if flag.segment_id in ids]
+def _ids_within(plan: Plan, start_m: float, end_m: float) -> set[str]:
+    return {s.id for s in plan.segments if _overlaps(s, start_m, end_m)}
 
 
 def _overlaps(segment: Segment, start_m: float, end_m: float) -> bool:
@@ -435,9 +537,11 @@ __all__ = [
     "RouteDiff",
     "ScorerDelta",
     "SpanDelta",
+    "not_compared",
     "place_along",
     "plan_diff",
     "result_diff",
     "route_diff",
     "score_deltas",
+    "scored",
 ]

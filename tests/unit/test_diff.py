@@ -12,11 +12,25 @@ from pathlib import Path
 
 import pytest
 
+from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import Route, RoutePoint
-from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+from longrun.core.models.measurement import (
+    Flag,
+    FlagKind,
+    ScorerResult,
+    SegmentMeasurement,
+    Tier,
+)
 from longrun.core.models.plan import Plan
 from longrun.core.models.request import PlanRequest
-from longrun.core.plan.diff import SAME_LINE_M, plan_diff, result_diff, route_diff
+from longrun.core.plan.diff import (
+    SAME_LINE_M,
+    not_compared,
+    plan_diff,
+    result_diff,
+    route_diff,
+    score_deltas,
+)
 
 MEASURED_AT = datetime(2026, 3, 15, 7, 30)
 
@@ -39,6 +53,19 @@ def _flag(code: str, kind: FlagKind = FlagKind.SOFT, segment: str = "s0") -> Fla
         tier=Tier.SAFETY,
         severity=1.0,
         reason_code=code,
+    )
+
+
+def _ran(name: str, *flags: Flag, silent: str | None = None, spoke: str = "City") -> ScorerResult:
+    """A scorer that measured something. `silent` names a jurisdiction that did not answer."""
+    asked = [CoverageEntry(source=name, kind=name, checked=True, jurisdiction=spoke)]
+    if silent:
+        asked.append(CoverageEntry(source=name, kind=name, checked=False, jurisdiction=silent))
+    return ScorerResult(
+        name=name,
+        measurements=[SegmentMeasurement(segment_id="s0", values={"found": len(flags)})],
+        flags=list(flags),
+        coverage=asked,
     )
 
 
@@ -79,7 +106,7 @@ def _plan(route: Route, *flags: Flag) -> Plan:
         request=PlanRequest(mode="repair", date=MEASURED_AT.date(), start_time=MEASURED_AT.time()),
         route=route,
         segments=segment_route(route, max_len_m=100.0),
-        results=[ScorerResult(name="closures", flags=list(flags))],
+        results=[_ran("closures", *flags)],
     )
 
 
@@ -172,8 +199,8 @@ def test_the_diff_command_reads_plans_and_says_when_it_only_has_lines(tmp_path: 
 def test_a_closure_that_appeared_since_the_plan_was_made_is_named() -> None:
     """The reason a refresh reports anything at all: ADR 0013 lets closures hard-fail, so a
     new one is the single most important thing a refresh can tell you."""
-    before = [ScorerResult(name="closures")]
-    after = [ScorerResult(name="closures", flags=[_flag("road_closed", FlagKind.HARD)])]
+    before = [_ran("closures")]
+    after = [_ran("closures", _flag("road_closed", FlagKind.HARD))]
 
     delta = result_diff(before, after).scorers[0]
     assert delta.appeared == ("road_closed",)
@@ -184,8 +211,8 @@ def test_a_closure_that_appeared_since_the_plan_was_made_is_named() -> None:
 
 
 def test_a_closure_that_has_gone_is_named_too() -> None:
-    before = [ScorerResult(name="closures", flags=[_flag("road_closed", FlagKind.HARD)])]
-    after = [ScorerResult(name="closures")]
+    before = [_ran("closures", _flag("road_closed", FlagKind.HARD))]
+    after = [_ran("closures")]
 
     delta = result_diff(before, after).scorers[0]
     assert delta.resolved == ("road_closed",)
@@ -220,13 +247,57 @@ def test_a_scorer_that_stopped_reporting_is_not_dropped_from_the_diff() -> None:
     before = [ScorerResult(name="closures", flags=[_flag("road_closed")])]
     after: list[ScorerResult] = []
 
-    names = [d.name for d in result_diff(before, after).scorers]
-    assert names == ["closures"]
-    assert result_diff(before, after).scorers[0].resolved == ("road_closed",)
+    diff = result_diff(before, after)
+    assert [d.name for d in diff.scorers] == ["closures"]
+    assert "closures: not scored the second time, so its 1 flag(s) may still be" in diff.summary()
+
+
+@pytest.mark.parametrize(
+    "stopped",
+    [
+        ScorerResult(name="closures"),
+        ScorerResult(
+            name="closures",
+            measurements=[SegmentMeasurement(segment_id="s0", values={"closures": 0})],
+            coverage=[CoverageEntry(source="closures", kind="closures", checked=False)],
+        ),
+    ],
+    ids=["empty", "every source down"],
+)
+def test_a_scorer_that_did_not_run_has_not_cleared_the_road(stopped: ScorerResult) -> None:
+    """An empty result has no flags, and so does a clear road. The diff called both "gone"."""
+    closed = _ran("closures", _flag("road_closed", FlagKind.HARD))
+    after = result_diff([closed], [stopped])
+    assert after.moved == ()
+    assert "gone" not in after.summary() and "not scored the second time" in after.summary()
+
+    before = result_diff([stopped], [closed]).summary()
+    assert "not scored the first time; now 1 hard, 0 soft (road_closed)" in before
+    assert result_diff([stopped], [stopped]).summary().endswith("not scored either time: closures")
+
+    assert score_deltas([closed], [stopped]) == [] == score_deltas([stopped], [closed])
+    assert not_compared([closed], [stopped]) == ["closures"]
+    assert not_compared([closed], [closed]) == []
+
+
+def test_a_flag_missing_because_one_source_went_quiet_is_not_called_gone() -> None:
+    was = _ran("closures", _flag("road_closed"), spoke="County")
+    now = _ran("closures", silent="County")
+    line = result_diff([was], [now]).scorers[0].line()
+    assert "not seen again: road_closed" in line and "gone" not in line
+    assert "no answer this time from County" in line
+
+
+def test_a_place_in_a_diff_does_not_call_an_unscored_plan_the_same() -> None:
+    plan = _plan(_route(points=31), _flag("closed", FlagKind.HARD, "s00008"))
+    blank = _plan(_bent(6, 12)).model_copy(update={"results": [ScorerResult(name="closures")]})
+    lines = plan_diff(plan, blank).lines()
+    assert "no scorer that ran on both differs" in lines[1]
+    assert not any("-1 hard" in line for line in lines)
 
 
 def test_an_unchanged_scoring_says_so_once_rather_than_twenty_one_times() -> None:
-    results = [ScorerResult(name=name) for name in ("legality", "closures", "lighting")]
+    results = [_ran(name) for name in ("legality", "closures", "lighting")]
     diff = result_diff(results, results)
     assert diff.moved == ()
     assert diff.summary() == "no scorer changed its flags"

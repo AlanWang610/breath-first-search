@@ -187,6 +187,17 @@ class Alternative(BaseModel):
     #: Metres longer (or shorter) than the line that was kept.
     length_delta_m: float = 0.0
     score_deltas: list[ScoreDelta] = Field(default_factory=list)
+    #: Scorers that did not measure both lines, so `score_deltas` says nothing about them.
+    not_compared: list[str] = Field(default_factory=list)
+
+    @property
+    def difference(self) -> str:
+        """What the scorers said of it against the line kept, on one line."""
+        said = "; ".join(d.line() for d in self.score_deltas)
+        if not self.not_compared:
+            return said or "no scorer differs"
+        missing = f"not scored on both lines: {', '.join(self.not_compared)}"
+        return f"{said}; {missing}" if said else missing
 
 
 class Attempt(BaseModel):
