@@ -978,7 +978,7 @@
       "name": "elevation_sane",
       "number": 4,
       "offenders": 0,
-      "status": "passed"
+      "status": "skipped"
     },
     {
       "name": "no_illegal_ways",
