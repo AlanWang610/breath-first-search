@@ -174,6 +174,8 @@ def region_database(root: Path, *, offline: bool) -> Iterator[Any | None]:
         return
     import psycopg
 
+    from longrun.core.data.live import STATEMENT_LIMIT_S
+
     try:
         connection = psycopg.connect(
             dsn_from_env(),
@@ -184,7 +186,8 @@ def region_database(root: Path, *, offline: bool) -> Iterator[Any | None]:
             keepalives_idle=10,
             keepalives_interval=5,
             keepalives_count=3,
-            options="-c default_transaction_read_only=on",
+            options="-c default_transaction_read_only=on "
+            f"-c statement_timeout={STATEMENT_LIMIT_S * 1000:.0f}",
         )
     except psycopg.OperationalError:
         yield None
@@ -220,7 +223,8 @@ def pin_snapshot(
         from longrun.core.data.live import RegionSource, pin_region
 
         try:
-            return RegionSource(region).ask(lambda: pin_region(snapshot, connection, region))
+            source = RegionSource(region, connection=connection)
+            return source.ask(lambda: pin_region(snapshot, connection, region))
         except LayerNotFound:
             # Said on the sheet by `_layers_for`, which asks the same database.
             return snapshot
@@ -242,7 +246,7 @@ def _layers_for(
         if connection is not None and region is not None:
             from longrun.core.data.live import RegionLayerStore, RegionSource, RegionTimetable
 
-            source = RegionSource(region, budget.degradation.append)
+            source = RegionSource(region, budget.degradation.append, connection)
             layers = RegionLayerStore(connection, region, source)
             present = layers.has_layer("transit_stops")
             if not layers.has_layer("ways") and source.lost is None:

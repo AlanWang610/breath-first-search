@@ -6,6 +6,7 @@ nowhere: an 88 km plan came back with no flags because no scorer had a layer to 
 
 from __future__ import annotations
 
+import socket
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,7 @@ from longrun.core.geo.segments import corridor
 from longrun.core.models.context import Budget
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.plan import SnapshotPins
-from longrun.runtime import _layers_for, pin_snapshot, reads_files
+from longrun.runtime import _layers_for, pin_snapshot, reads_files, region_database
 
 
 def _route(*lons: float, lat: float = 39.0) -> Route:
@@ -248,3 +249,40 @@ def test_a_database_without_the_region_in_it_is_said_and_not_a_traceback(
         with pytest.raises(LayerNotFound):
             layers.points_in_corridor(corridor(_route(-94.505, -94.475)), [])
     assert len(budget.degradation) == 1 and "kcmetro" in budget.degradation[0]
+
+
+def test_a_database_that_says_nothing_is_given_up_and_not_waited_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The connection stood open and nothing came back on it: a plan was still there at 420 s."""
+    ours, theirs = socket.socketpair()
+
+    def read() -> Any:
+        if not ours.recv(1):
+            raise OperationalError("server closed the connection unexpectedly")
+
+    monkeypatch.setattr("longrun.core.data.live.ANSWER_LIMIT_S", 0.2)
+    notes: list[str] = []
+    source = RegionSource("kcmetro", notes.append, ours)
+    with ours, theirs:
+        assert source.ask(lambda: "at once") == "at once"
+        for _ in range(2):
+            with pytest.raises(LayerNotFound, match="did not answer in"):
+                source.ask(read)
+    assert len(notes) == 1 and "kcmetro did not answer in" in notes[0]
+
+
+def test_the_server_is_told_how_long_one_statement_may_take(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: dict[str, Any] = {}
+
+    def connect(*_: Any, **how: Any) -> Any:
+        asked.update(how)
+        raise OperationalError("down")
+
+    monkeypatch.setenv("LONGRUN_POSTGIS_DSN", "postgresql://localhost/x")
+    monkeypatch.setattr("psycopg.connect", connect)
+    with region_database(tmp_path, offline=False) as connection:
+        assert connection is None
+    assert "statement_timeout=20000" in asked["options"]

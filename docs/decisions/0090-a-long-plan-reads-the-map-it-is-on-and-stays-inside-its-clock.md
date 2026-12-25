@@ -97,7 +97,9 @@ missing. With `--remote-rasters` it must hold the whole route, since the rest ca
 
 **A database that goes away in the middle of a plan is a source that did not answer.** What was
 read from it is kept, it is not asked again, and the sheet says so once. So is one with no tables
-in it. Either ended the plan with a traceback before.
+in it. Either ended the plan with a traceback before. One that keeps the connection open and says
+nothing is given up after 30 s, and the server is told to stop at 20; the slowest question of
+three long plans took 5.6 s.
 
 **Every hour of a run is asked for, to the hour after it ends.** A provider's day stops at 23:00
 UTC, and a value is read between two hours, so a run that ended in the last hour of a UTC day had

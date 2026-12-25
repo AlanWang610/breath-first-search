@@ -25,6 +25,9 @@ the database stopped answering. It is not asked again in that plan.
 from __future__ import annotations
 
 import math
+import socket
+from contextlib import suppress
+from threading import Event, Timer
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
@@ -53,16 +56,31 @@ FETCH_MARGIN_DEG = 0.005
 AREA_TOLERANCE_DEG = 0.0005
 
 
+#: How long the server may work on one statement, and how long a plan waits for the answer to
+#: one question. The slowest statement of three plans of 50 to 100 km took 2.8 s and the slowest
+#: question 5.6, on a busy machine. The second is for a connection nothing comes back on, which
+#: the server's own limit cannot say.
+STATEMENT_LIMIT_S = 20.0
+ANSWER_LIMIT_S = 30.0
+
+
 class RegionSource:
     """Whether a region's database still answers, for everything in a plan that reads it.
 
-    `say` is told once, in a sentence for the sheet, when it does not.
+    `say` is told once, in a sentence for the sheet, when it does not. With its `connection`, a
+    question nobody answers in `ANSWER_LIMIT_S` is given up.
     """
 
-    def __init__(self, region: str, say: Callable[[str], None] | None = None) -> None:
+    def __init__(
+        self,
+        region: str,
+        say: Callable[[str], None] | None = None,
+        connection: Any = None,
+    ) -> None:
         self.region = region
         self.lost: str | None = None
         self._say = say
+        self._connection = connection
 
     def ask[T](self, question: Callable[[], T]) -> T:
         """`question`'s answer. `LayerNotFound` when the database has none to give, now or since."""
@@ -70,12 +88,22 @@ class RegionSource:
 
         if self.lost is not None:
             raise LayerNotFound(self.lost)
+        given_up = Event()
+        clock = Timer(ANSWER_LIMIT_S, self._hang_up, (given_up,))
+        clock.daemon = True
+        clock.start()
         try:
             return question()
         except (errors.UndefinedTable, errors.InvalidSchemaName, errors.InsufficientPrivilege):
             why = f"the database has no tables to read for {self.region}"
         except (errors.OperationalError, errors.InterfaceError):
-            why = f"the region database for {self.region} stopped answering"
+            why = f"the region database for {self.region} " + (
+                f"did not answer in {ANSWER_LIMIT_S:.0f} s"
+                if given_up.is_set()
+                else "stopped answering"
+            )
+        finally:
+            clock.cancel()
         self.lost = why
         if self._say is not None:
             self._say(
@@ -83,6 +111,22 @@ class RegionSource:
                 "was not scored"
             )
         raise LayerNotFound(why)
+
+    def _hang_up(self, given_up: Event) -> None:
+        """End a read that is still waiting, by ending the connection under it.
+
+        From another thread, because the one that asked is in the read. Asking the server to
+        cancel would need it to answer.
+        """
+        if self._connection is None:
+            return
+        given_up.set()
+        with suppress(Exception):
+            line = socket.socket(fileno=self._connection.fileno())
+            try:
+                line.shutdown(socket.SHUT_RDWR)
+            finally:
+                line.detach()
 
 
 class RegionLayerStore:
