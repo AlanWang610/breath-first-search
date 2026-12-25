@@ -155,6 +155,10 @@ places whose hours were already in the cache. NWS answered in its place, with th
   no reading of any segment, or a question it was asked and got nothing for has not answered. Nor
   has one whose whole gain in hard flags is ground it could not read. Where nothing qualifies the
   line stays, and the sheet says a way round was found that could not be checked, and by whom.
+* **It has to be as much of an answer.** Sources are compared one by one: a jurisdiction with a feed
+  that has since failed has lost what that feed publishes, however many flags the line has from
+  the others. The ground both lines take is compared segment by segment. And a forecast, the air
+  and the shade could be read all along any line, so one read less far does not replace.
 * **What stops at a provider that has gone is the asking.** The cache is read first.
 * **An answer past its three hours that nobody will renew is used, and dated on the sheet.** It was
   dropped, which made a service that is down worse than one that was never asked again.

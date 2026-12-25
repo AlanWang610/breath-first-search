@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 from tests.unit.test_loop import START, StubRouter, _ctx, _on_the_street, _request, _route
@@ -24,7 +24,7 @@ from longrun.core.models.measurement import (
 from longrun.core.plan.pipeline import ScoredRoute
 from longrun.core.plan.start_time import candidate_rows, choose_start
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
-from longrun.core.scorers.evidence import READING, unanswered
+from longrun.core.scorers.evidence import ALL_ALONG, READING, unanswered
 
 SCORERS = {
     "legality": Tier.SAFETY,
@@ -166,9 +166,20 @@ def test_a_way_round_that_could_not_be_checked_is_said_on_the_sheet(
     assert "a way round km" in note and "heat_stress" in note and note in render_markdown(plan)
 
 
-def _pair(was: ScorerResult, now: ScorerResult, segments: list[Segment] | None = None) -> list[str]:
-    on = segments or segment_route(_route(), max_len_m=1000.0)
-    return unanswered([was], on, [now], on)
+def _pair(was: ScorerResult, now: ScorerResult, *, elsewhere: bool = False) -> list[str]:
+    """One line scored twice, or with `elsewhere` two lines with no ground in common."""
+    line = _route()
+    moved = [p.model_copy(update={"lat": p.lat + 0.01 * elsewhere}) for p in line.points]
+    on = segment_route(line, max_len_m=1000.0)
+    return unanswered(
+        Plan(line, on, [was]), Plan(line.model_copy(update={"points": moved}), on, [now])
+    )
+
+
+class Plan(NamedTuple):
+    route: Route
+    segments: list[Segment]
+    results: list[ScorerResult]
 
 
 def test_one_street_nobody_could_read_does_not_cost_a_detour_that_clears_a_highway() -> None:
@@ -183,12 +194,14 @@ def test_one_street_nobody_could_read_does_not_cost_a_detour_that_clears_a_highw
         ]
         return now.model_copy(update={"measurements": rows})
 
-    assert _pair(was, unread(2)) == []
+    assert _pair(was, unread(2), elsewhere=True) == []
     # All it gained could be on the ground nobody read.
-    assert _pair(was, unread(10)) == ["segment_hostility"]
+    assert _pair(was, unread(10), elsewhere=True) == ["segment_hostility"]
+    # And on a street both lines take, what was known of it is known.
+    assert _pair(was, unread(1)) == ["segment_hostility"]
 
 
-def test_one_feed_of_several_that_fails_is_noticed_when_its_notices_are_gone() -> None:
+def test_one_feed_of_several_that_fails_is_noticed() -> None:
     segments = segment_route(_route(), max_len_m=1000.0)
     was = _answer("closures", segments, {"s00001", "s00002"})
     was.coverage = [_entry("closures", jurisdiction="Phoenix")]
@@ -198,6 +211,9 @@ def test_one_feed_of_several_that_fails_is_noticed_when_its_notices_are_gone() -
         _entry("closures", checked=False, jurisdiction="Mesa", reason="no adapter"),
     ]
     assert _pair(was, now) == ["closures"]
+    # Its closure is gone, and ten notices from the other feed are no answer to that.
+    soft = [f.model_copy(update={"kind": FlagKind.SOFT}) for f in was.flags * 10]
+    assert _pair(was, now.model_copy(update={"flags": soft})) == ["closures"]
     # Ground the first line never crossed was not answered for it either.
     now.coverage = [_entry("closures", jurisdiction="Phoenix"), now.coverage[1]]
     assert _pair(was, now) == []
@@ -210,7 +226,38 @@ def test_a_map_with_no_tag_for_a_street_has_answered() -> None:
     rows = [
         m.model_copy(update={"values": {"lit": None}, "confidence": 0.4}) for m in was.measurements
     ]
-    assert _pair(was, was.model_copy(update={"measurements": rows})) == []
+    assert _pair(was, was.model_copy(update={"measurements": rows}), elsewhere=True) == []
+
+
+@pytest.mark.parametrize("name", sorted(ALL_ALONG))
+def test_a_forecast_or_a_shadow_that_stops_short_is_less_of_an_answer(name: str) -> None:
+    """450 hard heat flags, and a way round read for 300 segments of 700 with none on them: more
+    had gone than was newly unread, and the sheet would have shown a cool run."""
+    segments = segment_route(_route(), max_len_m=1000.0)
+    count = len(segments)
+    tier = Tier.PHYSIOLOGICAL
+    flags = [
+        Flag(
+            scorer=name,
+            segment_id=s.id,
+            kind=FlagKind.HARD,
+            tier=tier,
+            severity=1.0,
+            reason_code="hot",
+        )
+        for s in segments
+    ]
+    rows = [SegmentMeasurement(segment_id=s.id, values={ALL_ALONG[name]: 1.0}) for s in segments]
+
+    def read_to(end: int, flagged: int = 0) -> ScorerResult:
+        return ScorerResult(name=name, measurements=rows[:end], flags=flags[:flagged])
+
+    was = read_to(count, flagged=count)
+    assert _pair(was, read_to(count), elsewhere=True) == []
+    for end in (1, count // 2, count - 1):
+        assert _pair(was, read_to(end), elsewhere=True) == [name]
+    # The end of the forecast is the same for both, and the line that stands is no better read.
+    assert _pair(read_to(count // 2, flagged=1), read_to(count // 2), elsewhere=True) == []
 
 
 def test_an_hour_with_no_forecast_is_not_the_coolest_hour() -> None:

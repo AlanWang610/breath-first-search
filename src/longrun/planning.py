@@ -895,14 +895,7 @@ def run_plan(
                     max_rounds=0,
                     **shared,
                 )
-                if other.plan is not None and (
-                    silent := unanswered(
-                        outcome.plan.results,
-                        outcome.plan.segments,
-                        other.plan.results,
-                        other.plan.segments,
-                    )
-                ):
+                if other.plan is not None and (silent := unanswered(outcome.plan, other.plan)):
                     other.plan.manifest.degradation.append(
                         "not to be compared with the main line on "
                         f"{', '.join(silent)}: no answer for this one, or less of one"

@@ -1209,7 +1209,7 @@ def _unchecked(span: tuple[float, float], silent: Iterable[str]) -> str:
 
 def _silent(standing: ScoredRoute, other: ScoredRoute) -> list[str]:
     """Who answered for the line that stands and not for the one that would replace it."""
-    return unanswered(standing.results, standing.segments, other.results, other.segments)
+    return unanswered(standing, other)
 
 
 def _adopted(winner: str | None, field: list[Candidate]) -> str | None:
