@@ -26,6 +26,7 @@ from longrun.core.export.formats import export_plan
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan, SnapshotPins
+from longrun.core.plan.warnings import heat_unread
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
 from longrun.planning import (
@@ -194,6 +195,8 @@ def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Pla
     if plan.start_choice is not None:
         chose = plan.start_choice
         typer.echo(f"start {chose.start:%H:%M}: {chose.reason}", err=out is None)
+    for line in heat_unread(plan.results, plan.segments):
+        typer.echo(f"warning: {line}", err=True)
 
     sheet = render_markdown(plan)
     if out is None:

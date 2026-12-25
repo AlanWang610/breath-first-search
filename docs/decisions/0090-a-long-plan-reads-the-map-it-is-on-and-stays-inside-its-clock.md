@@ -90,6 +90,14 @@ missing. With `--remote-rasters` it must hold the whole route, since the rest ca
 read from it is kept, it is not asked again, and the sheet says so once. So is one with no tables
 in it. Either ended the plan with a traceback before.
 
+**Every hour of a run is asked for, to the hour after it ends.** A provider's day stops at 23:00
+UTC, and a value is read between two hours, so a run that ended in the last hour of a UTC day had
+no weather: a 32 km loop in Phoenix in July had 708 hard heat flags from 12:00 and none from
+12:15. Of two providers that both fall short, the one that reaches more of the run is read. A day
+that does not come is a hole and not a straight line across it. Where heat was read for none or
+only part of a run, that is the first thing under the flags, the first warning and a line on the
+terminal.
+
 **A round is priced by what a round takes**: the first by the first pass less what the plan now
 holds, and the rest by the slowest seen. 15 s are kept back for the write-up. A detour that
 runs out is set aside and the sheet does not say the kept line went unscored.

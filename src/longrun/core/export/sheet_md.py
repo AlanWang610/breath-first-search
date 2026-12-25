@@ -272,10 +272,15 @@ def _elevation_section(plan: Plan, elevation: ElevationProfile | None) -> list[s
 
 def _flags_section(plan: Plan) -> list[str]:
     """Worst N per scorer with reasons (scope 3.4: no single aggregate score)."""
+    from longrun.core.plan.warnings import heat_unread
+
     out = ["## Flagged segments", ""]
     if not plan.results:
         out += ["No scorers were run.", ""]
         return out
+
+    # Before the flags: a section with none about heat says "cool" to whoever reads only it.
+    out += [f"**{line}**\n" for line in heat_unread(plan.results, plan.segments)]
 
     any_flags = False
     for result in sorted(plan.results, key=lambda r: r.name):

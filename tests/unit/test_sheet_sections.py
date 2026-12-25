@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
+import pytest
+
+from longrun.core.export.sheet_html import render_html
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.dem import ElevationProfile
 from longrun.core.models.context import Budget
@@ -116,6 +119,48 @@ def test_an_unchecked_jurisdiction_is_named_once_for_what_nobody_asked_it() -> N
         )
     warnings = explicit_warnings([_surface("no", "no", "no", "no")], SEGMENTS, coverage)
     assert warnings == ["Nobody checked road and path closures in Alameda. Coverage says why."]
+
+
+def _heat(*wbgt: float | None) -> ScorerResult:
+    return ScorerResult(
+        name="heat_stress",
+        measurements=[
+            SegmentMeasurement(
+                segment_id=s.id, values={"wbgt_c": c}, confidence=0.0 if c is None else 0.9
+            )
+            for s, c in zip(SEGMENTS, wbgt, strict=False)
+        ],
+        coverage=[
+            CoverageEntry(source="nws", kind="forecast", checked=False, reason="no hours then")
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("heat", "said"),
+    [
+        (_heat(), "HEAT WAS NOT CHECKED: no weather was read for any of this run."),
+        (_heat(None, None, None, None), "HEAT WAS NOT CHECKED: no weather"),
+        (_heat(20.0, None, 20.0, 20.0), "HEAT WAS NOT CHECKED on 0.5 of 2.0 km"),
+        (_heat(20.0, 20.0, 20.0, 20.0), None),
+    ],
+)
+def test_heat_nobody_read_is_said_before_the_flags_and_among_the_warnings(
+    heat: ScorerResult, said: str | None
+) -> None:
+    """A sheet with no heat flag on it reads as a cool day, and 708 of them were missing."""
+    warnings = explicit_warnings(
+        [heat, _surface("no", "no", "no", "no")], SEGMENTS, CoverageManifest()
+    )
+    plan = _plan(results=[heat], warnings=warnings)
+    for sheet in (render_markdown(plan), render_html(plan)):
+        flags = sheet.partition("Flagged segments")[2]
+        if said is None:
+            assert "HEAT WAS NOT CHECKED" not in sheet
+        else:
+            assert said in flags[:200] and sheet.count("HEAT WAS NOT CHECKED") == 2
+            assert "unknown, not cool" in flags and "no hours then" in flags
+    assert len(warnings) == (0 if said is None else 1)
 
 
 # --- what was tried ---------------------------------------------------------

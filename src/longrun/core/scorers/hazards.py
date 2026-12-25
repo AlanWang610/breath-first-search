@@ -417,7 +417,7 @@ def _bridge_wind(
         )
         return {}
 
-    forecast = route_forecast(route, ctx, etas[0].date())
+    forecast = route_forecast(route, ctx, etas[0].date(), etas=etas)
     winds: dict[str, float] = {}
     unread = 0
     for span in spans:

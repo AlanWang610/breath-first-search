@@ -143,6 +143,10 @@ DEFAULT_USER_AGENT = "breath-first-search/0.1 (+https://github.com/AlanWang610/b
 
 HTTP_TIMEOUT_S = 10.0
 
+#: Two hours further apart than this have hours missing between them, and nothing is read there.
+#: A day that did not come is a day nobody forecast, not the straight line across it.
+MAX_HOUR_STEP = timedelta(hours=3)
+
 Provider = Literal["nws", "open-meteo", "none"]
 
 #: NWS reports each field with a `uom`; everything here is converted to SI on the way in.
@@ -237,27 +241,48 @@ class SiteForecast(BaseModel):
         planned three weeks out is beyond any hourly forecast, and saying so is the
         difference between a measurement and a guess (scope 3.6).
         """
+        when = as_naive_utc(when)
+        found = self._either_side(when)
+        if found is None:
+            return None
+        earlier, later = found
+        if later is earlier:
+            return earlier
+        span = (later.time - earlier.time).total_seconds()
+        return _blend(earlier, later, (when - earlier.time).total_seconds() / span, when)
+
+    def _either_side(self, when: datetime) -> tuple[HourlyPoint, HourlyPoint] | None:
+        """The hours a moment is between: one of them twice where it is that one, or `None`."""
         if not self.hours:
             return None
-        when = as_naive_utc(when)
         if self._ordered is None:
             self._ordered = sorted(self.hours, key=lambda h: h.time)
             self._stamps = [h.time for h in self._ordered]
         if when < self._stamps[0] or when > self._stamps[-1]:
             return None
         after = bisect_right(self._stamps, when)
+        earlier = self._ordered[after - 1]
         if after == len(self._ordered):
-            return self._ordered[-1]
-        earlier, later = self._ordered[after - 1], self._ordered[after]
-        span = (later.time - earlier.time).total_seconds()
-        return _blend(earlier, later, (when - earlier.time).total_seconds() / span, when)
+            return earlier, earlier
+        later = self._ordered[after]
+        if later.time - earlier.time > MAX_HOUR_STEP:
+            return (earlier, earlier) if when == earlier.time else None
+        return earlier, later
+
+    def reach(self, window: tuple[datetime, datetime] | None) -> float:
+        """How much of a UTC window there is a temperature for, looked at every hour of it."""
+        if window is None:
+            return 1.0 if self.hours else 0.0
+        first, last = window
+        whole = int((last - first) / timedelta(hours=1))
+        asked = [*(first + timedelta(hours=n) for n in range(whole + 1)), last]
+        sides = [self._either_side(when) for when in asked]
+        read = [side is not None and any(h.temp_c is not None for h in side) for side in sides]
+        return sum(read) / len(read)
 
     def covers(self, window: tuple[datetime, datetime] | None) -> bool:
-        """Whether there is a temperature at both ends of a UTC window."""
-        if window is None:
-            return bool(self.hours)
-        ends = [self.at(when) for when in window]
-        return all(hour is not None and hour.temp_c is not None for hour in ends)
+        """Whether there is a temperature all through a UTC window."""
+        return self.reach(window) == 1.0
 
 
 class RouteForecast(BaseModel):
@@ -355,6 +380,11 @@ class RouteForecast(BaseModel):
             asked = when[mine]
             after = np.searchsorted(stamps, asked, side="right")
             inside = (after > 0) & (asked <= stamps[-1])
+            inside &= (
+                (after == len(hours))
+                | (stamps[np.minimum(after, len(hours) - 1)] - stamps[after - 1] <= MAX_HOUR_STEP)
+                | (asked == stamps[after - 1])
+            )
             later = np.minimum(after, len(hours) - 1)
             earlier = np.maximum(after - 1, 0)
             a, b = values[earlier], values[later]
@@ -960,11 +990,21 @@ def route_offset(route: Route, ctx: ScorerContext) -> tuple[float | None, str | 
     return hours, how
 
 
-def utc_days(day: date, offset: float | None, *local: datetime) -> list[date]:
-    """The plan's own date, and every UTC date the given local times span."""
+def utc_days(
+    day: date, offset: float | None, *local: datetime, between_hours: bool = False
+) -> list[date]:
+    """The plan's own date, and every UTC date the given local times span.
+
+    `between_hours` is for a value read between two hours: a day's last is 23:00, so ten past
+    eleven at night needs the first of the next. Without it a run that ended in the last hour of
+    a UTC day - four to five in the afternoon in Phoenix - had no weather at all.
+    """
     days = {day}
     if local and offset is not None:
-        first, last = to_utc(min(local), offset).date(), to_utc(max(local), offset).date()
+        start, end = to_utc(min(local), offset), to_utc(max(local), offset)
+        if between_hours and end != end.replace(minute=0, second=0, microsecond=0):
+            end += timedelta(hours=1)
+        first, last = start.date(), end.date()
         days.update(first + timedelta(days=n) for n in range((last - first).days + 1))
     return sorted(days)
 
@@ -1004,14 +1044,11 @@ def _without_other_days(
     Each place on the line is read from the nearest site that has hours, and this week's at
     that site hid the plan's own at the next one along.
     """
-    if window is None or not any(site.hours and site.covers(window) for site in sites):
+    if window is None or not any(site.reach(window) for site in sites):
         return sites
-    first, last = window
     return [
         site
-        if not site.hours
-        or any(first <= hour.time <= last for hour in site.hours)
-        or site.covers(window)
+        if not site.hours or site.reach(window)
         else SiteForecast(
             site=site.site,
             reason=site.reason or f"{site.provider} has no hours for the day of the plan",
@@ -1050,7 +1087,7 @@ def route_forecast(
     """
     sites = sites_for(route, ctx, "forecast", spacing_m=spacing_m, max_points=max_points)
     offset, how = route_offset(route, ctx)
-    days = utc_days(day, offset, *etas, *also)
+    days = utc_days(day, offset, *etas, *also, between_hours=True)
     window = None
     if etas and offset is not None:
         window = (to_utc(min(etas), offset), to_utc(max(etas), offset))
@@ -1104,8 +1141,9 @@ def route_forecast(
                 answered = candidate
                 break
             if candidate.hours:
-                # Hours, but not the plan's. Kept in case the next provider has none.
-                answered = answered or candidate
+                # Hours, but not all of the plan's. Kept in case the next provider has fewer.
+                if answered is None or candidate.reach(window) > answered.reach(window):
+                    answered = candidate
                 continue
             reasons.append(candidate.reason or "no hours returned")
 

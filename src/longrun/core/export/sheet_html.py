@@ -324,6 +324,8 @@ def _empty() -> ScorerResult:
 
 
 def _flags_table(plan: Plan) -> str:
+    from longrun.core.plan.warnings import heat_unread
+
     rows = []
     for result in sorted(plan.results, key=lambda r: r.name):
         worst = result.worst(WORST_N)
@@ -340,10 +342,13 @@ def _flags_table(plan: Plan) -> str:
                 f"<td class='num'>{flag.severity:.2f}</td>"
                 f"<td><code>{_e(flag.reason_code)}</code><br>{_e(flag.detail or '')}</td></tr>"
             )
+    unread = "".join(
+        f"<p><strong>{_e(line)}</strong></p>" for line in heat_unread(plan.results, plan.segments)
+    )
     if not rows:
-        return "<p>No segment was flagged by any scorer that ran.</p>"
+        return unread + "<p>No segment was flagged by any scorer that ran.</p>"
     return (
-        "<table><thead><tr><th>Segment</th><th>Kind</th><th>Severity</th>"
+        unread + "<table><thead><tr><th>Segment</th><th>Kind</th><th>Severity</th>"
         "<th>Reason</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
     )
 
