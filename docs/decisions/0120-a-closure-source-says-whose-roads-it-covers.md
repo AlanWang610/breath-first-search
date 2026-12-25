@@ -41,7 +41,7 @@ skips, a pass over ground nobody looked at is the vacuous pass the check exists 
 addendum says that one feed does not answer for another. The reason names the places: `not checked for
 every closure: state roads only for Merriam (tiger:place:2046000), ...`. A hard closure still fails
 first, whoever found it. So check 6 is skipped on most routes through towns, and ADR 0013 expected
-that: it passes where the towns publish, as in Phoenix's county.
+that: it passes only where every town on the line publishes, as Phoenix does, and every park's manager.
 
 **A plan stored before this does not say whose roads were read**, and `None` is not `yes`. Its stored
 report is shown as it was. When check 6 is made again from its stored coverage, it is skipped and says

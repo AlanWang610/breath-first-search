@@ -326,6 +326,9 @@ def test_a_coverage_line_names_the_manager_and_every_park_of_its_the_line_enters
         "trail_status [City of Shawnee (padus:CITY:20:city-of-shawnee)] for Shawnee Mission and "
         "Early, and beside A, B, C and 2 more: NOT CHECKED - no page"
     )
+    assert str(_entry(shawnee, beside=("Caenen",))).startswith(
+        "trail_status [City of Shawnee (padus:CITY:20:city-of-shawnee)] beside Caenen: NOT"
+    )
     assert "Shawnee Mission" not in entry.subject, "an edit that leaves a park is no new subject"
 
 
