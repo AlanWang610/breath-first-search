@@ -57,6 +57,8 @@ rows, each read live on 2026-12-24:
   dogs, campfires and vehicles. The row's filter keeps what shuts a place to someone on foot.
 - **BLM's areas are yearly seasons**, "December 1 - April 15". `season` reads one as the period
   the plan's day is in, or the next. Words it cannot read leave the record undated and quoted.
+- **Superior's end dates are prose**, "in effect until July 29, 2026". `until` reads the date, so
+  an order that has run out stops warning. "Effective until terminated" stays in force.
 - **`dated_by: survey`** is for that layer alone. Its server gives no edit date, so its age is
   counted from the day a person read it. Only a row with a `season` may say so: a yearly rule
   outlives its edit date, and a list of current closures does not.

@@ -184,6 +184,7 @@ _SLOTS: dict[str, tuple[str, ...]] = {
     "start": ("field",),
     "end": ("field",),
     "season": ("field",),
+    "until": ("field",),
     "category": ("const", "map", "field"),
     "detail": ("template", "field"),
     "ref": ("field", "template"),
@@ -253,6 +254,9 @@ class CatalogEntry(BaseModel):
     #: Read as the season the plan's day is in, or the next one. Words that are not a season
     #: leave the record undated.
     season: FieldMapping | None = None
+    #: A column whose prose may say `until July 29, 2026`, for a dataset with no end column.
+    #: The order is over after that day. Prose with no such date leaves the record undated.
+    until: FieldMapping | None = None
     detail: Mapping | None = None
     ref: Mapping | None = None
     #: What the record calls its street or gate (`Feature.name`).
@@ -324,6 +328,8 @@ class CatalogEntry(BaseModel):
                 raise ValueError(f"{slot} takes {'/'.join(allowed)}, not {mapping.kind}")
         if self.season is not None and (self.start or self.end):
             raise ValueError("a dataset gives dates or a season, not both")
+        if self.until is not None and (self.end or self.season):
+            raise ValueError("a dataset gives an end date, a season or an until, not two of them")
         if self.dated_by == "survey" and self.season is None:
             raise ValueError("only a dataset of yearly seasons may be dated by its survey")
         for slot in ("start", "end", "observed_on"):
@@ -555,6 +561,10 @@ def _values(entry: CatalogEntry, record: dict[str, Any], day: date | None) -> di
         if season is not None:
             values["start"] = _whole_day(season[0], entry.zone, end=False)
             values["end"] = _whole_day(season[1], entry.zone, end=True)
+    if entry.until is not None:
+        last = until_date(_text(entry.until, record))
+        if last is not None:
+            values["end"] = _whole_day(last, entry.zone, end=True)
     for slot, target in (("detail", "detail"), ("ref", "ref"), ("label", "name")):
         mapping = getattr(entry, slot)
         if mapping is not None:
@@ -692,6 +702,24 @@ def season_on(words: str | None, day: date) -> tuple[date, date] | None:
     return None
 
 
+_UNTIL = re.compile(r"\buntil ([a-z]{3,9})\.? +(\d{1,2}),+ *(\d{4})\b")
+
+
+def until_date(words: str | None) -> date | None:
+    """The last day an order's own words give it: `in effect until July 29, 2026`.
+
+    The latest one named, because an extension is written after what it extends. `None` when
+    there is none to read: "Effective until terminated" is still in force.
+    """
+    days = []
+    for month, day, year in _UNTIL.findall((words or "").lower()):
+        try:
+            days.append(date(int(year), _MONTHS.index(month[:3]) + 1, int(day)))
+        except ValueError:  # not a month, or not a day in it
+            continue
+    return max(days, default=None)
+
+
 def _whole_day(day: date, zone: str, *, end: bool) -> datetime:
     """A calendar date as the instant it starts or, for an end, the last second it lasts."""
     clock = time(23, 59, 59) if end else time(0)
@@ -720,4 +748,5 @@ __all__ = [
     "read",
     "season_on",
     "to_features",
+    "until_date",
 ]

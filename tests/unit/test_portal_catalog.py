@@ -18,6 +18,7 @@ from longrun.adapters.portals.catalog import (
     read,
     season_on,
     to_features,
+    until_date,
 )
 from longrun.adapters.registry import expand
 
@@ -381,6 +382,39 @@ def test_a_blm_seasonal_closure_is_dated_and_one_in_other_words_is_kept() -> Non
     dated, undated = to_features(entry, [record, other], date(2026, 12, 24)).features
     assert dated.active_at(datetime(2026, 12, 24)) and not dated.active_at(datetime(2027, 6, 1))
     assert undated.start is None and "Feb. 15 to July 15" in (undated.detail or "")
+
+
+@pytest.mark.parametrize(
+    ("words", "last"),
+    [
+        (
+            "July 29, 2025, at 12:01 am CT, will remain in effect until July 29, 2026, or until "
+            "rescinded.",
+            date(2026, 7, 29),
+        ),
+        ("until Aug. 1, 2026. Extended until August 1, 2027", date(2027, 8, 1)),
+        ("June 26, 2024 - Effective until terminated", None),
+        ("May 23, 2022", None),
+        ("until Smarch 1, 2026", None),
+        (None, None),
+    ],
+)
+def test_an_order_says_in_words_when_it_runs_out(words: str | None, last: date | None) -> None:
+    assert until_date(words) == last
+
+
+def test_a_superior_order_that_has_run_out_no_longer_warns() -> None:
+    entry = _packaged("portal.arcgis.usfs-superior-closure-routes")
+    record = {
+        "NAME": "HUSH LAKE RD, FR 790",
+        "COMMENTS": "July 29, 2025, will remain in effect until July 29, 2026, or until rescinded.",
+        "geometry": {"type": "Point", "coordinates": [-90.6, 47.8]},
+    }
+    standing = {**record, "COMMENTS": "June 26, 2024 - Effective until terminated"}
+    over, open_ended = to_features(entry, [record, standing], date(2026, 12, 26)).features
+    assert over.active_at(datetime(2026, 7, 29, 12))
+    assert not over.active_at(datetime(2026, 12, 26))
+    assert open_ended.active_at(datetime(2026, 12, 26))
 
 
 def test_only_yearly_rules_may_be_dated_by_the_day_a_person_read_them() -> None:

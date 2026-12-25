@@ -674,6 +674,7 @@ adopted:
     ref: {kind: field, field: GlobalID}
     label: {kind: field, field: NAME}
     where: "Closure_Type IS NULL OR Closure_Type = 'Closure Order'"
+    until: {kind: field, field: COMMENTS}
     extent: [-93.1, 47.1, -89.4, 48.5]
     complete: false
     licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/7c45b78e765c43fe900deeb9857f9cef?f=json"}
