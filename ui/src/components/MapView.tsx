@@ -698,7 +698,12 @@ export function MapView({
           type: "symbol",
           source: "places",
           filter: ["!", crowded] as maplibregl.FilterSpecification,
-          layout: { "icon-image": ["concat", "place-", ["get", "kind"]], "icon-allow-overlap": true },
+          layout: {
+            "icon-image": ["concat", "place-", ["get", "kind"]],
+            "icon-allow-overlap": true,
+            // All drawn, so a long route seen whole would be a string of them: smaller there.
+            "icon-size": ["interpolate", ["linear"], ["zoom"], 11, 0.55, 14, 1],
+          },
         });
         instance.addLayer({
           id: "grab-line",
