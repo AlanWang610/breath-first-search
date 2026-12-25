@@ -32,6 +32,7 @@ from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.routing.cached import stood_in
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.scorers.evidence import unanswered
+from longrun.regions.placing import PART, Match, Named, fit
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
@@ -136,6 +137,7 @@ def build_request(
     stored: PlanRequest | None = None,
     forget: Sequence[str] = (),
     curves: PacingCurves | None = None,
+    settled: Sequence[str] = (),
 ) -> Asked:
     """`PlanRequest` from a surface's fields. `route` makes it repair mode.
 
@@ -144,7 +146,8 @@ def build_request(
     names the fields of it that no longer hold.
 
     `curves` are the runner's, for the hour they usually start: the default when nobody
-    names one (scope 6.2).
+    names one (scope 6.2). `settled` is what the sheet should say of how the fields were read,
+    from whoever read them.
 
     Empty values are absent ones: a form posts `""` and a request file writes `null`, and
     neither is an answer.
@@ -216,6 +219,7 @@ def build_request(
 
     target_km, tolerance_pct = _distance(given.get("target_km"), given.get("tolerance_pct"))
     points = _points(given, where) if route is None else _Points()
+    read_as += [*settled, *(place.doubts if isinstance(place, Places) else [])]
 
     try:
         request = PlanRequest(
@@ -349,9 +353,11 @@ class _Points:
 def _points(given: Mapping[str, Any], place: Callable[[str], LatLon]) -> _Points:
     if "from" not in given:
         raise BadRequest("give a start: --from, or a `from` key")
-    start = place(str(given["from"]))
-    via = [place(str(text)) for text in given.get("via", [])]
-    end = place(str(given["to"])) if "to" in given else None
+    texts = [str(each) for each in (given["from"], *given.get("via", []))]
+    texts += [str(given["to"])] if "to" in given else []
+    found = place.together(texts) if isinstance(place, Places) else [place(t) for t in texts]
+    end = found.pop() if "to" in given else None
+    start, *via = found
     loop = bool(given.get("loop"))
     if loop and end is not None and end != start:
         raise BadRequest("a loop ends where it starts; give a loop or an end, not both")
@@ -588,69 +594,107 @@ def _first_message(exc: Exception) -> str:
 
 
 class Places:
-    """Turns what a runner typed into a point: `lat,lon`, `stop:NAME`, or a place's name.
+    """Turns what a runner typed into points: `lat,lon`, `stop:NAME`, or a place's name.
 
     Scope 6.1 lets a run start or end at a transit stop. A stop is looked for in the loaded
     feeds and not geocoded, because "Diridon" to a geocoder is an avenue.
+
+    All of a request at once, since one run is in one region and the other points say which
+    (`regions.placing`, ADR 0123). `doubts` is what was settled and could have been otherwise,
+    for the sheet.
     """
 
     def __init__(self, where: Where, cache: Cache, budget: Budget, report: Report) -> None:
         self.where, self.cache, self.budget, self.report = where, cache, budget, report
-        self._known: list[LatLon] = []
+        self.doubts: list[str] = []
+        self._stops: dict[str, list[tuple[str, LatLon]]] = {}
 
     def __call__(self, text: str) -> LatLon:
-        if re.fullmatch(r"\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*", text):
-            point = read_point(text)
-        elif text.lower().startswith("stop:"):
-            point = self._stop(text.partition(":")[2].strip())
-        else:
-            point = self._named(text)
-        self._known.append(point)
-        return point
+        return self.together([text])[0]
 
-    def _named(self, name: str) -> LatLon:
-        from longrun.agent.sentence import resolve_name
-        from longrun.regions.routers import region_specs
-
-        found = resolve_name(name, self, region_specs())
-        if found.point is None:
-            raise BadRequest(
-                f"could not place {name!r}: {found.note}. Give lat,lon, stop:NAME, or another name"
-            )
-        caveat = f" - {found.note}" if found.note else ""
-        self.report(
-            f"{name!r} -> {found.point.lat:.5f},{found.point.lon:.5f} ({found.place}){caveat}"
-        )
-        return found.point
-
-    def _stop(self, name: str) -> LatLon:
-        areas = self._search_areas()
-        for area in areas.values():
-            stops = self._stops_near(area)
-            match = best_stop(name, stops, self._known)
-            if match is not None:
-                full, point = match
-                self.report(f"stop {name!r} -> {full} ({point.lat:.5f},{point.lon:.5f})")
-                return point
-        # A feed runs on past the region it was loaded for, and its stops out there are not read.
-        within = f"inside {', '.join(areas)}" if areas else "in the loaded feeds"
-        raise BadRequest(f"no transit stop named {name!r} {within}")
-
-    def _search_areas(self) -> dict[str, tuple[Any, Route]]:
-        """Each region a stop could be in, as its outline and a line inside it to open."""
+    def together(self, texts: Sequence[str]) -> list[LatLon]:
+        """A point for each of `texts`, whatever order they are given in."""
+        from longrun.agent.sentence import resolve_names
         from longrun.regions.routers import region_for, region_specs
 
         specs = region_specs()
-        names = [self.where.region] if self.where.region else []
-        if not names and self._known:
-            names = region_for(self._known, specs).candidates
-        areas = {}
-        for name in names or sorted(specs):
-            if name in specs:
-                shape = specs[name].shape()
-                middle = shape.representative_point()
-                areas[name] = (shape, sketch([LatLon(lat=middle.y, lon=middle.x)]))
-        return areas
+        placed: dict[str, LatLon] = {}
+        stops: dict[str, str] = {}
+        names: list[str] = []
+        for text in dict.fromkeys(texts):
+            if re.fullmatch(r"\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*", text):
+                placed[text] = read_point(text)
+            elif text.lower().startswith("stop:"):
+                stops[text] = text.partition(":")[2].strip()
+            else:
+                names.append(text)
+        held = [region_for([point], specs).candidates for point in placed.values()]
+        fixed = [regions for regions in held if regions]
+        if self.where.region in specs:
+            fixed = [[self.where.region]]
+
+        # A coordinate is where it is, so a stop is not looked for in any other region.
+        near = [r for r in sorted({r for each in fixed for r in each} or specs) if r in specs]
+        named = {text: self._named_stop(name, near, specs) for text, name in stops.items()}
+        for text, each in named.items():
+            if not each.by_region:
+                raise BadRequest(self._no_stop(stops[text], near, specs))
+        found, choice = resolve_names(names, self, specs, fixed=fixed, stops=list(named.values()))
+        for resolved in found:
+            if resolved.point is None:
+                raise BadRequest(
+                    f"could not place {resolved.name!r}: {resolved.note}. Give lat,lon, "
+                    "stop:NAME, or another name"
+                )
+            placed[resolved.name] = resolved.point
+            at = f"{resolved.point.lat:.5f},{resolved.point.lon:.5f}"
+            caveat = f" - {resolved.note}" if resolved.note else ""
+            self.report(f"{resolved.name!r} -> {at} ({resolved.place}){caveat}")
+            if resolved.doubt:
+                self.doubts.append(resolved.doubt)
+
+        # Those with one place to be go first, and each of the rest is the nearest to what is
+        # placed. Not in the order asked for, which would change what is nearest.
+        def ways(text: str) -> tuple[int, str]:
+            return named[text].by_region[choice.region].order, text  # type: ignore[index]
+
+        for text, each in named.items():
+            if choice.region not in each.by_region:
+                raise BadRequest(self._no_stop(stops[text], [str(choice.region)], specs))
+        for text in sorted(named, key=ways, reverse=True):
+            there = self._stops[str(choice.region)]
+            match = best_stop(stops[text], there, list(placed.values()))
+            assert match is not None
+            full, placed[text] = match
+            at = f"{placed[text].lat:.5f},{placed[text].lon:.5f}"
+            self.report(f"stop {stops[text]!r} -> {full} ({at})")
+            if doubt := choice.doubt(named[text]):
+                self.doubts.append(doubt)
+        return [placed[text] for text in texts]
+
+    def _named_stop(self, name: str, regions: Sequence[str], specs: Mapping[str, Any]) -> Named:
+        """The best of a name in each region that has it. Of regions alike, the one with the most
+        stops of that name comes first."""
+        found = {}
+        for region in regions:
+            if region not in self._stops:
+                self._stops[region] = self._stops_near(_area(specs[region]))
+            match = best_stop(name, self._stops[region])
+            if match is not None:
+                full, point = match
+                how = fit(name, full)
+                alike = sum(fit(name, each) == how for each, _ in self._stops[region])
+                found[region] = Match(full, point, PART if how is None else how, -alike)
+        return Named(name, found)
+
+    def _no_stop(self, name: str, looked: Sequence[str], specs: Mapping[str, Any]) -> str:
+        """That there is none where the run is, and where there is one."""
+        # A feed runs on past the region it was loaded for, and its stops out there are not read.
+        within = f"inside {', '.join(looked)}" if looked else "in the loaded feeds"
+        rest = [region for region in sorted(specs) if region not in looked]
+        elsewhere = self._named_stop(name, rest, specs).by_region
+        there = "; ".join(f"{match.label} in {region}" for region, match in elsewhere.items())
+        return f"no transit stop named {name!r} {within}" + (f". There is {there}" if there else "")
 
     def _stops_near(self, area: tuple[Any, Route]) -> list[tuple[str, LatLon]]:
         from longrun.core.data.file_store import LayerNotFound
@@ -689,6 +733,13 @@ class Places:
         ]
 
 
+def _area(spec: Any) -> tuple[Any, Route]:
+    """A region as its outline, and a line inside it to open a context on."""
+    shape = spec.shape()
+    middle = shape.representative_point()
+    return shape, sketch([LatLon(lat=middle.y, lon=middle.x)])
+
+
 def best_stop(
     name: str, stops: Sequence[tuple[str, LatLon]], near: Sequence[LatLon] = ()
 ) -> tuple[str, LatLon] | None:
@@ -699,25 +750,15 @@ def best_stop(
     """
     from longrun.core.geo.gpx import haversine_m
 
-    wanted = " ".join(name.lower().split())
-
-    def fit(full: str) -> int | None:
-        have = " ".join(full.lower().split())
-        if have == wanted:
-            return 0
-        if have.startswith(wanted):
-            return 1
-        return 2 if wanted in have else None
-
     def away(point: LatLon) -> float:
         return min((haversine_m(point.lat, point.lon, p.lat, p.lon) for p in near), default=0.0)
 
     ranked = sorted(
         (rank, away(point), full, point.lat, point.lon)
         for full, point in stops
-        if (rank := fit(full)) is not None
+        if (rank := fit(name, full)) is not None
     )
-    if not ranked or not wanted:
+    if not ranked:
         return None
     _, _, full, lat, lon = ranked[0]
     return full, LatLon(lat=lat, lon=lon)
@@ -1010,7 +1051,7 @@ def _places_wanted(pad: Scratchpad) -> list[LatLon]:
         *(
             LatLon(lat=p.lat, lon=p.lon)
             for p in points
-            if any(lock.start_m <= p.cum_dist_m <= lock.end_m for lock in held)
+            if any(lock.covers(p.cum_dist_m) for lock in held)
         ),
     ]
 
@@ -1071,14 +1112,20 @@ def _answers(url: str) -> bool:
 
 
 def read_say(
-    text: str, *, today: date_type, cache: Cache, budget: Budget, report: Report
+    text: str,
+    *,
+    today: date_type,
+    cache: Cache,
+    budget: Budget,
+    report: Report,
+    settled: list[str] | None = None,
 ) -> dict[str, Any]:
     """Scope 8.1 step 1: a sentence becomes `build_request`'s fields.
 
     Everything understood is reported before anything is routed, because a misread sentence
     produces a confident plan for the wrong run, and the runner is the only one who can see
     that it was misread. Anything the sentence said that no field holds is reported as not
-    acted on, never dropped silently.
+    acted on, never dropped silently. `settled` takes what the sheet should say of the places.
     """
     from longrun.agent.sentence import read_sentence
 
@@ -1102,6 +1149,8 @@ def read_say(
     if reading.unresolved:
         names = ", ".join(repr(r.name) for r in reading.unresolved)
         raise BadRequest(f"could not place {names}; say it differently or give --from/--to")
+    if settled is not None:
+        settled += [r.doubt for r in (reading.start, reading.end, *reading.via) if r and r.doubt]
     if intent.loop and "to" not in out and "from" in out:
         out["loop"] = True
         report("  a loop: it ends where it starts")

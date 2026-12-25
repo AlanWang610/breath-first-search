@@ -22,7 +22,7 @@ from longrun.agent.sentence import (
     intent_args,
     read_intent,
     read_sentence,
-    resolve_name,
+    resolve_names,
 )
 from longrun.cli.main import app
 from longrun.core.data import geocode as geocode_module
@@ -149,7 +149,7 @@ def test_a_name_resolves_to_the_first_match_inside_a_built_region(
             Place(name="Union Station, Kansas City", lat=39.0849, lon=-94.5860),
         ],
     )
-    resolved = resolve_name("Union Station", object(), KC)
+    [resolved], _ = resolve_names(["Union Station"], object(), KC)
     assert resolved.place == "Union Station, Kansas City"
     assert resolved.note is None
 
@@ -158,7 +158,7 @@ def test_a_name_with_no_match_in_a_region_keeps_the_best_and_says_so(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _places(monkeypatch, [Place(name="Union Station, Denver", lat=39.7530, lon=-105.0)])
-    resolved = resolve_name("Union Station", object(), KC)
+    [resolved], _ = resolve_names(["Union Station"], object(), KC)
     assert resolved.point is not None
     assert "inside a built region" in (resolved.note or "")
 
@@ -171,7 +171,7 @@ def test_a_name_nothing_matches_has_no_point_and_a_reason(
         "geocode",
         lambda query, ctx, limit=5: Geocoded(query=query, reason=f"no match for {query!r}"),
     )
-    resolved = resolve_name("Nowhere Park", object(), KC)
+    [resolved], _ = resolve_names(["Nowhere Park"], object(), KC)
     assert resolved.point is None and "no match" in (resolved.note or "")
 
 

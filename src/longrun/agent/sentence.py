@@ -14,21 +14,25 @@ golden needs no key; an offline run with no recording says so rather than callin
 
 **Place names are resolved here, not by the model** (scope 4.1: the model never draws, and a
 model guessing coordinates plans a run somewhere nobody asked about). Nominatim answers with
-up to five places; the first one inside a built region wins, because "Union Station" is in
-every other city and a plan can only be drawn where a graph exists. When none is inside one,
-the best match is kept and the note says so - the router's region resolution then refuses it
-in words, which is more useful than a guess.
+up to five places, and the one in the region the rest of the request is in wins, because "Union
+Station" is in every other city and a plan can only be drawn where a graph exists
+(`regions.placing`). When none is inside a region, the best match is kept and the note says so -
+the router's region resolution then refuses it in words, which is more useful than a guess.
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import date as date_type
 from typing import TYPE_CHECKING, Any
 
+from longrun.regions.placing import PART, Choice, Match, Named, choose, fit
+
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.intent import Intent
     from longrun.core.data.base import Cache
+    from longrun.core.data.geocode import Geocoded
     from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon
 
@@ -46,6 +50,8 @@ class Resolved:
     place: str | None = None
     #: Why there is no point, or what is uncertain about the one there is.
     note: str | None = None
+    #: That it is in another region as well, and nothing said which: for the sheet.
+    doubt: str | None = None
 
 
 @dataclass
@@ -115,28 +121,58 @@ def read_intent(
     return read, None, False
 
 
-def resolve_name(name: str, lookups: Any, specs: dict[str, Any]) -> Resolved:
-    """A place name to a point, preferring a match inside a region that has a graph."""
+def resolve_names(
+    names: Sequence[str],
+    lookups: Any,
+    specs: dict[str, Any],
+    *,
+    fixed: Sequence[Collection[str]] = (),
+    stops: Sequence[Named] = (),
+) -> tuple[list[Resolved], Choice]:
+    """Place names to points, all in the region that the whole request is in (ADR 0123).
+
+    `fixed` is the regions of points that are known already, and `stops` the transit stops asked
+    for beside these names. The geocoder lists five places for the whole world, so where none of
+    a name's is in the region the rest is in, it is asked once more for that region alone.
+    """
     from longrun.core.data.geocode import geocode, to_latlon
     from longrun.regions.routers import region_for
 
-    found = geocode(name, lookups)
-    if not found.places:
-        return Resolved(name=name, note=found.reason or f"no match for {name!r}")
+    def within(name: str, found: Geocoded) -> Named:
+        best: dict[str, Match] = {}
+        for order, place in enumerate(found.places):
+            point = to_latlon(place)
+            how = fit(name.partition(",")[0], place.name.partition(",")[0])
+            match = Match(place.name, point, PART if how is None else how, order)
+            for region in region_for([point], specs).candidates:
+                held = best.get(region)
+                if held is None or (match.fit, match.order) < (held.fit, held.order):
+                    best[region] = match
+        return Named(name, best)
 
-    for place in found.places:
-        point = to_latlon(place)
-        match = region_for([point], specs)
-        if match.region is not None:
-            return Resolved(name=name, point=point, place=place.name)
+    lists = {name: geocode(name, lookups) for name in dict.fromkeys(names)}
+    named = {name: within(name, found) for name, found in lists.items()}
+    choice = choose(fixed, stops, list(named.values()))
 
-    best = found.places[0]
-    return Resolved(
-        name=name,
-        point=to_latlon(best),
-        place=best.name,
-        note=f"none of {len(found.places)} match(es) is inside a built region",
-    )
+    def settle(name: str) -> Resolved:
+        found, each, region = lists[name], named[name], choice.region
+        if region is not None and region not in each.by_region and not found.failed:
+            near = within(name, geocode(name, lookups, viewbox=specs[region].shape().bounds))
+            each = near if region in near.by_region else each
+        if region is not None and (match := each.by_region.get(region)) is not None:
+            return Resolved(name, match.point, match.label, doubt=choice.doubt(each))
+        if not found.places:
+            return Resolved(name=name, note=found.reason or f"no match for {name!r}")
+        elsewhere = min(each.by_region.values(), key=lambda match: match.order, default=None)
+        if elsewhere is not None:
+            note = f"it is not in {region}, where the rest of the run is"
+            return Resolved(name, elsewhere.point, elsewhere.label, note)
+        best = found.places[0]
+        note = f"none of {len(found.places)} match(es) is inside a built region"
+        return Resolved(name=name, point=to_latlon(best), place=best.name, note=note)
+
+    settled = {name: settle(name) for name in lists}
+    return [settled[name] for name in names], choice
 
 
 def read_sentence(
@@ -157,12 +193,12 @@ def read_sentence(
         from longrun.regions.routers import region_specs
 
         specs = region_specs()
-    lookups = _Lookups(cache=cache, budget=budget)
-    if intent.start_name:
-        reading.start = resolve_name(intent.start_name, lookups, specs)
-    if intent.end_name:
-        reading.end = resolve_name(intent.end_name, lookups, specs)
-    reading.via = [resolve_name(name, lookups, specs) for name in intent.via_names]
+    names = [name for name in (intent.start_name, intent.end_name, *intent.via_names) if name]
+    found, _ = resolve_names(names, _Lookups(cache=cache, budget=budget), specs)
+    placed = {each.name: each for each in found}
+    reading.start = placed.get(intent.start_name or "")
+    reading.end = placed.get(intent.end_name or "")
+    reading.via = [placed[name] for name in intent.via_names if name]
     return reading
 
 
@@ -173,5 +209,5 @@ __all__ = [
     "intent_args",
     "read_intent",
     "read_sentence",
-    "resolve_name",
+    "resolve_names",
 ]
