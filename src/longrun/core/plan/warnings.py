@@ -12,12 +12,14 @@ one itself, in `Plan.pacing_caveats`.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, Segment
-from longrun.core.models.measurement import FlagKind, ScorerResult
+from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
+from longrun.core.plan.lengths import SHUT_SCORERS
 from longrun.core.plan.unverified import sentences, unverified
 
 #: What each jurisdiction-scoped source would have told the runner, in a reader's words.
@@ -60,6 +62,7 @@ def explicit_warnings(
     """Everything a runner must be told that no flag can say, because no scorer measured it."""
     return [
         *closed_to_runners(results, segments),
+        *private_ends(results, segments),
         *heat_unread(results, segments),
         *_old(results),
         *sentences(unverified(results, segments)),
@@ -68,11 +71,33 @@ def explicit_warnings(
     ]
 
 
-#: The scorers whose hard flags say that nobody may run there.
-_SHUT = frozenset({"legality", "closures"})
+#: How the line that comes before every other begins. The web page looks for it too.
+CLOSED_SAID = "DO NOT RUN THIS LINE AS IT IS."
 
 #: Stretches closer than this are said as one: a ramp's end between two parts of a motorway.
 _ONE_STRETCH_M = 200.0
+
+#: Private ground this long at the most, at the very start or finish, may be the runner's own
+#: drive. A hotel's or a block of flats' is as long.
+_OWN_DRIVE_M = 200.0
+_AT_THE_END_M = 25.0
+_PRIVATE = frozenset({"access_private", "foot_private"})
+
+#: Shorter than this, kilometres to one place say nothing: "km 0.0 to 0.0".
+_IN_METRES_M = 100.0
+
+
+@dataclass(frozen=True)
+class _Shut:
+    start_m: float
+    end_m: float
+    codes: frozenset[str]
+    why: tuple[str, ...]
+
+
+def closed_first(warnings: Iterable[str]) -> list[str]:
+    """Warnings with closed ground before the rest, whoever added theirs last."""
+    return sorted(warnings, key=lambda text: not text.startswith(CLOSED_SAID))
 
 
 def closed_to_runners(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
@@ -81,32 +106,83 @@ def closed_to_runners(results: Sequence[ScorerResult], segments: Sequence[Segmen
     A plan for Phoenix kept 3 km of motorway. Its sheet had that in a list of flags and in the
     tenth section, and the terminal had nothing: the distance and the finish time came first.
     """
+    shut = [s for s in _shut(results, segments) if not _own_drive(s, segments)]
+    if not shut:
+        return []
+    named = [_place(s.start_m, s.end_m, segments) for s in shut[:_NAMED]]
+    if len(shut) > _NAMED:
+        named.append(f"{len(shut) - _NAMED} more")
+    why = "; ".join(list(dict.fromkeys(each for s in shut for each in s.why))[:_NAMED])
+    return [
+        f"{CLOSED_SAID} Part of it is closed to people on foot: "
+        f"{', '.join(named)}. Why: {why.rstrip('.')}."
+    ]
+
+
+def private_ends(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
+    """What to say of a short private way the run starts or finishes on.
+
+    It is the runner's own drive more often than not, and "do not run" on every run from home
+    is a warning nobody reads when it is about a motorway.
+    """
+    return [
+        f"This run {'starts' if s.start_m <= _AT_THE_END_M else 'ends'} with "
+        f"{max(1, round(s.end_m - s.start_m))} m on a private way ({'; '.join(s.why)}). That is "
+        "fine if it is yours or you may use it. If not, use the street."
+        for s in _shut(results, segments)
+        if _own_drive(s, segments)
+    ]
+
+
+def _shut(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[_Shut]:
+    """The stretches nobody may run on, those near each other as one."""
     extent = {s.id: (s.cum_start_m, s.cum_end_m) for s in segments}
     found = sorted(
-        (*span, flag.detail or flag.reason_code.replace("_", " "))
+        (*span, flag.reason_code, _reason(flag))
         for result in results
-        if result.name in _SHUT
+        if result.name in SHUT_SCORERS
         for flag in result.flags
         if flag.kind is FlagKind.HARD
         for span in (flag.ground_m or [extent.get(flag.segment_id)])
         if span is not None
     )
-    if not found:
-        return []
-    stretches: list[tuple[float, float]] = []
-    for start, end, _ in found:
-        if stretches and start - stretches[-1][1] <= _ONE_STRETCH_M:
-            stretches[-1] = (stretches[-1][0], max(end, stretches[-1][1]))
+    out: list[_Shut] = []
+    for start, end, code, why in found:
+        if out and start - out[-1].end_m <= _ONE_STRETCH_M:
+            last = out.pop()
+            start, end = last.start_m, max(end, last.end_m)
+            codes, whys = last.codes | {code}, tuple(dict.fromkeys([*last.why, why]))
         else:
-            stretches.append((start, end))
-    named = [f"km {start / 1000:.1f} to {end / 1000:.1f}" for start, end in stretches[:_NAMED]]
-    if len(stretches) > _NAMED:
-        named.append(f"{len(stretches) - _NAMED} more")
-    why = "; ".join(list(dict.fromkeys(detail for *_, detail in found))[:_NAMED])
-    return [
-        f"DO NOT RUN THIS LINE AS IT IS. Part of it is closed to people on foot: "
-        f"{', '.join(named)}. Why: {why.rstrip('.')}."
-    ]
+            codes, whys = frozenset({code}), (why,)
+        out.append(_Shut(start, end, codes, whys))
+    return out
+
+
+def _reason(flag: Flag) -> str:
+    why = flag.detail or flag.reason_code.replace("_", " ")
+    if flag.measured_for is None:
+        return why
+    return f"{why.rstrip('.')} (as of {flag.measured_for:%Y-%m-%d %H:%M}, {_NOT[:-1]})"
+
+
+def _own_drive(shut: _Shut, segments: Sequence[Segment]) -> bool:
+    at_an_end = (
+        shut.start_m <= _AT_THE_END_M or shut.end_m >= segments[-1].cum_end_m - _AT_THE_END_M
+    )
+    return at_an_end and shut.codes <= _PRIVATE and shut.end_m - shut.start_m <= _OWN_DRIVE_M
+
+
+def _place(start_m: float, end_m: float, segments: Sequence[Segment]) -> str:
+    """A stretch as a runner would find it."""
+    long_m = end_m - start_m
+    if long_m >= _IN_METRES_M:
+        return f"km {start_m / 1000:.1f} to {end_m / 1000:.1f}"
+    metres = f"{max(1, round(long_m))} m"
+    if start_m <= _AT_THE_END_M:
+        return f"the first {metres}"
+    if end_m >= segments[-1].cum_end_m - _AT_THE_END_M:
+        return f"the last {metres}"
+    return f"{metres} at km {start_m / 1000:.1f}"
 
 
 #: What a heat reading is made without, and says so. Neither is why there is no reading.
@@ -251,11 +327,13 @@ def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
 
 __all__ = [
     "clock_change",
+    "closed_first",
     "closed_to_runners",
     "explicit_warnings",
     "heat_unread",
     "kept_line",
     "less_checked",
     "next_day",
+    "private_ends",
     "said_of_the_start",
 ]

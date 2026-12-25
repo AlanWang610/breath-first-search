@@ -23,7 +23,7 @@ from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
 from longrun.core.plan.unverified import unverified_in
-from longrun.core.plan.warnings import kept_line
+from longrun.core.plan.warnings import closed_first, kept_line
 
 WORST_N = 5
 
@@ -549,7 +549,7 @@ def _verify_section(verify: VerifyReport | None) -> list[str]:
 
 def _warnings_section(plan: Plan, pacing_caveats: list[str] | None) -> list[str]:
     """Explicit warnings (scope 9): pacing extrapolation, missing data."""
-    warnings = [*(pacing_caveats or []), *plan.warnings]
+    warnings = closed_first([*(pacing_caveats or []), *plan.warnings])
     if not warnings:
         return []
     out = ["## Warnings", ""]

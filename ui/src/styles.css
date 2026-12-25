@@ -101,6 +101,11 @@ button.link { background: none; border: none; padding: 0; color: var(--comfort);
   background: rgba(209, 73, 91, 0.14); border: 1px solid var(--safety);
 }
 
+.closed {
+  margin: 0.75rem; padding: 0.6rem 0.9rem; border-radius: 6px; font-weight: 600;
+  background: rgba(209, 73, 91, 0.14); border: 2px solid var(--safety);
+}
+
 .kv { display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 1rem; margin: 0; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }

@@ -32,6 +32,7 @@ from typing import Any
 
 import typer
 
+from longrun.cli.repair import say_closed
 from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import GpxError, gpx_read
@@ -501,6 +502,7 @@ def _rescore(
         raise typer.Exit(code=1) from exc
     for report in rescored.delta.lines():
         typer.echo(report)
+    say_closed(rescored.plan)
     typer.echo(f"wrote {destination}")
     if out:
         (out.parent / "sheet.md").write_text(render_markdown(rescored.plan), encoding="utf-8")

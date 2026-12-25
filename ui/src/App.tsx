@@ -37,7 +37,7 @@ import { JudgePanel } from "./components/JudgePanel";
 import { ReviewView } from "./components/ReviewView";
 import { AttributionPanel } from "./components/AttributionPanel";
 import { ChatPane } from "./components/ChatPane";
-import { CoveragePanel, MetricsPanel, TradeOffsPanel, WarningsPanel } from "./components/Panels";
+import { ClosedBanner, CoveragePanel, MetricsPanel, TradeOffsPanel, WarningsPanel } from "./components/Panels";
 import { PlansPanel } from "./components/PlansPanel";
 import { FeedbackPanel } from "./components/FeedbackPanel";
 import { PreferencePanel } from "./components/PreferencePanel";
@@ -420,6 +420,7 @@ export default function App() {
           </aside>
 
           <main className="main">
+            {plan && <ClosedBanner plan={plan} />}
             <MapView
               plan={plan}
               drawMode={drawMode}

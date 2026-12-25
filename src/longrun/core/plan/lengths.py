@@ -53,6 +53,7 @@ NOT_A_DETOURS_BUSINESS = frozenset(
 #: How a run made longer than it was given, and a way round left for its length or for the
 #: distance asked for, are said, and found again on a stored plan.
 LONGER_SAID = "This run got longer: "
+SHORTER_SAID = "This run got shorter: "
 TOO_LONG_SAID = "A safer way round was not taken, because of its length: "
 OFF_TARGET_SAID = "A way round was not tried, because of the distance asked for: "
 
@@ -85,6 +86,15 @@ def hard_ground(
             elif flag.segment_id in extent:
                 found.append(extent[flag.segment_id])
     return joined(found)
+
+
+#: The scorers whose hard flags say that nobody may run there.
+SHUT_SCORERS = frozenset({"closures", "legality"})
+
+
+def shut_ground(results: Iterable[ScorerResult], segments: Sequence[Segment]) -> list[Span]:
+    """The stretches of a line nobody may run on."""
+    return hard_ground([r for r in results if r.name in SHUT_SCORERS], segments)
 
 
 def places(ground: Sequence[Span]) -> list[list[Span]]:
@@ -170,6 +180,17 @@ def _part(route: Route, start_m: float, end_m: float) -> Route:
 def got_longer(now_m: float, first_m: float, before: Sequence[Span], now: Sequence[Span]) -> str:
     """That the run is past the length it was given, and what for: the flagged ground of the
     line it began from and of the one it is."""
+    return _length_changed(LONGER_SAID, now_m, first_m, before, now)
+
+
+def got_shorter(now_m: float, first_m: float, before: Sequence[Span], now: Sequence[Span]) -> str:
+    """The same of a run cut short: 12.8 km in Portland, 7.7 of it motorway, came back as 6.8."""
+    return _length_changed(SHORTER_SAID, now_m, first_m, before, now)
+
+
+def _length_changed(
+    said: str, now_m: float, first_m: float, before: Sequence[Span], now: Sequence[Span]
+) -> str:
     gone_m, fewer = metres(before) - metres(now), len(places(before)) - len(places(now))
     less = []
     if fewer > 0:
@@ -177,7 +198,7 @@ def got_longer(now_m: float, first_m: float, before: Sequence[Span], now: Sequen
     if gone_m >= 50:
         less.append(f"{gone_m / 1000:.1f} km less with a hard flag")
     return (
-        f"{LONGER_SAID}{now_m / 1000:.1f} km, from a first line of {first_m / 1000:.1f} km "
+        f"{said}{now_m / 1000:.1f} km, from a first line of {first_m / 1000:.1f} km "
         f"({now_m / first_m - 1:+.0%}). It goes round flagged ground, and has "
         f"{' and '.join(less) or 'no less with a hard flag'}. Give a target distance to hold it "
         "to one."
@@ -313,13 +334,17 @@ __all__ = [
     "NOT_A_DETOURS_BUSINESS",
     "OFF_TARGET_SAID",
     "ONE_PLACE_M",
+    "SHORTER_SAID",
+    "SHUT_SCORERS",
     "TOO_LONG_SAID",
     "goes_round",
     "got_longer",
+    "got_shorter",
     "hard_ground",
     "metres",
     "not_taken",
     "pays_m",
     "places",
+    "shut_ground",
     "worth_m",
 ]

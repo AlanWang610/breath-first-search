@@ -57,8 +57,29 @@ Three more things had kept it there, and all three are gone:
 - **The way off it crossed a main road**, which failed check 8, and a way that newly fails a check was
   refused. A dangerous crossing no longer rules out a way off ground nobody can run on. It is flagged.
 
+A review found four more ways to be left on it, or to be hurt by leaving it:
+
+- **A way that takes off closed ground is not weighed, whichever flag it was asked for.** A road on San
+  Bruno Mountain is closed to walkers and has fast traffic. The way off it was found under the traffic,
+  so it was weighed as traffic, and 1.7 km of the road stayed "because of its length". Taking off is a
+  place fewer, or most of the metres.
+- **A scorer with no answer for the way does not rule it out**, unless it is one of the two that say
+  what is closed. One stop with a timetable that began in January was enough to refuse it. A way with
+  every answer is preferred, and the sheet names what is not known of the one taken.
+- **Pieces are joined into one run only while two thirds of it is shut.** A private piece in every block
+  joined 1 km of closed ground into 10 km of the runner's line.
+- **Closed ground that cannot be left does not use up the search.** A run of it says nothing of a
+  dangerous road between two parts of it, which is still asked about, and after ten tries that led
+  nowhere the other hard flags go first.
+
 **What is still shut on the final line is the first thing said**: "DO NOT RUN THIS LINE AS IT IS", with
-the kilometres and why, above the distance on the sheet, first among the warnings, and in the terminal.
+the place and why. It is above the distance on both sheets, above the map on the web page, first among
+the warnings whoever adds one, and in the terminal of every command that scores a line: `refresh` is
+what is run on the day. A closure kept from an earlier pass says as of when.
+
+**A private way of 200 m or less at the very start or finish is said more mildly**: "This run starts with
+35 m on a private way. That is fine if it is yours". It is still a hard flag and check 5 still fails. But
+a runner with a drive had DO NOT RUN on every run from home, and would learn to look past it.
 
 **Check 8 is not among those.** It fails on a dangerous crossing, which can be run and has a worth.
 The round after it asks what the other rounds ask: does the way score better, and is it worth its
@@ -75,7 +96,8 @@ runner gets is a warning, on the sheet and the terminal, with what the way would
 when half of a road was mended, when a later round moved the ground, and after an edit somewhere
 else; and it is gone when the ground is. What a way goes round is read from the part of the line it
 replaces: on ground run twice the other pass is still on the way, and hid it. The warning names the
-pass the way goes round, and says where the run is on that ground again. That the run got longer, from what and for what, is said too.
+pass the way goes round, and says where the run is on that ground again. That the run got longer, from what and for what, is said too, and so is
+that it got shorter: 12.8 km in Portland, 7.7 of it motorway, came back as 6.8 without a word.
 
 ## What was measured
 

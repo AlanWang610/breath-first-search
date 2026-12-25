@@ -57,11 +57,16 @@ from longrun.core.plan.cues import cues_for
 from longrun.core.plan.edits import distance_along, rejoin
 from longrun.core.plan.lengths import (
     NOT_A_DETOURS_BUSINESS,
+    SHUT_SCORERS,
     goes_round,
     got_longer,
+    got_shorter,
     hard_ground,
+    metres,
     not_taken,
     pays_m,
+    places,
+    shut_ground,
 )
 from longrun.core.plan.pipeline import build_plan, filled_along_roads, record_spend, score_once
 from longrun.core.plan.refresh import standing as stands_on
@@ -112,12 +117,20 @@ MAX_MISSES_PER_SCORER = 3
 #: The same, counting stretches the router had nothing for. Those cost a call, not a pass.
 MAX_TRIES = 20
 
+#: Of those, the ones that shut ground may use before any other. Private pieces with no way round
+#: them, one after another, would otherwise leave no try for a dangerous road between them.
+MAX_SHUT_TRIES = MAX_TRIES // 2
+
 #: How far a run of neighbouring segments with one complaint may be rerouted as one.
 MAX_RUN_M = 3000.0
 
 #: Pieces of road this short between two stretches nobody can run on do not part them: a ramp's
 #: end, or a bridge the map has as another way.
 SHUT_BRIDGED_M = 200.0
+
+#: How much of a run joined like that has to be shut. A private piece in every block is not one
+#: road to leave: joined, a kilometre of it took ten of the runner's own line.
+SHUT_SHARE = 2 / 3
 
 #: How far a detour's ends may be from the pins they were asked for.
 JOIN_M = 50.0
@@ -390,7 +403,7 @@ def plan_route(
             break
 
         proposals = _propose(pad, router, stretch, search, layers=ctx.layers)[:fits]
-        search.tried.extend((s.start_m, s.end_m) for s in stretch.spans)
+        search.tried += _tries(pad, stretch)
         winner = None
         if proposals:
             began = ctx.budget.elapsed_s
@@ -427,7 +440,7 @@ def plan_route(
             # Scope 8.1 step 6 degrades to flag-but-don't-fix for this stretch (R12: a
             # detour in a dense grid may not exist, which is a property of the city), and
             # moves on to the next worst one.
-            search.missed(stretch.scorer, scored_any=bool(proposals))
+            search.missed(stretch, scored_any=bool(proposals))
             continue
 
         pad.round += 1
@@ -460,6 +473,14 @@ def plan_route(
 class _Span:
     start_m: float
     end_m: float
+
+
+@dataclass(frozen=True)
+class _Tried(_Span):
+    """Ground the router was asked to leave. `shut` is a whole run of shut ground, which says
+    nothing of a dangerous road between two parts of it."""
+
+    shut: bool = False
 
 
 @dataclass(frozen=True)
@@ -511,9 +532,11 @@ class _Search:
     #: on the same ground is offered them again.
     refused: list[Route] = field(default_factory=list)
     timed: bool = False
-    tried: list[tuple[float, float]] = field(default_factory=list)
+    tried: list[_Tried] = field(default_factory=list)
     misses: Counter[str] = field(default_factory=Counter)
     tries: int = 0
+    #: Those of them for shut ground.
+    shut_tries: int = 0
     #: Why the router may not be asked again, once a ceiling has said so (scope 6.4).
     spent: str | None = None
     #: Comfort the present line gave up to the runner's remarks (`leaning.given_up`).
@@ -531,10 +554,15 @@ class _Search:
         self.pass_s = max(self.pass_s, seconds) if self.timed else seconds
         self.timed = True
 
-    def missed(self, scorer: str, *, scored_any: bool) -> None:
+    def missed(self, stretch: _Stretch, *, scored_any: bool) -> None:
         self.tries += 1
+        self.shut_tries += not stretch.runnable
         if scored_any:
-            self.misses[scorer] += 1
+            self.misses[stretch.scorer] += 1
+
+    def has_tried(self, middle_m: float, *, shut: bool) -> bool:
+        """Whether ground was asked about, for a flag that says it is shut or for another."""
+        return any(t.start_m <= middle_m <= t.end_m and (shut or not t.shut) for t in self.tried)
 
     @property
     def exhausted(self) -> bool:
@@ -846,7 +874,8 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
 
     Of the hard ones, ground nobody may run on comes first. Every hard flag has the same
     severity, so the later one was tried first: in Phoenix the rounds went to slivers of a
-    wide road, and the plan kept 3.4 km of motorway.
+    wide road, and the plan kept 3.4 km of motorway. After `MAX_SHUT_TRIES` that led nowhere
+    it is the last of the hard ones.
 
     A flag whose segment id no segment owns is a route-wide finding, which is a real
     thing several scorers emit; there is nothing to reroute around, so the loop looks
@@ -857,8 +886,14 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
     excluded = locked_segment_ids(pad.segments, pad.locked)
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
     ranked = rank_flags(pad.results, pad.segments, _total(pad), exclude=excluded)
-    # A stable sort: within each half the order is still `rank_flags`'s.
-    ranked.sort(key=lambda r: not (r.flag.kind is FlagKind.HARD and r.flag.scorer in IMPASSABLE))
+
+    def turn(item: RankedFlag) -> int:
+        if _is_shut(item.flag):
+            return 0 if search.shut_tries < MAX_SHUT_TRIES else 2
+        return 1 if item.flag.kind is FlagKind.HARD else 3
+
+    # A stable sort: within each part the order is still `rank_flags`'s.
+    ranked.sort(key=turn)
 
     for item in ranked:
         flag = item.flag
@@ -869,7 +904,7 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
             continue
         segment = pad.segments[at]
         middle = segment.cum_start_m + segment.length_m / 2
-        if any(start <= middle <= end for start, end in search.tried):
+        if search.has_tried(middle, shut=_is_shut(flag)):
             continue
         return _Stretch(
             segment_id=segment.id,
@@ -880,10 +915,28 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
                 pad.segments,
                 at,
                 _alike(item, ranked),
-                shut=flag.kind is FlagKind.HARD and flag.scorer in IMPASSABLE,
+                shut=_is_shut(flag),
             ),
         )
     return None
+
+
+def _is_shut(flag: Flag) -> bool:
+    return flag.kind is FlagKind.HARD and flag.scorer in IMPASSABLE
+
+
+def _tries(pad: Scratchpad, stretch: _Stretch) -> list[_Tried]:
+    """What asking about a stretch settles: all of it, or of shut ground only the shut parts."""
+    if stretch.runnable:
+        return [_Tried(s.start_m, s.end_m) for s in stretch.spans]
+    start_m, end_m = stretch.widest
+    shut = {f.segment_id for r in pad.results for f in r.flags if _is_shut(f)}
+    parts = [
+        _Tried(s.cum_start_m, s.cum_end_m)
+        for s in pad.segments
+        if s.id in shut and s.cum_start_m >= start_m and s.cum_end_m <= end_m
+    ]
+    return [_Tried(start_m, end_m, shut=True), *parts]
 
 
 def _alike(item: RankedFlag, ranked: list[RankedFlag]) -> frozenset[str]:
@@ -901,23 +954,27 @@ def _spans(
 
     Ground nobody can run on is `shut`, and is left all at once: a cut inside it asks for a way
     from the middle of a motorway. So the run comes first there, however long it is, and over
-    the short pieces between two parts of it.
+    the short pieces between two parts of it while `SHUT_SHARE` of it is shut.
     """
     most, between = (float("inf"), SHUT_BRIDGED_M) if shut else (MAX_RUN_M, 0.0)
 
     def reach(step: int) -> int:
         """The last segment of the run, that way."""
-        last = nxt = at
+        last = near = nxt = at
         while 0 <= nxt + step < len(segments):
             nxt += step
             low, high = min(nxt, first), max(nxt, at)
             if segments[high].cum_end_m - segments[low].cum_start_m > most:
                 break
             if segments[nxt].id in alike:
-                last = nxt
+                near = nxt
+                run = segments[low : high + 1]
+                like = sum(s.length_m for s in run if s.id in alike)
+                if like >= SHUT_SHARE * sum(s.length_m for s in run):
+                    last = nxt
                 continue
-            a, b = sorted((last, nxt))
-            beside = sum(s.length_m for s in segments[a : b + 1]) - segments[last].length_m
+            a, b = sorted((near, nxt))
+            beside = sum(s.length_m for s in segments[a : b + 1]) - segments[near].length_m
             if beside > between:
                 break
         return last
@@ -1068,10 +1125,33 @@ def _most_m(request: PlanRequest, search: _Search) -> float:
     return search.first_length_m * (1.0 + request.distance_tolerance_pct / 100.0)
 
 
+def _opens(pad: Scratchpad, made: ScoredRoute) -> bool:
+    """Whether a way leaves less of the run on ground nobody may be on: a place fewer, or most
+    of it. Such a way is not weighed by its length, whichever flag it was asked for: 1.7 km of
+    a road closed to walkers was kept in San Mateo because the way off it had been found
+    under the same road's traffic (ADR 0097)."""
+    before = shut_ground(pad.results, pad.segments)
+    after = shut_ground(made.results, made.segments)
+    gone = metres(before) - metres(after)
+    return gone > 0 and (len(places(after)) < len(places(before)) or gone > metres(before) / 2)
+
+
+def _silent(scored: ScoredRoute, made: ScoredRoute, *, opens: bool) -> tuple[list[str], list[str]]:
+    """The scorers with no answer for a way that rule it out, and those that do not.
+
+    A bus timetable that does not reach the date is no reason to keep a runner on a motorway.
+    Whether the way is itself open still has to be known.
+    """
+    silent = unanswered(scored, made)
+    if not opens or SHUT_SCORERS.intersection(silent):
+        return silent, []
+    return [], silent
+
+
 def _costs_too_much(pad: Scratchpad, search: _Search, stretch: _Stretch, made: ScoredRoute) -> bool:
     """Whether a way is past the length this run may be and adds more than it takes off is
     worth: a metre a metre, and no dangerous place under `HARD_PLACE_M` (ADR 0097)."""
-    if not (stretch.hard and stretch.runnable):
+    if not (stretch.hard and stretch.runnable) or _opens(pad, made):
         return False
     if not _too_long(pad, search, made.route.length_m):
         return False
@@ -1260,7 +1340,7 @@ def _settle(pad: Scratchpad, search: _Search, taken: _Proposal, reason: str) -> 
         return lock.model_copy(update={"start_m": start, "end_m": end})
 
     pad.locked = [moved_lock(lock) for lock in pad.locked]
-    search.tried = [moved(*span) for span in search.tried]
+    search.tried = [_Tried(*moved(t.start_m, t.end_m), shut=t.shut) for t in search.tried]
     search.refused.clear()
     # The one lock in this tree that is the loop's own rather than the runner's: nobody
     # asked for it, and "unlock what I locked" must not take it back.
@@ -1322,6 +1402,8 @@ def _arbitrate(
     field: list[Candidate] = [lined_up("original", pad.results, pad.segments, total)]
     scoredby: dict[str, ScoredRoute] = {}
     unchecked: dict[str, None] = {}
+    #: Ways off shut ground that less is known of. They are for when there is no other.
+    doubtful: list[tuple[Candidate, ScoredRoute, list[str]]] = []
     overlong: list[Scored] = []
     aside: dict[str, Aside] = {}
     before = _failed_checks(scored)
@@ -1339,15 +1421,22 @@ def _arbitrate(
             original=pad.route,
         )
         # Scope 7.9: a line that fails a check this one passes is not an improvement.
-        if pass_result is None or _newly_failed(pass_result, before, stretch):
+        if pass_result is None:
+            continue
+        opens = _opens(pad, pass_result)
+        if _newly_failed(pass_result, before, weighed=stretch.runnable and not opens):
             continue
         entry = lined_up(
             label, pass_result.results, pass_result.segments, pass_result.route.length_m
         )
         # And one that a scorer got no answer for only *looks* clean.
-        if silent := unanswered(scored, pass_result):
+        silent, doubts = _silent(scored, pass_result, opens=opens)
+        if silent:
             if entry.tier_key() < field[0].tier_key():
                 unchecked.update(dict.fromkeys(silent))
+            continue
+        if doubts:
+            doubtful.append((entry, pass_result, doubts))
             continue
         better = entry.tier_key() < field[0].tier_key()
         if better and _costs_too_much(pad, search, stretch, pass_result):
@@ -1356,6 +1445,13 @@ def _arbitrate(
             continue
         scoredby[label] = pass_result
         field.append(entry)
+
+    doubted: dict[str, list[str]] = {}
+    if not any(_opens(pad, each) for each in scoredby.values()):
+        for entry, pass_result, doubts in doubtful:
+            scoredby[entry.label] = pass_result
+            doubted[entry.label] = doubts
+            field.append(entry)
 
     if unchecked and len(field) == 1:
         ctx.budget.note(_unchecked(span, unchecked))
@@ -1422,6 +1518,8 @@ def _arbitrate(
         pad.attempts.append(record)
         return None, scored
 
+    if adopted in doubted:
+        ctx.budget.note(_less_known(span, doubted[adopted]))
     chosen = scoredby[adopted]
     pad.attempts = [*carried(pad.attempts, pad.route, chosen.route), record]
     _adopt(pad, chosen)
@@ -1491,7 +1589,7 @@ def _failed_checks(scored: ScoredRoute) -> frozenset[int]:
     return frozenset(c.number for c in scored.verify.results if c.status == "failed")
 
 
-def _newly_failed(made: ScoredRoute, before: frozenset[int], stretch: _Stretch) -> frozenset[int]:
+def _newly_failed(made: ScoredRoute, before: frozenset[int], *, weighed: bool) -> frozenset[int]:
     """The checks a way fails that the line it is for did not, and that rule it out.
 
     A dangerous crossing on the way off ground nobody can run on is not one. It is flagged, and
@@ -1499,7 +1597,15 @@ def _newly_failed(made: ScoredRoute, before: frozenset[int], stretch: _Stretch) 
     crossed a main road.
     """
     new = _failed_checks(made) - before
-    return new if stretch.runnable else new - {CROSSINGS_CHECK}
+    return new if weighed else new - {CROSSINGS_CHECK}
+
+
+def _less_known(span: tuple[float, float], silent: Iterable[str]) -> str:
+    start, end = (m / 1000.0 for m in span)
+    return (
+        f"the way round km {start:.1f} to {end:.1f} was taken to leave closed ground, and less is "
+        f"known of it: {', '.join(silent)} had an answer for the line before and none for this one"
+    )
 
 
 def _unchecked(span: tuple[float, float], silent: Iterable[str]) -> str:
@@ -1584,7 +1690,7 @@ def _verify_rounds(
         number = check.number
         asked |= _places_in(pad, check, stretch)
         middle = sum(stretch.widest) / 2
-        looked = any(start <= middle <= end for start, end in search.tried)
+        looked = search.has_tried(middle, shut=not stretch.runnable)
         # Off the network or across a gap, the ground is not what is wrong - the line is -
         # so nothing is closed and the router simply joins the two sides.
         ways_round = _propose(
@@ -1617,6 +1723,7 @@ def _verify_rounds(
             aside=aside,
         )
         taken: tuple[str, _Proposal, ScoredRoute] | None = None
+        doubts: list[str] = []
         for index, proposal in enumerate(ways_round):
             label = f"alternative {index + 1}"
             tried = _score_in_time(
@@ -1635,33 +1742,38 @@ def _verify_rounds(
             failed = _failed_checks(scored)
             # A crossing is weighed by its flags, so one of two is worth leaving. Of a line that
             # cannot be followed, something has to have been mended.
-            mended = stretch.runnable or _mends(check, stretch, scored, tried)
-            if _newly_failed(tried, failed, stretch) or not mended:
+            opens = _opens(pad, tried)
+            weighed = stretch.runnable and not opens
+            mended = stretch.runnable or opens or _mends(check, stretch, scored, tried)
+            if _newly_failed(tried, failed, weighed=weighed) or not mended:
                 passed.append((label, tried.route, tried.results))
                 continue
-            if silent := unanswered(scored, tried):
+            silent, unknown = _silent(scored, tried, opens=opens)
+            if silent:
                 ctx.budget.note(_unchecked(stretch.widest, silent))
                 continue
-            if stretch.runnable and not _scores_better(pad, tried):
+            if weighed and not _scores_better(pad, tried):
                 passed.append((label, tried.route, tried.results))
                 continue
             if _costs_too_much(pad, search, stretch, tried):
                 passed.append((label, tried.route, tried.results))
                 aside[label] = _left_out(pad, search, stretch, tried.route, tried)
                 continue
-            # Off ground nobody can run on, a way with a dangerous crossing is better than none
-            # and worse than one without.
-            crosses = CROSSINGS_CHECK in _failed_checks(tried) - failed
-            if crosses and taken is not None:
+            # Off ground nobody can run on, a way with a dangerous crossing, or one less is known
+            # of, is better than none and worse than one without.
+            lesser = bool(unknown) or CROSSINGS_CHECK in _failed_checks(tried) - failed
+            if lesser and taken is not None:
                 passed.append((label, tried.route, tried.results))
                 continue
             if taken is not None:
                 passed.append((taken[0], taken[2].route, taken[2].results))
-            taken = (label, proposal, tried)
-            if not crosses:
+            taken, doubts = (label, proposal, tried), unknown
+            if not lesser:
                 break
         if taken is not None:
             label, proposal, tried = taken
+            if doubts:
+                ctx.budget.note(_less_known(stretch.widest, doubts))
             pad.attempts = [
                 *carried(pad.attempts, pad.route, tried.route),
                 record(
@@ -1839,6 +1951,9 @@ def _finish(
     if now_m > _most_m(request, search):
         now = hard_ground(scored.results, scored.segments)
         lengths.insert(0, got_longer(now_m, first_m, search.first_hard, now))
+    elif not request.target_distance_km and now_m < 2 * first_m - _most_m(request, search):
+        now = hard_ground(scored.results, scored.segments)
+        lengths.insert(0, got_shorter(now_m, first_m, search.first_hard, now))
     plan = build_plan(
         scored,
         request,

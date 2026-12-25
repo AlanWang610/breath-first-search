@@ -34,7 +34,12 @@ from longrun.core.models.plan import (
 )
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.pipeline import record_spend
-from longrun.core.plan.warnings import explicit_warnings
+from longrun.core.plan.warnings import (
+    CLOSED_SAID,
+    closed_first,
+    closed_to_runners,
+    explicit_warnings,
+)
 
 START = datetime(2026, 3, 15, 7, 30)
 
@@ -191,8 +196,74 @@ def test_a_line_on_ground_nobody_may_run_on_says_so_before_anything_else() -> No
     )
     markdown, html = render_markdown(plan), render_html(plan)
     assert markdown.index(first) < markdown.index("- Distance:")
-    assert first in html and html.index(first) < html.index("<h2>Route</h2>")
+    assert html.index(first) < html.index("<span>Distance</span>") < html.index("<h2>Route</h2>")
     assert said(shut(0, FlagKind.SOFT))[0] == []
+
+    # And first of the warnings, whoever adds one before it.
+    caveat = "This run is longer than any you gave a time for."
+    with_more = plan.model_copy(update={"warnings": closed_first(["This run got longer", first])})
+    assert with_more.warnings[0] == first
+    listed = render_markdown(with_more, pacing_caveats=[caveat]).partition("## Warnings")[2]
+    assert listed.index(first) < listed.index(caveat) < listed.index("This run got longer")
+
+
+_CLOSED = f"{CLOSED_SAID} Part of it is closed to people on foot: "
+
+
+@pytest.mark.parametrize(
+    ("ground", "code", "said"),
+    [
+        ((0.0, 35.0), "access_private", "This run starts with 35 m on a private way (why)."),
+        ((1958.0, 2000.0), "foot_private", "This run ends with 42 m on a private way (why)."),
+        (
+            (0.0, 35.0),
+            "motorway",
+            _CLOSED + "the first 35 m.",
+        ),
+        (
+            (1000.0, 1035.0),
+            "access_private",
+            _CLOSED + "35 m at km 1.0.",
+        ),
+        (
+            (0.0, 400.0),
+            "access_private",
+            _CLOSED + "km 0.0 to 0.4.",
+        ),
+    ],
+)
+def test_a_runners_own_drive_is_not_said_like_a_motorway(
+    ground: tuple[float, float], code: str, said: str
+) -> None:
+    """Every run from a house with a private drive said DO NOT RUN, at "km 0.0 to 0.0"."""
+    flag = Flag(
+        scorer="legality",
+        segment_id="s00000",
+        kind=FlagKind.HARD,
+        tier=Tier.SAFETY,
+        severity=1.0,
+        reason_code=code,
+        detail="why",
+        ground_m=(ground,),
+    )
+    results = [ScorerResult(name="legality", flags=[flag]), _surface(*["no"] * 4)]
+    [line] = explicit_warnings(results, SEGMENTS, CoverageManifest())
+    assert line.startswith(said)
+
+
+def test_a_closure_nobody_asked_about_again_says_when_it_was_known() -> None:
+    flag = Flag(
+        scorer="closures",
+        segment_id="s00001",
+        kind=FlagKind.HARD,
+        tier=Tier.SAFETY,
+        severity=1.0,
+        reason_code="closed",
+        detail="bridge out",
+        measured_for=datetime(2026, 3, 10, 7, 0),
+    )
+    [line] = closed_to_runners([ScorerResult(name="closures", flags=[flag])], SEGMENTS)
+    assert "bridge out (as of 2026-03-10 07:00, not checked again)." in line
 
 
 # --- what was tried ---------------------------------------------------------

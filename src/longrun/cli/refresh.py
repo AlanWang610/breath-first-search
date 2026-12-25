@@ -19,6 +19,7 @@ from pathlib import Path
 import typer
 
 from longrun.agent.edits import todays_profile
+from longrun.cli.repair import say_closed
 from longrun.core.data.cache import offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.plan import Plan
@@ -180,6 +181,7 @@ def refresh(
 
     for line in refreshed.delta.lines():
         typer.echo(line)
+    say_closed(refreshed.plan)
     typer.echo(f"wrote {destination}")
 
     if fail_on_new_hard and refreshed.delta.new_hard_flags:

@@ -419,11 +419,13 @@ def _tier_deltas(before: Candidate, after: Candidate) -> list[TierDelta]:
 
 def _changes(before: Plan, after: Plan, without: Collection[str]) -> list[str]:
     from longrun.core.plan.diff import result_diff
+    from longrun.core.plan.warnings import closed_to_runners
 
     def reached(plan: Plan) -> list[ScorerResult]:
         return [result for result in plan.results if result.name not in without]
 
-    return [delta.line() for delta in result_diff(reached(before), reached(after)).moved]
+    moved = [delta.line() for delta in result_diff(reached(before), reached(after)).moved]
+    return [*closed_to_runners(reached(after), after.segments), *moved]
 
 
 __all__ = [

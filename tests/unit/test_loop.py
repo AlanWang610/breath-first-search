@@ -46,6 +46,7 @@ from longrun.core.models.request import PlanRequest
 from longrun.core.plan.lengths import (
     LONGER_SAID,
     OFF_TARGET_SAID,
+    SHORTER_SAID,
     TOO_LONG_SAID,
     hard_ground,
     pays_m,
@@ -1699,7 +1700,7 @@ class _TwoWays(StubRouter):
 
 
 #: What each stand-in scorer has read of every segment.
-_READ = {"lts": 1, "unsignalized": 0}
+_READ = {"lts": 1, "unsignalized": 0, "prohibited": False}
 
 
 def _hard_ground(
@@ -2309,3 +2310,197 @@ def test_a_way_that_leaves_the_gap_is_not_said_to_score_no_better(
     )
     sheet = render_markdown(plan)
     assert "no alternative passed every check" in sheet and "scored better" not in sheet
+
+
+# --- ground nobody may run on ------------------------------------------------
+
+
+def _mid_lon(route: Route, segment: Any) -> float:
+    return (route.points[segment.start_idx].lon + route.points[segment.end_idx].lon) / 2
+
+
+def _shut_and_bad(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    shut: list[tuple[float, float]],
+    bad: list[tuple[float, float]],
+    timetable: bool = False,
+    segment_m: float = 100.0,
+) -> None:
+    """The street is prohibited in some parts and dangerous in others. With `timetable`,
+    `bailouts` has read the street and nothing of any way round it."""
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        segments = segment_route(route, max_len_m=segment_m)
+        lon0, step = _route().points[0].lon, 0.001139 / 100
+        results = []
+        for scorer, spans in (("legality", shut), ("segment_hostility", bad)):
+            flags = [
+                Flag(
+                    scorer=scorer,
+                    segment_id=s.id,
+                    kind=FlagKind.HARD,
+                    tier=Tier.SAFETY,
+                    severity=1.0,
+                    reason_code="motorway" if scorer == "legality" else "lts_4",
+                )
+                for s in segments
+                if _on_the_street(route, s)
+                and any(start < (_mid_lon(route, s) - lon0) / step < end for start, end in spans)
+            ]
+            read = [SegmentMeasurement(segment_id=s.id, values=_READ) for s in segments]
+            results.append(ScorerResult(name=scorer, flags=flags, measurements=read))
+        if timetable:
+            on_street = all(_on_the_street(route, s) for s in segments)
+            read = [SegmentMeasurement(segment_id=s.id, values={"exit_m": 100}) for s in segments]
+            results.append(ScorerResult(name="bailouts", measurements=read if on_street else []))
+        return ScoredRoute(
+            route=route,
+            segments=segments,
+            results=results,
+            etas=[START] * len(route.points),
+            coverage=CoverageManifest(),
+        )
+
+    monkeypatch.setattr(loop, "score_once", fake)
+
+
+class _OnlyFor(_TwoWays):
+    """A way round where the stretch asked about is one of some, and none anywhere else."""
+
+    def __init__(self, far: float, wanted: Any) -> None:
+        super().__init__(far=far, near=None)
+        self.wanted = wanted
+        self.spans: list[tuple[float, float]] = []
+
+    def alternatives(self, gpx: Route, *args: Any, **kw: Any) -> list[Route]:
+        start = (gpx.points[0].lon - _route().points[0].lon) / 0.001139 * 100
+        self.spans.append((start, start + gpx.length_m))
+        return super().alternatives(gpx, *args, **kw) if self.wanted(*self.spans[-1]) else []
+
+
+def _shut_left(outcome: LoopOutcome) -> int:
+    assert outcome.plan is not None
+    return sum(r.name == "legality" and len(r.flags) for r in outcome.plan.results)
+
+
+def test_a_way_off_closed_ground_is_taken_whichever_flag_found_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1.7 km of a road closed to walkers was left in San Mateo "because of its length": the way
+    off it was asked for under the same road's traffic."""
+    _shut_and_bad(monkeypatch, shut=[(10_000, 11_000)], bad=[(9_000, 12_000)])
+    router = _OnlyFor(26_000, lambda start, end: end - start > 2_500)
+    outcome = _repaired(tmp_path, router)
+    assert outcome.scratchpad.round == 1 and _shut_left(outcome) == 0
+    assert outcome.plan is not None
+    assert not [w for w in outcome.plan.warnings if w.startswith(TOO_LONG_SAID)]
+
+
+@pytest.mark.parametrize("run", [_repaired, _verified])
+def test_a_timetable_gap_keeps_nobody_on_closed_ground(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run: Any
+) -> None:
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    _shut_and_bad(monkeypatch, shut=[(10_000, 11_000)], bad=[], timetable=True)
+    unchecked = loop.score_once
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = unchecked(route, *args, **kwargs)
+        ids = [f.segment_id for f in made.results[0].flags]
+        five = CheckResult(
+            number=5,
+            name="no_illegal_ways",
+            status="failed" if ids else "passed",
+            segment_ids=ids,
+        )
+        return replace(made, verify=VerifyReport(results=[five]))
+
+    monkeypatch.setattr(loop, "score_once", fake)
+    outcome = run(tmp_path, _TwoWays(far=900, near=None))
+    assert outcome.scratchpad.round == 1 and _shut_left(outcome) == 0
+    assert outcome.plan is not None
+    [note] = [n for n in outcome.plan.manifest.degradation if "leave closed ground" in n]
+    assert "bailouts had an answer for the line before and none for this one" in note
+
+
+def test_a_timetable_gap_still_keeps_a_run_on_ground_that_is_only_bad(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _shut_and_bad(monkeypatch, shut=[], bad=[(10_000, 11_000)], timetable=True)
+    outcome = _repaired(tmp_path, _TwoWays(far=900, near=None))
+    assert outcome.plan is not None and outcome.scratchpad.round == 0
+    assert [n for n in outcome.plan.manifest.degradation if "could not be checked" in n]
+
+
+@pytest.mark.parametrize("every_m", [200, 300, 500, 18_100])
+def test_a_dangerous_road_between_private_pieces_is_still_tried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, every_m: int
+) -> None:
+    """The private pieces were joined into 18 km, and nothing inside that was asked about."""
+    shut = [(at, at + 100.0) for at in range(2_000, 20_000, every_m)]
+    bad = [(10_100.0, 10_200.0)]
+    _shut_and_bad(monkeypatch, shut=[s for s in shut if s[0] != 10_100], bad=bad)
+    router = _OnlyFor(200, lambda start, end: end - start < 1_500 and start < 10_150 < end)
+    plan = _repaired(tmp_path, router).plan
+    assert plan is not None
+    assert not [f for r in plan.results for f in r.flags if f.scorer == "segment_hostility"]
+
+
+def test_a_private_piece_in_every_block_is_not_one_road_to_leave() -> None:
+    """1 km of closed ground in 10.5 km of line became a run of 10.3 km."""
+    segments = segment_route(_route(), max_len_m=100.0)
+    longest = 0.0
+    for every in (2, 3):
+        alike = frozenset(s.id for i, s in enumerate(segments) if i % every == 0)
+        [run, *_] = loop._spans(segments, 100 // every * every, alike, shut=True)
+        longest = max(longest, run.end_m - run.start_m)
+    assert longest <= 1_000
+
+    # A motorway with a ramp's end in it still is, however it begins.
+    alike = frozenset(s.id for i, s in enumerate(segments) if i in {20, *range(22, 60)})
+    for at in (20, 40, 59):
+        run = loop._spans(segments, at, alike, shut=True)[0]
+        assert (round(run.start_m), round(run.end_m)) == (2_000, 6_000)
+
+
+def test_a_run_cut_short_is_said_as_one_made_longer_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """12.8 km in Portland, 7.7 of it motorway, came back as 6.8 without a word."""
+
+    class Straight(StubRouter):
+        def alternatives(self, gpx: Route, *args: Any, **kw: Any) -> list[Route]:
+            a, b = gpx.points[0], gpx.points[-1]
+            return [Route(id="cut", points=normalize([(a.lat, a.lon, None), (b.lat, b.lon, None)]))]
+
+    out_and_back = _route().model_copy(
+        update={
+            "points": normalize(
+                [
+                    (STREET + (min(i, 160 - i) - 40) * 0.0009 * (40 < i < 120), p.lon, None)
+                    for i, p in enumerate(_route().points)
+                ]
+            )
+        }
+    )
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        off = [s for s in made.segments if not _on_the_street(route, s)]
+        flags = [
+            _flag(s.id).model_copy(update={"kind": FlagKind.HARD, "scorer": "legality"})
+            for s in off
+        ]
+        read = [SegmentMeasurement(segment_id=s.id, values=_READ) for s in made.segments]
+        return replace(
+            made, results=[ScorerResult(name="legality", flags=flags, measurements=read)]
+        )
+
+    monkeypatch.setattr(loop, "score_once", fake)
+    ctx = _ctx(tmp_path)
+    plan = plan_route(_request(), ctx, start_at=START, route=out_and_back, router=Straight()).plan
+    assert plan is not None and plan.route.length_m < 0.9 * out_and_back.length_m
+    [said] = [w for w in plan.warnings if w.startswith(SHORTER_SAID)]
+    assert "from a first line of" in said and "(-" in said and "km less with a hard flag" in said

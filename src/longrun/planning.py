@@ -27,7 +27,7 @@ from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
-from longrun.core.plan.warnings import next_day
+from longrun.core.plan.warnings import closed_first, next_day
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.routing.cached import stood_in
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
@@ -900,7 +900,7 @@ def run_plan(
             raise outcome.error
         if outcome.plan is None:  # pragma: no cover - a failed loop says why
             raise RuntimeError("no plan was produced")
-        outcome.plan.warnings[:0] = asked.read_as
+        outcome.plan.warnings[:] = closed_first([*asked.read_as, *outcome.plan.warnings])
         report(f"routed {outcome.plan.route.length_m / 1000:.2f} km")
         if held := stood_in(budget):
             report(held)

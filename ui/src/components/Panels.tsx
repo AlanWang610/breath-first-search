@@ -140,8 +140,24 @@ export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
   );
 }
 
+/** How the warning about closed ground begins (`CLOSED_SAID` in `core/plan/warnings.py`). */
+const CLOSED_SAID = "DO NOT RUN THIS LINE AS IT IS.";
+
+const closedGround = (plan: Plan) => (plan.warnings ?? []).filter((text) => text.startsWith(CLOSED_SAID));
+
+/** Above the map: everything under it reads as a run somebody can go on. */
+export function ClosedBanner({ plan }: { plan: Plan }) {
+  return closedGround(plan).map((text) => (
+    <p key={text} className="closed" role="alert">
+      {text}
+    </p>
+  ));
+}
+
 export function WarningsPanel({ plan }: { plan: Plan }) {
-  const all = [...(plan.pacing_caveats ?? []), ...(plan.warnings ?? [])];
+  const closed = closedGround(plan);
+  const rest = (plan.warnings ?? []).filter((text) => !closed.includes(text));
+  const all = [...closed, ...(plan.pacing_caveats ?? []), ...rest];
   // On no segment, so there is nothing on the map to hover: a flood warning is said here or
   // nowhere on the page.
   const whole = routeFlags(plan);

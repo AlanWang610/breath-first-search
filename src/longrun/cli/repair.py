@@ -26,10 +26,10 @@ from longrun.core.export.formats import export_plan
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan, SnapshotPins
-from longrun.core.plan.lengths import LONGER_SAID, OFF_TARGET_SAID, TOO_LONG_SAID
+from longrun.core.plan.lengths import LONGER_SAID, OFF_TARGET_SAID, SHORTER_SAID, TOO_LONG_SAID
 from longrun.core.plan.unverified import sentences, unverified_in
 from longrun.core.plan.versions import store_plan
-from longrun.core.plan.warnings import closed_to_runners, heat_unread, kept_line
+from longrun.core.plan.warnings import closed_to_runners, heat_unread, kept_line, private_ends
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
@@ -194,6 +194,16 @@ def repair(
     write_outputs(ran.outcome, out, rounds=rounds)
 
 
+def say_closed(plan: Plan) -> None:
+    """Closed ground on the line, for every command that leaves a plan to run by."""
+    said = [
+        *closed_to_runners(plan.results, plan.segments),
+        *private_ends(plan.results, plan.segments),
+    ]
+    for line in said:
+        typer.echo(f"warning: {line}", err=True)
+
+
 def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Plan:
     """The sheet, the plan and the course (scope 9), or the sheet on the terminal.
 
@@ -209,12 +219,11 @@ def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Pla
         when = "%H:%M" if chose.start.date() == plan.request.date else "%Y-%m-%d %H:%M"
         typer.echo(f"start {chose.start:{when}}: {chose.reason}", err=out is None)
 
-    for first in closed_to_runners(plan.results, plan.segments):
-        typer.echo(f"warning: {first}", err=True)
+    say_closed(plan)
     for unread in heat_unread(plan.results, plan.segments):
         typer.echo(f"warning: {unread}", err=True)
     for said in plan.warnings:
-        if said.startswith((LONGER_SAID, TOO_LONG_SAID, OFF_TARGET_SAID)):
+        if said.startswith((LONGER_SAID, SHORTER_SAID, TOO_LONG_SAID, OFF_TARGET_SAID)):
             typer.echo(f"warning: {said}", err=True)
     for doubt in sentences(unverified_in(plan)):
         typer.echo(doubt, err=out is None)

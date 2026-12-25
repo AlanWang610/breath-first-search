@@ -26,6 +26,7 @@ from longrun.core.geo.gpx import densify, gpx_write, normalize
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import Manifest, Plan, SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest
 from longrun.core.plan.pipeline import build_plan, score_once
@@ -265,6 +266,42 @@ def test_choosing_an_alternative_splices_locks_and_rescores_in_one_command(
     grew = after.route.length_m - before.route.length_m
     assert lock.end_m == pytest.approx(1300.0 + grew), "the lock covers the line that was chosen"
     assert "line:" in result.output, "where the line moved is reported"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("command", ["choose", "refresh"])
+def test_a_command_that_scores_a_line_again_says_it_is_on_closed_ground(
+    plan_file: Path, tmp_path: Path, command: str
+) -> None:
+    """`refresh` is what is run on the day, and on 4 km of motorway it said only when the run
+    would finish."""
+    before = _plan(plan_file)
+    shut = Flag(
+        scorer="legality",
+        segment_id=before.segments[1].id,
+        kind=FlagKind.HARD,
+        tier=Tier.SAFETY,
+        severity=1.0,
+        reason_code="motorway",
+        detail="motorway",
+        ground_m=((300.0, 700.0),),
+    )
+    results = [r for r in before.results if r.name != "legality"]
+    closed = before.model_copy(
+        update={"results": [*results, ScorerResult(name="legality", flags=[shut])]}
+    )
+    plan_file.write_text(closed.model_dump_json(), encoding="utf-8")
+
+    extra = ["--only", "lighting", "--fixtures", str(tmp_path), "--offline"]
+    if command == "choose":
+        alt = str(_alternative(tmp_path / "alt.gpx"))
+        args = ["edit", "choose", str(plan_file), "--from-m", "800", "--to-m", "1300"]
+        extra = ["--alternative", alt, *extra]
+    else:
+        args = ["refresh", str(plan_file)]
+    ran = runner.invoke(app, [*args, *extra])
+    assert ran.exit_code == 0, ran.output
+    assert "warning: DO NOT RUN THIS LINE AS IT IS." in ran.output
+    assert _plan(plan_file).warnings[0].startswith("DO NOT RUN")
 
 
 def test_an_alternative_with_a_point_off_the_globe_is_refused(
