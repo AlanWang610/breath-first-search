@@ -48,9 +48,12 @@ class SafetyFloors(BaseModel):
     Note the two entry points: direct construction surfaces pydantic's `ValidationError`
     (with the `FloorViolation` as its cause), while `tighten` raises `FloorViolation`
     itself. Use `tighten` where the caller means to catch it.
+
+    NaN is refused with the infinities: every comparison with it is false, so it would pass
+    each check below and then flag nothing.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
     wbgt_hard_c: float = Field(default=WBGT_HARD_C)
     lts_hard: int = Field(default=LTS_HARD)

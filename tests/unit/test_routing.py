@@ -291,3 +291,45 @@ def test_densify_is_a_no_op_on_a_route_too_short_to_have_a_gap() -> None:
     assert densify([]) == []
     single = [RoutePoint(lat=37.79, lon=-122.4, cum_dist_m=0.0)]
     assert densify(single) == single
+
+
+def test_a_way_id_stays_on_its_own_ground_when_the_line_is_densified() -> None:
+    """The details index the server's points and the route has more of them. Expanded over
+    the route's points instead, a live 18.5 km Kansas City match put 821 of 863 ids on the
+    wrong point and left the last 124 with none."""
+    from longrun.core.routing.graphhopper import _way_ids_on, path_to_route
+
+    # Three edges: 1 km of way 1, a 0.3 m stub the decoder drops, 1 km of way 2.
+    lats = [39.0, 39.009, 39.0090027, 39.018]
+    path = {
+        "points": {"coordinates": [[-94.6, lat] for lat in lats]},
+        "details": {"osm_way_id": [[0, 1, 1], [1, 2, 9], [2, 3, 2]]},
+    }
+    route = path_to_route(path, "t")
+    ids = _way_ids_on(path, route)
+
+    assert len(route.points) > len(lats)
+    assert len(ids) == len(route.points)
+    for point, way in zip(route.points, ids, strict=True):
+        assert way == (1 if point.lat < 39.0089 else 2), point
+
+
+def test_a_dropped_point_moves_no_boundary() -> None:
+    """Review #11: the dropped points were spread over the line by one scale factor, so where
+    they bunched, the next boundary came up short and its point kept the way before it."""
+    from longrun.core.routing.graphhopper import _way_ids_on, path_to_route
+
+    metre = 1 / 111_195  # of latitude
+    # Twelve points 0.9 m apart at one end, then three blocks, the middle one a crossing.
+    north = [0.0] + [100.0 + 0.9 * i for i in range(12)] + [160.0, 172.0, 260.0]
+    path = {
+        "points": {"coordinates": [[-94.0, 39.0 + y * metre] for y in north]},
+        "details": {"osm_way_id": [[0, 12, 1], [12, 13, 2], [13, 14, 3], [14, 15, 4]]},
+    }
+    route = path_to_route(path, route_id="r")
+    ids = _way_ids_on(path, route)
+
+    assert len(ids) == len(route.points)
+    for (a, b), way in zip(zip(route.points, route.points[1:], strict=False), ids, strict=False):
+        middle = ((a.lat + b.lat) / 2 - 39.0) / metre
+        assert way == (1 if middle < 109.9 else 2 if middle < 160 else 3 if middle < 172 else 4)

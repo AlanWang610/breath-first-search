@@ -35,6 +35,7 @@ from longrun.core.models.geometry import LatLon
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import TimeWindow
+from longrun.core.preferences.standing import Standing, load_standing
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.routing.cached import CachedRouter
@@ -61,6 +62,7 @@ def open_context(
     latency_budget_s: float | None = PLAN_LATENCY_BUDGET_S,
     cache: SqliteCache | None = None,
     budget: Budget | None = None,
+    standing: Standing | None = None,
 ) -> Iterator[ScorerContext]:
     """Open the one context a plan is scored against, and close its cache afterwards.
 
@@ -72,7 +74,10 @@ def open_context(
     - generate mode does, because the router is wrapped in the cache and the route has to
     exist before a context can be built around it. A supplied cache is not closed here: it
     belongs to whoever opened it.
+
+    `standing` is read from beside the profile unless it is given.
     """
+    standing = load_standing() if standing is None else standing
     # Precedence: an explicit path, then LONGRUN_CACHE_DIR, then in-memory. A golden route
     # pins its cassette in the route directory and passes it here, because the autouse
     # fixture that clears LONGRUN_* would otherwise leave the env var with nothing in it and
@@ -130,6 +135,7 @@ def open_context(
             router=_named_router(cache, budget, snapshot, offline),
             timetable=timetable,
             skylines=_skylines_for(cache, root, offline),
+            standing=standing,
         )
 
 

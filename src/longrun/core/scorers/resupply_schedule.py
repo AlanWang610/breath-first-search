@@ -40,8 +40,9 @@ from longrun.core.models.measurement import (
     SegmentMeasurement,
     Tier,
 )
+from longrun.core.models.profile import Provenance
 from longrun.core.models.waypoint import PlanWaypoint
-from longrun.core.preferences.floors import DRY_GAP_HARD_MIN, WBGT_HARD_C
+from longrun.core.preferences.floors import WBGT_HARD_C
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 from longrun.core.scorers._hours import is_open, sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
@@ -165,7 +166,9 @@ def resupply_schedule(
     heat = _wbgt_by_minute(prior, segments, etas)
     gaps = {name: _gaps(sorted(marks), total_min, heat) for name, marks in open_at.items()}
     longest = {name: max(found, key=lambda g: g.minutes) for name, found in gaps.items()}
-    water_max = float(ctx.profile.water_gap_max_min.value)
+    water_hard = ctx.standing.floors.dry_gap_hard_min
+    # Never looser than the floor, which a runner may have raised past their own soft line.
+    water_max = min(float(ctx.profile.water_gap_max_min.value), water_hard)
     # The gap nearest its own limit, which in the heat need not be the longest.
     tightest = max(gaps["water"], key=lambda g: g.minutes / heat_scaled(water_max, g.wbgt))
     confidence = UNKNOWN_HOURS_CONFIDENCE if unknown_hours else 1.0
@@ -186,6 +189,7 @@ def resupply_schedule(
         )
 
     carry_ml = longest["water"].minutes * ML_PER_MINUTE
+    capacity_ml = float(ctx.profile.carry_capacity_ml.value)
     result.measurements.append(
         SegmentMeasurement(
             segment_id=ROUTE_SUMMARY_ID,
@@ -194,9 +198,10 @@ def resupply_schedule(
                 "max_toilet_gap_min": longest["toilet"].minutes,
                 "max_food_gap_min": longest["food"].minutes,
                 "suggested_carry_ml": carry_ml,
-                "carry_capacity_ml": float(ctx.profile.carry_capacity_ml.value),
+                "carry_capacity_ml": capacity_ml,
+                "refills_needed": refills_needed(open_at["water"], total_min, capacity_ml),
                 "water_soft_threshold_min": heat_scaled(water_max, tightest.wbgt),
-                "water_hard_threshold_min": heat_scaled(DRY_GAP_HARD_MIN, tightest.wbgt),
+                "water_hard_threshold_min": heat_scaled(water_hard, tightest.wbgt),
                 "wbgt_used_c": tightest.wbgt,
                 "services_with_unreadable_hours": unknown_hours,
             },
@@ -212,8 +217,11 @@ def resupply_schedule(
         gaps["toilet"],
         sorted(open_at["food"]),
         water_max=water_max,
+        water_hard=water_hard,
         toilet_max=float(ctx.profile.toilet_gap_max_min.value),
     )
+    if ctx.profile.carry_capacity_ml.provenance > Provenance.DEFAULT:
+        _flag_capacity(result, segments, longest["water"].minutes, carry_ml, capacity_ml)
 
     record_coverage(
         result, source=NODES_LAYER, kind="opening_hours", vintage=ctx.layers.vintage(NODES_LAYER)
@@ -259,6 +267,54 @@ def _gaps(
     return out
 
 
+def refills_needed(water: list[float], total_min: float, capacity_ml: float) -> int | None:
+    """Fewest refills that get a runner carrying `capacity_ml` to the finish, or `None`.
+
+    Scope 6.3: the capacity "converts gaps to refill needs". Start full, run to the last
+    water the bottle reaches, fill, repeat. `None` is that no choice of stops does it: some
+    gap is longer than the bottle lasts.
+    """
+    lasts = capacity_ml / ML_PER_MINUTE
+    at, refills = 0.0, 0
+    while total_min - at > lasts:
+        reachable = [mark for mark in water if at < mark <= at + lasts]
+        if not reachable:
+            return None
+        at = max(reachable)
+        refills += 1
+    return refills
+
+
+def _flag_capacity(
+    result: ScorerResult,
+    segments: list[Segment],
+    gap_min: float,
+    needed_ml: float,
+    capacity_ml: float,
+) -> None:
+    """A dry stretch longer than the bottle lasts, for a runner who said what they carry.
+
+    Only then. The shipped 500 ml is a placeholder, and flagging nearly every long run on a
+    number nobody gave would teach a runner to skip the line.
+    """
+    if needed_ml <= capacity_ml or not segments:
+        return
+    result.flags.append(
+        Flag(
+            scorer=name,
+            segment_id=segments[0].id,
+            kind=FlagKind.SOFT,
+            tier=Tier.PHYSIOLOGICAL,
+            severity=min(1.0 - capacity_ml / needed_ml, 1.0),
+            reason_code="carry_capacity_short",
+            detail=(
+                f"{gap_min:.0f} min without open water needs about {needed_ml:.0f} ml and you "
+                f"carry {capacity_ml:.0f}"
+            ),
+        )
+    )
+
+
 def _next_ahead(marks: list[float], from_min: float) -> float | None:
     ahead = [m for m in marks if m >= from_min]
     return min(ahead) - from_min if ahead else None
@@ -273,6 +329,7 @@ def _flag_gaps(
     food: list[float],
     *,
     water_max: float,
+    water_hard: float,
     toilet_max: float,
 ) -> None:
     """One flag per exceeded gap, on the segment the gap starts in.
@@ -289,7 +346,7 @@ def _flag_gaps(
         return next(ahead, segments[-1].id)
 
     for gap in water:
-        soft, hard_limit = (heat_scaled(limit, gap.wbgt) for limit in (water_max, DRY_GAP_HARD_MIN))
+        soft, hard_limit = (heat_scaled(limit, gap.wbgt) for limit in (water_max, water_hard))
         if gap.minutes <= soft:
             continue
         hard = gap.minutes > hard_limit
@@ -350,6 +407,7 @@ __all__ = [
     "heat_scaled",
     "is_open",
     "name",
+    "refills_needed",
     "resupply_schedule",
     "score",
 ]

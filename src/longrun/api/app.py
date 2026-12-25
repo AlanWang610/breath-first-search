@@ -781,14 +781,19 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
     with SqliteCache(
         settings.cache_path or cache_path_from_env(), offline=settings.offline
     ) as cache:
-        asked = build_request(submission.fields(), place=Places(where, cache, budget, report))
+        profile = load_profile(None)
+        asked = build_request(
+            submission.fields(),
+            place=Places(where, cache, budget, report),
+            curves=profile.pacing.value,
+        )
         report("routing")
         ran = run_plan(
             asked,
             where,
             cache=cache,
             budget=budget,
-            profile=load_profile(None),
+            profile=profile,
             rounds=submission.rounds,
             neutral=submission.neutral,
             avoid_high_stress=submission.avoid_high_stress,
@@ -940,6 +945,7 @@ def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> An
     from longrun.core.routing.cached import CachedRouter
     from longrun.core.routing.custom_model import drawn_with
     from longrun.core.routing.graphhopper import GraphHopperRouter
+    from longrun.core.routing.hills import CheckedHills
     from longrun.regions.routers import resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S
     from longrun.tools.base import ToolSettings
@@ -970,7 +976,15 @@ def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> An
             graph=stored.manifest.snapshot.graph_identity,
         )
         report(f"routing {len(waypoints)} point(s) through {chosen.note}")
-        line = redraw(pad, router)
+        drawn = stored.manifest.drawn_with or drawn_with(None)
+        checked = CheckedHills(router, drawn, stored.profile)
+        line = redraw(pad, checked)
+    settled = checked.settled(drawn)
+    if settled != drawn:
+        report(f"drawn with {settled.text}")
+        stored = stored.model_copy(
+            update={"manifest": stored.manifest.model_copy(update={"drawn_with": settled})}
+        )
     report(f"redrew {stored.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
     return _rescore_into(path, plan_id, stored, line, only, report)
 

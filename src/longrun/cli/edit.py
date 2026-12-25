@@ -261,6 +261,7 @@ def reroute_command(
     from longrun.core.routing.cached import CachedRouter
     from longrun.core.routing.custom_model import drawn_with
     from longrun.core.routing.graphhopper import GraphHopperRouter
+    from longrun.core.routing.hills import CheckedHills
     from longrun.regions.routers import resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S
 
@@ -294,11 +295,19 @@ def reroute_command(
         )
         typer.echo(f"routing {len(waypoints)} point(s) through {chosen.note}")
         try:
-            line = redraw(pad, router)
+            drawn = plan.manifest.drawn_with or drawn_with(None)
+            checked = CheckedHills(router, drawn, plan.profile)
+            line = redraw(pad, checked)
         except (RouterUnavailable, NoRouteError, NotAnEdit) as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=3) from exc
 
+    settled = checked.settled(drawn)
+    if settled != drawn:
+        typer.echo(f"drawn with {settled.text}")
+        plan = plan.model_copy(
+            update={"manifest": plan.manifest.model_copy(update={"drawn_with": settled})}
+        )
     typer.echo(f"redrew {plan.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
     _rescore(
         plan,

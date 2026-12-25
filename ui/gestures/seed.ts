@@ -145,6 +145,7 @@ export default async function globalSetup(): Promise<void> {
         path.join(directory, "snapshot.json"),
         "--cache",
         path.join(directory, "cache.sqlite"),
+        "--no-standing",
         "--out",
         path.join(SEED_DIR, route),
       ],

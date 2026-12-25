@@ -79,6 +79,9 @@ CAR_PROFILE = "car"
 #: counts exactly what a custom model's terms can match (ADR 0020, amended in M23).
 SUMMARY_DETAILS: tuple[str, ...] = ("lts", "surface", "road_class")
 
+#: The same and which way each edge is, for lines that are matched against a history.
+MATCH_DETAILS: tuple[str, ...] = ("osm_way_id", *SUMMARY_DETAILS)
+
 
 def url_from_env(env: dict[str, str] | None = None) -> str:
     import os
@@ -298,6 +301,28 @@ def encoded_along(path: dict[str, Any]) -> list[tuple[float, dict[str, Any]]]:
     return out
 
 
+def _edges_under(path: dict[str, Any], route: Route) -> list[int]:
+    """The index of the server's own edge under each point of the route decoded from it.
+
+    `path_to_route` drops near-duplicate points and fills long gaps, so point *n* of the
+    route is not point *n* of the path - and every `details` range indexes the path.
+    `cumulative_after_normalize` says where each of the server's points landed on the
+    decoded line. Where several landed on one place, the last of them starts the edge that
+    leaves it. The last point belongs to the last edge.
+    """
+    coordinates = (path.get("points") or {}).get("coordinates") or []
+    landed = cumulative_after_normalize([(float(c[1]), float(c[0]), None) for c in coordinates])
+    last = max(len(landed) - 2, 0)
+    # 5 cm: `densify` re-adds the distances, and a point is at least a metre from the next.
+    return [min(bisect_right(landed, p.cum_dist_m + 0.05) - 1, last) for p in route.points]
+
+
+def _way_ids_on(path: dict[str, Any], route: Route) -> list[int | None]:
+    """The OSM way under each point of a decoded route."""
+    ids = path_way_ids(path)
+    return [ids[edge] for edge in _edges_under(path, route)]
+
+
 def path_to_summary(path: dict[str, Any], name: str) -> RouteSummary:
     """A routed path as metres per way class - what a preference pair stores (ADR 0020)."""
     return RouteSummary.from_ways(name, path_way_classes(path))
@@ -497,6 +522,41 @@ class GraphHopperRouter:
         enabled returns the track unchanged with no ids, which is what `NullRouter` does —
         an unmatched route is still scoreable from geometry alone.
         """
+        path = self._match(track, ("osm_way_id",))
+        if path is None:
+            return track, [None] * len(track.points)
+        # The track's own provenance, not this decoder's default: a match is a *reading*
+        # of the line it was given, snapped to the graph, and calling a matched user GPX
+        # "generated" would file the runner's own route under the router's name.
+        matched = path_to_route(path, route_id=track.id, source=track.source)
+        return matched, _way_ids_on(path, matched)
+
+    def matched_classes(
+        self, track: Route, *, has_lts: bool = True
+    ) -> tuple[Route, list[int | None], list[WayClass]]:
+        """`map_match`, plus what each point's edge is made of (scope 6.2's surfaces).
+
+        One request for both, because a history is hundreds of activities. Not on the
+        `Router` protocol: only `ingest-history` and `tune --history` ask, by name.
+
+        Asked again without `lts` when the first answer is nothing: a graph built without
+        the LTS importer refuses the detail, and its way ids and surfaces are still good.
+        """
+        path = self._match(track, ("osm_way_id", *summary_details(has_lts=has_lts)))
+        if path is None and has_lts:
+            path = self._match(track, ("osm_way_id", *summary_details(has_lts=False)))
+        if path is None:
+            raise RouterUnavailable("the server did not match this track")
+        matched = path_to_route(path, route_id=track.id, source=track.source)
+        classes = [klass for klass, _ in path_way_classes(path)]
+        return (
+            matched,
+            _way_ids_on(path, matched),
+            [classes[edge] for edge in _edges_under(path, matched)],
+        )
+
+    def _match(self, track: Route, details: Sequence[str]) -> dict[str, Any] | None:
+        """One `POST /match`, or `None` when the server has no match to give."""
         import httpx
 
         from longrun.core.geo.gpx import gpx_string
@@ -512,7 +572,7 @@ class GraphHopperRouter:
                 headers={"Content-Type": "application/gpx+xml"},
                 params={
                     "profile": FOOT_PROFILE,
-                    "details": WAY_ID_DETAIL,
+                    "details": list(details),
                     "points_encoded": "false",
                     "ch.disable": "true",
                 },
@@ -527,15 +587,8 @@ class GraphHopperRouter:
             # whole cassette design exists to make loud. Scope 4.4's rule, and M5.4's.
             raise
         except Exception:  # noqa: BLE001 - matching is optional, geometry is not
-            return track, [None] * len(track.points)
-        if not paths:
-            return track, [None] * len(track.points)
-
-        # The track's own provenance, not this decoder's default: a match is a *reading*
-        # of the line it was given, snapped to the graph, and calling a matched user GPX
-        # "generated" would file the runner's own route under the router's name.
-        matched = path_to_route(paths[0], route_id=track.id, source=track.source)
-        return matched, [point.way_id for point in matched.points]
+            return None
+        return dict(paths[0]) if paths else None
 
     def match_cues(self, track: Route) -> CueSheet:
         """The turns along a line somebody already has, by matching it to the graph (7.2)."""
@@ -579,15 +632,19 @@ class GraphHopperRouter:
         return dict(paths[0])
 
     def encoded_values(self) -> frozenset[str]:
-        """What this server's graph can report per edge. `lts` only where one was imported."""
+        """What a custom model may name on this graph, from `GET /info`.
+
+        Asked before a slope is named: a graph without one refuses the whole request, and
+        that refusal reads as "no route between these points".
+        """
         import httpx
 
         try:
             response = httpx.get(f"{self.url}/info", timeout=self.timeout_s)
             response.raise_for_status()
-        except httpx.HTTPError as exc:
+            return frozenset(response.json().get("encoded_values") or {})
+        except (httpx.HTTPError, ValueError) as exc:
             raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
-        return frozenset(response.json().get("encoded_values") or {})
 
     def paths(self, body: dict[str, Any], waypoints: Sequence[LatLon]) -> list[dict[str, Any]]:
         """Post a routing request and return the server's **raw** path dicts.
@@ -684,6 +741,26 @@ def _routing_error(response: Any, waypoints: Sequence[LatLon]) -> Exception:
     if response.status_code >= 500 or response.status_code in (408, 429):
         return RouterUnavailable(f"GraphHopper returned {response.status_code}: {detail}")
     return no_route(waypoints, detail)
+
+
+def path_way_ids(path: dict[str, Any]) -> list[int | None]:
+    """The OSM way of each of a path's own points, where `osm_way_id` was asked for.
+
+    The ranges are over *point indices* and are half-open at the end, which is the detail
+    that makes an off-by-one here invisible: a route would score with every way id shifted
+    one point along, and every tag-driven scorer would quietly describe the wrong way.
+    """
+    ids: list[int | None] = [None] * len((path.get("points") or {}).get("coordinates") or [])
+    for entry in (path.get("details") or {}).get(WAY_ID_DETAIL) or []:
+        try:
+            start, end, value = int(entry[0]), int(entry[1]), entry[2]
+        except (TypeError, ValueError, IndexError):
+            continue
+        if value is None:
+            continue
+        for index in range(max(start, 0), min(end, len(ids))):
+            ids[index] = int(value)
+    return ids
 
 
 _BOUNDS = re.compile(r"the bounds are: ([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)")

@@ -47,19 +47,20 @@ def register(server: Any, settings: ToolSettings) -> None:
             ],
         }
 
-    def _vector(neutral: bool) -> tuple[Any, str]:
-        """The model these tools draw with: `custom_model.drawn_with`, as `plan` uses.
+    def _vector(neutral: bool, router: Any) -> tuple[Any, Any, Any]:
+        """The router, model and record these tools draw with, as `plan` uses them.
 
         Both drew with no model until M24, so a runner's saved fit would never have reached
         chat (scope 3.9: one surface). The profile is read per call, as `scoring_context`
         reads it, so a `tune --save` applies without restarting the server.
         """
         from longrun.core.preferences.store import load_profile
-        from longrun.core.routing.custom_model import drawn_with, to_custom_model
+        from longrun.core.routing.custom_model import costing, drawn_with, with_hills
+        from longrun.core.routing.hills import CheckedHills
 
         profile = load_profile()
-        drawn = drawn_with(profile, neutral=neutral)
-        return to_custom_model(drawn.params, profile) or None, drawn.text
+        drawn = with_hills(drawn_with(profile, neutral=neutral), profile, router)
+        return CheckedHills(router, drawn, profile), costing(drawn, profile), drawn
 
     @server.tool(name="route", description="Scope 7.1: draw a pedestrian route.")
     def route(
@@ -100,11 +101,19 @@ def register(server: Any, settings: ToolSettings) -> None:
                 return unavailable("route", f"avoid polygon {index + 1}: {why}")
             areas.append(area)
         waypoints = [LatLon(lat=p[0], lon=p[1]) for p in points]
-        model, text = _vector(neutral)
-        if custom_model is not None:
-            model, text = custom_model, "the custom model given"
-        router = GraphHopperRouter(settings.router_url)
         try:
+            router = GraphHopperRouter(settings.router_url)
+            checked, model, vector = _vector(neutral, router)
+            text = vector.text
+            if custom_model is not None:
+                model, text = custom_model, "the custom model given"
+            elif vector.hills == "routed":
+                # Which of its models may be used is settled first. The request below is the
+                # one that says what the line is made of.
+                checked.route(
+                    waypoints, profile=profile, avoid_polygons=areas or None, custom_model=model
+                )
+                model, text = checked.used, checked.settled(vector).text
             details = (*summary_details(has_lts="lts" in router.encoded_values()), WAY_ID_DETAIL)
             body = route_body(waypoints, profile, areas or None, model, details=details)
             path = router.paths(body, waypoints)[0]
@@ -128,6 +137,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         segment's id on the plan sheet. With neither, whole-route alternatives between the
         same two ends. Each candidate is written as a GPX of its own.
         """
+        from longrun.core.routing.base import RouterUnavailable
         from longrun.core.routing.graphhopper import GraphHopperRouter
 
         line = read_route(gpx_path)
@@ -139,15 +149,16 @@ def register(server: Any, settings: ToolSettings) -> None:
                 )
             start_m, end_m = segments[segment_idx].cum_start_m, segments[segment_idx].cum_end_m
         around = None if start_m is None or end_m is None else (start_m, end_m)
-        model, text = _vector(neutral)
-        found = GraphHopperRouter(settings.router_url).alternatives(
-            line, around, k=k, custom_model=model
-        )
+        try:
+            router, model, vector = _vector(neutral, GraphHopperRouter(settings.router_url))
+        except RouterUnavailable as exc:
+            return unavailable("alternatives", str(exc))
+        found = router.alternatives(line, around, k=k, custom_model=model)
         return {
             "count": len(found),
             "around_m": around,
             "candidates": [{"id": each.id} | _line(settings, each, None) for each in found],
-            "drawn_with": text,
+            "drawn_with": router.settled(vector).text,
         }
 
     @server.tool(name="map_match", description="Scope 7.1: snap a track to the graph.")
@@ -175,18 +186,23 @@ def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(name="pacing_model", description="Scope 7.3: ETAs along the route.")
     def pacing_model(gpx_path: str, date: str, start: str = "07:00") -> dict[str, Any]:
         from longrun.core.geo.dem import sample_elevation
-        from longrun.core.pacing.model import pacing_model as pace
+        from longrun.core.geo.segments import segment_route
+        from longrun.core.pacing.on_route import pace_route
+        from longrun.core.plan.pipeline import match_ways
         from longrun.tools.base import scoring_context
 
         route = read_route(gpx_path)
         start_at = start_of(date, start)
         with scoring_context(settings, route, start_at) as ctx:
             elevations = sample_elevation(route, ctx.rasters)
-        etas = pace(route, start_at, elevations=elevations)
+            match = match_ways(route, ctx)
+            segments = segment_route(route, way_ids=match.way_ids if match else None)
+            etas = pace_route(route, segments, ctx, start_at, elevations)
         return {
             "start": etas.etas[0].isoformat() if etas.etas else None,
             "finish": etas.etas[-1].isoformat() if etas.etas else None,
             "moving_time_s": etas.moving_time_s,
+            "stopped_time_s": etas.stopped_time_s,
             # Scope 6.2's obligations travel with the ETAs, never separately: a caller that
             # gets times without the extrapolation warning has the least useful half.
             "caveats": list(etas.caveats),

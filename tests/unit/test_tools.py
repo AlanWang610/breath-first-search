@@ -32,9 +32,10 @@ def tools() -> dict[str, Any]:
 #: Scope 7's own names, read off the tool tables, that this build cannot answer. They are
 #: registered anyway and say why. `imagery_tile` left this set with ADR 0023, `cue_sheet` in
 #: M10 by being built, `pin_waypoint` in M11 by giving a stored request an owner to be edited
-#: through, and `transit_at` in M26 by reading a frozen timetable (ADR 0065); `render`
+#: through, `transit_at` in M26 by reading a frozen timetable (ADR 0065), and `place_notes`
+#: by there being somewhere to keep a note (ADR 0071); `render`
 #: follows when the SVG renderer lands.
-ABSENT = {"place_notes", "render"}
+ABSENT = {"render"}
 
 
 def test_every_scorer_is_reachable_as_a_tool(tools: dict[str, Any]) -> None:

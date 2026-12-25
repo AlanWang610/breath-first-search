@@ -34,8 +34,8 @@ SHOWN_BINS = range(-12, 14, 2)
 def ingest_history(
     source: Path = typer.Argument(
         ...,
-        help="A Strava export (.zip or its unzipped folder), a folder of .fit/.gpx files, "
-        "or one file.",
+        help="A Strava or Garmin export (.zip or its unzipped folder), a folder of "
+        ".fit/.gpx/.tcx files, or one file.",
     ),
     profile_path: Path | None = typer.Option(None, "--profile", help="Preference profile YAML."),
     router_url: str | None = typer.Option(
@@ -46,18 +46,28 @@ def ingest_history(
         "--remote-rasters",
         help="Grade on 3DEP terrain read over the network, as plans do, not device elevation.",
     ),
-    save: bool = typer.Option(False, "--save", help="Write the derived curves to the profile."),
+    race: list[str] = typer.Option(
+        [], "--race", help="Id of an activity that was a race, to leave out. Repeatable."
+    ),
+    save: bool = typer.Option(
+        False, "--save", help="Write the curves and what they imply to the profile."
+    ),
 ) -> None:
     """Derive a pacing curve from run history."""
-    from longrun.core.models.profile import PreferenceEntry, Provenance
     from longrun.core.pacing.history import ingest
-    from longrun.core.preferences.store import load_profile, merge, save_profile
+    from longrun.core.preferences.inferred import inferred_entries
+    from longrun.core.preferences.standing import save_accepted, standing_dir
+    from longrun.core.preferences.store import describe_entry, load_profile, save_entry
 
     if not source.exists():
         typer.echo(f"error: {source} does not exist", err=True)
         raise typer.Exit(code=2)
 
-    activities, notes = _read(source)
+    activities, notes = read_source(source)
+    unknown = sorted(set(race) - {a.activity_id for a in activities})
+    if unknown:
+        typer.echo(f"error: no activity called {', '.join(unknown)}", err=True)
+        raise typer.Exit(code=2)
 
     elevation: ElevationSource = "device"
     if remote_rasters:
@@ -79,7 +89,7 @@ def ingest_history(
 
         router = GraphHopperRouter(router_url)
 
-    history = ingest(activities, router=router, elevation=elevation)
+    history = ingest(activities, router=router, elevation=elevation, races=race)
     curves = history.curves
 
     typer.echo(f"provenance: {curves.provenance}")
@@ -92,53 +102,75 @@ def ingest_history(
     )
     for line in _grade_table(curves):
         typer.echo(line)
+    for line in _habit_lines(curves):
+        typer.echo(line)
+    if history.surface_m:
+        off = history.surface_m["unpaved"] / sum(history.surface_m.values())
+        typer.echo(f"surface: {off:.0%} off pavement, at {curves.unpaved_factor:.2f}x your speed")
     if history.accepted_ways:
         typer.echo(f"accepted roads: {len(history.accepted_ways)} way(s) run twice or more")
     for note in [*notes, *history.reasons]:
         typer.echo(f"  note: {note}")
 
+    # INFERRED, never STATED: these are measured, and scope 6.3 keeps `stated` for what a
+    # person actually said - so a runner who tells the profile otherwise still wins.
+    profile = load_profile(profile_path)
+    entries, refused = inferred_entries(history, profile, on=_today())
+    for key in ("surface", "grade"):
+        if key in entries:
+            typer.echo(f"{key}: {describe_entry(entries[key])}")
+    for line in refused:
+        typer.echo(f"  {line}")
+
     if not save:
-        typer.echo("nothing written (pass --save to store these curves)")
+        typer.echo("nothing written (pass --save to store this)")
         return
 
-    profile = load_profile(profile_path)
-    # INFERRED, never STATED: a curve is measured, and scope 6.3 keeps `stated` for what a
-    # person actually said - so a runner who tells the profile otherwise still wins.
-    incoming = profile.model_copy(
-        update={
-            "pacing": PreferenceEntry(
-                value=curves, provenance=Provenance.INFERRED, updated=_today()
-            )
-        }
-    )
-    merged, refused = merge(profile, incoming)
-    written = save_profile(merged, profile_path)
-    typer.echo(f"wrote {written}")
-    for key in refused:
-        typer.echo(f"  refused: {key} is already stated and outranks an inferred value")
+    for key, entry in entries.items():
+        typer.echo(f"wrote {key} to {save_entry(key, entry, profile_path)}")
+    if history.way_runs:
+        beside = standing_dir(profile_path)
+        typer.echo(f"wrote {save_accepted(history.way_runs, on=_today(), directory=beside)}")
 
 
-def _read(source: Path) -> tuple[list[Activity], list[str]]:
-    """Activities from any of the three shapes a history arrives in, and what was skipped."""
+def read_source(source: Path, *, quiet: bool = False) -> tuple[list[Activity], list[str]]:
+    """Activities from any of the four shapes a history arrives in, and what was skipped."""
+
+    def say(line: str) -> None:
+        if not quiet:
+            typer.echo(line)
+
+    from longrun.core.pacing.garmin import is_garmin_export, read_garmin
     from longrun.core.pacing.history import READABLE_SUFFIXES, read_activity
     from longrun.core.pacing.strava import is_strava_export, read_export
 
     if is_strava_export(source):
         export = read_export(source)
-        typer.echo(
-            f"Strava export: {len(export.activities)} run(s) read of {export.listed} activities"
-        )
+        say(f"Strava export: {len(export.activities)} run(s) read of {export.listed} activities")
         if export.not_runs:
             skipped = ", ".join(f"{kind} {count}" for kind, count in export.not_runs.items())
-            typer.echo(f"  not runs, never opened: {skipped}")
+            say(f"  not runs, never opened: {skipped}")
         for entry in export.unreadable:
-            typer.echo(f"  {entry}")
+            say(f"  {entry}")
         return export.activities, list(export.notes)
+
+    if is_garmin_export(source):
+        garmin = read_garmin(source)
+        say(
+            f"Garmin export: {len(garmin.activities)} activity(ies) read of {garmin.files} "
+            f"file(s); {garmin.no_track} held no track"
+        )
+        for entry in garmin.unreadable:
+            say(f"  {entry}")
+        return garmin.activities, [
+            "the Garmin reader was written from descriptions of the archive and has never "
+            "been tried on a real one: check the counts above against what you expect"
+        ]
 
     if source.is_dir():
         files = sorted(p for p in source.rglob("*") if p.name.lower().endswith(READABLE_SUFFIXES))
         if not files:
-            typer.echo(f"error: no .fit or .gpx files under {source}", err=True)
+            typer.echo(f"error: no .fit, .gpx or .tcx files under {source}", err=True)
             raise typer.Exit(code=2)
     else:
         files = [source]
@@ -149,15 +181,15 @@ def _read(source: Path) -> tuple[list[Activity], list[str]]:
         try:
             activity = read_activity(path.name, path.read_bytes())
         except Exception as exc:  # noqa: BLE001 - one bad file is not the whole history
-            typer.echo(f"  {path.name}: {type(exc).__name__}: {exc}")
+            say(f"  {path.name}: {type(exc).__name__}: {exc}")
             unreadable += 1
             continue
         if activity is None:
-            typer.echo(f"  {path.name}: no track points")
+            say(f"  {path.name}: no track points")
             unreadable += 1
             continue
         activities.append(activity)
-    typer.echo(f"read {len(activities)} activity(ies), {unreadable} unreadable")
+    say(f"read {len(activities)} activity(ies), {unreadable} unreadable")
     return activities, []
 
 
@@ -203,6 +235,27 @@ def _grade_table(curves: PacingCurves) -> list[str]:
     return lines
 
 
+def _habit_lines(curves: PacingCurves) -> list[str]:
+    """Scope 6.2's habits and sensitivities, each only when enough runs said it."""
+    habits = curves.habits
+    lines = []
+    if habits.typical_start and habits.usual_starts:
+        low, high = habits.usual_starts
+        lines.append(f"usual start: {habits.typical_start} (half of your runs {low}-{high})")
+    if habits.walks_from_pct is not None and habits.walk_speed_ms is not None:
+        lines.append(
+            f"walk breaks: on climbs from {habits.walks_from_pct:g}%, at "
+            f"{_pace(habits.walk_speed_ms)}"
+        )
+    if habits.stopped_s_per_km is not None:
+        lines.append(f"standing: {habits.stopped_s_per_km:.0f} s per km")
+    if curves.descent_factor != 1.0:
+        lines.append(f"descents: {curves.descent_factor:.2f}x the population's downhill speed")
+    if curves.hr_drift_pct_per_10km is not None:
+        lines.append(f"heart-rate drift: {curves.hr_drift_pct_per_10km:.2f}% per 10 km")
+    return lines
+
+
 def _pace(speed_ms: float) -> str:
     seconds = round(1000 / speed_ms)
     return f"{seconds // 60}:{seconds % 60:02d}/km"
@@ -217,4 +270,4 @@ def register(app: typer.Typer) -> None:
     app.command("ingest-history")(ingest_history)
 
 
-__all__ = ["ingest_history", "register"]
+__all__ = ["ingest_history", "read_source", "register"]

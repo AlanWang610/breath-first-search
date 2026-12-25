@@ -71,6 +71,24 @@
     {
       "checked": true,
       "jurisdiction": null,
+      "kind": "elevation",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-01"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
       "kind": "lit_tags",
       "reason": null,
       "source": "ways",
@@ -449,17 +467,18 @@
     "locked": [],
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
-      "No recorded effort to compare against 4 km; projected times are a guess."
+      "No recorded effort to compare against 4 km; projected times are a guess.",
+      "ETAs include 2 min standing, from 7 signal(s) and gate(s) on the line, at an assumed 20 s a signal (a 90 s cycle) and 10 s a gate."
     ],
     "pacing_provenance": "population",
     "rounds": null,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "5457d2fe30d49b3ddb638d3d1341ddbdc60659f88bf32f9bc0012879d33742a7",
+  "measurements_sha256": "4886d15eb50571d4d08cb39a7d6e7a1d590a2e612cdcb8b97e5175dc54076352",
   "pacing": {
-    "duration_s": 1544.9,
-    "finish": "2026-09-12T07:25:44"
+    "duration_s": 1698.2,
+    "finish": "2026-09-12T07:28:18"
   },
   "residual_flags": [
     {
@@ -548,14 +567,6 @@
       "scorer": "stop_density",
       "segment_id": "s00013",
       "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "sustained_unpaved",
-      "scorer": "surface_profile",
-      "segment_id": "s00008",
-      "severity": 0.791,
       "tier": "comfort"
     },
     {
@@ -684,6 +695,14 @@
       "scorer": "closures",
       "segment_id": "s00010",
       "severity": 0.375,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "sustained_unpaved",
+      "scorer": "surface_profile",
+      "segment_id": "s00008",
+      "severity": 0.316,
       "tier": "comfort"
     }
   ],
@@ -874,6 +893,24 @@
         }
       ]
     },
+    "grade": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 20,
+      "summary": {
+        "hills": 0.0,
+        "hilly_m": 0.0,
+        "max_climb_pct": 10.0,
+        "max_descent_pct": 10.0,
+        "sustained_climbs": 0,
+        "sustained_descents": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "hazards": {
       "flags": {
         "hard": 0,
@@ -918,8 +955,8 @@
       "summary": {
         "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 13.981,
-        "mean_wbgt_c": 13.586,
+        "max_wbgt_c": 13.991,
+        "mean_wbgt_c": 13.627,
         "segments_above_soft": 0,
         "soft_threshold_c": 26.0
       },
@@ -986,8 +1023,8 @@
       "mean_confidence": 1.0,
       "measured_segments": 20,
       "summary": {
-        "max_temp_c": 15.401,
-        "min_temp_c": 13.8,
+        "max_temp_c": 15.403,
+        "min_temp_c": 13.815,
         "providers": "open-meteo:2",
         "sites": 2,
         "sites_answered": 2,
@@ -1007,20 +1044,35 @@
       "measured_segments": 20,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 21.37,
-        "max_food_gap_min": 17.256,
-        "max_toilet_gap_min": 21.89,
+        "max_dry_gap_min": 23.924,
+        "max_food_gap_min": 19.81,
+        "max_toilet_gap_min": 24.444,
+        "refills_needed": 0,
         "services_with_unreadable_hours": 0,
-        "suggested_carry_ml": 213.699,
+        "suggested_carry_ml": 239.241,
         "water_hard_threshold_min": 150.0,
         "water_soft_threshold_min": 90.0,
-        "wbgt_used_c": 13.981
+        "wbgt_used_c": 13.991
       },
       "waypoints": {
         "food": 1,
         "toilet": 1,
         "water": 2
       },
+      "worst": []
+    },
+    "scenery": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 20,
+      "summary": {
+        "off_street_fraction": 0.7,
+        "scenery_vs_directness": 0.0
+      },
+      "waypoints": {},
       "worst": []
     },
     "segment_hostility": {
@@ -1173,9 +1225,9 @@
       "mean_confidence": 0.999,
       "measured_segments": 20,
       "summary": {
-        "energy_j_m2": 28655.943,
+        "energy_j_m2": 36137.823,
         "mean_sky_view_factor": 0.908,
-        "peak_irradiance_w_m2": 45.545,
+        "peak_irradiance_w_m2": 52.388,
         "raycast_rung": "full",
         "shaded_fraction": 0.218,
         "surface": "shade measured from buildings, canopy and dem",
@@ -1197,6 +1249,7 @@
         "paved_fraction": 0.8,
         "paved_m": 3163.201,
         "surface_preference": "paved",
+        "surface_weight": 0.4,
         "unknown_fraction": 0.0,
         "unknown_m": 0.0,
         "unpaved_fraction": 0.2,
@@ -1208,7 +1261,7 @@
           "kind": "soft",
           "reason_code": "sustained_unpaved",
           "segment_id": "s00008",
-          "severity": 0.791,
+          "severity": 0.316,
           "tier": "comfort"
         }
       ]

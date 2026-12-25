@@ -35,7 +35,7 @@ from longrun.core.models.request import PlanRequest
 from longrun.core.models.routing import NOT_REQUESTED, CueSheet
 from longrun.core.models.verification import VerifyReport
 from longrun.core.models.waypoint import PlanWaypoint
-from longrun.core.pacing.model import pacing_model
+from longrun.core.pacing.on_route import pace_route
 from longrun.core.plan.arbitrate import residual_flags
 from longrun.core.plan.constraints import time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
@@ -227,12 +227,8 @@ def _score_pass(
         }
     )
 
-    # The profile's curves, which until M5.10 nothing passed: `pacing_model` has taken a
-    # `curves` argument since M1 and every production call let it default, so every plan
-    # ever produced ran on the population curve whether or not history existed.
-    eta_vector = pacing_model(
-        route, start_at, curves=ctx.profile.pacing.value, elevations=elevations
-    )
+    # The runner's curve, the unpaved stretches and the stops on the line (scope 7.3).
+    eta_vector = pace_route(route, segments, ctx, start_at, elevations)
     results = run_scorers(
         route,
         segments,

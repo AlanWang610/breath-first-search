@@ -21,6 +21,7 @@ from longrun.agent.loop import MAX_ROUNDS
 from longrun.cli.repair import load_snapshot, write_outputs
 from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env, offline_from_env
 from longrun.core.models.context import Budget, BudgetExceeded
+from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
 from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
@@ -56,7 +57,7 @@ def plan(
     ),
     date: datetime | None = typer.Option(None, "--date", formats=["%Y-%m-%d"], help="Run date."),
     start: str | None = typer.Option(
-        None, "--start", help=f"Start time, HH:MM. Default: {DEFAULT_START}."
+        None, "--start", help=f"Start time, HH:MM. Default: your usual start, or {DEFAULT_START}."
     ),
     start_window: str | None = typer.Option(
         None, "--start-window", help="Acceptable start times as HH:MM-HH:MM; the best is chosen."
@@ -107,6 +108,11 @@ def plan(
         None, "--region", help="Region whose graph to route on. Default: from the waypoints."
     ),
     profile_path: Path | None = typer.Option(None, "--profile", help="Preference profile YAML."),
+    no_standing: bool = typer.Option(
+        False,
+        "--no-standing",
+        help="Leave out the raised floors, notes and known roads kept beside the profile.",
+    ),
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
     snapshot_path: Path | None = typer.Option(None, "--snapshot", help="Data-snapshot pins."),
     out: Path | None = typer.Option(None, "--out", help="Directory for outputs."),
@@ -197,15 +203,21 @@ def plan(
                 region=region,
                 snapshot=load_snapshot(snapshot_path),
             )
+            profile = load_profile(profile_path)
             ran = run_plan(
-                build_request(fields, place=Places(where, cache, budget, typer.echo)),
+                build_request(
+                    fields,
+                    place=Places(where, cache, budget, typer.echo),
+                    curves=profile.pacing.value,
+                ),
                 where,
                 cache=cache,
                 budget=budget,
-                profile=load_profile(profile_path),
+                profile=profile,
                 rounds=rounds,
                 neutral=neutral,
                 avoid_high_stress=avoid_high_stress,
+                standing=standing_for(profile_path, leave_out=no_standing),
                 alternatives=alternatives,
                 report=typer.echo,
             )

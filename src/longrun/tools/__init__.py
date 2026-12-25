@@ -14,5 +14,6 @@ Planned modules:
     logistics.py     transit_at, bailouts, crew_points, cell_coverage, start_time_optimizer
     editing.py       import_route, lock_segment, pin_waypoint, route_diff,
                      distance_markers, refresh_plan, place_notes, export
+    profile.py       profile, profile_set, profile_say (scope 6.3)
     io.py            gpx_read, gpx_write, gpx_verify, imagery_tile, render
 """

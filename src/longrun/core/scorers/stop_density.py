@@ -67,8 +67,8 @@ def is_gate(tags: dict[str, Any]) -> bool:
     return str(tags.get("railway", "")).strip().lower() == "level_crossing"
 
 
-def _stops_on_route(route: Route, ctx: ScorerContext, frame: RouteFrame) -> list[tuple[float, str]]:
-    """`(cum_dist_m, "signal" | "gate")` for every stop actually on the line."""
+def stops_on_route(route: Route, ctx: ScorerContext, frame: RouteFrame) -> list[tuple[float, str]]:
+    """`(cum_dist_m, "signal" | "gate")` for every time the line meets a stop."""
     points = ctx.layers.points_in_corridor(corridor(route), list(STOP_KINDS), layer=NODES_LAYER)
     stops: list[tuple[float, str]] = []
     for tags, geometry in tagged_rows(points):
@@ -110,7 +110,7 @@ def stop_density(
     """Signalized stops and gates per km, flagged against `stops_tolerance` (scope 7.2)."""
     frame = RouteFrame(route)
     try:
-        stops = _stops_on_route(route, ctx, frame)
+        stops = stops_on_route(route, ctx, frame)
     except LayerNotFound:
         return unavailable(name, "no nodes layer: stops not established")
 

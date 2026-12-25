@@ -7,6 +7,7 @@ floors out of `PreferenceProfile` is that the separation holds mechanically.
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from longrun.core.preferences.store import (
     merge,
     profile_path_from_env,
     save_profile,
+    state_entry,
 )
 
 # --- shipped defaults -------------------------------------------------------
@@ -363,3 +365,51 @@ def test_an_entry_the_profile_does_not_have_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ProfileError, match="unknown preference"):
         save_entry("routing_vector", _fit_entry(0.25), tmp_path / "profile.yaml")
     assert not (tmp_path / "profile.yaml").exists()
+
+
+# --- stating one axis (scope 6.3) -------------------------------------------------
+
+
+def test_stating_part_of_an_axis_leaves_the_rest_of_it() -> None:
+    first = state_entry(load_defaults(), "sun", {"cool": 0.5})
+    second = state_entry(first, "sun", {"hot": -1.0}, on=date(2026, 12, 24))
+
+    assert second.sun.value.cool == 0.5
+    assert second.sun.value.hot == -1.0
+    assert second.sun.value.pivot_c == 22.0
+    assert second.sun.provenance is Provenance.STATED
+    assert second.sun.updated == date(2026, 12, 24)
+
+
+def test_a_stated_surface_weighs_more_than_the_shipped_mixed() -> None:
+    assert state_entry(load_defaults(), "surface", "dirt").surface.weight == 0.5
+    assert state_entry(load_defaults(), "surface", "dirt", weight=0.2).surface.weight == 0.2
+    said = state_entry(load_defaults(), "surface", "dirt", weight=0.9)
+    assert state_entry(said, "surface", "paved").surface.weight == 0.9
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "says"),
+    [
+        ("sunshine", 1, "unknown preference"),
+        ("sun", {"warm": 1}, "no part called warm"),
+        ("sun", {"hot": 2}, "sun.hot"),
+        ("surface", "gravel", "surface"),
+        ("water_gap_max_min", 0, "at least 1"),
+        ("toilet_gap_max_min", float("inf"), "at least 1"),
+        ("scenery_vs_directness", 3, "between -1 and 1"),
+        ("version", 2, "unknown preference"),
+    ],
+)
+def test_what_is_not_a_preference_is_refused_with_the_reason(
+    key: str, value: Any, says: str
+) -> None:
+    with pytest.raises(ProfileError, match=says):
+        state_entry(load_defaults(), key, value)
+
+
+def test_stating_past_a_floor_is_refused_as_a_floor() -> None:
+    with pytest.raises(FloorViolation):
+        state_entry(load_defaults(), "traffic_tolerance", 4)
+    with pytest.raises(FloorViolation):
+        state_entry(load_defaults(), "water_gap_max_min", 200)

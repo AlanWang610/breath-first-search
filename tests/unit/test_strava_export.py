@@ -86,7 +86,7 @@ def _export_files() -> dict[str, bytes]:
                 _row("102", "Ride", "activities/102.gpx"),
                 _row("103", "Run", "activities/103.gpx.gz"),
                 _row("104", "Run", ""),
-                _row("105", "Run", "activities/105.tcx.gz"),
+                _row("105", "Run", "activities/105.kml.gz"),
                 _row("106", "Run", "activities/106.fit.gz"),
                 _row("107", "Run", "activities/107.gpx"),
                 _row("108", "Virtual Run", "activities/108.gpx"),
@@ -96,7 +96,7 @@ def _export_files() -> dict[str, bytes]:
         # Garbage: opening it would make an unreadable run, so it must never be opened.
         "activities/102.gpx": b"\x00 not a track",
         "activities/103.gpx.gz": gzip.compress(gpx_track()),
-        "activities/105.tcx.gz": gzip.compress(b"<TrainingCenterDatabase/>"),
+        "activities/105.kml.gz": gzip.compress(b"<kml/>"),
         "activities/106.fit.gz": gzip.compress(b"\x0e\x10garbage that is not a FIT file"),
         "activities/107.gpx": gpx_track(kind="cycling"),
         "activities/108.gpx": gpx_track(),
@@ -152,7 +152,7 @@ def test_everything_that_is_not_a_run_track_is_accounted_for(export_zip: Path) -
     read = read_export(export_zip)
 
     assert read.no_track == 1  # 104, a run with no file
-    assert read.unsupported == {".tcx.gz": 1}
+    assert read.unsupported == {".kml.gz": 1}
     assert [entry.split(":")[0] for entry in read.unreadable] == ["106"]
     accounted = (
         len(read.activities)

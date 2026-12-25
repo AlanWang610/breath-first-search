@@ -297,7 +297,7 @@ def crossings(
 
         unsignalized[segment.id] += 1
         speed_kph = parse_maxspeed(here.tags.get("maxspeed"))
-        code = classify(here.rank, speed_kph)
+        code = classify(here.rank, speed_kph, ctx.standing.floors.crossing_hard_speed_kph)
         hard = code == "unsignalized_primary_crossing"
         result.flags.append(
             Flag(
