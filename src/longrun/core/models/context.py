@@ -259,7 +259,8 @@ class ScorerContext:
     #: start. For a source that only knows about now. `None` in a replay of a recording, which has
     #: no today; a plan made offline from the runner's own cache does.
     made_on: date | None = None
-    #: The moment of it, with its zone, for how old an answer nobody can renew has become.
+    #: The moment of it, with its zone: how old an answer nobody can renew has become, and what
+    #: day it is at the route, which `made_on` need not be (that is the machine's).
     made_at: datetime | None = None
     #: Hours **from** UTC, in `datetime.utcoffset`'s sense: -7 for Pacific Daylight Time.
     #: Subtracted from a naive plan time to reach UTC, never added - this said "hours to

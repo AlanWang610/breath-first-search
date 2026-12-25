@@ -507,6 +507,37 @@ def test_a_run_nws_cannot_speak_of_is_not_asked_about(
     assert not nws.asked
 
 
+@pytest.mark.parametrize(
+    ("asked_at", "status"),
+    [
+        # 17:00 that day in San Francisco, and already the next one on a server's UTC clock.
+        (datetime(2026, 9, 13, 0, 0, tzinfo=UTC), "failed"),
+        (datetime(2026, 9, 13, 6, 59, tzinfo=UTC), "failed"),
+        # Midnight there: now it is over.
+        (datetime(2026, 9, 13, 7, 0, tzinfo=UTC), "skipped"),
+    ],
+)
+def test_the_day_is_the_routes_and_not_the_servers(
+    tmp_path: Path, nws: Nws, asked_at: datetime, status: str
+) -> None:
+    """A flood warning in force on an evening's run was never asked for: "the run is over"."""
+    nws.say(_about(DAY), shape=_box(WEST - 1, EAST + 1))
+    server = asked_at.date()
+    assert server == DAY + timedelta(days=1)
+    _, check = _scored(tmp_path, SqliteCache(), made_on=server, made_at=asked_at)
+    assert check.status == status
+    assert bool(nws.asked) == (status == "failed")
+
+
+def test_a_run_tomorrow_is_not_over_where_the_server_is_a_day_behind(
+    tmp_path: Path, nws: Nws
+) -> None:
+    """The other way round: a machine in California, and a day counted from the route's."""
+    asked_at = datetime(2026, 9, 9, 7, 30, tzinfo=UTC)
+    behind = DAY - timedelta(days=4)
+    assert _scored(tmp_path, SqliteCache(), made_on=behind, made_at=asked_at)[1].status == "passed"
+
+
 def test_a_replay_is_read_as_of_the_day_it_was_recorded(tmp_path: Path, nws: Nws) -> None:
     """Whatever day it is replayed on. One recorded after the run never knew."""
     path = tmp_path / "c.sqlite"

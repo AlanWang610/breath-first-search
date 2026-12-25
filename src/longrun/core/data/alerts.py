@@ -567,18 +567,22 @@ def _old(ctx: ScorerContext, args: dict[str, Any], day: date) -> str | None:
     return f"{given:%Y-%m-%d %H:%M}"
 
 
-def _today(route: Route, ctx: ScorerContext, args: dict[str, Any], day: date) -> date | None:
-    """The day it is, never the plan's own: in a replay, the day its answer was recorded."""
+def _today(route: Route, ctx: ScorerContext, given: datetime | None = None) -> date | None:
+    """The day it is where the run is: by the moment of asking, or in a replay by the moment
+    its answer was `given`. Never the plan's own day, and never the machine's while the moment
+    is known: a server on UTC is in tomorrow while a runner in California sets off this evening.
+    """
     from longrun.core.geo.solar import utc_offset_for
 
-    if ctx.made_on is not None:
+    if ctx.made_on is not None and ctx.made_at is None:
         return ctx.made_on
-    given = _given_at(ctx, args, day)
-    if given is None:
+    moment = given if ctx.made_on is None else ctx.made_at
+    if moment is None:
         return None
     first = route.points[0]
-    offset, _ = utc_offset_for(first.lat, first.lon, given.replace(tzinfo=None), None)
-    return (given + timedelta(hours=offset)).date()
+    moment = moment.astimezone(UTC)
+    offset, _ = utc_offset_for(first.lat, first.lon, moment.replace(tzinfo=None), None)
+    return (moment + timedelta(hours=offset)).date()
 
 
 def route_alerts(
@@ -593,7 +597,8 @@ def route_alerts(
     old (`cache.FRESH_MINUTES`).
     """
     until = until or day
-    if ctx.made_on is not None and (why := _cannot_know(day, until, ctx.made_on)):
+    today = _today(route, ctx)
+    if today is not None and (why := _cannot_know(day, until, today)):
         return RouteAlerts(unknown=why)
     agent = user_agent()
     if agent is None:
@@ -610,7 +615,7 @@ def route_alerts(
         payload = fetch(ctx.cache, ALERTS_TOOL, args, day, get)
     except Exception as exc:  # noqa: BLE001 - reported, as every silence here is
         return RouteAlerts(unknown=_describe(exc))
-    today = _today(route, ctx, args, day)
+    today = today or _today(route, ctx, _given_at(ctx, args, day))
     if today is not None and (why := _cannot_know(day, until, today)):
         return RouteAlerts(unknown=why)
 

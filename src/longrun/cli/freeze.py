@@ -20,7 +20,7 @@ a fixture that agreed with nothing.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -557,7 +557,7 @@ def freeze_cassette(
         airnow = route_airnow(route, ctx, date.date(), air.utc_offset_hours)
         lte = route_lte(route, ctx)
         # What is in force now, so only for a run NWS can speak for: a past day records nothing.
-        ctx.made_on = datetime.now().date()
+        ctx.made_on, ctx.made_at = datetime.now().date(), datetime.now(UTC)
         warnings = route_alerts(route, ctx, date.date())
         adapters = (
             _record_adapters(route, ctx, date, readings=with_extraction) if with_adapters else None
