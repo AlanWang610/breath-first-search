@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +28,7 @@ from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, DSN_ENV_VAR, dsn_from_env
 from longrun.core.data.rasters import MOSTLY_HELD, StagedTerrain, staged_terrain
 from longrun.core.data.timetable import FileTimetable
+from longrun.core.geo.skylines import SKYLINES_FILE, SkylineStore
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon
@@ -128,6 +129,7 @@ def open_context(
             start_window=start_window,
             router=_named_router(cache, budget, snapshot, offline),
             timetable=timetable,
+            skylines=_skylines_for(cache, root, offline),
         )
 
 
@@ -321,6 +323,17 @@ def _cache_for(
         return
     with SqliteCache(store, offline=offline) as opened:
         yield opened
+
+
+def _skylines_for(cache: SqliteCache, root: Path, offline: bool) -> SkylineStore | None:
+    """Where this plan's skylines are kept, or None where nothing should be.
+
+    Never beside a fixture, whose directory is committed, and never in a replay, whose answer
+    may not depend on what this machine has already worked out.
+    """
+    if offline or cache.path is None or reads_files(root):
+        return None
+    return SkylineStore(cache.path.parent / SKYLINES_FILE, date.today())
 
 
 def pin_terrain(snapshot: SnapshotPins, staged: StagedTerrain, root: Path) -> None:

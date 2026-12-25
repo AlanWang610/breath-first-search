@@ -243,6 +243,7 @@ def _fake_horizons() -> Any:
     class _Horizons:
         horizons = np.zeros((21, 8))
         svf = np.ones(21)
+        uncast = np.zeros(21, dtype=bool)
         coverage = _Coverage()
 
     def build(route: Any, ctx: Any) -> Any:
@@ -369,6 +370,7 @@ def test_the_sweep_builds_the_horizons_once(monkeypatch: pytest.MonkeyPatch) -> 
     class _Horizons:
         horizons = np.zeros((21, 8))
         svf = np.ones(21)
+        uncast = np.zeros(21, dtype=bool)
 
         class coverage:  # noqa: N801 - a stand-in for the real manifest
             @staticmethod
@@ -445,6 +447,7 @@ def _patch_horizons(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Horizons:
         horizons = np.zeros((21, 8))
         svf = np.ones(21)
+        uncast = np.zeros(21, dtype=bool)
         coverage = _Coverage()
 
     monkeypatch.setattr(sweep, "corridor_horizons", lambda route, ctx: _Horizons())

@@ -47,6 +47,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import shapely
 from pydantic import BaseModel, Field
 
 from longrun.core.geo.projections import local_crs, transformer_from, transformer_to
@@ -364,6 +365,18 @@ def building_height_m(tags: Mapping[str, Any]) -> tuple[float | None, str]:
     return None, "absent"
 
 
+def building_heights_m(frame: Any) -> NDArray[np.float64]:
+    """`building_height_m` for every row at once; NaN where a building does not say."""
+    tall = np.full(len(frame), np.nan)
+    for columns, scale in ((HEIGHT_COLUMNS, 1.0), (FLOOR_COLUMNS, FLOOR_HEIGHT_M)):
+        for column in columns:
+            if column not in frame.columns or not np.isnan(tall).any():
+                continue
+            values = np.array([_finite(v) for v in frame[column].tolist()], dtype=np.float64)
+            tall = np.where(np.isnan(tall) & (values > 0), values * scale, tall)
+    return tall
+
+
 def _finite(value: Any) -> float | None:
     """Float, or None for anything that is not a real number.
 
@@ -382,7 +395,9 @@ def _finite(value: Any) -> float | None:
 # --- assembly ---------------------------------------------------------------
 
 
-def rasterize_buildings(frame: Any, spec: TileSpec) -> tuple[NDArray[np.float32], int]:
+def rasterize_buildings(
+    frame: Any, spec: TileSpec, route: Route | None = None
+) -> tuple[NDArray[np.float32], int]:
     """Building heights above ground on the tile grid, and how many rows had no height.
 
     **One `rasterize` call, not one per footprint.** A per-building mask is
@@ -393,41 +408,48 @@ def rasterize_buildings(frame: Any, spec: TileSpec) -> tuple[NDArray[np.float32]
 
     Taller wins for the same reason `surface` takes a max — two claims about one column of
     air, and the sun is blocked by the higher one.
+
+    With `route`, only footprints a ray from one of the tile's own points can reach are drawn.
+    A tile is a box and a route crosses it on a slant, so many of a city's are out of reach;
+    every row without a height is still counted.
     """
-    from pyproj import CRS
-    from pyproj import Transformer as PyprojTransformer
     from rasterio.features import rasterize
-    from shapely.ops import transform as shapely_transform
 
     heights = np.zeros(spec.shape, dtype=np.float32)
     if frame is None or len(frame) == 0:
         return heights, 0
 
-    to_local = PyprojTransformer.from_crs(
-        CRS.from_epsg(4326), CRS.from_epsg(spec.epsg), always_xy=True
-    ).transform
-
-    shapes: list[tuple[Any, float]] = []
-    missing = 0
-    for _, row in frame.iterrows():
-        geometry = row.geometry
-        if geometry is None or geometry.is_empty:
-            continue
-        height, _how = building_height_m({k: v for k, v in row.items() if k != "geometry"})
-        if height is None:
-            missing += 1
-            continue
-        shapes.append((shapely_transform(to_local, geometry), float(height)))
-
-    if shapes:
-        shapes.sort(key=lambda pair: pair[1])
-        rasterize(
-            shapes,
-            out=heights,
-            transform=spec.transform,
-            all_touched=False,
-            default_value=0.0,
+    footprints = np.asarray(frame.geometry.array, dtype=object)
+    present = ~(shapely.is_missing(footprints) | shapely.is_empty(footprints))
+    tall = building_heights_m(frame)
+    known = present & np.isfinite(tall)
+    missing = int((present & ~known).sum())
+    if known.any():
+        # All of a tile's footprints at once. San Francisco has 3,000 to a tile, and one at a
+        # time they were two thirds of the shade of an 86 km route (ADR 0090) - in Python, so
+        # the threads building the other tiles waited for them too.
+        to_local = transformer_to(_crs_from_epsg(spec.epsg))
+        local = shapely.transform(
+            footprints[known],
+            lambda xy: np.column_stack(to_local.transform(xy[:, 0], xy[:, 1])),
         )
+        drawn = tall[known]
+        if route is not None:
+            owned = [route.points[i] for i in spec.point_indices]
+            xs, ys = to_local.transform([p.lon for p in owned], [p.lat for p in owned])
+            sources = shapely.multipoints(np.column_stack([xs, ys]))
+            shapely.prepare(sources)
+            within = shapely.dwithin(sources, local, spec.margin_m + 2 * spec.cell_m)
+            local, drawn = local[within], drawn[within]
+        if len(local):
+            order = np.argsort(drawn, kind="stable")
+            rasterize(
+                zip(local[order], drawn[order].tolist(), strict=True),
+                out=heights,
+                transform=spec.transform,
+                all_touched=False,
+                default_value=0.0,
+            )
     return heights, missing
 
 
@@ -558,7 +580,7 @@ def build_tile(
                 )
             )
         else:
-            built, missing = rasterize_buildings(frame, spec)
+            built, missing = rasterize_buildings(frame, spec, route)
             above = np.fmax(above, built)
             contributions.append(
                 LayerContribution(

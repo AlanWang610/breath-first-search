@@ -20,6 +20,7 @@ what tells them apart.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
@@ -53,7 +54,7 @@ class RegionLayerStore:
     def __init__(self, connection: Any, region: str) -> None:
         self.region = region
         self._db = PostGISLayerStore(connection, region=region)
-        self._frames: dict[str, GeoDataFrame] = {}
+        self._pieces: dict[str, list[_Piece]] = {}
         self._areas: dict[str, Any] = {}
         self._present: dict[str, bool] = {}
 
@@ -93,35 +94,62 @@ class RegionLayerStore:
 
     def _clip(self, layer: str, geometry: Any) -> GeoDataFrame:
         import numpy as np
+        import pandas as pd
 
-        frame = self._holding(layer, geometry)
-        if frame.empty:
-            return frame
-        # Sorted, so a scorer that walks the rows sees them in one order whichever fetch
-        # brought them: the tree answers in its own order, and a tie broken by row order
-        # would otherwise move between two runs of one plan.
-        return frame.iloc[np.sort(frame.sindex.query(geometry, predicate="intersects"))]
+        pieces = self._holding(layer, geometry)
+        min_x, min_y, max_x, max_y = geometry.bounds
+        found: list[GeoDataFrame] = []
+        for frame, (left, bottom, right, top) in pieces:
+            if left > max_x or right < min_x or bottom > max_y or top < min_y:
+                continue
+            # Sorted, so a scorer that walks the rows sees them in one order whichever fetch
+            # brought them: the tree answers in its own order, and a tie broken by row order
+            # would otherwise move between two runs of one plan.
+            rows = np.sort(frame.sindex.query(geometry, predicate="intersects"))
+            if len(rows):
+                found.append(frame.iloc[rows])
+        if not found:
+            return pieces[0][0].iloc[:0]
+        return found[0] if len(found) == 1 else pd.concat(found)
 
-    def _holding(self, layer: str, geometry: Any) -> GeoDataFrame:
-        """The layer in memory, holding at least everything `geometry` can touch."""
+    def _holding(self, layer: str, geometry: Any) -> list[_Piece]:
+        """The layer in memory, holding at least everything `geometry` can touch.
+
+        One piece to a fetch, each with its own index and none ever rebuilt. Joined into one
+        frame, every fetch re-indexed all that came before it: the surface tiles of an 86 km
+        route through San Francisco bring 200,000 footprints in forty fetches, and nine tenths
+        of reading them was that (ADR 0090).
+        """
         if not self.has_layer(layer):
             raise LayerNotFound(f"region {self.region!r} loaded no {layer!r} layer")
         area = self._areas.get(layer)
+        pieces = self._pieces.setdefault(layer, [])
         if area is not None and area.covers(geometry):
-            return self._frames[layer]
+            return pieces
+
+        from pandas import RangeIndex
 
         wanted = geometry.buffer(FETCH_MARGIN_DEG, quad_segs=2).simplify(AREA_TOLERANCE_DEG)
         fresh = self._db.fetch(layer, wanted, held=area)
-        if area is None:
-            self._frames[layer], self._areas[layer] = fresh, wanted
-        else:
-            import pandas as pd
+        if len(fresh) or not pieces:
+            # Row labels stay unique across the pieces, as they were in one frame.
+            first = sum(len(frame) for frame, _ in pieces)
+            fresh.index = RangeIndex(first, first + len(fresh))
+            pieces.append((fresh, _bounds(fresh)))
+        self._areas[layer] = wanted if area is None else area.union(wanted)
+        return pieces
 
-            held = self._frames[layer]
-            if len(fresh):
-                self._frames[layer] = pd.concat([held, fresh], ignore_index=True)
-            self._areas[layer] = area.union(wanted)
-        return self._frames[layer]
+
+#: The rows of one fetch, and the box they lie in.
+_Piece = tuple["GeoDataFrame", tuple[float, float, float, float]]
+
+
+def _bounds(frame: GeoDataFrame) -> tuple[float, float, float, float]:
+    """The box of a frame's rows. An empty one is a box nothing touches."""
+    if not len(frame):
+        return (math.inf, math.inf, -math.inf, -math.inf)
+    min_x, min_y, max_x, max_y = (float(v) for v in frame.total_bounds)
+    return (min_x, min_y, max_x, max_y)
 
 
 class RegionTimetable:

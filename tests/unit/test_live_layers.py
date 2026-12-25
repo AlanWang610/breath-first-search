@@ -146,3 +146,22 @@ def test_an_offline_plan_reaches_no_database(
     pins = SnapshotPins()
     ends = [LatLon(lat=39.0, lon=-94.6), LatLon(lat=39.1, lon=-94.5)]
     assert pin_snapshot(pins, ends, tmp_path, offline=True) is pins
+
+
+def test_rows_from_several_fetches_are_one_answer_in_a_steady_order() -> None:
+    """Each fetch keeps its own index, so forty tiles do not re-index the first forty times."""
+    tables = _Tables()
+    store = _store(tables)
+    store.points_in_corridor(corridor(_route(-94.505, -94.495)), [])
+    store.points_in_corridor(corridor(_route(-94.405, -94.395)), [])
+    found = store.points_in_corridor(corridor(_route(-94.505, -94.395)), [])
+
+    assert found["osm_id"].tolist() == [1, 3, 2]  # as they were brought, whoever asks
+    assert found.index.is_unique
+    assert found.crs == tables.rows.crs
+
+
+def test_a_corridor_with_nothing_in_it_still_has_the_layers_columns() -> None:
+    store = _store(_Tables())
+    found = store.points_in_corridor(corridor(_route(-90.0, -89.99)), [])
+    assert found.empty and "kind" in found.columns

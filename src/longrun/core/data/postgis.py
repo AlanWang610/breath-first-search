@@ -30,6 +30,8 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any
 
+import shapely
+
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.frames import TAGS_COLUMN
 from longrun.core.geo.segments import corridor_polygon
@@ -189,22 +191,25 @@ class PostGISLayerStore:
     def fetch(self, layer: str, area: Any, *, held: Any = None) -> GeoDataFrame:
         """Every row touching `area` and not already touching `held` (M34).
 
-        What `RegionLayerStore` grows its in-memory window with. The exclusion is in the
-        query, so ground fetched twice cannot bring a row twice and no layer needs a key
-        this method would have to know the name of.
+        What `RegionLayerStore` grows its in-memory window with. The exclusion is by geometry,
+        so ground fetched twice cannot bring a row twice and no layer needs a key this method
+        would have to know the name of. It runs here and not in the query: the area held grows
+        with every fetch, and the server tested each row against all of it - a tenth of a
+        second for the first tile of a long route and four for the thirtieth (ADR 0090).
 
         `tags` stays the one column it is in the table, a dict per row: `frame_tags` reads it.
         """
-        return self._intersecting(
-            layer, area.wkt, held_wkt=None if held is None else held.wkt, spread=False
-        )
+        frame = self._intersecting(layer, area.wkt, spread=False)
+        if held is None or frame.empty:
+            return frame
+        shapely.prepare(held)
+        return frame[~shapely.intersects(frame.geometry.to_numpy(), held)]
 
     def _intersecting(
         self,
         layer: str,
         geometry_wkt: str,
         kinds: list[str] | None = None,
-        held_wkt: str | None = None,
         spread: bool = True,
     ) -> GeoDataFrame:
         """Index pass then exact predicate, which is what `ST_Intersects` plans to.
@@ -224,9 +229,6 @@ class PostGISLayerStore:
             f'WHERE ST_Intersects("{GEOM_COLUMN}", ST_GeomFromText(%s, {WGS84}))'
         )
         params: list[Any] = [geometry_wkt]
-        if held_wkt is not None:
-            sql += f' AND NOT ST_Intersects("{GEOM_COLUMN}", ST_GeomFromText(%s, {WGS84}))'
-            params.append(held_wkt)
         if kinds and "kind" in columns:
             sql += " AND kind = ANY(%s)"
             params.append(list(kinds))

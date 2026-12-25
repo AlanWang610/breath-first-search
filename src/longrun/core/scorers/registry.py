@@ -33,16 +33,10 @@ SCORERS: dict[str, str] = {
     "crossings": "longrun.core.scorers.crossings",
     "stop_density": "longrun.core.scorers.stop_density",
     "surface_profile": "longrun.core.scorers.surface",
-    "services_along": "longrun.core.scorers.services",
-    "microclimate": "longrun.core.scorers.microclimate",
-    # Order is dependency order: `sun_exposure` before `heat_stress`, which reads the
-    # sunlit fraction back out of it (scope 7.4: "from sun exposure + temp + ...").
-    "sun_exposure": "longrun.core.scorers.sun",
-    "heat_stress": "longrun.core.scorers.heat",
     "lighting": "longrun.core.scorers.lighting",
-    "air_quality": "longrun.core.scorers.air_quality",
-    # After heat_stress: scope 8.3 scales the dry-gap thresholds down with WBGT.
-    "resupply_schedule": "longrun.core.scorers.resupply_schedule",
+    # What can fail a route, before what is slow and cannot (scope 8.3). When the plan's time
+    # runs out the scorers left are the ones not run, and a closed bridge behind a shade map
+    # was a closed bridge nobody read about (ADR 0090).
     "hazards": "longrun.core.scorers.hazards",
     # The three adapter-fed scorers (scope 7.6, 7.10). Grouped because they resolve the
     # same jurisdictions and ask the same registry; `closures` is first because it is the
@@ -50,6 +44,15 @@ SCORERS: dict[str, str] = {
     "closures": "longrun.core.scorers.closures",
     "trail_status": "longrun.core.scorers.trail_status",
     "access_hours": "longrun.core.scorers.access_hours",
+    "services_along": "longrun.core.scorers.services",
+    "microclimate": "longrun.core.scorers.microclimate",
+    # Order is dependency order: `sun_exposure` before `heat_stress`, which reads the
+    # sunlit fraction back out of it (scope 7.4: "from sun exposure + temp + ...").
+    "sun_exposure": "longrun.core.scorers.sun",
+    "heat_stress": "longrun.core.scorers.heat",
+    "air_quality": "longrun.core.scorers.air_quality",
+    # After heat_stress: scope 8.3 scales the dry-gap thresholds down with WBGT.
+    "resupply_schedule": "longrun.core.scorers.resupply_schedule",
     "transit": "longrun.core.scorers.transit",
     # After transit: both read the same stop layer, and `bailouts` reuses its service test.
     "bailouts": "longrun.core.scorers.bailouts",

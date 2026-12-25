@@ -230,6 +230,20 @@ class FileRasterStore:
                 continue
         return _mosaic(windows)
 
+    def fingerprint(self, layer: str) -> list[list[Any]] | None:
+        """What a layer is read from - path, size, time - or None where it is not a file here.
+
+        For whatever is worked out from a raster and kept: the file is replaced when a region
+        is staged again, and a name alone would not say so.
+        """
+        local = self.root / f"{layer}.tif"
+        files = [local] if local.exists() else list(self.staged.get(layer, ()))
+        try:
+            stats = [(path, path.stat()) for path in files]
+        except OSError:
+            return None
+        return [[str(p.resolve()), s.st_size, s.st_mtime_ns] for p, s in stats] or None
+
     def resolution_m(self, layer: str) -> float | None:
         """Ground resolution in **metres**, recorded in the manifest (1 m vs 10 m 3DEP)."""
         import rasterio
