@@ -19,6 +19,10 @@ if TYPE_CHECKING:  # pragma: no cover
 
 CURRENT, STALE, MISSING, UNKNOWN = "current", "STALE", "missing", "unknown"
 
+#: Said of a package this machine lacks. Installing it is what settles the question, and a
+#: graph is not built again for it.
+NO_INGEST = "is not installed: uv sync --extra ingest"
+
 
 def loaded_osm(connection: Any, region: str) -> str | None:
     """The date of the extract whose streets are in `osm.ways` for this region."""
@@ -107,7 +111,15 @@ def graph_state(spec: RegionSpec, connection: Any) -> tuple[str, str]:
         return UNKNOWN, f"{graph} is of {held}, and no levels are loaded to hold that against"
     if held != levels:
         return STALE, f"{graph} is of {held} and the levels here are of {levels}"
-    if behind := levels_behind(spec, connection):
+    try:
+        behind = levels_behind(spec, connection)
+    except ModuleNotFoundError as exc:
+        # osmium reads the extract's date, and only a machine that builds regions has it.
+        return (
+            UNKNOWN,
+            f"{graph} is of {held}, and {exc.name}, which reads the extract, {NO_INGEST}",
+        )
+    if behind:
         return STALE, f"{graph} is of {held}: {behind}"
     if wants_ground(entry.config_path):
         slopes = graph_elevation(graph)
@@ -122,6 +134,7 @@ def graph_state(spec: RegionSpec, connection: Any) -> tuple[str, str]:
 __all__ = [
     "CURRENT",
     "MISSING",
+    "NO_INGEST",
     "STALE",
     "UNKNOWN",
     "graph_state",

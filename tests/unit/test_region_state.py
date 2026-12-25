@@ -100,6 +100,22 @@ def test_a_graph_older_than_anything_it_was_made_from_is_not(
     assert said == word and why in because
 
 
+def test_a_machine_that_cannot_read_an_extract_says_so_and_does_not_fail(
+    region: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a machine that builds regions has osmium, and `region-status` ended in a traceback
+    on one with an extract and without it."""
+    from longrun.core.data import osm
+
+    def no_osmium(path: Path) -> str:
+        raise ModuleNotFoundError("No module named 'osmium'", name="osmium")
+
+    monkeypatch.setattr(osm, "extract_vintage", no_osmium)
+    word, why = _graph()
+    assert word == "unknown" and f"of {LEVELS}" in why
+    assert "osmium" in why and why.endswith("uv sync --extra ingest")
+
+
 def test_no_graph_half_a_graph_and_one_that_does_not_say_are_three_things(
     region: dict[str, Any],
 ) -> None:
