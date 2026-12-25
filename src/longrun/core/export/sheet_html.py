@@ -593,7 +593,7 @@ def _flags_table(plan: Plan) -> str:
                 f"{_e(stretch.label)}</code></td>"
                 f'<td><span class="pill {_tier_class(flag.tier)}">{kind}</span></td>'
                 f"<td class='num'>{flag.severity:.2f}</td>"
-                f"<td><code>{_e(flag.reason_code)}</code><br>{_e(flag.detail or '')}"
+                f"<td><code>{_e(flag.reason_code)}</code><br>{_e(stretch.detail)}"
                 f"{_e(old_mark(plan, flag))}</td></tr>"
             )
     for doubt in unverified_in(plan):

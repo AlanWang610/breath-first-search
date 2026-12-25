@@ -21,6 +21,12 @@ class Stretch:
     ids: tuple[str, ...]
 
     @property
+    def detail(self) -> str:
+        """What the worst flag says, and that it is the worst's and not the whole stretch's."""
+        said = self.worst.detail or ""
+        return f"at its worst {said}" if said and len(self.ids) > 1 else said
+
+    @property
     def label(self) -> str:
         return self.ids[0] if len(self.ids) == 1 else f"{self.ids[0]} to {self.ids[-1]}"
 

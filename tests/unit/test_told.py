@@ -236,7 +236,11 @@ def test_ground_that_runs_on_is_one_line_with_the_worst_of_it() -> None:
     assert (first.label, first.worst.severity) == ("s00000 to s00001", 0.9)
     assert second.ids == ("s00003",)
     sheet = render_markdown(_plan(results=[result]))
-    assert "`s00000 to s00001` at 0.0 to 1.0 km" in sheet and "(3 flagged)" in sheet
+    assert (
+        "`s00000 to s00001` at 0.0 to 1.0 km" in sheet
+        and "at its worst 18 stops/km" in sheet
+        and "(3 flagged)" in sheet
+    )
     assert "s00000 to s00001" in render_html(_plan(results=[result]))
 
 

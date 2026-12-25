@@ -54,7 +54,7 @@ def _next_day(plan: Plan, start: datetime) -> str:
 def _flag_line(plan: Plan, stretch: Stretch) -> str:
     flag = stretch.worst
     mark = "HARD" if flag.kind is FlagKind.HARD else "soft"
-    detail = f" — {flag.detail}" if flag.detail else ""
+    detail = f" — {stretch.detail}" if stretch.detail else ""
     on = [s for s in plan.segments if s.id in stretch.ids]
     where = ""
     if len(on) == 1:
