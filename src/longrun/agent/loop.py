@@ -72,7 +72,7 @@ from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_d
 from longrun.core.routing.hills import CheckedHills
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.scorers.evidence import unanswered
-from longrun.core.verify.checks import MAX_MISS_M
+from longrun.core.verify.checks import MAX_MISS_M, gap_indices
 
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import date, datetime
@@ -143,8 +143,9 @@ IMPASSABLE = frozenset({"closures", "legality", "gpx_verify"})
 #: The check that a dangerous crossing fails, which is ground and not the line.
 CROSSINGS_CHECK = 8
 
-#: Extra rounds a failing verification may ask for (scope 8.1 step 9).
-MAX_VERIFY_ROUNDS = 2
+#: Extra rounds a failing verification may ask for (scope 8.1 step 9), each for one place. A
+#: supplied line can jump more than one gap; the clock stops them sooner on a long run.
+MAX_VERIFY_ROUNDS = 4
 
 
 class IntentUnavailable(RuntimeError):
@@ -1163,7 +1164,8 @@ def _unwanted(pad: Scratchpad, line: Route, stretch: _Stretch, search: _Search) 
     """Whether a candidate is out before anything scores it."""
     assert pad.route is not None
     if _same_line(line, pad.route):
-        return True
+        # A gap on a straight road is joined by the line that was meant.
+        return len(gap_indices(line)) >= len(gap_indices(pad.route))
     if stretch.hard or pad.request.target_distance_km:
         return False
     tolerance = float(pad.profile.detour_tolerance_pct.value) / 100.0
@@ -1508,8 +1510,9 @@ def _verify_rounds(
     """Scope 8.1 step 9: "failure returns to step 6 with the failing segment".
 
     The rounds above rank flags, and a failed check is not a flag: a line that leaves the
-    network or jumps a gap was reported and never repaired. Each failure with a place gets
-    one try, over what the rounds may already have used, up to `MAX_VERIFY_ROUNDS` more.
+    network or jumps a gap was reported and never repaired. Each place that fails gets one
+    try, over what the rounds may already have used, up to `MAX_VERIFY_ROUNDS` more. A way
+    that mends one gap of two is taken: the check still fails, for less.
 
     A line that cannot be followed is mended at any length. A way round a dangerous crossing
     has to score better here as it had to there, and be worth its length, or the check stays
@@ -1517,7 +1520,7 @@ def _verify_rounds(
     """
     if router is None:
         return scored
-    asked: set[int] = set()
+    asked: set[_Place] = set()
     for _ in range(MAX_VERIFY_ROUNDS):
         if search.spent is not None or not search.time_for(ctx.budget, 1):
             break
@@ -1526,7 +1529,7 @@ def _verify_rounds(
             break
         check, stretch = found
         number = check.number
-        asked.add(number)
+        asked |= _places_in(pad, check, stretch)
         middle = sum(stretch.widest) / 2
         looked = any(start <= middle <= end for start, end in search.tried)
         # Off the network or across a gap, the ground is not what is wrong - the line is -
@@ -1570,9 +1573,9 @@ def _verify_rounds(
             if tried is None:
                 continue
             fails, failed = _failed_checks(tried), _failed_checks(scored)
-            # A crossing is weighed by its flags, so one of two is worth leaving. A line with a
-            # gap still in it has not been mended.
-            if fails - failed or (number in fails and not stretch.runnable):
+            # A crossing is weighed by its flags, so one of two is worth leaving. Of a line that
+            # cannot be followed, something has to have been mended.
+            if fails - failed or not (stretch.runnable or _mends(check, stretch, scored, tried)):
                 passed.append((label, tried.route, tried.results))
                 continue
             if silent := unanswered(scored, tried):
@@ -1615,10 +1618,64 @@ def _among(way: Route, known: Iterable[Route]) -> bool:
     return any(_same_line(way, each) for each in known)
 
 
-def _failing_stretch(
-    pad: Scratchpad, scored: ScoredRoute, asked: set[int]
-) -> tuple[CheckResult, _Stretch] | None:
+#: A check, and a point of the line in a segment that fails it. Not the segment: a round before it
+#: on the route cuts the rest of the line at other points, and numbers it again.
+type _Place = tuple[int, float, float]
+
+
+def _places(route: Route, check: CheckResult, segment: Segment) -> set[_Place]:
+    points = route.points[segment.start_idx : segment.end_idx + 1]
+    return {(check.number, round(p.lat, 6), round(p.lon, 6)) for p in points}
+
+
+def _places_in(pad: Scratchpad, check: CheckResult, stretch: _Stretch) -> set[_Place]:
+    """What one try was for: all of the check that fails within the stretch."""
+    assert pad.route is not None
+    ids, (start, end) = set(check.segment_ids), stretch.widest
+    found: set[_Place] = set()
+    for segment in pad.segments:
+        if segment.id in ids and start <= segment.cum_start_m < end:
+            found |= _places(pad.route, check, segment)
+    return found
+
+
+def _been_asked(route: Route, check: CheckResult, segment: Segment, asked: set[_Place]) -> bool:
+    """More than half of it, since a segment shares its end with the next."""
+    places = _places(route, check, segment)
+    return len(places & asked) > len(places) / 2
+
+
+def _mends(check: CheckResult, stretch: _Stretch, scored: ScoredRoute, tried: ScoredRoute) -> bool:
+    """Whether the way leaves less of the line failing than there was.
+
+    One place fewer, or most of the stretch: a long one off the network is mended in parts. A
+    way that closes one gap and opens another does neither.
+    """
+    places, metres = _failing(scored, check.number)
+    left, left_m = _failing(tried, check.number)
+    start, end = stretch.widest
+    return left < places or metres - left_m > (end - start) / 2
+
+
+def _failing(scored: ScoredRoute, number: int) -> tuple[int, float]:
+    """How many separate places fail a check, and how many metres of the line they are."""
     if scored.verify is None:
+        return 0, 0.0
+    ids = {
+        sid
+        for check in scored.verify.results
+        if check.number == number and check.status == "failed"
+        for sid in check.segment_ids
+    }
+    bad = [segment.id in ids for segment in scored.segments]
+    places = sum(now and not before for before, now in zip([False, *bad], bad, strict=False))
+    return places, sum(s.length_m for s, is_bad in zip(scored.segments, bad, strict=True) if is_bad)
+
+
+def _failing_stretch(
+    pad: Scratchpad, scored: ScoredRoute, asked: set[_Place]
+) -> tuple[CheckResult, _Stretch] | None:
+    if scored.verify is None or pad.route is None:
         return None
     shut = {
         flag.segment_id: flag.scorer
@@ -1631,13 +1688,21 @@ def _failing_stretch(
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
     for check in scored.verify.results:
         at = [i for sid in check.segment_ids if (i := index_of.get(sid)) is not None]
-        if check.status != "failed" or check.number in asked or not at:
+        if check.status != "failed" or not at:
             continue
-        ids = frozenset(check.segment_ids)
-        if pad.segments[at[0]].id in locked:
+        if check.number == CROSSINGS_CHECK:
+            # The rounds before have been over these by their flags. One more look, at the first.
+            at = [] if any(number == CROSSINGS_CHECK for number, *_ in asked) else at[:1]
+        open_to = [
+            i
+            for i in at
+            if pad.segments[i].id not in locked
+            and not _been_asked(pad.route, check, pad.segments[i], asked)
+        ]
+        if not open_to:
             continue
-        spans = _spans(pad.segments, at[0], ids - locked)
-        worst = pad.segments[at[0]].id
+        spans = _spans(pad.segments, open_to[0], frozenset(check.segment_ids) - locked)
+        worst = pad.segments[open_to[0]].id
         scorer = "gpx_verify"
         if check.number == CROSSINGS_CHECK:
             scorer = shut.get(worst, "crossings")

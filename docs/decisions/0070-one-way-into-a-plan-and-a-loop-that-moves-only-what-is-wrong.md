@@ -40,7 +40,12 @@ present line passes, and one the clock cut short.
 scorer, end the search. So do five rounds.
 
 **A failing check goes back to step 6** with the segments it names, at most twice. Checks 2, 3,
-5, 6 and 8 can name one; the others are about the whole line and are reported.
+5, 6 and 8 can name one; the others are about the whole line and are reported. (Amended
+2026-12-25: at most four times, once for each place. A supplied line that jumped two gaps kept both,
+because a way that closed one left the check failing. Such a way is now taken when it leaves fewer
+places failing, or less than half of the stretch. The way that
+joins a gap on a straight road is the same line as before, and is not dropped for that. Check 8 still
+gets one try.)
 
 **Repair runs all of it on the runner's line.** Their GPX is the first line; `--lock` ranges do
 not move, and check 10 compares what comes out with what went in. `--score-only` is the old

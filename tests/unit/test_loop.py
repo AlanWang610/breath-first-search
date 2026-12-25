@@ -1153,6 +1153,118 @@ def test_a_failed_check_with_a_place_goes_back_to_rerouting(tmp_path: Path) -> N
     assert router.detoured[0]["avoid_polygons"] == [], "a gap is joined, not closed off"
 
 
+def _gaps_at(monkeypatch: pytest.MonkeyPatch, *places: int) -> None:
+    """A line that jumps a gap in each of these segments until it leaves the street there."""
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        gaps = [
+            s.id
+            for s in made.segments
+            if _on_the_street(route, s)
+            and any(i * 1000.0 <= s.cum_start_m + s.length_m / 2 < (i + 1) * 1000.0 for i in places)
+        ]
+        check = CheckResult(
+            number=3, name="no_gaps", status="failed" if gaps else "passed", segment_ids=gaps
+        )
+        return replace(made, verify=VerifyReport(results=[check]))
+
+    monkeypatch.setattr(loop, "score_once", fake)
+
+
+def test_a_line_with_two_gaps_has_both_mended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A way that closed one of two was refused because the check still failed, so neither was."""
+    _gaps_at(monkeypatch, 4, 15)
+    outcome = _verified(tmp_path, StubRouter())
+    assert outcome.plan is not None and outcome.plan.verify is not None
+    assert outcome.plan.verify.results[0].status == "passed"
+    assert outcome.scratchpad.round == 2
+    assert [a.outcome for a in outcome.plan.attempts] == ["rerouted", "rerouted"]
+
+
+def test_a_gap_that_cannot_be_closed_does_not_keep_the_next_from_being(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class NoWayRoundTheFirst(StubRouter):
+        def alternatives(self, gpx: Route, *args: Any, **kw: Any) -> list[Route]:
+            if gpx.points[0].lon < _route().points[80].lon:
+                self.asked += 1
+                return []
+            return super().alternatives(gpx, *args, **kw)
+
+    _gaps_at(monkeypatch, 4, 15)
+    outcome = _verified(tmp_path, NoWayRoundTheFirst())
+    assert outcome.plan is not None and outcome.plan.verify is not None
+    [check] = outcome.plan.verify.results
+    left = [s for s in outcome.plan.segments if s.id in check.segment_ids]
+    assert left and all(3_000 < s.cum_start_m < 6_000 for s in left)
+    assert outcome.scratchpad.round == 1, "the second is mended, and the first tried once"
+    assert [a.outcome for a in outcome.plan.attempts] == ["no_alternative", "rerouted"]
+
+
+def test_a_way_that_swaps_one_gap_for_another_is_not_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        moved = not all(_on_the_street(route, s) for s in made.segments)
+        gap = CheckResult(
+            number=3,
+            name="no_gaps",
+            status="failed",
+            segment_ids=[made.segments[15 if moved else 4].id],
+        )
+        return replace(made, verify=VerifyReport(results=[gap]))
+
+    monkeypatch.setattr(loop, "score_once", fake)
+    outcome = _verified(tmp_path, StubRouter())
+    assert outcome.scratchpad.round == 0
+
+
+def test_a_gap_on_a_straight_road_is_joined_along_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The way between the two sides was dropped as the line there was already, and the record
+    said that the router had no other."""
+    from longrun.core.models.verification import VerifyReport
+    from longrun.core.verify.checks import check_3_no_gaps, gap_indices
+
+    class AlongTheRoad(StubRouter):
+        def alternatives(self, gpx: Route, *args: Any, **kw: Any) -> list[Route]:
+            a, b = gpx.points[0], gpx.points[-1]
+            steps = max(2, int(gpx.length_m / 50))
+            lons = [a.lon + (b.lon - a.lon) * i / steps for i in range(steps + 1)]
+            return [Route(id="road", points=normalize([(a.lat, lon, None) for lon in lons]))]
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        at = gap_indices(route)
+        ids = [s.id for s in made.segments if any(s.start_idx <= i <= s.end_idx for i in at)]
+        check = check_3_no_gaps(route).model_copy(update={"segment_ids": ids})
+        return replace(made, verify=VerifyReport(results=[check]))
+
+    monkeypatch.setattr(loop, "score_once", fake)
+    lons = [-122.4194 + i * 0.0005 for i in range(400) if i not in range(200, 206)]
+    line = Route(id="r", points=normalize([(STREET, lon, None) for lon in lons]))
+    assert len(gap_indices(line)) == 1
+    outcome = plan_route(
+        _request(),
+        _ctx(tmp_path),
+        start_at=START,
+        route=line,
+        router=AlongTheRoad(),
+        max_rounds=0,
+    )
+    assert outcome.plan is not None and outcome.plan.verify is not None
+    assert outcome.plan.verify.results[0].status == "passed"
+    assert abs(outcome.plan.route.length_m - line.length_m) < 1.0
+
+
 def test_the_spot_check_sees_the_worst_segments_of_the_finished_line(
     tmp_path: Path, improving: None
 ) -> None:
