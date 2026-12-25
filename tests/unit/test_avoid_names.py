@@ -28,7 +28,13 @@ from longrun.core.data.geocode import (
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.preferences.store import load_defaults
-from longrun.core.routing.avoid import MAX_AREA_KM2, area_for, polygons_for_names
+from longrun.core.routing.avoid import (
+    MAX_AREA_KM2,
+    MAX_STREET_KM,
+    area_for,
+    own_rows,
+    polygons_for_names,
+)
 
 START = datetime(2026, 3, 15, 7, 30)
 
@@ -244,7 +250,10 @@ def test_a_street_near_the_run_is_closed_along_its_length_not_where_a_geocoder_p
         ctx = _ctx(tmp_path, cache)
         areas, notes = polygons_for_names(["Ward Parkway"], ctx, near=_near())
 
-    assert notes == []
+    assert notes == [
+        "avoid 'Ward Parkway': closed to running along it, not to crossing it: "
+        "Ward Parkway (2 pieces)"
+    ]
     assert _closes(areas, [(-94.6000, 39.0300), (-94.5950, 39.0380)])
     assert _closes(areas, [(-94.5950, 39.0380), (-94.5880, 39.0408)])  # spelled loosely
     assert not _closes(areas, [(-94.6100, 39.0300), (-94.6100, 39.0400)])  # the frontage road
@@ -268,13 +277,13 @@ REAL = ["El Camino Real", "South El Camino Real", "West El Camino Real"]
 @pytest.mark.parametrize(
     ("asked", "closed_at", "said"),
     [
-        ("El Camino Real", REAL, None),
-        ("West El Camino Real", REAL[2:], None),
-        ("El Camino", REAL, "taken for El Camino Real"),
+        ("El Camino Real", REAL, "it: El Camino Real (3 pieces)"),
+        ("West El Camino Real", REAL[2:], "it: El Camino Real (1 piece)"),
+        ("El Camino", [*REAL, "El Camino Way"], "Way (1 piece) and El Camino Real (3 pieces), 2 "),
     ],
 )
 def test_a_street_is_closed_in_every_town_that_puts_a_compass_point_on_it(
-    tmp_path: Path, asked: str, closed_at: list[str], said: str | None
+    tmp_path: Path, asked: str, closed_at: list[str], said: str
 ) -> None:
     """A plan from San Francisco to San Jose told to avoid El Camino Real ran 16 km beside
     the South, West and East of it."""
@@ -282,11 +291,59 @@ def test_a_street_is_closed_in_every_town_that_puts_a_compass_point_on_it(
     with SqliteCache(offline=True) as cache:
         areas, notes = polygons_for_names([asked], _ctx(tmp_path, cache), near=_near())
 
-    *real, way, mar = [(name, line) for name, _, line in CAMINO]
-    assert [name for name, line in real if _closes(areas, line)] == closed_at
-    assert not _closes(areas, way[1])
-    assert not _closes(areas, mar[1])
-    assert [said in note for note in notes] == ([True] if said else [])
+    assert [name for name, _, line in CAMINO if _closes(areas, line)] == closed_at
+    [note] = notes
+    assert said in note
+
+
+def test_a_lane_of_the_very_name_does_not_leave_the_long_road_open(tmp_path: Path) -> None:
+    """Larkspur has two lanes called El Camino and nothing else. From there to San Jose, "avoid
+    El Camino" closed one of them, left forty kilometres of El Camino Real open and said nothing.
+    """
+    lane = [(-94.6000, 39.0300), (-94.6000, 39.0310)]
+    _ways(tmp_path, [("El Camino", None, lane), *CAMINO[:3]])
+    with SqliteCache(offline=True) as cache:
+        areas, notes = polygons_for_names(["El Camino"], _ctx(tmp_path, cache), near=_near())
+
+    assert all(_closes(areas, line) for line in [lane, *(line for _, _, line in CAMINO[:3])])
+    assert "El Camino Real (3 pieces) and El Camino (1 piece), 2 separate streets" in notes[0]
+
+
+def test_one_name_in_several_towns_is_closed_in_all_and_said(tmp_path: Path) -> None:
+    towns = [[(-94.62 + x, 39.03), (-94.62 + x, 39.04)] for x in (0.0, 0.02, 0.04)]
+    _ways(tmp_path, [("Main Street", None, line) for line in towns])
+    with SqliteCache(offline=True) as cache:
+        areas, notes = polygons_for_names(["Main Street"], _ctx(tmp_path, cache), near=_near())
+
+    assert all(_closes(areas, line) for line in towns)
+    assert "Main Street (3 pieces), 3 separate streets" in notes[0]
+
+
+@pytest.mark.parametrize(
+    ("asked", "called", "same"),
+    [
+        ("Central Park", "Central Park West", False),
+        ("Washington Square", "Washington Square North", False),
+        ("Loose Park", "Loose Park Drive", False),
+        ("Ward Parkway", "Ward Parkway Frontage Road", False),
+        ("Ward Parkway", "Ward Parkway Terrace", False),
+        ("Hawthorne", "Southeast Hawthorne Boulevard", True),
+        ("Hawthorne Blvd.", "Southeast Hawthorne Boulevard", True),
+        ("Main Street", "Main Avenue", False),
+        ("Main St", "North Main", True),
+        ("7th Avenue", "7th Avenue South", True),
+        ("7th Ave S", "7th Avenue", True),
+        ("West 63rd Street", "East 63rd Street", False),
+        ("Embarcadero", "The Embarcadero", True),
+        ("North Avenue", "South Avenue", False),
+    ],
+)
+def test_a_name_is_matched_the_way_a_runner_says_it(asked: str, called: str, same: bool) -> None:
+    from shapely.geometry import LineString
+
+    shapes = [LineString([(-94.61, 39.03), (-94.61, 39.04)])]
+
+    assert own_rows(asked, [{"name": called}], shapes)[0].tolist() == [same]
 
 
 def test_a_park_is_not_taken_for_the_street_named_after_it(
@@ -309,7 +366,7 @@ def test_a_street_is_matched_by_its_ref_as_well_as_its_name(tmp_path: Path) -> N
     with SqliteCache(offline=True) as cache:
         areas, notes = polygons_for_names(["k 10"], _ctx(tmp_path, cache), near=_near())
 
-    assert len(areas) == 1 and notes == []
+    assert len(areas) == 1 and "Mission Road (1 piece)" in notes[0]
 
 
 def test_a_name_no_street_near_the_run_has_goes_to_the_geocoder(
@@ -329,18 +386,17 @@ def test_a_name_no_street_near_the_run_has_goes_to_the_geocoder(
 
 
 def test_a_street_too_long_to_close_is_refused_by_name_with_its_size(tmp_path: Path) -> None:
-    """Twenty metres either side of a hundred and twenty kilometres is past the cap, and
-    the refusal says so rather than falling through to a geocoder's smaller guess."""
+    """The refusal says so rather than falling through to a geocoder's smaller guess."""
     _ways(
         tmp_path,
-        [("Interstate", None, [(-94.6100, 39.0300), (-94.6100, 39.0400), (-93.2000, 39.0400)])],
+        [("Interstate", None, [(-94.6100, 39.0300), (-94.6100, 39.0400), (-87.2000, 39.0400)])],
     )
 
     with SqliteCache(offline=True) as cache:
         areas, notes = polygons_for_names(["Interstate"], _ctx(tmp_path, cache), near=_near())
 
     assert areas == []
-    assert notes and "not honoured" in notes[0] and f"{MAX_AREA_KM2:g} km2 cap" in notes[0]
+    assert notes and "not honoured" in notes[0] and f"the {MAX_STREET_KM:g} km" in notes[0]
 
 
 def test_a_recorded_place_replays_without_a_contact_string(

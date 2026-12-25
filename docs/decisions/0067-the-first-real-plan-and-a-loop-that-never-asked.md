@@ -224,3 +224,26 @@ for a run of an asked-for length, which is as long as it was asked to be either 
 A route's cache key holds the area, so plans with a named avoid ask the router again. No other key
 changed. Of the goldens only `kc-say` has one; its cassette was recorded again and its plan is the
 same.
+
+## Addendum, 2026-12-25: every street the name could mean
+
+Larkspur to San Jose avoiding "El Camino" ran 38.8 km along El Camino Real. Larkspur has two lanes
+called exactly "El Camino", so the name was never completed; one lane was closed, and the sheet
+said nothing.
+
+A name now closes every way it could mean: with or without a compass point, with or without the
+kind of street ("Hawthorne" is Hawthorne Boulevard, "Main St" is Main Street), and, for a name that
+says no kind, the longest street it is the start of as well as the one called exactly that. What is
+said is held to: "West 63rd Street" is that part of it, "Main Street" is not Main Avenue. A name
+that ends in a place, "Central Park" or "Loose Park", is that place and not the street beside it.
+
+A street the runner did not mean costs a detour, and one left open is the road they asked to stay
+off, so the wider reading is the default and the sheet always says what it was: which names, how
+many pieces, and how many separate streets. "Main Street" from San Francisco to San Jose is 14.
+The Larkspur line is now 107.4 km instead of 105.4, with no metre along El Camino.
+
+The cap on a street is 600 km of it, not 4 km². It was there to keep the ground around a street
+open, and only pieces of the street itself have been closed since the addendum above. A place or a
+drawn polygon keeps the 4 km².
+
+`kc-say`'s plan gained the one line that says this. Its area, and so its cassette, did not change.

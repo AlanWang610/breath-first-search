@@ -2,6 +2,7 @@
   "budget": {
     "api_calls_used": 0,
     "degradation": [
+      "avoid 'Ward Parkway': closed to running along it, not to crossing it: Ward Parkway (31 pieces)",
       "step 8 skipped: no vision call site looks at imagery"
     ],
     "imagery_tiles_used": 0
