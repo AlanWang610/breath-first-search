@@ -210,6 +210,7 @@ def _forward(pairs: Sequence[_Pair], at: Sequence[float], half: Sequence[float])
     chains: list[int] = []
     group: list[int] = []
     previous: list[int] = []
+    there: list[float] = []
 
     def settle() -> None:
         for i in group:
@@ -225,12 +226,19 @@ def _forward(pairs: Sequence[_Pair], at: Sequence[float], half: Sequence[float])
         if group and pairs[group[0]].step != pair.step:
             settle()
             previous, group = group, []
+            there = [pairs[j].old_m for j in previous]
         most, link = 0.0, None
         if to := bisect_left(ends_at, pair.old_m):
             hop = best[chains[to - 1]] - _HOP_M
             if hop > most:
                 most, link = hop, chains[to - 1]
-        for j in previous:
+        # The pairs of one step are in order along the old line, and a run comes from about a
+        # step back on it. On many laps that is one of them, and not one for every lap.
+        back = pair.old_m - (at[pair.step] - at[pairs[previous[0]].step]) if previous else 0.0
+        near = slice(
+            bisect_left(there, back - 2 * _SLIP_M), bisect_right(there, back + 2 * _SLIP_M)
+        )
+        for j in previous[near]:
             if best[j] >= most and _follows(pair, pairs[j], at):
                 most, link = best[j], j
         best.append(most + 2 * half[pair.step])
