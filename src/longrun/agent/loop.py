@@ -528,13 +528,17 @@ class _Search:
         return self.tries >= MAX_TRIES or sum(self.misses.values()) >= MAX_MISSES
 
     def time_for(self, budget: Budget, passes: int) -> bool:
-        """Whether that many more passes fit, with a third to spare for the write-up."""
+        """Whether that many more passes fit beside the write-up."""
         return self.passes_left(budget) >= passes
 
     def passes_left(self, budget: Budget) -> int:
         if self.pass_s <= 0 or budget.time_left_s == float("inf"):
             return MAX_TRIES
-        return int(max(0.0, budget.time_left_s - WRITE_UP_S) / (1.3 * self.pass_s))
+        # A third to spare for a machine that gets busier, once a pass has been timed. The
+        # estimate before that errs high by about as much, and a detour that runs out is set
+        # aside (`_score_in_time`), so trying the first one loses nothing.
+        spare = 1.3 if self.timed else 1.0
+        return int(max(0.0, budget.time_left_s - WRITE_UP_S) / (spare * self.pass_s))
 
 
 # --- the steps ---------------------------------------------------------------

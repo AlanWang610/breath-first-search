@@ -1239,6 +1239,22 @@ def test_the_write_up_is_kept_out_of_what_a_round_may_spend() -> None:
     assert search.passes_left(budget) == 0
 
 
+def test_the_first_round_is_tried_when_its_estimate_just_fits() -> None:
+    """82 km in the Bay Area: 46 s by the first pass, 32 in fact, and no round in the 55 s left.
+
+    What it says of a round is high before one was timed, and close after, so only then is a
+    third kept to spare.
+    """
+    from longrun.agent.loop import WRITE_UP_S, _Search
+    from longrun.core.models.context import Budget
+
+    search = _Search(pass_s=46.0, first_length_m=82_000.0)
+    budget = Budget(latency_budget_s=WRITE_UP_S + 55.0)
+    assert search.time_for(budget, 1)
+    search.saw_pass(46.0)
+    assert not search.time_for(budget, 1)
+
+
 def test_a_detour_the_clock_cut_short_is_set_aside_and_not_said_of_the_kept_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
