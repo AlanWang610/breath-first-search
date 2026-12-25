@@ -365,7 +365,7 @@ def region_status(
     """
     from longrun.regions.build import RegionSpec
     from longrun.regions.freshness import ages
-    from longrun.regions.state import CURRENT, UNKNOWN, graph_state
+    from longrun.regions.state import CURRENT, NO_INGEST, UNKNOWN, graph_state
     from longrun.regions.status import SPECS_DIR, region_statuses, router_answers
 
     found = [s for s in region_statuses(probe=router_answers) if region in (None, s.name)]
@@ -400,6 +400,8 @@ def region_status(
                 # A build leaves a graph alone that does not say what it is of (ADR 0088).
                 only = " --only graph --force" if graph == UNKNOWN else ""
                 renew = " --refresh stale" if late else only
+                if why.endswith(NO_INGEST) and not late:
+                    continue
                 typer.echo(f"  renew: uv run longrun build-region {path}{renew}")
     if behind:
         raise typer.Exit(code=1)
