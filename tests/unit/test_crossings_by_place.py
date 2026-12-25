@@ -318,6 +318,34 @@ def test_a_road_run_along_can_be_crossed_at_a_signal_on_the_way(
 
 
 @pytest.mark.parametrize(
+    ("tags", "said"),
+    [
+        ({"highway": "motorway_link"}, "the slip road"),
+        ({"highway": "secondary_link"}, "the slip road"),
+        ({"highway": "motorway"}, "the motorway"),
+        ({"highway": "trunk"}, "the trunk road"),
+        ({"highway": "primary_link", "ref": "US 71"}, "US 71"),
+    ],
+)
+def test_a_road_with_no_name_is_called_what_a_runner_would_call_it(
+    tags: dict[str, Any], said: str
+) -> None:
+    """The turn list said "cross the motorway_link road at the signal"."""
+    result = _run(
+        (SIDE, [(300, 300), (300, 0)]),
+        (A, [(300, 0), (500, 0)]),
+        (C, [(500, 0), (500, -300)]),
+        ways=[
+            (A, {"maxspeed": "80", **tags}, ROAD[2]),
+            (SIDE, STREET, [(300, 0), (300, 300)]),
+            (C, STREET, [(500, 0), (500, -300)]),
+        ],
+        signals=[(400.0, 0.0)],
+    )
+    assert [w.label for w in result.waypoints] == [f"cross {said} at the signal"]
+
+
+@pytest.mark.parametrize(
     "signal",
     [
         (400.0, 28.0),  # on a street beside the primary

@@ -455,7 +455,13 @@ def _signal_for(
 
 
 def _called(tags: dict[str, Any]) -> str:
-    return str(tags.get("name") or tags.get("ref") or f"the {_class(tags['highway'])} road")
+    """A road as somebody standing beside it would say it, and never by the map's own word."""
+    if named := tags.get("name") or tags.get("ref"):
+        return str(named)
+    road_class = _class(tags["highway"])
+    if road_class.endswith("_link"):
+        return "the slip road"
+    return "the motorway" if road_class == "motorway" else f"the {road_class} road"
 
 
 def crossings(
