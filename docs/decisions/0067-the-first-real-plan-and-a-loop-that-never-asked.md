@@ -197,8 +197,9 @@ sorted, and only a small shape on the piece itself goes to the router (`core/rou
 
 A place that is not a street, and a polygon the runner drew, are closed whole as before.
 
-Random trips of a kilometre or more near each street, drawn on the live graphs without the avoid,
-with the strip and with the pieces:
+Trips between random points in a box around each street, drawn on the live graphs without the
+avoid, with the strip and with the pieces. A trip with no line is left out of the lengths: in Kansas
+City two with the strip and one with the pieces, which is the start described below.
 
 | Street | Trips | Mean length over the open line, strip | Pieces | Worst, strip | Pieces | Longest run along it, open | Pieces |
 |---|---|---|---|---|---|---|---|
