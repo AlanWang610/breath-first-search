@@ -389,7 +389,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "pm2_5_observed",
-      "reason": "nearest monitor at 2026-12-24 21:00 UTC; preliminary, not a forecast",
+      "reason": "nearest monitor at 2026-12-25 00:00 UTC; preliminary, not a forecast",
       "source": "airnow",
       "tier": null,
       "vintage": null
@@ -582,7 +582,7 @@
       }
     ]
   },
-  "measurements_sha256": "8c21a78bca93f2ad2a4ed39a51662d65de26fd6b2017d18d7c9d0f0cbedaccf1",
+  "measurements_sha256": "d1d39d5b997c29715a6bbdfeb2d74d04a3aad36042ce337e3c4f0471842c1ca3",
   "pacing": {
     "duration_s": 8515.1,
     "finish": "2026-12-26T09:21:55"
@@ -1227,10 +1227,10 @@
       "mean_confidence": 0.602,
       "measured_segments": 244,
       "summary": {
-        "max_observed_pm2_5_ug_m3": 1.0,
+        "max_observed_pm2_5_ug_m3": 0.8,
         "max_us_aqi": 38.0,
         "mean_us_aqi": 32.588,
-        "observed_at_utc": "2026-12-24T21:00:00",
+        "observed_at_utc": "2026-12-25T00:00:00",
         "reporting_area": null,
         "sites": 4,
         "sites_answered": 4,
