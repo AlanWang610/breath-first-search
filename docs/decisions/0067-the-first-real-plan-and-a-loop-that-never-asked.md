@@ -320,8 +320,9 @@ then opened and said to be, as any other street is.
 
 **One spelling, for both sides.** `core/data/street_names` writes a runner's name and a map's the
 same way: kinds of street, compass points, Jr, Saint, Mount and Fort, ordinals, accents, apostrophes,
-and a short table for what no rule gives ("MLK", "Mass Ave"). What a runner said is still held to:
-"NE 5th Avenue" is not "SE 5th Avenue". Held against the 100,584 names in the six regions, 236 of
+"MLK". "Mass Ave" is in a small table under `adapters/`, because it names one street and no rule
+gives it safely: a short word read as the start of a long one makes Hillsborough of "Hill Street".
+What a runner said is still held to: "NE 5th Avenue" is not "SE 5th Avenue". Held against the 100,584 names in the six regions, 236 of
 them became the same as another once spelled, each the same street written twice. The database folds
 a name as Python does, and a test holds the two together.
 

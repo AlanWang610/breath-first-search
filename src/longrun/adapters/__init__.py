@@ -23,5 +23,6 @@ Modules:
     base.py          the Adapter protocol, its context and result, optional attributes
     registry.py      entry-point discovery, the tier ladder, the per-plan memo and ceiling
     keys.py          credentials an install may lack, each naming where to get it
+    street_shorthand.py  "Mass Ave": what a street is called and no map says
     promote.py       draft an adapter from a successful tier-4 extraction for human review
 """

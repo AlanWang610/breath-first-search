@@ -13,7 +13,7 @@ the next has not is left out, unless the street is called just that.
 
 **What tells two streets apart is kept.** "NE 5th Avenue" is not "SE 5th Avenue", "E Street" is a
 letter and not "East Street", "Doctor Court" is not "Drive Court", and "Penn Avenue" is not
-"Pennsylvania Avenue": `SHORTHAND` is for a request that matches nothing as it was written.
+"Pennsylvania Avenue": `written_out` is for a request that matches nothing as it was written.
 
 **A road with a number is its number** (`road_of`). "Highway 19" is written on the map as the ref
 "MO 19", over a way called "South Walnut Street".
@@ -115,12 +115,6 @@ WORDS = {"mt": "mount", "ft": "fort", "jr": "junior", "sr": "senior", "&": "and"
 
 #: Initials that are only ever one name.
 INITIALS = {"mlk": ("martin", "luther", "king"), "jfk": ("john", "f", "kennedy")}
-
-#: What people call a street and no map does. Only for a name that matches nothing as written:
-#: a town may have a Penn Avenue and a Pennsylvania Avenue.
-SHORTHAND = {
-    "mass": "massachusetts", "comm": "commonwealth", "cal": "california", "penn": "pennsylvania",
-}  # fmt: skip
 
 _UNITS = "first second third fourth fifth sixth seventh eighth ninth".split()
 _TEENS = (
@@ -260,6 +254,8 @@ def answers(wanted: str, called: str) -> bool:
 
 def written_out(wanted: str) -> str:
     """A spelled name with what people call it for short written out, or as it was."""
+    from longrun.adapters.street_shorthand import SHORTHAND
+
     first, *rest = wanted.split() or [""]
     return " ".join([SHORTHAND.get(first, first), *rest]) if set(rest) <= KINDS else wanted
 
