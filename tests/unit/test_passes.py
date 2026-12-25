@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
+import shapely
 
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.measurement import ScorerResult
@@ -62,3 +64,18 @@ def test_both_visits_reach_the_course_and_two_scorers_naming_one_do_not() -> Non
         (1040.0, "resupply_schedule"),
         (4960.0, "resupply_schedule"),
     ]
+
+
+def test_the_index_finds_every_edge_that_measuring_them_all_would() -> None:
+    """`beside` asks an index which edges come near; it may not lose or reorder one."""
+    frame = RouteFrame(_line([*range(41), *range(39, -1, -1)]))
+    shapes = [
+        shapely.Point(frame.xy[7]),
+        shapely.LineString([frame.xy[3] + 20.0, frame.xy[30] - 20.0]),
+        shapely.box(*(frame.xy[12] - 30.0), *(frame.xy[12] + 30.0)),
+        shapely.Point(frame.xy[0] + 1e5),
+    ]
+    for shape in shapes:
+        for within_m in (0.0, 15.0, 120.0):
+            measured = np.flatnonzero(shapely.dwithin(frame._edges, shape, within_m))
+            assert frame._edges_within(shape, within_m).tolist() == measured.tolist()
