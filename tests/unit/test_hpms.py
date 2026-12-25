@@ -6,6 +6,7 @@ real build uses. A degree of latitude is ~111 km; 0.0001 is ~11 m.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -237,3 +238,61 @@ def test_no_volume_merged_is_no_vintage() -> None:
 def test_every_state_and_dc_has_a_service_code() -> None:
     assert len(hpms.USPS) == 52
     assert hpms.USPS["29"] == "MO" and hpms.USPS["20"] == "KS" and hpms.USPS["11"] == "DC"
+
+
+# --- whose posted speeds are believed (ADR 0088) --------------------------------
+
+
+def _posted(
+    n: int, state: str, mph: float, sign: float | None, *, f_system: int | None = 4, first: int = 0
+) -> list[hpms.VolumeMatch]:
+    """`n` ways of one state, posted at `mph` by HPMS and signed at `sign` in OSM."""
+    line = LineString([(LON, LAT), (LON, LAT + 0.004)])
+    tags = {"highway": "secondary"} | ({} if sign is None else {"maxspeed": f"{sign:g} mph"})
+    section = hpms.Section(aadt=9_000, line=line, f_system=f_system, speed_limit_mph=mph)
+    [match] = hpms.match_section(section, [Candidate(way_id=1, tags=tags, line=line)])
+    return [replace(match, way_id=first + i, state=state) for i in range(n)]
+
+
+def test_a_state_whose_speeds_are_not_the_signs_gives_none_off_the_interstates() -> None:
+    """Missouri: a residential street in Kansas City was read at 70 mph, and scored LTS 4."""
+    rows = [
+        *_posted(60, "MO", 65, 35),
+        *_posted(40, "MO", 35, 35, first=100),
+        *_posted(5, "MO", 70, None, first=200),
+        *_posted(5, "MO", 65, 65, f_system=1, first=300),
+        *_posted(60, "KS", 40, 40, first=400),
+    ]
+    kept, checks = hpms.believed_speeds(rows)
+
+    by_id = {r.way_id: r for r in kept}
+    assert all(by_id[i].speed_limit_kph is None for i in (0, 100, 200))
+    assert by_id[300].speed_limit_kph == pytest.approx(104.6), "an interstate keeps its own"
+    assert by_id[400].speed_limit_kph == pytest.approx(64.4), "and so does the next state"
+    assert [r.aadt for r in kept] == [r.aadt for r in rows], "volumes are another field"
+
+    kansas, missouri = checks
+    assert kansas.refused is None
+    assert (missouri.posted, missouri.compared, missouri.apart) == (105, 100, 60)
+    assert "MO not taken off the interstates: 60 of the 100 way(s)" in str(missouri.refused)
+    assert hpms.vintage_of(kept, {"MO": 2025}) != hpms.vintage_of(rows, {"MO": 2025})
+
+
+def test_a_wrong_match_here_and_there_does_not_cost_a_state_its_speeds() -> None:
+    """Fifteen miles an hour is apart, whatever rounding to km/h does to it; ten is not."""
+    fine = [*_posted(80, "OR", 45, 35), *_posted(20, "OR", 50, 35, first=100)]
+    kept, [check] = hpms.believed_speeds(fine)
+    assert (check.apart, check.refused) == (20, None) and kept == fine
+
+    _, [check] = hpms.believed_speeds([*fine, *_posted(1, "OR", 20, 35, first=200)])
+    assert check.apart == 21 and check.refused
+
+
+@pytest.mark.parametrize(("signed", "taken"), [(49, False), (50, True)])
+def test_speeds_nothing_can_be_held_against_are_not_taken(signed: int, taken: bool) -> None:
+    """The Ozarks have nine of Missouri's, and not one of those roads has a sign in OSM."""
+    rows = [*_posted(signed, "MO", 40, 40), *_posted(9, "MO", 40, None, first=100)]
+    kept, [check] = hpms.believed_speeds(rows)
+    assert (check.refused is None) is taken
+    assert (kept[-1].speed_limit_kph is not None) is taken
+    assert hpms.believed_speeds(_posted(3, "MO", 65, 65, f_system=1))[1] == []

@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field
 
 from longrun.core.data.ddl import EmptyAnswer
-from longrun.core.data.gtfs import FeedSource, read_feed_records
+from longrun.core.data.gtfs import FeedSource, feed_gaps, read_feed_records
 from longrun.core.data.jurisdictions import PLACE_COUNTY_SHARE, from_padus_row, from_tiger_row
 from longrun.core.models.jurisdiction import Jurisdiction
 from longrun.regions.freshness import BY_NAME, ages
@@ -204,6 +204,9 @@ class StepRecord(BaseModel):
     counts: dict[str, int] = Field(default_factory=dict)
     #: The extract whose streets this step read, for a step whose result does not say.
     built_from: str | None = None
+    #: What a finished step did not take, or took and doubts. The build prints each, and
+    #: `region-status` reads them back from here.
+    warnings: list[str] = Field(default_factory=list)
 
     @property
     def complete(self) -> bool:
@@ -640,7 +643,9 @@ def step_hpms(ctx: BuildContext) -> StepRecord:
             "measured": report.measured,
             "measured_matched": report.measured_matched,
             "match_rate_pct": round(rate * 100) if rate is not None else -1,
+            "posted": report.posted,
         },
+        warnings=report.warnings,
     )
 
 
@@ -1088,6 +1093,7 @@ def coverage_report(ctx: BuildContext) -> list[str]:
     lines.extend(
         feed_lines(read_feed_records(ctx.connection, ctx.spec.name), datetime.now(UTC).date())
     )
+    lines.extend(f"warning: {gap}" for gap in feed_gaps(ctx.connection, ctx.spec.name))
     lines.extend(terrain_lines(ctx.spec.name))
     lines.extend(f"age of {age.line()}" for age in ages(ctx.connection, ctx.spec))
     lines.append("routing graph: {}, {}".format(*graph_state(ctx.spec, ctx.connection)))
@@ -1297,6 +1303,8 @@ def build_region(
         manifest.record(step, record)
         manifest.save(manifest_path)
         log(f"{step}: {record.status} in {record.elapsed_s:.0f}s - {record.detail}")
+        for warning in record.warnings:
+            log(f"  warning: {warning}")
 
     return manifest
 

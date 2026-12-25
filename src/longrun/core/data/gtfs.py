@@ -295,15 +295,19 @@ def merge_service_days(
 ) -> dict[str, set[str]]:
     """Day types per service, from `calendar.txt` widened only where it says nothing.
 
+    **A row that names no day is no pattern.** C-TRAN writes seven zeros for every service and
+    runs all of them by `calendar_dates.txt`; read as a description, that row said none of them
+    ever ran, and the feed loaded 182,040 departures and not one stop.
+
     A service `calendar.txt` describes keeps its row: an added Saturday for a street fair
     must not make a weekday-only line report hundreds of Saturday departures, because a
     runner finishing on an ordinary Saturday would then be told the stop is served. A
-    service `calendar.txt` never mentions has no pattern to contradict, so its added dates
+    service with no days in `calendar.txt` has no pattern to contradict, so its added dates
     *are* its calendar - which is the whole of a calendar-dates-only feed.
     """
     merged = dict(calendar)
     for service_id, dates in added.items():
-        if service_id in merged:
+        if merged.get(service_id):
             continue
         merged[service_id] = {kind for day in dates for kind in day_types_for(day)}
     return merged
@@ -795,6 +799,40 @@ def read_feed_records(connection: Any, region: str, *, schema: str = "gtfs") -> 
         )
         rows = cursor.fetchall()
     return [FeedRecord(**dict(zip(names, row, strict=True))) for row in rows]
+
+
+def feed_gaps(connection: Any, region: str, *, schema: str = "gtfs") -> list[str]:
+    """Feeds that loaded half of what a plan reads, each in a sentence.
+
+    `<schema>.stops` is what a plan finds a stop in and `<schema>.departures` is what it reads
+    a time from, and they are written from different readings of the calendar. A feed with one and
+    not the other says "no stop near here", or shows a stop nothing leaves from, and every date
+    on it is current.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT to_regclass(%s), to_regclass(%s), to_regclass(%s), to_regclass(%s)",
+            tuple(f"{schema}.{table}" for table in ("feeds", "stops", "stations", "departures")),
+        )
+        if not all(cursor.fetchone() or [None]):
+            return []
+        # Departures are looked for by stop, which is what they are indexed on.
+        cursor.execute(
+            f"SELECT f.feed, EXISTS (SELECT 1 FROM {schema}.stops s WHERE s.feed = f.feed), "
+            f"EXISTS (SELECT 1 FROM {schema}.stations s JOIN {schema}.departures d "
+            "ON d.stop_key = s.stop_key WHERE s.feed = f.feed) "
+            f"FROM {schema}.feeds f WHERE f.region = %s ORDER BY f.feed",
+            (region,),
+        )
+        rows = cursor.fetchall()
+    found = []
+    for feed, stops, leaves in rows:
+        if leaves and not stops:
+            found.append(f"gtfs {feed} has departures and no stop, so no plan can find it")
+        elif not leaves:
+            has = "stops" if stops else "no stop with a service"
+            found.append(f"gtfs {feed} has {has} and no departures, so no plan can read a time")
+    return found
 
 
 # --- the timetable, by service (M26.5) ------------------------------------------------
@@ -1383,6 +1421,7 @@ __all__ = [
     "read_headways",
     "TIMETABLE_DDL",
     "departures",
+    "feed_gaps",
     "describe_feed",
     "load_timetable",
     "read_timetable",

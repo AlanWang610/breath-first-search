@@ -194,7 +194,8 @@ def _read(spec: Path) -> RegionStatus:
         ],
         layers=layers,
         adapters=_adapters((steps.get("jurisdictions") or {}).get("counts") or {}),
-        notes=notes,
+        notes=notes
+        + [f"warning: {text}" for step in steps.values() for text in step.get("warnings") or []],
     )
 
 

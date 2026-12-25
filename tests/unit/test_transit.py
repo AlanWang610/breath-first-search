@@ -191,6 +191,24 @@ def test_an_added_date_does_not_widen_a_service_the_calendar_describes(tmp_path:
     assert summaries["S1"].departures.get("saturday", 0) == 0
 
 
+def test_a_calendar_row_that_names_no_day_leaves_its_dates_to_say(tmp_path: Path) -> None:
+    """C-TRAN writes seven zeros for every service and runs them all by date. The row was taken
+    for a pattern, so the feed had 182,040 departures and not one stop, and a sheet sent a runner
+    1.9 km past a stop 35 m away."""
+    never = (
+        "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday\nWEEK,0,0,0,0,0,0,0\n"
+    )
+    dates = "service_id,date,exception_type\nWEEK,20260914,1\nWEEK,20260912,1\n"
+    path = _feed(tmp_path, **{"calendar.txt": never, "calendar_dates.txt": dates})
+    summaries = {s.stop_id: s for s in summarise_feed(path, "t")}
+    assert set(summaries) == {"S1", "S2"}
+    assert summaries["S1"].departures["weekday"] == 2
+    assert summaries["S1"].departures["saturday"] == 2
+    assert summaries["S1"].departures.get("sunday", 0) == 0
+
+    assert summarise_feed(_feed(tmp_path, **{"calendar.txt": never}), "t") == [], "and with none"
+
+
 def test_a_removal_does_not_narrow_a_day_type(tmp_path: Path) -> None:
     """The other direction of the same asymmetry. A summary keyed on day type cannot say
     "not this one Tuesday", and dropping weekday for it would under-claim the other 260."""

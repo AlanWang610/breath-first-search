@@ -25,6 +25,12 @@ the conservative reading.
 **R2's measurement is reported, not just run.** The spike asked for the match rate on OSM
 `trunk|primary|secondary` and said "under 60%, cut the feature". `HpmsReport.match_rate` is
 that number for every build, in the manifest.
+
+**A state's posted speeds are held against the signs before they are used** (ADR 0088). The
+field is what each state wrote in it, and Missouri's says 65 or 70 mph on city streets signed at
+35. `believed_speeds` compares the two where a way has both, and takes none of a state's speeds
+off the interstates when they do not agree, or when there are too few signs to tell. Its volumes
+are another field, and stay.
 """
 
 from __future__ import annotations
@@ -32,12 +38,13 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from longrun.core.data.ddl import ensure, fetched_at, record_vintage
+from longrun.core.routing.lts import parse_maxspeed
 from longrun.regions.speed_surveys import (
     MATCH_BEARING_DEG,
     MATCH_DISTANCE_M,
@@ -77,6 +84,15 @@ ROAD_CLASSES = (
     "unclassified",
     "residential",
 )
+#: A posted speed this far from the sign, either way, is not the speed of that road.
+APART_MPH = 15
+#: The share of a state's compared ways that may be that far out. On 25 December 2026 the six
+#: regions had Missouri at 62% of 928 ways and every other state between 0% and 3%: a wrong match
+#: here and there, against a field that is wrong.
+MAX_APART = 0.20
+#: Fewer signed ways than this settle nothing. The smallest state that was compared had 670.
+MIN_COMPARED = 50
+
 #: Index search margin in degrees around a section, refined in metres by the matcher.
 SEARCH_DEG = 0.0005
 
@@ -119,6 +135,14 @@ class VolumeMatch:
     bearing_diff_deg: float
     name_matched: bool
     speed_limit_kph: float | None = None
+    #: OSM's own `maxspeed` on the way, and the state whose section this is: what a posted speed
+    #: is held against, and by.
+    signed_kph: float | None = None
+    state: str = ""
+
+    @property
+    def interstate(self) -> bool:
+        return self.f_system == 1
 
 
 def posted_mph(value: Any) -> float | None:
@@ -260,6 +284,7 @@ def match_section(section: Section, candidates: Sequence[Candidate]) -> list[Vol
                 speed_limit_kph=None
                 if section.speed_limit_mph is None
                 else round(section.speed_limit_mph * KPH_PER_MPH, 1),
+                signed_kph=parse_maxspeed(candidate.tags.get("maxspeed")),
             )
         )
     return found
@@ -279,6 +304,57 @@ def _rank(match: VolumeMatch) -> tuple[float, bool, float]:
     return (match.overlap_m, match.name_matched, match.aadt)
 
 
+@dataclass(frozen=True)
+class SpeedCheck:
+    """One state's posted speeds off the interstates, held against the signs OSM has."""
+
+    state: str
+    #: Ways given a posted speed, those of them that OSM has a sign for, and those of *them*
+    #: where the two are `APART_MPH` or more apart.
+    posted: int
+    compared: int
+    apart: int
+
+    @property
+    def refused(self) -> str | None:
+        """Why none of them is taken, or None when they stand up."""
+        if self.compared < MIN_COMPARED:
+            why = (
+                f"{self.compared} of the {self.posted} way(s) with one have a sign in OSM "
+                f"to hold it against, and {MIN_COMPARED} are needed"
+            )
+        elif self.apart / self.compared > MAX_APART:
+            why = (
+                f"{self.apart} of the {self.compared} way(s) that also have a sign in OSM are "
+                f"{APART_MPH} mph or more from it"
+            )
+        else:
+            return None
+        return f"HPMS posted speeds of {self.state} not taken off the interstates: {why}"
+
+
+def believed_speeds(rows: Sequence[VolumeMatch]) -> tuple[list[VolumeMatch], list[SpeedCheck]]:
+    """The rows without the posted speeds of a state whose speeds do not stand up, and the check
+    of each state that has any. Volumes and interstates are left as they are."""
+    checks = []
+    for state in sorted({r.state for r in rows}):
+        posted = [
+            (r.speed_limit_kph, r.signed_kph)
+            for r in rows
+            if r.state == state and not r.interstate and r.speed_limit_kph is not None
+        ]
+        signed = [(kph, sign) for kph, sign in posted if sign is not None]
+        # Half a mile an hour of room, for what rounding to a tenth of a km/h does to 15 mph.
+        apart = sum(abs(kph - sign) / KPH_PER_MPH > APART_MPH - 0.5 for kph, sign in signed)
+        if posted:
+            checks.append(SpeedCheck(state, len(posted), len(signed), apart))
+    refused = {check.state for check in checks if check.refused}
+    return [
+        replace(r, speed_limit_kph=None) if r.state in refused and not r.interstate else r
+        for r in rows
+    ], checks
+
+
 @dataclass
 class HpmsReport:
     sections: int = 0
@@ -288,6 +364,12 @@ class HpmsReport:
     measured_matched: int = 0
     vintage: str | None = None
     by_state: dict[str, int] = field(default_factory=dict)
+    speeds: list[SpeedCheck] = field(default_factory=list)
+
+    @property
+    def warnings(self) -> list[str]:
+        """What a reader of the region has to know: whose posted speeds were not believed."""
+        return [check.refused for check in self.speeds if check.refused]
 
     @property
     def match_rate(self) -> float | None:
@@ -413,8 +495,11 @@ def compute(
         _, found = sections[state]
         report.sections += len(found)
         for section in found:
-            matches.extend(match_section(section, _candidates(connection, section)))
-    rows = resolve_conflicts(matches)
+            matches.extend(
+                replace(match, state=state)
+                for match in match_section(section, _candidates(connection, section))
+            )
+    rows, report.speeds = believed_speeds(resolve_conflicts(matches))
     report.matched = len(rows)
     report.posted = sum(r.speed_limit_kph is not None for r in rows)
     report.vintage = vintage_of(rows, {state: year for state, (year, _) in sections.items()})
@@ -530,12 +615,17 @@ def cached_sections(
 
 
 __all__ = [
+    "APART_MPH",
+    "MAX_APART",
+    "MIN_COMPARED",
     "SERVICE",
     "TABLE",
     "USPS",
     "HpmsReport",
     "Section",
+    "SpeedCheck",
     "VolumeMatch",
+    "believed_speeds",
     "cached_sections",
     "compute",
     "fetch_sections",

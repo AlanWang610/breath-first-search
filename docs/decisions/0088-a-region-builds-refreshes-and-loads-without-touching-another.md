@@ -148,3 +148,57 @@ machine made them, a day is still the limit. Killing only the Python process lea
 running until it is done; what it writes goes at the build after that.
 
 A region loaded before this keeps the date it had, which is the day it was loaded.
+
+## Addendum, 2026-12-25: a posted speed that can be believed
+
+The first load of Kansas City's posted speeds scored Sunset Drive, a residential street, as a road
+of 70 mph. The loader had read the field rightly: Missouri's own record says 65 or 70 for city
+streets signed at 35.
+
+**A state's posted speeds are held against the signs OSM has, at every load, per state and off the
+interstates** (`hpms.believed_speeds`). More than 20% of the ways that have both 15 mph or more
+apart, and none of that state's speeds off the interstates is taken. No state is named in the code.
+All six regions, 25 December 2026:
+
+| state (region) | ways with a posted speed | with a sign too | 15 mph or more apart |
+|---|---|---|---|
+| Missouri (kcmetro) | 1,262 | 928 | **62.0%** |
+| Oregon (pdxvan) | 3,475 | 3,370 | 2.8% |
+| California (bayarea) | 24,389 | 16,253 | 2.7% |
+| Massachusetts (boston) | 4,149 | 3,335 | 1.7% |
+| Arizona (phoenix) | 16,353 | 11,162 | 1.0% |
+| Washington (pdxvan) | 798 | 784 | 0.3% |
+| Kansas (kcmetro) | 783 | 670 | 0.1% |
+| Missouri (ozarks) | 9 | 0 | nothing to compare |
+
+The line can be drawn anywhere between 3% and 62%. Fewer than 50 ways with a sign settle nothing,
+and speeds that nothing can be held against are not taken either: the Ozarks' nine come from the
+record that failed in Kansas City. The cost is a region with few signs mapped, which loses speeds
+that may be right and says so. Volumes are another field and are not touched. The refusal is printed
+by the build, kept in the manifest (`StepRecord.warnings`) and shown by `region-status`. It changes
+the graph's identity, since the speeds are hashed into it.
+
+**A crossing quotes HPMS's speed and is never made hard by it.** "Read by the build and the scorer"
+was true of a way's level and not of a crossing, which read OSM's `maxspeed` alone. It now says
+"56 kph by the state's record (HPMS), no sign in OSM", under the code and the severity of an unknown
+speed. Scope 8.3's hard crossing needs a sign. On 118 router lines, 1,000 km in the Bay Area, Phoenix
+and Boston, 11 crossings would have become hard, at ten places. Looked at one by one:
+
+* **Five were another road's speed.** All were slip roads: a turning lane off Bell Road with Bell
+  Road's 45 mph, a ramp with I-280's 65. Where a slip road has a sign, 13% to 36% of the speeds HPMS
+  gives it are 15 mph or more out. A crossing of one quotes no speed at all.
+* **Four were the right street, in Boston and Cambridge, at 30 or 35.** Where two of those streets do
+  have a sign, further along, it says 25. The state's record is behind the cities' limits: of 198
+  primary ways there signed at 40 km/h or less, HPMS has 188 above it.
+* One looked right.
+
+Matching by name would not sort them: neither California nor Arizona names its sections usably.
+A level still reads HPMS's speed on a slip road. It moves 55 of 1,595 without a sign, and is left.
+
+**A calendar row that names no day is no pattern.** C-TRAN's services all have one and run by
+`calendar_dates.txt`, so the feed loaded 182,040 departures and no stops. A feed with departures and
+no stop, or the reverse, is now a warning of the coverage report and of `region-status`
+(`gtfs.feed_gaps`).
+
+**The routers' start script is in the repository**, `deploy/graphhopper/start.sh`, and runs from a
+copy in `data/routers/`. It says "up" only of a router that answered `/health`.

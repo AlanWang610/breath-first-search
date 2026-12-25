@@ -204,6 +204,34 @@ def test_the_exit_code_is_0_only_when_everything_is_current(
     assert ("--only graph --force" in result.output) == (graph == "unknown")
 
 
+def test_what_a_build_did_not_believe_is_printed_kept_and_read_back(
+    region: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step is done and the region current, so nothing else would say so."""
+    from longrun.core.data import gtfs
+    from longrun.regions import build
+
+    refused = "HPMS posted speeds of MO not taken off the interstates: 60 of the 100"
+    halves = {"here": ["gtfs c-tran has departures and no stop"]}
+    step = StepRecord(status="done", detail="volumes", warnings=[refused])
+    monkeypatch.setitem(build.STEP_FUNCTIONS, "hpms", lambda ctx: step)
+    monkeypatch.setattr(gtfs, "feed_gaps", lambda connection, name: halves[name])
+    said: list[str] = []
+    manifest = Path("deploy/regions/here.build.json")
+    build.build_region(_spec(), None, manifest, only=["hpms"], log=said.append)
+    assert f"  warning: {refused}" in said
+
+    result = _status(monkeypatch)
+    assert result.output.count(refused) == 1
+    assert result.output.count(f"warning: {halves['here'][0]}") == 1
+
+    held = json.loads(manifest.read_text(encoding="utf-8"))
+    report = f"warning: {halves['here'][0]}"
+    held["steps"]["coverage_report"] = {"status": "done", "detail": report}
+    manifest.write_text(json.dumps(held), encoding="utf-8")
+    assert _status(monkeypatch).output.count(report) == 1, "said once, whoever saw it first"
+
+
 # --- the build's graph step ----------------------------------------------------
 
 

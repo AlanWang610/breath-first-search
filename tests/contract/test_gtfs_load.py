@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from longrun.core.data.gtfs import FeedSource, load_gtfs, read_feed_records
+from longrun.core.data.gtfs import FeedSource, feed_gaps, load_gtfs, read_feed_records
 
 pytestmark = [pytest.mark.network, pytest.mark.postgis]
 
@@ -152,6 +152,32 @@ def test_a_feeds_timetable_lands_by_service_and_a_reload_replaces_it(
     assert [
         r.untimed_rows for r in read_feed_records(conn, REGION, schema=SCHEMA) if r.feed == "three"
     ] == [0]
+
+
+def test_a_feed_with_half_of_what_a_plan_reads_is_named(conn: Any, tmp_path: Path) -> None:
+    """C-TRAN had departures and no stop, and `region-status` called the feed current."""
+    load_gtfs(
+        conn,
+        REGION,
+        {name: _feed(tmp_path, name, "1", 37.82) for name in ("four", "five", "six")},
+        schema=SCHEMA,
+    )
+
+    def gaps() -> list[str]:
+        ours = ("gtfs four", "gtfs five", "gtfs six")
+        return [gap for gap in feed_gaps(conn, REGION, schema=SCHEMA) if gap.startswith(ours)]
+
+    assert gaps() == []
+    with conn.cursor() as cur:
+        cur.execute(f"DELETE FROM {SCHEMA}.stops WHERE feed IN ('four', 'six')")
+        cur.execute(f"DELETE FROM {SCHEMA}.departures WHERE feed IN ('five', 'six')")
+    assert gaps() == [
+        "gtfs five has stops and no departures, so no plan can read a time",
+        "gtfs four has departures and no stop, so no plan can find it",
+        "gtfs six has no stop with a service and no departures, so no plan can read a time",
+    ]
+    conn.rollback()
+    assert feed_gaps(conn, REGION, schema="no_such_schema") == []
 
 
 def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_path: Path) -> None:

@@ -363,6 +363,7 @@ def region_status(
     Exits 1 unless everything was looked for, found, and is within its cadence, so a scheduled
     job can act on it. What is missing, or cannot be told, is not current.
     """
+    from longrun.core.data.gtfs import feed_gaps
     from longrun.regions.build import RegionSpec
     from longrun.regions.freshness import ages
     from longrun.regions.state import CURRENT, NO_INGEST, UNKNOWN, graph_state
@@ -393,6 +394,10 @@ def region_status(
             typer.echo(f"{status.name}, by source:")
             for age in known:
                 typer.echo(f"  {age.line()}")
+            for gap in feed_gaps(connection, status.name):
+                # Asked of the database, because the feed may have been loaded since the report.
+                if f"warning: {gap}" not in status.notes:
+                    typer.echo(f"  warning: {gap}")
             typer.echo(f"  graph: {graph}, {why}")
             late = [age.source for age in known if age.state != CURRENT]
             if late or graph != CURRENT:
