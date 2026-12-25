@@ -1021,6 +1021,15 @@ def _names_no_place(what: str) -> bool:
     words = [w for w in re.findall(r"[a-z']+", what.lower()) if w not in {"the", "a", "any"}]
     if len(words) == 1 and words[0] in _ONE_OF_A_KIND:
         return True
+    # "the busy road" is a kind; "Main Street", and "main street" with no "the", is a name.
+    if (
+        what == what.lower()
+        and what != "main street"
+        and words
+        and words[-1] in _ONE_OF_A_KIND
+        and all(w in _KINDS_OF_GROUND or w in _WHAT_SORT for w in words[:-1])
+    ):
+        return True
     return any(w in _KINDS_OF_GROUND for w in words) and all(
         w in _KINDS_OF_GROUND or w in _WHAT_SORT for w in words
     )

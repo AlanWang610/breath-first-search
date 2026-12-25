@@ -312,7 +312,19 @@ def test_avoiding_what_has_an_axis_is_a_preference(said: str, key: str, value: A
 
 
 @pytest.mark.parametrize(
-    "said", ["avoid traffic", "avoid busy roads", "stay off the main roads", "avoid the highway"]
+    "said",
+    [
+        "avoid traffic",
+        "avoid busy roads",
+        "stay off the main roads",
+        "avoid the highway",
+        "avoid the main road",
+        "avoid busy road",
+        "stay off the busy street",
+        "avoid steep hill",
+        "avoid dirt road",
+        "avoid gravel path",
+    ],
 )
 def test_a_kind_of_ground_is_not_looked_up_as_a_place(said: str) -> None:
     """Not read here, so that a model can be asked what it meant."""
@@ -326,6 +338,8 @@ def test_a_kind_of_ground_is_not_looked_up_as_a_place(said: str) -> None:
         ("avoid Ward Parkway please", "Ward Parkway"),
         ("avoid ward parkway, thanks", "ward parkway"),
         ("avoid Main Street", "Main Street"),
+        ("avoid main street", "main street"),
+        ("avoid Gravel Path", "Gravel Path"),
         ("avoid Signal Hill", "Signal Hill"),
         ("avoid Hills Road", "Hills Road"),
         ("avoid Highway 40", "Highway 40"),
