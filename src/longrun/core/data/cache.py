@@ -118,6 +118,12 @@ def cache_path_from_env(env: Mapping[str, str] | None = None) -> Path | str:
     return Path(directory).expanduser() / "cache.sqlite"
 
 
+#: How long an answer about today or a day to come is believed. A forecast for Saturday read on
+#: Monday was still Monday's on Friday, whatever was refreshed, because its key is Saturday
+#: (ADR 0090). What was said about a day that is over is final, and nobody can ask again.
+FRESH_HOURS = 3
+
+
 class SqliteCache:
     """A `Cache` backed by SQLite. Satisfies `core.data.base.Cache`."""
 
@@ -147,9 +153,26 @@ class SqliteCache:
 
         Offline mode raises `CacheMiss` instead of returning None, because a caller that
         treats a miss as "no data" would silently produce a plan with an unreported gap.
+
+        Online, an answer about today or later that is over `FRESH_HOURS` old is a miss.
         """
+        return self._read(tool, key, day, any_age=self._offline)
+
+    def kept(self, tool: str, key: str, day: str) -> Any | None:
+        """`get`, however old the answer is: for `peek`, whose caller will not ask again."""
+        return self._read(tool, key, day, any_age=True)
+
+    def _read(self, tool: str, key: str, day: str, *, any_age: bool) -> Any | None:
+        # Days are ISO dates, so they compare as text; `STATIC_DAY` sorts after every one and
+        # is excluded by name.
+        fresh = (
+            ""
+            if any_age
+            else f" AND (day = '{STATIC_DAY}' OR day < date('now', '-1 day')"
+            f" OR stored_at >= datetime('now', '-{FRESH_HOURS} hours'))"
+        )
         row = self._conn.execute(
-            "SELECT value FROM cache WHERE tool=? AND args_hash=? AND day=?",
+            f"SELECT value FROM cache WHERE tool=? AND args_hash=? AND day=?{fresh}",
             (tool, key, day),
         ).fetchone()
         if row is None:
@@ -224,6 +247,10 @@ class RoutedCache:
 
     def get(self, tool: str, args_hash: str, day: str) -> Any | None:
         return self._to(tool).get(tool, args_hash, day)
+
+    def kept(self, tool: str, args_hash: str, day: str) -> Any | None:
+        room = self._to(tool)
+        return getattr(room, "kept", room.get)(tool, args_hash, day)
 
     def put(self, tool: str, args_hash: str, day: str, value: Any) -> None:
         self._to(tool).put(tool, args_hash, day, value)
@@ -358,12 +385,15 @@ def peek(cache: Cache, tool: str, args: Any, day: date | str) -> Any | None:
 
     Offline or not, a miss is `None` rather than `CacheMiss`: the caller never meant to
     fetch, so "not in the cassette" would misstate why nothing came back.
+
+    Whatever its age: the source cannot be asked, or has been paid for its answer already
+    (a model's reading carries the day it was read), so an old answer is the one there is.
     """
     key = args_hash(args)
     day_str = day.isoformat() if isinstance(day, date) else str(day)
     started = time.perf_counter()
     try:
-        hit = cache.get(tool, key, day_str)
+        hit = getattr(cache, "kept", cache.get)(tool, key, day_str)
     except CacheMiss:
         return None
     if hit is not None:

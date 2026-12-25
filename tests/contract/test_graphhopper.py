@@ -88,10 +88,13 @@ def test_the_foot_profile_exists(info: dict[str, Any]) -> None:
 
 def test_a_custom_model_moves_the_route(router: GraphHopperRouter) -> None:
     """The claim scope 7.1 rests on. Seeking LTS >= 3 has to produce a *different and
-    longer* route than avoiding it, or the encoded value is present and inert."""
+    longer* route than avoiding it, or the encoded value is present and inert.
+
+    By 1.2 times on the first Bay Area graph and 1.16 on the one with heights, so the bar is
+    under both and still far over the 5% that `avoid` and neutral may differ by."""
     avoiding = router.route([FERRY, DEYOUNG], custom_model=AVOID)
     seeking = router.route([FERRY, DEYOUNG], custom_model=SEEK)
-    assert seeking.length_m > avoiding.length_m * 1.2, (
+    assert seeking.length_m > avoiding.length_m * 1.1, (
         f"avoiding {avoiding.length_m:.0f} m, seeking {seeking.length_m:.0f} m - "
         f"the custom model is not reaching the graph"
     )
@@ -192,7 +195,8 @@ def test_pinning_a_span_without_avoiding_it_returns_the_same_route(
 
     pinned = router.paths(route_body(pins), pins)
 
-    assert round(pinned[0]["distance"]) == round(route.length_m)
+    # A pin snaps to the nearest point of a way, which can be a few metres along from the line.
+    assert pinned[0]["distance"] == pytest.approx(route.length_m, rel=0.002)
 
 
 def test_the_alternatives_algorithm_refuses_via_points(router: GraphHopperRouter) -> None:
