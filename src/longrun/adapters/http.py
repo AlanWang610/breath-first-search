@@ -25,6 +25,7 @@ import json
 import socket
 import ssl
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 from urllib.request import getproxies, proxy_bypass
 
 from longrun.core.data.outage import MAX_SILENCES, guarded, within
@@ -72,6 +73,13 @@ class FeedRefused(RuntimeError):
         self.where = where
 
 
+class NotAFeed(ValueError):
+    """A 200 whose body is a web page: a site that moved its feed answers so for any address."""
+
+    def __init__(self, where: str) -> None:
+        super().__init__(f"a web page and not a feed at {where}")
+
+
 def get_json(
     url: str,
     ctx: AdapterContext,
@@ -90,7 +98,13 @@ def get_json(
     body, _ = get_bytes(
         url, ctx, params=params, headers=headers, timeout_s=timeout_s, max_bytes=max_bytes
     )
-    return json.loads(body)
+    try:
+        return json.loads(body)
+    except ValueError as exc:
+        if body.lstrip()[:1] == b"<":
+            asked = urlsplit(url)
+            raise NotAFeed(f"{asked.hostname}{asked.path}") from exc
+        raise
 
 
 def get_bytes(
@@ -326,6 +340,7 @@ __all__ = [
     "MAX_REDIRECTS",
     "FeedRefused",
     "FeedTooLarge",
+    "NotAFeed",
     "UnsafeAddress",
     "get_bytes",
     "get_json",

@@ -45,6 +45,7 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 | An API token of AC Transit | the buses of Oakland and Berkeley: `bailouts` is thin there without them | AC Transit |
 | `LONGRUN_NPS_API_KEY` | closures in national parks, everywhere | https://www.nps.gov/subjects/developer/ |
 | `LONGRUN_ORDOT_API_KEY` | Oregon's roads: Portland's check 6 is skipped for it | https://apiportal.odot.state.or.us/ |
+| Keys for New York's and North Carolina's closure feeds | both were open and now ask for one (found 25 December). No region is built there; a plan there says the closures are not checked | their modules in `adapters/wzdx/` say where |
 | `LONGRUN_PURPLEAIR_API_KEY` | a second reading of the air | https://develop.purpleair.com |
 | `LONGRUN_IDOT_API_KEY`, `LONGRUN_SOCRATA_APP_TOKEN` | Illinois, where no region is built; and a higher limit on city portals. Neither is needed today | `.env.example` |
 | The FCC's current coverage files | phone coverage is of May 2021 until then (7.7) | a browser download, `deploy/README.md` |
@@ -389,6 +390,9 @@ On LIVE and OPS, with a test each:
   plan's own line had been taken for an edited one, and an edited line matched afresh a mile from the edit.
 * Hard flags that nobody tried to go round were not said to be so; speeds were in km/h only; the start's
   reason quoted the finish of an earlier line; a road with no name was called "nan".
+* New York's and North Carolina's closure feeds had closed to anyone without a key, and the live test called
+  that "unreachable". It now fails for a feed that answers with something else, and a plan says "a web page and
+  not a feed" and no longer "JSONDecodeError".
 * `edit choose` took an alternative that does not reach the line, without a word.
 
 Before that:

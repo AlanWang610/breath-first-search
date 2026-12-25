@@ -22,6 +22,7 @@ from longrun.adapters.http import (
     HTTP_TIMEOUT_S,
     FeedRefused,
     FeedTooLarge,
+    NotAFeed,
     UnsafeAddress,
     get_json,
     get_public_bytes,
@@ -52,6 +53,18 @@ def test_a_feed_is_read_whole_when_it_fits() -> None:
     respx.get(URL).mock(return_value=httpx.Response(200, json={"features": [1, 2]}))
     with SqliteCache() as cache:
         assert get_json(URL, _ctx(cache)) == {"features": [1, 2]}
+
+
+@respx.mock
+def test_a_web_page_where_a_feed_was_is_called_one() -> None:
+    """511NY's address after its feed moved: the same page for any path, with a 200."""
+    page = httpx.Response(200, content=b"\n<!doctype html><html></html>")
+    respx.get(URL).mock(return_value=page)
+    with SqliteCache() as cache, pytest.raises(NotAFeed) as raised:
+        get_json(URL + "?key=secret", _ctx(cache))
+    assert describe(raised.value) == (
+        "NotAFeed: a web page and not a feed at feed.example.invalid/wzdx"
+    )
 
 
 @respx.mock

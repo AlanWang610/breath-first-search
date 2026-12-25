@@ -90,6 +90,9 @@ UNCOMMITTABLE = [
     ("wsdot", wsdot.CLOSURES),
 ]
 
+#: Open when adopted, and closed to anyone without a key when read on 2026-12-25.
+WANTS_A_KEY = {"nysdot", "ncdot"}
+
 ADOPTED = [(s, a) for s, _, _, a in COMMITTABLE] + UNCOMMITTABLE
 
 #: Live URLs, for the `network`-marked half.
@@ -409,11 +412,18 @@ def test_the_live_feed_still_answers_and_still_parses(short: str, adapter: Any) 
 
     try:
         response = httpx.get(URLS[short], timeout=30.0, follow_redirects=True)
-        response.raise_for_status()
-        payload = response.json()
-    except Exception as exc:  # noqa: BLE001 - an unreachable feed is a skip, not a failure
+    except httpx.TransportError as exc:
         pytest.skip(f"{short} unreachable: {exc}")
+    if response.is_server_error:
+        pytest.skip(f"{short} is down: HTTP {response.status_code}")
+    if short in WANTS_A_KEY:
+        opened = response.is_success and response.text.lstrip().startswith("{")
+        assert not opened, f"{short} answers without a key again: say so in its module"
+        return
 
+    # An answer that is no feed is not an outage: two states' feeds had closed, and a skip hid it.
+    assert response.is_success, f"{short} refuses: HTTP {response.status_code}"
+    payload = response.json()
     assert reads(payload), f"{short} answered and parsed to nothing"
     assert feed_version(payload), f"{short} carries no WZDx envelope"
 

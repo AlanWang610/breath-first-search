@@ -79,6 +79,10 @@ this is the second:
   `www.transportation.ohio.gov` answered from the same network, so what blocks Ohio is a
   route to one host, not a credential. Both stay in `AWAITING_KEY` with that said.
 
+**Two that were open want a key now** (called 2026-12-25): New York's moved to another host and
+North Carolina's answers `Invalid Key`. Both modules are kept and say so; a plan there names
+the refusal and leaves the state's closures unchecked.
+
 **Which feeds may be committed as cassettes is ADR 0038**, and the short version is that
 the project acts on `feed_info.license` in the payload and on nothing else. Ten of the
 sixteen adopted feeds declare CC0 1.0 there and have cassettes; six declare nothing and do

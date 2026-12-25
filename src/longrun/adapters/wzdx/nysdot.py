@@ -1,6 +1,13 @@
 """New York State DOT's 511NY WZDx feed (scope 7.6, 7.10).
 
-Tier 1, no key, WZDx 4.1. **No cassette, and this one is not a gap in the evidence - it is
+**It moved, and wants a key now.** Read on 2026-12-25 the address below answers with the 511NY web
+page, for this path and any other. The registry has had the feed at
+https://nysdot.carsprogram.org/carsapi_v1/api/wzdx since 2026-11-19, keyed, the key asked for by a
+form. Nobody here holds one, so a plan in New York says the feed was not read and that its closures
+are not checked. What follows is what it was while it was open. With a key: that address, an
+`ApiKey` and `replay_or_refuse`, as in `ildot.py`.
+
+Tier 1, WZDx 4.1. **No cassette, and this one is not a gap in the evidence - it is
 the evidence.** 511NY's terms page, read 2026-09-23, says:
 
     Redistribution or republication of any part of 511NY or its content is prohibited,
@@ -36,7 +43,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from longrun.adapters.base import AdapterContext, AdapterResult
 
-#: Confirmed live and keyless on 2026-09-23: WZDx 4.1, no declared licence, 6,330 features.
+#: Live and keyless on 2026-09-23 (WZDx 4.1, 6,330 features); a web page on 2026-12-25.
 URL = "https://511ny.org/api/wzdx"
 
 #: Where the prohibition quoted in the module docstring is published.

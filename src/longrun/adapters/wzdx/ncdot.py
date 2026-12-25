@@ -1,6 +1,12 @@
 """North Carolina DOT's DriveNC WZDx feed (scope 7.6, 7.10).
 
-Tier 1, no key, WZDx 4.1. **No cassette**: `feed_info.license` is absent and the DriveNC
+**It wants a key now.** Read on 2026-12-25 it answers HTTP 400 `Invalid Key`, and the registry
+lists it as keyed since 2026-05-27 (https://www.drivenc.gov/developers/doc). Nobody here holds one,
+so a plan in North Carolina says the feed refused it and that its closures are not checked. What
+follows is what the feed was while it was open. With a key: an `ApiKey` and `replay_or_refuse`, as
+in `ildot.py`.
+
+Tier 1, WZDx 4.1. **No cassette**: `feed_info.license` is absent and the DriveNC
 terms page carries no redistribution grant this project could act on (read 2026-09-23).
 ADR 0038 has the rule; `nysdot.py` has the case that shows why it is not over-caution.
 
@@ -34,7 +40,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from longrun.adapters.base import AdapterContext, AdapterResult
 
-#: Confirmed live and keyless on 2026-09-23: WZDx 4.1, no declared licence, 6,458 features.
+#: Live and keyless on 2026-09-23 (WZDx 4.1, 6,458 features); refuses without a key on 2026-12-25.
 URL = "https://drivenc.gov/api/wzdx"
 
 
