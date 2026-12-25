@@ -547,19 +547,20 @@ def _heard(
 ) -> dict[str | None, list[_Heard]]:
     """What each run said on a topic, newest run first, by the part of the entry it is about.
 
-    A run counts once however much was said of it, and a run is a plan on a day. Each part of the
-    route takes the last word on that stretch, or else the last on the whole run.
+    A run counts once however much was said of it, and a run is a day: two stored plans of one
+    morning are one run. Each part of the route takes the last word on that stretch, or else the
+    last on the whole run.
     """
-    by_run: dict[tuple[str, date], list[tuple[Remark, Said]]] = {}
+    by_run: dict[date, list[tuple[Remark, Said]]] = {}
     for remark in remarks.remarks:
         if remark.id <= remarks.undone.get(topic.key, 0):
             continue
         said = [(remark, each) for each in remark.said if each.topic == topic.key]
         if said:
-            by_run.setdefault((remark.plan, remark.ran_on), []).extend(said)
+            by_run.setdefault(remark.ran_on, []).extend(said)
 
     parts: dict[str | None, list[_Heard]] = {}
-    for (_, ran_on), run in by_run.items():
+    for ran_on, run in by_run.items():
         split: dict[str | None, list[tuple[Remark, Said, float]]] = {}
         for remark, each, share in _shares(run):
             split.setdefault(_part(topic, each, profile), []).append((remark, each, share))
@@ -612,12 +613,12 @@ def _times(remarks: Remarks, profile: PreferenceProfile) -> list[tuple[Remark, T
 
     A run from before the history was read is left to the history, which has it already.
     """
-    by_run: dict[tuple[str, date], tuple[Remark, Took]] = {}
+    by_run: dict[date, tuple[Remark, Took]] = {}
     for remark in remarks.remarks:
         if remark.took is None or remark.id <= remarks.undone.get(PACE, 0):
             continue
         if history_has(profile, remark.ran_on) is None:
-            by_run[(remark.plan, remark.ran_on)] = (remark, remark.took)
+            by_run[remark.ran_on] = (remark, remark.took)
     return sorted(by_run.values(), key=lambda each: (each[0].ran_on, each[0].id), reverse=True)
 
 

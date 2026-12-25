@@ -240,10 +240,14 @@ def test_a_run_counts_once_and_a_stretch_by_its_share_of_the_route() -> None:
     assert _heard_of(there, again) == -0.05
     made, why = _infer(_run(0, there), _run(1, there))
     assert made.grade.inferred_from == () and "too little" in why["hills"]
-    # Said twice of one run is one run; the same day on another plan is another.
-    assert _infer(_run(0, fewer), _run(0, fewer))[0].grade.inferred_from[0].counts is False
-    two, _ = _infer(_run(0, fewer), _run(0, fewer, plan="other"))
-    assert two.grade.inferred_from[0].runs == 2
+    # Said twice of one run is one run, and so is one run said of two stored plans of its day.
+    for plan in (None, "other"):
+        once, _ = _infer(_run(0, fewer), _run(0, fewer, plan=plan))
+        assert once.grade.inferred_from[0].counts is False
+        slow = _took(1 / 0.9)
+        timed, _ = _infer(_run(0, took=slow), _run(0, took=slow, plan=plan))
+        assert timed.pacing.value == PacingCurves()
+    assert _infer(_run(0, fewer), _run(1, fewer))[0].grade.inferred_from[0].runs == 2
 
 
 def test_what_a_history_found_keeps_its_say() -> None:
@@ -900,8 +904,8 @@ def test_a_note_written_since_under_the_same_number_is_not_deleted(
 def test_a_second_account_of_one_day_is_one_run_and_says_so(plan: Plan, plan_file: Path) -> None:
     _longrun("feedback", str(plan_file), "--hills", "fewer")
     out = _longrun("feedback", str(plan_file), "--hills", "fewer")
-    assert "the run on 2026-03-15: added to what you said of it before, as one run" in out
-    assert "give its own day" in out and "noted from one run" in out
+    assert "the run on 2026-03-15: added to what you said of that day before, as one run" in out
+    assert "delete this and give its own" in out and "noted from one run" in out
     out = _longrun("feedback", str(plan_file), "--hills", "fewer", *AGAIN)
     assert "inferred from 2 runs" in out and "added to what you said" not in out
 

@@ -46,9 +46,11 @@ up with, that direction only cancels remarks the other way.
 run says the same". With `v` from -1 to 1 for each run, newest first, the strength is
 `0.25 × Σ v·0.75^age`: 44% for two runs, 58% for three. One each way comes to 6%, and under 10% is nothing.
 
-**A run is a plan on a day, and counts once.** A stretch counts by its share of the route. On its own
-ground it stands over a remark about the whole run, which stands everywhere else, whichever came first.
-A second account of the same day is added to the first, and the reply says so.
+**A run is a day, and counts once.** Two stored plans of one morning are one run, whichever of them it
+is reported against. Two runs on one day count as one, which errs towards doing nothing. A stretch
+counts by its share of the route. On its own ground it stands over a remark about the whole run, which
+stands everywhere else, whichever came first. A second account of the same day is added to the first,
+and the reply says so.
 
 **A remark is about the plan as it was run.** An edit or a refresh since then leaves another line, or
 another day's weather, in the file. `plan_as_run` finds the version that stood on that day (ADR 0087).

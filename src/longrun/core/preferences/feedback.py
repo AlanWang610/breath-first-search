@@ -164,7 +164,7 @@ def tell(heard: Heard, *, profile_path: Path | None = None, save: bool) -> Told:
     where = standing_dir(profile_path)
     remark, note = heard.remark, None
     held = load_remarks(where)
-    already = any((r.plan, r.ran_on) == (remark.plan, remark.ran_on) for r in held.remarks)
+    already = any(r.ran_on == remark.ran_on for r in held.remarks)
     if save:
         if heard.note is not None:
             note = add_note(on=remark.said_on, directory=where, **heard.note)
@@ -189,8 +189,8 @@ def tell(heard: Heard, *, profile_path: Path | None = None, save: bool) -> Told:
         unmoved.append(f"{PACE}: {old}")
     if already:
         unmoved.append(
-            f"the run on {remark.ran_on}: added to what you said of it before, as one run. If this "
-            "was another run, delete this and give its own day"
+            f"the run on {remark.ran_on}: added to what you said of that day before, as one run. "
+            "If it was on another day, delete this and give its own"
         )
     return Told(
         remark=remark,
