@@ -561,7 +561,11 @@ def _untried(plan: Plan) -> list[str]:
     )
     ended = next((n for n in plan.manifest.degradation if n.startswith(_STOPPED)), None)
     why = f": {ended.partition(': ')[2]}" if ended else ""
-    if not ended and (done := sum(a.outcome == "rerouted" for a in plan.attempts)):
+    done = sum(a.outcome == "rerouted" for a in plan.attempts)
+    if plan.route.source == "edited":
+        # An edit scores the line it is given and tries nothing, so the rounds are not the reason.
+        why = ": the line was changed after the rounds. `longrun repair plan.json` looks for one"
+    elif not ended and done:
         why = (
             f": {done} other stretch(es) were rerouted first. "
             "`longrun repair plan.json` goes on from here"

@@ -354,6 +354,9 @@ def test_a_hard_flag_nothing_was_tried_for_is_named_with_what_ended_the_looking(
     rounds = [tried.model_copy(update={"outcome": "rerouted"})]
     used_up = plan.model_copy(update={"attempts": rounds, "manifest": Manifest()})
     assert f"{said}: 1 other stretch(es) were rerouted first." in render_markdown(used_up)
+    redrawn = used_up.route.model_copy(update={"source": "edited"})
+    after = render_markdown(used_up.model_copy(update={"route": redrawn}))
+    assert f"{said}: the line was changed after the rounds." in after
     assert f"{said}: the time left would not score another candidate." in render_markdown(plan)
     # Phoenix: the stretch tried ended 25 m short of the crossing it was for.
     beside = tried.model_copy(
