@@ -54,6 +54,8 @@ closure only the city publishes, and one agency's silence held a closure another
 * A plan stored before this names neither. A feed that fails now, and that the old answer does
   not name among its failures, may have raised any of that place's flags, so they all stay.
 
+The rule holds for `repair --out` too, when the folder has a plan of the same line in it.
+
 **An old answer can fail a check and cannot pass one.** A motorway on an unmoved line is still
 there. A road that was open last month has not been seen open for this one. A check that failed
 on something that can no longer be read stays failed.

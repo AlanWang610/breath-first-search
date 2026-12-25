@@ -30,7 +30,7 @@ from longrun.core.geo.unmoved import unmoved_pieces, within
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.features import Feature
-from longrun.core.models.geometry import Route
+from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.jurisdiction import Jurisdiction
 from longrun.core.models.measurement import (
     Flag,
@@ -483,3 +483,38 @@ def test_every_real_flag_on_ground_an_edit_left_alone_is_accounted_for(
                 ), (span, flag)
     # With nothing to look with, every flag off the edit is one that has to be there.
     assert len(lost) == 1 or asked > 40
+
+
+# --- the same line scored again into the same folder -----------------------------------------
+
+
+def test_repairing_a_line_into_its_own_folder_keeps_what_cannot_be_seen_again(
+    hazards: Plan, tmp_path: Path
+) -> None:
+    out, empty = tmp_path / "plan", tmp_path / "empty"
+    empty.mkdir()
+    _repair(out, GOLDEN / "fixtures", GOLDEN / "cache.sqlite")
+    said = _repair(out, empty, tmp_path / "none.sqlite")
+    plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    assert len(_flags(plan)) == len(_flags(hazards)) == 27
+    assert {c.number for c in plan.verify.failures} == {2, 5, 8}  # type: ignore[union-attr]
+    assert "kept from the plan that was here: closures" in said
+    assert "Not checked again" in (out / "sheet.md").read_text(encoding="utf-8")
+    assert [p.ele_m for p in plan.route.points] == [p.ele_m for p in hazards.route.points]
+
+
+def test_repairing_another_line_into_that_folder_keeps_nothing_of_it(
+    hazards: Plan, tmp_path: Path
+) -> None:
+    out, empty = tmp_path / "plan", tmp_path / "empty"
+    empty.mkdir()
+    out.mkdir()
+    away = [
+        RoutePoint(lat=p.lat + 0.01, lon=p.lon, cum_dist_m=p.cum_dist_m)
+        for p in hazards.route.points
+    ]
+    other = hazards.model_copy(update={"route": hazards.route.model_copy(update={"points": away})})
+    (out / "plan.json").write_text(other.model_dump_json(), encoding="utf-8")
+    assert "kept from" not in _repair(out, empty, tmp_path / "none.sqlite")
+    plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    assert _flags(plan) == []
