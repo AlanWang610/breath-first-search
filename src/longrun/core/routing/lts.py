@@ -68,7 +68,7 @@ UNKNOWN_HIGHWAY_PENALTY = 0.5
 #: *input* and says nothing about the rules applied to it. The composite vintage
 #: `<extract>+lts<version>` is what makes a stale graph visible, and it is the graph identity
 #: the route cache keys on.
-LTS_VERSION = 1
+LTS_VERSION = 2
 
 #: The column the plan-time `ways` layer carries a conflated volume in (`osm.way_aadt`,
 #: M18): the build's `way_lts` pass prefers that table to OSM's own tag, so the scorer has

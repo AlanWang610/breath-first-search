@@ -82,7 +82,7 @@ import csv
 import hashlib
 import io
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -290,8 +290,16 @@ def added_service_days(rows: Any) -> dict[str, set[date]]:
     return added
 
 
+#: The least share of a feed's weekdays, Saturdays or Sundays a service run by date has to be on
+#: to say what an ordinary one is like. The holidays in the loaded feeds are on 1 to 5 in a
+#: hundred, and an agency that writes a service for each day of the week is on 20.
+ORDINARY_SHARE = 0.1
+
+
 def merge_service_days(
-    calendar: dict[str, set[str]], added: dict[str, set[date]]
+    calendar: dict[str, set[str]],
+    added: dict[str, set[date]],
+    span: tuple[date, date] | None = None,
 ) -> dict[str, set[str]]:
     """Day types per service, from `calendar.txt` widened only where it says nothing.
 
@@ -303,14 +311,41 @@ def merge_service_days(
     must not make a weekday-only line report hundreds of Saturday departures, because a
     runner finishing on an ordinary Saturday would then be told the stop is served. A
     service with no days in `calendar.txt` has no pattern to contradict, so its added dates
-    *are* its calendar - which is the whole of a calendar-dates-only feed.
+    are its calendar - which is the whole of a calendar-dates-only feed.
+
+    **A date or two is still not a day type.** New Year's Eve has a service of its own, and it
+    made 205 of C-TRAN's stops served at 01:30 on any weekday. So a service run by date speaks for
+    a day type when it is on `ORDINARY_SHARE` of such days in `span`, the feed's first and last,
+    or when no service of the feed speaks for that type otherwise.
     """
-    merged = dict(calendar)
-    for service_id, dates in added.items():
-        if merged.get(service_id):
-            continue
-        merged[service_id] = {kind for day in dates for kind in day_types_for(day)}
+    merged = {service: set(kinds) for service, kinds in calendar.items()}
+    by_date = {service: dates for service, dates in added.items() if not merged.get(service)}
+    days = _days_by_type([*(span or ()), *(day for dates in by_date.values() for day in dates)])
+    rarely: list[tuple[str, str]] = []
+    for service, dates in by_date.items():
+        kinds = merged.setdefault(service, set())
+        for kind, count in Counter(k for day in dates for k in day_types_for(day)).items():
+            if count >= ORDINARY_SHARE * days[kind]:
+                kinds.add(kind)
+            else:
+                rarely.append((service, kind))
+    spoken_for = set().union(*merged.values())
+    for service, kind in rarely:
+        if kind not in spoken_for:
+            merged[service].add(kind)
     return merged
+
+
+def _days_by_type(within: list[date]) -> Counter[str]:
+    """How many weekdays, Saturdays and Sundays there are from the first of these to the last.
+
+    Of a year at most: a calendar row may run to 2099 for want of a last day.
+    """
+    if not within:
+        return Counter()
+    first = min(within)
+    length = min((max(within) - first).days + 1, 366)
+    return Counter(k for n in range(length) for k in day_types_for(first + timedelta(days=n)))
 
 
 class FeedNotAZip(ValueError):
@@ -411,10 +446,15 @@ def summarise_feed(path: Path, feed: str) -> list[StopSummary]:
         # `_read_csv` already treats a missing member as an empty table, so a feed with
         # only one of them reads as it should rather than raising.
         calendar: dict[str, set[str]] = {}
+        ends: list[date] = []
         for row in _read_csv(archive, "calendar.txt"):
             calendar[row.get("service_id") or ""] = day_types(row)
+            stated = (parse_service_date(row.get(k) or "") for k in ("start_date", "end_date"))
+            ends += [day for day in stated if day is not None]
         services = merge_service_days(
-            calendar, added_service_days(_read_csv(archive, "calendar_dates.txt"))
+            calendar,
+            added_service_days(_read_csv(archive, "calendar_dates.txt")),
+            (min(ends), max(ends)) if ends else None,
         )
 
         trips: dict[str, tuple[str, str]] = {}

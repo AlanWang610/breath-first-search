@@ -31,6 +31,9 @@ STUBS = {
     "curl": """
 for a in "$@"; do case "$a" in localhost:*) url="$a";; -*f*) fails=1;; esac; done
 port="${url#localhost:}"; path="/${port#*/}"; port="${port%%/*}"
+if [ -f "$S/hangs" ] && [ "$path" = /health ]; then
+  echo "poll $port" >> "$S/calls"; /bin/sleep 2; exit 28
+fi
 [ -f "$S/port.$port" ] || exit 7
 read -r status body < "$S/port.$port"
 [ "$path" = /health ] || status=404
@@ -146,6 +149,7 @@ def test_the_regions_are_the_registrys() -> None:
     ("args", "why"),
     [
         (("restart", "kcmetroo"), "no such region: kcmetroo"),
+        (("restart", "kcmetro boston"), "no such region: kcmetro boston"),
         (("restart",), "restart takes one region"),
         (("restart", "kcmetro", "boston"), "restart takes one region"),
         (("kcmetro",), "no such command: kcmetro"),
@@ -204,6 +208,16 @@ def test_up_is_said_only_of_a_router_that_answered(machine: Machine, how: str, w
     code, out, err = machine.start("restart", "boston")
     assert code == 1 and out == ""
     assert f"boston 8995 NOT up: {why}" in err and "journalctl --user -u" in err
+
+
+def test_the_wait_is_in_seconds_however_long_a_router_takes_to_say_nothing(
+    machine: Machine,
+) -> None:
+    """Counted in turns, a wait of 3 took 15 s with one that hung, and 120 took eight minutes."""
+    machine.set("hangs")
+    code, _, err = machine.start("restart", "boston")
+    assert code == 1 and "boston 8995 NOT up: it runs and does not answer" in err
+    assert 1 <= len(machine.calls("poll 8995")) <= 2
 
 
 def test_a_unit_that_does_not_stop_is_not_called_restarted(machine: Machine) -> None:

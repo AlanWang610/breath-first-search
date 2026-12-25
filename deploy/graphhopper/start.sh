@@ -36,7 +36,9 @@ if [ $# -gt 0 ]; then
   [ "$1" = restart ] || usage "no such command: $1"
   [ $# -eq 2 ] || usage "restart takes one region"
   again="$2"
-  [[ " ${names[*]} " == *" $again "* ]] || usage "no such region: $again"
+  known=""
+  for name in "${names[@]}"; do [ "$name" = "$again" ] && known=yes; done
+  [ -n "$known" ] || usage "no such region: $again"
 fi
 JAVA="${JAVA_HOME:-$HOME/.local/opt/jdk-21.0.13.1+2}/bin/java"
 [ -x "$JAVA" ] || { echo "no Java at $JAVA: set JAVA_HOME" >&2; exit 2; }
@@ -81,7 +83,7 @@ for i in "${!names[@]}"; do
 done
 
 # All are started before any is waited for: they load side by side.
-left="${LONGRUN_ROUTER_WAIT:-120}"
+until=$((SECONDS + ${LONGRUN_ROUTER_WAIT:-120}))
 while [ ${#waiting[@]} -gt 0 ]; do
   still=()
   for i in "${waiting[@]}"; do
@@ -92,9 +94,8 @@ while [ ${#waiting[@]} -gt 0 ]; do
     fi
   done
   waiting=("${still[@]}")
-  if [ ${#waiting[@]} -eq 0 ] || [ "$left" -le 0 ]; then break; fi
+  if [ ${#waiting[@]} -eq 0 ] || [ "$SECONDS" -ge "$until" ]; then break; fi
   sleep 1
-  left=$((left - 1))
 done
 for i in "${waiting[@]}"; do
   name="${names[i]}"

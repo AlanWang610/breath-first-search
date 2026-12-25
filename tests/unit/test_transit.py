@@ -18,7 +18,7 @@ no `ingest` extra: GTFS is CSV in a zip and the standard library reads both.
 from __future__ import annotations
 
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -207,6 +207,37 @@ def test_a_calendar_row_that_names_no_day_leaves_its_dates_to_say(tmp_path: Path
     assert summaries["S1"].departures.get("sunday", 0) == 0
 
     assert summarise_feed(_feed(tmp_path, **{"calendar.txt": never}), "t") == [], "and with none"
+
+
+def test_a_holiday_with_a_service_of_its_own_says_nothing_of_an_ordinary_day() -> None:
+    """New Year's Eve's runs into the small hours, and 205 of C-TRAN's stops were served at 01:30
+    on any weekday; its Sunday service, run on Christmas, was weekday service too (results/92)."""
+    from longrun.core.data.gtfs import merge_service_days
+
+    first = date(2026, 10, 1)
+    days = [first + timedelta(days=n) for n in range(120)]
+    eve, christmas = date(2026, 12, 31), date(2026, 12, 25)
+    added = {
+        "WEEK": {d for d in days if d.weekday() < 5} - {eve, christmas},
+        "SUN": {d for d in days if d.weekday() == 6} | {christmas},
+        "NYE": {eve},
+    }
+    by_date = merge_service_days({"NYE": set()}, added)
+    assert by_date == {"WEEK": {"weekday"}, "SUN": {"sunday"}, "NYE": set()}
+    # Beside a calendar that covers the weekdays, over the days that calendar runs for.
+    span = (days[0], days[-1])
+    assert merge_service_days({"W": {"weekday"}}, {"NYE": {eve}}, span)["NYE"] == set()
+    # What nothing else covers is still said: a feed with a service for each date, and one day's.
+    each = {f"{d}": {d} for d in days}
+    assert all(merge_service_days({}, each)[f"{d}"] for d in days)
+    assert merge_service_days({"W": {"weekday"}}, {"FAIR": {date(2026, 10, 3)}}, span) == {
+        "W": {"weekday"},
+        "FAIR": {"saturday"},
+    }
+    # A row to 2099 does not make every service a rare one.
+    endless = (date(2026, 1, 1), date(2099, 12, 31))
+    winter = {"WEEK": added["WEEK"]}
+    assert merge_service_days({"W": {"weekday"}}, winter, endless)["WEEK"] == {"weekday"}
 
 
 def test_a_removal_does_not_narrow_a_day_type(tmp_path: Path) -> None:
