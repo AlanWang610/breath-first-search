@@ -219,9 +219,10 @@ def managers_of(
     """The ids PAD-US gives, inside a west, south, east, north box, for one class of manager.
 
     For an id from before a manager was named in it: `padus:OTHS:20` and `Shawnee Indian Mission`
-    are the Kansas State Historical Society. Of the parks called `park` where there are any, or
-    of every one the class has in the box. Ground nobody names a manager for keeps the class's id,
-    so an answer with one in it is not one manager either.
+    are the Kansas State Historical Society. Of the parks called `park`, and of every one the class
+    has in the box where no name is asked for: whoever has the others is not said to run one that
+    is not there. Ground nobody names a manager for keeps the class's id, so an answer with one in
+    it is not one manager either.
     """
     _, code, statefp = jurisdiction.split(":")
     asked = (
@@ -230,13 +231,10 @@ def managers_of(
         "AND EXISTS (SELECT 1 FROM tiger.boundaries c WHERE c.level = 'county' "
         "AND c.statefp = %s AND ST_Intersects(c.geom, u.geom))"
     )
-    values = (code, *box, statefp)
-    rows = (
-        connection.execute(f"{asked} AND lower(u.name) = lower(%s)", (*values, park)).fetchall()
-        if park
-        else []
-    )
-    rows = rows or connection.execute(asked, values).fetchall()
+    values: tuple[Any, ...] = (code, *box, statefp)
+    if park:
+        asked, values = f"{asked} AND lower(u.name) = lower(%s)", (*values, park)
+    rows = connection.execute(asked, values).fetchall()
     return sorted({padus_id(code, statefp, kind, manager) for kind, manager in rows})
 
 
