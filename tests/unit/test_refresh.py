@@ -100,6 +100,21 @@ def test_a_refreshed_plan_reports_this_passs_cost_and_not_the_last_ones(
     assert out.plan.manifest.snapshot.osm_extract_date == "2026-03-01"
 
 
+def test_a_refresh_keeps_what_avoiding_a_street_cost_until_the_line_moves(tmp_path: Path) -> None:
+    from longrun.core.plan.avoided import cost_of_avoiding
+
+    said = cost_of_avoiding(["El Camino"], 10_900, 2_100, 10.0)
+    stored = _stored_plan(tmp_path).model_copy(update={"warnings": [said, "something else"]})
+
+    kept = rescore_plan(stored, _ctx(tmp_path, REFRESHED_AT), start_at=REFRESHED_AT).plan
+    moved = rescore_plan(
+        stored, _ctx(tmp_path, REFRESHED_AT), start_at=REFRESHED_AT, route=_route()
+    ).plan
+
+    assert said in kept.warnings and "something else" not in kept.warnings
+    assert said not in moved.warnings
+
+
 def test_a_refresh_keeps_the_close_calls_the_loop_settled(tmp_path: Path) -> None:
     """`build_plan` writes 14 of `Plan`'s 17 fields; the loop patches the other three back.
 

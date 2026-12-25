@@ -49,6 +49,10 @@ class RoutingPolicy(BaseModel):
     #: silently.
     notes: list[str] = Field(default_factory=list)
 
+    #: What staying off the named places cost, when it was more than the runner accepts for a
+    #: detour. Known only when the opening line is drawn, and said on the plan.
+    avoiding_cost: str | None = None
+
     @property
     def areas(self) -> list[dict[str, Any]] | None:
         """The avoid list in the shape the router protocol takes: `None` when empty."""

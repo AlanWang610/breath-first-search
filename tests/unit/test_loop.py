@@ -306,6 +306,78 @@ def test_an_avoided_name_reaches_the_router_as_an_area(
     assert any(str(i).startswith("avoid-") for i in ids)
 
 
+def test_a_start_on_the_avoided_street_still_gets_a_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A house on Ward Parkway: nothing reaches it without the street, so the street is made
+    dear instead of closed, for this line and every later one. A drawn polygon stays closed."""
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.models.routing import RoutingPolicy
+    from longrun.core.routing.base import NoRouteError
+
+    first, last = (LatLon(lat=p.lat, lon=p.lon) for p in (_route().points[0], _route().points[-1]))
+
+    class Enclosed(RecordingRouter):
+        def route(self, waypoints: Any, *a: Any, **k: Any) -> Route:
+            if any("multiply_by" not in a["properties"] for a in k["avoid_polygons"] or []):
+                raise NoRouteError(first, last)
+            return super().route(waypoints, *a, **k)
+
+    street = {"type": "Feature", "id": "a", "properties": {"street": "ward parkway"}}
+    drawn = {"type": "Feature", "id": "b", "properties": {}}
+    request = _request().model_copy(update={"mode": "generate", "start": first, "end": last})
+    for areas, planned in (([street], True), ([street, drawn], False), ([drawn], False)):
+        policy = RoutingPolicy(avoid_polygons=areas)
+        monkeypatch.setattr("longrun.agent.loop._policy", lambda *_, p=policy: p)
+        outcome = plan_route(
+            request, _ctx(tmp_path), start_at=START, router=Enclosed(), max_rounds=0
+        )
+
+        assert (outcome.plan is not None) == planned
+        said = [d for d in outcome.scratchpad.manifest.degradation if "as little of them" in d]
+        assert len(said) == planned
+
+
+def test_a_plan_says_what_avoiding_a_place_cost_and_not_when_it_cost_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2.1 km became 10.9 and the sheet did not say why. The line is drawn once more without
+    the name, and both lengths are said when they differ by more than a detour may."""
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.models.routing import RoutingPolicy
+    from longrun.core.plan.avoided import COST_SAID
+
+    class Roundabout(RecordingRouter):
+        def route(self, *args: Any, **kwargs: Any) -> Route:
+            drawn = _route()
+            if not kwargs.get("avoid_polygons") or not closed_costs:
+                return drawn
+            points = [p.model_copy(update={"cum_dist_m": p.cum_dist_m * 3}) for p in drawn.points]
+            return drawn.model_copy(update={"points": points})
+
+    area = {"type": "Feature", "id": "avoid-0", "properties": {}, "geometry": {}}
+    monkeypatch.setattr(
+        "longrun.agent.loop._policy", lambda *_: RoutingPolicy(avoid_polygons=[area])
+    )
+    for closed_costs in (True, False):
+        first, last = _route().points[0], _route().points[-1]
+        request = _request().model_copy(
+            update={
+                "mode": "generate",
+                "avoid_names": ["El Camino"],
+                "start": LatLon(lat=first.lat, lon=first.lon),
+                "end": LatLon(lat=last.lat, lon=last.lon),
+            }
+        )
+        outcome = plan_route(
+            request, _ctx(tmp_path), start_at=START, router=Roundabout(), max_rounds=0
+        )
+
+        assert outcome.plan is not None
+        said = [w for w in outcome.plan.warnings if w.startswith(f"{COST_SAID}El Camino")]
+        assert len(said) == closed_costs
+
+
 def test_a_per_run_override_reaches_the_plan_and_not_the_disk(
     tmp_path: Path, improving: None
 ) -> None:

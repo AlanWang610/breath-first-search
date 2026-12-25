@@ -353,8 +353,12 @@ def build_plan(
     manifest: Manifest,
     plan_id: str | None = None,
     cues: CueSheet | None = None,
+    warnings: Sequence[str] = (),
 ) -> Plan:
-    """Assemble the stored plan from one pass's output."""
+    """Assemble the stored plan from one pass's output.
+
+    `warnings` are the caller's own, said before what the pass itself could not check.
+    """
     return Plan(
         id=plan_id or f"{scored.route.id}-{uuid.uuid4().hex[:8]}",
         request=request,
@@ -371,6 +375,7 @@ def build_plan(
         pacing_caveats=scored.caveats,
         waypoints=merge_waypoints(scored.results),
         warnings=[
+            *warnings,
             *clock_change(scored.route, scored.etas),
             *explicit_warnings(scored.results, scored.segments, coverage),
         ],

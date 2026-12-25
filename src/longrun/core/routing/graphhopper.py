@@ -114,6 +114,15 @@ def _area_ids(polygons: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def _area_priority(polygon: dict[str, Any]) -> str:
+    """What an area multiplies priority by: closed, unless it is one that says otherwise.
+
+    Only `avoid.street_area` says so, for the corners beside a street's crossings.
+    """
+    said = (polygon.get("properties") or {}).get("multiply_by")
+    return f"{float(said):g}" if said else "0"
+
+
 def route_body(
     waypoints: Sequence[LatLon],
     profile: str = FOOT_PROFILE,
@@ -165,8 +174,8 @@ def route_body(
         }
         model.setdefault("priority", [])
         model["priority"] = list(model["priority"]) + [
-            {"if": f"in_{feature['id']}", "multiply_by": "0"}
-            for feature in model["areas"]["features"]
+            {"if": f"in_{area_id}", "multiply_by": _area_priority(polygon)}
+            for area_id, polygon in zip(ids, avoid_polygons, strict=True)
         ]
     if model:
         body["custom_model"] = model

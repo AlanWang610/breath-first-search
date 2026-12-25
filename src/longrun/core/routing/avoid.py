@@ -24,8 +24,13 @@ off Ward Parkway", and Nominatim's best answer was the *neighbourhood* called Wa
 five kilometres south of the run; the boulevard itself came third, as one of its many ways.
 The route missed the road by luck, and the plan said the avoid was honoured. A runner who
 names a street means the one near where they run, and the layer the scorers already read
-has it whole: every way of that name near the run's endpoints, buffered as lines, is the
-area. The geocoder is for what is not a street there - a park, a neighbourhood, a landmark.
+has it whole: every way of that name near the run's endpoints. The geocoder is for what is
+not a street there - a park, a neighbourhood, a landmark.
+
+**Closed to running along it, and open to crossing.** A closed strip is both, and turned
+2.1 km across El Camino into 10.9 km round the end of it. `street_block` draws the area that
+touches each stretch of the street and none of the ways over it. That is for a street found by
+name; a place, and a polygon somebody drew, stay closed all over.
 
 **One street has several names.** The scope's own example is "avoid El Camino", and on the
 ground that street is "El Camino Real" in one town and "South", "West" or "East El Camino
@@ -44,7 +49,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.frames import tagged_rows
+from longrun.core.data.frames import frame_tags
 from longrun.core.routing.detour import round_coordinates
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -68,8 +73,8 @@ MAX_AREA_KM2 = 4.0
 #: subdivision in Topeka.
 NAME_SEARCH_M = 3000.0
 
-#: Closed either side of a named street's centreline: its carriageways, its sidewalks and
-#: the median between them, and not the parallel street a block over.
+#: How far from a named street's centreline a way still belongs to it: its carriageways, its
+#: sidewalks and the median between them, and not the parallel street a block over.
 STREET_PAD_M = 20.0
 
 #: What a town puts before or after a street's name to say which part of it this is.
@@ -119,7 +124,7 @@ def polygons_for_names(
         if street is not None:
             if said is not None:
                 notes.append(f"avoid {name!r}: {said}")
-            areas.append(street)
+            areas.extend(street)
             continue
         found = geocode(name, ctx)
         for entry in found.coverage():
@@ -142,11 +147,11 @@ def polygons_for_names(
 
 def street_area(
     name: str, ctx: ScorerContext, near: Sequence[LatLon], *, area_id: str = "avoid"
-) -> tuple[dict[str, Any] | None, str | None]:
-    """Every way called `name` near the run, as one area - or why it cannot be closed.
+) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """The street called `name` near the run, closed to running along it - or why it cannot be.
 
-    Returns `(area, None)` when the ways layer has a street of that name within
-    `NAME_SEARCH_M` of the run's endpoints, `(area, note)` when the name had to be completed
+    Returns `(areas, None)` when the ways layer has a street of that name within
+    `NAME_SEARCH_M` of the run's endpoints, `(areas, note)` when the name had to be completed
     to find it; `(None, reason)` when it has one too large to close; and `(None, None)` when
     it has none, or there is no layer or nowhere to look, which hands the name to the
     geocoder.
@@ -154,17 +159,21 @@ def street_area(
     Matched on `name` and on `ref`, case, spacing and compass points aside (`_same_street`),
     never by substring: "Ward Parkway" must not close "Ward Parkway Frontage Road" as well as
     the street asked about. Only when nothing matches is the name completed (`_completed`).
+
+    The areas touch what runs along the street and leave open what crosses it
+    (`street_block`). The second, where there is one, is the corners beside its crossings.
     """
     if not near:
         return None, None
+    import numpy as np
+    import shapely
     from pyproj import CRS
-    from shapely.geometry import Polygon, mapping
-    from shapely.ops import transform as shapely_transform
-    from shapely.ops import unary_union
+    from shapely.geometry import mapping
 
     from longrun.core.data.file_store import LayerNotFound
     from longrun.core.geo.projections import transformer_from, transformer_to, utm_epsg
     from longrun.core.models.geometry import BBox, Corridor
+    from longrun.core.routing.street_block import CORNER_COST, NOT_WALKED, block
 
     window = Corridor(
         route_id=area_id,
@@ -181,47 +190,88 @@ def street_area(
     except (LayerNotFound, FileNotFoundError, KeyError):
         return None, None
 
-    named = [
-        (_spelling(tags.get("name")), _spelling(tags.get("ref")), shape)
-        for tags, shape in tagged_rows(ways)
-        if shape is not None and not shape.is_empty
-    ]
-    wanted, said = _spelling(name), None
-    lines = [s for called, ref, s in named if _same_street(wanted, called) or wanted == ref]
-    if not lines:
-        full = _completed(wanted, [(called, shape.length) for called, _, shape in named])
-        if full is None:
-            return None, None
+    tags, shapes = frame_tags(ways, only=("name", "ref", "highway")), ways.geometry.to_numpy()
+    own, full = own_rows(name, tags, shapes)
+    if not own.any():
+        return None, None
+    said = None
+    if full != _spelling(name):
         said = f"taken for {full.title()}, the longest street near the run that starts with it"
-        lines = [shape for called, _, shape in named if _same_street(full, called)]
 
-    centre = unary_union(lines).centroid
+    centre = shapely.centroid(shapely.union_all(shapes[own]))
     crs = CRS.from_epsg(utm_epsg(centre.y, centre.x))
-    to_local, to_wgs = transformer_to(crs), transformer_from(crs)
-    local = unary_union(
-        [
-            shapely_transform(lambda x, y: to_local.transform(x, y), line).buffer(STREET_PAD_M)
-            for line in lines
-        ]
-    ).simplify(1.0)
-    # Holes out: a ring of road around a block would otherwise leave the block open, and
-    # the only way into it is across the street that was asked to be avoided.
-    parts = [Polygon(part.exterior) for part in getattr(local, "geoms", [local])]
-    local = unary_union(parts)
 
-    km2 = local.area / 1_000_000
+    def local(lines: Any) -> Any:
+        return shapely.transform(lines, transformer_to(crs).transform, interleaved=False)
+
+    street = local(shapes[own])
+    km2 = shapely.union_all(shapely.buffer(street, STREET_PAD_M)).area / 1_000_000
     if km2 > MAX_AREA_KM2:
         return None, (
-            f"{len(lines)} way(s) of that name near the run close {km2:.1f} km2, larger "
+            f"{len(street)} way(s) of that name near the run close {km2:.1f} km2, larger "
             f"than the {MAX_AREA_KM2:g} km2 cap"
         )
-    geometry = mapping(shapely_transform(lambda x, y: to_wgs.transform(x, y), local))
-    return {
-        "type": "Feature",
-        "id": area_id,
-        "properties": {},
-        "geometry": round_coordinates(geometry),
-    }, said
+    # Only what is beside it is projected: the box around an 80 km run holds half a million.
+    beside = np.zeros(len(shapes), dtype=bool)
+    reach = 2 * STREET_PAD_M / 80_000  # degrees, at least the pad anywhere below 60 north
+    beside[shapely.STRtree(shapes).query(shapes[own], predicate="dwithin", distance=reach)[1]] = 1
+    walked = np.array([t.get("highway") not in NOT_WALKED for t in tags], dtype=bool)
+    found = block(street, local(shapes[beside & walked & ~own]), pad_m=STREET_PAD_M)
+
+    def feature(area: Any, suffix: str, properties: dict[str, Any]) -> dict[str, Any]:
+        back = shapely.transform(area, transformer_from(crs).transform, interleaved=False)
+        return {
+            "type": "Feature",
+            "id": f"{area_id}{suffix}",
+            "properties": {"street": full, **properties},
+            "geometry": round_coordinates(mapping(back)),
+        }
+
+    areas = []
+    if not found.closed.is_empty:
+        areas.append(feature(found.closed, "", {}))
+    if not found.corners.is_empty:
+        areas.append(feature(found.corners, "-corners", {"multiply_by": 1 / CORNER_COST}))
+    return areas, said
+
+
+def loosened(areas: Sequence[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """The areas with each named street dear instead of closed, or None if none is closed.
+
+    For a run that starts at a house on the street it is to stay off: there is no line that
+    does not run along it, and the least of it is better than no plan.
+    """
+    from longrun.core.routing.street_block import CORNER_COST
+
+    out = [
+        {**a, "properties": {**a["properties"], "multiply_by": 1 / CORNER_COST}}
+        if (a.get("properties") or {}).get("street") and "multiply_by" not in a["properties"]
+        else a
+        for a in areas
+    ]
+    return out if out != list(areas) else None
+
+
+def own_rows(name: str, tags: Sequence[dict[str, Any]], shapes: Any) -> tuple[Any, str]:
+    """Which rows are the street `name`, and the spelling they were found under."""
+    import numpy as np
+
+    wanted = _spelling(name)
+    named = [(_spelling(t.get("name")), _spelling(t.get("ref"))) for t in tags]
+    lines = np.array([s is not None and s.geom_type == "LineString" for s in shapes], dtype=bool)
+
+    def rows(full: str) -> Any:
+        same = [_same_street(full, called) or full == ref for called, ref in named]
+        return np.array(same, dtype=bool) & lines
+
+    own = rows(wanted)
+    if own.any():
+        return own, wanted
+    full = _completed(
+        wanted,
+        [(called, s.length) for (called, _), s in zip(named, shapes, strict=True) if s is not None],
+    )
+    return (own, wanted) if full is None else (rows(full), full)
 
 
 def _spelling(value: Any) -> str:
@@ -365,6 +415,8 @@ __all__ = [
     "STREET_PAD_M",
     "area_for",
     "area_from_polygon",
+    "loosened",
+    "own_rows",
     "polygons_for_names",
     "street_area",
 ]

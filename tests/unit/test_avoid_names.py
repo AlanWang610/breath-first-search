@@ -204,6 +204,17 @@ def _ways(tmp_path: Path, rows: list[tuple[str, str | None, list[tuple[float, fl
     ).to_file(tmp_path / "ways.gpkg", driver="GPKG")
 
 
+def _closes(areas: list[dict[str, Any]], edge: list[tuple[float, float]]) -> bool:
+    """Whether the router drops this edge: it does when a closed area touches it anywhere."""
+    from shapely.geometry import LineString, shape
+
+    return any(
+        shape(area["geometry"]).intersects(LineString(edge))
+        for area in areas
+        if "multiply_by" not in area["properties"]
+    )
+
+
 def _near() -> list[Any]:
     from longrun.core.models.geometry import LatLon
 
@@ -217,8 +228,6 @@ def test_a_street_near_the_run_is_closed_along_its_length_not_where_a_geocoder_p
     that name five kilometres south, and the boulevard was never closed. Its ways are in
     the layer the scorers read, so that is where the name is looked for first - and the
     geocoder is not asked at all (no contact string here, so asking would be a note)."""
-    from shapely.geometry import Point, shape
-
     monkeypatch.delenv(USER_AGENT_ENV_VAR, raising=False)
     _ways(
         tmp_path,
@@ -236,12 +245,10 @@ def test_a_street_near_the_run_is_closed_along_its_length_not_where_a_geocoder_p
         areas, notes = polygons_for_names(["Ward Parkway"], ctx, near=_near())
 
     assert notes == []
-    [area] = areas
-    closed = shape(area["geometry"])
-    assert closed.contains(Point(-94.5975, 39.0340))  # along the first way
-    assert closed.contains(Point(-94.5915, 39.0394))  # along the second, spelled loosely
-    assert not closed.contains(Point(-94.6100, 39.0350))  # the frontage road stays open
-    assert closed.bounds[0] > -95.0  # Topeka's is nowhere in it
+    assert _closes(areas, [(-94.6000, 39.0300), (-94.5950, 39.0380)])
+    assert _closes(areas, [(-94.5950, 39.0380), (-94.5880, 39.0408)])  # spelled loosely
+    assert not _closes(areas, [(-94.6100, 39.0300), (-94.6100, 39.0400)])  # the frontage road
+    assert not _closes(areas, [(-95.7340, 39.0402), (-95.7305, 39.0438)])  # and Topeka's
     assert not ctx.coverage.entries  # no geocoder call was made or refused
 
 
@@ -255,31 +262,30 @@ CAMINO = [
 ]
 
 
+REAL = ["El Camino Real", "South El Camino Real", "West El Camino Real"]
+
+
 @pytest.mark.parametrize(
     ("asked", "closed_at", "said"),
     [
-        ("El Camino Real", [39.0320, 39.0360, 39.0400], None),
-        ("West El Camino Real", [39.0400], None),
-        ("El Camino", [39.0320, 39.0360, 39.0400], "taken for El Camino Real"),
+        ("El Camino Real", REAL, None),
+        ("West El Camino Real", REAL[2:], None),
+        ("El Camino", REAL, "taken for El Camino Real"),
     ],
 )
 def test_a_street_is_closed_in_every_town_that_puts_a_compass_point_on_it(
-    tmp_path: Path, asked: str, closed_at: list[float], said: str | None
+    tmp_path: Path, asked: str, closed_at: list[str], said: str | None
 ) -> None:
     """A plan from San Francisco to San Jose told to avoid El Camino Real ran 16 km beside
     the South, West and East of it."""
-    from shapely.geometry import Point, shape
-
     _ways(tmp_path, CAMINO)
     with SqliteCache(offline=True) as cache:
         areas, notes = polygons_for_names([asked], _ctx(tmp_path, cache), near=_near())
 
-    [area] = areas
-    closed = shape(area["geometry"])
-    along = [39.0320, 39.0360, 39.0400]
-    assert [lat for lat in along if closed.contains(Point(-94.6100, lat))] == closed_at
-    assert not closed.contains(Point(-94.6000, 39.0450))  # El Camino Way is another street
-    assert not closed.contains(Point(-94.5900, 39.0310))  # and so is El Camino del Mar
+    *real, way, mar = [(name, line) for name, _, line in CAMINO]
+    assert [name for name, line in real if _closes(areas, line)] == closed_at
+    assert not _closes(areas, way[1])
+    assert not _closes(areas, mar[1])
     assert [said in note for note in notes] == ([True] if said else [])
 
 

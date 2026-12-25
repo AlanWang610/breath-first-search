@@ -34,6 +34,7 @@ from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Manifest, Plan
 from longrun.core.models.routing import REROUTED, CueSheet
 from longrun.core.plan.attempts import carried
+from longrun.core.plan.avoided import COST_SAID, along_avoided
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.pipeline import build_plan, score_once
@@ -242,6 +243,11 @@ def rescore_plan(
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
         cues=_cues(stored, scored.route, router, ctx.layers),
+        warnings=[
+            *along_avoided(scored.route, request.avoid_names, ctx.layers),
+            # What avoiding cost is known to whoever drew the line, and is of that line.
+            *(w for w in stored.warnings if not edited and w.startswith(COST_SAID)),
+        ],
     ).model_copy(
         # `build_plan` writes what a scoring pass knows and the loop patches the rest
         # back. Nothing patched them here, so a refresh discarded the close calls the loop had
