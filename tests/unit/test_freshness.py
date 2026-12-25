@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from longrun.core.models.profile import PreferenceProfile
+from longrun.core.preferences.floors import SafetyFloors
 from longrun.core.scorers.freshness import TIME_DEPENDENT, TIME_INDEPENDENT, rescore_set
 from longrun.core.scorers.registry import (
     NOT_YET_IMPLEMENTED,
@@ -22,6 +24,7 @@ from longrun.core.scorers.registry import (
     closure,
     load_scorer,
 )
+from longrun.core.scorers.rests_on import NOTES, RESTS_ON, ROADS
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "longrun"
 
@@ -126,3 +129,19 @@ def test_closure_pulls_in_what_a_scorer_reads() -> None:
         {"resupply_schedule", "heat_stress", "sun_exposure"}
     )
     assert closure({"legality"}) == frozenset({"legality"})
+
+
+@pytest.mark.parametrize("name", sorted(SCORERS))
+def test_a_scorer_declares_the_settings_its_answer_rests_on(name: str) -> None:
+    """A refresh re-runs a scorer when one of these changed, and an undeclared one is a floor
+    or a preference a carried result goes on ignoring."""
+    _, tree = _scorer_source(name)
+    held = {"notes": NOTES, "accepted": ROADS, "scores_sun": "sun"}
+    read = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or not isinstance(node.value, ast.Attribute):
+            continue
+        if node.value.attr in ("profile", "standing", "floors") and node.attr != "floors":
+            read.add(held.get(node.attr, node.attr))
+    assert read == set(RESTS_ON.get(name, ()))
+    assert read <= {*PreferenceProfile.model_fields, *SafetyFloors.model_fields, NOTES, ROADS}

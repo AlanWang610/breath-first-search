@@ -42,6 +42,7 @@ from longrun.core.plan.warnings import said_of_the_start
 from longrun.core.plan.ways import ways_for, with_way_ids
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
+from longrun.core.scorers.rests_on import judged_by, out_of_date
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,9 @@ class RefreshDelta:
     #: Empty is a real answer and so is absent-from-the-list: a scorer that carried across a
     #: moved segmentation and kept everything is not the same as one nobody carried.
     regrounded: tuple[tuple[str, str], ...] = ()
+    #: Scorers a changed floor, preference or note made due, and what changed or that it could
+    #: not be applied. Whatever their freshness: none of these is a question of the date.
+    judged_again: tuple[tuple[str, str], ...] = ()
 
     @property
     def new_hard_flags(self) -> tuple[str, ...]:
@@ -104,6 +108,7 @@ class RefreshDelta:
             out.append(
                 f"finish: {self.finish_before:%Y-%m-%d %H:%M} -> {self.finish_after:%Y-%m-%d %H:%M}"
             )
+        out += [f"{scorer}: {why}" for scorer, why in self.judged_again]
         if self.stopped_answering:
             out.append(f"stopped answering: {', '.join(self.stopped_answering)}")
         if self.started_answering:
@@ -217,6 +222,22 @@ def affected_scorers(stored: Plan, *, start_at: datetime, route: Route | None = 
     return set(rescore_set()) if start_at != _measured_at(stored) else set()
 
 
+def _judged_again(
+    due: dict[str, str], plan: Plan, ctx: ScorerContext
+) -> tuple[tuple[str, str], ...]:
+    """Each scorer a changed setting made due, and whether the setting reached its answer."""
+    after = {result.name: result.judged_by for result in plan.results}
+    return tuple(
+        (
+            name,
+            f"re-scored, {why}"
+            if after.get(name) == judged_by(name, ctx.profile, ctx.standing)
+            else f"{why}, and that is NOT applied here: it could not be scored again",
+        )
+        for name, why in due.items()
+    )
+
+
 def _cues(stored: Plan, line: Route, router: object | None) -> CueSheet:
     """The stored turns while they are still about this line, and new ones when they are not."""
     if not route_diff(stored.route, line).spans and not route_diff(line, stored.route).spans:
@@ -258,6 +279,11 @@ def rescore_plan(
     as the grounding for everything carried, so a carried measurement lands on the same
     ground it was taken on or is dropped and reported (ADR 0032).
 
+    **The runner's settings are today's.** `ctx` brings the floors, the place notes and a
+    profile, and a scorer whose stored answer rests on one that has changed since is re-run
+    whatever `only` says (`scorers.rests_on`): a floor holds on every plan or it is no floor.
+    A caller that means to keep the plan's own preferences puts them on the context.
+
     `router` is only ever asked about an edited line: which ways it is on, and its turns, and
     the crew's drives where a router drew the plan. Nothing is routed, and the line stays the
     one it was handed.
@@ -265,10 +291,11 @@ def rescore_plan(
     if router is not None and ctx.router is None and stored.manifest.drawn_with is not None:
         ctx.router = router
     stored = with_way_ids(stored)
+    due = out_of_date(stored, ctx.profile, ctx.standing)
     if route is not None and only is None and not line_moved(stored.route, route):
         # The stored line, not the redrawn copy of it: the stored one carries the elevations
         # and is what every measurement about to be carried was taken on.
-        only = affected_scorers(stored, start_at=start_at)
+        only = affected_scorers(stored, start_at=start_at) | set(due)
         route = None
         if not only:
             return Refreshed(plan=stored, delta=_unmoved(stored))
@@ -276,7 +303,7 @@ def rescore_plan(
     line = route if route is not None else stored.route
     if only is None:
         only = set(SCORERS) if edited else rescore_set()
-    wanted = closure(only)
+    wanted = closure({*only, *due})
     as_of = _measured_at(stored)
     window = stored.request.start_window
     request = stored.request.model_copy(
@@ -335,7 +362,7 @@ def rescore_plan(
     plan = build_plan(
         scored,
         request,
-        profile=stored.profile,
+        profile=ctx.profile,
         coverage=scored.coverage,
         manifest=manifest,
         # A refresh restates the same plan as of a new date; it does not mint a new one.
@@ -387,6 +414,7 @@ def rescore_plan(
             for result in plan.results
             if result.regrounded is not None and result.regrounded.lost_anything
         ),
+        judged_again=_judged_again(due, plan, ctx),
     )
     return Refreshed(
         plan=plan, delta=delta, cut_short=tuple(sorted(unreached(plan) - unreached(stored)))

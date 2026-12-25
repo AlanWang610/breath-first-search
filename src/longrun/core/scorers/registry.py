@@ -25,6 +25,7 @@ from longrun.core.models.context import BudgetExceeded, ScorerContext
 from longrun.core.models.measurement import Regrounded, ScorerResult
 from longrun.core.models.plan import Manifest, ToolCall
 from longrun.core.scorers.base import unavailable
+from longrun.core.scorers.rests_on import judged_by
 
 #: Scorer name -> module path. Scope 8.1 step 5's list, minus the ones whose milestone
 #: has not landed; each missing module is reported, never silently omitted.
@@ -365,7 +366,10 @@ def run_scorers(
             continue
         started = time.perf_counter()
         try:
-            results.append(_call(func, route, segments, ctx, etas, results))
+            answer = _call(func, route, segments, ctx, etas, results)
+            if answer.measurements or answer.flags:
+                answer.judged_by = judged_by(name, ctx.profile, ctx.standing)
+            results.append(answer)
         except Exception as exc:  # a scorer must never take the whole plan down
             results.append(unavailable(name, f"scorer failed: {type(exc).__name__}: {exc}"))
         if manifest is not None:
