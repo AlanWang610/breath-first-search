@@ -37,6 +37,7 @@ from longrun.core.plan.arbitrate import Candidate, score_candidate
 from longrun.core.plan.avoided import open_if_shut
 from longrun.core.plan.edits import avoid_areas, carrier, scored_at, splice
 from longrun.core.plan.refresh import rescore_plan, unreached
+from longrun.core.plan.warnings import STOPPED_SAID
 from longrun.core.routing.avoid import not_honoured
 from longrun.core.routing.base import NoRouteError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, index_at_distance
@@ -364,9 +365,15 @@ def _pass(
         ).plan
 
 
+def _stopped(text: str) -> bool:
+    return text.lower().startswith(STOPPED_SAID)
+
+
 def _ran_out(plan: Plan) -> str:
+    # On the warnings, and a note on a plan stored before it was one.
+    said = (*plan.warnings, *plan.manifest.degradation)
     return next(
-        (note for note in plan.manifest.degradation if note.startswith("stopped scoring")),
+        (f"{text[:1].lower()}{text[1:].rstrip('.')}" for text in said if _stopped(text)),
         "time ran out" if unreached(plan) else "nothing here could score it again",
     )
 

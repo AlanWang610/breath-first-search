@@ -142,8 +142,12 @@ _NAME_NOT_KEPT = (
     "the line goes further than the names were looked up",
 )
 
+#: How a chosen stretch that does not reach the line is said (`edits.jumps`).
+JUMPS_SAID = "The line jumps "
+
 #: Notes about how the line was come by, which hold for as long as it is this line.
 _OF_THE_LINE = (
+    JUMPS_SAID,
     "the shortest line found through",
     "nothing longer than ",
     "the closest line found is ",
@@ -153,8 +157,17 @@ _OF_THE_LINE = (
 )
 _RUN_TWICE = " of this line is run twice"
 
+#: How a scoring that ran out of time begins.
+STOPPED_SAID = "stopped scoring after "
+
 #: Notes about one scoring, which the next one makes again or has no need to.
-_OF_THIS_PASS = ("no map", "a start at ", "what you said after earlier runs", "not to be compared")
+_OF_THIS_PASS = (
+    "no map",
+    "a start at ",
+    "what you said after earlier runs",
+    "not to be compared",
+    STOPPED_SAID,
+)
 _NOT_READ = ("of OSM, parks, transit or water was not scored", " did not answer this time; used ")
 
 
@@ -533,7 +546,9 @@ __all__ = [
     "CHECK_SAID",
     "CLOSED_SAID",
     "HEAT_SAID",
+    "JUMPS_SAID",
     "REFUSED_SAID",
+    "STOPPED_SAID",
     "clock_change",
     "closed_first",
     "closed_to_runners",
