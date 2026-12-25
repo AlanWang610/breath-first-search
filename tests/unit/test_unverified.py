@@ -32,6 +32,7 @@ from longrun.core.models.measurement import FlagKind
 from longrun.core.models.plan import Plan
 from longrun.core.plan import explain
 from longrun.core.plan.diff import result_diff
+from longrun.core.plan.unverified import unverified_in
 
 DAY = "2026-03-15"
 CLOSED = "on a way closed to runners"
@@ -125,10 +126,38 @@ def test_the_other_commands(made: SimpleNamespace, copy: Path, command: str) -> 
 def test_both_sheets(plan: Plan) -> None:
     text = render_markdown(plan)
     _both_said(text)
-    assert "neither flagged nor cleared" in text and "more not verified" in text
+    assert "neither flagged nor cleared" in text
+    assert "- LTS 4 segments: 0" in text and "- not in the LTS figures: " in text
     page = render_html(plan)
     _both_said(page)
     assert 'class="pill unverified"' in page and "stroke-dasharray" in page, "the table and map"
+
+
+def test_the_metrics_do_not_count_it_as_none(copy: Path) -> None:
+    said = CliRunner().invoke(app, ["metrics", str(copy)])
+    assert "LTS 4 segments 0" in said.output and "not in the LTS figures: " in said.output
+
+
+@pytest.mark.parametrize("drawn", [True, False])
+def test_repairing_a_stored_plan_asks_about_its_line_unless_a_router_drew_it(
+    made: SimpleNamespace, copy: Path, tmp_path: Path, drawn: bool
+) -> None:
+    """The file leaves out the way each point was drawn on, so `repair plan.json` took a line
+    the router drew for a runner's own, and its hard traffic flags came back unverified."""
+    stored = Plan.model_validate_json(copy.read_text(encoding="utf-8"))
+    stored = stored.model_copy(update={"drawn_on_ways": drawn})
+    copy.write_text(stored.model_dump_json(), encoding="utf-8")
+    out = tmp_path / "again"
+    said = CliRunner().invoke(
+        app,
+        ["repair", str(copy), "--score-only", "--fixtures", str(made.root), "--out", str(out)],
+    )
+    assert said.exit_code == 0, said.output
+    again = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    hard = {f.scorer for r in again.results for f in r.flags if f.kind is FlagKind.HARD}
+    assert hard == ({"legality", "segment_hostility"} if drawn else set())
+    assert bool(unverified_in(again)) is not drawn
+    assert again.drawn_on_ways is drawn
 
 
 def test_an_explanation_of_the_plan_a_segment_and_a_topic(plan: Plan) -> None:

@@ -191,16 +191,7 @@ def _metrics_section(plan: Plan) -> list[str]:
     out.append(
         "- Length at LTS 3 or worse: " + ("not measured" if fraction is None else f"{fraction:.1%}")
     )
-    doubted = sum(
-        len(each.segment_ids)
-        for each in unverified_in(plan)
-        if each.scorer == "segment_hostility" and each.reason_code == "lts_4"
-    )
-    out.append(
-        "- LTS 4 segments: "
-        + ("not measured" if count is None else str(count))
-        + (f", and {doubted} more not verified" if doubted else "")
-    )
+    out.append("- LTS 4 segments: " + ("not measured" if count is None else str(count)))
     if ratio is None or shortest is None:
         out.append("- Detour vs shortest legal route: not measured")
     else:

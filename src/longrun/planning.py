@@ -302,9 +302,13 @@ def read_line(path: Path) -> tuple[Route, PlanRequest | None]:
 
     A lock set on a stored plan (`edit lock`, `lock_segment`) had nothing to protect it from:
     no command ever ran the loop on that plan again. `repair plan.json` is that command.
+
+    A line a router drew comes back with the ways it was drawn on, which the file leaves out.
+    Without them it is one a runner supplied, whose hard flags are asked about (ADR 0096).
     """
     from longrun.core.geo.gpx import GpxError, gpx_read
     from longrun.core.models.plan import Plan
+    from longrun.core.plan.ways import with_way_ids
 
     if path.suffix.lower() != ".json":
         try:
@@ -315,7 +319,7 @@ def read_line(path: Path) -> tuple[Route, PlanRequest | None]:
         plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise BadRequest(f"{path} is not a stored plan: {exc}") from exc
-    return plan.route, plan.request
+    return with_way_ids(plan).route, plan.request
 
 
 def read_point(text: str) -> LatLon:
