@@ -24,7 +24,7 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
-from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, PostGISLayerStore
+from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, GRAPH_SCHEMA, PostGISLayerStore
 from longrun.core.data.timetable import TimetableSlice, _Index, board
 from longrun.core.geo.segments import corridor_polygon
 
@@ -210,6 +210,9 @@ def pin_region(snapshot: SnapshotPins, connection: Any, region: str) -> Snapshot
         pins.graph = PostGISLayerStore(
             connection, tables={"way_lts": "osm_lts.way_lts"}, region=region
         ).vintage("way_lts")
+        elevation = store.schema_vintage(GRAPH_SCHEMA)
+        if pins.graph is not None and elevation is not None:
+            pins.graph = f"{pins.graph}+{elevation}"
     if not pins.gtfs_feed_versions:
         with connection.cursor() as cursor:
             cursor.execute(

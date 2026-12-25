@@ -812,14 +812,31 @@ def router_import(
     """Build a region's graph with the `lts` encoded value (ADR 0001). Replaces import-lts.ps1.
 
     Reads `JAVA_HOME` (else `java` on PATH) and the region's generated config. Refuses an
-    existing graph without `--force`, because GraphHopper would load it and exit 0.
+    existing graph without `--force`, because GraphHopper would load it and exit 0. A config with
+    elevation reads the region's staged 3DEP ground, and stages it first if there is none.
     """
-    from longrun.regions.graphhopper import LaunchError, import_launch, java_executable
+    from contextlib import nullcontext
+
+    from longrun.regions.graphhopper import (
+        LaunchError,
+        grid_path,
+        ground_grid,
+        import_launch,
+        java_executable,
+        wants_ground,
+    )
 
     entry = _router_entry(region)
+    chosen = config or entry.config_path
+    hilly = chosen.exists() and wants_ground(chosen)
     try:
         launch, stale = import_launch(
-            entry, java=java_executable(), force=force, xmx=xmx, config=config
+            entry,
+            java=java_executable(),
+            force=force,
+            xmx=xmx,
+            config=config,
+            ground=grid_path(region) if hilly else None,
         )
     except LaunchError as exc:
         typer.echo(f"error: {exc}", err=True)
@@ -830,7 +847,21 @@ def router_import(
         typer.echo(f"removing: {stale} (--force)")
         shutil.rmtree(stale)
     typer.echo(f"region:  {entry.region}\nconfig:  {launch.config}\ngraph:   {launch.graph}")
-    _run_jvm(launch.argv)
+    with ground_grid(region, _extract_ground(region)) if hilly else nullcontext():
+        _run_jvm(launch.argv)
+
+
+def _extract_ground(region: str) -> Path:
+    from longrun.core.data.rasters import terrain_root
+    from longrun.regions.build import RegionSpec
+    from longrun.regions.terrain import graph_ground
+
+    spec = RegionSpec.load(Path(f"deploy/regions/{region}.yaml"))
+    dem, vintage = graph_ground(
+        region, spec.osm_bbox or spec.bounds(), root=terrain_root(), log=typer.echo
+    )
+    typer.echo(f"ground:  {dem} ({vintage})")
+    return dem
 
 
 def router_serve(

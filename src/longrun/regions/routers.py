@@ -68,7 +68,10 @@ class RouterEntry:
 
     @property
     def graph_location(self) -> str:
-        return f"data/graphhopper/{self.region}-lts-gh"
+        # `lts3d`, not the `lts` of before the graphs had elevation: GraphHopper refuses a flat
+        # graph under a config that names a provider, and the reverse, so the two need two names
+        # for a region to be rebuilt beside the one it is serving.
+        return f"data/graphhopper/{self.region}-lts3d-gh"
 
     @property
     def pbf(self) -> str:
@@ -360,6 +363,7 @@ _BODY = """  # Keep footways, paths, steps and cycleways: this graph is primaril
     road_access, road_class, road_class_link, road_environment,
     surface, smoothness, track_type, max_speed, lanes, crossing, footway, toll,
     hike_rating, mtb_rating, osm_way_id,
+    average_slope, max_slope,
     lts
 
   prepare.min_network_size: 200
@@ -367,10 +371,12 @@ _BODY = """  # Keep footways, paths, steps and cycleways: this graph is primaril
   routing.snap_preventions_default: tunnel, bridge, ferry
   routing.non_ch.max_waypoint_distance: 1000000
 
-  # Elevation is off (scope 7.1 wants the region DEM here). Turning it on changes nothing
-  # about how `lts` behaves; it only adds import time.
-  # graph.elevation.provider: srtm
-  # graph.elevation.cache_dir: data/srtm/
+  # Elevation is built in (scope 4.3), so hills are a query-time term (scope 7.1): average_slope
+  # and max_slope are percent, positive uphill. The heights are the region's own staged 3DEP
+  # ground, which `longrun router-import` hands the wrapper. `hgt` is GraphHopper's provider for
+  # local files; the stock server only needs one named to load a graph with heights, and never
+  # reads a height itself.
+  graph.elevation.provider: hgt
 """
 
 

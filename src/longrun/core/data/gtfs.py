@@ -90,6 +90,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
+from longrun.core.data.ddl import ensure
 from longrun.core.data.national import NationalSource
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -767,8 +768,9 @@ def record_feed(connection: Any, region: str, record: FeedRecord, *, schema: str
         )
         for name, sql in FEEDS_COLUMNS.items():
             # Bare type for the ALTER: a NOT NULL added to an existing table with rows fails.
-            cursor.execute(
-                f"ALTER TABLE {schema}.feeds ADD COLUMN IF NOT EXISTS {name} {sql.split()[0]}"
+            ensure(
+                cursor,
+                f"ALTER TABLE {schema}.feeds ADD COLUMN IF NOT EXISTS {name} {sql.split()[0]}",
             )
         cursor.execute(
             f"INSERT INTO {schema}.feeds ({', '.join(names)}) "
@@ -1005,7 +1007,7 @@ def load_timetable(
     with zipfile.ZipFile(path) as archive, connection.cursor() as cursor:
         cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
         for statement in TIMETABLE_DDL:
-            cursor.execute(statement.format(schema=schema))
+            ensure(cursor, statement.format(schema=schema))
         for name in ("services", "service_dates", "stations", "departures", "routes"):
             cursor.execute(f"DELETE FROM {schema}.{name} WHERE feed = %s", (feed,))
 

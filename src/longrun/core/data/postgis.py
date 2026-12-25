@@ -96,6 +96,9 @@ SURVEY_TABLE = "speed_survey.way_speed"
 #: (ADR 0012); when something does, the scorer reads it through the same join.
 AADT_TABLE = "osm.way_aadt"
 
+#: `meta.layer_vintage`'s name for a region's routing graph, whose one row is its ground.
+GRAPH_SCHEMA = "graph"
+
 #: Layers that share a schema with another source's layer, and the source that is theirs. A
 #: vintage is recorded per schema and source, and buildings are not as old as places.
 LAYER_SOURCES = {"buildings": "overture_buildings", "places": "overture_places"}
@@ -302,6 +305,10 @@ class PostGISLayerStore:
                 row = cur.fetchone()
             return None if row is None else str(row[0])
         return self._region_vintage(schema, LAYER_SOURCES.get(layer))
+
+    def schema_vintage(self, schema: str) -> str | None:
+        """This region's vintage for something built from the layers rather than one of them."""
+        return self._region_vintage(schema)
 
     def _region_vintage(self, schema: str, only: str | None = None) -> str | None:
         """This region's vintage for a schema, or the national one, or `None` (M26.3).

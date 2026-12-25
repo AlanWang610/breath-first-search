@@ -10,6 +10,8 @@ own piece is fetched here, once, into `data/terrain/<region>/`:
 * `lidar-<epsg>.tif` - 3DEP one-metre lidar at `LIDAR_CELL_M`, where any was flown. One file
   per UTM zone, because that is how USGS publishes it.
 * `canopy.tif` - Meta/WRI canopy height, halved in resolution by taking the tallest pixel.
+* `dem-graph.tif` - the same ground over the whole routing extract, for a region whose extract is
+  wider than its polygon. Only the graph import reads it (`graph_ground`).
 * `index.json` - the box, and what each file was made from. `core.data.rasters` finds a staged
   region through it, and a file it does not name is not read.
 
@@ -90,6 +92,21 @@ def _tile_url(tile: str) -> str:
     return three_dep_url(int(tile[1:3]) - 0.5, -int(tile[4:7]) + 0.5)
 
 
+def published_tiles(bounds: Bounds) -> list[str]:
+    """`tiles_for`, less the ones USGS has no file for: a degree of open ocean is not published.
+
+    Only a 404 says that. Any other failure is left for the read to raise on, because a tile
+    that was merely unreachable would otherwise become a hole nobody chose.
+    """
+    import httpx
+
+    return [
+        tile
+        for tile in tiles_for(bounds)
+        if httpx.head(_tile_url(tile), timeout=60).status_code != 404
+    ]
+
+
 def _vsi(url: str) -> str:
     """How GDAL opens a source: over the network when it is there, and as a path otherwise."""
     return f"/vsicurl/{url}" if "://" in url else url
@@ -154,12 +171,12 @@ def _finish(partial: Path, target: Path) -> Path:
     return target
 
 
-def stage_dem(bounds: Bounds, target: Path) -> Path:
+def stage_dem(bounds: Bounds, tiles: Sequence[str], target: Path) -> Path:
     """The ten-metre ground under a box, as one file however many tiles it spans."""
     import rasterio
     from rasterio.merge import merge
 
-    urls = [_vsi(_tile_url(tile)) for tile in tiles_for(bounds)]
+    urls = [_vsi(_tile_url(tile)) for tile in tiles]
     sources = [rasterio.open(url) for url in urls]
     try:
         array, transform = merge(sources, bounds=bounds, nodata=NODATA)
@@ -181,6 +198,92 @@ def stage_dem(bounds: Bounds, target: Path) -> Path:
     with rasterio.open(partial, "w", **profile) as out:
         out.write(array[0], 1)
     return _finish(partial, target)
+
+
+#: `GroundGrid.java`'s header: magic, width, height, west, north, cell width, cell height.
+GRID_HEADER = "<8s2i4d"
+GRID_MAGIC = b"LRGRID01"
+#: The tag that carries a graph DEM's vintage, since the index is only of what a plan reads.
+VINTAGE_TAG = "LONGRUN_VINTAGE"
+
+
+def graph_ground(
+    region: str,
+    box: Bounds,
+    *,
+    root: Path = Path(TERRAIN_ROOT),
+    force: bool = False,
+    log: Callable[[str], None] = lambda _: None,
+) -> tuple[Path, str]:
+    """The ten-metre ground under a region's whole extract, and its vintage (scope 4.3, 7.1).
+
+    The staged `dem.tif` when it reaches that far. The Bay Area's extract runs well past its
+    polygon, and a street outside the staged ground would be flat to the router for no reason
+    anybody could see, so there a wider file is staged once and kept.
+    """
+    import rasterio
+
+    folder = root / region
+    index = _read_index(folder)
+    held = index.get("bounds")
+    dem = (index.get("layers") or {}).get("dem") or {}
+    if held and dem.get("files") and _covers(held, box) and (folder / "dem.tif").exists():
+        return folder / "dem.tif", str(dem.get("vintage"))
+
+    wide = folder / "dem-graph.tif"
+    if wide.exists() and not force:
+        with rasterio.open(wide) as source:
+            if _covers(source.bounds, box):
+                return wide, str(source.tags().get(VINTAGE_TAG))
+    folder.mkdir(parents=True, exist_ok=True)
+    tiles = published_tiles(box)
+    log(f"  staging the ground under the extract: {len(tiles)} one-degree tile(s)")
+    with rasterio.Env(**GDAL_ENV):
+        stage_dem(box, tiles, wide)
+    vintage = _dated([_tile_url(tile) for tile in tiles], "3dep-13")
+    with rasterio.open(wide, "r+") as source:
+        source.update_tags(**{VINTAGE_TAG: vintage})
+    return wide, vintage
+
+
+def _covers(held: Sequence[float], box: Bounds) -> bool:
+    """Whether one box holds another, to within the cell a raster's edge is rounded to."""
+    cell = 1e-4
+    return (
+        held[0] <= box[0] + cell
+        and held[1] <= box[1] + cell
+        and held[2] >= box[2] - cell
+        and held[3] >= box[3] - cell
+    )
+
+
+def write_grid(source: Path, target: Path) -> Path:
+    """A DEM as the flat file the graph importer maps into memory; no-data becomes NaN.
+
+    Flat because the importer runs on a JVM with no GeoTIFF reader, and mapped because the Bay
+    Area's is over a gigabyte. The caller deletes it: it says nothing the DEM does not.
+    """
+    import struct
+
+    import numpy as np
+    import rasterio
+    from rasterio.windows import Window
+
+    with rasterio.open(source) as dem, target.open("wb") as out:
+        step = dem.transform
+        out.write(
+            struct.pack(
+                GRID_HEADER, GRID_MAGIC, dem.width, dem.height, step.c, step.f, step.a, -step.e
+            )
+        )
+        rows = 512
+        for top in range(0, dem.height, rows):
+            window = Window(0, top, dem.width, min(rows, dem.height - top))
+            cells = dem.read(1, window=window).astype("<f4")
+            if dem.nodata is not None:
+                cells[cells == np.float32(dem.nodata)] = np.nan
+            out.write(cells.tobytes())
+    return target
 
 
 def stage_canopy(bounds: Bounds, urls: Sequence[str], target: Path) -> Path:
@@ -380,13 +483,14 @@ def stage_region(
 
     with rasterio.Env(**GDAL_ENV):
         if not kept("dem"):
-            path = stage_dem(box, folder / "dem.tif")
+            degrees = published_tiles(box)
+            path = stage_dem(box, degrees, folder / "dem.tif")
             record(
                 "dem",
                 [path],
                 resolution_m=10.0,
-                tiles=tiles_for(box),
-                vintage=_dated([_tile_url(tile) for tile in tiles_for(box)], "3dep-13"),
+                tiles=degrees,
+                vintage=_dated([_tile_url(tile) for tile in degrees], "3dep-13"),
             )
         if not kept("canopy"):
             index = httpx.get(CANOPY_INDEX_URL, timeout=120, follow_redirects=True)
@@ -457,7 +561,9 @@ __all__ = [
     "LIDAR_CELL_M",
     "LidarTile",
     "find_lidar",
+    "graph_ground",
     "lidar_tiles",
     "stage_region",
     "tiles_for",
+    "write_grid",
 ]

@@ -8,7 +8,7 @@ Needs, per region:
 - encoded values including the offline LTS 1-4 score computed in PostGIS at import
 - custom areas for avoid-polygons and per-polygon priority
 - map matching enabled (history import and verification)
-- elevation from the region DEM
+- elevation from the region's staged 3DEP, with `average_slope` and `max_slope` (ADR 0089)
 
 ## What is here
 
@@ -20,10 +20,12 @@ config-bayarea-fallback.yml  decision 0001's escape hatch: LTS smuggled into `tr
 (`longrun router-serve`)      start the server (stock jar; --config overrides the region's)
 (`longrun router-import`)     build a graph containing `lts` (needs the wrapper)
 (`longrun router-jar`)        fetch graphhopper-web-11.0.jar, checked against its sha1
-lts-wrapper/                 4-class Maven module: the custom ImportRegistry. See its README.
+lts-wrapper/                 small Maven module: the custom ImportRegistry, and the region's own
+                             ground as the elevation source. See its README.
 scripts/clip_pbf.py          bbox clip with complete-ways semantics (pyosmium IdTracker)
 scripts/add_lts_tags.py      write `lts=1..4` from osm_lts.way_lts into a .pbf by hand
 scripts/verify_lts_routing.py  prove LTS actually steers routing (--ev lts | track_type)
+scripts/verify_slopes.py     prove the graph's slopes are the staged ground, and steer routing
 ```
 
 `config-phoenix-lts.yml` is not listed above because it should not be hand-written. Region
@@ -52,6 +54,7 @@ mvn -f deploy/graphhopper/lts-wrapper/pom.xml package      # once per checkout
 uv run longrun build-region deploy/regions/bayarea.yaml    # or a polygon: my-town.geojson
 uv run longrun router-serve bayarea                        # refuses a missing graph
 uv run python deploy/graphhopper/scripts/verify_lts_routing.py --region bayarea
+uv run python deploy/graphhopper/scripts/verify_slopes.py --region bayarea
 ```
 
 `build-region` does what was four commands until ADR 0088: it downloads the spec's `osm_sources`

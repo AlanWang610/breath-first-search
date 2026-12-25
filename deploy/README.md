@@ -7,9 +7,9 @@ assumes a hosted deployment (multi-user auth and hosted regions are explicit non
 deploy/
   docker-compose.yml    postgis only - see below
   docker-compose.router.yml  one region's router in a container; `router-serve --docker`
-  graphhopper/          config per region: profiles, encoded values (incl. LTS),
+  graphhopper/          config per region: profiles, encoded values (incl. LTS and slopes),
                         custom-model defaults, LM preparation for flexible mode;
-                        the LTS import module (`longrun router-import` runs it)
+                        the import module for both (`longrun router-import` runs it)
   postgis/init/         init SQL: extensions, schema per layer, the vintage ledger,
                         and the index convention the loaders follow
 ```
@@ -34,7 +34,7 @@ they replaced three PowerShell scripts that had a Windows JDK path baked in.
 |---|---|
 | Docker + Compose | `docker.io` and `docker-compose-v2` from apt (needs root once), or Docker Desktop |
 | JDK 17+ (21 used) | any distribution; Adoptium Temurin unpacks without root. Set `JAVA_HOME` |
-| Maven 3.9 | builds the four-class wrapper once; unpacks without root |
+| Maven 3.9 | builds the import wrapper once; unpacks without root |
 | `uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
 | Node 24 | the UI's type check, `npm test` and the Playwright tier (`npx playwright install chromium`); the nodejs.org tarball unpacks without root |
 
@@ -42,7 +42,7 @@ they replaced three PowerShell scripts that had a Windows JDK path baked in.
 uv sync --extra dev --extra tools --extra agent --extra history --extra api --extra ingest
 docker compose -f deploy/docker-compose.yml up -d
 uv run longrun router-jar                                   # graphhopper-web-11.0.jar, sha1-checked
-mvn -f deploy/graphhopper/lts-wrapper/pom.xml package       # the LTS import wrapper
+mvn -f deploy/graphhopper/lts-wrapper/pom.xml package       # the import wrapper: LTS and heights
 # then a region: deploy/graphhopper/README.md, "Region build, start to finish"
 ```
 
@@ -52,6 +52,28 @@ runs again.
 
 Region data is built by `longrun build-region` into `data/`, not baked into an image.
 There are no pre-built tiles for the whole country; regions are stood up on demand.
+
+## Building a region, and keeping it current
+
+```bash
+uv run longrun build-region deploy/regions/boston.yaml   # a spec, or any polygon: my-town.geojson
+uv run longrun router-serve boston                       # on its port in routers.yaml
+uv run longrun region-status boston                      # each source's age; exits 1 if any is stale
+uv run longrun build-region deploy/regions/boston.yaml --refresh stale   # or: all, or names
+```
+
+A build that stops resumes at the step it stopped in; `--force` starts again. Regions share one
+database, and a load replaces only its own region's rows (ADR 0088). A server that is running keeps
+its old graph until it is restarted. Nothing schedules a refresh: `region-status`'s exit code is
+what a cron line would act on.
+
+| Refreshed | Sources |
+|---|---|
+| weekly | OSM, GTFS, Overture places, and the graph with them |
+| quarterly | Overture buildings |
+| yearly | HPMS, PAD-US, NHD, TIGER, 3DEP and canopy |
+
+<!-- COSTS -->
 
 ## The one errand a build cannot run for you
 
