@@ -182,7 +182,13 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
     @app.delete("/api/plans/{plan_id}/feedback")
     async def delete_feedback(plan_id: str) -> dict[str, Any]:
         """Delete everything said about this plan's runs."""
-        left: dict[str, Any] = await off_loop(_delete_feedback, _stored_at(plan_id))
+        from longrun.core.preferences.store import ProfileError
+
+        path = _stored_at(plan_id)
+        try:
+            left: dict[str, Any] = await off_loop(_delete_feedback, path)
+        except ProfileError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         return left
 
     # --- the plan list --------------------------------------------------------------

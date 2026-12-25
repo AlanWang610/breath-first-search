@@ -20,6 +20,7 @@ never in the ledger. Nothing under `core/labels/`, and not `longrun tune`, reads
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -262,7 +263,8 @@ def load_remarks(directory: Path | None = None) -> Remarks:
     try:
         return _parse(path)
     except _Damaged:
-        _set_aside(path)
+        with suppress(OSError):  # a directory nothing can be renamed in
+            _set_aside(path)
     except (_Later, OSError):
         pass
     return Remarks()
@@ -297,7 +299,11 @@ def _parse(path: Path) -> Remarks:
         if isinstance(version, int) and version > FILE_VERSION:
             raise _Later(f"{path} is version {version}; this build reads {FILE_VERSION}")
         return Remarks.model_validate(raw)
-    except (yaml.YAMLError, AttributeError, ValidationError) as exc:
+    except _Later:
+        raise
+    except (
+        Exception
+    ) as exc:  # a file edited by hand can fail anywhere in the reader  # noqa: BLE001
         raise _Damaged(str(exc)) from exc
 
 
@@ -315,7 +321,7 @@ def _to_change(directory: Path) -> Remarks:
     path = directory / REMARKS_FILE
     try:
         return _parse(path)
-    except _Damaged as exc:  # it broke since it was last read, a moment ago
+    except (_Damaged, OSError) as exc:  # it broke a moment ago, or could not be set aside
         raise ProfileError(f"{path} could not be read") from exc
 
 

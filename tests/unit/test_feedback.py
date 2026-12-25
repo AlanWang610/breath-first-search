@@ -522,9 +522,23 @@ def test_the_profile_file_is_never_written_and_undo_leaves_later_remarks_countin
     assert add_remark(_run(9, Said(topic="hills", way="more"))).id == 5
 
 
-@pytest.mark.parametrize(
-    "damage", [b"version: 1\nremarks: [{plan: x}]\n", b"- a list\n", b"a: [", b"\xff\xfe\x00"]
-)
+#: Files no build wrote: a wrong shape, not YAML, not text, a date that does not exist, a value of
+#: the wrong type, and one the reader itself cannot get through.
+DAMAGE = [
+    b"version: 1\nremarks: [{plan: x}]\n",
+    b"- a list\n",
+    b"a: [",
+    b"\xff\xfe\x00",
+    b"remarks: [{plan: x, line: a, length_m: 1, ran_on: 2026-13-99, said_on: 2026-01-01}]\n",
+    b"remarks: [{plan: x, line: a, length_m: long, ran_on: 5, said_on: [1]}]\n",
+    b"{[a]: 1}\n",
+    b"version: [1]\n",
+    b"remarks: 0001-01-01 00:00:00 +05:00\n",
+    b"[" * 600,
+]
+
+
+@pytest.mark.parametrize("damage", DAMAGE, ids=range(len(DAMAGE)))
 def test_a_damaged_file_is_set_aside_and_said_and_stops_nothing(
     damage: bytes, plan_file: Path
 ) -> None:
@@ -543,6 +557,63 @@ def test_a_damaged_file_is_set_aside_and_said_and_stops_nothing(
     path.write_bytes(damage)
     assert len(load_standing().unread) == 2
     aside.unlink()
+
+
+@pytest.mark.parametrize("damage", DAMAGE, ids=range(len(DAMAGE)))
+def test_no_surface_fails_for_a_damaged_file(
+    damage: bytes, plan_file: Path, tool: Any, web: Any
+) -> None:
+    """Whichever of them is the first to meet it."""
+    path = standing_dir() / "remarks.yaml"
+    stored = str(plan_file)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for first in (
+        lambda: _longrun("profile", "undo"),
+        lambda: _longrun("feedback", stored),
+        lambda: _longrun("feedback", stored, "--undo"),
+        lambda: tool("profile")["name"],
+        lambda: tool("feedback", plan_path=stored)["checked"] or pytest.fail("feedback"),
+        lambda: tool("undo_inferred", confirmed=True)["checked"] or pytest.fail("undo"),
+        lambda: web.get("/api/profile").raise_for_status(),
+        lambda: web.get("/api/plans/mine/feedback").raise_for_status(),
+        lambda: web.delete("/api/plans/mine/feedback").raise_for_status(),
+        lambda: web.delete("/api/profile/inferred").raise_for_status(),
+    ):
+        path.write_bytes(damage)
+        first()
+        assert not path.exists()
+
+
+def test_every_surface_answers_a_later_build_s_file_in_words(
+    plan_file: Path, tool: Any, web: Any
+) -> None:
+    """Reading goes on without it. What would have to rewrite it is refused, with the reason."""
+    path = standing_dir() / "remarks.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    later = "version: 2\nremarks: something new\n"
+    path.write_text(later, encoding="utf-8")
+    stored, why = str(plan_file), "is version 2; this build reads 1"
+
+    assert why in _longrun("profile", "show") and why in _longrun("feedback", stored)
+    for refused in (("profile", "undo"), ("feedback", stored, "--undo")):
+        assert why in _longrun(*refused, code=2)
+
+    assert "grade" in str(tool("profile")) and tool("feedback", plan_path=stored)["checked"]
+    for told in (
+        tool("undo_inferred", confirmed=True),
+        tool("feedback", plan_path=stored, said={"hills": "fewer"}, confirmed=True),
+    ):
+        assert told["checked"] is False and why in told["reason"]
+
+    assert web.get("/api/profile").status_code == 200
+    assert why in web.get("/api/plans/mine/feedback").json()["unread"][0]
+    for answer in (
+        web.delete("/api/plans/mine/feedback"),
+        web.delete("/api/profile/inferred"),
+        web.post("/api/plans/mine/feedback", json={"took": "0:12"}),
+    ):
+        assert answer.status_code == 422 and why in answer.json()["detail"]
+    assert path.read_text(encoding="utf-8") == later
 
 
 def test_a_later_build_s_file_is_left_alone(plan_file: Path) -> None:

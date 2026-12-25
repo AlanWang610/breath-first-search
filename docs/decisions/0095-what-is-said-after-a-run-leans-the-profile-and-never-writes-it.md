@@ -67,8 +67,10 @@ if it is under 80% on it. The track is not kept.
   file that does not say who said it is the runner's.
 - `longrun profile undo [ENTRY]` sets the remarks so far aside. Later ones count from nothing.
 - `longrun feedback PLAN --undo` deletes what was said about one plan, with its place notes.
-- A damaged file is renamed, and every sheet and profile says so until the runner mends or deletes it. No
-  plan stops for it. A later build's file is left where it is.
+- A damaged file, whatever is wrong with it, is renamed, and every sheet and profile says so until the
+  runner mends or deletes it. No plan stops for it. A later build's file is left where it is and counts
+  for nothing. Saying more, undoing and deleting are refused with that reason, because each would have
+  to rewrite it.
 - The remarks and the notes are changed under a lock that holds across processes.
 
 **What a history infers keeps its present powers** (ADR 0073). It is measured from many runs and it is a
