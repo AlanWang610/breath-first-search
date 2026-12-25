@@ -103,7 +103,7 @@ def test_the_digest_reading_matches_what_the_golden_records() -> None:
     boston = measured_from_digest(_digest("boston-winter"))
     stateline = measured_from_digest(_digest("kc-stateline"))
 
-    assert phoenix["hard_flags"] == 95
+    assert phoenix["hard_flags"] == 91
     assert phoenix["fraction_lts3_plus"] == 0.0
     assert boston["fraction_lts3_plus"] == 0.002
     assert boston["scored_fraction"] == 1.0

@@ -1,0 +1,333 @@
+# Where each clause of the scope stands
+
+A draft against `docs/long-run-planner-scope.md`, on the branch `full-scope`, 25 December 2026. Three
+streams are not merged here yet: **out** (tasks 46 and 50), **long** (9) and **regions** (8 and 52).
+
+Each row was judged by reading the clause and then trying it on a surface. What was tried is named by the
+runs below, or by a command, a test or a file. A state says what *this* tree does:
+
+| State | Meaning |
+|---|---|
+| met | tried here, and it does what the clause says |
+| test | not tried by hand; the test named passes |
+| partly | the missing part is in the row |
+| waits: X | not here, or not right here, and stream X has it built |
+| changed | decided otherwise since the scope was written; the ADR is named |
+| person | needs something only a person has: a key, a rating, a decision |
+
+## Not met, and in no stream
+
+1. **"`inferred` entries come only from post-run feedback" (6.3).** There is nowhere to give feedback after a
+   run. Inferred entries come from an uploaded history (ADR 0073). Somebody has to say what a remark after a
+   run may infer.
+2. **Nothing that needs a model has been run live**: reading a sentence (`plan --say`, 8.1 step 1), the
+   trade-off sentence (8.4), tier-4 extraction and search (7.10), the imagery check (8.1 step 8), free chat
+   (10.2). There is no API key. Each says so and falls back.
+3. **8.2, "converges in 2-3 rounds".** Not so at length. **long** measured 2 to 5 rounds, ended by the clock.
+4. **8.3, "hazards: hard, any".** Hazards are soft by ADR 0011. That was a choice, and it still differs from
+   the scope.
+5. **8.3, crossings at "speed >40" has no unit.** The code reads km/h, the stricter. If it means mph, a primary
+   road posted at 56 km/h is no longer a hard flag.
+6. **Keys** (person): MassDOT for all 23 of Boston's closure jurisdictions, 511.org for 165 of the Bay Area's
+   187 and for three of its transit agencies, AC Transit, and the National Park Service.
+7. **GraphHopper in Docker (4.4)** is written and has never been started: this account may not open the
+   Docker socket. The routers run from the jar.
+
+## Runs
+
+| Run | What |
+|---|---|
+| SFSJ | the scope's own example: `plan --from "stop:San Francisco Caltrain" --to "stop:San Jose Diridon" --start-window 06:00-08:00 --arrive-by 21:00 --avoid-name "El Camino Real"`. 82.1 km, 225 s |
+| SF | a 20-24 km loop in San Francisco with a via point, a window, an avoided name and `--set`. 21.9 km, 126 s |
+| BOS | Boston Common to Cambridge at 16:30 in December, with `--alternatives`. 5.3 km, 96 s |
+| REQ | `plan request.yaml`: Park Street to Harvard, window 15:00-17:00, `arrive_by`, `avoid_names`, `overrides`. 6.1 km |
+| FIX | `repair` of the BOS course as a bare GPX, once plain, once with two locks, an avoided name, `--arrive-by` and `--set` |
+| EDIT | on copies of BOS: `edit lock`, `unlock`, `via`, `avoid`, `alternatives`, `reroute`, `chat --yes`, `refresh`, `versions`, `diff` |
+| HIST | `ingest-history --save` on a made-up Strava zip and on a folder of files: 6 runs, one named as a race |
+| MCP | every tool the server lists, called on the BOS course |
+| API | `longrun api`: every read endpoint except the labels', a plan and a start change as jobs, a message |
+| GEST | the browser tests in `ui/gestures`, against a real server: 65 passed on this tree |
+| SUITE | `.team/suite.sh`, numbers in `.team/results/49.md` |
+
+SFSJ and SF ran before this task's last commits, and with 0 improvement rounds: scoring used up the 180 s.
+
+## 1. Purpose
+
+| Clause | State | Evidence |
+|---|---|---|
+| A sentence becomes a verified route and a sheet | person | `plan --say` with no key says why and stops. `kc-say` replays a recorded reading |
+| A supplied GPX becomes one | met | FIX |
+| The example itself | waits: long | SFSJ kept off the street by name, but 12 of 23 scorers ran. **long** does it in 143 s with all of them. **regions** closes "South El Camino Real" and its kind too |
+| Point-to-point and loops of 20-100 km | waits: long | SF here. **long** has 18 runs of 20 to 100 km, each under 162 s |
+| Anywhere in the United States | met | the default sources are national. A place in no region is refused, and told `longrun build-region AREA.geojson` |
+
+## 2. Non-goals
+
+Respected: no navigation, lodging, training plan, sharing, watch app or push to Strava, and no accounts.
+
+## 3. Principles
+
+| Clause | State | Evidence |
+|---|---|---|
+| 3.1 The model does not draw routes | met | nothing in `core/` imports `agent/` (`tests/unit/test_layering.py`); a chat proposal names a request field and never a line |
+| 3.2 Scorers measure, preferences cost | met | `sun_exposure` gives a shaded fraction and energy with no sign; `--set sun.cool=0.5` changes flags only |
+| 3.3 Everything at the time you get there | met | EDIT: moving BOS from 16:30 to 15:00 re-scored the 15 scorers that read the clock and carried 8 |
+| 3.4 Worst N with reasons, no total | met | the sheet's "Flagged segments" |
+| 3.5 Late is worse | test | `test_arbitrate.py`, `core/plan/weighting.py` |
+| 3.6 Say what was not checked | met | BOS lists 21 sources not checked, each with a reason; every MCP tool answers with a reason |
+| 3.7 History stays local | met | HIST writes curves, habits and way ids and copies no track. Matching asks the router on this machine unless an address is set elsewhere |
+| 3.8 Router behind an interface | met | only `core/routing/` knows GraphHopper; the tests plan with a stand-in |
+| 3.9 Tool and command before a control | met | each control in the page has a command. `ingest-history` has a command and no tool, and no control either |
+
+## 4. Architecture
+
+| Clause | State | Evidence |
+|---|---|---|
+| 4.1 `core/` in Python, pure scorers, tests with no model | met | SUITE; `test_layering.py` |
+| 4.1 numba for the ray-cast | changed | ADR 0003: numpy was fast enough |
+| 4.1 One tool layer for every surface | met | CLI, MCP and API all go through `planning.run_plan` and `agent/edits.py` |
+| 4.1 Model calls at fixed points with schemas | test | five call sites in `agent/`; person for a live run |
+| 4.2 No graph framework | met | the loop is `agent/loop.py` |
+| 4.2 Pauses and `needs_input` | changed | ADR 0067: the planner never asks. It settles a close call and says so |
+| 4.3 Custom models, areas, matching, elevation | met | MCP `route`, `alternatives`, `map_match`; heights in the graph are **regions'** |
+| 4.4 GraphHopper in Docker per region | waits: regions | see 7 above |
+| 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 3.8 million buildings |
+| 4.4 Rasters as COGs, windowed | waits: regions | nothing staged in this checkout, so no plan here has heights |
+| 4.4 Region build as idempotent steps with a manifest | waits: regions | `build-region` is here; **regions** made it build from a bare polygon |
+| 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went |
+| 4.4 Results cached by tool, arguments and date | met | a second run answers from SQLite. An answer about today or later ages after 3 hours in **long** |
+| 4.4 The scratchpad and manifest are the stored plan | met | `plan.json`, which `refresh`, `diff`, `edit` and `export` read |
+
+## 5. Data stores
+
+From `longrun region-status` and the row counts in PostGIS. That command gives each source's age against the
+refresh the scope sets.
+
+| Store | State | Evidence |
+|---|---|---|
+| Graph with LTS, foot and car profiles, weekly | met | six routers answer; crew drive times use the car profile |
+| OSM ways and tags, weekly | met | 1.9 million ways. pyosmium, not osm2pgsql (ADR 0010) |
+| HPMS volume, class, posted speed, yearly | waits: regions | volume and class here; posted speed is **regions'** |
+| Overture buildings, quarterly | waits: regions | four regions; kcmetro and pdxvan have none until the refresh in `.team/integration-notes.md` |
+| Places, weekly | waits: regions | the same four |
+| PAD-US, NHD, TIGER, yearly | met | 42 thousand, 738 thousand and 8.5 thousand rows |
+| GTFS, weekly | met | 32 feeds, 9.2 million departures. person: feeds that want a key. None loaded for kcmetro |
+| DEM, canopy | waits: regions | BOS and SF say "no terrain model here" |
+| Sky view factor tiles | changed | ADR 0005; kept as skylines per point in **long** |
+| Weather, air, closures cache | met | forecasts, AirNow and closures in SF's manifest: 173 calls |
+| Profile, notes, curves, roads, habits | met | EDIT and HIST |
+| Strava heatmap | changed | Strava is out |
+
+## 6. Inputs
+
+| Clause | State | Evidence |
+|---|---|---|
+| 6.1 Generate and repair | met | BOS and FIX |
+| 6.1 Address, transit stop, coordinates, loop | met | "24 Beacon Street, Boston, MA"; `stop:Harvard`; SF |
+| 6.1 Date, start time or window | met | REQ took 15:30 from 15:00-17:00 and said why |
+| 6.1 Target distance or range | met | SF: 20-24 km asked, 21.9 km drawn |
+| 6.1 Overrides for one run | met | REQ; nothing saved until `profile keep` |
+| 6.2 FIT files | test | `test_history_readers.py`; my made-up files were GPX |
+| 6.2 Strava zip, Garmin export | met | HIST |
+| 6.2 Strava OAuth | changed | Strava is out |
+| 6.2 Pace by grade, fatigue drift | met | HIST: 2 bins and 3.55% per 10 km |
+| 6.2 HR against pace | test | `test_history.py` |
+| 6.2 Surface and descent sensitivity | met | HIST: descents 0.93x; surface says too few strides off pavement |
+| 6.2 Roads run twice or more | met | HIST: 200 ways, matched on Boston's router with no address given (new here) |
+| 6.2 Start times and walk breaks | met | HIST: usual start 07:30. Walk breaks: `test_run_habits.py` |
+| 6.2 Race, half-distance, 500 m trimmed | met | HIST names the likely race, says "longer than 23 km is extrapolation"; `test_history.py` for the trim |
+| 6.2 Minetti with drift when there is none | met | SF's warnings |
+| 6.3 Profile file: value, weight, provenance, updated | met | `profile show` |
+| 6.3 Every key in the table, with its default | met | `profile show` prints the eleven and pacing; carry is 500 ml, sun 0 / 0 / 22 |
+| 6.3 Sun is not assumed bad; WBGT counts anyway | met | SF: 0% shade, no sun flag. Phoenix golden: WBGT hard on every stretch |
+| 6.3 Overrides do not persist unless kept | met | REQ, then `profile keep` made both `stated` |
+| 6.3 A remark becomes a proposal, confirmed before saving | met | "I don't mind sun when it's cool" proposes and saves nothing without `--save` |
+| 6.3 Stated over inferred | met | HIST with a stated surface leaves it (`test_cli_profile.py`) |
+| 6.3 Inferred only from feedback after a run | **no** | item 1 above |
+| 6.3 Floors: raised, never lowered | met | `profile floor` refuses 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here) |
+| 6.3 Ask in context, at most 3; two at first use | changed | ADR 0067 |
+| 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
+| 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT |
+| 6.4 Locks and pins | met | FIX, EDIT |
+| 6.4 About 3 minutes, caps on calls and tiles | waits: long | caps are in the manifest here (200 calls, 10 tiles, 180 s); keeping to them at length is **long's** |
+| 6.4 The ray-cast coarsens before time runs out | waits: long | `sun_exposure` alone took 154 s on SFSJ |
+| 6.4 Snapshot pins | met | SF's manifest: OSM date, feed versions, graph |
+| 6.4 No route names the pair that failed | met | Boston to a harbour island: names the two points and why |
+
+## 7. Tools
+
+All are on MCP. Those marked CLI have a command of their own; the rest are in every plan.
+
+| Clause | State | Evidence |
+|---|---|---|
+| 7.1 `route` | met | MCP, in the city the points are in (new here: it asked the Bay Area) |
+| 7.1 `alternatives` | waits: long | answers here, but redraws the rest of the line: 5.3 km became 7.2 |
+| 7.1 `elevation_profile` | waits: regions | "no terrain model here" (new here: it said 0 m) |
+| 7.1 `map_match` | met | MCP: 244 of 244 points on a way |
+| 7.1 LTS per way, in the graph | met | `osm_lts.way_lts`, 1.9 million rows |
+| 7.1 Six parameters; surface and hills from the profile | met | the sheet's "Drawn with" line. Neutral until fitted (ADR 0021) |
+| 7.1 Hard excludes | test | `verify_lts_routing.py`, contract tests |
+| 7.1 Weight by position not in the router | met | `core/plan/weighting.py`, used by the loop only |
+| 7.1 Tuning on pairs and known roads | person | `longrun tune` fits; saving is the runner's (ADR 0051) |
+| 7.1 Acceptance metrics | met | on every sheet; `longrun metrics --router` adds the detour ratio (CLI) |
+| 7.2 `segment_hostility` | met | MCP; volume, class, speed surveys (2,034 ways), notes and known roads. Posted speed: **regions** |
+| 7.2 `crossings` | waits: out | answers; misses a crossing of a road the route also runs along, fixed in task 50 |
+| 7.2 `stop_density` | met | MCP |
+| 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person |
+| 7.2 `cue_sheet` | met | MCP: 47 turns, 41 ambiguous, on the BOS course |
+| 7.3 `pacing_model` | met | MCP |
+| 7.4 `sun_exposure` | met | MCP; footprints and heights, no canopy until **regions** |
+| 7.4 `heat_stress` | met | MCP; WBGT from sun, wind and humidity (ADR 0074) |
+| 7.4 `microclimate`, several points | met | MCP; NWS first |
+| 7.4 `air_quality` | met | MCP; AirNow and Open-Meteo. PurpleAir: person |
+| 7.4 `lighting` | met | MCP; BOS has unlit distance and minutes in the dark |
+| 7.5 `services_along` | met | MCP and CLI: every kind, "in Boston Common" for park fountains |
+| 7.5 `resupply_schedule` | met | MCP; SF: 42 min without water, 420 ml |
+| 7.6 `closures`, four tiers, per jurisdiction | met | SF flags tier-3 street permits; BOS names seven places whose closures nobody could check |
+| 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. Tides: `test_scorer_access.py` |
+| 7.6 `legality` | met | MCP. It called a clean course private until this task: see below |
+| 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and fire warnings |
+| 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston; Kansas City says it has no timetable |
+| 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible |
+| 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router |
+| 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |
+| 7.7 `start_time_optimizer(gpx, date, window)` | met | MCP (new here: it took no window); in a plan with `--start-window` |
+| 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via` |
+| 7.8 `route_diff` | met | MCP and CLI: "1.98-4.91 km (+310 m): crossings -1 soft; ..." |
+| 7.8 `distance_markers` | met | MCP: miles with times |
+| 7.8 `refresh_plan` | met | MCP, CLI, API; same hour keeps its reason (new here). No `--date` needed in **long** |
+| 7.8 `place_notes` | met | a note on a way near BOS reached the next re-score |
+| 7.8 `export` GPX, FIT, TCX | met | CLI, MCP, API: all written, FIT read back with `fitdecode` |
+| 7.9 `gpx_read`, `gpx_write` | met | MCP |
+| 7.9 `gpx_verify` | met | MCP; its checks follow |
+| 1 valid, 2 near a way, 3 no gaps | met | BOS passes |
+| 4 heights agree with the ground | waits: regions | skipped here for want of a terrain model |
+| 5 nothing illegal | met | BOS passes, and its bare GPX now does too |
+| 6 no active closure | waits: out | skipped with a reason; when it may pass is ADR 0090 in **out** |
+| 7 distance | met | SF passes |
+| 8 no dangerous crossing | met | BOS fails it, by name, at 1.63 km |
+| 9 time limits | met | see 6.4 |
+| 10 locks unchanged | met | FIX with two locks |
+| 7.9 `imagery_tile`, about 10 a plan | met | MCP: a USGS tile; cap of 10 in the manifest |
+| 7.9 `render` | waits: out | says it is not built here |
+| 7.10 Plug-in modules by jurisdiction, kind, tier | met | `longrun adapter-coverage` |
+| 7.10 Boundaries to jurisdictions to adapters | met | BOS names Boston, Cambridge and the reservation |
+| 7.10 Nothing there: search and read, at most 0.5 | person | ADR 0080; `test_plan_search.py`. Needs a key |
+| 7.10 A good reading becomes a draft adapter | test | `longrun promote-adapter`; `test_promote.py` |
+
+## 8. The loop
+
+| Clause | State | Evidence |
+|---|---|---|
+| 8.1 step 1 parse | person | `kc-say` replayed; form, flags and request file need no model |
+| 8.1 step 2 history, profile, notes | met | HIST, EDIT |
+| 8.1 steps 3-5 draw, pace, score | met | BOS, FIX |
+| 8.1 step 6 alternatives, locks, 5 rounds | met | BOS and FIX tried several stretches each. Longer lines get their rounds in **long** |
+| 8.1 step 6 conflicts put to the user | changed | ADR 0067 |
+| 8.1 step 7 sweep before the last round | met | REQ |
+| 8.1 step 8 imagery | person | `agent/loop.py::_spot_check`; the manifest says it was skipped |
+| 8.1 step 9 verify and go back | met | the loop picks a failing check's stretch (`test_loop.py`) |
+| 8.1 step 10 outputs | met | section 9 |
+| 8.2 1.0 to 40%, then up to 2.0; heat to 1.5; not legality | test | `test_arbitrate.py` |
+| 8.2 Settles in 2-3 rounds | **no** | item 3 above |
+| 8.3 Hostility, dry gap, heat, grade, daylight, time | met | codes seen in BOS, SF and the goldens; floors in `preferences/floors.py` |
+| 8.3 Crossings | person | item 5 above |
+| 8.3 Hazards hard | changed | item 4 above |
+| 8.4 By tier, then a weighted sum | test | `test_arbitrate.py` |
+| 8.4 Never silent, one line on the trade | met | "kept original over alternative 1", with the length and the flags it would have cost (new here: it said "within 0.15") |
+| 8.4 What is left is always listed | met | every sheet |
+
+## 9. Outputs
+
+| Clause | State | Evidence |
+|---|---|---|
+| GPX with track and every kind of waypoint | met | SF: water, toilets, food, bailouts, crew, medical, hazards, markers. No locked gate was on it |
+| FIT course and TCX | waits: out | written here, but the 200-point limit drops 4 of 23 water points and every marker on SF. **out** rewrote the choice |
+| Sheet as markdown | met | SF |
+| Sheet as one HTML file with an embedded map | waits: out | here it is a drawn SVG; MapLibre is in **out** |
+| Distance, gain, duration, finish | met | SF; gain needs **regions** |
+| Elevation profile and grades | waits: regions | "No elevation data was sampled" |
+| Worst N and what was tried | met | BOS |
+| Water and toilet gaps, carry | met | SF |
+| Sun, heat by hour, daylight | met | SF, BOS |
+| Start-time table | met | SF, REQ |
+| Trade-offs in one line | met | BOS |
+| Bailout and crew points with times | met | SF, BOS |
+| Cue sheet | met | SF. 412 of 455 turns of SFSJ are "unnamed way"; **long** names most from the street beside them |
+| Coverage, with confidence | met | SF |
+| Warnings | met | SF: pacing, heights, sidewalks, who was not asked |
+| Manifest | met | SF |
+| Stored plan for later refresh and diff | met | EDIT |
+
+## 10. Interfaces
+
+| Clause | State | Evidence |
+|---|---|---|
+| 10.1 `plan request.yaml` | met | REQ |
+| 10.1 `repair route.gpx` | met | FIX |
+| 10.1 `build-region poly.geojson` | waits: regions | run to the end there on Columbia, Missouri |
+| 10.1 `refresh plan.json` | waits: long | wants `--date` here |
+| 10.1 `export plan.json --fit` | met | EDIT; a course needs `--out` |
+| 10.1 Goldens run through the CLI | met | SUITE |
+| 10.2 "use B for segment 14" | met | `longrun chat`: "replaces km 0.44 to 0.87 (+88 m), locks it" |
+| 10.2 "avoid Foothill Expressway" | met | the same with "Longfellow Bridge" and `--yes` drew 5.8 km without it |
+| 10.2 "I don't mind sun when it's cool" | met | 6.3 above |
+| 10.2 From an MCP client | met | `read_reply`, `edit_plan`, `explain_plan`, `profile_say`. Other wordings need a model: person |
+| 10.3 Map, flags by tier, dashed alternatives, markers, overlays | met | GEST: `layers`, `choose`, `select` |
+| 10.3 Choose, drag, lock, draw an area; only what is affected re-runs | met | GEST: `edits`, `drag`, `choose` |
+| 10.3 Timeline, all series, scrubbing | met | GEST: `timeline`, `layers` |
+| 10.3 Start slider | met | GEST: `drag`; API moved a start in 39 s |
+| 10.3 Preference panel | met | GEST: `library` |
+| 10.3 Chat beside the map | met | GEST: `library`; API answered "why is segment 123 flagged" |
+| 10.3 Plan list, refresh, diff, exports | met | GEST: `library` |
+| 10.3 Region status | met | GEST: `library`; API. It says "not built on this machine" where the manifest is another checkout's |
+| 10.3 The plan schema is the contract | met | GEST: `contract`. A write with a field nobody knows is refused (new here: a misspelled `arrive_by` was dropped) |
+
+## 11. Testing
+
+| Clause | State | Evidence |
+|---|---|---|
+| Goldens through the CLI, no model | met | ten of them |
+| Adapter contract tests on recordings | met | `tests/contract` |
+| "Would you run this" labels | person | `tests/eval/cases` has five labels, none by a person. Pairs are in `tests/eval/pairs` |
+| Boston, Phoenix, Ozarks, Kansas City state line, Bay Area | met | a golden each. A live plan in each is in **regions'** `results/8.md` |
+
+## 12. Known limits
+
+| Clause | State | Evidence |
+|---|---|---|
+| Missing tags are unknown, and reported | met | SF: "Sidewalk data is missing on 0.5 of 21.9 km (2%) ... unknown, not safe" |
+| Local streets default to low volume | met | with no volume, a residential street is LTS 1 and a tertiary 2, at confidence 0.55 (`lts_from_tags`); `test_scorers_lts_extra.py` |
+| Unchecked closures reported | met | BOS |
+| Extrapolated pace labelled | met | SF, HIST |
+| Imagery only as a capped check | test | advisory, changes no flag |
+
+## 13. Regions
+
+Steps 1 to 5 wait for **regions**, whose `results/8.md` has the runs. `region-status` and `region-init` are here.
+
+| Clause | State | Evidence |
+|---|---|---|
+| California-only code lives in adapters | met | checked by reading every module for place names, coordinates and state codes, not by a text search only. The form opened on San Francisco with a fixed date, three messages named `bayarea`, and departures read one region's feed. All fixed. `test_jurisdiction_code_stays_in_adapters.py` holds it. Credits naming a Californian agency remain in `attribution.py` |
+
+## 14. Licensing
+
+| Clause | State | Evidence |
+|---|---|---|
+| ODbL for OSM, the LTS table and graphs | met | README "Licensing"; first line of every sheet's attribution |
+| Overture by theme, recorded | met | SF's sheet names each theme's licence |
+| Public domain sources, Meta/WRI, AirNow, USGS, Nominatim | met | `core/export/attribution.py`; one line per source used |
+| PurpleAir key per user | met | read from the environment only |
+| GTFS recorded per feed | met | ADR 0066 |
+| Strava and Garmin exports stay local | met | 3.7 |
+| README says which outputs are ODbL, and where credit is shown | met | README; API `/attribution`; the page's panel |
+
+## Found wrong while trying, and fixed
+
+* **A supplied GPX was read on the wrong street for a fifth to a third of its length.** At a junction every
+  way that meets there is equally near, and the lowest id won. Of four lines our own routers drew, 67% to 81%
+  was read on the way it was drawn on; now 100%. With 4 m of made-up GPS noise it was 55% to 66% and is 85% to
+  92%. A clean Boston course was flagged private and rerouted off itself. Five goldens moved.
+* `route`, `alternatives`, `map_match` and `cue_sheet` asked the Bay Area's router whatever the city.
+* Asking for alternatives to a loop lost the plan.
+* The rows marked "new here" above.

@@ -12,7 +12,7 @@ knows the sun and the wind, and this is still where hard heat flags have to appe
 
 | | |
 |---|---|
-| segments above the 30 °C hard floor | **97 of 97** |
+| segments above the 30 °C hard floor | **91 of 91** |
 | max WBGT | 33.7 °C (the old approximation said 33.2) |
 | shaded fraction | **0.000** |
 | mean sky view factor | 0.999 |
@@ -55,7 +55,7 @@ has to survive.
 
 Unlike the other two, this route came out of `GraphHopperRouter` rather than being drawn by
 hand. It is on the graph by construction, so `check_2 on_network` **passes** here where
-`bay-urban`'s hand-interpolated waterfront fails it with 64 offenders — and all 97 segments
+`bay-urban`'s hand-interpolated waterfront fails it with 64 offenders — and all 91 segments
 match a way, against `bay-urban`'s 62%. A golden that exercises heat should not also be
 fighting its own geometry.
 
