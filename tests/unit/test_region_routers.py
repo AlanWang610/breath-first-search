@@ -301,7 +301,7 @@ class TestWhatWouldGetItARegion:
 
 class TestTheBuiltRegionsHoldTheScopesDistances:
     """Scope 1 promises 20 to 100 km. Portland's box was 24 km corner to corner and refused
-    Gresham, and Kansas City's refused Olathe (ADR 0122)."""
+    Gresham, Kansas City's refused Olathe, and Boston's was 15 km (ADR 0122)."""
 
     @pytest.mark.parametrize(
         ("region", "start", "finish"),
@@ -312,6 +312,10 @@ class TestTheBuiltRegionsHoldTheScopesDistances:
             ("kcmetro", (39.0849, -94.5842), (38.8839, -94.8189)),  # Union Station to Olathe
             ("kcmetro", (38.8108, -94.9272), (39.2461, -94.4191)),  # Gardner to Liberty
             ("kcmetro", (38.9145, -94.3760), (39.0911, -94.4155)),  # Lee's Summit, Independence
+            ("boston", (42.2297, -71.5178), (42.3499, -71.0790)),  # the marathon's line
+            ("boston", (42.2297, -71.5178), (42.5224, -70.8955)),  # Hopkinton to Salem
+            ("boston", (42.4849, -71.2770), (42.2085, -71.0965)),  # Bedford to the Blue Hills
+            ("boston", (42.4600, -71.0930), (42.5000, -70.8578)),  # the Fells to Marblehead
         ],
     )
     def test_both_ends_are_in_one_region(
