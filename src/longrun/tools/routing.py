@@ -10,7 +10,6 @@ from __future__ import annotations
 import tempfile
 from bisect import bisect_right
 from dataclasses import replace
-from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -285,6 +284,7 @@ def _staying_off(
     from longrun.core.models.request import PlanRequest
     from longrun.core.models.routing import RoutingPolicy
     from longrun.core.plan.avoided import policy_for
+    from longrun.runtime import today_at
     from longrun.tools.base import scoring_context
 
     if path.lower().endswith(".json"):
@@ -292,7 +292,8 @@ def _staying_off(
         line, request = plan.route, plan.request
         settings = replace(settings, snapshot=plan.manifest.snapshot.model_copy(deep=True))
     else:
-        line, request = read_route(path), PlanRequest(mode="repair", date=date.today())
+        line = read_route(path)
+        request = PlanRequest(mode="repair", date=today_at(line.points[0]))
     request = request.model_copy(update={"avoid_names": [*request.avoid_names, *names]})
     if not request.avoid_names:
         return line, request, RoutingPolicy(avoid_polygons=list(request.avoid_polygons))

@@ -139,6 +139,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.agent.profile_updates import read_words
         from longrun.core.preferences.feedback import Account, plan_as_run, read, spoken, tell
         from longrun.core.preferences.remarks import load_remarks
+        from longrun.runtime import today_at
 
         try:
             plan = load_plan(Path(plan_path))
@@ -163,7 +164,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             if account == Account():
                 return {"name": "feedback", "checked": True, "saved": False, "said_before": before}
             then = plan_as_run(Path(plan_path), ran_on)
-            told = tell(read(then, account, today=date.today()), save=confirmed)
+            told = tell(read(then, account, today=today_at(plan.route.points[0])), save=confirmed)
         except (OSError, ValueError) as exc:
             return unavailable("feedback", str(exc))
         out: dict[str, Any] = {
@@ -178,7 +179,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         }
         if words:
             # A change read from words is stated, so it is `profile_set`'s to save.
-            found = read_words(words, on=date.today())
+            found = read_words(words, on=today_at(plan.route.points[0]))
             out["proposed"] = found.proposal or None
             out["words"] = found.reason
         return out

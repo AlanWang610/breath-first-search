@@ -21,7 +21,7 @@ import typer
 import yaml
 
 if TYPE_CHECKING:  # pragma: no cover
-    from longrun.core.models.geometry import LatLon
+    from longrun.core.models.geometry import LatLon, RoutePoint
     from longrun.core.models.plan import Plan
     from longrun.core.models.profile import PreferenceProfile
 
@@ -237,22 +237,29 @@ def add(
     profile_path: Path | None = _BESIDE,
 ) -> None:
     """Write a note about a way or an area. Hostility reads it on every plan."""
+    from longrun.core.preferences.feedback import place_on_plan
     from longrun.core.preferences.standing import add_note, standing_dir
+    from longrun.runtime import today_at
 
     given = [way is not None, at is not None, area is not None, plan_path is not None]
     if sum(given) != 1 or (plan_path is None) != (km is None):
         typer.echo("error: say where: one of --way, --at, --area, or --plan with --km", err=True)
         raise typer.Exit(code=2)
     where: dict[str, Any] = {"effect": effect, "severity": severity}
+    place: LatLon | RoutePoint | None = None
     if plan_path is not None and km is not None:
-        where.update(_on_plan(plan_path, km * 1000.0))
+        plan = _read_plan(plan_path)
+        place = plan.route.points[0]
+        with _refusals():
+            where.update(place_on_plan(plan, km * 1000.0))
     elif way is not None:
         where["way_id"] = way
     else:
         where["area"] = [_point(text) for text in (at or area or "").split()]
         where["radius_m"] = radius
+        place = where["area"][0] if where["area"] else None
     with _refusals():
-        added = add_note(note, on=_today(), directory=standing_dir(profile_path), **where)
+        added = add_note(note, on=today_at(place), directory=standing_dir(profile_path), **where)
     typer.echo(f"{added.id}: {added.note} ({added.effect}, {_where(added)})")
 
 
@@ -293,14 +300,6 @@ def _save(stated: PreferenceProfile, key: str, path: Path | None) -> None:
     said = floor_note(key, getattr(stated, key).value, standing_dir(path))
     if said:
         typer.echo(f"  {said}")
-
-
-def _on_plan(path: Path, at_m: float) -> dict[str, Any]:
-    """The way under a distance on a stored plan, or the spot itself where none is known."""
-    from longrun.core.preferences.feedback import place_on_plan
-
-    with _refusals():
-        return place_on_plan(_read_plan(path), at_m)
 
 
 def _read_plan(path: Path) -> Plan:

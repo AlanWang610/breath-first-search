@@ -131,6 +131,18 @@ def utc_offset_for(
     return utc_offset_from_longitude(lon), "derived from longitude"
 
 
+def local_day(moment: datetime, lat: float, lon: float) -> date:
+    """The day it is at a place at a moment, which carries its zone.
+
+    Not the machine's: a server on UTC is in tomorrow while a runner in California sets off
+    this evening.
+    """
+    zone = _zone(lat, lon)
+    if zone is None:
+        return (moment.astimezone(UTC) + timedelta(hours=utc_offset_from_longitude(lon))).date()
+    return moment.astimezone(zone).date()
+
+
 def _zone(lat: float, lon: float) -> tzinfo | None:
     """The time zone a place keeps, or `None` where nothing knows."""
     try:
@@ -301,6 +313,7 @@ __all__ = [
     "SunEvents",
     "clear_sky",
     "clock_shows",
+    "local_day",
     "solar_positions",
     "sun_events",
     "utc_offset_for",
