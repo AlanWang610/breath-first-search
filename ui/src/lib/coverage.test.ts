@@ -42,6 +42,17 @@ describe("notesOf", () => {
       "City of Shawnee (padus:CITY:20:city-of-shawnee): Shawnee Mission, beside Caenen",
     ]);
   });
+
+  it("dates an answer beside the place it is of, and beside the source where it is of none", () => {
+    const given = "2026-12-25 22:09 UTC";
+    const [placed, whole] = notesOf([
+      entry("closures", true, "state roads only", { jurisdiction: "Lenexa", given }),
+      entry("nws", true, "two of three points", { given }),
+    ]);
+    expect(placed.places).toEqual([`Lenexa, answered ${given}`]);
+    expect(placed.given).toBeUndefined();
+    expect(whole.given).toBe(given);
+  });
 });
 
 describe("groundOf", () => {

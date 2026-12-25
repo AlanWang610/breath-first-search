@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -29,8 +30,12 @@ from longrun.core.plan.refresh import checked_for_request
 from longrun.core.plan.warnings import (
     CHECK_SAID,
     CLOSED_SAID,
+    HEAT_SAID,
+    OFFLINE_SAID,
+    SHUT_SAID,
     SKIPPED_SAID,
     STOPPED_SAID,
+    closed_first,
     explicit_warnings,
     failed_checks,
     of_the_checks,
@@ -203,6 +208,15 @@ def test_closed_ground_is_said_once_with_the_places() -> None:
     assert len(of_the_checks(report, SEGMENTS, ["Something else."])) == 3
     plan = _plan(warnings=[f"{CLOSED_SAID} Motorway."], verify=report)
     assert with_failed_checks(plan).warnings == [f"{CLOSED_SAID} Motorway.", short]
+
+
+def test_what_changes_whether_to_run_at_all_comes_first_on_every_surface() -> None:
+    order = [OFFLINE_SAID, CLOSED_SAID, SHUT_SAID, HEAT_SAID, CHECK_SAID]
+    assert closed_first(["Sidewalk data", *reversed(order)]) == [*order, "Sidewalk data"]
+    # The page picks them out by the same words.
+    page = Path(__file__).parents[2] / "ui" / "src" / "components" / "Panels.tsx"
+    text = page.read_text(encoding="utf-8")
+    assert all(f'"{said}' in text for said in order)
 
 
 def test_the_checks_nobody_could_make_are_one_warning() -> None:
