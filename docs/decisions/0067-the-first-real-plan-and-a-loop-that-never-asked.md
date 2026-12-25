@@ -179,5 +179,47 @@ name given with one still means that stretch. A name that matches nothing but st
 name ("El Camino") is completed, and the plan says what it was taken for. The same run now has no
 metre within 30 m of the street, at 82.5 km.
 
-An avoided street still cannot be crossed: its area is multiplied by zero. Palo Alto station to
-Stanford, 2.1 km across El Camino, becomes 10.9 km with it avoided, and the sheet does not say why.
+## Addendum, 2026-12-25: an avoided street can be crossed
+
+Closing the whole strip shut the crossings with it. Palo Alto station to Stanford, 2.1 km across
+El Camino, became 10.9 km, and the sheet did not say why. "Stay off El Camino" is about running
+along it; nobody means that a run may not cross the road.
+
+GraphHopper closes an edge that touches the area anywhere, so the area need not cover a street to
+close it. Each piece of way within 20 m of the street, between one junction and the next, is now
+sorted, and only a small shape on the piece itself goes to the router (`core/routing/street_block`):
+
+- **Closed:** the street's own pieces, and what runs beside it for 30 m or more, such as its
+  sidewalks and the other carriageway.
+- **Twenty times dear:** a piece under 30 m along the street, near a junction with ways on both
+  sides. A crossing is often staggered and needs those metres; no line wants them twice.
+- **Open:** everything that crosses, over a bridge, under one or at grade.
+
+A place that is not a street, and a polygon the runner drew, are closed whole as before.
+
+Random trips of a kilometre or more near each street, drawn on the live graphs without the avoid,
+with the strip and with the pieces:
+
+| Street | Trips | Mean length over the open line, strip | Pieces | Worst, strip | Pieces | Longest run along it, open | Pieces |
+|---|---|---|---|---|---|---|---|
+| El Camino Real, Bay Area | 40 | 3.35 | 1.03 | 8.8 | 1.58 | 688 m | 10 m |
+| Ward Parkway, Kansas City | 60 | 2.15 | 1.03 | 8.6 | 1.69 | 1,681 m | 43 m |
+| Massachusetts Avenue, Boston | 30 | 2.57 | 1.07 | 14.5 | 1.78 | 900 m | 6 m |
+| Hawthorne Boulevard, Portland | 60 | 1.87 | 1.01 | 10.6 | 1.14 | 725 m | 15 m |
+
+Palo Alto to Stanford is 2.1 km again. San Francisco to San Jose is 82.8 km, crosses El Camino four
+times and runs along none of it.
+
+**A start on the avoided street.** One Kansas City trip begins on a path that joins nothing but
+Ward Parkway, and had no line at all. When no line exists, the named streets are made twenty times
+dear instead of closed and the plan says so. A detour may then not put more metres on the street
+than the line it replaces.
+
+**What the sheet says.** How many metres of the route run along an avoided street and from which
+kilometre, counting stretches of 30 m or more. And, when avoiding it made the router's line longer
+than the runner's detour tolerance, both lengths. That takes one more router call a plan, and none
+for a run of an asked-for length, which is as long as it was asked to be either way.
+
+A route's cache key holds the area, so plans with a named avoid ask the router again. No other key
+changed. Of the goldens only `kc-say` has one; its cassette was recorded again and its plan is the
+same.
