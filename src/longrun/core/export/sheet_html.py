@@ -311,14 +311,14 @@ def passed_over(plan: Plan) -> list[dict[str, Any]]:
     """Every line the loop passed over, named as "What was tried" names it."""
     return [
         {
-            "name": f"{each.round}{option.option}",
+            "name": f"{at}{option.option}",
             "points": [[round(lon, 6), round(lat, 6)] for lat, lon in option.points],
             "text": (
-                f"{each.round}{option.option}, not taken: {option.length_delta_m:+.0f} m; "
+                f"{at}{option.option}, not taken: {option.length_delta_m:+.0f} m; "
                 + option.difference
             ),
         }
-        for each in plan.attempts
+        for at, each in enumerate(plan.attempts, 1)
         for option in each.options
         if len(option.points) > 1
     ]

@@ -29,7 +29,14 @@ from longrun.core.models.plan import Plan, SnapshotPins
 from longrun.core.plan.lengths import LONGER_SAID, OFF_TARGET_SAID, SHORTER_SAID, TOO_LONG_SAID
 from longrun.core.plan.unverified import sentences, unverified_in
 from longrun.core.plan.versions import store_plan
-from longrun.core.plan.warnings import closed_to_runners, heat_unread, kept_line, private_ends
+from longrun.core.plan.warnings import (
+    PAST_SAID,
+    closed_to_runners,
+    heat_unread,
+    kept_line,
+    no_turns,
+    private_ends,
+)
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
@@ -195,10 +202,13 @@ def repair(
 
 
 def say_closed(plan: Plan) -> None:
-    """Closed ground on the line, for every command that leaves a plan to run by."""
+    """Closed ground, a day that is over and a missing turn list, for every command that leaves
+    a plan to run by."""
     said = [
+        *(each for each in plan.warnings if each.startswith(PAST_SAID)),
         *closed_to_runners(plan.results, plan.segments),
         *private_ends(plan.results, plan.segments),
+        *no_turns(plan.cues),
     ]
     for line in said:
         typer.echo(f"warning: {line}", err=True)
@@ -213,7 +223,8 @@ def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Pla
     plan, pad = outcome.plan, outcome.scratchpad
     assert plan is not None
     if rounds > 0:
-        typer.echo(f"loop: {pad.round} round(s), status {pad.status}", err=out is None)
+        tried = f"{len(plan.attempts)} stretch(es) tried, {pad.round} rerouted"
+        typer.echo(f"loop: {tried}, status {pad.status}", err=out is None)
     if plan.start_choice is not None:
         chose = plan.start_choice
         when = "%H:%M" if chose.start.date() == plan.request.date else "%Y-%m-%d %H:%M"

@@ -213,6 +213,7 @@ def _run(
         "finish": made.etas[-1].isoformat(timespec="minutes") if made.etas else None,
         "start_reason": made.start_choice.reason if made.start_choice else None,
         "rounds": pad.round,
+        "tries": len(made.attempts),
         "flags": [
             {
                 "scorer": flag.scorer,
