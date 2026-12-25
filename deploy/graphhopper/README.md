@@ -18,6 +18,7 @@ config-bayarea-lts.yml       the same + the custom `lts` encoded value  <- the r
 config-bayarea-fallback.yml  decision 0001's escape hatch: LTS smuggled into `track_type`,
                              no custom Java anywhere
 (`longrun router-serve`)      start the server (stock jar; --config overrides the region's)
+start.sh                     every region's router as a user service; run from a copy in data/routers/
 (`longrun router-import`)     build a graph containing `lts` (needs the wrapper)
 (`longrun router-jar`)        fetch graphhopper-web-11.0.jar, checked against its sha1
 lts-wrapper/                 small Maven module: the custom ImportRegistry, and the region's own
