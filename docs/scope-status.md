@@ -59,6 +59,7 @@ date; `longrun build-region NAME --refresh SOURCE` renews it.
 | When | What |
 |---|---|
 | 31 December to 15 January | the calendars of nine Bay Area feeds end: Vine 31 December, Commute.org 1 January, Capitol Corridor 3, County Connection and Golden Gate Transit 9, Marin Transit and VTA 10, Mission Bay TMA 12, SFMTA 15. After its day a plan says it has no times from that agency |
+| 31 December and 15 January | Johnson County Transit, Kansas City: eight of its nine routes end on the first day and the ninth on the second. No newer file was out on 25 December; `build-region kcmetro --refresh gtfs` in the first days of January |
 | from 1 January | OpenStreetMap is over a week old in every region, and with it levels and graphs (`osm`, then the graph) |
 | from 2 January | feeds and places are over a week old (`gtfs`, `places`) |
 | until 3 and 11 January | Kansas City's bus calendar begins 3 January and BART's 11 January. A plan before that has no times from them, and says so |
@@ -124,7 +125,7 @@ Respected: no navigation, lodging, training plan, sharing, watch app or push to 
 | 4.2 Pauses and `needs_input` | changed | ADR 0067: the planner never asks. It settles a close call and says so |
 | 4.3 Custom models, areas, matching, elevation | met | MCP `route`, `alternatives`, `map_match`; the graphs carry heights, so hills can be avoided |
 | 4.4 GraphHopper in Docker per region | partly | one router per region from the jar, all six answering; in Docker never started, item 5 above |
-| 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 4.3 million buildings |
+| 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 5.4 million buildings |
 | 4.4 Rasters as COGs, windowed | met | terrain and canopy staged for the six regions (ADR 0089). LIVE: every plan has heights and check 4 passes in all twelve |
 | 4.4 Region build as idempotent steps with a manifest | met | `build-region` from a bare polygon, run to the end on Columbia, Missouri |
 | 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went. Changes to one plan take turns: `test_api_turns.py` |
@@ -340,7 +341,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 
 | Clause | State | Evidence |
 |---|---|---|
-| Steps 1 to 5, from a polygon to a region that plans | met | `region-init` stood up Portland; `build-region` ran to the end on Columbia, Missouri. `region-status` lists what each holds, how old it is and who can be asked: closures have an adapter for 187 of the Bay Area's 187 jurisdictions, 23 of Boston's 23, 54 of Phoenix's 54, 9 of the Ozarks' 9, 51 of Kansas City's 56 and 14 of Portland's 27 |
+| Steps 1 to 5, from a polygon to a region that plans | met | `region-init` stood up Portland; `build-region` ran to the end on Columbia, Missouri. `region-status` lists what each holds, how old it is and who can be asked: closures have an adapter for 187 of the Bay Area's 187 jurisdictions, 23 of Boston's 23, 54 of Phoenix's 54, 9 of the Ozarks' 9, 83 of Kansas City's 94 and 82 of Portland's 101 |
 | California-only code lives in adapters | met | checked by reading every module for place names, coordinates and state codes, not by a text search only. The form opened on San Francisco with a fixed date, three messages named `bayarea`, and departures read one region's feed. All fixed. `test_jurisdiction_code_stays_in_adapters.py` holds it. Credits naming a Californian agency remain in `attribution.py` |
 
 ## 14. Licensing

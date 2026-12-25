@@ -80,8 +80,6 @@ _KC = {
     # Outside the region until it was widened (ADR 0122).
     "gardner": "38.8108,-94.9272",
     "olathe": "38.8839,-94.8189",
-    "leessummit": "38.9145,-94.3760",
-    "bluesprings": "39.0170,-94.2816",
     "liberty": "39.2461,-94.4191",
 }
 _PDX = {
@@ -121,7 +119,7 @@ RUNS: dict[str, Run] = {
     "kc-40-far": Run("kcmetro", 40, _kc("olathe", "northkc")),
     "kc-60-far": Run("kcmetro", 60, _kc("olathe", "liberty")),
     "kc-80-far": Run("kcmetro", 80, _kc("gardner", "liberty")),
-    "kc-100-far": Run("kcmetro", 100, _kc("gardner", "leessummit", "bluesprings", "liberty")),
+    "kc-100-far": Run("kcmetro", 100, _kc("gardner", "indep", "liberty")),
     "kc-20-loop": Run("kcmetro", 20, _loop(_KC["leawood"], 20)),
     "kc-32-loop": Run("kcmetro", 32, _loop(_KC["westwood"], 32)),
     "kc-50-loop": Run("kcmetro", 50, _loop(_KC["westwood"], 50)),
@@ -134,8 +132,8 @@ RUNS: dict[str, Run] = {
     ),
     "pdx-50-far": Run("pdxvan", 50, _pdx("hillsboro", "gresham")),
     "pdx-60-far": Run("pdxvan", 60, _pdx("oregoncity", "battleground")),
-    "pdx-80-far": Run("pdxvan", 80, _pdx("hillsboro", "oregoncity", "gresham", "vanc")),
-    "pdx-100-far": Run("pdxvan", 100, _pdx("hillsboro", "oregoncity", "gresham", "battleground")),
+    "pdx-80-far": Run("pdxvan", 80, _pdx("hillsboro", "gresham", "vanc")),
+    "pdx-100-far": Run("pdxvan", 100, _pdx("hillsboro", "oregoncity", "gresham", "vanc")),
     "pdx-20-loop": Run("pdxvan", 20, _loop(_PDX["psq"], 20)),
     "pdx-32-loop": Run("pdxvan", 32, _loop(_PDX["psq"], 32)),
     "pdx-50-loop": Run("pdxvan", 50, _loop(_PDX["psq"], 50)),
