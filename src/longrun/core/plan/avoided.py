@@ -7,6 +7,7 @@ staying off it is why the line is three kilometres longer than they expected.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -28,6 +29,10 @@ if TYPE_CHECKING:  # pragma: no cover
 #: How far from the street's centreline its own sidewalk can be. A little more than what is
 #: closed, so what the closing missed is still seen.
 BESIDE_M = 25.0
+
+#: Steps along the street less than this apart are one stretch of it: a curb ramp, the kink of
+#: a driveway, the crosswalk of a side street that the line follows askew.
+JOINED_M = 10.0
 
 #: How the second statement starts, which is how a refresh knows the one it carries over.
 COST_SAID = "Staying off "
@@ -87,10 +92,16 @@ def _runs(route: Route, street: Any) -> list[tuple[float, float]]:
     # The route's own metres, which the plan's kilometres are.
     starts = starts * route.length_m / max(float(lengths.sum()), 1.0)
     edges = np.flatnonzero(np.diff(np.r_[False, steps.parallel, False].astype(np.int8)))
-    runs = [
-        (float(starts[a]), float(lengths[a:b].sum()))
-        for a, b in zip(edges[::2], edges[1::2], strict=True)
-    ]
+    runs: list[tuple[float, float]] = []
+    ended = -math.inf
+    for a, b in zip(edges[::2], edges[1::2], strict=True):
+        length = float(lengths[a:b].sum())
+        if starts[a] - ended <= JOINED_M:
+            at, before = runs.pop()
+            runs.append((at, before + float(starts[a] - ended) + length))
+        else:
+            runs.append((float(starts[a]), length))
+        ended = float(starts[a]) + length
     return [(at, length) for at, length in runs if length >= RUN_M]
 
 

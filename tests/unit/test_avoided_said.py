@@ -60,6 +60,26 @@ def test_crossing_it_or_passing_near_it_is_not(
     assert along_avoided(_route(*line), ["Main Street"], layers) == []
 
 
+def test_a_kink_does_not_take_metres_off_what_is_said(layers: FileLayerStore) -> None:
+    """The sheet said 592 m beside West Burnside where PostGIS measured 810: a curb ramp ended a
+    run, and what was left of it under 30 m was dropped."""
+    jogs = [(200 + 26 * i + dx, 12 + 6 * (i % 2)) for i in range(8) for dx in (0, 25)]
+    route = _route((200, 500), *jogs, (jogs[-1][0], -300))
+
+    [said] = along_avoided(route, ["Main Street"], layers)
+
+    assert said.endswith("from km 0.5.")
+    assert 200 <= float(said.split(" m of")[0]) <= 260
+
+
+def test_two_stretches_apart_are_two(layers: FileLayerStore) -> None:
+    route = _route((200, 200), (200, 12), (250, 12), (250, 100), (400, 100), (400, 12), (480, 12))
+
+    [said] = along_avoided(route, ["Main Street"], layers)
+
+    assert said.endswith("from km 0.2, 0.6.")
+
+
 def test_no_layer_and_no_such_street_say_nothing(layers: FileLayerStore, tmp_path: Path) -> None:
     route = _route((0, 0), (500, 0))
 
