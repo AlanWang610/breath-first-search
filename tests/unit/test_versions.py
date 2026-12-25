@@ -93,3 +93,28 @@ def test_no_command_that_plans_writes_over_a_stored_plan_by_itself() -> None:
     for module in ("edit", "metrics", "plan", "refresh", "repair"):
         text = (Path(longrun.cli.__file__).parent / f"{module}.py").read_text(encoding="utf-8")
         assert "model_dump_json" not in text, f"cli/{module}.py writes a plan past store_plan"
+
+
+def test_a_plan_is_never_read_half_written(tmp_path: Path) -> None:
+    """The file was emptied and then written, and a request between the two read no plan."""
+    import threading
+
+    target = tmp_path / "plan.json"
+    plans = [_plan(), _plan().model_copy(update={"warnings": ["x" * 2_000_000]})]
+    store_plan(plans[0], target)
+    stop, bad = threading.Event(), []
+
+    def read() -> None:
+        while not stop.is_set():
+            text = target.read_text(encoding="utf-8")
+            if not text.endswith("}"):
+                bad.append(len(text))
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    for turn in range(30):
+        store_plan(plans[turn % 2], target)
+    stop.set()
+    reader.join()
+    assert bad == []
+    assert [p.name for p in tmp_path.iterdir() if p.is_file()] == ["plan.json"]

@@ -17,6 +17,9 @@ when it stopped being the current plan.
 
 from __future__ import annotations
 
+import os
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -72,8 +75,29 @@ def store_plan(plan: Plan, path: Path) -> Path:
         for old in numbers[: max(0, len(numbers) + 1 - KEEP)]:
             (directory / f"{old:04d}.json").unlink(missing_ok=True)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="")
+    _replace(path, text.encode("utf-8"))
     return path
+
+
+def _replace(path: Path, data: bytes) -> None:
+    """Put `data` at `path` in one step, so that nobody reads half of a plan.
+
+    A file opened for writing is empty until it is written, and a request that arrived in that
+    moment was told the stored plan is not JSON. Windows will not replace a file somebody has
+    open, and a reader has it for milliseconds, so it is asked again before it is an error.
+    """
+    beside = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.part")
+    beside.write_bytes(data)
+    try:
+        for wait_s in (0.02, 0.05, 0.1, 0.2, 0.5):
+            try:
+                os.replace(beside, path)
+                return
+            except PermissionError:
+                time.sleep(wait_s)
+        os.replace(beside, path)
+    finally:
+        beside.unlink(missing_ok=True)
 
 
 def store_rescored(refreshed: Refreshed, path: Path) -> Path:

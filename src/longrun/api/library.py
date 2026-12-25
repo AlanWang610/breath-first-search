@@ -84,8 +84,8 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
             raise HTTPException(status_code=404, detail=f"no stored plan {plan_id!r}")
         return path
 
-    def _started(plan_id: str, work: Any) -> JobView:
-        job_id = jobs.submit(work)
+    def _started(plan_id: str, path: Path, work: Any) -> JobView:
+        job_id = jobs.submit(work, changes=str(path))
         return JobView(job_id=job_id, status=jobs.status(job_id), plan_id=plan_id)
 
     # --- the preference panel -------------------------------------------------------
@@ -122,7 +122,7 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
     async def refresh_plan(plan_id: str, asked: RefreshRequest) -> JobView:
         """Re-score a stored plan for a day, keeping its line."""
         path = _stored_at(plan_id)
-        return _started(plan_id, lambda report: _refresh(path, plan_id, asked, report))
+        return _started(plan_id, path, lambda report: _refresh(path, plan_id, asked, report))
 
     @app.get("/api/plans/{plan_id}/versions")
     async def read_versions(plan_id: str) -> list[VersionView]:
@@ -202,7 +202,7 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
                 status_code=422, detail="a preference is saved to the profile, not to a plan"
             )
         path = _stored_at(plan_id)
-        return _started(plan_id, lambda report: _act(path, plan_id, proposal, report))
+        return _started(plan_id, path, lambda report: _act(path, plan_id, proposal, report))
 
 
 def _kept_at(plans: Path, plan_id: str) -> Path:
