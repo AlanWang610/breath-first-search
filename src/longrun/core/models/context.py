@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -64,6 +64,10 @@ class DeadlineExceeded(BudgetExceeded):
     A subclass so that everything catching `BudgetExceeded` still does, and so a feed cut
     off mid-stream by the clock can be told from one that refused to answer.
     """
+
+
+#: What a budget holds, beside its counts, that is about the line being scored.
+_OF_ONE_LINE = frozenset({"held_s", "reserve_s", "hung_until_s", "started_at"})
 
 
 @dataclass
@@ -155,6 +159,19 @@ class Budget:
         if self.latency_budget_s is None:
             return math.inf
         return max(0.0, self.latency_budget_s - self.reserve_s - self.elapsed_s)
+
+    def restart(self) -> None:
+        """Begin the clock and the counts again, for the next line scored in one context.
+
+        What was learned of the services is kept: one that hung for the last line is not waited
+        for again, and the weather is asked for where it was.
+        """
+        fresh = Budget()
+        for each in fields(self):
+            if each.name.endswith("_used") or each.name in _OF_ONE_LINE:
+                setattr(self, each.name, getattr(fresh, each.name))
+        # Emptied where it is: the region's database writes to this very list.
+        self.degradation.clear()
 
     def note(self, line: str) -> None:
         """Record a ceiling's effect once, however many passes run into it."""

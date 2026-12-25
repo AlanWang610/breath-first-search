@@ -556,3 +556,26 @@ def test_a_name_that_cannot_be_kept_off_changes_nothing(house: House) -> None:
     done = edit(plan_path=str(house.path), operation="avoid", place="Main Street")
     assert done["checked"] and _kept_off(_Router.asked)
     assert house.plan().request.avoid_names == ["Main Street"]
+
+
+def test_the_lines_past_a_stretch_are_scored_in_one_context_with_a_clock_each(
+    house: House, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With one context each, Portland's timetable was read again for every line, and four lines
+    past a stretch of a 21 km plan took 53 s where they now take 23."""
+    from longrun.core.plan import alternatives
+
+    #: The budget each line was scored under, and how long it had been running by then.
+    under: list[tuple[Any, float]] = []
+    one_pass = alternatives._pass
+
+    def passing(stored: Any, route: Any, context: Any, router: Any) -> Any:
+        with context(route) as ctx:
+            under.append((ctx.budget, ctx.budget.elapsed_s))
+            ctx.budget.started_at -= 10_000
+        return one_pass(stored, route, context, router)
+
+    monkeypatch.setattr(alternatives, "_pass", passing)
+    OFFERS["tool: plan_alternatives"](house)
+    assert len(under) >= 2 and all(budget is under[0][0] for budget, _ in under)
+    assert max(ran for _, ran in under) < 1_000, "one line used up the next one's time"
