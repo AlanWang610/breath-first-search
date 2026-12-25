@@ -173,6 +173,10 @@ _NAME_NOT_KEPT = (
     "the line goes further than the names were looked up",
 )
 
+#: How a name that several regions have is said (`regions.placing`). The start stays where it was
+#: taken to be, whatever is scored again.
+SEVERAL_SAID = " is in more than one region, and nothing else asked for says which"
+
 #: How a chosen stretch that does not reach the line is said (`edits.jumps`).
 JUMPS_SAID = "The line jumps "
 
@@ -213,6 +217,7 @@ def _of_the_request(note: str) -> bool:
         or _begins(note, ("avoid ",))
         and any(said in note for said in _NAME_NOT_KEPT)
         or "avoid-by-name lookups were made" in note
+        or SEVERAL_SAID in note
     )
 
 
@@ -655,6 +660,7 @@ __all__ = [
     "OFFLINE_SAID",
     "PAST_SAID",
     "REFUSED_SAID",
+    "SEVERAL_SAID",
     "SKIPPED_SAID",
     "STOPPED_SAID",
     "clock_change",

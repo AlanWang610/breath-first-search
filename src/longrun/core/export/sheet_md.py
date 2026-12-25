@@ -516,16 +516,19 @@ def _tried_section(plan: Plan) -> list[str]:
     heads = [_tried_head(each) for each in plan.attempts]
     joined = _windows(plan.attempts)
     for at, each in enumerate(plan.attempts):
-        if (over := joined.get(at)) is not None:
-            if over:
-                out.append(f"{_tried_head(over[0])} ({over[1]} overlapping stretches).")
+        if at in joined:
+            if (over := joined[at]) is not None:
+                whole, ats = over
+                said = f"{_tried_head(whole)} ({len(ats)} overlapping stretches)"
+                out.append(f"- {_numbered(ats)}, {said}.")
             continue
         # Eight stretches with no place left to name and no line to describe read as one.
         if not each.options and heads[at] in heads[:at]:
             continue
-        alike = heads.count(heads[at])
-        times = f" ({alike} such stretches)" if not each.options and alike > 1 else ""
-        out.append(f"- **Try {at + 1}**, {heads[at]}{times}.")
+        alike = [i for i, head in enumerate(heads) if head == heads[at] and i not in joined]
+        ats = alike if not each.options else [at]
+        times = f" ({len(ats)} such stretches)" if len(ats) > 1 else ""
+        out.append(f"- {_numbered(ats)}, {heads[at]}{times}.")
         for option in each.options:
             name = "the line as it was" if option.label == "original" else option.label
             out.append(
@@ -537,19 +540,25 @@ def _tried_section(plan: Plan) -> list[str]:
     return [*out, *untried]
 
 
-def _windows(attempts: Sequence[Attempt]) -> dict[int, tuple[Attempt, int] | None]:
+def _numbered(ats: Sequence[int]) -> str:
+    """The tries one line is about, by the numbers that a flag further up gives them."""
+    numbers = ", ".join(str(at + 1) for at in sorted(ats))
+    return f"**{'Tries' if len(ats) > 1 else 'Try'} {numbers}**"
+
+
+def _windows(attempts: Sequence[Attempt]) -> dict[int, tuple[Attempt, list[int]] | None]:
     """The attempts of one round at stretches that overlap, where none found another line, as one.
 
     The loop asks round a bad stretch with wider and wider margins, and one round in Portland had
     fifteen lines for the same four kilometres. By their place in `attempts`: the first of each
-    group holds the whole of it and how many there were, and the rest nothing.
+    group holds the whole of it and which they were, and the rest nothing.
     """
     alike: dict[tuple[object, ...], list[tuple[float, float, int]]] = {}
     for at, each in enumerate(attempts):
         if not each.options and each.start_m is not None and each.end_m is not None:
             key = (each.round, each.reason_code, each.scorer, each.outcome)
             alike.setdefault(key, []).append((each.start_m, each.end_m, at))
-    out: dict[int, tuple[Attempt, int] | None] = {}
+    out: dict[int, tuple[Attempt, list[int]] | None] = {}
     for spans in alike.values():
         groups: list[tuple[float, float, list[int]]] = []
         for start, end, at in sorted(spans):
@@ -562,7 +571,7 @@ def _windows(attempts: Sequence[Attempt]) -> dict[int, tuple[Attempt, int] | Non
             if len(ats) > 1:
                 out |= dict.fromkeys(ats)
                 whole = attempts[min(ats)].model_copy(update={"start_m": start, "end_m": end})
-                out[min(ats)] = (whole, len(ats))
+                out[min(ats)] = (whole, ats)
     return out
 
 

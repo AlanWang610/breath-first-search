@@ -22,6 +22,8 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from longrun.core.plan.warnings import SEVERAL_SAID
+
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import LatLon
 
@@ -77,7 +79,7 @@ class Choice:
             return f"{match.label} in {region} ({match.point.lat:.5f},{match.point.lon:.5f})"
 
         return (
-            f"{named.name!r} is in more than one region, and nothing else asked for says which. "
+            f"{named.name!r}{SEVERAL_SAID}. "
             f"This run is at {said(self.region or '')}. There is also "
             f"{'; '.join(said(region) for region in others)}. To run there, give its lat,lon"
         )

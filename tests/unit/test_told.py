@@ -40,6 +40,7 @@ from longrun.core.plan.warnings import (
     with_failed_checks,
 )
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+from longrun.regions.placing import Choice, Match, Named
 
 START = datetime(2026, 3, 15, 5, 30)
 SEGMENTS = [
@@ -116,6 +117,16 @@ def test_what_was_asked_outlives_an_edit_and_what_the_line_was_does_not() -> Non
     [kept] = still_told([], [old], edited=True)
     assert "sun.hot = 5" in kept
     assert still_told([asked, line], [], edited=True) == [asked]
+
+
+def test_a_name_several_regions_have_is_said_after_a_refresh_and_an_edit() -> None:
+    """The run stays where the name was taken to be, so what was settled is still so."""
+    here, there = LatLon(lat=42.37, lon=-71.12), LatLon(lat=37.73, lon=-122.43)
+    named = Named("stop:Civic", {"boston": Match("A", here, 0), "bayarea": Match("B", there, 0)})
+    doubt = Choice("boston", ["bayarea"]).doubt(named)
+    assert doubt is not None and "There is also B in bayarea" in doubt
+    assert still_told([doubt], [], edited=False) == [doubt]
+    assert still_told([doubt], [], edited=True) == [doubt]
 
 
 def _beside(line: Route, start_m: float, end_m: float, off_deg: float) -> Route:
@@ -374,8 +385,12 @@ def test_overlapping_stretches_one_round_found_nothing_for_are_one_line() -> Non
     ]
     sheet = render_markdown(_plan(attempts=windows))
     [joined] = [line for line in sheet.splitlines() if "overlapping" in line]
-    assert "**Round 1**, 0.0-1.7 km" in joined and "(3 overlapping stretches)" in joined
-    assert "1.8-2.0 km" in sheet and "**Round 2**, 0.0-0.0 km" in sheet
+    # By every number a flag may send a reader to it with.
+    assert joined.startswith("- **Tries 1, 2, 3**, 0.0-1.7 km")
+    assert "(3 overlapping stretches)" in joined
+    assert "- **Try 4**, 1.8-2.0 km" in sheet and "- **Try 5**, 0.0-0.0 km" in sheet
+    # The other two of the three are in that line and in no other.
+    assert "0.6-1.5 km" not in sheet and "1.4-1.7 km" not in sheet
 
 
 def test_the_carry_with_water_bought_on_the_way_is_said_where_it_is_much_less() -> None:
