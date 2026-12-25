@@ -19,12 +19,21 @@ import json
 import re
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.golden import harness
 from tests.golden.expectation import describe_difference, digest, serialize
 
+from longrun.core.data.file_store import FileLayerStore
+from longrun.core.data.frames import TAGS_COLUMN, frame_tags
 from longrun.core.export.markers import distance_markers
+from longrun.core.routing.lts import (
+    AADT_CONFLATED_COLUMN,
+    HPMS_SPEED_COLUMN,
+    SURVEY_SOURCE_COLUMN,
+    SURVEY_SPEED_COLUMN,
+)
 
 pytestmark = pytest.mark.golden
 
@@ -170,6 +179,52 @@ def test_the_route_matches_its_expectation(
     assert run.gpx.count("<wpt") == placed, (
         f"{name} carries {placed} waypoints and markers and its GPX has {run.gpx.count('<wpt')}"
     )
+
+
+def test_a_plan_from_live_shaped_layers_is_the_plan_from_the_fixture(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A fixture has a column per OSM tag and a live region has one `tags` column (ADR 0090).
+
+    Every other golden runs on the first shape. The crossings scorer once asked a frame for its
+    `highway` column, so on every live plan it found no road to cross and check 8 passed, with
+    the whole suite green.
+    """
+    load = FileLayerStore._load
+    #: What each OSM table has beside its tags; the merged way inputs are columns too.
+    kept = {
+        "ways": {
+            "way_id",
+            SURVEY_SPEED_COLUMN,
+            SURVEY_SOURCE_COLUMN,
+            AADT_CONFLATED_COLUMN,
+            HPMS_SPEED_COLUMN,
+        },
+        "nodes": {"node_id", "kind"},
+        "amenities": {"osm_id", "kind"},
+        "railways": {"way_id"},
+    }
+    nested: dict[str, Any] = {}
+
+    def as_live(self: FileLayerStore, layer: str) -> Any:
+        frame = load(self, layer)
+        if layer not in kept:
+            return frame
+        if layer not in nested:
+            own = [c for c in frame.columns if c in kept[layer]]
+            live = frame[[*own, "geometry"]].copy()
+            live[TAGS_COLUMN] = frame_tags(frame[[c for c in frame.columns if c not in own]])
+            nested[layer] = live
+        return nested[layer]
+
+    monkeypatch.setattr(FileLayerStore, "_load", as_live)
+    directory = harness.ROUTES_DIR / "kc-stateline"
+    run = harness.run(directory, tmp_path / "out")
+
+    expected = json.loads((directory / "expected.json").read_text(encoding="utf-8"))
+    actual = digest(run.plan, run.scratchpad)
+    assert set(nested) == set(kept)
+    assert actual == expected, describe_difference(expected, actual)
 
 
 @pytest.mark.parametrize("name", ROUTE_NAMES)

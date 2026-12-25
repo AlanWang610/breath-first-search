@@ -156,12 +156,18 @@ class _Layers:
         return self.ways
 
 
-def test_a_barred_way_is_read_for_its_tags_and_is_not_a_way_to_be_on() -> None:
+@pytest.mark.parametrize("live", [False, True])
+def test_a_barred_way_is_read_for_its_tags_and_is_not_a_way_to_be_on(live: bool) -> None:
     """Scope 7.9 check 2 is "a routable way with `foot != no`". The snap finds the barred way
-    so that `legality` can name it, and check 2 passed the same point as on the network."""
-    ctx: Any = SimpleNamespace(
-        layers=_Layers(_ways(highway=["residential"] * 2, foot=[None, "no"]))
+    so that `legality` can name it, and check 2 passed the same point as on the network.
+    A live region holds the tags in one column, a fixture in one each."""
+    street = {"highway": "residential"}
+    ways = (
+        _ways(tags=[street, street | {"foot": "no"}])
+        if live
+        else _ways(highway=["residential"] * 2, foot=[None, "no"])
     )
+    ctx: Any = SimpleNamespace(layers=_Layers(ways))
     route = _route()
     match = assign_way_ids(route, ctx.layers.ways)
 

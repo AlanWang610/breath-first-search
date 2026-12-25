@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 from shapely.geometry import LineString
 
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.frames import frame_tags
 from longrun.core.geo.segments import corridor
 from longrun.core.geo.unmoved import joined
 from longrun.core.models.coverage import CoverageEntry
@@ -368,10 +369,6 @@ def _keys(frame: Any) -> list[int]:
     ]
 
 
-def _classes(frame: Any) -> list[str]:
-    return [_class(value) for value in frame["highway"]] if "highway" in frame.columns else []
-
-
 def _class(highway: Any) -> str:
     return str(highway).strip().lower()
 
@@ -445,7 +442,8 @@ def crossings(
     on_way = _ways_run_along(route, segments, route_frame, lines, keys)
     run_along = set(on_way)
     by_way = frame_tags_by_way(near[[key in run_along for key in keys]])
-    roads = [i for i, road_class in enumerate(_classes(near)) if _is_reported(road_class)]
+    classes = frame_tags(near, only=("highway",))
+    roads = [i for i, tags in enumerate(classes) if _is_reported(_class(tags.get("highway")))]
     road_keys = [keys[i] for i in roads]
     road_tags = [tags for tags, _ in tagged_rows(near.iloc[roads])]
     met = meetings(
