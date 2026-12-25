@@ -1,0 +1,79 @@
+# 0122 — A region is wide enough for the run, and has every bus that runs in it
+
+Status: **accepted**, 2026-12-25. Follows
+[ADR 0088](0088-a-region-builds-refreshes-and-loads-without-touching-another.md) and
+[ADR 0090](0090-a-long-plan-reads-the-map-it-is-on-and-stays-inside-its-clock.md).
+
+## Context
+
+Scope 1 promises runs of 20 to 100 km, from one place to another and round. A route is drawn on one
+region's graph, so both ends have to be in one region, and the shipped regions were small boxes round
+a city's centre. Portland's was 12 by 20 km: Union Station to Gresham was refused, and an 80 km loop
+came out at 73. Kansas City's was 35 by 31 km and refused Olathe. The refusals were right. The regions
+were not.
+
+And Kansas City had one of its two bus networks. A run that finished in Shawnee Mission Park on a
+Monday was told that the nearest transit was 16.7 km away, with a stop of Johnson County Transit
+1.7 km off.
+
+## Decision
+
+**A region for a metropolitan area is a box of 55 km a side or more**, with the towns a runner would
+name as an end inside it and not on its edge. That holds 40 to 70 km between two points in a straight
+line, 100 km with places in between, and a loop of 100.
+
+| | Kansas City, before | now | Portland, before | now |
+|---|---|---|---|---|
+| box, km | 35 by 31 | 61 by 62 | 12 by 20 | 55 by 56 |
+| now holds | | Olathe, Gardner, Lee's Summit, Blue Springs, Independence, Liberty | | Hillsboro, Gresham, Oregon City, Vancouver, Battle Ground |
+| ways | 159,653 | 326,756 | 56,843 | 334,913 |
+| buildings | 362,571 | 732,205 | 155,544 | 871,025 |
+| transit stops in the box | 2,059 | 2,813 | 2,213 | 7,162 |
+| jurisdictions with a closure source | 51 of 56 | 83 of 94 | 14 of 27 | 82 of 101 |
+| graph on disk | 72 MB | 143 MB | 28 MB | 142 MB |
+
+**Every active feed of the Mobility Database that has a trip at a stop in the box is loaded, once.**
+Its bounding box alone is not enough to go by, in either direction: Lower Columbia CAP meets
+Portland's box and its file has no times in it. So a candidate's file is read before it is named.
+Three kinds are left out, and the spec lists each with its reason:
+
+* no trip at any stop in the box;
+* the second publication of a system that is loaded, which would list each bus twice. Clackamas
+  County and Sandy each publish one file for schedules and one for their live-position vendor;
+* intercity coaches, whose stops in the box are for leaving it.
+
+**A feed with no stated licence is loaded and says so.** Johnson County's states none, in the file or
+on its page in the catalog. It is read here and committed nowhere (ADR 0066).
+
+**The other four keep their boxes, and Boston's cannot hold the scope's lengths.** Tried on the live
+routers on 25 December 2026, with no improvement rounds:
+
+| region | box, km | between two points | loops: asked, drawn |
+|---|---|---|---|
+| Bay Area | 92 by 111 | 109 km, San Jose to San Rafael | 100, 117 |
+| Phoenix | 93 by 67 | 76 and 113 km | 100, 98 |
+| Ozarks | 36 by 39 | 69 km, corner to corner | 20, 19; 50, 51; 100, 104 |
+| Boston | 11 by 10 | 15 km is the longest straight line | 20, 20; 40, 37; 80, 52; 100, refused |
+
+The Bay Area's 117 is not for want of ground. Boston is the test region for a dense, cold city and a
+golden is recorded in it; a runner who wants 40 km there builds a wider one with one command.
+
+## Consequences
+
+* Both regions still build and serve in the heap they had, 2 GB. Clipping the
+  state extracts takes 18 and 33 minutes, terrain besides, and the rest 24 and 45. The costs are in
+  `deploy/README.md`.
+* Terrain went from 0.3 to 1.2 GB in Kansas City and from 0.1 to 0.8 in Portland, most of it lidar.
+* 57 of Portland's 82 closure sources wait on Oregon's key, as before; the box holds more of them.
+
+* A row of a region's old box that is still true is the same row: loads are upserts on the source's
+  own id (ADR 0010), so nothing outside these two boxes moved.
+* Eight of Johnson County's nine routes end on 31 December 2026 in the file published on 3 December,
+  and KCATA's own file begins on 3 January. A feed is a week's work and not a fact: it is fetched
+  again by `--refresh gtfs`, and `region-status` names the day.
+
+## What would make us revisit it
+
+A run that has to cross from one region into the next. One box can always be drawn round both, and
+the Bay Area's 92 by 111 km is served from 6 GB; past that, a graph for each state would be cheaper
+than another box.

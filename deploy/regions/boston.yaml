@@ -62,6 +62,10 @@ gtfs:
     url: https://data.trilliumtransit.com/gtfs/massport-ma-us/massport-ma-us.zip
     licence_url: http://www.massport.com/media/1651/massportdatalicenseagreement.pdf
 
+# Left out, from the Mobility Database catalog of 2026-12-25, each file read (ADR 0122): coaches
+# whose one or two stops in the box are for leaving it. Middlesex 3 TMA, Yankee Line, Plymouth &
+# Brockton, Blue Apple and Boston Express. No other city network has a stop here.
+
 # What the build found, 2026-09-13:
 #
 #   uv run longrun build-region deploy/regions/boston.yaml                104s
