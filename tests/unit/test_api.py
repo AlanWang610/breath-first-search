@@ -24,7 +24,7 @@ import pytest
 
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.plan import Plan
-from longrun.core.models.request import PlanRequest
+from longrun.core.models.request import LockedRange, PlanRequest
 from longrun.core.plan.scratchpad import Scratchpad
 
 fastapi = pytest.importorskip("fastapi", reason="the api extra is not installed")
@@ -1225,3 +1225,26 @@ def test_a_reroute_reads_a_name_spelled_wrong_as_the_street_it_can_only_be(
     assert any("'Mian Street' was read as Main Street" in w for w in after.warnings)
     _applied(runner, client.post("/api/plans/editable/reroute", json={}))
     assert any("'Mian Street' was read as Main Street" in w for w in _stored(routable).warnings)
+
+
+def test_a_redraw_that_moved_nothing_still_checks_what_is_asked_of_it_now(
+    client: Any, runner: Any, routable: Path
+) -> None:
+    """As stored before an edit made the checks again: a point, and the report from before it."""
+    plan = _stored(routable)
+    length = plan.route.length_m
+    asked = plan.request.model_copy(
+        update={
+            "via": [LatLon(lat=EDIT_LAT + 0.005, lon=EDIT_LON + 10 * EDIT_STEP)],
+            "locked": [LockedRange(start_m=0.1 * length, end_m=0.9 * length)],
+        }
+    )
+    stale = plan.model_copy(update={"request": asked})
+    routable.write_text(stale.model_dump_json(indent=2), encoding="utf-8")
+    assert stale.verify is not None and 11 not in [c.number for c in stale.verify.failures]
+
+    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+
+    after = _stored(routable)
+    assert after.verify is not None and 11 in [c.number for c in after.verify.failures]
+    assert any(w.startswith("Failed check 11") for w in after.warnings)
