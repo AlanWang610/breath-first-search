@@ -161,7 +161,7 @@ def _run(
     where = Where(
         root=settings.root,
         offline=settings.offline,
-        router_url=settings.router_url if settings.offline else None,
+        router_url=settings.router_url,
         snapshot=settings.snapshot,
     )
     budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)

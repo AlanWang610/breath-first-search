@@ -15,7 +15,7 @@ stack trace learns less than one reading `{"checked": false, "reason": ...}`.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -27,7 +27,7 @@ from longrun.core.models.plan import SnapshotPins
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
-    from longrun.core.models.geometry import Route
+    from longrun.core.models.geometry import LatLon, Route, RoutePoint
 
 #: Where a tool server looks for layers and rasters when nothing says otherwise.
 FIXTURES_ENV_VAR = "LONGRUN_FIXTURES"
@@ -41,6 +41,9 @@ class ToolSettings:
     cache_path: Path | None = None
     offline: bool = False
     snapshot: SnapshotPins = field(default_factory=SnapshotPins)
+    #: The one router every request goes to, given by hand (`serve --router`). Without it each
+    #: route goes to its own region's, as a plan's does; the environment's is read there, below
+    #: the registry, so one set for the first region does not draw every other city's routes.
     router_url: str | None = None
 
     @classmethod
@@ -55,7 +58,6 @@ class ToolSettings:
             root=Path(root) if root else Path("data"),
             cache_path=Path(cache) if isinstance(cache, Path) else None,
             offline=offline_from_env(source),
-            router_url=source.get("LONGRUN_GRAPHHOPPER_URL", "").strip() or None,
         )
 
 
@@ -65,6 +67,21 @@ def read_route(gpx_path: str) -> Route:
 
     path = Path(gpx_path)
     return gpx_read(path, route_id=path.stem)
+
+
+def ends_of(line: Route) -> list[RoutePoint]:
+    """What a line is placed in a region by."""
+    return [line.points[0], line.points[-1]]
+
+
+def router_for(settings: ToolSettings, points: Sequence[LatLon | RoutePoint]) -> Any:
+    """The router whose graph these points are on, found the way a plan finds it."""
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.routing.graphhopper import GraphHopperRouter
+    from longrun.regions.routers import resolve
+
+    asked = [LatLon(lat=p.lat, lon=p.lon) for p in points]
+    return GraphHopperRouter(resolve(asked, explicit=settings.router_url).url)
 
 
 def start_of(date: str, start: str = "07:00") -> datetime:

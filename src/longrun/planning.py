@@ -940,7 +940,7 @@ def _router_for(
         return None, chosen.note.partition(";")[0]
     if where.offline:
         # Offline a router is only its recordings, and those are named with it.
-        return (found, None) if where.router_url else (None, "offline, and no router was named")
+        return (found, None) if configured else (None, "offline, and no router was named")
     if not _answers(chosen.url):
         return None, f"no router answers at {chosen.url}"
     return found, None

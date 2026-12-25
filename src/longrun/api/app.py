@@ -312,6 +312,7 @@ def create_app(
         fixtures and no model are three different degraded states and the UI renders them
         differently. Scope 3.6 at the API boundary.
         """
+        from longrun.core.routing.graphhopper import url_from_env
         from longrun.tools.base import ToolSettings
 
         settings = ToolSettings.from_env()
@@ -320,7 +321,8 @@ def create_app(
             "version": _version(),
             "fixtures": str(settings.root),
             "fixtures_present": settings.root.is_dir(),
-            "router": settings.router_url,
+            #: Where a route outside every region goes; inside one it is that region's own.
+            "router": url_from_env(),
             "offline": settings.offline,
         }
 

@@ -11,6 +11,8 @@ them have their own tests.
 
 from __future__ import annotations
 
+import contextlib
+import os
 from pathlib import Path
 from typing import Any
 
@@ -595,3 +597,45 @@ def test_the_services_command_with_no_layers_says_so_and_does_not_crash(tmp_path
     )
     assert result.exit_code == 0, result.exception
     assert "not checked: no amenities layer: services not established" in result.output
+
+
+@pytest.mark.parametrize("tool", ["route", "alternatives", "map_match", "cue_sheet"])
+def test_a_tool_that_routes_asks_the_router_of_the_city_it_is_in(
+    tool: str, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All four asked port 8989, the Bay Area's, whatever the city, so none answered elsewhere."""
+    from longrun.core.routing.base import RouterUnavailable
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    class Asked(Exception):
+        pass
+
+    asked: list[str | None] = []
+
+    def told(url: str | None = None, **_: Any) -> Any:
+        asked.append(url)
+        raise (RouterUnavailable("asked") if tool in {"route", "alternatives"} else Asked)
+
+    monkeypatch.setattr("longrun.core.routing.graphhopper.GraphHopperRouter", told)
+    # Set for the one region a machine started with, and no reason to draw Boston on it.
+    monkeypatch.setenv("LONGRUN_GRAPHHOPPER_URL", "http://bayarea.test")
+    monkeypatch.setenv("LONGRUN_GRAPHHOPPER_URL_BOSTON", "http://boston.test")
+    boston = [[42.3522, -71.0552], [42.3656, -71.1037]]
+    gpx = tmp_path / "boston.gpx"
+    points = "".join(f'<trkpt lat="{lat}" lon="{lon}"/>' for lat, lon in boston)
+    gpx.write_text(
+        '<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="t">'
+        f"<trk><trkseg>{points}</trkseg></trk></gpx>",
+        encoding="utf-8",
+    )
+    server = build_server(ToolSettings.from_env({"LONGRUN_DATA_DIR": str(tmp_path)} | os.environ))
+    call = next(t.fn for t in server._tool_manager.list_tools() if t.name == tool)
+    with contextlib.suppress(Asked):
+        call(**({"points": boston} if tool == "route" else _line_of(tool, str(gpx))))
+
+    assert asked == ["http://boston.test"]
+
+
+def _line_of(tool: str, gpx: str) -> dict[str, str]:
+    return {"path" if tool == "cue_sheet" else "gpx_path": gpx}

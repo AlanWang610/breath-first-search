@@ -12,7 +12,14 @@ from bisect import bisect_right
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from longrun.tools.base import ToolSettings, read_route, start_of, unavailable
+from longrun.tools.base import (
+    ToolSettings,
+    ends_of,
+    read_route,
+    router_for,
+    start_of,
+    unavailable,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Route
@@ -86,7 +93,6 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.routing.base import NoRouteError, RouterUnavailable
         from longrun.core.routing.graphhopper import (
             WAY_ID_DETAIL,
-            GraphHopperRouter,
             encoded_along,
             path_to_route,
             route_body,
@@ -102,7 +108,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             areas.append(area)
         waypoints = [LatLon(lat=p[0], lon=p[1]) for p in points]
         try:
-            router = GraphHopperRouter(settings.router_url)
+            router = router_for(settings, waypoints)
             checked, model, vector = _vector(neutral, router)
             text = vector.text
             if custom_model is not None:
@@ -138,7 +144,6 @@ def register(server: Any, settings: ToolSettings) -> None:
         same two ends. Each candidate is written as a GPX of its own.
         """
         from longrun.core.routing.base import RouterUnavailable
-        from longrun.core.routing.graphhopper import GraphHopperRouter
 
         line = read_route(gpx_path)
         if segment_idx is not None:
@@ -150,7 +155,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             start_m, end_m = segments[segment_idx].cum_start_m, segments[segment_idx].cum_end_m
         around = None if start_m is None or end_m is None else (start_m, end_m)
         try:
-            router, model, vector = _vector(neutral, GraphHopperRouter(settings.router_url))
+            router, model, vector = _vector(neutral, router_for(settings, ends_of(line)))
         except RouterUnavailable as exc:
             return unavailable("alternatives", str(exc))
         found = router.alternatives(line, around, k=k, custom_model=model)
@@ -164,9 +169,8 @@ def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(name="map_match", description="Scope 7.1: snap a track to the graph.")
     def map_match(gpx_path: str, destination: str | None = None) -> dict[str, Any]:
         """The ways a recorded track followed, and the track redrawn along them as a GPX."""
-        from longrun.core.routing.graphhopper import GraphHopperRouter
-
-        matched, way_ids = GraphHopperRouter(settings.router_url).map_match(read_route(gpx_path))
+        track = read_route(gpx_path)
+        matched, way_ids = router_for(settings, ends_of(track)).map_match(track)
         known = sum(1 for w in way_ids if w is not None)
         if not known:
             return unavailable("map_match", "no router here could match the track to its graph")

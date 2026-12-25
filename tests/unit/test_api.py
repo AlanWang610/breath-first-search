@@ -836,7 +836,7 @@ def routable(scored: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> P
     monkeypatch.setattr(
         "longrun.core.routing.cached.CachedRouter", lambda router, *args, **kwargs: router
     )
-    monkeypatch.setenv("LONGRUN_GRAPHHOPPER_URL", "http://router.test:8989")
+    monkeypatch.setenv("LONGRUN_GRAPHHOPPER_URL_BAYAREA", "http://router.test:8989")
     monkeypatch.setenv("LONGRUN_FIXTURES", str(tmp_path))
     _DrawingRouter.asked = []
     _DrawingRouter.down = False

@@ -11,7 +11,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from longrun.tools.base import ToolSettings, read_route, register_scorers, unavailable
+from longrun.tools.base import (
+    ToolSettings,
+    ends_of,
+    read_route,
+    register_scorers,
+    router_for,
+    unavailable,
+)
 
 #: Scope 7 tool name -> the scorer that answers it.
 TOOLS = {
@@ -50,22 +57,21 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.models.plan import Plan
         from longrun.core.plan.cues import cues_for
         from longrun.core.routing.base import NoRouteError, RouterUnavailable
-        from longrun.core.routing.graphhopper import GraphHopperRouter
 
         if (path is None) == (points is None):
             return unavailable("cue_sheet", "give either `path` or `points`")
-        router = GraphHopperRouter(settings.router_url)
         if path is not None and path.lower().endswith(".json"):
             plan = Plan.model_validate_json(Path(path).read_text(encoding="utf-8"))
             route, sheet = plan.route, plan.cues
             if not sheet.checked:
-                sheet = cues_for(route, router)
+                sheet = cues_for(route, router_for(settings, ends_of(route)))
         elif path is not None:
             route = read_route(path)
-            sheet = cues_for(route, router)
+            sheet = cues_for(route, router_for(settings, ends_of(route)))
         else:
             waypoints = [LatLon(lat=float(p[0]), lon=float(p[1])) for p in points or []]
             try:
+                router = router_for(settings, waypoints)
                 route, sheet = router.route_cues(waypoints, profile=profile)
             except (RouterUnavailable, NoRouteError) as exc:
                 # No `blocked_on`: the tool exists now, so this is a fact about the call
