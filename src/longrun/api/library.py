@@ -51,7 +51,7 @@ class RefreshRequest(Body):
     )
 
 
-class Message(BaseModel):
+class Message(Body):
     text: str = Field(min_length=1, max_length=2000)
     selection: Selection | None = Field(default=None, description='What "this" means.')
     history: list[Turn] = Field(default_factory=list, max_length=20)

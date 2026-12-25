@@ -33,7 +33,7 @@ from datetime import time as time_type
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from longrun.agent import prompts
 from longrun.agent.model import ask, build_agent, settings_from_env
@@ -90,6 +90,9 @@ class Proposal(BaseModel):
     runner is shown is what pressing the button does. `summary` is for reading and is never
     read back.
     """
+
+    #: The page sends it back whole, so a field nobody knows is a mistake and not an extra.
+    model_config = ConfigDict(extra="forbid")
 
     operation: Operation
     summary: str
