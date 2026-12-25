@@ -48,7 +48,7 @@ from longrun.core.scorers._common import (
     way_tags_in_corridor,
 )
 from longrun.core.scorers.base import record_coverage, unavailable
-from longrun.core.scorers.confirm import confirmed
+from longrun.core.scorers.confirm import UNVERIFIED_CONFIDENCE, confirmed
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -70,9 +70,6 @@ MOTORWAY_CLASSES = frozenset({"motorway", "motorway_link"})
 RAILWAY_ROW = frozenset(
     {"rail", "light_rail", "subway", "tram", "narrow_gauge", "funicular", "monorail", "preserved"}
 )
-
-#: Confidence in a stretch that may be on a prohibited way or on the one beside it.
-UNVERIFIED_CONFIDENCE = 0.3
 
 #: `access` values that prohibit entry absent a mode tag saying otherwise.
 ACCESS_DENIED: dict[str, str] = {"private": "access_private", "no": "access_no"}

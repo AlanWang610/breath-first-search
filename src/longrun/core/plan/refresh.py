@@ -291,6 +291,7 @@ def rescore_plan(
     if router is not None and ctx.router is None and stored.manifest.drawn_with is not None:
         ctx.router = router
     stored = with_way_ids(stored)
+    ctx.drawn = bool(stored.drawn_on_ways) or stored.manifest.drawn_with is not None
     due = out_of_date(stored, ctx.profile, ctx.standing)
     if route is not None and only is None and not line_moved(stored.route, route):
         # The stored line, not the redrawn copy of it: the stored one carries the elevations

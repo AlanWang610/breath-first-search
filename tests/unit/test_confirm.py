@@ -90,7 +90,7 @@ class Layers:
 def _scored(route: Route, ways: gpd.GeoDataFrame, matcher: Any) -> tuple[ScorerResult, Any]:
     segments = segment_route(route, way_ids=assign_way_ids(route, ways).way_ids)
     return legality(
-        route, segments, SimpleNamespace(layers=Layers(ways), matcher=matcher)
+        route, segments, SimpleNamespace(layers=Layers(ways), matcher=matcher, drawn=False)
     ), segments
 
 
@@ -167,7 +167,9 @@ def test_a_line_a_router_drew_is_not_asked_about() -> None:
     )
     matcher = Matcher()
     segments = segment_route(drawn, way_ids=[DRIVE] * len(drawn.points))
-    result = legality(drawn, segments, SimpleNamespace(layers=Layers(_ways(12)), matcher=matcher))  # type: ignore[arg-type]
+    result = legality(
+        drawn, segments, SimpleNamespace(layers=Layers(_ways(12)), matcher=matcher, drawn=False)
+    )  # type: ignore[arg-type]
     assert matcher.asked == [] and result.flags
     assert "not confirmed" not in (result.flags[0].detail or "")
 
@@ -264,3 +266,25 @@ def test_every_door_has_the_regions_router_to_ask_and_never_another_citys(
     assert matcher(LAT, LON) is not None
     assert matcher(39.7392, -104.9903) is None, "Denver is in no region"
     assert matcher(LAT, LON, offline=True) is None
+
+
+def test_an_exact_run_through_a_tunnel_is_not_the_footways_over_it() -> None:
+    """The Harvard busway, `access=no`: the footways above wind to within two metres of it."""
+    ways = gpd.GeoDataFrame(
+        {"way_id": [STREET, DRIVE], "highway": ["footway", "busway"], "access": [None, "no"]},
+        geometry=[
+            LineString(_line(*((m, 1.8) for m in range(0, 1001, 100)))),
+            LineString(_line((0, 0), (1000, 0))),
+        ],
+        crs="EPSG:4326",
+    )
+
+    class Above(Matcher):
+        def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+            points = [p.model_copy(update={"lat": LAT + 1.8 / 111_000}) for p in track.points]
+            return track.model_copy(update={"points": points}), [STREET] * len(points)
+
+    route = _route(lambda m: 0.0)
+    segments = segment_route(route, way_ids=assign_way_ids(route, ways).way_ids)
+    ctx = SimpleNamespace(layers=Layers(ways), matcher=Above(), drawn=False)
+    assert {f.reason_code for f in legality(route, segments, ctx).flags} == {"access_no"}

@@ -7,12 +7,16 @@ drive or the motorway beside it, and each of those was a hard flag that failed t
 the loop to move the runner's line. So a prohibited stretch of such a line is asked of the
 router's map match first.
 
-**That the router puts it elsewhere settles nothing.** Its foot graph has no prohibited way in
-it, so it puts a real trespass elsewhere too: 96 private roads, motorways and `foot=no` ways,
-run exactly, came back as 96 other lines. What tells the two apart is how well its line fits.
-Where the runner was on the street beside, that street is as near to the track as the prohibited
-way is. Where they were on the prohibited way, the nearest thing they were allowed on is further
-off than the track's own wander, and the flag stands.
+`segment_hostility` asks the same of a stretch past the runner's traffic floor: the avenue beside
+a quiet street is as easy to be snapped to, and its flag moves the line as far.
+
+**Where the router puts it settles nothing.** Its foot graph has no prohibited way in it, so it
+puts a real trespass elsewhere too: 96 private roads, motorways and `foot=no` ways, run exactly,
+came back as 96 other lines. And it has every avenue in it, so it may put a run on the side street
+there. What tells the two apart is whether *another* way fits as well. Where the runner was on
+the street beside, the rest of the router's line is as near to the track as the flagged way is.
+Where they were on the flagged way, everything else is further off than the track's own wander,
+and the flag stands.
 
 A line a router drew names its ways itself and is never asked about.
 """
@@ -38,11 +42,12 @@ from longrun.core.models.geometry import Route, Segment
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
 
-#: How much worse than the prohibited way the router's line has to fit before the runner was on
-#: the prohibited one: this many times the line's usual distance from the nearest way, which is
-#: what its noise is, and never less than two metres, which is what a map is good to.
+#: How much worse than the flagged way every other has to fit before the runner was on the
+#: flagged one: this many times the line's usual distance from the nearest way, which is what
+#: its noise is. A line with none is on the way it lies on, and half a metre says so: at two, a
+#: run through a bus tunnel was the footways over it, which wind to within two metres of it.
 WANDERS = 4.0
-LEAST_M = 2.0
+LEAST_M = 0.5
 
 #: A watch that is out one way is out the other within about this far, so a stretch this long
 #: says twice what a moment does, and the margin comes down as the root of that.
@@ -52,12 +57,12 @@ SETTLES_M = 50.0
 #: the same noise put the line on the path beside.
 SAME_RUN_M = 100.0
 
+#: Confidence in a stretch that may be on the way it was snapped to or on the one beside it.
+UNVERIFIED_CONFIDENCE = 0.3
+
 #: Line either side of a stretch that is matched with it. The matcher reads a stretch from
 #: where the runner came from and went to.
 AROUND_M = 300.0
-
-#: How often along the line its distance to a way is read.
-STEP_M = 5.0
 
 NO_ROUTER = "no router was there to say which way this line is on"
 NO_MATCH = "the router could not match this line"
@@ -68,7 +73,7 @@ class Stretch:
     """Consecutive segments on ways of one kind, and whether the line is really on them."""
 
     segments: tuple[Segment, ...]
-    #: False only when the router's line fits as well. True where it does not, where a router
+    #: False only when another way fits as well. True where it does not, where a router
     #: drew the line, and where nobody could be asked, which `unasked` then says.
     on_it: bool = True
     unasked: str | None = None
@@ -86,7 +91,7 @@ def confirmed(route: Route, found: Sequence[Segment], ctx: ScorerContext) -> lis
     """The stretches `found` makes up, in order, each with whether the line is on it."""
     stretches = _together(found)
     doubted = [n for n, each in enumerate(stretches) if not _drawn(route, each)]
-    if not doubted:
+    if ctx.drawn or not doubted:
         return stretches
     if ctx.matcher is None:
         return [
@@ -143,16 +148,17 @@ def _windows(stretches: Sequence[Stretch], length_m: float) -> list[tuple[float,
     return out
 
 
-def _matched(line: Route, ctx: ScorerContext) -> tuple[Route, set[int]] | str:
-    """The router's line and the ways it is on, or why there is none."""
+def _matched(line: Route, ctx: ScorerContext) -> tuple[Route, list[int | None]] | str:
+    """The router's line and the way each of its points leaves on, or why there is none."""
     try:
         matched, ids = ctx.matcher.map_match(line)
     except CacheMiss:
         return "offline, and no match is recorded for this line"
     except Exception:  # noqa: BLE001 - the flag stands without it, and says that it does
         return NO_MATCH
-    known = {int(each) for each in ids if each is not None}
-    return (matched, known) if known and len(matched.points) > 1 else NO_MATCH
+    if len(matched.points) < 2 or len(ids) != len(matched.points) or not any(ids):
+        return NO_MATCH
+    return matched, list(ids)
 
 
 class _Ground:
@@ -181,20 +187,23 @@ class _Ground:
         ]
         return self._route.model_copy(update={"points": part})
 
-    def is_on(self, stretch: Stretch, matched: Route, ids: set[int]) -> bool:
+    def is_on(self, stretch: Stretch, matched: Route, ids: list[int | None]) -> bool:
+        """Whether nothing else the router's line is on fits this stretch as well."""
         ways = {int(s.way_id) for s in stretch.segments if s.way_id is not None}
-        if ways & ids:
-            return True  # the router's own graph has it there
         lines = [self._local(self._ways[way]) for way in ways if way in self._ways]
-        if not lines:
+        at = self._metres(matched)
+        others = [
+            at[n : n + 2] for n, way in enumerate(ids[:-1]) if way is not None and way not in ways
+        ]
+        if not lines or not others:
             return True
+        # At the line's own points: between two that are far apart it cuts corners.
         first, last = stretch.segments[0].start_idx, stretch.segments[-1].end_idx
-        run = shapely.segmentize(shapely.LineString(self._here[first : last + 1]), STEP_M)
-        along = shapely.points(shapely.get_coordinates(run))
-        off_way = shapely.distance(along, shapely.union_all(lines)).mean()
-        off_match = shapely.distance(along, shapely.LineString(self._metres(matched))).mean()
-        margin = self._wander_m * WANDERS / sqrt(1.0 + run.length / SETTLES_M)
-        return bool(off_match - off_way > max(LEAST_M, margin))
+        run = shapely.points(self._here[first : last + 1])
+        off_way = shapely.distance(run, shapely.union_all(lines)).mean()
+        off_others = shapely.distance(run, shapely.multilinestrings(others)).mean()
+        margin = self._wander_m * WANDERS / sqrt(1.0 + (stretch.to_m - stretch.from_m) / SETTLES_M)
+        return bool(off_others - off_way > max(LEAST_M, margin))
 
     def _metres(self, line: Route) -> Any:
         xs, ys = self._to_local.transform(
