@@ -105,8 +105,9 @@ export function FeedbackPanel({ planId, selection, onProfile }: Props) {
           }}
         >
           <p className="muted small">
-            All of it is optional. Once two runs agree, it settles close calls in later plans. It
-            never flags anything.
+            All of it is optional. Once two runs agree, what you liked settles close calls in later
+            plans, and never flags anything. Two finish times that agree move your pace, and flags
+            that read the clock can follow from that.
           </p>
           {view.topics.map((topic) => (
             <div key={topic.key} className="topic" role="group" aria-label={topic.label}>

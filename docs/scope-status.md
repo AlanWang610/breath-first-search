@@ -140,7 +140,7 @@ refresh the scope sets.
 | 6.3 Overrides do not persist unless kept | met | REQ, then `profile keep` made both `stated` |
 | 6.3 A remark becomes a proposal, confirmed before saving | met | "I don't mind sun when it's cool" proposes and saves nothing without `--save` |
 | 6.3 Stated over inferred | met | HIST with a stated surface leaves it (`test_cli_profile.py`) |
-| 6.3 Inferred only from feedback after a run | changed | `longrun feedback`, the page, the API and MCP (ADR 0095, `test_feedback.py`). An uploaded history infers too (ADR 0073), and keeps its say. A remark counts once two runs agree, and then only settles draws |
+| 6.3 Inferred only from feedback after a run | changed | `longrun feedback`, the page, the API and MCP (ADR 0095, `test_feedback.py`). An uploaded history infers too (ADR 0073), and keeps its say. A remark counts once two runs agree, and then only settles draws; finish times that agree move the pace, and flags that read the clock follow it |
 | 6.3 Floors: raised, never lowered | met | `profile floor` refuses 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here) |
 | 6.3 Ask in context, at most 3; two at first use | changed | ADR 0067 |
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |

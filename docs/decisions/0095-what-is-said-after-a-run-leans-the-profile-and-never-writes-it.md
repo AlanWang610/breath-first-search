@@ -56,13 +56,18 @@ and the reply says so.
 another day's weather, in the file. `plan_as_run` finds the version that stood on that day (ADR 0087).
 The page refuses a stretch when the line has changed since, because its stretch is on the new one.
 
-**How long it took is a measurement, so it does move the curve, by the same rule.** Two runs have to
-agree, and each counts for at most 15%, so two very slow ones come to 6.6%. The flat speed and each
-grade's speed scale together: one time for a whole run cannot say which hill was slow. The arrival times
-move, and with them the flags that read a clock. A typed time under 0.7 or over 1.5 times the plan's is
-refused, because it is most often half the run typed as the whole. A recording is believed from a third
-to three times. It is compared where it follows the plan's line, less 500 m at each end, and is refused
-if it is under 80% on it. The track is not kept.
+**How long it took is a measurement, so it does move the pace. This is the one exception to "a remark
+never raises a flag".** Two runs have to agree, and each counts for at most 15%, so two very slow ones
+come to 6.6%. The flat speed and each grade's speed scale together: one time for a whole run cannot say
+which hill was slow. The arrival times move, and with them the flags that read a clock: a slower runner
+does arrive later, and a plan that hid it would be wrong about the gate, the dark and the arrive-by
+time. In Kansas City, two runs of 2:00 made a plan with an arrive-by time finish past it, which is a
+hard flag, and the loop works on such a flag as on any other. The sheet says, under the flags, that the
+pace came from the runner's own finish times and which flags read the clock. It cannot say which of them
+the old pace would also have had. A typed time under 0.7 or over 1.5 times the plan's is refused,
+because it is most often half the run typed as the whole. A recording is believed from a third to three
+times. It is compared where it follows the plan's line, less 500 m at each end, and is refused if it is
+under 80% on it. The track is not kept.
 
 **Remarks are kept in `remarks.yaml` beside the profile, and what they infer is worked out each time.**
 `profile_in_use` is the profile file with the leanings beside it, and `load_profile` is the file alone.

@@ -2,9 +2,10 @@
 
 Nothing asks for it. Each option is one thing about the run just done, and any of them may be
 left out; with none, the command prints what was already said about the plan. What is said is
-kept beside the profile. Once two runs agree it settles draws between lines and start hours; it
-never raises a flag. `longrun profile show` says what it infers, and `longrun profile undo` takes
-that back.
+kept beside the profile. Once two runs agree it settles draws between lines and start hours, and
+raises no flag. A finish time is the exception, because it is a measurement: two that agree move the
+pace, and flags that read the clock can follow. `longrun profile show` says what it all infers, and
+`longrun profile undo` takes that back.
 
 `--say` is read by a model where one is configured, as `longrun profile say` is, and becomes a
 *stated* change only on a yes. The words are kept either way.
@@ -44,7 +45,9 @@ def feedback(
     carry: str | None = _topic("--carry", "more", "less", "Water carried."),
     km: str | None = typer.Option(None, "--km", help="Where, as 3-5. Left out, the whole run."),
     temp: float | None = typer.Option(None, "--temp", help="Air temperature in C, for --sun."),
-    took: str | None = typer.Option(None, "--took", help="How long it took, H:MM or H:MM:SS."),
+    took: str | None = typer.Option(
+        None, "--took", help="How long it took, H:MM or H:MM:SS. Moves your pace."
+    ),
     finished: str | None = typer.Option(None, "--finished", help="Or the time of day, HH:MM."),
     started: str | None = typer.Option(
         None, "--started", help="With --finished, if you did not start when the plan did."
@@ -66,7 +69,11 @@ def feedback(
         None, "--profile", help="The profile it is kept beside."
     ),
 ) -> None:
-    """Say how a run went. Once two runs agree, it settles close calls in later plans."""
+    """Say how a run went. Once two runs agree, it settles close calls in later plans.
+
+    What you liked never raises a flag. How long it took can: two times that agree move your pace,
+    and flags that read the clock follow the pace.
+    """
     from longrun.core.preferences.feedback import Account, plan_as_run, read, spoken, tell
     from longrun.core.preferences.remarks import load_remarks, take_back, unread
     from longrun.core.preferences.standing import standing_dir

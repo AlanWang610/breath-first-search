@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 from tests.unit.test_cli_edit import MADE_AT, plan_file
+from typer.main import get_command
 from typer.testing import CliRunner
 
 from longrun.agent import profile_updates
@@ -43,6 +44,7 @@ from longrun.core.pacing.curves import PacingCurves
 from longrun.core.pacing.history import Activity, TrackPoint
 from longrun.core.pacing.model import pacing_model
 from longrun.core.plan.arbitrate import Candidate, TierScore
+from longrun.core.plan.constraints import NAME
 from longrun.core.plan.leaning import costs, given_up, settle
 from longrun.core.plan.versions import store_plan
 from longrun.core.preferences.feedback import Account, read, temperature
@@ -1099,8 +1101,8 @@ def test_a_plan_made_after_a_remark_uses_it_and_says_so(
 
     after, sheet = made("after")
     assert "- hills: fewer hills, at 44% strength: inferred from 2 runs: fewer hills on" in sheet
-    assert "These flag nothing and draw no line." in sheet
-    assert "- pace" in sheet and "The pace moves every arrival time." in sheet
+    assert "What you said you like flags nothing and draws no line." in sheet
+    assert "- pace" in sheet and "Your finish times moved the pace, and with it" in sheet
     assert after.etas[-1] > first.etas[-1]
     grade = [(r.name, r.flags) for r in after.results if r.name == "grade"]
     assert grade == [(r.name, r.flags) for r in first.results if r.name == "grade"]
@@ -1116,6 +1118,49 @@ def test_a_plan_made_after_a_remark_uses_it_and_says_so(
     (standing_dir() / "remarks.yaml").write_text("- broken\n", encoding="utf-8")
     _, sheet = made("damaged")
     assert "what you said after earlier runs could not be read and is not counted" in sheet
+
+
+def test_a_flag_that_follows_a_finish_time_says_where_the_pace_came_from(
+    plan: Plan, plan_file: Path, tmp_path: Path
+) -> None:
+    """ADR 0095's one exception: a slower runner does arrive later."""
+    from longrun.core.export.sheet_html import render_html
+
+    line = tmp_path / "line.gpx"
+    # A little short of the plan, so that it finishes well inside a minute of the clock.
+    points = plan.route.points[: -max(1, len(plan.route.points) // 50)]
+    gpx_write(Route(id="short", points=points), line)
+    said = "The pace here came from your own finish times"
+
+    def made(name: str, arrive_by: str) -> tuple[Plan, list[str], str]:
+        out = tmp_path / name
+        _longrun("repair", str(line), "--score-only", "--date", "2026-03-20", "--start", "07:00",
+                 "--arrive-by", arrive_by, "--offline", "--fixtures", str(tmp_path / "none"),
+                 "--out", str(out))  # fmt: skip
+        plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+        late = [f.reason_code for r in plan.results for f in r.flags if f.scorer == NAME]
+        return plan, late, (out / "sheet.md").read_text(encoding="utf-8")
+
+    before, late, sheet = made("before", "09:00")
+    limit = f"{before.etas[-1] + timedelta(minutes=1):%H:%M}"
+    _, late, sheet = made("in-time", limit)
+    assert late == [] and said not in sheet
+
+    took = ("--took", "0:15")
+    _longrun("feedback", str(plan_file), *took)
+    assert made("once", limit)[1] == [], "one run moves nothing"
+    _longrun("feedback", str(plan_file), *took, "--ran-on", "2026-03-16")
+    after, late, sheet = made("after", limit)
+    assert late == ["arrives_late"]
+    flagged = sheet.split("## Flagged segments")[1].split("\n## ")[0]
+    assert said in flagged and "time_constraints" in flagged.split(said)[1]
+    assert said in render_html(after)
+    assert "flags nothing" not in sheet, "nothing was said but how long it took"
+
+
+def test_the_command_says_which_remark_can_raise_a_flag() -> None:
+    told = " ".join((get_command(app).commands["feedback"].help or "").split())
+    assert "What you liked never raises a flag. How long it took can" in told
 
 
 # --- a remark is not a label ----------------------------------------------------------

@@ -1,6 +1,7 @@
 """What a runner's remarks settle between lines already compared (scope 6.3, 8.4; ADR 0095).
 
-An inferred preference raises no flag and draws no line. The loop compares lines anyway, and some
+An inferred preference raises no flag and draws no line (a finish time does move the pace, which is
+not read here). The loop compares lines anyway, and some
 comparisons are a draw: every tier above comfort is equal, and comfort is within the margin the
 sheet already calls close. Only then does this module say which line is nearer to what the runner
 has said after their runs. A stated preference is not read here. It has its flags.

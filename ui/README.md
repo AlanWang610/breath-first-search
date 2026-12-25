@@ -144,8 +144,9 @@ change.
 direction, and pressing it again takes it off. It can be about the selected stretch only. A finish time
 or a GPX or FIT is about your pace, a note goes to your place notes, and words are read by a model if
 there is one, into a proposal with its own Save. One run is noted. Once a second run agrees it settles
-close calls between lines and start hours, and it never flags anything. "Delete what I said" takes the
-place note with it. None of it is a verdict, and none of it goes to the ledger below.
+close calls between lines and start hours, and flags nothing. Finish times are the exception: two that
+agree move your pace, and flags that read the clock can follow. "Delete what I said" takes the place
+note with it. None of it is a verdict, and none of it goes to the ledger below.
 
 ## What it records about you (M23)
 

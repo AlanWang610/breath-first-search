@@ -25,6 +25,8 @@ test("what is said after a run counts once a second run agrees, and one press un
     // Closed until it is opened: nothing here asks.
     await expect(panel.getByRole("button", { name: "Keep this" })).toBeHidden();
     await panel.getByText("Say how it went").click();
+    await expect(panel).toContainText("what you liked settles close calls");
+    await expect(panel).toContainText("flags that read the clock can follow");
     await expect(panel.getByRole("button", { name: "Keep this" })).toBeDisabled();
 
     await panel.getByRole("button", { name: "fewer hills" }).click();
