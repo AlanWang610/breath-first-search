@@ -173,7 +173,8 @@ places whose hours were already in the cache. NWS answered in its place, with th
   `transit` and `bailouts` ever flag is a soft matter of comfort, so what they did not say cannot make
   that way the worse one. Kansas City's bus calendar began on 3 January, and a run of 27 December
   kept 3 km of dangerous road because the way round it passed a stop. A way with every answer comes
-  first, and the sheet says what is not known of the one taken.
+  first where it leaves the run on ground as good, and the sheet says what is not known of the one
+  taken.
 * **Where the runner did the asking, it is said and not refused.** An edit, a chosen way round and a
   refresh are kept, with "Less was checked" and by whom on the sheet, and another way offered for a
   stretch is not marked as better.

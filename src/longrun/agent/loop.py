@@ -66,6 +66,7 @@ from longrun.core.plan.lengths import (
     pays_m,
     places,
     shut_ground,
+    worth_m,
 )
 from longrun.core.plan.pipeline import build_plan, filled_along_roads, record_spend, score_once
 from longrun.core.plan.refresh import standing as stands_on
@@ -159,6 +160,9 @@ IMPASSABLE = frozenset({"closures", "legality", "gpx_verify"})
 #: Scorers that read a timetable. All they ever flag is a soft matter of comfort, so what one did
 #: not say cannot make a way that leaves a dangerous road the worse of the two.
 TIMETABLES = frozenset({"bailouts", "transit"})
+
+#: Two lines whose hard-flagged ground is worth this nearly the same are as good for it.
+ALIKE_M = 50.0
 
 #: The check that a dangerous crossing fails, which is ground and not the line.
 CROSSINGS_CHECK = 8
@@ -380,6 +384,7 @@ def plan_route(
         start_at, scored = choice.start, moved
         _adopt(pad, scored)
         search.tried.clear()
+        search.joined.clear()
         search.refused.clear()
         return True
 
@@ -406,7 +411,9 @@ def plan_route(
             break
 
         proposals = _propose(pad, router, stretch, search, layers=ctx.layers)[:fits]
-        search.tried += _tries(pad, stretch)
+        search.tried += (tried := _tries(pad, stretch))
+        if stretch.joined:
+            search.joined.append(tried[0])
         winner = None
         if proposals:
             began = ctx.budget.elapsed_s
@@ -497,11 +504,14 @@ class _Stretch:
     hard: bool
     tier: Tier
     spans: list[_Span]
+    #: Whether it is shut pieces joined over the open ground between them (`_joined`).
+    joined: bool = False
 
     @property
     def runnable(self) -> bool:
-        """Whether it is bad ground and not shut ground, so that its length can be weighed."""
-        return self.scorer not in IMPASSABLE
+        """Whether it is bad ground and not shut ground, so that its length can be weighed. A
+        closure on the next street is a soft flag, and is not shut ground."""
+        return not (self.hard and self.scorer in IMPASSABLE)
 
     @property
     def widest(self) -> tuple[float, float]:
@@ -536,6 +546,8 @@ class _Search:
     refused: list[Route] = field(default_factory=list)
     timed: bool = False
     tried: list[_Tried] = field(default_factory=list)
+    #: Of those, the shut pieces that were asked about joined.
+    joined: list[_Tried] = field(default_factory=list)
     misses: Counter[str] = field(default_factory=Counter)
     tries: int = 0
     #: Those of them for shut ground.
@@ -878,7 +890,8 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
     Of the hard ones, ground nobody may run on comes first. Every hard flag has the same
     severity, so the later one was tried first: in Phoenix the rounds went to slivers of a
     wide road, and the plan kept 3.4 km of motorway. After `MAX_SHUT_TRIES` that led nowhere
-    it is the last of the hard ones.
+    it comes after everything else. Shut pieces that no way round was found for one by one are
+    asked about once more, joined: an estate may only have a way round all of it.
 
     A flag whose segment id no segment owns is a route-wide finding, which is a real
     thing several scorers emit; there is nothing to reroute around, so the loop looks
@@ -893,13 +906,16 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
     def turn(item: RankedFlag) -> int:
         if _is_shut(item.flag):
             return 0 if search.shut_tries < MAX_SHUT_TRIES else 2
-        return 1 if item.flag.kind is FlagKind.HARD else 3
+        return 1
 
     # A stable sort: within each part the order is still `rank_flags`'s.
     ranked.sort(key=turn)
+    pieces: list[RankedFlag] = []
 
     for item in ranked:
         flag = item.flag
+        if turn(item) != 0 and (wide := _joined(pad, search, pieces, ranked)) is not None:
+            return wide
         at = index_of.get(flag.segment_id)
         if at is None or flag.scorer in NOT_A_DETOURS_BUSINESS:
             continue
@@ -908,6 +924,8 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
         segment = pad.segments[at]
         middle = segment.cum_start_m + segment.length_m / 2
         if search.has_tried(middle, shut=_is_shut(flag)):
+            if _is_shut(flag):
+                pieces.append(item)
             continue
         return _Stretch(
             segment_id=segment.id,
@@ -921,6 +939,27 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
                 shut=_is_shut(flag),
             ),
         )
+    return _joined(pad, search, pieces, ranked)
+
+
+def _joined(
+    pad: Scratchpad, search: _Search, pieces: list[RankedFlag], ranked: list[RankedFlag]
+) -> _Stretch | None:
+    """The shut pieces around one of `pieces` as one stretch, however little of it is shut,
+    where that is more than was asked about and has not been itself."""
+    index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
+    for item in pieces:
+        at = index_of[item.flag.segment_id]
+        segment = pad.segments[at]
+        middle = segment.cum_start_m + segment.length_m / 2
+        if any(t.start_m <= middle <= t.end_m for t in search.joined):
+            continue
+        alike = _alike(item, ranked)
+        narrow = _spans(pad.segments, at, alike, shut=True)[0]
+        wide = _spans(pad.segments, at, alike, shut=True, share=0.0)[0]
+        if wide != narrow:
+            flag = item.flag
+            return _Stretch(segment.id, flag.scorer, True, flag.tier, [wide], joined=True)
     return None
 
 
@@ -951,13 +990,18 @@ def _alike(item: RankedFlag, ranked: list[RankedFlag]) -> frozenset[str]:
 
 
 def _spans(
-    segments: list[Segment], at: int, alike: frozenset[str], *, shut: bool = False
+    segments: list[Segment],
+    at: int,
+    alike: frozenset[str],
+    *,
+    shut: bool = False,
+    share: float = SHUT_SHARE,
 ) -> list[_Span]:
     """The segment alone, then the run of like neighbours when there is one.
 
     Ground nobody can run on is `shut`, and is left all at once: a cut inside it asks for a way
     from the middle of a motorway. So the run comes first there, however long it is, and over
-    the short pieces between two parts of it while `SHUT_SHARE` of it is shut.
+    the short pieces between two parts of it while that `share` of it is shut.
     """
     most, between = (float("inf"), SHUT_BRIDGED_M) if shut else (MAX_RUN_M, 0.0)
 
@@ -973,7 +1017,7 @@ def _spans(
                 near = nxt
                 run = segments[low : high + 1]
                 like = sum(s.length_m for s in run if s.id in alike)
-                if like >= SHUT_SHARE * sum(s.length_m for s in run):
+                if like >= share * sum(s.length_m for s in run):
                     last = nxt
                 continue
             a, b = sorted((near, nxt))
@@ -1147,19 +1191,22 @@ def _silent(scored: ScoredRoute, made: ScoredRoute, *, opens: bool) -> tuple[lis
     (ADR 0090). Heat, traffic and closures nobody read always do.
     """
     silent = unanswered(scored, made)
-    if TIMETABLES.issuperset(silent) and (opens or _fewer_hard(scored, made)):
+    if TIMETABLES.issuperset(silent) and (opens or _on_better_ground(made, scored)):
         return [], silent
     return silent, []
 
 
-def _fewer_hard(scored: ScoredRoute, made: ScoredRoute) -> bool:
-    """Whether a way has fewer hard flags, those of the first tier that differs."""
+def _on_better_ground(one: ScoredRoute, other: ScoredRoute) -> bool:
+    """Whether one line has less shut ground than another, or as much and less with a hard flag,
+    by the first tier that differs. In what the ground is worth, so that a crossing counts."""
 
-    def hard(line: ScoredRoute) -> list[int]:
-        flags = [f for r in line.results for f in r.flags if f.kind is FlagKind.HARD]
-        return [sum(f.tier is tier for f in flags) for tier in sorted(Tier)]
+    def bad(line: ScoredRoute) -> list[float]:
+        spans = [shut_ground(line.results, line.segments)]
+        spans += [hard_ground(line.results, line.segments, tier) for tier in sorted(Tier)]
+        return [worth_m(each) for each in spans]
 
-    return hard(made) < hard(scored)
+    differs = (a - b for a, b in zip(bad(one), bad(other), strict=True) if abs(a - b) > ALIKE_M)
+    return next(differs, 0.0) < 0
 
 
 def _costs_too_much(pad: Scratchpad, search: _Search, stretch: _Stretch, made: ScoredRoute) -> bool:
@@ -1355,6 +1402,7 @@ def _settle(pad: Scratchpad, search: _Search, taken: _Proposal, reason: str) -> 
 
     pad.locked = [moved_lock(lock) for lock in pad.locked]
     search.tried = [_Tried(*moved(t.start_m, t.end_m), shut=t.shut) for t in search.tried]
+    search.joined = [_Tried(*moved(t.start_m, t.end_m), shut=True) for t in search.joined]
     search.refused.clear()
     # The one lock in this tree that is the loop's own rather than the runner's: nobody
     # asked for it, and "unlock what I locked" must not take it back.
@@ -1461,15 +1509,14 @@ def _arbitrate(
         field.append(entry)
 
     doubted: dict[str, list[str]] = {}
-    if any(_opens(pad, each) for _, each, _ in doubtful):
-        settled_without = any(_opens(pad, each) for each in scoredby.values())
-    else:
-        settled_without = any(entry.tier_key() < field[0].tier_key() for entry in field)
-    if not settled_without:
-        for entry, pass_result, doubts in doubtful:
-            scoredby[entry.label] = pass_result
-            doubted[entry.label] = doubts
-            field.append(entry)
+    known = [scoredby[e.label] for e in field[1:] if e.tier_key() < field[0].tier_key()]
+    for entry, pass_result, doubts in doubtful:
+        if any(not _on_better_ground(pass_result, each) for each in known):
+            overlong.append((entry.label, pass_result.route, pass_result.results))
+            continue
+        scoredby[entry.label] = pass_result
+        doubted[entry.label] = doubts
+        field.append(entry)
 
     if unchecked and len(field) == 1:
         ctx.budget.note(_unchecked(span, unchecked))
@@ -1721,6 +1768,20 @@ def _verify_rounds(
             prohibited=number == 5,
             layers=ctx.layers,
         )
+        if not ways_round and number != CROSSINGS_CHECK:
+            wide = _joined_failing(pad, check, stretch)
+            if wide is not None:
+                stretch = wide
+                asked |= _places_in(pad, check, stretch)
+                ways_round = _propose(
+                    pad,
+                    router,
+                    stretch,
+                    search,
+                    avoid=number not in (2, 3),
+                    prohibited=number == 5,
+                    layers=ctx.layers,
+                )
         # What the rounds weighed and left weighs the same now, and is on record.
         known = list(search.refused)
         search.off_target = [w for w in search.off_target if not _among(w, known)]
@@ -1743,6 +1804,7 @@ def _verify_rounds(
         )
         taken: tuple[str, _Proposal, ScoredRoute] | None = None
         doubts: list[str] = []
+        taken_is_lesser = False
         for index, proposal in enumerate(ways_round):
             label = f"alternative {index + 1}"
             tried = _score_in_time(
@@ -1779,15 +1841,16 @@ def _verify_rounds(
                 aside[label] = _left_out(pad, search, stretch, tried.route, tried)
                 continue
             # A way less is known of, or off ground nobody can run on one with a dangerous
-            # crossing, is better than none and worse than one without.
+            # crossing, is better than none, and than one on worse ground.
             lesser = bool(unknown) or CROSSINGS_CHECK in _failed_checks(tried) - failed
-            if lesser and taken is not None:
-                passed.append((label, tried.route, tried.results))
-                continue
+            if taken is not None and not _on_better_ground(tried, taken[2]):
+                if lesser or not taken_is_lesser or _on_better_ground(taken[2], tried):
+                    passed.append((label, tried.route, tried.results))
+                    continue
             if taken is not None:
                 passed.append((taken[0], taken[2].route, taken[2].results))
-            taken, doubts = (label, proposal, tried), unknown
-            if not lesser:
+            taken, doubts, taken_is_lesser = (label, proposal, tried), unknown, lesser
+            if not lesser and not (opens and shut_ground(tried.results, tried.segments)):
                 break
         if taken is not None:
             label, proposal, tried = taken
@@ -1917,6 +1980,14 @@ def _failing_stretch(
             spans = spans[::-1]
         return check, _Stretch(worst, scorer, True, Tier.SAFETY, spans)
     return None
+
+
+def _joined_failing(pad: Scratchpad, check: CheckResult, stretch: _Stretch) -> _Stretch | None:
+    """A failing stretch with the others near it, where no way round it alone was found."""
+    at = next(i for i, s in enumerate(pad.segments) if s.id == stretch.segment_id)
+    alike = frozenset(check.segment_ids) - locked_segment_ids(pad.segments, pad.locked)
+    [wide, *_] = _spans(pad.segments, at, alike, shut=True, share=0.0)
+    return None if wide in stretch.spans else replace(stretch, spans=[wide], joined=True)
 
 
 def _checked_against_the_first_line(

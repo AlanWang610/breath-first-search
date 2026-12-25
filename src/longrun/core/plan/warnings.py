@@ -80,6 +80,9 @@ _ONE_STRETCH_M = 200.0
 #: Private ground this long at the most, at the very start or finish, may be the runner's own
 #: drive. A hotel's or a block of flats' is as long.
 _OWN_DRIVE_M = 200.0
+
+#: How far in from there its pieces may be: a drive, the street, and the path across it.
+_DRIVE_WITHIN_M = 400.0
 _AT_THE_END_M = 25.0
 _PRIVATE = frozenset({"access_private", "foot_private"})
 
@@ -93,6 +96,8 @@ class _Shut:
     end_m: float
     codes: frozenset[str]
     why: tuple[str, ...]
+    #: Of it, what is shut: the pieces, and not the street between them.
+    shut_m: float
 
 
 def closed_first(warnings: Iterable[str]) -> list[str]:
@@ -127,7 +132,7 @@ def private_ends(results: Sequence[ScorerResult], segments: Sequence[Segment]) -
     """
     return [
         f"This run {'starts' if s.start_m <= _AT_THE_END_M else 'ends'} with "
-        f"{max(1, round(s.end_m - s.start_m))} m on a private way ({'; '.join(s.why)}). That is "
+        f"{max(1, round(s.shut_m))} m on a private way ({'; '.join(s.why)}). That is "
         "fine if it is yours or you may use it. If not, use the street."
         for s in _shut(results, segments)
         if _own_drive(s, segments)
@@ -150,11 +155,12 @@ def _shut(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[
     for start, end, code, why in found:
         if out and start - out[-1].end_m <= _ONE_STRETCH_M:
             last = out.pop()
+            shut_m = last.shut_m + max(0.0, end - max(start, last.end_m))
             start, end = last.start_m, max(end, last.end_m)
             codes, whys = last.codes | {code}, tuple(dict.fromkeys([*last.why, why]))
         else:
-            codes, whys = frozenset({code}), (why,)
-        out.append(_Shut(start, end, codes, whys))
+            codes, whys, shut_m = frozenset({code}), (why,), end - start
+        out.append(_Shut(start, end, codes, whys, shut_m))
     return out
 
 
@@ -169,7 +175,8 @@ def _own_drive(shut: _Shut, segments: Sequence[Segment]) -> bool:
     at_an_end = (
         shut.start_m <= _AT_THE_END_M or shut.end_m >= segments[-1].cum_end_m - _AT_THE_END_M
     )
-    return at_an_end and shut.codes <= _PRIVATE and shut.end_m - shut.start_m <= _OWN_DRIVE_M
+    near = shut.end_m - shut.start_m <= _DRIVE_WITHIN_M
+    return at_an_end and near and shut.codes <= _PRIVATE and shut.shut_m <= _OWN_DRIVE_M
 
 
 def _place(start_m: float, end_m: float, segments: Sequence[Segment]) -> str:

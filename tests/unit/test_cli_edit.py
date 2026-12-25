@@ -304,6 +304,30 @@ def test_a_command_that_scores_a_line_again_says_it_is_on_closed_ground(
     assert _plan(plan_file).warnings[0].startswith("DO NOT RUN")
 
 
+def test_chat_says_that_the_plan_it_wrote_is_on_closed_ground(
+    plan_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.agent import chat as reader
+
+    def apply(proposal: Any, path: Path, settings: Any, say: Any) -> None:
+        plan = _plan(path)
+        shut = Flag(
+            scorer="legality",
+            segment_id=plan.segments[1].id,
+            kind=FlagKind.HARD,
+            tier=Tier.SAFETY,
+            severity=1.0,
+            reason_code="motorway",
+        )
+        results = [ScorerResult(name="legality", flags=[shut])]
+        path.write_text(plan.model_copy(update={"results": results}).model_dump_json())
+
+    monkeypatch.setattr(reader, "apply", apply)
+    ran = runner.invoke(app, ["chat", str(plan_file), "refresh", "--yes"])
+    assert ran.exit_code == 0, ran.output
+    assert "DO NOT RUN THIS LINE AS IT IS." in ran.output
+
+
 def test_an_alternative_with_a_point_off_the_globe_is_refused(
     plan_file: Path, tmp_path: Path
 ) -> None:

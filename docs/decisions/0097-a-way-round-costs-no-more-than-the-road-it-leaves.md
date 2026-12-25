@@ -66,10 +66,11 @@ A review found four more ways to be left on it, or to be hurt by leaving it:
 - **A timetable with no answer for the way does not rule it out** (ADR 0090). One stop with a
   calendar that began in January was enough to refuse it.
 - **Pieces are joined into one run only while two thirds of it is shut.** A private piece in every block
-  joined 1 km of closed ground into 10 km of the runner's line.
+  joined 1 km of closed ground into 10 km of the runner's line. Where no way was found round the
+  pieces one by one they are asked about once more, joined: an estate may only have a way round all of it.
 - **Closed ground that cannot be left does not use up the search.** A run of it says nothing of a
   dangerous road between two parts of it, which is still asked about, and after ten tries that led
-  nowhere the other hard flags go first.
+  nowhere every other flag goes first.
 
 **What is still shut on the final line is the first thing said**: "DO NOT RUN THIS LINE AS IT IS", with
 the place and why. It is above the distance on both sheets, above the map on the web page, first among
@@ -79,6 +80,9 @@ what is run on the day. A closure kept from an earlier pass says as of when.
 **A private way of 200 m or less at the very start or finish is said more mildly**: "This run starts with
 35 m on a private way. That is fine if it is yours". It is still a hard flag and check 5 still fails. But
 a runner with a drive had DO NOT RUN on every run from home, and would learn to look past it.
+
+**A sliver of closed ground is closed ground.** A way that leaves the last of it is taken at any
+length, and the sheet says that the run got longer and by how much.
 
 **Check 8 is not among those.** It fails on a dangerous crossing, which can be run and has a worth.
 The round after it asks what the other rounds ask: does the way score better, and is it worth its

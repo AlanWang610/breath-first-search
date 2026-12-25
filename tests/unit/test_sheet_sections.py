@@ -251,6 +251,31 @@ def test_a_runners_own_drive_is_not_said_like_a_motorway(
     assert line.startswith(said)
 
 
+@pytest.mark.parametrize(
+    ("pieces", "said"),
+    [
+        ([(0.0, 10.0), (180.0, 200.0)], "This run starts with 30 m on a private way"),
+        ([(0.0, 30.0), (190.0, 220.0)], "This run starts with 60 m on a private way"),
+        ([(0.0, 30.0), (190.0, 220.0), (400.0, 430.0)], CLOSED_SAID),
+    ],
+)
+def test_only_the_private_part_of_a_drive_is_counted(
+    pieces: list[tuple[float, float]], said: str
+) -> None:
+    flag = Flag(
+        scorer="legality",
+        segment_id="s00000",
+        kind=FlagKind.HARD,
+        tier=Tier.SAFETY,
+        severity=1.0,
+        reason_code="access_private",
+        ground_m=tuple(pieces),
+    )
+    results = [ScorerResult(name="legality", flags=[flag]), _surface(*["no"] * 4)]
+    [line] = explicit_warnings(results, SEGMENTS, CoverageManifest())
+    assert line.startswith(said)
+
+
 def test_a_closure_nobody_asked_about_again_says_when_it_was_known() -> None:
     flag = Flag(
         scorer="closures",
