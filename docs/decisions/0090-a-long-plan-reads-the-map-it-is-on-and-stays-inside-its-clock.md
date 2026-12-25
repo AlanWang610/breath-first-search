@@ -169,6 +169,11 @@ places whose hours were already in the cache. NWS answered in its place, with th
   unread in this sense: no line could be given shade there. Nor is what a longer line runs after
   the hour the standing one was last read at, which is where the forecast ends for both. That hour
   is set for both lines: what the standing one runs after it excuses no gap in the other before it.
+* **A timetable is the exception, where a way leaves closed ground or has fewer hard flags.** All that
+  `transit` and `bailouts` ever flag is a soft matter of comfort, so what they did not say cannot make
+  that way the worse one. Kansas City's bus calendar began on 3 January, and a run of 27 December
+  kept 3 km of dangerous road because the way round it passed a stop. A way with every answer comes
+  first, and the sheet says what is not known of the one taken.
 * **Where the runner did the asking, it is said and not refused.** An edit, a chosen way round and a
   refresh are kept, with "Less was checked" and by whom on the sheet, and another way offered for a
   stretch is not marked as better.

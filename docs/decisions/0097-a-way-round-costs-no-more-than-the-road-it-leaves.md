@@ -63,9 +63,8 @@ A review found four more ways to be left on it, or to be hurt by leaving it:
   Bruno Mountain is closed to walkers and has fast traffic. The way off it was found under the traffic,
   so it was weighed as traffic, and 1.7 km of the road stayed "because of its length". Taking off is a
   place fewer, or most of the metres.
-- **A scorer with no answer for the way does not rule it out**, unless it is one of the two that say
-  what is closed. One stop with a timetable that began in January was enough to refuse it. A way with
-  every answer is preferred, and the sheet names what is not known of the one taken.
+- **A timetable with no answer for the way does not rule it out** (ADR 0090). One stop with a
+  calendar that began in January was enough to refuse it.
 - **Pieces are joined into one run only while two thirds of it is shut.** A private piece in every block
   joined 1 km of closed ground into 10 km of the runner's line.
 - **Closed ground that cannot be left does not use up the search.** A run of it says nothing of a

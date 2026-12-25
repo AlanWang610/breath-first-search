@@ -57,7 +57,6 @@ from longrun.core.plan.cues import cues_for
 from longrun.core.plan.edits import distance_along, rejoin
 from longrun.core.plan.lengths import (
     NOT_A_DETOURS_BUSINESS,
-    SHUT_SCORERS,
     goes_round,
     got_longer,
     got_shorter,
@@ -156,6 +155,10 @@ DEAR = 0.5
 #: `gpx_verify` is a check that failed on the line itself, a gap or a stretch off the network;
 #: check 8 is about crossings, and its stretch says so.
 IMPASSABLE = frozenset({"closures", "legality", "gpx_verify"})
+
+#: Scorers that read a timetable. All they ever flag is a soft matter of comfort, so what one did
+#: not say cannot make a way that leaves a dangerous road the worse of the two.
+TIMETABLES = frozenset({"bailouts", "transit"})
 
 #: The check that a dangerous crossing fails, which is ground and not the line.
 CROSSINGS_CHECK = 8
@@ -1139,13 +1142,24 @@ def _opens(pad: Scratchpad, made: ScoredRoute) -> bool:
 def _silent(scored: ScoredRoute, made: ScoredRoute, *, opens: bool) -> tuple[list[str], list[str]]:
     """The scorers with no answer for a way that rule it out, and those that do not.
 
-    A bus timetable that does not reach the date is no reason to keep a runner on a motorway.
-    Whether the way is itself open still has to be known.
+    A timetable does not, off closed ground or with fewer hard flags. Kansas City's began a week
+    after the run, and 3 km of dangerous road was kept because the way round it passed a stop
+    (ADR 0090). Heat, traffic and closures nobody read always do.
     """
     silent = unanswered(scored, made)
-    if not opens or SHUT_SCORERS.intersection(silent):
-        return silent, []
-    return [], silent
+    if TIMETABLES.issuperset(silent) and (opens or _fewer_hard(scored, made)):
+        return [], silent
+    return silent, []
+
+
+def _fewer_hard(scored: ScoredRoute, made: ScoredRoute) -> bool:
+    """Whether a way has fewer hard flags, those of the first tier that differs."""
+
+    def hard(line: ScoredRoute) -> list[int]:
+        flags = [f for r in line.results for f in r.flags if f.kind is FlagKind.HARD]
+        return [sum(f.tier is tier for f in flags) for tier in sorted(Tier)]
+
+    return hard(made) < hard(scored)
 
 
 def _costs_too_much(pad: Scratchpad, search: _Search, stretch: _Stretch, made: ScoredRoute) -> bool:
@@ -1402,7 +1416,7 @@ def _arbitrate(
     field: list[Candidate] = [lined_up("original", pad.results, pad.segments, total)]
     scoredby: dict[str, ScoredRoute] = {}
     unchecked: dict[str, None] = {}
-    #: Ways off shut ground that less is known of. They are for when there is no other.
+    #: Ways that less is known of. They are for when there is no other as good for the ground.
     doubtful: list[tuple[Candidate, ScoredRoute, list[str]]] = []
     overlong: list[Scored] = []
     aside: dict[str, Aside] = {}
@@ -1435,19 +1449,23 @@ def _arbitrate(
             if entry.tier_key() < field[0].tier_key():
                 unchecked.update(dict.fromkeys(silent))
             continue
-        if doubts:
-            doubtful.append((entry, pass_result, doubts))
-            continue
         better = entry.tier_key() < field[0].tier_key()
         if better and _costs_too_much(pad, search, stretch, pass_result):
             overlong.append((label, pass_result.route, pass_result.results))
             aside[label] = _left_out(pad, search, stretch, pass_result.route, pass_result)
             continue
+        if doubts:
+            doubtful.append((entry, pass_result, doubts))
+            continue
         scoredby[label] = pass_result
         field.append(entry)
 
     doubted: dict[str, list[str]] = {}
-    if not any(_opens(pad, each) for each in scoredby.values()):
+    if any(_opens(pad, each) for _, each, _ in doubtful):
+        settled_without = any(_opens(pad, each) for each in scoredby.values())
+    else:
+        settled_without = any(entry.tier_key() < field[0].tier_key() for entry in field)
+    if not settled_without:
         for entry, pass_result, doubts in doubtful:
             scoredby[entry.label] = pass_result
             doubted[entry.label] = doubts
@@ -1603,8 +1621,9 @@ def _newly_failed(made: ScoredRoute, before: frozenset[int], *, weighed: bool) -
 def _less_known(span: tuple[float, float], silent: Iterable[str]) -> str:
     start, end = (m / 1000.0 for m in span)
     return (
-        f"the way round km {start:.1f} to {end:.1f} was taken to leave closed ground, and less is "
-        f"known of it: {', '.join(silent)} had an answer for the line before and none for this one"
+        f"the way round km {start:.1f} to {end:.1f} was taken for the ground it leaves, and less "
+        f"is known of it: {', '.join(silent)} had an answer for the line before and none for this "
+        "one"
     )
 
 
@@ -1759,8 +1778,8 @@ def _verify_rounds(
                 passed.append((label, tried.route, tried.results))
                 aside[label] = _left_out(pad, search, stretch, tried.route, tried)
                 continue
-            # Off ground nobody can run on, a way with a dangerous crossing, or one less is known
-            # of, is better than none and worse than one without.
+            # A way less is known of, or off ground nobody can run on one with a dangerous
+            # crossing, is better than none and worse than one without.
             lesser = bool(unknown) or CROSSINGS_CHECK in _failed_checks(tried) - failed
             if lesser and taken is not None:
                 passed.append((label, tried.route, tried.results))

@@ -2324,11 +2324,12 @@ def _shut_and_bad(
     *,
     shut: list[tuple[float, float]],
     bad: list[tuple[float, float]],
-    timetable: bool = False,
+    timetable: str | None = None,
+    until: float = float("inf"),
     segment_m: float = 100.0,
 ) -> None:
-    """The street is prohibited in some parts and dangerous in others. With `timetable`,
-    `bailouts` has read the street and nothing of any way round it."""
+    """The street is prohibited in some parts and dangerous in others. The scorer `timetable`
+    has read the street and nothing of a way round it that adds less than `until`."""
 
     def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
         segments = segment_route(route, max_len_m=segment_m)
@@ -2351,9 +2352,11 @@ def _shut_and_bad(
             read = [SegmentMeasurement(segment_id=s.id, values=_READ) for s in segments]
             results.append(ScorerResult(name=scorer, flags=flags, measurements=read))
         if timetable:
-            on_street = all(_on_the_street(route, s) for s in segments)
-            read = [SegmentMeasurement(segment_id=s.id, values={"exit_m": 100}) for s in segments]
-            results.append(ScorerResult(name="bailouts", measurements=read if on_street else []))
+            more = route.length_m - _route().length_m
+            values = {"exit_m": 100, "wbgt_c": 20.0}
+            read = [SegmentMeasurement(segment_id=s.id, values=values) for s in segments]
+            known = more < 1 or more > until
+            results.append(ScorerResult(name=timetable, measurements=read if known else []))
         return ScoredRoute(
             route=route,
             segments=segments,
@@ -2403,7 +2406,7 @@ def test_a_timetable_gap_keeps_nobody_on_closed_ground(
 ) -> None:
     from longrun.core.models.verification import CheckResult, VerifyReport
 
-    _shut_and_bad(monkeypatch, shut=[(10_000, 11_000)], bad=[], timetable=True)
+    _shut_and_bad(monkeypatch, shut=[(10_000, 11_000)], bad=[], timetable="bailouts")
     unchecked = loop.score_once
 
     def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
@@ -2421,17 +2424,45 @@ def test_a_timetable_gap_keeps_nobody_on_closed_ground(
     outcome = run(tmp_path, _TwoWays(far=900, near=None))
     assert outcome.scratchpad.round == 1 and _shut_left(outcome) == 0
     assert outcome.plan is not None
-    [note] = [n for n in outcome.plan.manifest.degradation if "leave closed ground" in n]
+    [note] = [n for n in outcome.plan.manifest.degradation if "less is known" in n]
     assert "bailouts had an answer for the line before and none for this one" in note
 
 
-def test_a_timetable_gap_still_keeps_a_run_on_ground_that_is_only_bad(
+@pytest.mark.parametrize(
+    ("scorer", "rounds", "said"),
+    [
+        ("bailouts", 1, "less is known of it: bailouts"),
+        ("transit", 1, "less is known of it: transit"),
+        ("heat_stress", 0, "could not be checked: heat_stress"),
+    ],
+)
+def test_a_timetable_keeps_nobody_on_a_dangerous_road_and_a_forecast_may(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scorer: str, rounds: int, said: str
+) -> None:
+    """Kansas City's bus calendar began a week after the run, and 3 km of LTS 4 road was kept."""
+    _shut_and_bad(monkeypatch, shut=[], bad=[(10_000, 11_000)], timetable=scorer)
+    outcome = _repaired(tmp_path, _TwoWays(far=900, near=None))
+    assert outcome.plan is not None and outcome.scratchpad.round == rounds
+    assert [n for n in outcome.plan.manifest.degradation if said in n]
+
+
+def test_a_way_with_every_answer_comes_before_one_that_less_is_known_of(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _shut_and_bad(monkeypatch, shut=[], bad=[(10_000, 11_000)], timetable=True)
-    outcome = _repaired(tmp_path, _TwoWays(far=900, near=None))
-    assert outcome.plan is not None and outcome.scratchpad.round == 0
-    assert [n for n in outcome.plan.manifest.degradation if "could not be checked" in n]
+    _shut_and_bad(monkeypatch, shut=[], bad=[(10_000, 11_000)], timetable="bailouts", until=1_500)
+
+    class Both(_TwoWays):
+        def alternatives(self, gpx: Route, *args: Any, **kw: Any) -> list[Route]:
+            out = []
+            for extra in (900, 2_000):
+                self.ways["closed"] = extra
+                out += super().alternatives(gpx, *args, **kw)
+            return out
+
+    outcome = _repaired(tmp_path, Both(far=0, near=None))
+    assert outcome.plan is not None and outcome.scratchpad.round == 1
+    assert outcome.plan.route.length_m - _route().length_m > 1_500
+    assert not [n for n in outcome.plan.manifest.degradation if "less is known" in n]
 
 
 @pytest.mark.parametrize("every_m", [200, 300, 500, 18_100])
