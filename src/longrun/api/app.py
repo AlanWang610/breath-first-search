@@ -933,7 +933,8 @@ def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> An
     calls the same tool, not a second copy of it. **The plan's own vector, not today's**:
     `carrier` rebuilds the costing model from `manifest.drawn_with`, so a plan drawn with the
     runner's fit is redrawn with that fit even if a different one has been saved since
-    (ADR 0051). The avoid areas are the request's, which is the half a drawn polygon changed.
+    (ADR 0051). The avoid areas are the request's, which is the half a drawn polygon changed, and
+    the streets it names are looked up again.
 
     The cache key carries the plan's own `graph_identity`, as the CLI's does, so a redraw
     against a router rebuilt since is a miss rather than a stale hit.
@@ -941,11 +942,13 @@ def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> An
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
     from longrun.core.models.plan import Plan
+    from longrun.core.plan.avoided import said_of_drawing
     from longrun.core.plan.edits import carrier, redraw
     from longrun.core.routing.cached import CachedRouter
     from longrun.core.routing.custom_model import drawn_with
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.core.routing.hills import CheckedHills
+    from longrun.planning import map_for_names
     from longrun.regions.routers import resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S
     from longrun.tools.base import ToolSettings
@@ -955,7 +958,6 @@ def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> An
     if request.start is None or request.end is None:  # pragma: no cover - the handler refuses
         raise ValueError("this plan's request has no start and end to route between")
     waypoints = [request.start, *request.via, request.end]
-    pad = carrier(stored)
     if stored.manifest.drawn_with is None:
         report("this plan records no vector (repair mode, or stored before M24): neutral")
         stored = stored.model_copy(
@@ -969,28 +971,42 @@ def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> An
         settings.cache_path or cache_path_from_env(), offline=settings.offline
     ) as cache:
         chosen = resolve(waypoints, explicit=settings.router_url)
+        budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
         router = CachedRouter(
             GraphHopperRouter(chosen.url),
             cache,
-            Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S),
+            budget,
             graph=stored.manifest.snapshot.graph_identity,
         )
         report(f"routing {len(waypoints)} point(s) through {chosen.note}")
         drawn = stored.manifest.drawn_with or drawn_with(None)
         checked = CheckedHills(router, drawn, stored.profile)
-        line = redraw(pad, checked)
+        with map_for_names(
+            stored, root=settings.root, cache=cache, budget=budget, offline=settings.offline
+        ) as ctx:
+            pad = carrier(stored, ctx)
+            line = redraw(pad, checked, ctx=ctx)
     settled = checked.settled(drawn)
     if settled != drawn:
         report(f"drawn with {settled.text}")
         stored = stored.model_copy(
             update={"manifest": stored.manifest.model_copy(update={"drawn_with": settled})}
         )
+    for said in [*pad.policy.notes, *said_of_drawing(pad.policy)]:
+        report(said)
     report(f"redrew {stored.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
-    return _rescore_into(path, plan_id, stored, line, only, report)
+    return _rescore_into(path, plan_id, stored, line, only, report, policy=pad.policy)
 
 
 def _rescore_into(
-    path: Path, plan_id: str, stored: Any, line: Any, only: set[str] | None, report: Any
+    path: Path,
+    plan_id: str,
+    stored: Any,
+    line: Any,
+    only: set[str] | None,
+    report: Any,
+    *,
+    policy: Any = None,
 ) -> Any:
     """Score an edited line against the stored plan, write it, and say what the carry cost.
 
@@ -1038,6 +1054,7 @@ def _rescore_into(
                 graph=stored.manifest.snapshot.graph_identity,
                 explicit=settings.router_url,
             ),
+            policy=policy,
         )
     for note in rescored.delta.lines():
         report(note)

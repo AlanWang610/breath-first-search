@@ -323,18 +323,20 @@ def test_a_start_on_the_avoided_street_still_gets_a_line(
                 raise NoRouteError(first, last)
             return super().route(waypoints, *a, **k)
 
-    street = {"type": "Feature", "id": "a", "properties": {"street": "ward parkway"}}
-    drawn = {"type": "Feature", "id": "b", "properties": {}}
+    dot = {"type": "MultiPolygon", "coordinates": [[[[-94.0, 39.0]] * 4]]}
+    ward = {"street": "ward parkway", "asked": "Ward Parkway"}
+    street = {"type": "Feature", "id": "a", "properties": ward, "geometry": dot}
+    drawn = {"type": "Feature", "id": "b", "properties": {}, "geometry": dot}
     request = _request().model_copy(update={"mode": "generate", "start": first, "end": last})
     for areas, planned in (([street], True), ([street, drawn], False), ([drawn], False)):
         policy = RoutingPolicy(avoid_polygons=areas)
-        monkeypatch.setattr("longrun.agent.loop._policy", lambda *_, p=policy: p)
+        monkeypatch.setattr("longrun.agent.loop.policy_for", lambda *_, p=policy: p)
         outcome = plan_route(
             request, _ctx(tmp_path), start_at=START, router=Enclosed(), max_rounds=0
         )
 
         assert (outcome.plan is not None) == planned
-        said = [d for d in outcome.scratchpad.manifest.degradation if "as little of them" in d]
+        said = [w for w in outcome.plan.warnings if "as little of it" in w] if outcome.plan else []
         assert len(said) == planned
 
 
@@ -356,11 +358,12 @@ def test_no_detour_runs_back_along_a_street_that_could_only_be_made_dear(
         geometry=[LineString(points)],
         crs="EPSG:4326",
     ).to_file(tmp_path / "ways.gpkg", driver="GPKG")
-    closed = [{"type": "Feature", "id": "avoid-0", "properties": {"street": "ward parkway"}}]
+    ward = {"street": "ward parkway", "asked": "Ward Parkway"}
+    closed = [{"type": "Feature", "id": "avoid-0", "properties": ward}]
     request = _request().model_copy(update={"avoid_names": ["Ward Parkway"]})
-    for areas, moved in ((closed, True), (loosened(closed), False)):
+    for areas, moved in ((closed, True), (loosened(closed, ["Ward Parkway"]), False)):
         policy = RoutingPolicy(avoid_polygons=areas)
-        monkeypatch.setattr("longrun.agent.loop._policy", lambda *_, p=policy: p)
+        monkeypatch.setattr("longrun.agent.loop.policy_for", lambda *_, p=policy: p)
         outcome = plan_route(
             request, _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
         )
@@ -385,16 +388,17 @@ def test_a_plan_says_what_avoiding_a_place_cost_and_not_when_it_cost_nothing(
             points = [p.model_copy(update={"cum_dist_m": p.cum_dist_m * 3}) for p in drawn.points]
             return drawn.model_copy(update={"points": points})
 
-    area = {"type": "Feature", "id": "avoid-0", "properties": {}, "geometry": {}}
+    dot = {"type": "MultiPolygon", "coordinates": [[[[-94.0, 39.0]] * 4]]}
+    area = {"type": "Feature", "id": "a", "properties": {"asked": "El Camino"}, "geometry": dot}
     monkeypatch.setattr(
-        "longrun.agent.loop._policy", lambda *_: RoutingPolicy(avoid_polygons=[area])
+        "longrun.agent.loop.policy_for", lambda *_: RoutingPolicy(avoid_polygons=[area])
     )
     for closed_costs in (True, False):
         first, last = _route().points[0], _route().points[-1]
         request = _request().model_copy(
             update={
                 "mode": "generate",
-                "avoid_names": ["El Camino"],
+                "avoid_names": ["El Camino", "Nowhere Road"],
                 "start": LatLon(lat=first.lat, lon=first.lon),
                 "end": LatLon(lat=last.lat, lon=last.lon),
             }
@@ -406,6 +410,8 @@ def test_a_plan_says_what_avoiding_a_place_cost_and_not_when_it_cost_nothing(
         assert outcome.plan is not None
         said = [w for w in outcome.plan.warnings if w.startswith(f"{COST_SAID}El Camino")]
         assert len(said) == closed_costs
+        # A name that was not honoured cost nothing, and is not said to have.
+        assert not any("Nowhere Road makes" in w for w in outcome.plan.warnings)
 
 
 def test_a_per_run_override_reaches_the_plan_and_not_the_disk(

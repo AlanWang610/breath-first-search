@@ -35,6 +35,7 @@ from longrun.core.routing.base import NoRouteError
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import date as date_type
 
+    from longrun.core.models.context import ScorerContext
     from longrun.core.models.plan import Plan
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.routing.base import CostingModel, Router
@@ -345,7 +346,7 @@ def _every(points: Sequence[RoutePoint]) -> list[tuple[float, float]]:
     return list(zip(lat.tolist(), lon.tolist(), strict=True))
 
 
-def carrier(plan: Plan) -> Scratchpad:
+def carrier(plan: Plan, ctx: ScorerContext | None = None) -> Scratchpad:
     """A scratchpad to redraw a stored plan through, carrying the vector its line was drawn with.
 
     `Plan` stores no `RoutingPolicy` - only the scratchpad does - so a redraw from a stored
@@ -361,10 +362,12 @@ def carrier(plan: Plan) -> Scratchpad:
     M24 - has nothing to carry and is drawn neutral; `drawn_with(None)` says so in the same
     words a neutral plan's sheet uses.
 
-    The avoid areas are the request's: `redraw` adds them itself, and an area resolved from a
-    name was never stored on the plan to be carried.
+    The avoid areas are the request's, and an area resolved from a name was never stored on
+    the plan to be carried. So the names are looked up again in `ctx`: a caller with a plan
+    that names any and no context gets a policy whose notes say they are not honoured, where it
+    used to get a line drawn down the street the runner had asked to stay off.
     """
-    from longrun.core.models.routing import RoutingPolicy
+    from longrun.core.plan.avoided import policy_for
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.routing.custom_model import costing, drawn_with
 
@@ -375,7 +378,7 @@ def carrier(plan: Plan) -> Scratchpad:
         request=plan.request,
         route=plan.route,
         profile=plan.profile,
-        policy=RoutingPolicy(custom_model=dict(model) if model else None),
+        policy=policy_for(plan.request, model, ctx, plan.route),
     )
 
 
@@ -384,6 +387,7 @@ def redraw(
     router: Router,
     *,
     custom_model: CostingModel | None = None,
+    ctx: ScorerContext | None = None,
 ) -> Route:
     """The request's current waypoints, drawn again. Scope 10.3's add-a-via and avoid-polygon.
 
@@ -406,8 +410,14 @@ def redraw(
     a policy applies to *a line*, and this draws a whole new line under one set of areas
     rather than leaving half of it drawn without them. Deduplicated on the serialised area
     so that a polygon already resolved into the policy is not sent twice.
+
+    **A street named is stayed off as the first line stayed off it** (`draw_staying_off`):
+    opened where it shuts in a point of the run, and looked up in `ctx` along a line that went
+    further. `pad.policy` is left as the line was drawn, with what the plan has to say of it.
     """
     import json
+
+    from longrun.core.plan.avoided import draw_staying_off, price_avoiding
 
     request = pad.request
     if request.start is None or request.end is None:
@@ -425,22 +435,30 @@ def redraw(
             seen.add(key)
             areas.append(area)
 
-    costing = custom_model if custom_model is not None else pad.policy.custom_model
+    if custom_model is not None:
+        pad.policy = pad.policy.model_copy(update={"custom_model": dict(custom_model)})
+    pad.policy = pad.policy.model_copy(update={"avoid_polygons": areas})
 
-    def draw(via: list[LatLon]) -> Route:
+    def draw(via: list[LatLon], under: list[dict[str, Any]] | None) -> Route:
         assert request.start is not None and request.end is not None
         return router.route(
-            [request.start, *via, request.end], avoid_polygons=areas or None, custom_model=costing
+            [request.start, *via, request.end],
+            avoid_polygons=under,
+            custom_model=pad.policy.costing(),
         )
 
-    try:
-        drawn = draw(through)
-    except NoRouteError:
-        if not request.shape_via:
-            raise
-        # A shaping point is the planner's own, so one the runner has just closed off gives
-        # way. Their points never do.
-        drawn = draw(list(request.via))
+    def shaped(under: list[dict[str, Any]] | None) -> Route:
+        try:
+            return draw(through, under)
+        except NoRouteError:
+            if not request.shape_via:
+                raise
+            # A shaping point is the planner's own, so one the runner has just closed off gives
+            # way. Their points never do.
+            return draw(list(request.via), under)
+
+    drawn = draw_staying_off(pad, shaped, ctx)
+    price_avoiding(pad, router, drawn)
     return drawn.model_copy(
         update={"id": pad.route.id if pad.route else drawn.id, "source": "edited"}
     )

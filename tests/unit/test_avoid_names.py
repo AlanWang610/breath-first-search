@@ -399,6 +399,26 @@ def test_a_street_too_long_to_close_is_refused_by_name_with_its_size(tmp_path: P
     assert notes and "not honoured" in notes[0] and f"the {MAX_STREET_KM:g} km" in notes[0]
 
 
+def test_too_much_of_a_street_over_a_long_reach_is_closed_near_the_run_and_said(
+    tmp_path: Path,
+) -> None:
+    """A wide look may find more than can be closed. That is no reason to close none of it."""
+    _ways(
+        tmp_path,
+        [
+            ("Interstate", None, [(-94.6100, 39.0300), (-94.6100, 39.0400)]),
+            ("Interstate", None, [(-94.6100, 39.1100), (-87.2000, 39.1100)]),
+        ],
+    )
+
+    with SqliteCache(offline=True) as cache:
+        ctx = _ctx(tmp_path, cache)
+        areas, notes = polygons_for_names(["Interstate"], ctx, near=_near(), reach_m=12_000)
+
+    assert areas and "not honoured" not in notes[0]
+    assert f"the {MAX_STREET_KM:g} km" in notes[0] and "within 3 km" in notes[0]
+
+
 def test_a_recorded_place_replays_without_a_contact_string(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

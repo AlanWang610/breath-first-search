@@ -902,6 +902,74 @@ def test_a_reroute_draws_with_the_vector_the_plan_was_drawn_with(
     assert _stored(routable).manifest.drawn_with == fitted
 
 
+def _main_street(tmp_path: Path) -> None:
+    """The street the stored line runs along, block by block."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    at = [(EDIT_LON + i * EDIT_STEP, EDIT_LAT) for i in range(21)]
+    gpd.GeoDataFrame(
+        {"name": ["Main Street"] * 20, "ref": [None] * 20, "highway": ["primary"] * 20},
+        geometry=[LineString(block) for block in zip(at, at[1:], strict=False)],
+        crs="EPSG:4326",
+    ).to_file(tmp_path / "ways.gpkg", driver="GPKG")
+
+
+def _name(plan_path: Path, *names: str) -> None:
+    plan = _stored(plan_path)
+    request = plan.request.model_copy(update={"avoid_names": list(names)})
+    plan_path.write_text(
+        plan.model_copy(update={"request": request}).model_dump_json(indent=2), encoding="utf-8"
+    )
+
+
+def test_a_reroute_stays_off_the_streets_the_plan_was_to_stay_off(
+    client: Any, runner: Any, routable: Path, tmp_path: Path
+) -> None:
+    """An area for a name was never stored with the plan, so a redraw drew as if no street had
+    been named: 868 m of West Burnside, on a plan made to stay off it."""
+    _main_street(tmp_path)
+    _name(routable, "Main Street")
+    _applied(runner, client.post("/api/plans/editable/avoid", json={"polygon": _ring(0.002)}))
+
+    job = _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+
+    asked, without = _DrawingRouter.asked
+    streets = [a["properties"].get("asked") for a in asked["avoid_polygons"]]
+    assert "Main Street" in streets and None in streets, "the street and the drawn area, both"
+    assert [a["properties"] for a in without["avoid_polygons"]] == [{}], "what avoiding it cost"
+    said = "avoid 'Main Street': closed to running along it"
+    assert any(said in event.message for event in runner.events(job))
+    after = _stored(routable)
+    assert any(said in note for note in after.manifest.degradation)
+    assert any("run along Main Street, which you asked" in w for w in after.warnings)
+
+
+def test_a_reroute_opens_a_street_the_start_is_shut_in_by_and_the_sheet_says_so(
+    client: Any, runner: Any, routable: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.core.plan.avoided import OPENED_SAID
+    from longrun.core.routing.base import NoRouteError
+
+    _main_street(tmp_path)
+    _name(routable, "Main Street")
+    draw = _DrawingRouter.route
+
+    def shut_in(self: Any, waypoints: list[LatLon], **kwargs: Any) -> Route:
+        for area in kwargs.get("avoid_polygons") or []:
+            if "multiply_by" not in area["properties"]:
+                raise NoRouteError(waypoints[0], waypoints[-1])
+        return draw(self, waypoints, **kwargs)
+
+    monkeypatch.setattr(_DrawingRouter, "route", shut_in)
+
+    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+    redrawn = [w for w in _stored(routable).warnings if w.startswith(OPENED_SAID)]
+    _applied(runner, client.post("/api/plans/editable/lock", json={"start_m": 0, "end_m": 100}))
+
+    assert len(redrawn) == 1 and "Main Street" in redrawn[0]
+
+
 def test_a_plan_with_nothing_to_route_between_is_refused_before_a_job_starts(
     client: Any, scored: Path
 ) -> None:

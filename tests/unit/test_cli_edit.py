@@ -5,10 +5,8 @@ this is the command half of §10.3. It is also the only way a headless run can e
 of it: nothing here can drag on a MapLibre canvas, so a milestone whose only door was a
 browser would ship unverified.
 
-`reroute` is the one gesture with no test below, and deliberately: it needs a GraphHopper
-server, which the hermetic suite does not have and must not reach. `edits.redraw` is what it
-calls and that is covered against a stub router; the CLI wiring around it is the same
-`resolve` + `CachedRouter` pattern `longrun plan` has used since M9.
+`reroute` is driven against a stub where the GraphHopper client would be: that a real one draws
+round an area is the contract tier's, and what is under test here is what the command asks for.
 """
 
 from __future__ import annotations
@@ -16,6 +14,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -23,10 +22,10 @@ from typer.testing import CliRunner
 from longrun.cli.main import app
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
-from longrun.core.geo.gpx import gpx_write, normalize
+from longrun.core.geo.gpx import densify, gpx_write, normalize
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
-from longrun.core.models.geometry import Route
+from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import Manifest, Plan, SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest
 from longrun.core.plan.pipeline import build_plan, score_once
@@ -320,3 +319,81 @@ def test_an_edit_does_not_move_the_date_unless_asked(plan_file: Path, tmp_path: 
         str(tmp_path),
     )
     assert _plan(plan_file).request.date == MADE_AT.date()
+
+
+# --- reroute -----------------------------------------------------------------
+
+
+class _Straight:
+    """Draws a straight line between what it is asked for, and remembers the asking."""
+
+    name = "stub"
+    asked: list[dict[str, Any]] = []
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+    def route(self, waypoints: list[LatLon], **kwargs: Any) -> Route:
+        self.asked.append(kwargs)
+        ends = [(point.lat, point.lon, None) for point in waypoints]
+        return Route(id="stub", points=densify(normalize(ends), 50), source="generated")
+
+
+@pytest.fixture
+def named_plan(plan_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A plan made to stay off Main Street, on a map where its line runs along it."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    corners = [(BASE_LON + index * STEP_DEG, BASE_LAT) for index in range(POINTS)]
+    blocks = [LineString(pair) for pair in zip(corners, corners[1:], strict=False)]
+    count = len(blocks)
+    gpd.GeoDataFrame(
+        {"name": ["Main Street"] * count, "ref": [None] * count, "highway": ["primary"] * count},
+        geometry=blocks,
+        crs="EPSG:4326",
+    ).to_file(tmp_path / "ways.gpkg", driver="GPKG")
+    plan = _plan(plan_file)
+    ends = {"start": plan.route.points[0], "end": plan.route.points[-1]}
+    request = plan.request.model_copy(
+        update={k: LatLon(lat=p.lat, lon=p.lon) for k, p in ends.items()}
+        | {"avoid_names": ["Main Street"]}
+    )
+    plan_file.write_text(
+        plan.model_copy(update={"request": request}).model_dump_json(indent=2), encoding="utf-8"
+    )
+    monkeypatch.setattr(_Straight, "asked", [])
+    monkeypatch.setattr("longrun.core.routing.graphhopper.GraphHopperRouter", _Straight)
+    monkeypatch.setattr("longrun.core.routing.cached.CachedRouter", lambda inner, *_, **__: inner)
+    return plan_file
+
+
+def test_a_reroute_stays_off_the_streets_the_plan_was_to_stay_off(
+    named_plan: Path, tmp_path: Path
+) -> None:
+    """It drew as if none had been named, and the sheet still said the plan stayed off it."""
+    at = ("--router", "http://router.invalid", "--fixtures", str(tmp_path))
+    result = _run("reroute", str(named_plan), *at)
+
+    closed = _Straight.asked[0]["avoid_polygons"]
+    assert closed and {area["properties"]["asked"] for area in closed} == {"Main Street"}
+    said = "avoid 'Main Street': closed to running along it"
+    assert said in result.output  # type: ignore[attr-defined]
+    after = _plan(named_plan)
+    assert any(said in note for note in after.manifest.degradation)
+    assert any("run along Main Street, which you asked" in w for w in after.warnings)
+
+
+def test_a_reroute_of_a_plan_that_names_no_street_asks_once_and_closes_nothing(
+    named_plan: Path, tmp_path: Path
+) -> None:
+    plan = _plan(named_plan)
+    request = plan.request.model_copy(update={"avoid_names": []})
+    named_plan.write_text(
+        plan.model_copy(update={"request": request}).model_dump_json(indent=2), encoding="utf-8"
+    )
+
+    at = ("--router", "http://router.invalid", "--fixtures", str(tmp_path))
+    _run("reroute", str(named_plan), *at)
+
+    assert [asked["avoid_polygons"] for asked in _Straight.asked] == [None]

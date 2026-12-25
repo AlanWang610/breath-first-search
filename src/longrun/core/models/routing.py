@@ -53,6 +53,10 @@ class RoutingPolicy(BaseModel):
     #: detour. Known only when the opening line is drawn, and said on the plan.
     avoiding_cost: str | None = None
 
+    #: Which of the streets to stay off had to be opened for there to be a line at all, and
+    #: how far. Said on the plan, like the cost.
+    opened: str | None = None
+
     @property
     def areas(self) -> list[dict[str, Any]] | None:
         """The avoid list in the shape the router protocol takes: `None` when empty."""

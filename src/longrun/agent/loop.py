@@ -41,9 +41,16 @@ from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import FlagKind
 from longrun.core.models.plan import Observation, Plan
-from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.arbitrate import arbitrate, rank_flags, score_candidate
 from longrun.core.plan.attempts import attempt, carried
+from longrun.core.plan.avoided import (
+    along_avoided,
+    draw_staying_off,
+    metres_along,
+    policy_for,
+    price_avoiding,
+    said_of_drawing,
+)
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.edits import distance_along, rejoin
 from longrun.core.plan.pipeline import build_plan, record_spend, score_once
@@ -247,6 +254,7 @@ def plan_route(
         custom_model,
         ctx=ctx,
         drawn_with=drawn_with,
+        route=route,
     )
     # The scorers and the pacing model read the profile off the context, so an override that
     # stopped at the scratchpad was printed on the sheet and changed no number on it.
@@ -254,10 +262,14 @@ def plan_route(
 
     if pad.route is None:
         try:
-            pad.route = route if route is not None else _route(request, router, pad)
-            if route is None:
+            if route is not None:
+                pad.route = route
+                pad.manifest.degradation.extend(pad.policy.notes)
+            else:
+                pad.route = _route(request, router, pad, ctx)
                 _settle_hills(pad, router)
-                _cost_of_avoiding(pad, router)
+                if pad.route is not None and router is not None:
+                    price_avoiding(pad, router, pad.route)
         except (RoutingError, BudgetExceeded) as exc:
             pad.status = "failed"
             pad.manifest.degradation.append(f"no route: {exc}")
@@ -509,7 +521,11 @@ def _fresh(
     custom_model: CostingModel | None = None,
     ctx: ScorerContext | None = None,
     drawn_with: DrawnWith | None = None,
+    route: Route | None = None,
 ) -> Scratchpad:
+    """The loop's state before anything is drawn. The policy every routing call in the plan
+    carries is resolved here, once (scope 6.4, 7.1): the model comes from the caller, because it
+    is built from the profile and the run's own flags."""
     from longrun.core.models.plan import Manifest
     from longrun.core.models.profile import PreferenceProfile as Profile
 
@@ -523,7 +539,7 @@ def _fresh(
         job_id=uuid.uuid4().hex[:12],
         request=request,
         profile=_overridden(profile if profile is not None else Profile(), request, manifest),
-        policy=_policy(request, custom_model, ctx, manifest),
+        policy=policy_for(request, custom_model, ctx, route),
         locked=list(request.locked),
         manifest=manifest,
     )
@@ -586,37 +602,9 @@ def apply_each_override(
     return profile, refused
 
 
-def _policy(
-    request: PlanRequest,
-    custom_model: CostingModel | None,
-    ctx: ScorerContext | None,
-    manifest: Manifest,
-) -> RoutingPolicy:
-    """Resolve once what every routing call in this plan must carry (scope 6.4, 7.1).
-
-    The model comes from the caller because it is built from the profile and the run's own
-    flags, which are a `cli/` and `api/` concern; the areas come from the request, which has
-    carried them since M1 with nothing reading them; and a name becomes an area here,
-    because that needs a geocoder and therefore a context.
-    """
-    areas = list(request.avoid_polygons)
-    notes: list[str] = []
-    if request.avoid_names and ctx is not None:
-        from longrun.core.routing.avoid import polygons_for_names
-
-        near = [p for p in (request.start, *request.via, request.end) if p is not None]
-        geocoded, notes = polygons_for_names(request.avoid_names, ctx, near=near)
-        areas.extend(geocoded)
-    for note in notes:
-        manifest.degradation.append(note)
-    return RoutingPolicy(
-        custom_model=dict(custom_model) if custom_model else None,
-        avoid_polygons=areas,
-        notes=notes,
-    )
-
-
-def _route(request: PlanRequest, router: Router | None, pad: Scratchpad) -> Route | None:
+def _route(
+    request: PlanRequest, router: Router | None, pad: Scratchpad, ctx: ScorerContext | None
+) -> Route | None:
     """Scope 8.1 step 3, and only in generate mode - repair mode skips to step 4.
 
     Raises what the router raised, with a no-route narrowed to the pair that failed: the
@@ -628,34 +616,26 @@ def _route(request: PlanRequest, router: Router | None, pad: Scratchpad) -> Rout
 
     waypoints = [request.start, *request.via, request.end]
     kept, costing = pad.policy, pad.policy.costing()
+    #: What the last line drawn to a length had to say of it.
+    note: list[str] = []
 
-    def draw() -> Route:
+    def draw(areas: list[dict[str, Any]] | None) -> Route:
         if request.target_distance_km:
-            return _shaped(request, router, pad, waypoints)
-        return router.route(waypoints, avoid_polygons=pad.policy.areas, custom_model=costing)
+            line, note[:] = _shaped(request, router, pad, waypoints, areas)
+            return line
+        return router.route(waypoints, avoid_polygons=areas, custom_model=costing)
 
     try:
-        return draw()
-    except NoRouteError as exc:
-        failed = exc
-    from longrun.core.routing.avoid import loosened
-
-    dear = loosened(kept.avoid_polygons)
-    if dear is not None:
-        pad.policy = kept.model_copy(update={"avoid_polygons": dear})
-        try:
-            line = draw()
-        except NoRouteError:
-            pad.policy = kept
-        else:
-            pad.manifest.degradation.append(
-                "no line stays off every street you asked to avoid: this one runs along as "
-                "little of them as it can"
-            )
-            return line
-    raise locate_failure(
-        router.route, waypoints, failed, avoid_polygons=kept.areas, custom_model=costing
-    ) from failed
+        line = draw_staying_off(pad, draw, ctx)
+    except NoRouteError as failed:
+        raise locate_failure(
+            router.route, waypoints, failed, avoid_polygons=kept.areas, custom_model=costing
+        ) from failed
+    finally:
+        # Now, because the names may have been looked up again along the line.
+        pad.manifest.degradation.extend(pad.policy.notes)
+    pad.manifest.degradation.extend(note)
+    return line
 
 
 def _settle_hills(pad: Scratchpad, router: Router | None) -> None:
@@ -671,42 +651,15 @@ def _settle_hills(pad: Scratchpad, router: Router | None) -> None:
     pad.policy = pad.policy.model_copy(update={"custom_model": model})
 
 
-def _cost_of_avoiding(pad: Scratchpad, router: Router | None) -> None:
-    """Draw the opening line once more without the named avoids, to say what they cost.
-
-    A line drawn to a length is as long as it was asked to be, whatever it stays off.
-    """
-    from longrun.core.plan.avoided import cost_of_avoiding
-
-    request, by_name = pad.request, len(pad.policy.avoid_polygons)
-    by_name -= len(pad.request.avoid_polygons)
-    if not by_name or router is None or pad.route is None or request.target_distance_km:
-        return
-    if request.start is None or request.end is None:
-        return
-    # Under the wrapper that checks hills: the line this is held against is already drawn.
-    plain = router.inner if isinstance(router, CheckedHills) else router
-    try:
-        without = plain.route(
-            [request.start, *request.via, request.end],
-            avoid_polygons=list(request.avoid_polygons) or None,
-            custom_model=pad.policy.costing(),
-        )
-    except (RoutingError, BudgetExceeded):
-        return  # The plan has its line. What another would have measured is not worth it.
-    said = cost_of_avoiding(
-        request.avoid_names,
-        pad.route.length_m,
-        without.length_m,
-        pad.profile.detour_tolerance_pct.value,
-    )
-    pad.policy = pad.policy.model_copy(update={"avoiding_cost": said})
-
-
 def _shaped(
-    request: PlanRequest, router: Router, pad: Scratchpad, waypoints: list[LatLon]
-) -> Route:
-    """The opening line at about the length asked for (scope 6.1, ADR 0068)."""
+    request: PlanRequest,
+    router: Router,
+    pad: Scratchpad,
+    waypoints: list[LatLon],
+    areas: list[dict[str, Any]] | None,
+) -> tuple[Route, list[str]]:
+    """The opening line at about the length asked for (scope 6.1, ADR 0068), and what the plan
+    should say of that length."""
     from longrun.core.routing.shape import shape_to_distance
 
     #: Each line that was drawn without the hills it was asked with, and why.
@@ -714,7 +667,7 @@ def _shaped(
 
     def draw(points: Any) -> tuple[Route, float]:
         line, summary = router.route_summaries(
-            list(points), avoid_polygons=pad.policy.areas, custom_model=pad.policy.costing()
+            list(points), avoid_polygons=areas, custom_model=pad.policy.costing()
         )[0]
         if isinstance(router, CheckedHills) and router.held:
             held.append((line, router.held))
@@ -729,10 +682,8 @@ def _shaped(
     if isinstance(router, CheckedHills):
         # The line kept, which is seldom the last one drawn.
         router.held = next((why for line, why in held if line is shaped.route), None)
-    if shaped.note:
-        pad.manifest.degradation.append(shaped.note)
     pad.request = request.model_copy(update={"shape_via": shaped.shape_via})
-    return shaped.route
+    return shaped.route, [shaped.note] if shaped.note else []
 
 
 def _note_imagery(manifest: Manifest) -> None:
@@ -930,7 +881,6 @@ def _runs_further_along(pad: Scratchpad, layers: LayerStore | None) -> Callable[
     """Whether a line has more of an avoided street than the present one. Asked only when the
     street is dear and not closed: a detour with 20 to 1 against it still ran back along Ward
     Parkway, because what it was sent round was closed."""
-    from longrun.core.plan.avoided import metres_along
     from longrun.core.routing.avoid import LOOSENED
 
     names = pad.request.avoid_names
@@ -1421,9 +1371,6 @@ def _finish(
     cues: CueSheet,
     ctx: ScorerContext,
 ) -> Plan:
-    from longrun.core.plan.avoided import along_avoided
-
-    cost = pad.policy.avoiding_cost
     plan = build_plan(
         scored,
         request,
@@ -1434,7 +1381,7 @@ def _finish(
         cues=cues,
         warnings=[
             *along_avoided(scored.route, request.avoid_names, ctx.layers),
-            *([cost] if cost else []),
+            *said_of_drawing(pad.policy),
         ],
     )
     return plan.model_copy(

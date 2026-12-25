@@ -37,6 +37,7 @@ from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import gpx_read
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.plan import Plan
+from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.edits import (
     NotAnEdit,
     insert_via,
@@ -256,12 +257,14 @@ def reroute_command(
     """
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
+    from longrun.core.plan.avoided import said_of_drawing
     from longrun.core.plan.edits import carrier, redraw
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
     from longrun.core.routing.cached import CachedRouter
     from longrun.core.routing.custom_model import drawn_with
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.core.routing.hills import CheckedHills
+    from longrun.planning import map_for_names
     from longrun.regions.routers import resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S
 
@@ -271,10 +274,6 @@ def reroute_command(
         raise typer.Exit(code=2)
 
     waypoints = [plan.request.start, *plan.request.via, plan.request.end]
-    # A scratchpad is what `redraw` reads, and the one this builds is a carrier rather than
-    # the loop's own state: the policy is the plan's own, so the new line is drawn with the costing
-    # model the old one was, plus whatever areas the request has grown since.
-    pad = carrier(plan)
     if plan.manifest.drawn_with is None:
         # Repair mode, or a plan stored before M24: nothing recorded a vector, so the line is
         # drawn neutral, and the stored plan now says so rather than "nobody routed this".
@@ -294,10 +293,19 @@ def reroute_command(
             graph=plan.manifest.snapshot.graph_identity,
         )
         typer.echo(f"routing {len(waypoints)} point(s) through {chosen.note}")
+        root, offline_too = fixtures or Path("data"), offline or offline_from_env()
         try:
             drawn = plan.manifest.drawn_with or drawn_with(None)
             checked = CheckedHills(router, drawn, plan.profile)
-            line = redraw(pad, checked)
+            with map_for_names(
+                plan, root=root, cache=cache, budget=budget, offline=offline_too
+            ) as ctx:
+                # A scratchpad is what `redraw` reads, and the one this builds is a carrier
+                # rather than the loop's own state: the policy is the plan's own, so the new line
+                # is drawn with the costing model the old one was, off the streets it named, plus
+                # whatever areas the request has grown since.
+                pad = carrier(plan, ctx)
+                line = redraw(pad, checked, ctx=ctx)
         except (RouterUnavailable, NoRouteError, NotAnEdit) as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=3) from exc
@@ -308,6 +316,8 @@ def reroute_command(
         plan = plan.model_copy(
             update={"manifest": plan.manifest.model_copy(update={"drawn_with": settled})}
         )
+    for said in [*pad.policy.notes, *said_of_drawing(pad.policy)]:
+        typer.echo(said)
     typer.echo(f"redrew {plan.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
     _rescore(
         plan,
@@ -322,6 +332,7 @@ def reroute_command(
         out,
         region=region,
         router_url=router_url,
+        policy=pad.policy,
     )
 
 
@@ -339,6 +350,7 @@ def _rescore(
     *,
     region: str | None = None,
     router_url: str | None = None,
+    policy: RoutingPolicy | None = None,
 ) -> None:
     """Score the edited line against the stored plan, and say what the carry cost.
 
@@ -375,7 +387,13 @@ def _rescore(
             explicit=router_url,
         )
         rescored = rescore_plan(
-            stored, ctx, start_at=start_at, route=line, only=wanted, router=router
+            stored,
+            ctx,
+            start_at=start_at,
+            route=line,
+            only=wanted,
+            router=router,
+            policy=policy,
         )
 
     for report in rescored.delta.lines():

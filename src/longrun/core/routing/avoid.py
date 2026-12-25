@@ -79,9 +79,10 @@ MAX_STREET_KM = 600.0
 #: Ways of one name further apart than this are two streets, and not one with a gap.
 APART_M = 500.0
 
-#: How far around the run's own endpoints a named street is looked for. The runner means
-#: the street near where they run: "Ward Parkway" is a boulevard in Kansas City and a
-#: subdivision in Topeka.
+#: How far around the run a named street is looked for, at least. The runner means the street
+#: near where they run: "Ward Parkway" is a boulevard in Kansas City and a subdivision in
+#: Topeka. A run of an asked-for length can go further than this from its ends, and is looked
+#: along as far (`plan.avoided.reach_m`).
 NAME_SEARCH_M = 3000.0
 
 #: How far from a named street's centreline a way still belongs to it: its carriageways, its
@@ -103,14 +104,19 @@ STREET_WORDS = frozenset(
 
 
 def polygons_for_names(
-    names: Sequence[str], ctx: ScorerContext, *, near: Sequence[LatLon] = ()
+    names: Sequence[str],
+    ctx: ScorerContext,
+    *,
+    near: Sequence[LatLon] = (),
+    reach_m: float = NAME_SEARCH_M,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Resolve each name to an avoid-area, and say what could not be resolved.
 
-    `near` is where the run is - its start, vias and end. With it, a name is first looked
-    for as a street in the ways layer around them (`street_area`); without it, or when no
-    street there has that name, the geocoder answers. Each street closed is noted, with the
-    names it was found under.
+    `near` is where the run is - its start, vias and end - and `reach_m` how far from there it
+    can go. With them, a name is first looked for as a street in the ways layer around them
+    (`street_area`); without, or when no street there has that name, the geocoder answers. Each
+    street closed is noted, with the names it was found under. Each area says in its properties
+    which name `asked` for it.
 
     Returns the areas and the notes. Notes rather than exceptions, because scope 3.6's rule
     holds here too: a plan that quietly dropped an avoid is worse than one that says it
@@ -128,7 +134,12 @@ def polygons_for_names(
         )
 
     for index, name in enumerate(asked):
-        street, said = street_area(name, ctx, near, area_id=f"avoid-{index}")
+        street, said = street_area(name, ctx, near, area_id=f"avoid-{index}", reach_m=reach_m)
+        if street is None and said is not None and reach_m > NAME_SEARCH_M:
+            # Too much of it over all that ground. What is nearest the run is worth closing.
+            close, less = street_area(name, ctx, near, area_id=f"avoid-{index}")
+            if close is not None:
+                street, said = close, f"{less}. That is within {NAME_SEARCH_M / 1000:g} km: {said}"
         if street is None and said is not None:
             notes.append(f"avoid {name!r} was not honoured: {said}")
             continue
@@ -152,17 +163,22 @@ def polygons_for_names(
                 "around it with it"
             )
             continue
-        areas.append(area)
+        areas.append({**area, "properties": {**area["properties"], "asked": name}})
     return areas, notes
 
 
 def street_area(
-    name: str, ctx: ScorerContext, near: Sequence[LatLon], *, area_id: str = "avoid"
+    name: str,
+    ctx: ScorerContext,
+    near: Sequence[LatLon],
+    *,
+    area_id: str = "avoid",
+    reach_m: float = NAME_SEARCH_M,
 ) -> tuple[list[dict[str, Any]] | None, str | None]:
     """The street called `name` near the run, closed to running along it - or why it cannot be.
 
-    Returns `(areas, note)` when the ways layer has a street of that name within
-    `NAME_SEARCH_M` of the run's endpoints, where the note says which names were closed and how
+    Returns `(areas, note)` when the ways layer has a street of that name within `reach_m` of
+    the box around `near`, where the note says which names were closed and how
     many pieces and streets that is; `(None, reason)` when there is too much of it to close;
     and `(None, None)` when it has none, or there is no layer or nowhere to look, which hands
     the name to the geocoder.
@@ -188,7 +204,7 @@ def street_area(
 
     window = Corridor(
         route_id=area_id,
-        buffer_m=NAME_SEARCH_M,
+        buffer_m=reach_m,
         bbox=BBox(
             min_lon=min(p.lon for p in near),
             min_lat=min(p.lat for p in near),
@@ -197,11 +213,11 @@ def street_area(
         ),
     )
     try:
-        ways = ctx.layers.ways_in_corridor(window)
+        ways = ctx.layers.ways_named(window, _telling(name))
     except (LayerNotFound, FileNotFoundError, KeyError):
         return None, None
 
-    tags, shapes = frame_tags(ways, only=("name", "ref", "highway")), ways.geometry.to_numpy()
+    tags, shapes = frame_tags(ways, only=("name", "ref")), ways.geometry.to_numpy()
     own, full = own_rows(name, tags, shapes)
     if not own.any():
         return None, None
@@ -223,19 +239,23 @@ def street_area(
             f"{said} near the run come to {km:.0f} km, more than the {MAX_STREET_KM:g} km that "
             "one name may close"
         )
-    # Only what is beside it is projected: the box around an 80 km run holds half a million.
-    beside = np.zeros(len(shapes), dtype=bool)
-    reach = 2 * STREET_PAD_M / 80_000  # degrees, at least the pad anywhere below 60 north
-    beside[shapely.STRtree(shapes).query(shapes[own], predicate="dwithin", distance=reach)[1]] = 1
-    walked = np.array([t.get("highway") not in NOT_WALKED for t in tags], dtype=bool)
-    found = block(street, local(shapes[beside & walked & ~own]), pad_m=STREET_PAD_M)
+    # In degrees, at least the pad anywhere below 60 north.
+    beside = ctx.layers.ways_beside(shapes[own], 2 * STREET_PAD_M / 80_000)
+    held = frame_tags(beside, only=("highway",))
+    around = beside.geometry.to_numpy()
+    same = set(shapely.to_wkb(shapes[own]))
+    others = [
+        way.get("highway") not in NOT_WALKED and wkb not in same
+        for way, wkb in zip(held, shapely.to_wkb(around), strict=True)
+    ]
+    found = block(street, local(around[np.array(others, dtype=bool)]), pad_m=STREET_PAD_M)
 
     def feature(area: Any, suffix: str, properties: dict[str, Any]) -> dict[str, Any]:
         back = shapely.transform(area, transformer_from(crs).transform, interleaved=False)
         return {
             "type": "Feature",
             "id": f"{area_id}{suffix}",
-            "properties": {"street": full, **properties},
+            "properties": {"street": full, "asked": name, **properties},
             "geometry": round_coordinates(mapping(back)),
         }
 
@@ -287,21 +307,72 @@ def _shown(name: str) -> str:
 LOOSENED = "loosened"
 
 
-def loosened(areas: Sequence[dict[str, Any]]) -> list[dict[str, Any]] | None:
-    """The areas with each named street dear instead of closed, or None if none is closed.
+def closed_streets(areas: Sequence[dict[str, Any]]) -> list[str]:
+    """The names, as the runner gave them, whose streets these areas close."""
+    return list(dict.fromkeys(a["properties"]["asked"] for a in areas if _is_closed_street(a)))
+
+
+def without_streets(areas: Sequence[dict[str, Any]], names: Sequence[str]) -> list[dict[str, Any]]:
+    """The areas with the streets `names` asked for open again."""
+    return [a for a in areas if not (_is_closed_street(a) and a["properties"]["asked"] in names)]
+
+
+def loosened(
+    areas: Sequence[dict[str, Any]],
+    names: Sequence[str],
+    *,
+    near: Sequence[LatLon] = (),
+    within_m: float | None = None,
+) -> list[dict[str, Any]]:
+    """The areas with the streets `names` asked for dear instead of closed.
 
     For a run that starts at a house on the street it is to stay off: there is no line that
-    does not run along it, and the least of it is better than no plan.
+    does not run along it, and the least of it is better than no plan. With `within_m`, only
+    within that of a point of `near`: a start that thirteen metres of a street shut in is no
+    reason to open the other nine kilometres of it.
     """
     from longrun.core.routing.street_block import CORNER_COST
 
-    out = [
-        {**a, "properties": {**a["properties"], "multiply_by": 1 / CORNER_COST, LOOSENED: True}}
-        if (a.get("properties") or {}).get("street") and "multiply_by" not in a["properties"]
-        else a
-        for a in areas
-    ]
-    return out if out != list(areas) else None
+    out: list[dict[str, Any]] = []
+    for area in areas:
+        if not (_is_closed_street(area) and area["properties"]["asked"] in names):
+            out.append(area)
+            continue
+        said = {**area["properties"], "multiply_by": 1 / CORNER_COST, LOOSENED: True}
+        if within_m is None:
+            out.append({**area, "properties": said})
+            continue
+        here, beyond = _parted(area["geometry"], near, within_m)
+        if beyond:
+            out.append({**area, "geometry": {"type": "MultiPolygon", "coordinates": beyond}})
+        if here:
+            geometry = {"type": "MultiPolygon", "coordinates": here}
+            id_ = f"{area['id']}-dear"
+            out.append({**area, "id": id_, "properties": said, "geometry": geometry})
+    return out
+
+
+def _is_closed_street(area: dict[str, Any]) -> bool:
+    said = area.get("properties") or {}
+    return bool(said.get("street")) and "multiply_by" not in said
+
+
+def _parted(
+    geometry: dict[str, Any], near: Sequence[LatLon], within_m: float
+) -> tuple[list[Any], list[Any]]:
+    """A street's dots, as polygon coordinates: those within reach of a point, and the rest."""
+    from longrun.core.geo.gpx import haversine_m
+
+    dots = geometry["coordinates"]
+    if geometry["type"] == "Polygon":
+        dots = [dots]
+    here: list[Any] = []
+    beyond: list[Any] = []
+    for dot in dots:
+        lon, lat = dot[0][0]
+        close = any(haversine_m(lat, lon, p.lat, p.lon) <= within_m for p in near)
+        (here if close else beyond).append(dot)
+    return here, beyond
 
 
 def own_rows(name: str, tags: Sequence[dict[str, Any]], shapes: Any) -> tuple[Any, str]:
@@ -365,6 +436,16 @@ PLACES = frozenset(
     "airport beach campus cemetery creek field forest garden gardens island lake park plaza "
     "pond reservoir river square stadium zoo".split()
 )
+
+
+def _telling(name: str) -> list[str]:
+    """The words a way must have in its name to answer to `name`, however its town writes it.
+
+    None of what `_answers` forgives - a compass point, the kind of street, "the" - unless it is
+    all there is, and nothing a database may fold another way.
+    """
+    words = [w for w in _spelling(name).split() if w not in KINDS and w.isascii()]
+    return [w for w in words if w not in COMPASS] or words
 
 
 def _spelling(value: Any) -> str:
@@ -537,8 +618,10 @@ __all__ = [
     "area_for",
     "area_from_polygon",
     "LOOSENED",
+    "closed_streets",
     "loosened",
     "own_rows",
     "polygons_for_names",
     "street_area",
+    "without_streets",
 ]

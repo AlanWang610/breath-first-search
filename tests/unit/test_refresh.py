@@ -115,6 +115,27 @@ def test_a_refresh_keeps_what_avoiding_a_street_cost_until_the_line_moves(tmp_pa
     assert said not in moved.warnings
 
 
+def test_a_refresh_keeps_what_became_of_the_streets_the_runner_named(tmp_path: Path) -> None:
+    """Which streets were closed, and which had to be opened, is about how the stored line was
+    drawn. A refresh draws nothing, so it can neither find that out again nor unsay it."""
+    from longrun.core.plan.avoided import OPENED_SAID
+
+    opened, closed = f"{OPENED_SAID}Main Street", "avoid 'Main Street': closed to running along it"
+    stored = _stored_plan(tmp_path)
+    stored = stored.model_copy(
+        update={
+            "warnings": [opened],
+            "manifest": stored.manifest.model_copy(update={"degradation": [closed, "no key"]}),
+        }
+    )
+
+    plan = rescore_plan(stored, _ctx(tmp_path, REFRESHED_AT), start_at=REFRESHED_AT).plan
+
+    assert plan.warnings.count(opened) == 1
+    assert plan.manifest.degradation.count(closed) == 1
+    assert "no key" not in plan.manifest.degradation
+
+
 def test_a_refresh_keeps_the_close_calls_the_loop_settled(tmp_path: Path) -> None:
     """`build_plan` writes 14 of `Plan`'s 17 fields; the loop patches the other three back.
 

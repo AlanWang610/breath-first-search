@@ -32,9 +32,15 @@ from longrun.core.models.context import ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Manifest, Plan
-from longrun.core.models.routing import REROUTED, CueSheet
+from longrun.core.models.routing import REROUTED, CueSheet, RoutingPolicy
 from longrun.core.plan.attempts import carried
-from longrun.core.plan.avoided import COST_SAID, along_avoided
+from longrun.core.plan.avoided import (
+    AVOID_SAID,
+    COST_SAID,
+    OPENED_SAID,
+    along_avoided,
+    said_of_drawing,
+)
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.pipeline import build_plan, score_once
@@ -160,6 +166,7 @@ def rescore_plan(
     manifest: Manifest | None = None,
     resample_elevation: bool = False,
     router: object | None = None,
+    policy: RoutingPolicy | None = None,
 ) -> Refreshed:
     """Re-score the scorers that need it; carry the rest, and say which was which.
 
@@ -181,6 +188,11 @@ def rescore_plan(
     ground it was taken on or is dropped and reported (ADR 0032).
 
     `router` is only ever asked for the turns of an edited line. Nothing is routed.
+
+    `policy` is what a redrawn line was drawn under, for what the sheet says of the streets it
+    was to stay off. Without it the line is the stored one, or that with a stretch replaced, and
+    what the stored plan said still holds - except what avoiding them cost, which was of one
+    line.
     """
     edited = route is not None
     line = route if route is not None else stored.route
@@ -207,6 +219,13 @@ def rescore_plan(
         snapshot=stored.manifest.snapshot.model_copy(deep=True),
         drawn_with=stored.manifest.drawn_with,
     )
+    if policy is not None:
+        said, notes = said_of_drawing(policy), policy.notes
+    else:
+        still = (OPENED_SAID,) if edited else (OPENED_SAID, COST_SAID)
+        said = [w for w in stored.warnings if w.startswith(still)]
+        notes = [n for n in stored.manifest.degradation if n.startswith(AVOID_SAID)]
+    manifest.degradation.extend(notes)
 
     scored = score_once(
         line,
@@ -245,8 +264,7 @@ def rescore_plan(
         cues=_cues(stored, scored.route, router, ctx.layers),
         warnings=[
             *along_avoided(scored.route, request.avoid_names, ctx.layers),
-            # What avoiding cost is known to whoever drew the line, and is of that line.
-            *(w for w in stored.warnings if not edited and w.startswith(COST_SAID)),
+            *said,
         ],
     ).model_copy(
         # `build_plan` writes what a scoring pass knows and the loop patches the rest
