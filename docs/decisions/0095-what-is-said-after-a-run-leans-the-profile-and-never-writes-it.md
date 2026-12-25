@@ -61,7 +61,7 @@ never raises a flag".** Two runs have to agree, and each counts for at most 15%,
 come to 6.6%. The flat speed and each grade's speed scale together: one time for a whole run cannot say
 which hill was slow. The arrival times move, and with them the flags that read a clock: a slower runner
 does arrive later, and a plan that hid it would be wrong about the gate, the dark and the arrive-by
-time. In Kansas City, two runs of 2:00 made a plan with an arrive-by time finish past it, which is a
+time. In Kansas City, two runs of 1:55 made a plan with an arrive-by time finish past it, which is a
 hard flag, and the loop works on such a flag as on any other. The sheet says, under the flags, that the
 pace came from the runner's own finish times and which flags read the clock. It cannot say which of them
 the old pace would also have had. A typed time under 0.7 or over 1.5 times the plan's is refused,
