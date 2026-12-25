@@ -1,0 +1,103 @@
+"""Open what `core.plan.alternatives` needs - a router, a cache, a context - and ask it.
+
+One function for `longrun edit alternatives`, the `plan_alternatives` tool and the map's
+endpoint, beside `runtime.py` for the reason that file gives: it may see `regions/` and
+`core/` both, and three surfaces each wiring a router would be three routers.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.context import ScorerContext
+    from longrun.core.models.geometry import Route
+    from longrun.core.models.plan import Plan
+    from longrun.core.plan.alternatives import StretchAlternatives, StretchLine
+    from longrun.core.routing.cached import CachedRouter
+
+
+def alternatives_for(
+    stored: Plan,
+    start_m: float,
+    end_m: float,
+    *,
+    root: Path,
+    k: int = 3,
+    cache_path: Path | str | None = None,
+    offline: bool = False,
+    router_url: str | None = None,
+    region: str | None = None,
+    report: Callable[[str], None] = lambda _message: None,
+) -> StretchAlternatives:
+    """Other ways past `start_m`-`end_m` of a stored plan, each scored against the line.
+
+    Raises a `RoutingError` when nothing answers for this ground. `Router.alternatives` turns
+    an outage into the same empty list a stretch with no detour gives, which is right inside
+    the loop and wrong here: "there is no other way" is a claim about the city.
+    """
+    from longrun.core.data.cache import SqliteCache, cache_path_from_env
+    from longrun.core.models.context import Budget
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.plan.alternatives import score_alternatives
+    from longrun.core.plan.edits import scored_at
+    from longrun.core.routing.cached import CachedRouter
+    from longrun.core.routing.graphhopper import GraphHopperRouter
+    from longrun.regions.routers import resolve
+    from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
+
+    ends = [LatLon(lat=p.lat, lon=p.lon) for p in (stored.route.points[0], stored.route.points[-1])]
+    chosen = resolve(ends, region=region, explicit=router_url)
+    with SqliteCache(cache_path or cache_path_from_env(), offline=offline) as cache:
+        router = CachedRouter(
+            GraphHopperRouter(chosen.url),
+            cache,
+            Budget(latency_budget_s=RESCORE_LATENCY_BUDGET_S),
+            graph=stored.manifest.snapshot.graph_identity,
+        )
+        report(f"asking {chosen.note} for other ways past {start_m:.0f}-{end_m:.0f} m")
+        lines = lines_past(stored, start_m, end_m, router, k=k)
+
+        def context(line: Route) -> AbstractContextManager[ScorerContext]:
+            return open_context(
+                route=line,
+                root=root,
+                snapshot=stored.manifest.snapshot,
+                start_at=scored_at(stored),
+                profile=stored.profile,
+                offline=offline,
+                utc_offset=stored.request.utc_offset_hours,
+                start_window=stored.request.start_window,
+                latency_budget_s=RESCORE_LATENCY_BUDGET_S,
+                cache=cache,
+            )
+
+        return score_alternatives(
+            stored, start_m, end_m, lines, context, router=router, report=report
+        )
+
+
+def lines_past(
+    stored: Plan, start_m: float, end_m: float, router: CachedRouter, *, k: int = 3
+) -> list[StretchLine]:
+    """The router's other lines past a stretch, unscored. Raises when it did not answer.
+
+    `Router.alternatives` gives an empty list for an outage and for a stretch with no way
+    round alike, so an empty one is checked by asking for something the router must know. It
+    must: the stored line already runs between these two points. A router that has no route
+    there is on another city's graph, and its `NoRouteError` says so rather than "no other way".
+    """
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.plan.alternatives import propose, stretch_of
+
+    lines = propose(stored, start_m, end_m, router, k=k)
+    if not lines:
+        cut, _ = stretch_of(stored.route, start_m, end_m)
+        router.route([LatLon(lat=p.lat, lon=p.lon) for p in (cut.points[0], cut.points[-1])])
+    return lines
+
+
+__all__ = ["alternatives_for", "lines_past"]

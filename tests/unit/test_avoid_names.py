@@ -189,6 +189,15 @@ def test_more_names_than_the_lookup_cap_says_how_many_went_unasked(
 NEAR = [(39.0405, -94.6169), (39.0449, -94.5809)]
 
 
+#: Beside the run, where the real one is: a match in another state is not the park meant.
+LOOSE_PARK = _row(
+    display_name="Loose Park",
+    lat="39.0333",
+    lon="-94.5953",
+    boundingbox=["39.0300", "39.0365", "-94.5985", "-94.5915"],
+)
+
+
 def _ways(tmp_path: Path, rows: list[tuple[str, str | None, list[tuple[float, float]]]]) -> None:
     import geopandas as gpd
     from shapely.geometry import LineString
@@ -262,12 +271,36 @@ def test_a_name_no_street_near_the_run_has_goes_to_the_geocoder(
     _ways(tmp_path, [("Main Street", None, [(-94.6100, 39.0300), (-94.6100, 39.0400)])])
 
     with SqliteCache() as cache:
-        _record(cache, "Loose Park", [_row(display_name="Loose Park")])
+        _record(cache, "Loose Park", [LOOSE_PARK])
         ctx = _ctx(tmp_path, cache)
         areas, notes = polygons_for_names(["Loose Park"], ctx, near=_near())
 
     assert len(areas) == 1 and notes == []
     assert any(entry.source == SOURCE for entry in ctx.coverage.entries)
+
+
+def test_a_place_of_that_name_in_another_country_is_not_called_avoided(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Found by "avoid Broadway Boulevard" on a real Kansas City plan with no ways layer: the
+    geocoder's first match was in Melbourne, the area was closed there, and the plan said it
+    was staying off the street it still ran along."""
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "longrun test (nobody@example.invalid)")
+    far = _row(
+        lat="-37.8931",
+        lon="144.6200",
+        boundingbox=["-37.8957", "-37.8905", "144.6194", "144.6207"],
+    )
+    with SqliteCache() as cache:
+        _record(cache, "Broadway Boulevard", [far])
+        _record(cache, "Loose Park", [far, LOOSE_PARK])
+        ctx = _ctx(tmp_path, cache)
+        areas, notes = polygons_for_names(["Broadway Boulevard"], ctx, near=_near())
+        assert areas == []
+        assert "was not honoured" in notes[0] and "km from this run" in notes[0]
+
+        areas, notes = polygons_for_names(["Loose Park"], ctx, near=_near())
+        assert len(areas) == 1 and notes == [], "the nearer of two matches is the one meant"
 
 
 def test_a_street_too_long_to_close_is_refused_by_name_with_its_size(tmp_path: Path) -> None:

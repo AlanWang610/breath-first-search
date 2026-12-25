@@ -24,6 +24,8 @@ import pytest
 from tests.golden import harness
 from tests.golden.expectation import describe_difference, digest, serialize
 
+from longrun.core.export.markers import distance_markers
+
 pytestmark = pytest.mark.golden
 
 ROUTE_NAMES = harness.route_names()
@@ -163,13 +165,10 @@ def test_the_route_matches_its_expectation(
     # is precisely the failure scope 9's first output has had since M1: `gpx_write` took a
     # `waypoints` argument for nine milestones and no caller ever passed one.
     assert run.gpx, f"{name} wrote no course.gpx"
-    # The course also has a distance marker every 5 km, which is worked out on export and is
-    # not one of the plan's own waypoints (ADR 0081).
-    markers = run.gpx.count("<type>marker</type>")
-    assert markers == int(run.plan.route.length_m // 5000)
-    assert run.gpx.count("<wpt") - markers == len(run.plan.waypoints), (
-        f"{name} carries {len(run.plan.waypoints)} waypoints and its GPX has "
-        f"{run.gpx.count('<wpt') - markers}, besides {markers} distance marker(s)"
+    # The distance markers are added by the exporter and are not on the plan (scope 7.8).
+    placed = len(run.plan.waypoints) + len(distance_markers(run.plan.route))
+    assert run.gpx.count("<wpt") == placed, (
+        f"{name} carries {placed} waypoints and markers and its GPX has {run.gpx.count('<wpt')}"
     )
 
 

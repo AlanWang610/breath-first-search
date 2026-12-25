@@ -1,0 +1,159 @@
+/**
+ * The chat pane, the preference panel, the plan list and the region panel (scope 10.3).
+ *
+ * As everywhere in this suite the witness is the server's state read back after the click.
+ * For the chat pane that includes reading it *before* the click: a message that changed
+ * something on its own would look right on the page and be the one thing ADR 0086 forbids.
+ */
+import { readFileSync } from "node:fs";
+import { PROFILE_PATH } from "./playwright.config";
+import { expect, test } from "./harness";
+import type { App } from "./harness";
+import type { Locator } from "@playwright/test";
+
+const chat = (app: App): Locator => app.page.locator("section.chat");
+
+async function say(app: App, text: string): Promise<void> {
+  const answered = app.page.waitForResponse((r) => r.url().endsWith("/messages"));
+  await chat(app).getByLabel("Message").fill(text);
+  await chat(app).getByRole("button", { name: "Send" }).click();
+  await answered;
+}
+
+async function profile(app: App): Promise<Record<string, { value: unknown; provenance: string }>> {
+  return (await app.page.request.get("/api/profile")).json();
+}
+
+test("with no key the pane says so, and explains a flag all the same", async ({ app }) => {
+  await app.open();
+  await expect(chat(app).locator(".chat-note")).toContainText("ANTHROPIC_API_KEY is not set");
+
+  await app.selectSegment(9);
+  await say(app, "why is this flagged?");
+  const id = await app.segmentId(9);
+  await expect(chat(app).getByRole("log")).toContainText(id);
+
+  await say(app, "explain");
+  const link = chat(app).locator(".chat-line.planner").last().getByRole("button").first();
+  const named = (await link.textContent())!;
+  await link.click();
+  await expect(chat(app)).toContainText(`“this” is ${named}`);
+});
+
+test("a message changes nothing until its button is pressed", async ({ app }) => {
+  await app.open();
+  await say(app, "lock segment 9");
+
+  await expect(chat(app).locator(".proposal")).toContainText("no reroute will move it");
+  expect((await app.stored()).request.locked).toEqual([]);
+
+  await app.write(() => chat(app).getByRole("button", { name: "Lock it" }).click());
+  const [lock] = (await app.stored()).request.locked;
+  expect(lock.source).toBe("user");
+});
+
+test("I don't mind sun when it's cool is saved only on Save, as stated", async ({ app }) => {
+  await app.open();
+  await say(app, "set sun.cool to 0.4");
+  await expect(chat(app).locator(".proposal")).toContainText("cool 0 -> 0.4");
+  expect((await profile(app)).sun.provenance).toBe("default");
+
+  await chat(app).getByRole("button", { name: "Save to my profile" }).click();
+  await expect(chat(app)).toContainText("saved to your profile");
+  const saved = (await profile(app)).sun;
+  expect(saved.provenance).toBe("stated");
+  // The panel below shows what the chat saved.
+  const row = app.page.getByRole("form", { name: "Sun" });
+  await expect(row.locator(".prov")).toHaveText("stated");
+  await expect(row.getByLabel("when it is cool")).toHaveValue("0.4");
+
+  await say(app, "I don't mind sun when it's cool");
+  await chat(app).getByRole("button", { name: "Save to my profile" }).click();
+  await expect(row.getByLabel("when it is cool")).toHaveValue("0");
+});
+
+test("a preference is edited in place, and a floor refuses in the server's words", async ({
+  app,
+}) => {
+  await app.open();
+  const water = app.page.getByRole("form", { name: "Water", exact: true });
+  const at = water.getByLabel("at most (min)");
+
+  await at.fill("500");
+  await water.getByRole("button", { name: "Save as stated" }).click();
+  await expect(water.getByRole("alert")).toContainText("hard dry-gap floor");
+  expect((await profile(app)).water_gap_max_min.provenance).not.toBe("stated");
+
+  await at.fill("45");
+  await water.getByRole("button", { name: "Save as stated" }).click();
+  await expect(water.locator(".prov")).toHaveText("stated");
+  expect(readFileSync(PROFILE_PATH, "utf-8")).toContain("water_gap_max_min");
+
+  // The plan keeps the profile it was scored with until somebody asks otherwise.
+  await expect(app.page.locator(".differs")).toContainText("Water");
+  await app.write(() =>
+    app.page.getByRole("button", { name: "Re-score with my preferences" }).click(),
+  );
+  const stored = (await app.stored()) as unknown as {
+    profile: Record<string, { value: unknown }>;
+  };
+  expect(stored.profile.water_gap_max_min.value).toBe(45);
+  await expect(app.page.locator(".differs")).toHaveCount(0);
+});
+
+test("saving one preference leaves what is typed in another", async ({ app }) => {
+  await app.open();
+  const row = (name: string) => app.page.getByRole("form", { name, exact: true });
+  await row("Sun").getByLabel("when it is hot").fill("-0.7");
+
+  await row("Water").getByLabel("at most (min)").fill("50");
+  await row("Water").getByRole("button", { name: "Save as stated" }).click();
+  await expect(row("Water").locator(".prov")).toHaveText("stated");
+  await expect(row("Water").getByRole("button", { name: "Save as stated" })).toHaveCount(0);
+
+  await expect(row("Sun").getByLabel("when it is hot")).toHaveValue("-0.7");
+  await expect(row("Sun").getByRole("button", { name: "Save as stated" })).toBeVisible();
+});
+
+test("an edit leaves a version, and the two are compared on the page", async ({ app }) => {
+  await app.open();
+  const open = app.page.locator(".open-plan");
+  await expect(open.getByText("no earlier version")).toBeVisible();
+
+  await say(app, "lock segment 9");
+  await app.write(() => chat(app).getByRole("button", { name: "Lock it" }).click());
+
+  await open.getByText("1 earlier version").click();
+  await open.getByRole("button", { name: "Compare" }).click();
+  await expect(open.getByLabel("Comparison")).toContainText("The same line.");
+});
+
+test("every export button gives a file, or says why it cannot", async ({ app }) => {
+  await app.open();
+  const exports = app.page.locator(".exports");
+  for (const format of ["HTML", "MD", "GPX", "TCX", "FIT"]) {
+    const download = app.page.waitForEvent("download");
+    await exports.getByRole("button", { name: format, exact: true }).click();
+    expect((await download).suggestedFilename()).toMatch(new RegExp(`\\.${format}$`, "i"));
+    await expect(exports.getByRole("status").first()).toContainText("saved");
+  }
+});
+
+test("regions nobody built here are listed as that, and the plan's data is credited", async ({
+  app,
+}) => {
+  await app.open();
+  const regions = app.page.locator(".regions");
+  await expect(regions).toContainText("kcmetro");
+  await expect(app.page.locator(".attribution li").first()).toBeVisible();
+});
+
+test("the page fits a phone", async ({ app }) => {
+  await app.open();
+  await app.page.setViewportSize({ width: 390, height: 844 });
+  await say(app, "explain");
+  const overflow = await app.page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+});

@@ -28,16 +28,18 @@ from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Any
 
-from longrun.core.models.context import ScorerContext
+from longrun.core.geo.dem import sample_elevation
+from longrun.core.models.context import DEADLINE_REASON, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Manifest, Plan
 from longrun.core.models.routing import REROUTED, CueSheet
 from longrun.core.plan.attempts import carried
 from longrun.core.plan.cues import cues_for
-from longrun.core.plan.diff import ResultDiff, RouteDiff, result_diff, route_diff
+from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON
 from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.plan.ways import ways_for
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
 
@@ -122,6 +124,17 @@ class RefreshDelta:
 class Refreshed:
     plan: Plan
     delta: RefreshDelta
+    #: Scorers and feeds the stored plan has an answer from and this pass had no time to ask.
+    cut_short: tuple[str, ...] = ()
+
+
+def unreached(plan: Plan) -> set[str]:
+    """The scorers and feeds a plan has no answer from because its time ran out."""
+    return {
+        entry.source
+        for entry in plan.coverage.entries
+        if not entry.checked and DEADLINE_REASON in (entry.reason or "")
+    }
 
 
 def _answered(coverage: CoverageManifest) -> set[str]:
@@ -139,6 +152,69 @@ def _measured_at(stored: Plan) -> datetime:
     if stored.etas:
         return stored.etas[0]
     return datetime.combine(stored.request.date, stored.request.start_time or time.min)
+
+
+#: How far apart, in metres, two drawings of a line may be and still be the same line. Far
+#: under `diff.SAME_LINE_M`: the question here is not "is this the same street" but "are the
+#: stored measurements still about this ground", and the pavement across the road is not.
+UNMOVED_M = 2.0
+
+
+def line_moved(before: Route, after: Route) -> bool:
+    """Whether `after` runs over different ground from `before`.
+
+    Compared as lines rather than point by point, because a redraw of an unchanged request
+    comes back with a different point count: the stored geometry was matched to the graph and
+    the fresh one was not. The quarter points are compared as well, so a loop drawn the other
+    way round - every point on the same line, every arrival time different - has moved.
+    """
+    import numpy as np
+    import shapely
+    from pyproj import CRS
+
+    from longrun.core.geo.projections import transformer_to, utm_epsg
+
+    if before.points == after.points:
+        return False
+    if abs(before.length_m - after.length_m) > max(UNMOVED_M, before.length_m * 0.001):
+        return True
+    origin = before.points[0]
+    project = transformer_to(CRS.from_epsg(utm_epsg(origin.lat, origin.lon)))
+
+    def local(route: Route) -> Any:
+        xs, ys = project.transform([p.lon for p in route.points], [p.lat for p in route.points])
+        return np.column_stack([xs, ys])
+
+    a, b = local(before), local(after)
+    line_a, line_b = shapely.linestrings(a), shapely.linestrings(b)
+    apart = max(
+        float(shapely.distance(shapely.points(a), line_b).max()),
+        float(shapely.distance(shapely.points(b), line_a).max()),
+    )
+    if apart > UNMOVED_M:
+        return True
+    quarters = np.array([0.0, 0.25, 0.75, 1.0])
+    drift = shapely.distance(
+        shapely.line_interpolate_point(line_a, quarters, normalized=True),
+        shapely.line_interpolate_point(line_b, quarters, normalized=True),
+    )
+    return bool(drift.max() > SAME_LINE_M)
+
+
+def affected_scorers(stored: Plan, *, start_at: datetime, route: Route | None = None) -> set[str]:
+    """Scope 10.3: "each action re-runs only the affected scorers". Which ones those are.
+
+    * **The line moved**: every scorer. All of them measure the line, and a scorer carried
+      across a reroute would report the old street.
+    * **Only the hour or the date moved** - the start-time slider: the time-dependent ones,
+      which is `freshness.rescore_set()`. Traffic stress and surface did not change.
+    * **Neither moved** - a redraw that came back with the same line: none.
+
+    A lock or an unlock never gets this far: it edits the request and measures nothing.
+    """
+    if route is not None and line_moved(stored.route, route):
+        return set(SCORERS)
+    return set(rescore_set()) if start_at != _measured_at(stored) else set()
 
 
 def _cues(stored: Plan, line: Route, router: object | None) -> CueSheet:
@@ -184,8 +260,10 @@ def rescore_plan(
     have different defaults. A refresh asks "is this still true today", so its default is
     `freshness.rescore_set()` - the fourteen time-dependent scorers, and carrying `legality`
     is right because legality did not change overnight. An edit asks "what is this line now",
-    and *every* scorer is about the line, so its default is all of them: carrying
-    `segment_hostility` across a reroute would report the old street's traffic stress.
+    and *every* scorer is about the line, so its default is all of them when the line moved
+    and fewer when it did not (`affected_scorers`): carrying `segment_hostility` across a
+    reroute would report the old street's traffic stress, and re-measuring it for a redraw
+    that came back identical would report nothing new.
     A caller wanting fewer says so, and gets a partial pass across the edit (M11.7).
 
     A caller wanting to report the widening should call `closure()` itself first -
@@ -197,8 +275,16 @@ def rescore_plan(
     as the grounding for everything carried, so a carried measurement lands on the same
     ground it was taken on or is dropped and reported (ADR 0032).
 
-    `router` is only ever asked for the turns of an edited line. Nothing is routed.
+    `router` is only ever asked about an edited line: which ways it is on, and its turns.
+    Nothing is routed, and the line stays the one it was handed.
     """
+    if route is not None and only is None and not line_moved(stored.route, route):
+        # The stored line, not the redrawn copy of it: the stored one carries the elevations
+        # and is what every measurement about to be carried was taken on.
+        only = affected_scorers(stored, start_at=start_at)
+        route = None
+        if not only:
+            return Refreshed(plan=stored, delta=_unmoved(stored))
     edited = route is not None
     line = route if route is not None else stored.route
     if only is None:
@@ -206,8 +292,13 @@ def rescore_plan(
     wanted = closure(only)
     as_of = _measured_at(stored)
     request = stored.request.model_copy(
-        # The caller has named a start, and a request holds a start or a window, never both.
-        update={"date": start_at.date(), "start_time": start_at.time(), "start_window": None}
+        update={
+            "date": start_at.date(),
+            # Never beside a window: `PlanRequest` holds one or the other, `model_copy` does
+            # not check, and a stored plan with both could not be opened again. The hour this
+            # pass was scored at is `etas[0]`, which is where `edits.scored_at` reads it.
+            "start_time": None if stored.request.start_window else start_at.time(),
+        }
     )
 
     # A *fresh* manifest, seeded with the stored plan's pins rather than the stored manifest
@@ -247,9 +338,10 @@ def rescore_plan(
         # Read off `line` rather than `stored.route`, which matters only in edit mode and
         # matters a lot there: the two have different point counts, and `edits.splice` keeps
         # the elevations of the ground it did not touch and leaves the new stretch `None`.
-        # So an edit preserves the profile of the untouched two-thirds of a route and reports
-        # the spliced stretch as unmeasured, which is what it is until something samples it.
-        elevations=None if resample_elevation else [point.ele_m for point in line.points],
+        # So an edit preserves the profile of the untouched two-thirds of a route, and the
+        # stretch it replaced is read from the terrain model here (`_heights`).
+        elevations=None if resample_elevation else _heights(line, ctx, fill=edited),
+        ways=ways_for(stored, line, ctx, router, carrying=not wanted >= set(SCORERS)),
     )
 
     built = build_plan(
@@ -283,7 +375,7 @@ def rescore_plan(
     pins_before = stored.manifest.snapshot.model_dump()
     pins_after = plan.manifest.snapshot.model_dump()
     delta = RefreshDelta(
-        rescored=tuple(name for name in (r.name for r in plan.results) if name in wanted),
+        rescored=tuple(r.name for r in plan.results if r.name in wanted),
         carried=tuple(r.name for r in plan.results if r.carried),
         results=result_diff(stored.results, plan.results),
         residual_before=len(stored.residual_flags),
@@ -307,7 +399,47 @@ def rescore_plan(
             if result.regrounded is not None and result.regrounded.lost_anything
         ),
     )
-    return Refreshed(plan=plan, delta=delta)
+    return Refreshed(
+        plan=plan, delta=delta, cut_short=tuple(sorted(unreached(plan) - unreached(stored)))
+    )
 
 
-__all__ = ["Refreshed", "RefreshDelta", "rescore_plan"]
+def _heights(line: Route, ctx: ScorerContext, *, fill: bool) -> list[float | None]:
+    """The line's own heights, with an edit's new ground read from the terrain model.
+
+    Only the points nobody measured, so a machine with no DEM still leaves every height it
+    was given alone (M10.4) and the new stretch unknown. Nothing is smoothed along the line -
+    `sample_elevation` reads each point by itself - so a filled point is what a fresh plan
+    would have had there. Without this a re-route, which has no old ground at all, came back
+    with no profile, and every climb on it was paced as flat.
+    """
+    known = [point.ele_m for point in line.points]
+    if not fill or None not in known:
+        return known
+    read = sample_elevation(line, ctx.rasters)
+    return [new if old is None else old for old, new in zip(known, read, strict=True)]
+
+
+def _unmoved(stored: Plan) -> RefreshDelta:
+    """The delta of a redraw that drew the same line at the same hour: nothing to re-run."""
+    summary = stored.verify.summary() if stored.verify else None
+    return RefreshDelta(
+        carried=tuple(r.name for r in stored.results),
+        residual_before=len(stored.residual_flags),
+        residual_after=len(stored.residual_flags),
+        verify_before=summary,
+        verify_after=summary,
+        finish_before=stored.finish_time,
+        finish_after=stored.finish_time,
+        geometry=RouteDiff(length_delta_m=0.0),
+    )
+
+
+__all__ = [
+    "Refreshed",
+    "RefreshDelta",
+    "affected_scorers",
+    "line_moved",
+    "rescore_plan",
+    "unreached",
+]

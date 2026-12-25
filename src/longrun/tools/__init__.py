@@ -14,5 +14,7 @@ Planned modules:
     logistics.py     transit_at, bailouts, crew_points, cell_coverage, start_time_optimizer
     editing.py       import_route, lock_segment, pin_waypoint, route_diff,
                      distance_markers, refresh_plan, place_notes, export
+    conversation.py  explain_plan, read_reply, edit_plan, plan_versions, region_status:
+                     what a chat client needs for scope 10.2
     io.py            gpx_read, gpx_write, gpx_verify, imagery_tile, render
 """

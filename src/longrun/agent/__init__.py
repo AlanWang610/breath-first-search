@@ -14,6 +14,9 @@ Planned modules:
     tradeoffs.py     one-line comparisons beside the close calls the loop settled
     profile_updates.py  proposed field/value from a conversational statement, confirmed
                      before saving; stated always overrides inferred
+    edits.py         changing a stored plan: one sequence behind the map, the shell, the chat
+                     pane and the MCP tools (ADR 0087)
+    chat.py          a runner's message read into proposals, and one proposal done (ADR 0086)
     budget.py        latency target, external API and imagery caps, ray-cast degradation
     prompts/         prompt text, versioned alongside the schemas they produce
 """

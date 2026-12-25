@@ -29,6 +29,7 @@ from longrun.core.models.plan import Manifest, Plan, SnapshotPins
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.pipeline import build_plan, record_spend, score_once
+from longrun.core.plan.versions import store_plan
 from longrun.core.preferences.store import load_profile
 from longrun.core.routing.custom_model import DrawnWith
 from longrun.runtime import open_context
@@ -180,7 +181,7 @@ def score_route(
         if out:
             out.mkdir(parents=True, exist_ok=True)
             (out / "sheet.md").write_text(sheet, encoding="utf-8")
-            (out / "plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+            store_plan(plan, out / "plan.json")
             # Scope 9's first listed output, and the first time this project has written
             # one. Called `course.gpx` rather than `route.gpx` for two reasons: what is
             # written is the route *plus its waypoints*, a different artefact from the line

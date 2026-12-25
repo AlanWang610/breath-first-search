@@ -241,6 +241,7 @@ def create_app(
     from fastapi import FastAPI, HTTPException
     from fastapi.responses import JSONResponse
 
+    from longrun.api import library, planning
     from longrun.goldens import DEFAULT_GOLDENS_DIR
     from longrun.jobs.runner import JobRunner, JobStore
 
@@ -537,14 +538,13 @@ def create_app(
         path = _writable(plan_id)
 
         def change(plan: Any) -> tuple[Any, str]:
-            from longrun.core.plan.edits import lock_range
+            from longrun.core.plan.edits import lock_range, on_line
 
-            locked = lock_range(
-                plan.request.locked, edit.start_m, edit.end_m, edit.reason, source="user"
-            )
+            start_m, end_m = on_line(plan.route, edit.start_m, edit.end_m)
+            locked = lock_range(plan.request.locked, start_m, end_m, edit.reason, source="user")
             return (
                 _with_request(plan, locked=locked),
-                f"locked {edit.start_m:.0f}-{edit.end_m:.0f} m; {len(locked)} lock(s) on this plan",
+                f"locked {start_m:.0f}-{end_m:.0f} m; {len(locked)} lock(s) on this plan",
             )
 
         return _started(plan_id, lambda report: _edit_request(path, plan_id, change, report))
@@ -703,6 +703,12 @@ def create_app(
 
         return await anyio.to_thread.run_sync(_regions)
 
+    # The map's alternatives and the start-time slider. Before the page, whose mount at `/`
+    # would otherwise answer for them.
+    planning.register(app, jobs, plans)
+    # The plan list, the preference panel and the chat pane.
+    library.register(app, jobs, plans)
+
     if ui_dir is not None and ui_dir.is_dir():
         from fastapi.staticfiles import StaticFiles
 
@@ -838,33 +844,30 @@ def _rounded_area(
 
 
 def _with_request(plan: Any, **fields: Any) -> Any:
-    """`plan` with `fields` changed on its request, and nothing else touched."""
-    return plan.model_copy(update={"request": plan.request.model_copy(update=fields)})
+    from longrun.agent.edits import with_request
+
+    return with_request(plan, **fields)
+
+
+def _receipt(plan_id: str, plan: Any) -> Any:
+    """What an edit's job stores, because `jobs.submit` is generic over `Scratchpad`.
+
+    A receipt rather than a resume point - the loop never reads one of these - and it
+    carries the plan id so that `_job_view` can tell a browser which plan to reload.
+    """
+    from longrun.core.plan.scratchpad import Scratchpad
+
+    return Scratchpad(plan_id=plan_id, request=plan.request, route=plan.route, status="complete")
+
+
+# The four below are `agent.edits`, which the chat pane and the MCP tools call too: one
+# orchestration behind every surface (scope 3.9). What is theirs is only the receipt.
 
 
 def _edit_request(path: Path, plan_id: str, change: Any, report: Any) -> Any:
-    """One request-level gesture - lock, unlock, via, avoid - applied to a stored plan.
+    from longrun.agent.edits import edit_request
 
-    **The line is not touched and the measurements are not touched**, which is what makes
-    these three safe to do without a router or a context. The two gestures that *do* move
-    the line are `choose`, below, and `longrun edit reroute`, and both re-score in the same
-    breath: a plan carrying an edited line and measurements of the old one is the state M11
-    exists to prevent.
-
-    Returns a `Scratchpad` because that is what `jobs.submit` is generic over. It is a
-    receipt rather than a resume point - the loop never reads one of these - and it carries
-    the plan id so that `_job_view` can tell a browser which plan to reload.
-    """
-    from longrun.core.models.plan import Plan
-    from longrun.core.plan.scratchpad import Scratchpad
-
-    plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
-    edited, note = change(plan)
-    path.write_text(edited.model_dump_json(indent=2), encoding="utf-8")
-    report(note)
-    return Scratchpad(
-        plan_id=plan_id, request=edited.request, route=edited.route, status="complete"
-    )
+    return _receipt(plan_id, edit_request(path, change, report))
 
 
 def _choose_alternative(
@@ -876,45 +879,11 @@ def _choose_alternative(
     only: set[str] | None,
     report: Any,
 ) -> Any:
-    """Splice a drawn alternative into a flagged stretch, auto-lock it, and re-score.
+    from longrun.agent.edits import choose
+    from longrun.tools.base import ToolSettings
 
-    The same sequence `longrun edit choose` runs, through the same functions and in the
-    same order - `splice`, `lock_range`, `rescore_plan` - because scope 3.9's rule is not
-    that the UI calls *a* tool but that it calls the *same* one. A second orchestration
-    here would drift from the first, and the first thing to drift would be the hour the
-    edit is scored at, which is why `edits.scored_at` now owns that.
-
-    The lock is the runner's own (ADR 0019: they chose it), so `unlock --mine` can take it
-    back and the loop's next round will not reopen it.
-
-    **Nothing here samples elevation for the new stretch.** `splice` keeps the heights of
-    the ground it did not touch and leaves the replacement's `None`, and `rescore_plan`
-    reads the profile off the edited line - so the gap is real and `samples_missing`
-    reports it. A UI that drew it as zero would undo that in one step, which is why the
-    timeline draws it as a break.
-    """
-    from longrun.core.geo.gpx import normalize
-    from longrun.core.models.geometry import Route
-    from longrun.core.models.plan import Plan
-    from longrun.core.plan.edits import lock_range, splice
-
-    plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
-    replacement = Route(
-        id="alternative",
-        points=normalize([(point.lat, point.lon, None) for point in points]),
-        source="edited",
-    )
-    line = splice(plan.route, start_m, end_m, replacement)
-    locked = lock_range(
-        plan.request.locked, start_m, end_m, reason="chose an alternative", source="user"
-    )
-    stored = _with_request(plan, locked=locked)
-    report(
-        f"spliced {start_m:.0f}-{end_m:.0f} m: {plan.route.length_m / 1000:.2f} -> "
-        f"{line.length_m / 1000:.2f} km, and locked it"
-    )
-
-    return _rescore_into(path, plan_id, stored, line, only, report)
+    settings = ToolSettings.from_env()
+    return _receipt(plan_id, choose(path, start_m, end_m, points, settings, report, only=only))
 
 
 def _has_endpoints(path: Path) -> bool:
@@ -926,119 +895,10 @@ def _has_endpoints(path: Path) -> bool:
 
 
 def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> Any:
-    """Redraw a stored plan through its request as it now stands, and re-score it.
-
-    The same sequence `longrun edit reroute` runs - `carrier`, `resolve`, `CachedRouter`,
-    `redraw` - and then the same re-score `choose` ends in, for scope 3.9's reason: the UI
-    calls the same tool, not a second copy of it. **The plan's own vector, not today's**:
-    `carrier` rebuilds the costing model from `manifest.drawn_with`, so a plan drawn with the
-    runner's fit is redrawn with that fit even if a different one has been saved since
-    (ADR 0051). The avoid areas are the request's, which is the half a drawn polygon changed.
-
-    The cache key carries the plan's own `graph_identity`, as the CLI's does, so a redraw
-    against a router rebuilt since is a miss rather than a stale hit.
-    """
-    from longrun.core.data.cache import SqliteCache, cache_path_from_env
-    from longrun.core.models.context import Budget
-    from longrun.core.models.plan import Plan
-    from longrun.core.plan.edits import carrier, redraw
-    from longrun.core.routing.cached import CachedRouter
-    from longrun.core.routing.custom_model import drawn_with
-    from longrun.core.routing.graphhopper import GraphHopperRouter
-    from longrun.regions.routers import resolve
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S
+    from longrun.agent.edits import reroute
     from longrun.tools.base import ToolSettings
 
-    stored = Plan.model_validate_json(path.read_text(encoding="utf-8"))
-    request = stored.request
-    if request.start is None or request.end is None:  # pragma: no cover - the handler refuses
-        raise ValueError("this plan's request has no start and end to route between")
-    waypoints = [request.start, *request.via, request.end]
-    pad = carrier(stored)
-    if stored.manifest.drawn_with is None:
-        report("this plan records no vector (repair mode, or stored before M24): neutral")
-        stored = stored.model_copy(
-            update={"manifest": stored.manifest.model_copy(update={"drawn_with": drawn_with(None)})}
-        )
-    else:
-        report(f"drawing with the plan's own vector: {stored.manifest.drawn_with.text}")
-
-    settings = ToolSettings.from_env()
-    with SqliteCache(
-        settings.cache_path or cache_path_from_env(), offline=settings.offline
-    ) as cache:
-        chosen = resolve(waypoints, explicit=settings.router_url)
-        router = CachedRouter(
-            GraphHopperRouter(chosen.url),
-            cache,
-            Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S),
-            graph=stored.manifest.snapshot.graph_identity,
-        )
-        report(f"routing {len(waypoints)} point(s) through {chosen.note}")
-        line = redraw(pad, router)
-    report(f"redrew {stored.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
-    return _rescore_into(path, plan_id, stored, line, only, report)
-
-
-def _rescore_into(
-    path: Path, plan_id: str, stored: Any, line: Any, only: set[str] | None, report: Any
-) -> Any:
-    """Score an edited line against the stored plan, write it, and say what the carry cost.
-
-    Shared by `choose` and `reroute` because they differ only in where the new line came
-    from - the split `cli/edit.py`'s `_rescore` makes for the same two commands.
-    """
-    from longrun.core.plan.edits import scored_at
-    from longrun.core.plan.refresh import rescore_plan
-    from longrun.core.plan.scratchpad import Scratchpad
-    from longrun.core.scorers.registry import closure
-    from longrun.regions.routers import router_along
-    from longrun.runtime import open_context
-    from longrun.tools.base import ToolSettings
-
-    wanted = closure(only) if only is not None else None
-    if only is not None and wanted is not None and (added := sorted(set(wanted) - only)):
-        # Reported rather than widened quietly, which is the rule `run_scorers` keeps by
-        # refusing an unclosed set: a caller who asked for one scorer and got four should
-        # be told which three read the first one's output.
-        report(f"also re-scoring {', '.join(added)}, which a requested scorer reads")
-
-    settings = ToolSettings.from_env()
-    start_at = scored_at(stored)
-    report("re-scoring the edited line")
-    with open_context(
-        route=line,
-        root=settings.root,
-        snapshot=stored.manifest.snapshot,
-        start_at=start_at,
-        profile=stored.profile,
-        offline=settings.offline,
-        cache_path=settings.cache_path,
-        utc_offset=stored.request.utc_offset_hours,
-        start_window=stored.request.start_window,
-    ) as ctx:
-        rescored = rescore_plan(
-            stored,
-            ctx,
-            start_at=start_at,
-            route=line,
-            only=set(wanted) if wanted else None,
-            router=router_along(
-                line,
-                ctx,
-                graph=stored.manifest.snapshot.graph_identity,
-                explicit=settings.router_url,
-            ),
-        )
-    for note in rescored.delta.lines():
-        report(note)
-    path.write_text(rescored.plan.model_dump_json(indent=2), encoding="utf-8")
-    return Scratchpad(
-        plan_id=plan_id,
-        request=rescored.plan.request,
-        route=rescored.plan.route,
-        status="complete",
-    )
+    return _receipt(plan_id, reroute(path, ToolSettings.from_env(), report, only=only))
 
 
 def _finish(outcome: Any, plans: Path, report: Any) -> Any:
@@ -1047,6 +907,8 @@ def _finish(outcome: Any, plans: Path, report: Any) -> Any:
     The scratchpad is the return value because `jobs/` stores scratchpads, and a loop that
     failed has no plan to write - returning `None` there would make the runner's type a lie.
     """
+    from longrun.core.plan.versions import store_plan
+
     pad = outcome.scratchpad
     if outcome.plan is not None:
         # **Named by the plan, not by the job**, and that is a fix rather than a preference.
@@ -1062,10 +924,7 @@ def _finish(outcome: Any, plans: Path, report: Any) -> Any:
         # `Plan.id` is `pad.plan_id` (`loop._finish` passes it), so this is stable across
         # every edit of the plan, which is what the old name was meant to be.
         directory = plans / outcome.plan.id
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "plan.json").write_text(
-            outcome.plan.model_dump_json(indent=2), encoding="utf-8"
-        )
+        store_plan(outcome.plan, directory / "plan.json")
         report(f"wrote {directory / 'plan.json'}", "complete")
     return pad
 
@@ -1327,27 +1186,9 @@ def _length_of(plan: dict[str, Any]) -> float | None:
 
 
 def _regions() -> list[dict[str, Any]]:
-    specs = Path("deploy/regions")
-    out: list[dict[str, Any]] = []
-    if not specs.is_dir():
-        return out
-    for spec in sorted(specs.glob("*.yaml")):
-        manifest = spec.with_suffix(".build.json")
-        entry: dict[str, Any] = {"name": spec.stem, "built": manifest.is_file()}
-        if manifest.is_file():
-            try:
-                data = _read_json(manifest)
-            except (OSError, ValueError):
-                data = {}
-            entry["steps"] = {
-                # `complete` is a property on `StepRecord` and the manifest stores
-                # `status`, so reading `complete` reported every step of every built
-                # region as not done. Found by looking at the panel after a real build.
-                name: bool(step.get("complete", step.get("status") == "done"))
-                for name, step in (data.get("steps") or {}).items()
-            }
-        out.append(entry)
-    return out
+    from longrun.regions.status import region_statuses, router_answers
+
+    return [status.model_dump(mode="json") for status in region_statuses(probe=router_answers)]
 
 
 __all__ = ["DEFAULT_PLANS_DIR", "JobView", "PlanSubmission", "create_app"]

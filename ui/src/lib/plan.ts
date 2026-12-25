@@ -16,9 +16,8 @@
  *
  * **Absence is absence.** `ele_m: null` is a point nobody measured, and the two functions
  * that touch elevation are here so that the timeline draws a break rather than a line
- * through the middle of one. An edited route has a real gap - `splice` keeps the heights of
- * the ground it did not touch and leaves the new stretch's unknown - so this is not a
- * theoretical case in M12, it is what every `choose` produces.
+ * through the middle of one. An edit's new ground is read from the terrain model (ADR 0084),
+ * and a machine without one, or a line that leaves its coverage, still has the gap.
  */
 import { FLAG_KIND, TIER, type Flag, type Plan, type RoutePoint, type Segment } from "../api";
 

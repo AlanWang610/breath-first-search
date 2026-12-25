@@ -1,0 +1,160 @@
+"""Which OSM way each part of a stored plan's line is on, when the plan is scored again.
+
+A drawn plan is matched to the graph by the router that drew it, and every way-tag reading -
+traffic stress, surface, lighting, legality - is looked up by the ids that match gave. Until
+M34 a refresh and an edit did not know them: they were re-derived by snapping to a ways layer,
+which on a machine that has none is no tags at all, and on one that has is a different answer.
+A refresh for the same morning changed what the plan said about its streets.
+
+* **The line did not move**: the plan's own segments, ids included. Nothing is asked.
+* **It did**: the router is asked again, and its answer is laid back on the line *as it was
+  given*. A first pass takes the matcher's geometry instead, which an edit may not: a runner
+  drew this one, and their locks, heights and distances are measured along it.
+* **It did and the router cannot say**: the ground that did not move keeps its ids and the
+  rest has none, and the coverage entry says so. A ways layer, where there is one, is better
+  than that and is left to answer.
+
+A plan the router never matched - a repaired one - is snapped afresh by `score_once`, as it
+was the first time, with one exception. While its line has not moved and some of its results
+are being carried, it keeps the segments those were measured on: snapping to another layer, or
+to none, cuts the line elsewhere, and every carried measurement whose piece went is lost.
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_right
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from longrun.core.data.cache import CacheMiss
+from longrun.core.data.file_store import LayerNotFound
+from longrun.core.geo.follow import Mark, Track
+from longrun.core.geo.matching import DEFAULT_TOLERANCE_M, assign_way_ids
+from longrun.core.geo.segments import corridor, segment_route
+from longrun.core.models.coverage import CoverageEntry
+from longrun.core.plan.pipeline import (
+    ROUTER_MATCHED,
+    matched_way_ids,
+    router_coverage,
+    walkable_distances,
+)
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.context import ScorerContext
+    from longrun.core.models.geometry import Route, Segment
+    from longrun.core.models.plan import Plan
+
+#: How far along from where it is expected a point is still looked for. `cues` uses the same
+#: figure for the same question.
+_REACH_M = 250.0
+
+#: How near two drawings of one street are when it is the same ground and not the next one.
+_SAME_GROUND_M = 2.0
+
+
+@dataclass(frozen=True)
+class RouteWays:
+    """A line cut into segments with their way ids, and how that is known."""
+
+    segments: list[Segment]
+    #: Metres from each point to the way it is on, for scope 7.9's check 2.
+    snapped_m: list[float] | None
+    coverage: CoverageEntry
+
+
+def ways_for(
+    stored: Plan, line: Route, ctx: ScorerContext, router: object | None, *, carrying: bool = True
+) -> RouteWays | None:
+    """The ways under `line`, a re-scored `stored`'s, or `None` to have it snapped afresh.
+
+    `carrying` is whether any stored result is carried, and so has segments to stay on.
+    """
+    unmoved = line.points == stored.route.points
+    entry = next((e for e in stored.coverage.entries if _by_router(e)), None)
+    if entry is None:
+        entry = next((e for e in stored.coverage.entries if e.source == "way_matching"), None)
+        if not (unmoved and carrying and entry):
+            return None
+        return RouteWays(stored.segments, _distances(line, ctx), entry)
+    if unmoved:
+        return RouteWays(stored.segments, [0.0] * len(line.points), entry)
+
+    why = "no router was given"
+    if router is not None:
+        try:
+            answer = matched_way_ids(line, router)
+        except CacheMiss:
+            # Loud everywhere else because the fallback there is silent; here it is what the
+            # coverage entry goes on to say.
+            answer, why = None, "offline, and no match is recorded for it"
+        else:
+            why = "the router did not match it"
+        if answer is not None:
+            matched, ids = answer
+            return _laid(line, matched, ids, tolerance_m=DEFAULT_TOLERANCE_M)
+
+    if _has_ways_layer(line, ctx):
+        return None
+    kept = _laid(line, stored.route, _point_ids(stored), tolerance_m=_SAME_GROUND_M, unmatched=why)
+    return kept if any(s.way_id is not None for s in kept.segments) else None
+
+
+def _by_router(entry: CoverageEntry) -> bool:
+    return (
+        entry.source == "way_matching" and entry.checked and ROUTER_MATCHED in (entry.reason or "")
+    )
+
+
+def _laid(
+    line: Route,
+    onto: Route,
+    ids: Sequence[int | None],
+    *,
+    tolerance_m: float,
+    unmatched: str | None = None,
+) -> RouteWays:
+    """The ids of `onto`'s points, at the points of `line` that run along it."""
+    marks = Track(onto).follow(line.points, 0.0, tolerance_m, _REACH_M)
+    cum = [p.cum_dist_m for p in onto.points]
+
+    def under(mark: Mark) -> int | None:
+        # An id belongs to the edge that leaves its point. Half a metre, so that a point on a
+        # junction is on the street it is about to take.
+        return None if mark.at_m is None else ids[bisect_right(cum, mark.at_m + 0.5) - 1]
+
+    found = [under(mark) for mark in marks]
+    return RouteWays(
+        segment_route(line, way_ids=found),
+        [mark.gap_m for mark in marks],
+        router_coverage(found, unmatched=unmatched),
+    )
+
+
+def _point_ids(plan: Plan) -> list[int | None]:
+    """The way id at each point of a stored line, read back from its segments."""
+    ids: list[int | None] = [None] * len(plan.route.points)
+    for segment in plan.segments:
+        for index in range(segment.start_idx, segment.end_idx + 1):
+            ids[index] = segment.way_id
+    return ids
+
+
+def _distances(line: Route, ctx: ScorerContext) -> list[float] | None:
+    """How far each point is from a way, for a line nobody matched; `None` with no layer."""
+    try:
+        ways = ctx.layers.ways_in_corridor(corridor(line))
+    except (LayerNotFound, FileNotFoundError):
+        return None
+    return walkable_distances(line, ctx, assign_way_ids(line, ways))
+
+
+def _has_ways_layer(line: Route, ctx: ScorerContext) -> bool:
+    try:
+        ctx.layers.ways_in_corridor(corridor(line))
+    except (LayerNotFound, FileNotFoundError):
+        return False
+    return True
+
+
+__all__ = ["RouteWays", "ways_for"]

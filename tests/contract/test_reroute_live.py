@@ -140,3 +140,29 @@ def test_a_reroute_goes_around_the_area_the_map_drew(client: Any) -> None:
     ]
     assert not inside, f"{len(inside)} point(s) of the redrawn line inside the avoided area"
     assert after.route.length_m > before.route.length_m
+
+
+def test_a_stretch_has_other_ways_past_it(client: Any, router_url: str) -> None:
+    """The map's "Find other ways", as far as the router (ADR 0084).
+
+    `k` is honoured only between two points, which the pins either side of a stretch are. The
+    lines are asked for and not scored: scoring one reaches for a forecast, and
+    `test_alternatives.py` covers it with the router stubbed.
+    """
+    from longrun.core.plan.alternatives import propose
+    from longrun.core.routing.graphhopper import GraphHopperRouter
+
+    stored = Plan.model_validate_json(client.stored.read_text(encoding="utf-8"))
+    total = stored.route.length_m
+    start_m, end_m = total * 0.4, total * 0.6
+
+    lines = propose(stored, start_m, end_m, GraphHopperRouter(router_url))
+
+    assert lines, "a street grid has more than one way past 600 m of it"
+    for line in lines:
+        assert line.start_m < end_m, "an alternative that starts after the stretch it is for"
+        assert line.end_m > start_m, "an alternative that ends before the stretch it is for"
+        middle = LatLon(
+            lat=line.points[len(line.points) // 2][0], lon=line.points[len(line.points) // 2][1]
+        )
+        assert _nearest_m(stored.route, middle) > 5, "the same line handed back as another"

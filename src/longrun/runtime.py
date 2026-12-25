@@ -35,6 +35,12 @@ from longrun.core.models.request import TimeWindow
 #: re-scoring, so the first thing that can overrun the target is the loop.
 PLAN_LATENCY_BUDGET_S = 180.0
 
+#: The same clock for re-scoring a plan that is already stored: moving its start, editing its
+#: line, comparing other lines past a stretch. Longer, because stopping one early is worth
+#: nothing - the stored plan stays readable meanwhile, and a pass cut short is not written over
+#: it (`versions.store_rescored`). 20 km takes about 200 s on a busy machine.
+RESCORE_LATENCY_BUDGET_S = 600.0
+
 
 @contextmanager
 def open_context(
@@ -158,4 +164,10 @@ def remote_raster_map(route: Any, enabled: bool) -> dict[str, str]:
     return {"dem": three_dep_url(middle.lat, middle.lon)}
 
 
-__all__ = ["PLAN_LATENCY_BUDGET_S", "open_context", "plan_extractor", "remote_raster_map"]
+__all__ = [
+    "PLAN_LATENCY_BUDGET_S",
+    "RESCORE_LATENCY_BUDGET_S",
+    "open_context",
+    "plan_extractor",
+    "remote_raster_map",
+]

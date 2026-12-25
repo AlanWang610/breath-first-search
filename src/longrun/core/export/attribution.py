@@ -454,10 +454,18 @@ def unattributed(sources: list[str]) -> list[str]:
 
 
 def sources_of(plan: Plan) -> list[str]:
-    """Every source a plan drew on: the ones it checked, and the photos a model was shown."""
-    looked = ["usgs_national_map"] if plan.observations else []
-    named = [s for entry in plan.coverage.checked() for s in entry.providers or (entry.source,)]
-    return named + looked
+    """Every source a plan owes a line for: what its scorers read, and the map it was drawn on.
+
+    What was read and not what was asked for, and the photos a model was shown. OpenStreetMap is
+    there whenever the line came off a routing graph, whatever the last scoring could reach: the
+    line is still OSM's when a refresh finds no layer to read (scope 14).
+    """
+    sources = [s for entry in plan.coverage.checked() for s in entry.providers or (entry.source,)]
+    if plan.observations:
+        sources.append("usgs_national_map")
+    if plan.route.source != "imported":
+        sources.append("osm")
+    return sources
 
 
 def credits(plan: Plan) -> str:
@@ -467,10 +475,7 @@ def credits(plan: Plan) -> str:
     every drawn plan and every repaired one that had a ways layer. A runner's own GPX that
     nothing was matched to owes nothing, and this is then empty.
     """
-    sources = sources_of(plan)
-    if plan.route.source != "imported":
-        sources.append("osm")
-    owed = [each for each in attributions_for(sources) if each.share_alike]
+    owed = [each for each in attributions_for(sources_of(plan)) if each.share_alike]
     return "; ".join(each.line() for each in owed)
 
 
