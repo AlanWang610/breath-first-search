@@ -59,6 +59,10 @@ class Flag(BaseModel):
     severity: Severity
     reason_code: str
     detail: str | None = None
+    #: The planned start this was measured for, when the pass that holds it could not look
+    #: again (ADR 0090). `None` is a flag of the pass itself, or of a wholly carried result,
+    #: whose `carried_from` says it once for all of them.
+    measured_for: datetime | None = None
 
 
 class SegmentMeasurement(BaseModel):
@@ -177,11 +181,28 @@ class ScorerResult(BaseModel):
     #: is what distinguishes those two, and a `Regrounded` with every `dropped` at zero is a
     #: third thing again: an edit happened and this scorer lost nothing to it.
     regrounded: Regrounded | None = None
+    #: Why this pass could not measure again, when it was asked to (ADR 0090). With
+    #: `carried_from`, the whole result is the old one; without, only the flags that carry a
+    #: `measured_for` are. A result carried because nobody asked has none.
+    not_renewed: str | None = None
+    #: The sources that answered an earlier pass and not this one, as they answered then. Kept
+    #: so a third pass still knows what the second one's silence was about.
+    unrenewed: list[CoverageEntry] = Field(default_factory=list)
 
     @property
     def carried(self) -> bool:
         """Whether this result was brought forward rather than measured by this pass."""
         return self.carried_from is not None
+
+    @property
+    def kept(self) -> bool:
+        """Whether all of this is an earlier pass's, for want of an answer to this one."""
+        return self.carried and self.not_renewed is not None
+
+    @property
+    def old_flags(self) -> list[Flag]:
+        """The flags an earlier pass raised and this one could not look at again."""
+        return [f for f in self.flags if self.kept or f.measured_for is not None]
 
     def worst(self, n: int = 5) -> list[Flag]:
         """The n most severe flags, hard before soft, ties broken by segment id.

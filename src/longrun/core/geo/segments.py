@@ -217,6 +217,9 @@ class SegmentMap:
     #: that distance is ground this map matched. Taken from the *new* segmentation, which is
     #: the one whose distances this pass believes.
     kept_spans: tuple[tuple[float, float], ...] = ()
+    #: One line, cut twice. Everything is still about this ground, whole-route totals
+    #: included, and `onto` says which piece of the new cut holds most of each old one.
+    same_line: bool = False
 
     def __contains__(self, old_id: str) -> bool:
         """Whether `old_id` named a segment of the segmentation this map came from.
@@ -251,6 +254,10 @@ def map_segments(
     whenever one of them ran on a machine with a DEM and the other did not. That is a
     difference in what was measured, not in where the segment is.
 
+    **A line that did not move loses nothing**, however it was cut. The same points split at
+    other places are the same ground, so each old piece goes to the new one that holds most of
+    it. That happens when a second pass has another ways layer to split by, or none.
+
     **A segment that moved by less than a metre still counts as the same place.** There is
     no attempt to track a segment that *slid* - a stretch pushed 300 m down the route by an
     insertion upstream is reported lost, not followed. Following it would need a claim about
@@ -263,6 +270,14 @@ def map_segments(
             moved=False,
             onto={segment.id: segment.id for segment in old},
             kept_spans=tuple((s.cum_start_m, s.cum_end_m) for s in new),
+        )
+
+    if new and _same_points(old_route, new_route):
+        return SegmentMap(
+            moved=True,
+            onto={segment.id: _most_of(segment, new).id for segment in old},
+            kept_spans=((new[0].cum_start_m, new[-1].cum_end_m),),
+            same_line=True,
         )
 
     by_metre: dict[int, list[Segment]] = {}
@@ -301,7 +316,20 @@ def _same_line(
     """
     if len(old) != len(new) or list(old) != list(new):
         return False
-    return [(p.lat, p.lon) for p in old_route.points] == [(p.lat, p.lon) for p in new_route.points]
+    return _same_points(old_route, new_route)
+
+
+def _same_points(a: Route, b: Route) -> bool:
+    return [(p.lat, p.lon) for p in a.points] == [(p.lat, p.lon) for p in b.points]
+
+
+def _most_of(segment: Segment, new: Sequence[Segment]) -> Segment:
+    """The piece of a new cut that holds most of an old piece of the same line."""
+
+    def shared(other: Segment) -> float:
+        return min(segment.cum_end_m, other.cum_end_m) - max(segment.cum_start_m, other.cum_start_m)
+
+    return max(new, key=shared)
 
 
 def _ends_agree(

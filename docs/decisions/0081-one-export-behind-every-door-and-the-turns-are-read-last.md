@@ -67,9 +67,11 @@ points.
 
 **A scorer that did not run is not a change.** An offline refresh loses scorers, and reading
 their silence as zero made a diff say the hazards were gone. `route_diff`, and the lines a
-plan passed over, now say "not scored" on the side where it is true. For the same reason a refresh that carries
-results keeps the stored plan's segments: cutting the line again without its ways dropped the
-carried flags with the old cut, and said a motorway was gone from a line nobody had moved.
+plan passed over, now say "not scored" on the side where it is true. For the same reason a
+refresh that carries results, or has no ways to cut by, keeps the stored plan's segments:
+cutting the line again without its ways dropped the carried flags with the old cut, and said a
+motorway was gone from a line nobody had moved. What a scorer that could not run leaves in the
+plan itself is ADR 0090.
 
 ## Consequences
 

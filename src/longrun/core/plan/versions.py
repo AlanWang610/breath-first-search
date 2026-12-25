@@ -76,15 +76,16 @@ def store_plan(plan: Plan, path: Path) -> Path:
     return path
 
 
-def store_rescored(refreshed: Refreshed, path: Path) -> Path:
+def store_rescored(refreshed: Refreshed, path: Path, *, replace: bool = False) -> Path:
     """Write a re-scored plan over the stored one, unless it knows less than what is there.
 
     A scorer the clock stopped flags nothing, so written over the plan it reads as ground with
     nothing wrong - and the start-time sweep, which runs last, goes first, which leaves the
     slider nothing to move the start back with. The stored plan is still true at its own hour.
-    A plan that was itself cut short may be replaced by one that got as far.
+    A plan that was itself cut short may be replaced by one that got as far. `replace` is the
+    runner saying to write it anyway.
     """
-    if refreshed.cut_short and path.exists():
+    if refreshed.cut_short and path.exists() and not replace:
         raise OutOfTime(
             f"ran out of time before {', '.join(refreshed.cut_short)}, so the stored plan was "
             "left as it was. Trying again is quicker: what was fetched is kept"

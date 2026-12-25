@@ -34,11 +34,13 @@ from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Manifest, Plan
 from longrun.core.models.routing import REROUTED, CueSheet
+from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.attempts import carried
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON
 from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.plan.warnings import kept_line
 from longrun.core.plan.ways import ways_for
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
@@ -80,6 +82,8 @@ class RefreshDelta:
     #: Empty is a real answer and so is absent-from-the-list: a scorer that carried across a
     #: moved segmentation and kept everything is not the same as one nobody carried.
     regrounded: tuple[tuple[str, str], ...] = ()
+    #: Scorers that could not be renewed, or not all of them: `(scorer, what was kept and why)`.
+    kept: tuple[tuple[str, str], ...] = ()
 
     @property
     def new_hard_flags(self) -> tuple[str, ...]:
@@ -94,7 +98,8 @@ class RefreshDelta:
     def lines(self) -> list[str]:
         out = [
             f"re-scored {len(self.rescored)}, carried {len(self.carried)}",
-            self.results.summary(),
+            # The kept ones have a line of their own below, with the reason.
+            ResultDiff(tuple(d for d in self.results.scorers if d.kept_from is None)).summary(),
         ]
         if self.residual_after != self.residual_before:
             out.append(f"residual flags: {self.residual_before} -> {self.residual_after}")
@@ -117,6 +122,8 @@ class RefreshDelta:
             out.append(f"line: {self.geometry.summary()}")
         for scorer, lost in self.regrounded:
             out.append(f"{scorer}: {lost}")
+        for scorer, why in self.kept:
+            out.append(f"{scorer}: {why}")
         return out
 
 
@@ -243,6 +250,30 @@ def _metrics(stored: Plan, built: Plan) -> dict[str, Any]:
     }
 
 
+def _still_failing(stored: Plan, built: Plan) -> VerifyReport | None:
+    """This pass's report, with the failures it could not look at again.
+
+    On one line, a check that failed and now has nothing to read has not been passed. One that
+    passed and has nothing to read is a skip: nobody checked it today.
+    """
+    if stored.verify is None or built.verify is None:
+        return built.verify
+    failed = {check.number: check for check in stored.verify.results if check.status == "failed"}
+    when = f"{_measured_at(stored):%Y-%m-%d %H:%M}"
+
+    def settled(check: CheckResult) -> CheckResult:
+        was = failed.get(check.number)
+        if check.status != "skipped" or was is None:
+            return check
+        said = was.detail or ""
+        if "not checked again" not in said:
+            why = f"failed for {when} and not checked again: {check.detail or 'no answer'}"
+            said = f"{said}; {why}" if said else why
+        return was.model_copy(update={"detail": said})
+
+    return VerifyReport(results=[settled(check) for check in built.verify.results])
+
+
 def rescore_plan(
     stored: Plan,
     ctx: ScorerContext,
@@ -265,6 +296,11 @@ def rescore_plan(
     reroute would report the old street's traffic stress, and re-measuring it for a redraw
     that came back identical would report nothing new.
     A caller wanting fewer says so, and gets a partial pass across the edit (M11.7).
+
+    **What cannot be measured again is kept** (ADR 0090). On ground that has not moved, a scorer
+    with no data, no answer or no time leaves its stored result standing, marked with the start
+    it was measured for and why it was not renewed, and a check that failed stays failed. On
+    ground that has moved there is nothing to keep, and it is not checked.
 
     A caller wanting to report the widening should call `closure()` itself first -
     `run_scorers` refuses an unclosed set rather than expanding one quietly.
@@ -368,6 +404,7 @@ def rescore_plan(
             "observations": [] if edited else list(stored.observations),
             "metrics": built.metrics if edited else _metrics(stored, built),
             "status": stored.status,
+            "verify": built.verify if edited else _still_failing(stored, built),
         }
     )
 
@@ -375,8 +412,8 @@ def rescore_plan(
     pins_before = stored.manifest.snapshot.model_dump()
     pins_after = plan.manifest.snapshot.model_dump()
     delta = RefreshDelta(
-        rescored=tuple(r.name for r in plan.results if r.name in wanted),
-        carried=tuple(r.name for r in plan.results if r.carried),
+        rescored=tuple(r.name for r in plan.results if r.name in wanted and not r.kept),
+        carried=tuple(r.name for r in plan.results if r.carried and not r.kept),
         results=result_diff(stored.results, plan.results),
         residual_before=len(stored.residual_flags),
         residual_after=len(plan.residual_flags),
@@ -398,6 +435,7 @@ def rescore_plan(
             for result in plan.results
             if result.regrounded is not None and result.regrounded.lost_anything
         ),
+        kept=tuple((r.name, why) for r in plan.results if (why := kept_line(r)) is not None),
     )
     return Refreshed(
         plan=plan, delta=delta, cut_short=tuple(sorted(unreached(plan) - unreached(stored)))

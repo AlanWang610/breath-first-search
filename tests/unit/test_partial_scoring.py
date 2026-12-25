@@ -210,9 +210,9 @@ def test_a_rescored_scorer_is_handed_the_carried_results_in_registry_order(
 def test_a_declared_prior_is_always_re_run_and_so_is_never_carried(tmp_path: Path) -> None:
     """The safety property `closure()` buys, stated as behaviour rather than as a set.
 
-    Because `only` must be closed, a scorer that reads an earlier result is only ever handed
-    one this pass measured. There is no code path on which `heat_stress` sees a carried
-    `sun_exposure`, which is why the stale-prior case cannot arise rather than being handled.
+    Because `only` must be closed, a scorer that reads an earlier result asks for that one to
+    be measured again. When it cannot be, the stored one is kept and marked (ADR 0090), and
+    `heat_stress` is not shown it: `test_kept.py` holds that half.
     """
     assert closure({"heat_stress"}) == frozenset({"sun_exposure", "heat_stress"})
 
@@ -229,8 +229,9 @@ def test_a_declared_prior_is_always_re_run_and_so_is_never_carried(tmp_path: Pat
         carried_segments=[],
     )
     by_name = {r.name: r for r in results}
-    assert by_name["sun_exposure"].carried_from is None
-    assert by_name["heat_stress"].carried_from is None
+    # No raster and no forecast here, so both were run, found nothing to read, and were kept.
+    assert by_name["sun_exposure"].kept and by_name["heat_stress"].kept
+    assert by_name["legality"].not_renewed is None
     assert by_name["legality"].carried_from == MEASURED_AT
 
 

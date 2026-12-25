@@ -31,7 +31,13 @@ from longrun.core.models.context import (
 )
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
-from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+from longrun.core.models.measurement import (
+    Flag,
+    FlagKind,
+    ScorerResult,
+    SegmentMeasurement,
+    Tier,
+)
 from longrun.core.models.plan import Manifest, Plan, SnapshotPins
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.alternatives import NEVER_FLAG, propose, score_alternatives
@@ -518,6 +524,34 @@ def test_the_lock_on_a_choice_is_as_long_as_the_line_chosen(served: Any) -> None
     )
 
 
+def test_what_the_plan_still_holds_against_the_old_line_is_not_a_point_for_the_new_one(
+    stored: Plan, tmp_path: Path
+) -> None:
+    """The motorway is kept on the stored line, and nobody looked for one on the way past it."""
+    segment = next(s for s in stored.segments if s.cum_start_m >= 900)
+    motorway = Flag(
+        scorer="legality",
+        segment_id=segment.id,
+        kind=FlagKind.HARD,
+        tier=Tier.SAFETY,
+        severity=1.0,
+        reason_code="motorway",
+    )
+    legality = ScorerResult(
+        name="legality",
+        flags=[motorway],
+        measurements=[SegmentMeasurement(segment_id=s.id) for s in stored.segments],
+    )
+    others = [r for r in stored.results if r.name != "legality"]
+    plan = stored.model_copy(update={"results": [legality, *others]})
+    lines = propose(plan, 900.0, 1100.0, _Parallels(), k=1)  # type: ignore[arg-type]
+    found = score_alternatives(plan, 900.0, 1100.0, lines, _timed(tmp_path, None, None))
+    (option,) = found.options
+    assert "legality" in option.without and not option.better
+    assert all(tier.hard == 0 for tier in option.tiers)
+    assert any("legality" in n and "could not be scored again here" in n for n in found.notes)
+
+
 # --- a pass the clock cut short -----------------------------------------------
 
 
@@ -580,6 +614,11 @@ def test_the_shell_does_not_write_one_either(
     assert ran.exit_code == 1, ran.output
     assert "left as it was" in ran.output
     assert path.read_text(encoding="utf-8") == stored.model_dump_json()
+    if command == "refresh":
+        ran = CliRunner().invoke(cli, [*args, "--fixtures", str(tmp_path), "--replace"])
+        assert ran.exit_code == 0, ran.output
+        written = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+        assert written.etas[0].date().isoformat() == "2026-03-16"
 
 
 def test_a_plan_cut_short_itself_can_be_replaced_by_one_that_got_as_far(

@@ -34,13 +34,17 @@ def _offenders_from(
     result = next((r for r in results if r.name == scorer), None)
     if result is None:
         return None
+    if result.kept or (requires is not None and _silent(result, requires)):
+        # What an earlier pass found can still fail a route, and cannot clear one: a refresh
+        # that reached nobody has not checked it (ADR 0090).
+        return [f.segment_id for f in result.old_flags if f.kind is FlagKind.HARD] or None
     if result.coverage and all(not entry.checked for entry in result.coverage):
         return None
-    if requires is not None and any(
-        entry.kind == requires and not entry.checked for entry in result.coverage
-    ):
-        return None
     return [f.segment_id for f in result.flags if f.kind is FlagKind.HARD]
+
+
+def _silent(result: ScorerResult, kind: str) -> bool:
+    return any(entry.kind == kind and not entry.checked for entry in result.coverage)
 
 
 def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str]:

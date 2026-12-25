@@ -76,6 +76,10 @@ missing one, and the wrong one is silent. `carried_segments=[]` is a real answer
 missing one — it says the stored results were measured against no segmentation at all, which
 is what a synthetic result in a test has.
 
+*Added by ADR 0090:* the same points cut in other places are not an edit. A piece then maps to
+the new piece it overlaps most, and the whole-route measurements stay, because the route they
+are about is the same one. Everything above is about a line that moved.
+
 ## Consequences
 
 **No golden expectation moves, and that is checkable rather than hoped for.** `carry` is

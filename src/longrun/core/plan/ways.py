@@ -68,13 +68,14 @@ def ways_for(
 ) -> RouteWays | None:
     """The ways under `line`, a re-scored `stored`'s, or `None` to have it snapped afresh.
 
-    `carrying` is whether any stored result is carried, and so has segments to stay on.
+    `carrying` is whether any stored result is carried, and so has segments to stay on. With no
+    layer to snap to there is no better cut to be had, and the stored one is kept regardless.
     """
     unmoved = line.points == stored.route.points
     entry = next((e for e in stored.coverage.entries if _by_router(e)), None)
     if entry is None:
         entry = next((e for e in stored.coverage.entries if e.source == "way_matching"), None)
-        if not (unmoved and carrying and entry):
+        if not (unmoved and entry and (carrying or not _has_ways_layer(line, ctx))):
             return None
         return RouteWays(stored.segments, _distances(line, ctx), entry)
     if unmoved:

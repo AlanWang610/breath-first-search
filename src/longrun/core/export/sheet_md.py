@@ -22,6 +22,7 @@ from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
+from longrun.core.plan.warnings import kept_line
 
 WORST_N = 5
 
@@ -49,10 +50,35 @@ def _flag_line(plan: Plan, flag: Flag) -> str:
     where = f" at {segment.cum_start_m / 1000:.1f} km" if segment else ""
     line = (
         f"  - `{flag.segment_id}`{where} [{mark}/{Tier(flag.tier).name.lower()}] "
-        f"`{flag.reason_code}` severity {flag.severity:.2f}{detail}"
+        f"`{flag.reason_code}` severity {flag.severity:.2f}{detail}{old_mark(plan, flag)}"
     )
     rounds = [str(a.round) for a in attempts_on(plan, segment)] if segment else []
     return line + (f" (tried in round {', '.join(rounds)}, below)" if rounds else "")
+
+
+def old_mark(plan: Plan, flag: Flag) -> str:
+    """Beside a flag an earlier pass raised and this plan's own could not look at again."""
+    result = plan.result(flag.scorer)
+    kept_since = result.carried_from if result is not None and result.kept else None
+    since = flag.measured_for or kept_since
+    return f" (from {since:%Y-%m-%d %H:%M}, not checked again)" if since is not None else ""
+
+
+def _dated(plan: Plan, *scorers: str) -> list[str]:
+    """A line for the top of a section whose figures are an earlier start's."""
+    since: dict[datetime, list[str]] = {}
+    for name in scorers:
+        result = plan.result(name)
+        if result is not None and result.kept and result.carried_from is not None:
+            since.setdefault(result.carried_from, []).append(name.replace("_", " "))
+    return [
+        line
+        for when, names in since.items()
+        for line in (
+            f"**From {when:%Y-%m-%d %H:%M}, not checked again:** {', '.join(names)}.",
+            "",
+        )
+    ]
 
 
 def established(plan: Plan, scorer: str) -> bool:
@@ -131,6 +157,7 @@ def sections(
         "sun_heat": _sun_heat_section(plan),
         "start_time": _start_time_section(plan),
         "flags": _flags_section(plan),
+        "kept": _kept_section(plan),
         "tried": _tried_section(plan),
         "trade_offs": _trade_offs_section(plan),
         "imagery": _imagery_section(plan),
@@ -294,6 +321,40 @@ def _flags_section(plan: Plan) -> list[str]:
         # to read is the one claim this section could make falsely.
         out += ["", f"Nothing was measured by: {', '.join(silent)}. Coverage says why."]
     out.append("")
+    return out
+
+
+def _kept_section(plan: Plan) -> list[str]:
+    """What of this plan is an earlier pass's, and what an edit took off it (ADR 0090).
+
+    A plan is scored again on machines and mornings that can see less than the first did. What
+    they could not see again is still here, and this is where a runner reads how old it is.
+    """
+    kept = [(r.name, line) for r in plan.results if (line := kept_line(r)) is not None]
+    lost = [
+        (r.name, r.regrounded.describe())
+        for r in plan.results
+        if r.regrounded is not None and r.regrounded.lost_anything
+    ]
+    if not kept and not lost:
+        return []
+    out = ["## Not checked again", ""]
+    if kept:
+        out += [
+            "This plan was scored again, and these could not be renewed. What they found before "
+            "stands until something answers:",
+            "",
+            *(f"- **{name}** {line}" for name, line in kept),
+            "",
+        ]
+    if lost:
+        out += [
+            "The line has moved since these were measured. What they said of the old ground is "
+            "gone, and they have not looked at the new:",
+            "",
+            *(f"- **{name}** {line}" for name, line in lost),
+            "",
+        ]
     return out
 
 
@@ -469,7 +530,7 @@ def _manifest_section(plan: Plan) -> list[str]:
         f"{manifest.imagery_tiles_used}{_of(manifest, 'imagery_tiles')} imagery tile(s), "
         f"{manifest.model_calls_used}{_of(manifest, 'model_calls')} model call(s)"
     )
-    carried = sum(1 for r in plan.results if r.carried)
+    carried = sum(1 for r in plan.results if r.carried and not r.kept)
     if carried:
         out.append(f"- {carried} scorer result(s) carried from an earlier pass, not re-measured")
     if plan.manifest.degradation:
@@ -575,7 +636,7 @@ def _resupply_section(plan: Plan) -> list[str]:
     fountain 400 m ahead and a cafe 400 m ahead are the same distance and not the same fact
     at 06:30.
     """
-    out = ["## Water, toilets and carry", ""]
+    out = ["## Water, toilets and carry", "", *_dated(plan, "resupply_schedule")]
     values = _summary_of(plan, "resupply_schedule")
     if values is None:
         out += [f"Not established: {_not_run(plan, 'resupply_schedule')}.", ""]
@@ -619,7 +680,11 @@ def _sun_heat_section(plan: Plan) -> list[str]:
     """Scope 9: sun and heat **by hour**, and daylight status, with the air's figures."""
     from longrun.core.plan.by_hour import by_hour
 
-    out = ["## Sun and heat by hour", ""]
+    out = [
+        "## Sun and heat by hour",
+        "",
+        *_dated(plan, "microclimate", "sun_exposure", "heat_stress", "lighting", "air_quality"),
+    ]
     air = _air_quality_lines(plan)
     if not established(plan, "heat_stress") and not established(plan, "sun_exposure"):
         return [*out, "Not established: neither heat stress nor sun exposure ran.", "", *air]
@@ -750,6 +815,7 @@ def _start_time_section(plan: Plan) -> list[str]:
     out = [
         "## If you started at a different time",
         "",
+        *_dated(plan, "start_time_optimizer"),
         "The optimizer's own sweep around the requested start, not a window you asked for."
         if window is None
         else f"Within the window you gave, {window.earliest:%H:%M} to {window.latest:%H:%M}.",
@@ -839,7 +905,11 @@ def _logistics_section(plan: Plan) -> list[str]:
     """
     from longrun.core.scorers.crew_points import MEET_PREFIX
 
-    out = ["## Getting out, and being met", ""]
+    out = [
+        "## Getting out, and being met",
+        "",
+        *_dated(plan, "bailouts", "transit", "crew_points"),
+    ]
 
     result = plan.result("bailouts")
     if result is None or not established(plan, "bailouts"):

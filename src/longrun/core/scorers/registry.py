@@ -21,9 +21,11 @@ from typing import Any, cast
 
 from longrun.core.geo.segments import SegmentMap, map_segments
 from longrun.core.models.context import BudgetExceeded, ScorerContext
+from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Regrounded, ScorerResult
 from longrun.core.models.plan import Manifest, ToolCall
 from longrun.core.scorers.base import unavailable
+from longrun.core.scorers.kept import keep
 
 #: Scorer name -> module path. Scope 8.1 step 5's list, minus the ones whose milestone
 #: has not landed; each missing module is reported, never silently omitted.
@@ -149,11 +151,17 @@ def carry(result: ScorerResult, as_of: datetime, onto: SegmentMap | None = None)
         return carried
 
     kept_measurements = []
+    landed_on: set[str] = set()
     dropped = totals_dropped = 0
     for measurement in carried.measurements:
         landed = onto.onto.get(measurement.segment_id)
         if landed is not None:
-            kept_measurements.append(measurement.model_copy(update={"segment_id": landed}))
+            # Two pieces of an old cut can land on one of a new one, and an id is said once.
+            if landed not in landed_on:
+                kept_measurements.append(measurement.model_copy(update={"segment_id": landed}))
+            landed_on.add(landed)
+        elif onto.same_line:
+            kept_measurements.append(measurement)
         elif measurement.segment_id in onto:
             dropped += 1
         else:
@@ -165,6 +173,8 @@ def carry(result: ScorerResult, as_of: datetime, onto: SegmentMap | None = None)
         landed = onto.onto.get(flag.segment_id)
         if landed is not None:
             kept_flags.append(flag.model_copy(update={"segment_id": landed}))
+        elif onto.same_line:
+            kept_flags.append(flag)
         else:
             flags_dropped += 1
 
@@ -225,6 +235,18 @@ def _call(
     if "prior" in inspect.signature(func).parameters:
         return cast("ScorerResult", func(route, segments, ctx, etas, prior=prior))
     return cast("ScorerResult", func(route, segments, ctx, etas))
+
+
+def _prior(name: str, results: list[ScorerResult]) -> list[ScorerResult]:
+    """The earlier results a scorer may read.
+
+    Not a kept one, for heat: last month's shade is not this month's, and heat with no shade
+    given reads the runner as in the sun. The dry-gap limits do read kept heat, because all it
+    can do to them is shorten them.
+    """
+    if name != "heat_stress":
+        return results
+    return [result for result in results if not result.kept]
 
 
 def _grounding(
@@ -291,6 +313,9 @@ def run_scorers(
     with `carried_as_of`. `only=None` runs everything and must stay a bit-exact no-op - the
     golden suite is what checks that.
 
+    A scorer in `only` that could not run, or that lost one of its sources, keeps what
+    `carried` holds of it on ground that has not moved (`scorers.kept`, ADR 0090).
+
     `carried_route` and `carried_segments` are the line and the segmentation those stored
     results were measured against, and they are **required** whenever anything is carried.
     A `segment_id` is `f"s{index:05d}"` - an index - so without them there is no way to ask
@@ -316,6 +341,27 @@ def run_scorers(
     onto = _grounding(route, segments, carried, carried_route, carried_segments)
 
     results: list[ScorerResult] = []
+    #: What this pass's own sources said, for the coverage manifest. A result kept because
+    #: nothing answered holds the entries of the pass that measured it, and the manifest must
+    #: say that nothing answered.
+    said: dict[str, list[CoverageEntry]] = {}
+
+    def settle(name: str, fresh: ScorerResult) -> ScorerResult:
+        """This pass's result, with whatever of the stored one it could not look at again."""
+        said[name] = fresh.coverage
+        was = stored.get(name)
+        if was is None or as_of is None or onto is None:
+            return fresh
+        return keep(
+            was,
+            carry(was, as_of, onto),
+            fresh,
+            as_of=as_of,
+            route=route,
+            etas=etas,
+            unmoved=not onto.moved or onto.same_line,
+        )
+
     #: Scorers this pass actually invoked, as opposed to carried. Counted separately so the
     #: degradation message below says "17 of 17" rather than "17 of 21" on a partial pass.
     ran = 0
@@ -347,7 +393,7 @@ def run_scorers(
                         f"stopped scoring after {ran} of {len(wanted)}: {exhausted}"
                     )
         if exhausted is not None:
-            results.append(unavailable(name, f"not scored: {exhausted}"))
+            results.append(settle(name, unavailable(name, f"not scored: {exhausted}")))
             continue
         ran += 1
         func = load_scorer(module_path)
@@ -356,9 +402,10 @@ def run_scorers(
             continue
         started = time.perf_counter()
         try:
-            results.append(_call(func, route, segments, ctx, etas, results))
+            fresh = _call(func, route, segments, ctx, etas, _prior(name, results))
         except Exception as exc:  # a scorer must never take the whole plan down
-            results.append(unavailable(name, f"scorer failed: {type(exc).__name__}: {exc}"))
+            fresh = unavailable(name, f"scorer failed: {type(exc).__name__}: {exc}")
+        results.append(settle(name, fresh))
         if manifest is not None:
             manifest.record(ToolCall(tool=name, elapsed_s=time.perf_counter() - started))
 
@@ -366,7 +413,7 @@ def run_scorers(
         results.append(unavailable(name, reason))
 
     for result in results:
-        for entry in result.coverage:
+        for entry in said.get(result.name, result.coverage):
             ctx.coverage.record(entry)
     return results
 

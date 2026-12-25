@@ -11,6 +11,7 @@ one itself, in `Plan.pacing_caveats`.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 
 from longrun.core.models.coverage import CoverageManifest
@@ -32,7 +33,40 @@ def explicit_warnings(
     results: Sequence[ScorerResult], segments: Sequence[Segment], coverage: CoverageManifest
 ) -> list[str]:
     """Everything a runner must be told that no flag can say, because no scorer measured it."""
-    return [*_sidewalks(results, segments), *_jurisdictions(coverage)]
+    return [*_old(results), *_sidewalks(results, segments), *_jurisdictions(coverage, results)]
+
+
+def kept_line(result: ScorerResult) -> str | None:
+    """What of a result is an earlier pass's, from when, and why it was not measured again."""
+    if result.not_renewed is None:
+        return None
+    if result.kept:
+        flags = f" with {len(result.flags)} flag(s)" if result.flags else ""
+        return (
+            f"measured for {result.carried_from:%Y-%m-%d %H:%M}{flags}, {_NOT} {result.not_renewed}"
+        )
+    codes = Counter(
+        f"{f.reason_code} from {f.measured_for:%Y-%m-%d %H:%M}" for f in result.old_flags
+    )
+    kept = ", ".join(f"{count} {code}" for code, count in codes.items())
+    return f"{result.not_renewed}" + (f"; still flagged, {_NOT} {kept}" if kept else "")
+
+
+_NOT = "not checked again:"
+
+
+def _old(results: Sequence[ScorerResult]) -> list[str]:
+    """Said first: everything else on the sheet reads as if it were about today."""
+    old = [r for r in results if r.kept or r.old_flags]
+    if not old:
+        return []
+    names = ", ".join(r.name.replace("_", " ") for r in old)
+    flags = sum(len(r.old_flags) for r in old)
+    return [
+        f"Not everything here was checked for this start. From an earlier one: {names}"
+        + (f", with {flags} flag(s) that may or may not still hold" if flags else "")
+        + "."
+    ]
 
 
 def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
@@ -59,22 +93,27 @@ def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
     ]
 
 
-def _jurisdictions(coverage: CoverageManifest) -> list[str]:
+def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) -> list[str]:
     out = []
+    # "Nobody checked" is about this pass; what an earlier one found is still on the sheet.
+    kept = {r.name for r in results if r.kept}
     for source, asked in _ASKED.items():
         entries = [e for e in coverage.entries if e.source == source]
         answered = {e.jurisdiction for e in entries if e.checked}
         missing = [e for e in entries if not e.checked and e.jurisdiction not in answered]
         if not missing:
             continue
+        again = " for this start" if source in kept else ""
         # The id in brackets is for the coverage section; a warning names the place.
         places = sorted({e.jurisdiction.partition(" (")[0] for e in missing if e.jurisdiction})
         if places:
             named = ", ".join(places[:_NAMED])
             rest = f" and {len(places) - _NAMED} more" if len(places) > _NAMED else ""
-            out.append(f"Nobody checked {asked} in {named}{rest}. Coverage says why.")
+            out.append(f"Nobody checked {asked} in {named}{rest}{again}. Coverage says why.")
         elif not answered:
-            out.append(f"Nobody checked {asked} anywhere on this route: {missing[0].reason}.")
+            out.append(
+                f"Nobody checked {asked} anywhere on this route{again}: {missing[0].reason}."
+            )
     return out
 
 

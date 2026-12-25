@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -36,6 +37,7 @@ from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import ScoreDelta
+from longrun.core.scorers.kept import renewed, scored, went_silent
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.plan import Plan
@@ -195,32 +197,6 @@ def place_along(route: Route, lat: float, lon: float, near_m: float) -> float | 
     return min(found, key=lambda at: abs(at - near_m)) if found else None
 
 
-def scored(result: ScorerResult | None) -> bool:
-    """Whether a scorer measured anything, so that no flags means it found nothing.
-
-    A scorer out of time or without its layer leaves an empty result, and one whose every
-    source was down can leave zeros with every coverage entry unchecked. Neither is a clear
-    route, and a comparison that took them for one said the hazards had gone.
-    """
-    if result is None or not (result.measurements or result.flags):
-        return False
-    if result.flags or not result.coverage:
-        return True
-    return any(entry.checked for entry in result.coverage)
-
-
-def _went_silent(was: ScorerResult, now: ScorerResult) -> tuple[str, ...]:
-    """What answered `was` and was asked by `now` without an answer, named."""
-    answered = {(e.source, e.kind, e.jurisdiction) for e in was.coverage if e.checked}
-    again = {(e.source, e.kind, e.jurisdiction) for e in now.coverage if e.checked}
-    silent = (
-        e
-        for e in now.coverage
-        if (e.source, e.kind, e.jurisdiction) in answered - again and not e.checked
-    )
-    return tuple(dict.fromkeys(e.jurisdiction or e.source for e in silent))
-
-
 @dataclass(frozen=True)
 class ScorerDelta:
     """One scorer's flags, before and after a re-scoring."""
@@ -243,6 +219,8 @@ class ScorerDelta:
     #: Sources that answered before and were asked again without an answer. A flag missing
     #: after that is not known to be gone.
     silent: tuple[str, ...] = ()
+    #: The start an unscored "after" was last measured for, when the plan kept that result.
+    kept_from: datetime | None = None
 
     @property
     def compared(self) -> bool:
@@ -265,6 +243,9 @@ class ScorerDelta:
         if self.unscored == "after":
             had = self.hard_before + self.soft_before
             tail = f", so its {had} flag(s) may still be there" if had else ""
+            if self.kept_from is not None:
+                tail = f"; what was found for {self.kept_from:%Y-%m-%d %H:%M} is kept"
+                tail += f", {self.hard_after + self.soft_after} flag(s)" if had else ""
             return f"{self.name}: not scored the second time{tail}"
         if self.unscored:
             now = f"{self.hard_after} hard, {self.soft_after} soft"
@@ -350,8 +331,13 @@ def result_diff(before: Sequence[ScorerResult], after: Sequence[ScorerResult]) -
                 soft_after=_count(now, FlagKind.SOFT),
                 appeared=tuple(sorted(codes_after - codes_before)),
                 resolved=tuple(sorted(codes_before - codes_after)),
-                unscored=_UNSCORED[scored(was), scored(now)],
-                silent=_went_silent(was, now) if was and now else (),
+                unscored=_UNSCORED[scored(was), renewed(now)],
+                silent=tuple(
+                    dict.fromkeys(e.jurisdiction or e.source for e in went_silent(was, now))
+                )
+                if was and now
+                else (),
+                kept_from=now.carried_from if now and now.kept else None,
             )
         )
     return ResultDiff(scorers=tuple(deltas))
@@ -363,7 +349,7 @@ def not_compared(kept: Sequence[ScorerResult], option: Sequence[ScorerResult]) -
     One that measured neither is not news about the difference: the coverage section has it.
     Unless that is all of them, when nothing at all was compared.
     """
-    a, b = ({r.name for r in results if scored(r)} for results in (kept, option))
+    a, b = ({r.name for r in results if renewed(r)} for results in (kept, option))
     named = dict.fromkeys(r.name for results in (kept, option) for r in results)
     return [name for name in named if (name in a) != (name in b) or not a & b]
 

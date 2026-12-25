@@ -269,14 +269,22 @@ def score_alternatives(
         )
         spliced = splice(stored.route, line.start_m, line.end_m, replacement)
         plan = _pass(stored, spliced, context, router)
-        without = late | (unreached(plan) - NEVER_FLAG)
+        # A result kept from the stored plan covers the old line and not the way past it, and
+        # its absence there would read as a clear street (ADR 0090).
+        old = {r.name for each in (as_is, plan) for r in each.results if r.not_renewed}
+        without = late | ((unreached(plan) | old) - NEVER_FLAG)
         if compared <= without:
             found.notes.append(f"{option} was not compared: {_ran_out(plan)}")
             continue
         if without:
             found.notes.append(
-                f"{option} was compared without {', '.join(sorted(without))}: time ran out "
-                "before them, so what they would flag is not in its numbers"
+                f"{option} was compared without {', '.join(sorted(without))}: "
+                + (
+                    "they could not be scored again here"
+                    if old - late - unreached(plan) - NEVER_FLAG
+                    else "time ran out before them"
+                )
+                + ", so what they would flag is not in its numbers"
             )
         baseline, candidate = _candidate(as_is, without), _candidate(plan, without)
         found.options.append(
@@ -316,7 +324,7 @@ def _pass(
 def _ran_out(plan: Plan) -> str:
     return next(
         (note for note in plan.manifest.degradation if note.startswith("stopped scoring")),
-        "time ran out",
+        "time ran out" if unreached(plan) else "nothing here could score it again",
     )
 
 
