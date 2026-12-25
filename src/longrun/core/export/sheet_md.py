@@ -131,6 +131,7 @@ def sections(
     """
     return {
         "summary": _summary_section(plan, elevation),
+        "inferred": _inferred_section(plan),
         "metrics": _metrics_section(plan),
         "elevation": _elevation_section(plan, elevation),
         "resupply": _resupply_section(plan),
@@ -167,6 +168,28 @@ def _summary_section(plan: Plan, elevation: ElevationProfile | None) -> list[str
         out.append("- Projected duration: not computed")
     out.append("")
     return out
+
+
+def _inferred_section(plan: Plan) -> list[str]:
+    """What the runner's remarks after earlier runs moved in the profile this was made with.
+
+    Omitted where there were none, as the metrics are: most plans have nothing to say here, and
+    "nothing inferred" on each would read as something missing.
+    """
+    from longrun.core.preferences.remarks import inferred_lines
+
+    lines = inferred_lines(plan.profile)
+    if not lines:
+        return []
+    return [
+        "## From what you said after earlier runs",
+        "",
+        *(f"- {line}" for line in lines),
+        "",
+        "You stated none of these. `longrun profile set` overrides one, and `longrun profile "
+        "undo` takes them back.",
+        "",
+    ]
 
 
 def _metrics_section(plan: Plan) -> list[str]:

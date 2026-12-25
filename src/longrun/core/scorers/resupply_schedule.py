@@ -223,7 +223,7 @@ def resupply_schedule(
         water_hard=water_hard,
         toilet_max=toilet_max,
     )
-    if ctx.profile.carry_capacity_ml.provenance > Provenance.DEFAULT:
+    if ctx.profile.carry_capacity_ml.provenance == Provenance.STATED:
         _flag_capacity(result, segments, longest["water"].minutes, carry_ml, capacity_ml)
 
     record_coverage(

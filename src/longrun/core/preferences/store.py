@@ -323,6 +323,9 @@ def apply_overrides(profile: PreferenceProfile, overrides: dict[str, Any]) -> Pr
     applied = PreferenceProfile.model_validate(data)
     for key in overrides:
         before, after = getattr(profile, key), getattr(applied, key)
+        if after.inferred_from:
+            after = after.model_copy(update={"inferred_from": _still_inferred(before, after)})
+            applied = applied.model_copy(update={key: after})
         # The parts this run names, so that a limit given for one run is somebody's word.
         if hasattr(after.value, "model_dump") and (moved := _moved(after.value, before.value)):
             shipped = type(profile).model_fields[key].default
@@ -331,6 +334,14 @@ def apply_overrides(profile: PreferenceProfile, overrides: dict[str, Any]) -> Pr
                 update={key: after.model_copy(update={"stated_parts": named})}
             )
     return _check_floors(applied)
+
+
+def _still_inferred(before: PreferenceEntry[Any], after: PreferenceEntry[Any]) -> tuple[Any, ...]:
+    """What remarks inferred of an entry that this run's own word has left as it was."""
+    if not hasattr(after.value, "model_dump"):
+        return ()
+    moved = _moved(after.value, before.value)
+    return tuple(each for each in after.inferred_from if each.part not in moved)
 
 
 def merge(

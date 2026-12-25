@@ -83,3 +83,8 @@ a source. The 90 s cycle and the 10 s at a gate are assumptions, and each sheet 
 charged every time the line meets it, so a lap waits at its lights on every lap.
 
 **What would change this.** Recorded signal waits from enough histories to replace the 20 s.
+
+## Addendum, 2026-12-25: a stated capacity means stated (ADR 0095)
+
+The capacity flag fired for any entry that was not the default. A remark can now infer a capacity, so
+the test is `stated`, as the table above always said.

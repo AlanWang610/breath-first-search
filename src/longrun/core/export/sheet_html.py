@@ -409,6 +409,7 @@ def render_html(plan: Plan, pacing_caveats: list[str] | None = None) -> str:
 <h1>{_e(title)}</h1>
 <p class="sub">{_e(plan.request.date)} · plan <code>{_e(plan.id)}</code></p>
 {_facts(plan)}
+{_inferred(plan)}
 
 <h2>Route</h2>
 <figure>{_route_svg(plan)}</figure>
@@ -443,6 +444,14 @@ def render_html(plan: Plan, pacing_caveats: list[str] | None = None) -> str:
 <footer>{_e(render_attribution([e.source for e in plan.coverage.entries]))}{_credits(plan)}</footer>
 </main></body></html>
 """
+
+
+def _inferred(plan: Plan) -> str:
+    """What remarks after earlier runs moved, in the markdown sheet's own lines."""
+    from longrun.core.preferences.remarks import inferred_lines
+
+    lines = "".join(f"<li>{_e(line)}</li>" for line in inferred_lines(plan.profile))
+    return f"<h2>From what you said after earlier runs</h2><ul>{lines}</ul>" if lines else ""
 
 
 def _credits(plan: Plan) -> str:

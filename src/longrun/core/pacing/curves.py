@@ -98,6 +98,21 @@ class PacingCurves(BaseModel):
     #: on terrain, at the same stride (ADR 0024). `None` when nothing was binned.
     grade_elevation: Literal["terrain", "device"] | None = None
 
+    #: Runs whose finish time or recording moved this curve (ADR 0095). Zero in every file:
+    #: `remarks.profile_in_use` moves the curve again each time.
+    reported_runs: int = Field(default=0, ge=0)
+
+    def moved_by(self, scale: float, runs: int, longest_m: float) -> PacingCurves:
+        """This curve made faster or slower throughout, by what `runs` runs took."""
+        return self.model_copy(
+            update={
+                "flat_speed_ms": self.flat_speed_ms * scale,
+                "speed_by_grade_bin": {k: v * scale for k, v in self.speed_by_grade_bin.items()},
+                "longest_effort_m": max(self.longest_effort_m or 0.0, longest_m),
+                "reported_runs": runs,
+            }
+        )
+
     def speed_ms(self, gradient: float, distance_m: float, unpaved: bool = False) -> float:
         """Sustainable speed at a gradient, this far into the run."""
         speed = self._grade_speed(gradient) * self._fatigue(distance_m)
@@ -147,7 +162,9 @@ class PacingCurves(BaseModel):
         Scope 6.2 puts the threshold at 50%: with no effort at least half the target
         distance, the extrapolation is unreliable and the plan must say so.
         """
-        if self.provenance == "population" or self.longest_effort_m is None:
+        if self.longest_effort_m is None:
+            return True
+        if self.provenance == "population" and not self.reported_runs:
             return True
         return self.longest_effort_m < distance_m * 0.5
 
