@@ -194,6 +194,7 @@ def plan(
                     budget=budget,
                     report=typer.echo,
                     settled=settled,
+                    region=region,
                 )
             fields = _layered(said, asked_in_file, options)
             in_file = filed.get("overrides") or {}

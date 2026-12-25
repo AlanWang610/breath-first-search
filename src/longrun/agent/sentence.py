@@ -160,7 +160,7 @@ def resolve_names(
             near = within(name, geocode(name, lookups, viewbox=specs[region].shape().bounds))
             each = near if region in near.by_region else each
         if region is not None and (match := each.by_region.get(region)) is not None:
-            return Resolved(name, match.point, match.label, doubt=choice.doubt(each))
+            return Resolved(name, match.point, match.label, doubt=choice.doubt(each, match))
         if not found.places:
             return Resolved(name=name, note=found.reason or f"no match for {name!r}")
         elsewhere = min(each.by_region.values(), key=lambda match: match.order, default=None)
@@ -182,8 +182,10 @@ def read_sentence(
     cache: Cache,
     budget: Budget,
     specs: dict[str, Any] | None = None,
+    region: str | None = None,
 ) -> SentenceReading:
-    """Read a sentence and resolve the places it names. Never raises for a bad sentence."""
+    """Read a sentence and resolve the places it names, in `region` where one was asked for.
+    Never raises for a bad sentence."""
     intent, reason, recorded = read_intent(text, today=today, cache=cache, budget=budget)
     reading = SentenceReading(text=text, intent=intent, reason=reason, recorded=recorded)
     if intent is None:
@@ -194,7 +196,8 @@ def read_sentence(
 
         specs = region_specs()
     names = [name for name in (intent.start_name, intent.end_name, *intent.via_names) if name]
-    found, _ = resolve_names(names, _Lookups(cache=cache, budget=budget), specs)
+    fixed = [[region]] if region in specs else []
+    found, _ = resolve_names(names, _Lookups(cache=cache, budget=budget), specs, fixed=fixed)
     placed = {each.name: each for each in found}
     reading.start = placed.get(intent.start_name or "")
     reading.end = placed.get(intent.end_name or "")

@@ -65,21 +65,22 @@ class Choice:
     region: str | None = None
     rivals: list[str] = field(default_factory=list)
 
-    def doubt(self, named: Named) -> str | None:
-        """What the plan says of a name that is as good in another region, or `None`."""
-        taken = named.by_region.get(self.region or "")
+    def doubt(self, named: Named, taken: Match | None) -> str | None:
+        """What the plan says of a name that is as good in another region, or `None`. `taken` is
+        the very thing the run uses, which need not be the region's own best: a stop is the
+        nearest of its name to the other points."""
         others = [r for r in self.rivals if r in named.by_region]
         if taken is None or not others:
             return None
 
-        def said(region: str) -> str:
-            match = named.by_region[region]
+        def said(region: str, match: Match) -> str:
             return f"{match.label} in {region} ({match.point.lat:.5f},{match.point.lon:.5f})"
 
+        there = "; ".join(said(region, named.by_region[region]) for region in others)
         return (
             f"{named.name!r} is in more than one region, and nothing else asked for says which. "
-            f"This run is at {said(self.region or '')}. There is also "
-            f"{'; '.join(said(region) for region in others)}. To run there, give its lat,lon"
+            f"This run is at {said(self.region or '', taken)}. There is also "
+            f"{there}. To run there, give its lat,lon"
         )
 
 
