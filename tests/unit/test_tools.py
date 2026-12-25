@@ -745,3 +745,47 @@ def test_ground_with_no_terrain_model_has_no_gain_rather_than_none_to_climb(
 
     assert answer["checked"] is False
     assert "terrain" in answer["reason"]
+
+
+def test_the_cue_sheet_of_a_stored_plan_says_which_signals_to_cross_at(tmp_path: Path) -> None:
+    """The plan's crossings count as signalized only for whoever is told (ADR 0002)."""
+    from datetime import date
+
+    from longrun.core.models.geometry import LatLon, Route, RoutePoint
+    from longrun.core.models.plan import Plan
+    from longrun.core.models.request import PlanRequest
+    from longrun.core.models.routing import CueSheet
+    from longrun.core.models.waypoint import PlanWaypoint
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    said = "cross Main Street at the signal at km 0.05"
+    plan = Plan(
+        id="p",
+        request=PlanRequest(mode="repair", date=date(2026, 3, 15)),
+        route=Route(
+            id="r",
+            points=[
+                RoutePoint(lat=39.0 + i * 0.0009, lon=-94.5, cum_dist_m=i * 100.0) for i in (0, 1)
+            ],
+        ),
+        segments=[],
+        etas=[],
+        cues=CueSheet(checked=True),
+        waypoints=[
+            PlanWaypoint(
+                position=LatLon(lat=39.00045, lon=-94.5),
+                kind="crossing",
+                label=said,
+                cum_dist_m=50.0,
+                scorer="crossings",
+            )
+        ],
+    )
+    path = tmp_path / "plan.json"
+    path.write_text(plan.model_dump_json(), encoding="utf-8")
+    server = build_server(ToolSettings(root=tmp_path, cache_path=tmp_path / "c.sqlite"))
+
+    answer = server._tool_manager.get_tool("cue_sheet").fn(path=str(path))
+
+    assert answer["checked"] and answer["cross_at"] == [{"cum_dist_m": 50.0, "text": said}]
