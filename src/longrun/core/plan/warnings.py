@@ -21,6 +21,7 @@ from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.plan.lengths import SHUT_SCORERS
 from longrun.core.plan.unverified import sentences, unverified
+from longrun.core.scorers.closures import closed_on_line
 
 #: What each jurisdiction-scoped source would have told the runner, in a reader's words.
 _ASKED: dict[str, str] = {
@@ -64,6 +65,7 @@ def explicit_warnings(
         *closed_to_runners(results, segments),
         *private_ends(results, segments),
         *heat_unread(results, segments),
+        *_shut_by_the_city(results, segments),
         *_old(results),
         *sentences(unverified(results, segments)),
         *_sidewalks(results, segments),
@@ -288,16 +290,46 @@ def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
     ]
 
 
-def _called(entry: CoverageEntry) -> str:
-    return (entry.jurisdiction or "").partition(" (")[0]
+def _shut_by_the_city(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
+    """What to say of a road shut along the line where only a source that may not fail it says so
+    (ADR 0013, gate 5). Among a hundred soft flags it is one, and it is the way that is shut."""
+    at = {segment.id: segment.cum_start_m for segment in segments}
+    found = [
+        (flag.ground_m[0][0] if flag.ground_m else at.get(flag.segment_id, 0.0), said)
+        for flag, said in closed_on_line(results)
+    ]
+    if not found:
+        return []
+    named = [f"km {start / 1000:.1f}, {said}" for start, said in sorted(found)]
+    more = f"; and {len(named) - _NAMED} more" if len(named) > _NAMED else ""
+    return [
+        f"This line runs along a road said to be closed while you are on it: "
+        f"{'; '.join(named[:_NAMED])}{more}. That source's word does not fail a plan. Look "
+        "before you go."
+    ]
 
 
-def _of_parks(entry: CoverageEntry) -> bool:
-    return bool(entry.parks or entry.beside)
+def _where(missing: Sequence[CoverageEntry]) -> str:
+    """The ground nobody answered for, by name: every park the line goes into, the one it ends in
+    first, then the towns, then how many parks it goes past. Who runs them is in the coverage."""
+    parks = list(dict.fromkeys(park for e in missing for park in e.parks))
+    towns = sorted(
+        {(e.jurisdiction or "").partition(" (")[0] for e in missing if not (e.parks or e.beside)}
+    )
+    beside = sum(len(e.beside) for e in missing)
+    named = [*parks, *towns[:_NAMED]]
+    if len(towns) > _NAMED:
+        named.append(f"{len(towns) - _NAMED} more")
+    if beside:
+        named.append(f"{beside} park{'' if beside == 1 else 's'} beside the line")
+    return f"{', '.join(named[:-1])} and {named[-1]}" if len(named) > 1 else named[0]
 
 
 def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) -> list[str]:
     out = []
+    # What was not checked, by where: trail conditions and opening hours are asked of one lot of
+    # managers, and most often the same ones are silent about both.
+    nobody: dict[str, list[str]] = {}
     # "Nobody checked" is about this pass; what an earlier one found is still on the sheet.
     kept = {r.name for r in results if r.kept}
     for source, asked in _ASKED.items():
@@ -308,28 +340,17 @@ def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) 
             continue
         again = " for this start" if source in kept else ""
         # The id in brackets is for the coverage section; a warning names the place.
-        run_in = [
-            f"{', '.join(e.parks)} ({_called(e)})" for e in missing if e.jurisdiction and e.parks
-        ]
-        places = sorted({_called(e) for e in missing if e.jurisdiction and not _of_parks(e)})
-        passed = sorted({_called(e) for e in missing if _of_parks(e) and not e.parks})
-        # Every park the line goes into, the one it ends in first. Then the towns, and whoever
-        # has only a park beside the line.
-        named = run_in + places[:_NAMED]
-        if len(places) > _NAMED:
-            named.append(f"{len(places) - _NAMED} more")
-        if passed:
-            more = f" and {len(passed) - _NAMED} more" if len(passed) > _NAMED else ""
-            named.append(f"parks beside the line ({', '.join(passed[:_NAMED])}{more})")
-        if named:
-            all_but = ", ".join(named[:-1])
-            where = f"{all_but} and {named[-1]}" if all_but else named[-1]
-            out.append(f"Nobody checked {asked} in {where}{again}. Coverage says why.")
+        if placed := [e for e in missing if e.jurisdiction]:
+            nobody.setdefault(f"{_where(placed)}{again}", []).append(asked)
         elif not answered:
             out.append(
                 f"Nobody checked {asked} anywhere on this route{again}: {missing[0].reason}."
             )
-    return out
+    said = [
+        f"Nobody checked {' or '.join(asked)} in {where}. Coverage says why."
+        for where, asked in nobody.items()
+    ]
+    return said + out
 
 
 def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:

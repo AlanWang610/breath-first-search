@@ -98,7 +98,7 @@ def test_a_states_feed_is_about_the_states_own_roads() -> None:
     )
     assert "its own roads and paths were not looked up" in str(park)
     assert _short_of([kansas]) == []
-    assert _short_of([kansas, kck]) == ["state roads only for Kansas City (tiger:place:2036000)"]
+    assert _short_of([kansas, kck]) == ["state roads only for Kansas City"]
 
 
 def test_a_citys_own_feed_beside_it_clears_the_city_and_no_other_place() -> None:
@@ -110,14 +110,14 @@ def test_a_citys_own_feed_beside_it_clears_the_city_and_no_other_place() -> None
     assert all(entry.own_roads for entry in answers) and _short_of(answers) == []
     # A town of the same county that the feed does not name, though the feed answers for it too.
     assert _short_of(_ask(STATE, city, about=(merriam,))) == [
-        "state and county roads only for Merriam (tiger:place:2046000)"
+        "state and county roads only for Merriam"
     ]
 
 
 def test_a_citys_feed_that_is_down_leaves_the_states_roads_only() -> None:
     city = Feed("portal.arcgis.kck", "tiger:place:2036000", _covers("local"), tier=3, up=False)
     said = _short_of(_ask(STATE, city))
-    assert "state roads only for Kansas City (tiger:place:2036000)" in said
+    assert "state roads only for Kansas City" in said
     assert "no answer from portal.arcgis.kck" in said
 
 
@@ -253,9 +253,7 @@ def test_a_plan_stored_before_it_was_asked_is_not_taken_to_be_clear() -> None:
             "jurisdiction": "Kansas City (tiger:place:2036000)",
         }
     )
-    assert _short_of([stored]) == [
-        "whose roads were read was not recorded for Kansas City (tiger:place:2036000)"
-    ]
+    assert _short_of([stored]) == ["whose roads were read was not recorded for Kansas City"]
 
 
 def test_the_two_publishers_that_say_what_they_leave_out_are_held_to_it() -> None:

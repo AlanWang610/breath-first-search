@@ -373,10 +373,28 @@ def test_the_warning_names_the_finish_park_first_and_never_a_park_only_passed() 
         _entry(_manager("PVT", "WESTSIDE HOUSING ORGANIZATION", "29"), beside=("3000 Holly",)),
     ]
     assert _jurisdictions(CoverageManifest(entries=entries), []) == [
-        "Nobody checked trail conditions in Shawnee Mission (City of Shawnee), Penn Valley Park "
-        "(City of Kansas City) and parks beside the line (Westside Housing Organization). "
+        "Nobody checked trail conditions in Shawnee Mission, Penn Valley Park and 2 parks beside "
+        "the line. Coverage says why."
+    ]
+
+
+def test_one_warning_says_what_nobody_checked_of_the_same_ground() -> None:
+    """Trail conditions and opening hours are asked of the same managers, and the sentence of
+    690 characters that named them and their parks came twice."""
+    from longrun.core.plan.warnings import _jurisdictions
+
+    asked = [
+        _entry(_manager("CITY", f"City of {name}", "20"), parks=(f"{name} Park",))
+        for name in ("Shawnee", "Lenexa")
+    ]
+    hours = [e.model_copy(update={"source": "access_hours", "kind": "access_hours"}) for e in asked]
+    said = _jurisdictions(CoverageManifest(entries=[*asked, *hours]), [])
+    assert said == [
+        "Nobody checked trail conditions or opening hours in Shawnee Park and Lenexa Park. "
         "Coverage says why."
     ]
+    # Where they differ, each is said of its own ground.
+    assert len(_jurisdictions(CoverageManifest(entries=[*asked, hours[0]]), [])) == 2
 
 
 def test_the_registry_carries_the_parks_to_the_coverage_line() -> None:

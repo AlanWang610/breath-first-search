@@ -914,7 +914,9 @@ def test_check_six_is_neither_failed_nor_cleared_by_a_page_a_model_read() -> Non
     read_only = ScorerResult(name="closures", coverage=[answered("Riverways (padus:NPS)", 4)])
     check = _check6(read_only)
     assert check.status == "skipped"
-    assert "only a page was read, and by a model, for Riverways (padus:NPS)" in (check.detail or "")
+    assert "only a page was read, and by a model, for the parks of Riverways" in (
+        check.detail or ""
+    )
 
     with_a_feed = ScorerResult(
         name="closures",
@@ -1002,7 +1004,7 @@ def test_check_six_names_the_place_the_feed_and_the_key_when_nothing_answered() 
 
     assert check.status == "skipped"
     assert check.detail == (
-        "not checked for any closure: no source answered for Daly City (tiger:place:0617918); "
+        "not checked for any closure: no source answered for Daly City; "
         "no answer from city.sf; switched off, with no key set for it: "
         "state.511 (LONGRUN_511SF_API_KEY)"
     )
@@ -1089,11 +1091,93 @@ def test_a_closure_found_beside_a_silent_feed_still_fails(tmp_path: Any) -> None
 
 def _check6(result: Any) -> Any:
     from longrun.core.verify import checks
-    from longrun.core.verify.runner import _offenders_from, _unanswered
+    from longrun.core.verify.runner import _offenders_from, _shut, _unanswered
 
     return checks.check_6_no_active_closures(
-        _offenders_from([result], "closures"), _unanswered([result], "closures", "closures")
+        _offenders_from([result], "closures"),
+        _unanswered([result], "closures", "closures"),
+        _shut([result]),
     )
+
+
+def _portal(**more: Any) -> Feature:
+    """A city portal's record of a road shut along the line for five weeks round the run."""
+    said = {
+        "tier": 3,
+        "confidence": 0.7,
+        "geometry": _along(),
+        "category": "full-closure",
+        "detail": "Construction: North 12th Street.",
+        "sources": ["portal_kck"],
+        "start": datetime(2026, 8, 31, 7),
+        "end": datetime(2026, 10, 5, 7),
+    }
+    return _feature(**{**said, **more})
+
+
+def test_a_road_shut_along_the_line_by_a_city_portal_is_neither_failed_nor_passed(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Gate 5 of ADR 0013 holds: a city's dataset fails no route. Kansas City, Kansas had two
+    roads shut along one, and check 6 said there was no closure on it."""
+    from longrun.core.plan.warnings import _shut_by_the_city
+
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    result = cl.closures(route, segments, ctx_factory([_portal()]), [START] * len(segments))
+    (flag,) = result.flags
+    assert (flag.kind, flag.tier, flag.reason_code) == (
+        FlagKind.SOFT,
+        Tier.COMFORT,
+        "closed_on_the_line",
+    )
+    check = _check6(result)
+    # It is shut to the end of 4 October, where the run is.
+    said = "Construction: North 12th Street, 2026-08-31 to 2026-10-04, by portal_kck"
+    assert (check.status, check.undecided, check.offenders) == ("skipped", True, [])
+    assert check.detail == f"closed on this line, by a source that may not fail it: {said}"
+    (warning,) = _shut_by_the_city([result], segments)
+    assert warning.startswith("This line runs along a road said to be closed while you are on it:")
+    assert said in warning
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"geometry": _across()},
+        {"end": START - timedelta(days=1)},
+        {"start": START - timedelta(days=400), "end": START + timedelta(days=1)},
+        {"category": "some-lanes-closed"},
+    ],
+    ids=["a cross-street", "over", "a standing condition", "one lane"],
+)
+def test_what_does_not_shut_the_line_leaves_check_six_as_it_was(
+    ctx_factory: Any, tmp_path: Any, other: dict[str, Any]
+) -> None:
+    from longrun.core.plan.warnings import _shut_by_the_city
+
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    ctx = ctx_factory([_portal(**other)])
+    result = cl.closures(route, segments, ctx, [START] * len(segments))
+    assert "closed_on_the_line" not in [f.reason_code for f in result.flags]
+    assert _check6(result).status == "passed"
+    assert _shut_by_the_city([result], segments) == []
+
+
+def test_a_first_tier_feeds_closure_beside_a_portals_still_fails(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    ctx = ctx_factory([_portal(), _feature(geometry=_along())])
+    result = cl.closures(route, segments, ctx, [START] * len(segments))
+    assert _check6(result).status == "failed"
 
 
 class PartialSource:
