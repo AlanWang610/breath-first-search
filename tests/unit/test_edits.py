@@ -441,3 +441,20 @@ def test_a_detour_that_ends_short_of_its_pin_is_joined_where_it_ends() -> None:
     assert (start_m, end_m) == pytest.approx((1000, 1240), abs=6)
     assert out.length_m == pytest.approx(2000 + 300, abs=10)
     assert _passes(out, 1220, 0) == 0
+
+
+def test_a_detour_that_runs_back_at_both_ends_still_turns_at_the_corner() -> None:
+    """Points as far apart as a straight street leaves them. The corner is a place on the old
+    line, and trimming the far end took it for a distance along the detour and dropped it: the
+    line then went across the block."""
+    line = _drawn([(float(x), 0.0, 1) for x in (0, 500, 1000, 1500, 2000, 2500, 3000, 3200, 5000)])
+    a, b = (_index(line, m) for m in (3000, 3200))
+    detour = _drawn(
+        [(3000, 0, 1), (2801, 0, 2), (2801, 150, 2), (3400, 150, 2), (3400, 0, 1), (3200, 0, 1)]
+    )
+
+    out, start_m, end_m = rejoin(line, a, b, detour)
+
+    assert (start_m, end_m) == pytest.approx((2801, 3400), abs=6)
+    assert out.length_m == pytest.approx(5000 + 300, abs=10)
+    assert _passes(out, 2700, 0) == 1 and _passes(out, 2801, 75) == 1

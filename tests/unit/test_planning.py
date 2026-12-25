@@ -651,6 +651,7 @@ def _file(tmp_path: Path, text: str) -> str:
         ("rounds: some\n", "rounds"),
         ("rounds: -1\n", "rounds"),
         ("avoid_polygons: 3\n", "avoid_polygons"),
+        ("via: [\n", "not YAML"),
     ],
 )
 def test_a_request_file_nobody_can_read_is_refused_by_the_key(

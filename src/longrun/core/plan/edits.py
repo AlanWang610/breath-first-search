@@ -254,14 +254,22 @@ def rejoin(
         near = back_m = far = on_m = 0.0
 
     head, tail = points[: start_index + 1], points[end_index:]
+    # Both ends are measured along the detour, so both come off before the turn, which is
+    # measured along the line, goes on.
+    path = [
+        p
+        for p in path
+        if (not back_m or p.cum_dist_m >= near) and (not on_m or p.cum_dist_m <= path_m - far)
+    ]
     if back_m:
         start_m -= back_m
         head = [p for p in points if p.cum_dist_m < start_m]
-        turn = _at(points, start_m).model_copy(update={"way_id": _at(path, near).way_id})
-        path = [turn, *(p for p in path if p.cum_dist_m >= near)]
+        turn = _at(points, start_m).model_copy(
+            update={"way_id": _at(replacement.points, near).way_id}
+        )
+        path = [turn, *path]
     if on_m:
         end_m += on_m
-        path = [p for p in path if p.cum_dist_m <= path_m - far]
         tail = [_at(points, end_m), *(p for p in points if p.cum_dist_m > end_m)]
     line = route.model_copy(update={"points": joined([*head, *path, *tail])})
     return line, start_m, end_m

@@ -294,7 +294,10 @@ def _read_request(path: Path) -> dict[str, Any]:
     """Scope 10.1's `longrun plan request.yaml`: the options, under `build_request`'s names."""
     import yaml
 
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"not YAML: {exc}") from exc
     if not isinstance(raw, dict):
         raise ValueError("a request file is a mapping")
     unknown = sorted(str(key) for key in set(raw) - FIELDS - FILE_ONLY)
