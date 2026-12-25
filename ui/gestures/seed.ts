@@ -338,3 +338,32 @@ export function seedNight(planId: string): void {
     }));
   });
 }
+
+/**
+ * A plan scored again where some of it could not be: one of segment 9's two flags is an earlier
+ * start's, and so is a flood warning for the whole line.
+ */
+export function seedKept(planId: string): void {
+  rewrite(planId, (plan) => {
+    const flag = {
+      scorer: "closures",
+      segment_id: plan.segments[9].id,
+      kind: 1,
+      tier: 0,
+      severity: 1,
+      reason_code: "closed_to_pedestrians",
+      detail: "seen this time",
+    };
+    const was = { measured_for: "2026-09-01T07:00:00", severity: 0.9 };
+    const of = (name: string) => plan.results.find((result: any) => result.name === name);
+    of("closures").flags = [flag, { ...flag, ...was, detail: "seen before" }];
+    of("hazards").flags.push({
+      ...flag,
+      ...was,
+      scorer: "hazards",
+      segment_id: "route",
+      reason_code: "flood_warning",
+      detail: "Flood Warning: the creek",
+    });
+  });
+}

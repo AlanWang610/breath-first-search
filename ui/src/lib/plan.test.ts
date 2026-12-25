@@ -21,11 +21,14 @@ import { describe, expect, it } from "vitest";
 import { FLAG_KIND, TIER, type Plan, type RoutePoint, type Segment } from "../api";
 import {
   elevationRuns,
+  flagText,
   flagsBySegment,
+  keptSince,
   kindName,
   lineFromVertices,
   pointAtDistance,
   polygonFromVertices,
+  routeFlags,
   segmentAt,
   segmentRange,
   tierColour,
@@ -105,6 +108,40 @@ describe("tierName and kindName", () => {
     // is, never folded into one it recognises.
     expect(tierName(9)).toBe("tier 9");
     expect(kindName(9)).toBe("kind 9");
+  });
+});
+
+describe("a flag nobody could look at again", () => {
+  const flag = { scorer: "closures", segment_id: "s00000", kind: FLAG_KIND.HARD, tier: TIER.SAFETY, severity: 1, reason_code: "closed", detail: "gas main" };
+  const old = { ...flag, measured_for: "2026-09-12T07:00:00" };
+
+  it("is marked by itself, beside one that was found this time", () => {
+    const made = plan([{ name: "closures", flags: [flag, old], not_renewed: "city.sf did not answer" }]);
+
+    expect(flagText(made, flag)).toBe("closures hard (safety) — gas main");
+    expect(flagText(made, old)).toBe(
+      "closures hard (safety) — gas main (from 2026-09-12 07:00, not checked again)",
+    );
+  });
+
+  it("is as old as its result where that was kept whole", () => {
+    const kept = { name: "closures", flags: [flag], carried_from: "2026-09-12T07:00:00" };
+
+    expect(keptSince(plan([{ ...kept, not_renewed: "no boundaries layer" }]), flag)).toBe("2026-09-12 07:00");
+    // Carried on purpose, since nothing about it goes stale: that is not an old flag.
+    expect(keptSince(plan([kept]), flag)).toBeNull();
+  });
+});
+
+describe("routeFlags", () => {
+  it("has what is about no one place, the most serious first", () => {
+    const on = { scorer: "hazards", segment_id: "route", kind: FLAG_KIND.SOFT, tier: TIER.COMFORT, severity: 1, reason_code: "flood_watch" };
+    const warning = { ...on, kind: FLAG_KIND.HARD, tier: TIER.SAFETY, reason_code: "flood_warning" };
+    const placed = { ...warning, segment_id: "s00000", reason_code: "rail_at_grade" };
+
+    const found = routeFlags(plan([{ name: "hazards", flags: [on, placed, warning] }]));
+
+    expect(found.map((each) => each.reason_code)).toEqual(["flood_warning", "flood_watch"]);
   });
 });
 

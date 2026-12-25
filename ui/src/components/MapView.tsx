@@ -60,11 +60,10 @@ import { attachBasemap } from "./basemap";
 import {
   elevationRuns,
   flagsBySegment,
-  kindName,
+  flagText,
   pointAtDistance,
   segmentRange,
   tierColour,
-  tierName,
   type Vertex,
 } from "../lib/plan";
 
@@ -132,9 +131,7 @@ function segmentFeatures(plan: Plan) {
     // line, and a second reason to avoid it is not less true for being outranked.
     const reasons = own.map((flag, index) => ({
       colour: tierColour(flag.tier),
-      text: `${index === 0 ? `${segment.id}: ` : ""}${flag.scorer} ${kindName(flag.kind)} (${tierName(
-        flag.tier,
-      )}) — ${flag.detail ?? flag.reason_code}`,
+      text: `${index === 0 ? `${segment.id}: ` : ""}${flagText(plan, flag)}`,
     }));
     if (reasons.length === 0) reasons.push({ colour: UNFLAGGED, text: `${segment.id}: nothing flagged` });
     return {

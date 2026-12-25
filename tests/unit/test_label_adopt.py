@@ -448,4 +448,5 @@ def test_an_edited_route_that_is_not_a_gpx_is_refused_in_words(tmp_path: Path) -
     )
 
     assert result.exit_code == 2, result.output
-    assert "error:" in result.output and not pairs.exists()
+    assert "error:" in result.output and "edited.gpx" in result.output.replace("\n", "")
+    assert not pairs.exists()

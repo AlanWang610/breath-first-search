@@ -103,6 +103,34 @@ export function kindName(kind: number): string {
 }
 
 /**
+ * The start a flag was found for, when the plan's own could not be asked about it (ADR 0092).
+ *
+ * `core.export.sheet_md.old_mark`'s rule: a flag kept by itself says so, and one in a result
+ * that was kept whole is as old as the result. `null` is a flag of this plan's.
+ */
+export function keptSince(plan: Plan, flag: Flag): string | null {
+  const result = (plan.results ?? []).find((each) => each.name === flag.scorer);
+  const since = flag.measured_for ?? (result?.not_renewed ? result.carried_from : null);
+  return since ? since.slice(0, 16).replace("T", " ") : null;
+}
+
+/** A flag as a line of prose, and marked as an old one where it is. */
+export function flagText(plan: Plan, flag: Flag): string {
+  const since = keptSince(plan, flag);
+  const old = since ? ` (from ${since}, not checked again)` : "";
+  return `${flag.scorer} ${kindName(flag.kind)} (${tierName(flag.tier)}) — ${flag.detail ?? flag.reason_code}${old}`;
+}
+
+/** The flags about the whole line and no part of it, worst first: a flood warning, a carry. */
+export function routeFlags(plan: Plan): Flag[] {
+  const segments = new Set(plan.segments.map((segment) => segment.id));
+  return (plan.results ?? [])
+    .flatMap((result) => result.flags ?? [])
+    .filter((flag) => !segments.has(flag.segment_id))
+    .sort((a, b) => a.tier - b.tier || b.kind - a.kind || b.severity - a.severity);
+}
+
+/**
  * A segment as the pair of distances every write endpoint takes.
  *
  * **Metres, never the segment id.** `segment_id` is `f"s{index:05d}"` and positional, so

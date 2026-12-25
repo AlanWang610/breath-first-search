@@ -140,14 +140,14 @@ def tune(
             if not candidate.is_file():
                 typer.echo(f"error: no such GPX: {candidate}", err=True)
                 raise typer.Exit(code=2)
-        try:
-            recorded = pairs_from_edit(
-                _summarise_gpx(original, original.stem, fixtures, snapshot_path),
-                _summarise_gpx(edited, edited.stem, fixtures, snapshot_path),
-            )
-        except GpxError as exc:
-            typer.echo(f"error: {exc}", err=True)
-            raise typer.Exit(code=2) from exc
+        summaries = []
+        for candidate in (original, edited):
+            try:
+                summaries.append(_summarise_gpx(candidate, candidate.stem, fixtures, snapshot_path))
+            except GpxError as exc:
+                typer.echo(f"error: {candidate}: {exc}", err=True)
+                raise typer.Exit(code=2) from exc
+        recorded = pairs_from_edit(*summaries)
         if not recorded:
             typer.echo("the two routes use the same ways; nothing was preferred, so no pair")
             raise typer.Exit(code=0)

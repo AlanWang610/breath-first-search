@@ -9,6 +9,7 @@
  */
 import type { CoverageEntry, Plan, TradeOff } from "../api";
 import { isUnverified, notedEntries } from "../lib/coverage";
+import { flagText, routeFlags, tierColour } from "../lib/plan";
 import { drawnWithLine } from "../lib/vector";
 
 function fmt(value: number | null | undefined, digits = 1, suffix = ""): string {
@@ -141,10 +142,22 @@ export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
 
 export function WarningsPanel({ plan }: { plan: Plan }) {
   const all = [...(plan.pacing_caveats ?? []), ...(plan.warnings ?? [])];
-  if (all.length === 0) return null;
+  // On no segment, so there is nothing on the map to hover: a flood warning is said here or
+  // nowhere on the page.
+  const whole = routeFlags(plan);
+  if (all.length === 0 && whole.length === 0) return null;
   return (
     <section className="panel">
       <h2>Warnings</h2>
+      {whole.length > 0 && (
+        <ul className="reasons">
+          {whole.map((flag) => (
+            <li key={`${flag.reason_code}-${flag.detail}`} style={{ borderColor: tierColour(flag.tier) }}>
+              {flagText(plan, flag)}
+            </li>
+          ))}
+        </ul>
+      )}
       <ul>
         {all.map((warning) => (
           <li key={warning}>{warning}</li>

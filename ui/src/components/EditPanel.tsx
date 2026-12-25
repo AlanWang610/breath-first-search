@@ -11,7 +11,8 @@ import { type JobView, type Plan, api } from "../api";
 import { deltaText, type Option } from "../lib/alternatives";
 import {
   flagsBySegment,
-  kindName,
+  flagText,
+  keptSince,
   lineFromVertices,
   polygonFromVertices,
   segmentRange,
@@ -116,7 +117,7 @@ export function EditPanel({
   // One line per reason: twenty segments flagged by one long stretch are one thing to know.
   const reasons = new Map<string, { tier: number; count: number }>();
   for (const flag of chosen) {
-    const text = `${flag.scorer} ${kindName(flag.kind)} (${tierName(flag.tier)}) — ${flag.detail ?? flag.reason_code}`;
+    const text = flagText(plan, flag);
     const seen = reasons.get(text);
     if (seen) seen.count += 1;
     else reasons.set(text, { tier: flag.tier, count: 1 });
@@ -205,6 +206,7 @@ export function EditPanel({
               return (
                 <option key={segment.id} value={segment.id}>
                   {km(segment.cum_start_m)} km · {tierName(worst.tier)} · {worst.scorer}
+                  {keptSince(plan, worst) && " · not checked again"}
                 </option>
               );
             })}

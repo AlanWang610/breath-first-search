@@ -66,6 +66,8 @@ export interface Flag {
   severity: number;
   reason_code: string;
   detail?: string | null;
+  /** The start it was found for, where this plan's own could not look at it again (ADR 0092). */
+  measured_for?: string | null;
 }
 
 export interface Segment {
@@ -124,6 +126,9 @@ export interface ScorerResult {
   /** Per segment, plus one `route` row and - for the sweep - one `start@HH:MM` row an hour. */
   measurements?: { segment_id: string; values: Record<string, unknown> }[];
   coverage?: CoverageEntry[];
+  /** The start all of it was measured for, and why it was not measured again, if it was not. */
+  carried_from?: string | null;
+  not_renewed?: string | null;
 }
 
 /** `core.models.waypoint.PlanWaypoint`. `position` is the place, `cum_dist_m` where you pass it. */
