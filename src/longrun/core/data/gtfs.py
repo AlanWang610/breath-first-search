@@ -90,7 +90,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
-from longrun.core.data.ddl import ensure
+from longrun.core.data.ddl import ensure, fetched_at
 from longrun.core.data.national import NationalSource
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -1341,6 +1341,7 @@ def load_gtfs(
             vintage=record.vintage,
             source=f"gtfs_{feed}",
             source_url=record.source_url,
+            as_of=fetched_at(path),
         )
         if log is not None:
             log(

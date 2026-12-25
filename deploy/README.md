@@ -62,7 +62,9 @@ uv run longrun region-status boston                      # each source's age, an
 uv run longrun build-region deploy/regions/boston.yaml --refresh stale   # or: all, or names
 ```
 
-A build that stops resumes at the step it stopped in; `--force` starts again. Regions share one
+A build that stops resumes at the step it stopped in; `--force` starts again. A refresh that stops
+has renewed only what it finished: `region-status` still says the rest is old, and `--refresh stale`
+fetches it. Regions share one
 database, and a load replaces only its own region's rows (ADR 0088). A server that is running keeps
 its old graph until it is restarted. Nothing schedules a refresh: `region-status`'s exit code is
 what a cron line would act on.

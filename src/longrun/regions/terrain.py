@@ -509,7 +509,9 @@ def stage_region(
             return False
         if not all((folder / name).exists() for name in entry["files"]):
             return False
-        layers[layer] = entry
+        # Kept, and as old as it was: only what is fetched is new. An index from before each
+        # layer had a date has one for all of them.
+        layers[layer] = {"staged_at": before.get("staged_at"), **entry}
         log(f"  {layer}: already staged")
         return True
 
@@ -517,7 +519,8 @@ def stage_region(
         files = sorted(files)
         names = [path.name for path in files]
         size = sum(path.stat().st_size for path in files) / 1e6
-        layers[layer] = {"files": names, "size_mb": round(size, 1), **facts}
+        now = datetime.now(UTC).replace(microsecond=0).isoformat()
+        layers[layer] = {"files": names, "size_mb": round(size, 1), "staged_at": now, **facts}
         log(f"  {layer}: {', '.join(names) or 'none published here'}, {size:,.0f} MB")
 
     with rasterio.Env(**GDAL_ENV):
@@ -556,10 +559,12 @@ def stage_region(
                 vintage=f"3dep-1m@{newest}" if newest else None,
             )
 
+    dates = [entry["staged_at"] for entry in layers.values()]
     index_file = {
         "region": region,
         "bounds": list(box),
-        "staged_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
+        # As old as the oldest of them, and of no known age when one of them is.
+        "staged_at": min(dates) if all(dates) else None,
         "layers": layers,
     }
     partial = fresh / f"{STAGED_INDEX}.part"

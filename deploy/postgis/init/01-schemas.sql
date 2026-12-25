@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS meta.layer_vintage (
     -- native form beats coercing all three into a date they do not have.
     vintage      text        NOT NULL,
     source_url   text,
+    -- When the data was fetched, which is not when these rows were written: loading last
+    -- year's file again makes nothing newer (ADR 0088).
     loaded_at    timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (layer_schema, source, region)
 );

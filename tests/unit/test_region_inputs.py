@@ -211,6 +211,37 @@ def test_a_feed_the_spec_dropped_is_not_stale_for_ever_and_one_never_loaded_is_m
     assert gtfs(old, ("gtfs", "gtfs_bus", "gtfs-bus@1", _loaded(0))).state == "current"
 
 
+def test_a_basin_the_spec_gained_is_missing_and_one_it_dropped_is_not_old(tmp_path: Path) -> None:
+    """Review #55, item 3: `region-status` called the streams of a new basin current."""
+    spec = _spec(tmp_path, huc4=["1030", "1024"])
+
+    def nhd(*rows: Any) -> freshness.Age:
+        found = freshness.ages(_Connection(*rows), spec, today=TODAY, terrain=tmp_path)
+        return next(a for a in found if a.source == "nhd")
+
+    first = ("nhd", "nhd_1030", "nhd-1030@1", _loaded(1))
+    second = ("nhd", "nhd_1024", "nhd-1024@1", _loaded(400))
+    dropped = ("nhd", "nhd_0109", "nhd-0109@1", _loaded(900))
+
+    assert nhd(first, dropped).line() == "nhd: missing, not loaded: 1024"
+    assert nhd(first, second, dropped).days == 400
+    # One row for them all, from a build before there was one for each.
+    assert nhd(("nhd", "nhd", "nhd@1", _loaded(30))).state == "current"
+
+
+def test_terrain_of_no_known_date_is_not_current(tmp_path: Path) -> None:
+    (tmp_path / "here").mkdir()
+    (tmp_path / "here" / "dem.tif").write_bytes(b"")
+    dem = {"vintage": "3dep-13@1", "files": ["dem.tif"], "staged_at": None}
+    (tmp_path / "here" / "index.json").write_text(
+        json.dumps({"staged_at": None, "layers": {"dem": dem}}), encoding="utf-8"
+    )
+
+    found = freshness.ages(_Connection(), _spec(tmp_path), today=TODAY, terrain=tmp_path)
+
+    assert next(a for a in found if a.source == "terrain").state != "current"
+
+
 def test_staged_terrain_has_an_age(tmp_path: Path) -> None:
     (tmp_path / "here").mkdir()
     (tmp_path / "here" / "index.json").write_text(

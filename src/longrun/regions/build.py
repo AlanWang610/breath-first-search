@@ -343,6 +343,7 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     """
     from longrun.core.data.national import (
         TIGER,
+        TIGER_LEVELS,
         TIGER_YEAR,
         load_nhd,
         load_tiger,
@@ -367,34 +368,27 @@ def step_layers(ctx: BuildContext) -> StepRecord:
         blocked.append("osm (no extract)")
 
     year = newest_tiger_year(datetime.now(UTC).year) if "tiger" in ctx.refresh else str(TIGER_YEAR)
-    for level in ("state", "county") if ctx.wants("tiger") else ():
-        counts.update(
-            {
-                f"tiger_{level}": sum(
-                    load_tiger(
-                        ctx.connection,
-                        ctx.spec.name,
-                        [],
-                        into=ctx.spec.downloads,
-                        levels=[level],
-                        year=year,
-                    ).values()
-                )
-            }
+
+    def touched() -> list[str]:
+        ctx.states = states_touching(ctx)
+        ctx.log(f"  states touched: {', '.join(ctx.states) or 'none'}")
+        return ctx.states
+
+    if ctx.wants("tiger"):
+        boundaries = load_tiger(
+            ctx.connection,
+            ctx.spec.name,
+            touched,
+            into=ctx.spec.downloads,
+            year=year,
+            refresh="tiger" in ctx.refresh,
         )
-    ctx.states = states_touching(ctx)
-    ctx.log(f"  states touched: {', '.join(ctx.states) or 'none'}")
-    if ctx.states and ctx.wants("tiger"):
-        counts["tiger_place"] = sum(
-            load_tiger(
-                ctx.connection,
-                ctx.spec.name,
-                ctx.states,
-                into=ctx.spec.downloads,
-                levels=["place"],
-                year=year,
-            ).values()
-        )
+        for level in TIGER_LEVELS:
+            loaded = [n for name, n in boundaries.items() if name.startswith(f"{level}:")]
+            if loaded:
+                counts[f"tiger_{level}"] = sum(loaded)
+    else:
+        touched()
 
     def load(count: str, loader: Callable[[], int]) -> None:
         """Count what a source loaded, or say it answered nothing and leave what it had."""
@@ -626,6 +620,11 @@ def step_hpms(ctx: BuildContext) -> StepRecord:
         region=ctx.spec.name,
         region_wkt=ctx.spec.shape().wkt,
         sections=sections,
+        as_of=hpms.sections_fetched_at(
+            {state: year for state, (year, _) in sections.items()},
+            bounds,
+            root=ctx.spec.downloads / "hpms",
+        ),
         log=ctx.log,
     )
     if changed and ctx.manifest.steps.pop("way_lts", None) is not None:
@@ -1225,8 +1224,10 @@ def build_region(
 
     `refresh` names sources to renew (`freshness.SOURCES`): they are fetched again, the steps
     that read them run again whatever the manifest says, and so does any step not yet finished.
-    The manifest says so before the first of them starts, so a refresh that dies is taken up by
-    the next build. A finished step runs again too when what it read has changed (`behind`).
+    The manifest says so before the first of them starts, so the steps a refresh did not finish
+    are run by the next build. That build loads what is on disk: it does not fetch what the
+    refresh had not, and the source keeps its old date until a refresh has (`freshness`). A
+    finished step runs again too when what it read has changed (`behind`).
 
     A step that raises is recorded as `failed` and the build stops there rather than
     carrying on: steps 2 and 4 depend on step 2's TIGER load, and a coverage report written

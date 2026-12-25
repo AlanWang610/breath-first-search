@@ -8,7 +8,10 @@ exactly what this module calls stale.
 A source's age is counted from the date its **data** carries where it carries one, because
 reloading a month-old extract today does not make it a day old: OSM from the extract's own
 timestamp, GTFS from when the zip was downloaded. The rest carry a release name or none, and
-count from when they were loaded.
+count from when they were **fetched**, which is what `meta.layer_vintage.loaded_at` and the
+terrain index hold (`ddl.record_vintage`). A build that loads a file from last year's refresh
+again has renewed nothing, and a refresh that died before its download has not either: a source
+is dated by a load that finished with data from that source.
 """
 
 from __future__ import annotations
@@ -129,11 +132,17 @@ def ages(
             and str(name).startswith(source.prefix)
             # A feed the spec dropped is not one of the region's sources any more.
             and (source.name != "gtfs" or _feed(name) in spec.gtfs)
+            and (source.name != "nhd" or name == "nhd" or name[4:] in spec.huc4)
         ]
         lacking = None if dated else "not loaded"
         if source.name == "terrain":
             lacking = terrain_missing(folder)
             dated = [] if lacking else _terrain(folder / STAGED_INDEX)
+        elif source.name == "nhd" and not any(name == "nhd" for _, name, *_ in rows):
+            # A row for each basin, or from before that one row for them all.
+            loaded = {name[4:] for schema, name, *_ in rows if schema == source.schema}
+            absent = sorted(set(spec.huc4) - loaded)
+            lacking = f"not loaded: {', '.join(absent)}" if absent else None
         elif source.name == "gtfs":
             loaded = {_feed(name) for schema, name, *_ in rows if schema == source.schema}
             absent = sorted(set(spec.gtfs) - loaded)
@@ -176,9 +185,9 @@ def _as_of(source: str, name: str, vintage: str, loaded_at: datetime, spec: Regi
 def _terrain(index: Path) -> list[tuple[date, str]]:
     try:
         staged = json.loads(index.read_text(encoding="utf-8"))
-        day = datetime.fromisoformat(staged["staged_at"]).date()
+        day = datetime.fromisoformat(staged["staged_at"]).astimezone(UTC).date()
         return [(day, str(e["vintage"])) for e in staged["layers"].values() if e.get("vintage")]
-    except (OSError, ValueError, KeyError, AttributeError):
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return []
 
 

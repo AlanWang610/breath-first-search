@@ -222,6 +222,56 @@ def test_a_staging_that_dies_leaves_the_terrain_there_was(
     assert not (tmp_path / "r" / "incoming").exists()
 
 
+def test_terrain_is_as_old_as_the_oldest_layer_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #55, item 3: a build that kept every file called them all fetched today."""
+    index = tmp_path / "r" / "index.json"
+    fetched: list[str] = []
+
+    def put(name: str) -> Any:
+        def stage(*args: Any) -> Any:
+            fetched.append(name)
+            Path(args[-1]).write_bytes(b"x")
+            return args[-1]
+
+        return stage
+
+    class Index:
+        def raise_for_status(self) -> None: ...
+        def json(self) -> dict[str, Any]:
+            return {}
+
+    monkeypatch.setattr("httpx.get", lambda *a, **k: Index())
+    monkeypatch.setattr(terrain, "index_bounds", lambda _: {"tiles": [{"id": "1", "bbox": BOX}]})
+    monkeypatch.setattr(terrain, "published_tiles", lambda box: ["n39w095"])
+    monkeypatch.setattr(terrain, "_dated", lambda urls, name: f"{name}@1")
+    monkeypatch.setattr(terrain, "find_lidar", lambda box, get: [])
+    monkeypatch.setattr(terrain, "stage_canopy", put("canopy"))
+    monkeypatch.setattr(terrain, "stage_dem", put("dem"))
+
+    def stage(old: str | None, *, each: bool) -> dict[str, Any]:
+        """What the index says after a build over one that says `old`, whose canopy is gone."""
+        held = json.loads(index.read_text(encoding="utf-8"))
+        held["staged_at"] = old
+        for entry in held["layers"].values():
+            entry.update(staged_at=old) if each else entry.pop("staged_at", None)
+        index.write_text(json.dumps(held), encoding="utf-8")
+        (tmp_path / "r" / "canopy.tif").unlink()
+        fetched.clear()
+        terrain.stage_region("r", BOX, root=tmp_path, get=lambda *_: {})
+        assert fetched == ["canopy"]
+        return dict(json.loads(index.read_text(encoding="utf-8")))
+
+    terrain.stage_region("r", BOX, root=tmp_path, get=lambda *_: {})
+    long_ago = "2025-01-02T00:00:00+00:00"
+    for each in (True, False):  # An index from before each layer had a date of its own.
+        now = stage(long_ago, each=each)
+        assert now["staged_at"] == now["layers"]["dem"]["staged_at"] == long_ago
+        assert now["layers"]["canopy"]["staged_at"] > "2026"
+    assert stage(None, each=True)["staged_at"] is None, "of no known age, and not of today"
+
+
 def test_the_grid_the_importer_maps_is_the_dem_with_its_holes_named(tmp_path: Path) -> None:
     """The layout `GroundGrid.java` reads: its header, then rows from the north."""
     import struct
