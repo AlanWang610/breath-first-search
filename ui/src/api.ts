@@ -87,6 +87,8 @@ export interface CoverageEntry {
   reason?: string | null;
   jurisdiction?: string | null;
   tier?: number | null;
+  /** When the answer was given, in words, where the plan was made offline. */
+  given?: string | null;
 }
 
 export interface Metrics {

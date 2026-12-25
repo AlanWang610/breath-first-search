@@ -130,6 +130,7 @@ export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
                 <strong>{entry.source}</strong>
                 {entry.jurisdiction ? <span className="muted"> · {entry.jurisdiction}</span> : null}
                 {entry.tier ? <span className="muted"> · tier {entry.tier}</span> : null}
+                {entry.given ? <span className="muted"> · answered {entry.given}</span> : null}
                 <div className={isUnverified(entry) ? "unverified small" : "muted small"}>{entry.reason}</div>
               </li>
             ))}
@@ -142,6 +143,9 @@ export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
 
 /** How the warning about closed ground begins (`CLOSED_SAID` in `core/plan/warnings.py`). */
 const CLOSED_SAID = "DO NOT RUN THIS LINE AS IT IS.";
+
+/** How the warning of a plan made offline begins (`OFFLINE_SAID`, in the same place). */
+const OFFLINE_SAID = "MADE OFFLINE:";
 
 const closedGround = (plan: Plan) => (plan.warnings ?? []).filter((text) => text.startsWith(CLOSED_SAID));
 
@@ -156,8 +160,10 @@ export function ClosedBanner({ plan }: { plan: Plan }) {
 
 export function WarningsPanel({ plan }: { plan: Plan }) {
   const closed = closedGround(plan);
-  const rest = (plan.warnings ?? []).filter((text) => !closed.includes(text));
-  const all = [...closed, ...(plan.pacing_caveats ?? []), ...rest];
+  // How old every answer is comes before what any of them says.
+  const offline = (plan.warnings ?? []).filter((text) => text.startsWith(OFFLINE_SAID));
+  const rest = (plan.warnings ?? []).filter((text) => !closed.includes(text) && !offline.includes(text));
+  const all = [...offline, ...closed, ...(plan.pacing_caveats ?? []), ...rest];
   // On no segment, so there is nothing on the map to hover: a flood warning is said here or
   // nowhere on the page.
   const whole = routeFlags(plan);
