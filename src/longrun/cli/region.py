@@ -160,7 +160,7 @@ def load_gtfs(
         None, "--region", help="Region name for meta.layer_vintage. Default: the spec's."
     ),
     feeds: str | None = typer.Option(
-        None, "--feeds", help="Comma-separated `id=path.zip` pairs, e.g. bart=data/gtfs/bart.zip."
+        None, "--feeds", help="Comma-separated `id=path.zip` pairs, e.g. metro=data/gtfs/metro.zip."
     ),
     spec_path: Path | None = typer.Option(
         None, "--spec", help="Load the feeds a region spec declares, with their sources."

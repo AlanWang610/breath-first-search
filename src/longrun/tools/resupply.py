@@ -7,7 +7,6 @@ off the route to look, and for what (ADR 0078).
 
 from __future__ import annotations
 
-from datetime import date
 from typing import Any
 
 from longrun.tools.base import (
@@ -32,11 +31,13 @@ def services(
 ) -> dict[str, Any]:
     """`services_along` over one route, for the tool and the command alike.
 
-    `day` is today unless somebody says otherwise. Opening hours are not read here, and the
-    day still matters: a city's own list of fountains is fetched for one, and kept for it.
+    `day` is today, where the route is, unless somebody says otherwise. Opening
+    hours are not read here, and the day still matters: a city's own list of fountains is
+    fetched for one, and kept for it.
     """
     from longrun.core.geo.segments import segment_route
     from longrun.core.scorers.services import DEFAULT_BUFFER_M, SERVICE_CATEGORIES, services_along
+    from longrun.runtime import today_at
 
     unknown = sorted(set(types or ()) - set(SERVICE_CATEGORIES))
     if unknown:
@@ -48,7 +49,8 @@ def services(
     if not 0 < reach <= MAX_BUFFER_M:
         return unavailable("services_along", f"buffer_m must be over 0 and at most {MAX_BUFFER_M}")
     route = read_route(gpx_path)
-    with scoring_context(settings, route, start_of(day or date.today().isoformat())) as ctx:
+    start = start_of(day or today_at(route.points[0]).isoformat())
+    with scoring_context(settings, route, start) as ctx:
         result = services_along(
             route,
             segment_route(route),

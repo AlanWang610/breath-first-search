@@ -14,12 +14,13 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, time, timedelta, timezone
+from datetime import date, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from longrun.core.geo.solar import local_day
 from longrun.core.models.geometry import LatLon
 from longrun.core.preferences.remarks import (
     PACE,
@@ -144,9 +145,9 @@ def plan_as_run(path: Path, ran_on: date | None) -> Plan:
 
     current = load(path)
     day = ran_on or current.request.date
-    here = timezone(timedelta(hours=current.request.utc_offset_hours or 0.0))
+    start = current.route.points[0]
     for version in list_versions(path):
-        replaced = version.written_at.astimezone(here).date()
+        replaced = local_day(version.written_at, start.lat, start.lon)
         if version.current or replaced < day:
             continue
         try:

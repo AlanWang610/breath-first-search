@@ -31,7 +31,7 @@ from longrun.core.data.timetable import FileTimetable
 from longrun.core.geo.skylines import SKYLINES_FILE, SkylineStore
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
-from longrun.core.models.geometry import LatLon
+from longrun.core.models.geometry import LatLon, RoutePoint
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import TimeWindow
@@ -429,6 +429,25 @@ def pin_terrain(snapshot: SnapshotPins, staged: StagedTerrain, root: Path) -> No
             snapshot.canopy_version = staged.vintages.get(layer)
 
 
+def today_at(place: LatLon | RoutePoint | None = None) -> date:
+    """The day it is now: at a place where one is known, and by this machine's clock elsewhere.
+
+    A command about a stored plan or a line knows where the runner is. This machine may be a
+    server on UTC, which is in tomorrow from the late afternoon on in California: "refresh for
+    tomorrow" would then move the run by two days.
+    """
+    from longrun.core.geo.solar import local_day
+
+    now = _now()
+    if place is None:
+        return now.astimezone().date()
+    return local_day(now, place.lat, place.lon)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
 def remote_raster_map(route: Any, enabled: bool) -> dict[str, list[str]]:
     """National raster URLs, or nothing at all when remote reads were not asked for."""
     if not enabled:
@@ -448,4 +467,5 @@ __all__ = [
     "plan_extractor",
     "region_database",
     "remote_raster_map",
+    "today_at",
 ]

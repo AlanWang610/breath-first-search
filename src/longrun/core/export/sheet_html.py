@@ -663,7 +663,8 @@ def _cue_table(plan: Plan) -> str:
         (
             c.cum_dist_m,
             f"<tr><td class='num'>{c.cum_dist_m / 1000:.2f}</td><td>{_e(c.manoeuvre)}</td>"
-            f"<td>{_e(c.street_name or 'unnamed way')}</td><td>{_e(c.ambiguity or '')}</td></tr>",
+            f"<td>{_e(c.street_name or c.way or 'unnamed way')}</td>"
+            f"<td>{_e(c.ambiguity or '')}</td></tr>",
         )
         for c in plan.cues.cues
     ]

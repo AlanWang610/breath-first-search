@@ -318,6 +318,29 @@ def test_every_adapter_source_has_a_licence() -> None:
 # --- live, and separate -----------------------------------------------------
 
 
+def reads(payload: Any) -> bool:
+    """Whether a live feed was read: its list is there, and what is in it parsed.
+
+    A state with no work zones today publishes an empty list, and that is an answer. Records
+    that parse to nothing are not: they would look exactly like it.
+    """
+    listed = payload.get("features") if isinstance(payload, dict) else None
+    return isinstance(listed, list) and (not listed or bool(parse_wzdx(payload)))
+
+
+def test_an_empty_feed_is_read_and_an_unreadable_one_is_not() -> None:
+    zone = {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [-75.5, 39.1]},
+        "properties": {"core_details": {"event_type": "work-zone", "road_names": ["US 13"]}},
+    }
+    assert reads({"type": "FeatureCollection", "features": []})
+    assert reads({"type": "FeatureCollection", "features": [zone]})
+    assert not reads({"type": "FeatureCollection", "features": [{"id": "moved to v5"}]})
+    assert not reads({"error": "maintenance"})
+    assert not reads("<html>")
+
+
 @pytest.mark.network
 @pytest.mark.parametrize(("short", "version", "adapter"), FEEDS, ids=[f[0] for f in FEEDS])
 def test_the_live_feed_still_answers_at_the_recorded_version(
@@ -337,7 +360,7 @@ def test_the_live_feed_still_answers_at_the_recorded_version(
     except Exception as exc:  # noqa: BLE001 - an unreachable feed is a skip, not a failure
         pytest.skip(f"{short} unreachable: {exc}")
 
-    assert parse_wzdx(payload), f"{short} returned a payload that parsed to nothing"
+    assert reads(payload), f"{short} returned a payload that parsed to nothing"
     live = feed_version(payload)
     assert live == version, (
         f"{short} moved from WZDx {version} to {live}; re-record the cassette and check "

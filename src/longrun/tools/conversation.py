@@ -18,7 +18,6 @@ No tool here records a verdict or an answer to a pair, and none may (ADR 0022).
 
 from __future__ import annotations
 
-from datetime import date as date_type
 from pathlib import Path
 from typing import Any
 
@@ -65,13 +64,15 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.agent.chat import read_message, router_offers
         from longrun.agent.edits import load_plan
         from longrun.core.preferences.remarks import profile_in_use
+        from longrun.runtime import today_at
 
         path = Path(plan_path)
+        plan = load_plan(path)
         reply = read_message(
             message,
-            load_plan(path),
+            plan,
             profile_in_use(),
-            today=date_type.today(),
+            today=today_at(plan.route.points[0]),
             offers=router_offers(path, settings),
         )
         return {

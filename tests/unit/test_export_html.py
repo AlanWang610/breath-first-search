@@ -36,6 +36,7 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.plan import Alternative, Attempt, Plan
 from longrun.core.models.request import PlanRequest
+from longrun.core.models.routing import Cue, CueSheet
 from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.models.waypoint import PlanWaypoint
 
@@ -357,3 +358,18 @@ def test_every_tier_has_a_colour(tier: Tier) -> None:
     from longrun.core.export.sheet_html import TIER_COLOUR
 
     assert tier in TIER_COLOUR
+
+
+def test_a_turn_onto_a_way_with_no_name_says_what_the_way_is() -> None:
+    """The Markdown sheet and the courses say it; the page a runner prints has to as well."""
+    turns = [
+        Cue(cum_dist_m=100.0, manoeuvre="left", street_name="State Line Road"),
+        Cue(cum_dist_m=200.0, manoeuvre="right", way="sidewalk along State Line Road"),
+        Cue(cum_dist_m=300.0, manoeuvre="left"),
+    ]
+    plan = _plan().model_copy(update={"cues": CueSheet(checked=True, cues=turns)})
+    html = _ours(render_html(plan))
+    table = html[html.index("sidewalk along State Line Road") - 300 :]
+    assert "<td>State Line Road</td>" in table
+    assert "<td>right</td><td>sidewalk along State Line Road</td>" in table
+    assert "<td>unnamed way</td>" in table

@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from longrun.core.geo import unmoved
 from longrun.core.geo.gpx import normalize
 from longrun.core.geo.unmoved import Piece, joined, unmoved_pieces, within
 from longrun.core.models.geometry import Route
@@ -169,3 +170,26 @@ def test_a_street_run_once_more_is_said_to_be_there_again() -> None:
         pytest.approx((2400.0, 2500.0), abs=6.0),
     ]
     assert len(within(pieces, (450.0, 450.0))) == 2
+
+
+def test_a_step_looks_for_its_run_near_where_it_would_be_and_not_on_every_lap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every lap against every other was thirteen seconds for 75 laps of a track."""
+    follows, asked = unmoved._follows, 0
+
+    def counted(*args: object) -> bool:
+        nonlocal asked
+        asked += 1
+        return follows(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(unmoved, "_follows", counted)
+    laps, there = 20, _street(0, 200)
+    around = there + _street(200, 0)[1:-1]
+    # Drawn again a hand's breadth to the north, so that no end matches point for point.
+    again = [(x, y + 0.1) for x, y in around[4:] + around * (laps - 1)]
+    old, new = _line(around * laps), _line(again)
+    (piece,) = unmoved_pieces(old, new)
+    assert piece.old_start_m > 0 and piece.new_end_m == pytest.approx(new.length_m)
+    steps = new.length_m / unmoved._STEP_M
+    assert steps < asked < 3 * steps * laps, "and not once more for each of the laps"

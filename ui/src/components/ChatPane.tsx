@@ -168,7 +168,7 @@ export function ChatPane({ planId, plan, selection, busy, onAct, onProfile, onSe
           <input
             value={draft}
             maxLength={2000}
-            placeholder={selection ? "why is this flagged?" : "avoid Foothill Expressway"}
+            placeholder={selection ? "why is this flagged?" : "avoid Main Street"}
             onChange={(event) => setDraft(event.target.value)}
           />
         </label>

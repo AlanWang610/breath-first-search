@@ -55,6 +55,7 @@ def _exchange(
     from longrun.agent.chat import Turn, read_message, router_offers
     from longrun.agent.edits import load_plan
     from longrun.core.preferences.remarks import profile_in_use
+    from longrun.runtime import today_at
 
     try:
         plan = load_plan(plan_path)
@@ -66,7 +67,7 @@ def _exchange(
         said,
         plan,
         profile_in_use(),
-        today=date.today(),
+        today=today_at(plan.route.points[0]),
         history=history,
         offers=router_offers(plan_path, settings),
     )

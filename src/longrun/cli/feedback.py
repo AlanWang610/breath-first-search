@@ -18,7 +18,7 @@ from pathlib import Path
 
 import typer
 
-from longrun.cli.profile import _read_plan, _refusals, _today, _where, say
+from longrun.cli.profile import _read_plan, _refusals, _where, say
 
 _ABOUT = "What to change"
 
@@ -78,6 +78,7 @@ def feedback(
     from longrun.core.preferences.remarks import load_remarks, take_back, unread
     from longrun.core.preferences.standing import standing_dir
     from longrun.core.preferences.store import ProfileError
+    from longrun.runtime import today_at
 
     plan = _read_plan(plan_path)
     where = standing_dir(profile_path)
@@ -138,7 +139,7 @@ def feedback(
                 note_km=note_km,
                 note_effect=note_effect,
             ),
-            today=_today(),
+            today=today_at(plan.route.points[0]),
         )
         told = tell(heard, profile_path=profile_path, save=not dry_run)
     for line in told.remark.lines():

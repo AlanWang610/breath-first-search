@@ -402,11 +402,10 @@ def register(server: Any, settings: ToolSettings) -> None:
         Stored as `stated`, so only what the runner themselves said belongs here. `effect` is
         `avoid`, `good` or `note`: the first two reach `segment_hostility` as a prior.
         """
-        from datetime import date
-
         from longrun.core.models.geometry import LatLon
         from longrun.core.preferences.standing import add_note, load_notes
         from longrun.core.preferences.store import ProfileError
+        from longrun.runtime import today_at
 
         try:
             added = None
@@ -414,7 +413,8 @@ def register(server: Any, settings: ToolSettings) -> None:
                 where: dict[str, Any] = {"way_id": way_id, "effect": effect, "severity": severity}
                 where["area"] = [LatLon(lat=p[0], lon=p[1]) for p in area or []]
                 where["radius_m"] = radius_m
-                added = add_note(note, on=date.today(), **where)
+                on = today_at(where["area"][0] if where["area"] else None)
+                added = add_note(note, on=on, **where)
             notes = load_notes()
         except (ProfileError, ValueError, IndexError) as exc:
             return unavailable("place_notes", str(exc))

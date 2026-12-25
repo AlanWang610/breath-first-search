@@ -8,7 +8,6 @@ that found nothing.
 
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +60,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.plan.cues import cues_for
         from longrun.core.plan.unnamed import describe_ways
         from longrun.core.routing.base import NoRouteError, RouterUnavailable
+        from longrun.runtime import today_at
 
         if (path is None) == (points is None):
             return unavailable("cue_sheet", "give either `path` or `points`")
@@ -87,7 +87,8 @@ def register(server: Any, settings: ToolSettings) -> None:
                 return unavailable("cue_sheet", f"{type(exc).__name__}: {exc}")
 
         if any(cue.street_name is None and cue.way is None for cue in sheet.cues):
-            with scoring_context(settings, route, start_of(date.today().isoformat())) as ctx:
+            start = start_of(today_at(route.points[0]).isoformat())
+            with scoring_context(settings, route, start) as ctx:
                 sheet = describe_ways(route, sheet, ctx.layers)
         return {
             "name": "cue_sheet",

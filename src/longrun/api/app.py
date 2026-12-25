@@ -230,7 +230,7 @@ class RerouteEdit(Body):
     )
 
 
-class VerdictSubmission(BaseModel):
+class VerdictSubmission(Body):
     """What the Judge panel sends: the fields `longrun label verdict` takes, and no others.
 
     `golden` is the CLI's `--plan PATH --golden NAME`: this stored plan was seeded from that
@@ -250,7 +250,7 @@ class VerdictSubmission(BaseModel):
     golden: str | None = Field(default=None, description="The golden this plan was seeded from.")
 
 
-class PairAnswerSubmission(BaseModel):
+class PairAnswerSubmission(Body):
     """What the Review page sends: the fields `longrun label pair` takes, and no others."""
 
     prefer: str = Field(description="a, b, none (no preference) or cant.")

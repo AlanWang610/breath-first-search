@@ -51,7 +51,7 @@ class RefreshRequest(Body):
     )
 
 
-class Message(BaseModel):
+class Message(Body):
     text: str = Field(min_length=1, max_length=2000)
     selection: Selection | None = Field(default=None, description='What "this" means.')
     history: list[Turn] = Field(default_factory=list, max_length=20)
@@ -311,6 +311,7 @@ def _feedback(path: Path) -> dict[str, Any]:
     from longrun.agent.edits import load_plan
     from longrun.core.preferences.feedback import spoken
     from longrun.core.preferences.remarks import TOPICS, load_remarks, unread
+    from longrun.runtime import today_at
 
     plan = load_plan(path)
     day = plan.request.date
@@ -326,7 +327,7 @@ def _feedback(path: Path) -> dict[str, Any]:
         "said": spoken(load_remarks(), plan),
         "unread": list(unread()),
         # A plan for next week that was run today has no day to offer.
-        "ran_on": day.isoformat() if day <= date_type.today() else None,
+        "ran_on": day.isoformat() if day <= today_at(plan.route.points[0]) else None,
     }
 
 
@@ -337,6 +338,7 @@ def _give_feedback(path: Path, given: RunFeedback) -> dict[str, Any]:
     from longrun.core.preferences.feedback import Account, plan_as_run, read, spoken, tell
     from longrun.core.preferences.remarks import load_remarks, profile_in_use
     from longrun.core.preferences.store import ProfileError
+    from longrun.runtime import today_at
 
     plan = load_plan(path)
     fields = given.model_dump(exclude={"recording", "said"})
@@ -345,7 +347,7 @@ def _give_feedback(path: Path, given: RunFeedback) -> dict[str, Any]:
         recording=(given.recording.name, given.recording.data) if given.recording else None,
         **fields,
     )
-    today = date_type.today()
+    today = today_at(plan.route.points[0])
     then = plan_as_run(path, given.ran_on)
     where = given.note_km is not None or any(each.km for each in given.said)
     if where and line_digest(then.route) != line_digest(plan.route):
@@ -507,6 +509,7 @@ def _answer(path: Path, kept: Path, message: Message) -> Reply:
     from longrun.agent.edits import load_plan
     from longrun.core.plan.alternatives import StretchAlternatives, stale
     from longrun.core.preferences.remarks import profile_in_use
+    from longrun.runtime import today_at
     from longrun.tools.base import ToolSettings
 
     plan = load_plan(path)
@@ -519,7 +522,7 @@ def _answer(path: Path, kept: Path, message: Message) -> Reply:
         message.text,
         plan,
         profile_in_use(),
-        today=date_type.today(),
+        today=today_at(plan.route.points[0]),
         selection=message.selection,
         history=message.history,
         shown=shown,

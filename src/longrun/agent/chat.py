@@ -33,7 +33,7 @@ from datetime import time as time_type
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from longrun.agent import prompts
 from longrun.agent.model import ask, build_agent, settings_from_env
@@ -72,12 +72,16 @@ Operation = Literal["lock", "unlock", "choose", "avoid", "via", "reroute", "refr
 class Turn(BaseModel):
     """One line of the conversation so far, held by the client."""
 
+    model_config = ConfigDict(extra="forbid")
+
     who: Literal["runner", "planner"]
     text: str = Field(max_length=4000)
 
 
 class Selection(BaseModel):
     """What is selected on the map, which is what "this" means."""
+
+    model_config = ConfigDict(extra="forbid")
 
     start_m: float
     end_m: float
@@ -90,6 +94,9 @@ class Proposal(BaseModel):
     runner is shown is what pressing the button does. `summary` is for reading and is never
     read back.
     """
+
+    #: The page sends it back whole, so a field nobody knows is a mistake and not an extra.
+    model_config = ConfigDict(extra="forbid")
 
     operation: Operation
     summary: str
@@ -212,7 +219,7 @@ What I can read exactly:
 - explain, explain segment 14, why is this flagged, how is the water, close calls
 - use B for segment 14
 - lock segment 14, lock km 2 to 3.5, unlock segment 14
-- avoid Foothill Expressway, avoid segment 14 (or "avoid this", with it selected)
+- avoid Main Street, avoid segment 14 (or "avoid this", with it selected)
 - go via 39.0452,-94.5812 (or a place name)
 - reroute
 - refresh for 2026-10-04 at 06:30

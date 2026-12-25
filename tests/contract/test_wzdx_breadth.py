@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.contract.test_wzdx import reads
 
 from longrun.adapters.base import AdapterContext, valid_jurisdiction_id
 from longrun.adapters.wzdx import (
@@ -399,7 +400,8 @@ def test_the_live_feed_still_answers_and_still_parses(short: str, adapter: Any) 
     """What a cassette cannot tell you, and what six of these sixteen have instead of one.
 
     `massdot.py:28`: a feed that answers and parses to nothing would look exactly like a
-    state with no work zones. So a 200 is not the assertion - parsed features are.
+    state with no work zones. So a 200 is not the assertion: what the feed lists has to parse.
+    A feed that lists nothing today is a state with no work zones, and passes.
     """
     import httpx
 
@@ -410,7 +412,7 @@ def test_the_live_feed_still_answers_and_still_parses(short: str, adapter: Any) 
     except Exception as exc:  # noqa: BLE001 - an unreachable feed is a skip, not a failure
         pytest.skip(f"{short} unreachable: {exc}")
 
-    assert parse_wzdx(payload), f"{short} answered and parsed to nothing"
+    assert reads(payload), f"{short} answered and parsed to nothing"
     assert feed_version(payload), f"{short} carries no WZDx envelope"
 
 

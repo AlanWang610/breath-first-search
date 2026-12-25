@@ -275,6 +275,13 @@ def keep(
     if not scored(was):
         # Nothing to keep. Who it was still waiting for is still waited for.
         return now.model_copy(update={"unrenewed": silent}) if silent else now
+    behind = set() if unmoved else _left_behind(was, now)
+    if behind:
+        # Said of a whole place, and the line is in it no longer.
+        about_here = [
+            f for f in old.flags if f.ground_m or not f.sources or not behind >= set(f.sources)
+        ]
+        old = old.model_copy(update={"flags": about_here})
     if not scored(now):
         if not (old.measurements or old.flags or old.waypoints):
             return now.model_copy(update={"regrounded": old.regrounded, "unrenewed": silent})
@@ -351,6 +358,30 @@ def keep(
             "not_renewed": why,
         }
     )
+
+
+def _left_behind(was: ScorerResult, now: ScorerResult) -> set[str]:
+    """Who answered only for places the line has left, so is not asked and never will be.
+
+    A flag on ground goes when the line leaves that ground. One about a whole city has none, and
+    waiting for the city to take it back would be waiting for good. Nobody is left behind while
+    the lookup that says whose ground this is has not answered, and nobody `now` names: a state's
+    feed asked for another of its cities still speaks for the state.
+    """
+    unplaced = {e.kind for e in now.coverage if not e.checked and e.jurisdiction is None}
+    here = {(e.kind, e.jurisdiction) for e in now.coverage}
+    named = heard(now) | {name for e in now.coverage for name in e.silent}
+    places: dict[str, set[tuple[str, str | None]]] = {}
+    for entry in (*was.coverage, *was.unrenewed):
+        for name in entry.heard:
+            places.setdefault(name, set()).add((entry.kind, entry.jurisdiction))
+    return {
+        name
+        for name, where in places.items()
+        if name not in named
+        and not any(place is None or kind in unplaced for kind, place in where)
+        and not where & here
+    }
 
 
 class _Held:

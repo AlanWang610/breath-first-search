@@ -589,7 +589,7 @@ def _today(route: Route, ctx: ScorerContext, given: datetime | None = None) -> d
     its answer was `given`. Never the plan's own day, and never the machine's while the moment
     is known: a server on UTC is in tomorrow while a runner in California sets off this evening.
     """
-    from longrun.core.geo.solar import utc_offset_for
+    from longrun.core.geo.solar import local_day
 
     if ctx.made_on is not None and ctx.made_at is None:
         return ctx.made_on
@@ -597,9 +597,7 @@ def _today(route: Route, ctx: ScorerContext, given: datetime | None = None) -> d
     if moment is None:
         return None
     first = route.points[0]
-    moment = moment.astimezone(UTC)
-    offset, _ = utc_offset_for(first.lat, first.lon, moment.replace(tzinfo=None), None)
-    return (moment + timedelta(hours=offset)).date()
+    return local_day(moment, first.lat, first.lon)
 
 
 def route_alerts(
