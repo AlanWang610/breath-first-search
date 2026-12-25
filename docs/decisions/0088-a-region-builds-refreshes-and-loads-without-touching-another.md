@@ -125,3 +125,26 @@ spec asks for and the graph, and exits 1 unless all are current. `--refresh stal
 are not. A feed the spec no longer names is removed with its date.
 
 **`region-init` refuses a polygon mostly outside the United States**, where no source here answers.
+
+## Addendum, 2026-12-25: what a source is dated by
+
+A review killed a refresh before its first download. The next plain build loaded last year's files
+again and `region-status` called them new.
+
+**A source is dated by a load that finished, and by when its data was fetched.** `loaded_at` in
+`meta.layer_vintage` is now the day the file was downloaded, or the oldest of them where there are
+several, and is written with the last of the rows. Loading the same file again renews nothing. So a
+plain build after a refresh that was killed or failed leaves the old date, `region-status` says
+STALE and exits 1, and `--refresh stale` fetches what the first did not get. TIGER has one row for all
+its levels, written after the last. In the terrain index each layer has its own date, and the
+region has the oldest.
+
+**A basin that a spec gained is missing until it is loaded**, as a feed is.
+
+**What a killed import left goes at the next build.** The folder it was writing is as big as the graph
+and stayed for a day, and the config beside it stayed for ever. The config now says which process on
+which machine it is for. When that process has gone, both are removed. Where nothing says, or another
+machine made them, a day is still the limit. Killing only the Python process leaves the importer
+running until it is done; what it writes goes at the build after that.
+
+A region loaded before this keeps the date it had, which is the day it was loaded.

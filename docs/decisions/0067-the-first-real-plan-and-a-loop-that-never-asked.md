@@ -291,10 +291,63 @@ no longer hides the rest. Held against PostGIS on lines between random points, m
 One line in Boston is outside that: 35 m by PostGIS, and on the sheet no stretch of the 30 m it
 takes to be listed.
 
-**Still open.** The two sidewalks of Commonwealth Avenue in Boston are 21 to 25 m from its
-centreline, past the 20 m that is closed. A line can use them, for 413 m in the worst trip, and the
-sheet says that it does. Of the 66 trips drawn for the table, five more had 32 to 66 m left along the
+**Was still open, and was worse than written here.** This said that a line could use the sidewalks of
+Commonwealth Avenue in Boston for 413 m in the worst trip, and that the sheet said so. Those are the
+outer sidewalks of its frontage roads. A review found a trip with 1,240 m on them, of which the
+sheet listed 433 m. The addendum below closes them. Of the 66 trips drawn for the table, five more had 32 to 66 m left along the
 street with nothing opened.
 
 A request that names nothing sends what it sent before: no golden but `kc-say` changed a key.
 `kc-say` was recorded again and its plan is the same.
+
+## Addendum, 2026-12-25: which street a name means, and what is said when it means none
+
+Two reviews asked for streets that are not there, for roads that have a number, and for names spelled
+as people write them.
+
+**A name is looked for only where the line can go.** "Broadway", in a part of the Ozarks that has
+none, was closed in Melbourne, and "Highway 19" in Kazakhstan, and the plan said it had stayed off
+them. The geocoder is now asked within the ground the run can use and nothing outside that is closed.
+A name that says it is a street or a numbered road is not put to it at all where the streets here
+are loaded. Finding nothing, the plan closes nothing and says: *no street called Broadway was found
+near this route, so it was not avoided*, on the sheet, in the plan's notes, on a reroute, and from the
+MCP tools. A place that is closed is said to be closed as a place, and which one.
+
+**A numbered road is its `ref`.** "Highway 19" and "Route 106" are MO 19 and MO 106; "US 71", "I-35"
+and "Missouri Highway 19" say whose road it is and are held to it. A business route is another road.
+Most of a state road has a ref and no name. One Ozarks trip has no line without Highway 19, which is
+then opened and said to be, as any other street is.
+
+**One spelling, for both sides.** `core/data/street_names` writes a runner's name and a map's the
+same way: kinds of street, compass points, Jr, Saint, Mount and Fort, ordinals, accents, apostrophes,
+and a short table for what no rule gives ("MLK", "Mass Ave"). What a runner said is still held to:
+"NE 5th Avenue" is not "SE 5th Avenue". Held against the 100,584 names in the six regions, 236 of
+them became the same as another once spelled, each the same street written twice. The database folds
+a name as Python does, and a test holds the two together.
+
+**The street here comes before its namesake two towns on.** A 60 km loop avoiding "West Walnut
+Street" closed the one in Independence and left open the Walnut Street it started on. Where no street
+within 3 km of the run's own points has the name, one there that differs only by the direction is
+the one meant, and the note says both things. Where the only street of that name is further off
+than that, it is closed in case the line goes there, and the note gives the distance.
+
+**A frontage road is part of the street it is named after, where it runs beside it.** "Commonwealth
+Avenue Frontage Road" is the avenue, for closing and for the metres on the sheet, where half or more
+of it is within 25 m of the avenue. By name alone, a service road that leaves for somewhere else
+would be the street too, and by distance alone, a separate street close by would be.
+
+* Commonwealth Avenue, 51 trips: at most 73 m beside it, counting out to 36 m. In 19 of the review's
+  50 it was 100 m or more. The review's trip is 4,081 m, with none along the avenue, instead of 3,739.
+* Divided streets elsewhere, looked at one by one: Redwood Highway; Jefferson, Washington,
+  Saguaro, Palisades and Apache Trail around Phoenix; the Jamaicaway and Riverway in Boston; Troost,
+  Meyer, Cliff Drive and I-35 in Kansas City; Columbia, Powell, Yeon, Naito and Barbur in Portland. The rule
+  adds the frontage roads and unnamed footways and driveways. It touches one other named street:
+  278 m of East Washington Street, which itself runs up to 14 m from Jefferson Street there.
+* Frontage roads further away than that are left open: Troost's at 30 m, Meyer's at 28 m,
+  Columbia's at 41 m, Apache Trail's at hundreds of metres.
+
+**`alternatives` over MCP answers with lines, or with the reason there are none.** It closed again a
+street that the plan had had to open, and returned an empty list. It now opens it as the plan does and
+says so, and says how much of each line runs along it.
+
+`kc-say`'s key did not change.
