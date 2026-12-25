@@ -94,7 +94,7 @@ Respected: no navigation, lodging, training plan, sharing, watch app or push to 
 | 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 3.8 million buildings |
 | 4.4 Rasters as COGs, windowed | waits: regions | nothing staged in this checkout, so no plan here has heights |
 | 4.4 Region build as idempotent steps with a manifest | waits: regions | `build-region` is here; **regions** made it build from a bare polygon |
-| 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went |
+| 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went. Changes to one plan take turns: `test_api_turns.py` |
 | 4.4 Results cached by tool, arguments and date | met | a second run answers from SQLite. An answer about today or later ages after 3 hours in **long** |
 | 4.4 The scratchpad and manifest are the stored plan | met | `plan.json`, which `refresh`, `diff`, `edit` and `export` read |
 
@@ -141,10 +141,10 @@ refresh the scope sets.
 | 6.3 Every key in the table, with its default | met | `profile show` prints the eleven and pacing; carry is 500 ml, sun 0 / 0 / 22 |
 | 6.3 Sun is not assumed bad; WBGT counts anyway | met | SF: 0% shade, no sun flag. Phoenix golden: WBGT hard on every stretch |
 | 6.3 Overrides do not persist unless kept | met | REQ, then `profile keep` made both `stated` |
-| 6.3 A remark becomes a proposal, confirmed before saving | met | "I don't mind sun when it's cool" proposes and saves nothing without `--save` |
+| 6.3 A remark becomes a proposal, confirmed before saving | met | with no model, only the chat reads it: the page's pane, `longrun chat` and MCP `read_reply` propose "I don't mind sun when it's cool", and nothing is saved without `--save`. `profile say` and MCP `profile_say` need a model and refuse without one |
 | 6.3 Stated over inferred | met | HIST with a stated surface leaves it (`test_cli_profile.py`) |
 | 6.3 Inferred only from feedback after a run | **no** | item 1 above |
-| 6.3 Floors: raised, never lowered | met | `profile floor` refuses 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here) |
+| 6.3 Floors: raised, never lowered | met | `profile floor` refuses 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here). A refresh applies today's floors to a stored plan by CLI, API and MCP: `test_refresh_settings.py` |
 | 6.3 Ask in context, at most 3; two at first use | changed | ADR 0067 |
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
 | 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT |
@@ -185,8 +185,8 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.5 `resupply_schedule` | met | MCP; SF: 42 min without water, 420 ml |
 | 7.6 `closures`, four tiers, per jurisdiction | met | SF flags tier-3 street permits; BOS names seven places whose closures nobody could check |
 | 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. Tides: `test_scorer_access.py` |
-| 7.6 `legality` | met | MCP. It called a clean course private until this task: see below |
-| 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and fire warnings |
+| 7.6 `legality` | met | MCP. A flag on a supplied line is checked against the router's match first; what that does with a noisy one is measured below |
+| 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and fire warnings. A railway in its own tunnel or on its own bridge is not a crossing |
 | 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston; Kansas City says it has no timetable |
 | 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible |
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router |
@@ -195,14 +195,14 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via` |
 | 7.8 `route_diff` | met | MCP and CLI: "1.98-4.91 km (+310 m): crossings -1 soft; ..." |
 | 7.8 `distance_markers` | met | MCP: miles with times |
-| 7.8 `refresh_plan` | met | MCP, CLI, API; same hour keeps its reason (new here). No `--date` needed in **long** |
-| 7.8 `place_notes` | met | a note on a way near BOS reached the next re-score |
+| 7.8 `refresh_plan` | waits: long | MCP, CLI, API; same hour keeps its reason (new here), and a changed floor, preference or note is applied and named. Without `--start`, CLI and MCP still move the plan to 07:00; **long** keeps its own hour, and needs no `--date` |
+| 7.8 `place_notes` | met | a note on a way near BOS reached the next re-score, and a refresh by any door: `test_refresh_settings.py` |
 | 7.8 `export` GPX, FIT, TCX | met | CLI, MCP, API: all written, FIT read back with `fitdecode` |
 | 7.9 `gpx_read`, `gpx_write` | met | MCP |
 | 7.9 `gpx_verify` | met | MCP; its checks follow |
 | 1 valid, 2 near a way, 3 no gaps | met | BOS passes |
 | 4 heights agree with the ground | waits: regions | skipped here for want of a terrain model |
-| 5 nothing illegal | met | BOS passes, and its bare GPX now does too |
+| 5 nothing illegal | met | BOS passes, and its bare GPX now does too. A supplied line that may be on such a way or beside it is skipped, with the places named (ADR 0096) |
 | 6 no active closure | waits: out | skipped with a reason; when it may pass is ADR 0090 in **out** |
 | 7 distance | met | SF passes |
 | 8 no dangerous crossing | met | BOS fails it, by name, at 1.63 km |
@@ -271,7 +271,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 10.1 Goldens run through the CLI | met | SUITE |
 | 10.2 "use B for segment 14" | met | `longrun chat`: "replaces km 0.44 to 0.87 (+88 m), locks it" |
 | 10.2 "avoid Foothill Expressway" | met | the same with "Longfellow Bridge" and `--yes` drew 5.8 km without it |
-| 10.2 "I don't mind sun when it's cool" | met | 6.3 above |
+| 10.2 "I don't mind sun when it's cool" | met | in the chat; not through `profile say` without a model, see 6.3 above |
 | 10.2 From an MCP client | met | `read_reply`, `edit_plan`, `explain_plan`, `profile_say`. Other wordings need a model: person |
 | 10.3 Map, flags by tier, dashed alternatives, markers, overlays | met | GEST: `layers`, `choose`, `select` |
 | 10.3 Choose, drag, lock, draw an area; only what is affected re-runs | met | GEST: `edits`, `drag`, `choose` |
@@ -326,8 +326,22 @@ Steps 1 to 5 wait for **regions**, whose `results/8.md` has the runs. `region-st
 
 * **A supplied GPX was read on the wrong street for a fifth to a third of its length.** At a junction every
   way that meets there is equally near, and the lowest id won. Of four lines our own routers drew, 67% to 81%
-  was read on the way it was drawn on; now 100%. With 4 m of made-up GPS noise it was 55% to 66% and is 85% to
-  92%. A clean Boston course was flagged private and rerouted off itself. Five goldens moved.
+  was read on the way it was drawn on. A clean Boston course was flagged private and rerouted off itself. Five
+  goldens moved. What is read now depends on how close the points are and how noisy. Share of the length read on
+  the right way, for eight drawn lines in each of five cities (lowest to highest city; made-up noise):
+
+  | Points | no noise | 4 m | 8 m |
+  |---|---|---|---|
+  | the router's own | 96% to 97% | | |
+  | every 5 m | 90% to 96% | 62% to 83% | 34% to 63% |
+  | every 10 m | 84% to 93% | 60% to 85% | 43% to 72% |
+  | every 25 m | 69% to 86% | 56% to 82% | 42% to 72% |
+  | simplified to 2 m | 53% to 67% | | |
+
+  The Ozarks, where the next road is far off, is 97% to 100% throughout, on the one line tried there.
+* **A noisy watch was called a trespass.** 72 of 104 legal runs, at 10 m and 4 m of noise in all six regions, had
+  a hard legality flag; now 4 do. Runs along private roads and motorways are still hard, 132 of 132. Along
+  `foot=no` roads it is 39 of 56: the other 17 had a permitted path within 8 m, and are said to be unverified.
 * `route`, `alternatives`, `map_match` and `cue_sheet` asked the Bay Area's router whatever the city.
 * Asking for alternatives to a loop lost the plan.
 * The rows marked "new here" above.

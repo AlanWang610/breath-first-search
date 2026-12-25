@@ -275,6 +275,9 @@ class ScorerContext:
     #: repair mode unless `LONGRUN_GRAPHHOPPER_URL` names one: a supplied line needs none. A
     #: stored plan that a router drew has it back on every refresh and edit.
     router: Any = None
+    #: A router to ask which ways a supplied line is on, before `legality` says the runner was
+    #: somewhere they may not be. Apart from `router`, which means that one drew the plan.
+    matcher: Any = None
     #: Raised safety floors, notes on places and the accepted roads: what the runner keeps
     #: beside the profile (ADR 0071). Read from disk by `runtime.open_context`; empty here,
     #: so a scorer never has to ask whether it was given one.

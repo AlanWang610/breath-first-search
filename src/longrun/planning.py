@@ -838,6 +838,8 @@ def run_plan(
         budget=budget,
         standing=standing,
     ) as ctx:
+        if router is not None and not where.offline:
+            ctx.matcher = router  # the one this run named, if it named one
         shared: dict[str, Any] = {
             "start_at": asked.start_at,
             "router": checked,

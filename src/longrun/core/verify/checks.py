@@ -121,10 +121,18 @@ def check_4_elevation_sane(elevations: list[float | None] | None) -> CheckResult
     return _result(4, "elevation_sane", offenders)
 
 
-def check_5_no_illegal_ways(legality_offenders: list[str] | None) -> CheckResult:
-    """No access=private, motorway, or railway ROW segments."""
+def check_5_no_illegal_ways(
+    legality_offenders: list[str] | None, unverified: str | None = None
+) -> CheckResult:
+    """No access=private, motorway, or railway ROW segments.
+
+    `unverified` says where a supplied line may be on one. Fail beats skip beats pass, as in
+    check 6: it neither fails the plan nor clears it.
+    """
     if legality_offenders is None:
         return _skip(5, "no_illegal_ways", "legality scorer did not run")
+    if unverified and not legality_offenders:
+        return _skip(5, "no_illegal_ways", unverified)
     return _result(5, "no_illegal_ways", list(legality_offenders))
 
 

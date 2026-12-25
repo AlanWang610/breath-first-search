@@ -15,6 +15,10 @@ Two rules make this more than a tag lookup:
   a closed one; it produces a measurement with lowered confidence and no flag. Absence of
   evidence reaching the plan sheet as a hard fail is the failure mode that would make
   every rural route unroutable.
+* **A line somebody supplied is not known to be on the way it was snapped to.** The router's
+  map match is asked first (`confirm`). Where it fits the line as well, nothing is flagged and
+  the stretch is measured as `unverified`, which the plan's warnings and check 5 both say.
+  Where no router can be asked the flag stands, and says that nobody confirmed it.
 
 At most one flag per segment, by the precedence in `CHECKS`. A motorway ramp that is also
 `foot=no` is one problem, not two, and counting it twice would distort the per-tier
@@ -44,6 +48,7 @@ from longrun.core.scorers._common import (
     way_tags_in_corridor,
 )
 from longrun.core.scorers.base import record_coverage, unavailable
+from longrun.core.scorers.confirm import confirmed
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -65,6 +70,9 @@ MOTORWAY_CLASSES = frozenset({"motorway", "motorway_link"})
 RAILWAY_ROW = frozenset(
     {"rail", "light_rail", "subway", "tram", "narrow_gauge", "funicular", "monorail", "preserved"}
 )
+
+#: Confidence in a stretch that may be on a prohibited way or on the one beside it.
+UNVERIFIED_CONFIDENCE = 0.3
 
 #: `access` values that prohibit entry absent a mode tag saying otherwise.
 ACCESS_DENIED: dict[str, str] = {"private": "access_private", "no": "access_no"}
@@ -162,6 +170,13 @@ def legality(
     result = ScorerResult(name=name)
     prohibited_m = 0.0
     unknown_m = 0.0
+    unverified_m = 0.0
+    found = [
+        segment
+        for segment in segments
+        if (known := segment_tags(segment, by_way)) is not None and violation_of(known)
+    ]
+    on = {s.id: stretch for stretch in confirmed(route, found, ctx) for s in stretch.segments}
 
     for segment in segments:
         tags = segment_tags(segment, by_way)
@@ -177,24 +192,31 @@ def legality(
             continue
 
         code = violation_of(tags)
+        stretch = on.get(segment.id)
+        unverified = code if stretch is not None and not stretch.on_it else None
+        if unverified is not None:
+            code = None
+            unverified_m += segment.length_m
         result.measurements.append(
             SegmentMeasurement(
                 segment_id=segment.id,
                 values={
                     "prohibited": code is not None,
                     "reason_code": code,
+                    **({"unverified": unverified} if unverified is not None else {}),
                     "highway": _highway(tags),
                     "access": tags.get("access"),
                     "foot": _foot(tags),
                     "railway": tags.get("railway"),
                 },
-                confidence=1.0,
+                confidence=UNVERIFIED_CONFIDENCE if unverified is not None else 1.0,
             )
         )
         if code is None:
             continue
 
         prohibited_m += segment.length_m
+        unasked = stretch.unasked if stretch is not None else None
         result.flags.append(
             Flag(
                 scorer=name,
@@ -203,7 +225,7 @@ def legality(
                 tier=Tier.SAFETY,
                 severity=LEGALITY_SEVERITY,
                 reason_code=code,
-                detail=DETAIL.get(code),
+                detail=DETAIL[code] + (f"; not confirmed: {unasked}" if unasked else ""),
             )
         )
 
@@ -213,6 +235,7 @@ def legality(
             values={
                 "prohibited_m": prohibited_m,
                 "unknown_m": unknown_m,
+                **({"unverified_m": unverified_m} if unverified_m else {}),
                 "prohibited_segments": len(result.flags),
                 "length_m": route.length_m,
             },

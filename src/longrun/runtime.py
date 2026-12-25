@@ -145,10 +145,12 @@ def open_context(
             timetable=timetable,
             standing=standing,
         )
-        if drawn:
-            from longrun.regions.routers import router_along
+        from longrun.regions.routers import covering, router_along
 
+        if drawn:
             ctx.router = router_along(route, ctx, graph=snapshot.graph_identity)
+        if not offline:
+            ctx.matcher = covering(route, ctx, graph=snapshot.graph_identity)
         yield ctx
 
 

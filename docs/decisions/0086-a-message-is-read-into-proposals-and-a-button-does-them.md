@@ -68,6 +68,9 @@ not reported as a stretch with no other line.
   message, so a restart loses nothing the server had.
 * A preference saved here changes no plan on the page: a plan keeps the profile it was scored
   with. The panel says which axes differ and offers to score the plan again
-  (`longrun refresh --saved-profile`).
+  (`longrun refresh --saved-profile`). *Amended 2026-12-25: saving still changes no plan, but
+  the next refresh does.* A refresh by any door scores against the profile, floors and place notes
+  as they stand, re-runs what a changed one reaches, and says so; an override the request made
+  still holds. `--saved-profile` re-runs every scorer and is no longer needed for that.
 * Not checked: the model's half against a live model. It is tested with pydantic-ai's
   `FunctionModel`, since no key is configured here and no billed call may be made.

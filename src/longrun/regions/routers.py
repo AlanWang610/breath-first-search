@@ -299,6 +299,22 @@ def router_along(
     return CachedRouter(GraphHopperRouter(chosen.url), ctx.cache, ctx.budget, graph=graph)
 
 
+def covering(line: Route, ctx: ScorerContext, *, graph: str | None) -> CachedRouter | None:
+    """The router to ask which ways a supplied line is on, or `None` when none covers it.
+
+    Never the default one: it answers for some other city.
+    """
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.routing.graphhopper import URL_ENV_VAR
+
+    if not line.points:
+        return None
+    ends = [LatLon(lat=p.lat, lon=p.lon) for p in (line.points[0], line.points[-1])]
+    if resolve(ends).region is None and not os.environ.get(URL_ENV_VAR, "").strip():
+        return None
+    return router_along(line, ctx, graph=graph)
+
+
 class RegionRouters:
     """The router of whichever region a track is in, for a history that spans several.
 

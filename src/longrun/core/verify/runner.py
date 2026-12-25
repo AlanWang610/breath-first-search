@@ -83,6 +83,7 @@ def gpx_verify(
     claiming clearance it has not earned.
     """
     from longrun.core.plan.constraints import start_of
+    from longrun.core.plan.warnings import told, unverified_ways
 
     scorer_results = results or []
     report = VerifyReport(
@@ -91,7 +92,12 @@ def gpx_verify(
             checks.check_2_on_network(route, snapped_distances_m),
             checks.check_3_no_gaps(route),
             checks.check_4_elevation_sane(elevations),
-            checks.check_5_no_illegal_ways(_offenders_from(scorer_results, "legality")),
+            checks.check_5_no_illegal_ways(
+                _offenders_from(scorer_results, "legality"),
+                f"the line may be on a prohibited way at {told(doubted)}, or beside it"
+                if (doubted := unverified_ways(scorer_results, segments or []))
+                else None,
+            ),
             checks.check_6_no_active_closures(
                 _offenders_from(scorer_results, "closures"),
                 _unanswered(scorer_results, "closures", "closures"),
