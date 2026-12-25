@@ -56,6 +56,7 @@ from longrun.core.geo.solar import (
     ClearSky,
     SolarPosition,
     clear_sky,
+    clock_shows,
     solar_positions,
     utc_offset_for,
 )
@@ -178,7 +179,10 @@ def start_time_optimizer(
     lat, lon = route.points[0].lat, route.points[0].lon
     offset, how = utc_offset_for(lat, lon, etas[0], ctx.utc_offset_hours)
     day = etas[0].date()
-    starts = candidate_starts(etas[0], window=ctx.start_window)
+    asked = candidate_starts(etas[0], window=ctx.start_window)
+    # An hour the clocks jump over is nobody's start, unless it is all there was to choose from.
+    shown = [clock_shows(start, lat, lon) for start in asked]
+    starts = [start for start, seen in zip(asked, shown, strict=True) if start == seen] or shown
     # Every hour the sweep will ask about, or the evening candidates have no weather.
     latest = max(starts) + (etas[-1] - etas[0])
     forecast = route_forecast(route, ctx, day, etas=etas, also=[min(starts), latest])

@@ -192,7 +192,7 @@ def engine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[type[Eng
 def _plan(tmp_path: Path, *args: str, code: int = 0) -> tuple[Plan | None, str]:
     out = tmp_path / "out"
     fixed = ["--date", DAY, "--fixtures", str(tmp_path / "empty"), "--out", str(out)]
-    result = runner.invoke(app, ["plan", *args, *fixed, "--utc-offset", "-7"])
+    result = runner.invoke(app, ["plan", *fixed, "--utc-offset", "-7", *args])
     assert result.exit_code == code, result.output
     if code:
         return None, result.output
@@ -274,6 +274,32 @@ def test_the_limits_of_a_night_are_on_the_right_side_of_midnight() -> None:
     assert late.time_constraints.earliest_start == datetime(2026, 3, 16, 0, 30)
     with pytest.raises(BadRequest, match="before the earliest start"):
         _ask(start_window="22:00-02:00", earliest_start="2026-03-16T03:00")
+    # Without the date, 03:00 is an hour after that night and 18:00 is four before it.
+    with pytest.raises(BadRequest, match="before the earliest start"):
+        _ask(start_window="22:00-02:00", earliest_start="03:00")
+    assert _ask(start_window="22:00-02:00", earliest_start="18:00").start_at.hour == 22
+
+
+@pytest.mark.parametrize(
+    ("window", "starts"),
+    [
+        ("01:00-03:30", ["01:00", "01:30", "03:00", "03:30"]),
+        ("02:15-02:45", ["03:15", "03:45"]),
+    ],
+)
+def test_nobody_starts_in_the_hour_the_clocks_jump_over(
+    engine: Any, tmp_path: Path, window: str, starts: list[str]
+) -> None:
+    plan, _ = _plan(
+        tmp_path,
+        *("--from", FERRY, "--to", PARK, "--start-window", window, "--rounds", "0"),
+        *("--date", "2027-03-14"),
+    )
+    assert plan is not None and plan.start_choice is not None
+    swept = next(r for r in plan.results if r.name == "start_time_optimizer")
+    rows = [str(m.values["start"]) for m in swept.measurements if "@" in m.segment_id]
+    assert [row[-5:] for row in rows] == starts
+    assert f"{plan.etas[0]:%H:%M}" in starts
 
 
 def test_no_route_names_the_two_points_that_do_not_join(engine: Any, tmp_path: Path) -> None:

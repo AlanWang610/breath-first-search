@@ -183,7 +183,7 @@ def test_a_page_that_redirects_for_ever_or_fails_is_a_reason(public_dns: dict[st
     "address",
     ["127.0.0.1", "10.1.1.1", "172.16.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "0.0.0.0"]
     + ["224.0.0.1", "240.0.0.1", "::1", "fe80::1", "fe80::1%eth0", "fd00::1", "::ffff:10.0.0.1"]
-    + ["64:ff9b::a00:1", "2002:7f00:1::", "not an address"],
+    + ["64:ff9b::a00:1", "2002:7f00:1::", "fec0::1", "not an address"],
 )
 def test_an_address_that_is_not_on_the_internet_is_not_public(address: str) -> None:
     assert not is_public(address)

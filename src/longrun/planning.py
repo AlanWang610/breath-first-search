@@ -187,6 +187,14 @@ def build_request(
         if _is_clock_only(given["earliest_start"]):
             earliest = window.at(day, earliest.time())
         first, last = window.on(day)
+        morning = earliest + timedelta(days=1)
+        if (
+            window.past_midnight
+            and _is_clock_only(given["earliest_start"])
+            and morning - last < first - earliest
+        ):
+            # 03:00 beside 22:00-02:00 is an hour after the night, not nineteen before it.
+            earliest = morning
         if last < earliest:
             raise BadRequest("the start window ends before the earliest start")
         # One that is itself past midnight is left to be ranked as a limit: a window cut to

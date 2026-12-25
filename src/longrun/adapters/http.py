@@ -311,6 +311,8 @@ def is_public(address: str) -> bool:
     except ValueError:  # a scoped address, `fe80::1%eth0`, is link-local by definition
         return False
     if isinstance(ip, ipaddress.IPv6Address):
+        if ip.is_site_local:
+            return False
         for network, shift in _CARRIERS:
             if ip in network:
                 return is_public(str(ipaddress.IPv4Address((int(ip) >> shift) & 0xFFFFFFFF)))

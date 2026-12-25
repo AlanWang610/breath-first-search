@@ -156,6 +156,18 @@ def wall_clock(start: datetime, later: datetime, lat: float, lon: float) -> date
     return (began + (later - start)).astimezone(zone).replace(tzinfo=None, fold=0)
 
 
+def clock_shows(when: datetime, lat: float, lon: float) -> datetime:
+    """`when`, or what the clock shows instead if it never shows that.
+
+    On the night clocks go forward 02:15 does not happen, and what a runner who waits for it
+    sees is 03:15.
+    """
+    zone = _zone(lat, lon)
+    if zone is None:
+        return when
+    return when.replace(tzinfo=zone).astimezone(UTC).astimezone(zone).replace(tzinfo=None, fold=0)
+
+
 def minutes_past(limit: datetime, start: datetime, finish: datetime, place: LatLon | None) -> float:
     """Minutes from a limit on the wall's clock to a finish counted on from `start`.
 
@@ -288,6 +300,7 @@ __all__ = [
     "SolarPosition",
     "SunEvents",
     "clear_sky",
+    "clock_shows",
     "solar_positions",
     "sun_events",
     "utc_offset_for",
