@@ -163,3 +163,60 @@ def test_a_map_nobody_could_read_is_not_said_to_draw_nothing(
     )
     reason = result.coverage[0].reason or ""
     assert "slow" in reason and "draws nothing" not in reason
+
+
+def _save_coverage(root: Any, west: float | None) -> None:
+    """A loaded file whose one polygon starts at `west`, or that has none."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    shapes = [] if west is None else [box(west, LAT - 0.5, west + 0.5, LAT + 0.5)]
+    gpd.GeoDataFrame(
+        {"provider": ["AT&T"] * len(shapes)}, geometry=shapes, crs="EPSG:4326"
+    ).to_file(root / "cell_coverage.geojson", driver="GeoJSON")
+
+
+def test_a_loaded_file_with_no_coverage_here_is_the_answer(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It says nobody serves this road. A 2021 map that says otherwise is not asked."""
+    _save_coverage(tmp_path, LON + 3.0)
+    full = dict.fromkeys(fcc_lte.SERVICES.values(), _png(np.full((256, 256), 255)))
+    result = _score(tmp_path, monkeypatch, full)
+    assert {c.source for c in result.coverage if c.checked} == {"fcc_bdc"}
+    assert _summary(result)["dark_fraction"] == 1.0
+    assert [f.reason_code for f in result.flags] == ["no_signal_gap"]
+
+
+def test_a_file_with_nothing_in_it_was_never_loaded(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _save_coverage(tmp_path, None)
+    full = dict.fromkeys(fcc_lte.SERVICES.values(), _png(np.full((256, 256), 255)))
+    result = _score(tmp_path, monkeypatch, full)
+    assert {c.source for c in result.coverage if c.checked} == {"fcc_lte"}
+
+
+def test_a_map_that_hangs_is_waited_for_once(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    asked: list[str] = []
+
+    def get(url: str, **_: Any) -> httpx.Response:
+        asked.append(url)
+        raise httpx.ReadTimeout("The read operation timed out")
+
+    monkeypatch.setattr(httpx, "get", get)
+    ctx = ScorerContext(
+        layers=FileLayerStore(tmp_path),
+        rasters=FileRasterStore(tmp_path),
+        cache=SqliteCache(),
+        clock=FrozenClock(datetime(2026, 12, 24, 9)),
+        coverage=CoverageManifest(),
+        profile=PreferenceProfile(),
+        budget=Budget(),
+    )
+    lte = fcc_lte.route_lte(_route(), ctx)
+    assert not lte.answered and len(asked) == 1 and len(lte.reasons) == 1

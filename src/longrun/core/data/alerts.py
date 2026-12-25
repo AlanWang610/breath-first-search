@@ -23,14 +23,14 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.cache import COORD_PRECISION, CacheMiss, fetch
+from longrun.core.data.cache import COORD_PRECISION, fetch
 from longrun.core.data.forecast import (
     HTTP_TIMEOUT_S,
     NWS_ROOT,
     USER_AGENT_ENV_VAR,
     ForecastSite,
-    ProviderSilent,
     ask,
+    describe_failure,
     sites_for,
     user_agent,
 )
@@ -174,13 +174,9 @@ def _describe(exc: Exception) -> str:
     `CacheMiss` names its args hash, which makes two identical failures read as two
     different ones in a coverage manifest and puts a hash into a golden expectation.
     """
-    if isinstance(exc, CacheMiss):
-        return "not in the cassette"
     if isinstance(exc, BudgetExceeded):
         return "API call budget exhausted"
-    if isinstance(exc, ProviderSilent):
-        return str(exc)
-    return f"{type(exc).__name__}"
+    return describe_failure(exc)
 
 
 def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteAlerts:
@@ -194,12 +190,15 @@ def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteAlert
     headers = {"User-Agent": agent, "Accept": "application/geo+json"}
     args = alert_args(site.lat, site.lon, day)
 
+    # Its own service, not `NWS_ROOT`: a gridpoint that answers 500 says nothing about whether
+    # a flood warning is in force. A host that hangs costs one more timeout, no more.
+    service = f"{NWS_ROOT}/alerts"
+
     def produce() -> Any:
-        ctx.budget.spend_api_call()
-        return _get_json(f"{NWS_ROOT}/alerts", args, headers)
+        return ask(ctx, service, lambda: _get_json(service, args, headers))
 
     try:
-        payload = ask(ctx, "nws_alerts", lambda: fetch(ctx.cache, "nws.alerts", args, day, produce))
+        payload = fetch(ctx.cache, "nws.alerts", args, day, produce)
     except Exception as exc:  # noqa: BLE001 - one site's failure is not the route's
         return SiteAlerts(site=site, reason=_describe(exc))
     return SiteAlerts(site=site, alerts=parse_alerts(payload))

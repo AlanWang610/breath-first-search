@@ -189,7 +189,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "aqi_forecast",
-      "reason": "forecast for Boston Metro, MA; data from Massachusetts Dept. of Environmental Protection",
+      "reason": "forecast for Boston Metro, MA: AQI 55, Moderate; data from Massachusetts Dept. of Environmental Protection",
       "source": "airnow",
       "tier": null,
       "vintage": null
@@ -198,7 +198,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "pm2_5_observed",
-      "reason": "nearest monitor at 2026-01-16 03:00 UTC; preliminary, not a forecast",
+      "reason": "nearest monitor, up to 2.0 ug/m3 at 2026-01-16 03:00 UTC; preliminary, not a forecast",
       "source": "airnow",
       "tier": null,
       "vintage": null
@@ -534,7 +534,8 @@
         "reporting_area": "Boston Metro, MA",
         "sites": 2,
         "sites_answered": 2,
-        "source": "AirNow forecast"
+        "source": "AirNow forecast",
+        "worst_forecast_category": "Moderate"
       },
       "waypoints": {},
       "worst": []

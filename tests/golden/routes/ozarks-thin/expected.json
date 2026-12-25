@@ -666,7 +666,8 @@
         "reporting_area": null,
         "sites": 3,
         "sites_answered": 3,
-        "source": "Open-Meteo (CAMS model)"
+        "source": "Open-Meteo (CAMS model)",
+        "worst_forecast_category": null
       },
       "waypoints": {},
       "worst": []

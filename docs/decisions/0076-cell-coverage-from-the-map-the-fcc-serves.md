@@ -40,9 +40,10 @@ it. A place where the map draws nothing for anybody is off the map, not without 
 with no tile where others have one has filed nothing there.
 
 **Two faults went with it.** A database whose coverage table was loaded for *another* region gave
-an empty answer, and every route here read as dark from end to end; an empty answer with nothing
-recorded as loaded now falls to the map. And the route summary gives the longest gap per carrier,
-because a runner carries one phone, not four.
+an empty answer, and every route here read as dark from end to end; an empty answer now falls to
+the map where nothing was loaded for this region (`LayerStore.is_loaded`). A file with coverage
+anywhere was loaded, and showing none on this road is its answer. And the route summary gives the
+longest gap per carrier, because a runner carries one phone, not four.
 
 ## What would make us revisit
 

@@ -22,6 +22,7 @@ from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.data.forecast import (
     DEFAULT_USER_AGENT,
     MAX_SILENCES,
+    OPEN_METEO_ROOT,
     SAME_PLACE_M,
     USER_AGENT_ENV_VAR,
     ForecastSite,
@@ -715,10 +716,35 @@ def test_a_provider_that_stops_answering_is_not_waited_for_at_every_site(
         forecast = route_forecast(route, ctx, DAY)
         route_forecast(route, ctx, DAY)
 
-    assert len(forecast.sites) > MAX_SILENCES
-    assert sum("weather.gov" in url for url in asked) == MAX_SILENCES
+    assert len(forecast.sites) > 1
+    assert sum("weather.gov" in url for url in asked) == 1
     # The second source still answered for every site.
     assert forecast.providers == {"open-meteo": len(forecast.sites)}
+
+
+def test_the_source_with_nothing_behind_it_is_given_a_second_chance(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One slow answer is not an outage, and there is nobody else to ask. Two are."""
+    import httpx
+
+    asked: list[str] = []
+
+    def get(url: str, params: Any, headers: Any) -> Any:
+        asked.append(url)
+        raise httpx.ReadTimeout("slow")
+
+    monkeypatch.setattr("longrun.core.data.forecast._get_json", get)
+    route = _route(points=60)
+    with SqliteCache() as cache:
+        ctx = _ctx(tmp_path, cache)
+        forecast = route_forecast(route, ctx, DAY)
+        route_forecast(route, ctx, DAY)
+
+    assert len(forecast.sites) > MAX_SILENCES
+    assert sum(url == OPEN_METEO_ROOT for url in asked) == MAX_SILENCES
+    assert forecast.providers == {"none": len(forecast.sites)}
+    assert all("slow" in (site.reason or "") for site in forecast.sites)
 
 
 def test_a_provider_with_nothing_for_one_place_is_still_asked_about_the_next(
@@ -742,3 +768,98 @@ def test_a_provider_with_nothing_for_one_place_is_still_asked_about_the_next(
         forecast = route_forecast(_route(points=60), _ctx(tmp_path, cache), DAY)
 
     assert sum("weather.gov" in url for url in asked) == len(forecast.sites)
+
+
+def _open_meteo_answer() -> dict[str, Any]:
+    return {
+        "hourly_units": {"wind_speed_10m": "km/h"},
+        "hourly": {
+            "time": [f"{DAY.isoformat()}T{h:02d}:00" for h in range(24)],
+            "temperature_2m": [20.0] * 24,
+        },
+    }
+
+
+@pytest.mark.parametrize("failure", ["timeout", 503])
+def test_an_nws_that_hangs_or_breaks_is_asked_once_a_plan(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch, failure: str | int
+) -> None:
+    """Ten seconds a question, over every site and five scorers, was the plan's whole clock."""
+    import httpx
+
+    from longrun.core.data.alerts import route_alerts
+
+    asked: list[str] = []
+
+    def get(url: str, **_: Any) -> httpx.Response:
+        request = httpx.Request("GET", url)
+        if request.url.host != "api.weather.gov":
+            return httpx.Response(200, json=_open_meteo_answer(), request=request)
+        asked.append(url)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("The read operation timed out", request=request)
+        return httpx.Response(int(failure), request=request)
+
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.delenv(USER_AGENT_ENV_VAR, raising=False)
+    route = _route(points=30, step_m=1000.0)
+    with SqliteCache() as cache:
+        ctx = _ctx(tmp_path, cache)
+        forecasts = [route_forecast(route, ctx, DAY) for _ in range(3)]
+        alerts = route_alerts(route, ctx, DAY)
+
+        # Once for the forecast and once for the alerts, which are a service of their own.
+        assert len(asked) == 2 and asked[1].endswith("/alerts")
+        assert len(forecasts[0].sites) > 2
+        for forecast in forecasts:
+            assert forecast.providers == {"open-meteo": len(forecast.sites)}
+        assert not alerts.answered and len(alerts.reasons) == 1
+
+        # The next plan has a budget of its own and asks for itself.
+        route_forecast(route, _ctx(tmp_path, cache), DAY)
+        assert len(asked) == 3
+
+
+def test_a_broken_gridpoint_does_not_silence_the_alerts(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from longrun.core.data.alerts import route_alerts
+
+    def get(url: str, **_: Any) -> httpx.Response:
+        request = httpx.Request("GET", url)
+        if request.url.host != "api.weather.gov":
+            return httpx.Response(200, json=_open_meteo_answer(), request=request)
+        if url.endswith("/alerts"):
+            return httpx.Response(200, json={"features": []}, request=request)
+        return httpx.Response(500, request=request)
+
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.delenv(USER_AGENT_ENV_VAR, raising=False)
+    route = _route(points=30, step_m=1000.0)
+    with SqliteCache() as cache:
+        ctx = _ctx(tmp_path, cache)
+        route_forecast(route, ctx, DAY)
+        assert route_alerts(route, ctx, DAY).answered
+
+
+def test_an_nws_that_refuses_one_point_is_still_asked_about_the_next(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    asked: list[str] = []
+
+    def get(url: str, **_: Any) -> httpx.Response:
+        request = httpx.Request("GET", url)
+        if request.url.host != "api.weather.gov":
+            return httpx.Response(200, json=_open_meteo_answer(), request=request)
+        asked.append(url)
+        return httpx.Response(404, request=request)
+
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.delenv(USER_AGENT_ENV_VAR, raising=False)
+    with SqliteCache() as cache:
+        forecast = route_forecast(_route(points=30, step_m=1000.0), _ctx(tmp_path, cache), DAY)
+    assert len(asked) == len(forecast.sites) > 2

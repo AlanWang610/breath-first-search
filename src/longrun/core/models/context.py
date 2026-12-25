@@ -124,7 +124,9 @@ class Budget:
     #: Where this plan has already asked each provider, so a line that moves 200 m does not
     #: ask again for the weather 200 m away. `forecast.sites_for` owns it.
     asked_at: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
-    #: How often each provider has failed to answer at all, and the last reason.
+    #: How often each service has hung or broken during this plan, and how it last did. A
+    #: failure is not cached, so every scorer that wanted the service would otherwise wait out
+    #: its timeout again, and the plan's clock with it. `forecast.ask` owns it.
     silences: dict[str, tuple[int, str]] = field(default_factory=dict)
     #: Set when the budget is constructed, which is when the plan starts.
     started_at: float = field(default_factory=time.perf_counter, repr=False)

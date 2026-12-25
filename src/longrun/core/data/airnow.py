@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field
 
 from longrun.core.data.cache import fetch
-from longrun.core.data.forecast import DEFAULT_USER_AGENT, describe_failure
+from longrun.core.data.forecast import DEFAULT_USER_AGENT, ask, describe_failure
 from longrun.core.geo.gpx import haversine_m
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -45,6 +45,15 @@ CELL_PAD_DEG = 1.5
 AREA_RADIUS_M = 50_000.0
 #: How far a monitor may be. Beyond this it is somebody else's air.
 MONITOR_RADIUS_M = 40_000.0
+#: The AQI's categories, least harmful first. A word that is not one of them ranks below all.
+CATEGORIES = (
+    "Good",
+    "Moderate",
+    "Unhealthy for Sensitive Groups",
+    "Unhealthy",
+    "Very Unhealthy",
+    "Hazardous",
+)
 #: Hours to step back when the newest is not out yet.
 OBSERVATION_TRIES = 4
 
@@ -171,16 +180,30 @@ def _number(text: str | None) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def severity(category: str | None) -> int:
+    """Where a category stands among `CATEGORIES`, or -1 for none and for one unheard of."""
+    return CATEGORIES.index(category) if category in CATEGORIES else -1
+
+
 def area_forecasts(rows: list[dict[str, Any]], day: date) -> list[AreaAqi]:
-    """One forecast per area for one date: the highest number, else the primary category."""
+    """One forecast per area for one date: its worst pollutant, with a number if it has one."""
     by_area: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         if row["type"] == "F" and row["date"] == day.isoformat():
             by_area.setdefault(row["area"], []).append(row)
     out: list[AreaAqi] = []
     for area, found in by_area.items():
-        # Highest number first; among rows without one, the pollutant the agency led with.
-        best = max(found, key=lambda r: (r["aqi"] is not None, r["aqi"] or 0.0, r["primary"]))
+        # Worst category first, since an agency may publish that and no number; then the
+        # highest number, then the pollutant the agency led with.
+        best = max(
+            found,
+            key=lambda r: (
+                severity(r["category"]),
+                r["aqi"] is not None,
+                r["aqi"] or 0.0,
+                r["primary"],
+            ),
+        )
         fields = {k: best[k] for k in ("lat", "lon", "aqi", "category", "pollutant", "agency")}
         out.append(AreaAqi(area=area, **fields))
     return out
@@ -206,12 +229,15 @@ def _get_text(url: str, ctx: ScorerContext) -> str | None:
     """One file's text, or None where there is no such file."""
     import httpx
 
-    ctx.budget.spend_api_call()
-    response = httpx.get(url, headers={"User-Agent": DEFAULT_USER_AGENT}, timeout=HTTP_TIMEOUT_S)
-    if response.status_code == 404:
-        return None
-    response.raise_for_status()
-    return response.content.decode("utf-8", errors="replace")
+    def get() -> str | None:
+        response = httpx.get(
+            url, headers={"User-Agent": DEFAULT_USER_AGENT}, timeout=HTTP_TIMEOUT_S
+        )
+        if response.status_code == 404:
+            return None
+        return response.raise_for_status().content.decode("utf-8", errors="replace")
+
+    return ask(ctx, AIRNOW_ROOT, get)
 
 
 def _fetch_areas(cell: dict[str, int], day: date, ctx: ScorerContext) -> dict[str, Any]:
@@ -264,7 +290,9 @@ def route_airnow(
     except Exception as exc:
         out.observed_reason = describe_failure(exc)
         return out
-    out.monitors = [Monitor(**row) for row in seen["rows"]]
+    # A monitor reads a little below zero in clean air. That is its noise about nothing, and
+    # no concentration (one in twenty did on 2026-12-24).
+    out.monitors = [Monitor(**{**row, "pm2_5": max(row["pm2_5"], 0.0)}) for row in seen["rows"]]
     out.observed_at = datetime.fromisoformat(seen["hour"])
     if not out.monitors:
         out.observed_reason = "no PM2.5 monitor near here reported that hour"
@@ -279,6 +307,7 @@ def as_utc_label(when: datetime) -> str:
 __all__ = [
     "AIRNOW_ROOT",
     "AREA_RADIUS_M",
+    "CATEGORIES",
     "MONITOR_RADIUS_M",
     "AirNow",
     "AreaAqi",
@@ -290,4 +319,5 @@ __all__ = [
     "parse_monitors",
     "parse_reporting_areas",
     "route_airnow",
+    "severity",
 ]

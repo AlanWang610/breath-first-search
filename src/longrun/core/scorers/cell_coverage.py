@@ -73,7 +73,7 @@ def _from_layer(route: Route, ctx: ScorerContext) -> dict[str, list[bool | None]
         frame = ctx.layers.polygons_intersecting(corridor(route), COVERAGE_LAYER)
     except (LayerNotFound, FileNotFoundError):
         return None
-    if frame.empty and ctx.layers.vintage(COVERAGE_LAYER) is None:
+    if frame.empty and not ctx.layers.is_loaded(COVERAGE_LAYER):
         # The table is another region's. Nothing was ever loaded here to be dark in.
         return None
 

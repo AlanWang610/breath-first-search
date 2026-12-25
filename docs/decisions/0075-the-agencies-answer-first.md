@@ -22,6 +22,14 @@ nothing better answered. `window_gap_entry` reports a partial gap as well as a w
 **3. Every UTC day the plan touches is asked for, one key each.** That closes ADR 0045's gap and
 keeps every recorded key. The start-time sweep widens the days, not the choice of provider.
 
+**A service that hangs or breaks is asked once a plan.** A timeout, a refused connection or a 5xx
+from NWS, AirNow, the FCC's tiles or PurpleAir is remembered on the plan's budget and the service
+is not asked again until the next plan (`forecast.ask`). Asked by default and hanging, NWS cost ten
+seconds a site for every scorer that wanted weather, and a 95 km plan ran out of time with hazards
+and closures unscored. A 429 counts with these; any other 4xx is about one place and stops nothing.
+Nothing stands behind Open-Meteo, so its forecast and its air quality are each asked twice before
+they are given up. What the cache already holds is served either way.
+
 **4. AirNow is read from its files.** `files.airnowtech.org` publishes, with no key, the
 reporting-area forecasts and observations (`reportingarea.dat`) and every monitor's hourly
 concentrations (`HourlyAQObs_*.dat`), and keeps each day's. Checked 2026-12-24: dated directories
@@ -33,10 +41,15 @@ back to January answered, and today's hourly file is about two hours behind.
 * `observed_pm2_5_ug_m3` is the nearest monitor's latest reading within 40 km, with its time.
 * AirNow's data-use guidelines ask for credit to the agencies, that the data be called
   preliminary, and that forecasts not be altered. The coverage lines name the agency and say
-  preliminary, and an agency that published only a category is reported as only a category.
+  preliminary, and an agency that published only a category is reported as only a category - in
+  the route summary too (`worst_forecast_category`), where the number beside it is the model's.
+* A monitor reads slightly below zero in clean air (63 of 1275 did in one hour of 2026-12-24).
+  That is reported as zero.
 
 **5. PurpleAir is asked only with the user's own key** (`LONGRUN_PURPLEAIR_API_KEY`). Readings get
-EPA's correction (Barkjohn et al. 2021). Its terms forbid passing the data on, so
+EPA's extended correction: linear up to a raw 570 (Barkjohn et al. 2021), quadratic from 611
+(Barkjohn et al. 2022), because the line alone reads low in heavy smoke. The coverage line says
+when the sensors were read, since a cached answer is replayed for the plan's date. Its terms forbid passing the data on, so
 `freeze-cassette` never records it and the cassette allow-list forbids it. Nobody here holds a
 key: the client is tested against the response shape PurpleAir's community pages show and has
 never been run live.

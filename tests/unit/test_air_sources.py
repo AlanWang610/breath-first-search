@@ -208,6 +208,7 @@ def test_an_hour_the_model_did_not_give_is_absent_rather_than_the_nearest_one() 
 
 SENSORS = {
     "api_version": "V1.0.11-0.0.49",
+    "data_time_stamp": 1798142400,
     "location_types": ["outside", "inside"],
     "fields": ["sensor_index", *purpleair.FIELDS],
     "data": [
@@ -247,3 +248,96 @@ def test_the_key_is_sent_and_never_cached(tmp_path: Any, monkeypatch: pytest.Mon
     assert sent["params"]["nwlat"] > sent["params"]["selat"]
     assert sent["params"]["nwlng"] < sent["params"]["selng"]
     assert b"a-secret" not in path.read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("cf_1", "expected"),
+    [
+        (569.0, 0.524 * 569.0 - 0.0862 * 50 + 5.75),
+        (611.0, 4.21e-4 * 611.0**2 + 0.392 * 611.0 + 3.44),
+        (1000.0, 816.44),
+    ],
+)
+def test_heavy_smoke_gets_the_extended_correction(cf_1: float, expected: float) -> None:
+    """The 2021 line alone says 525 at a raw 1000. The paper puts the change at 300 to 400."""
+    assert purpleair.corrected(cf_1, 50.0) == pytest.approx(expected)
+
+
+def test_the_correction_climbs_without_a_step() -> None:
+    rows = [purpleair.corrected(float(raw), 50.0) for raw in range(500, 700)]
+    steps = [b - a for a, b in zip(rows, rows[1:], strict=False)]
+    assert min(steps) > 0 and max(steps) < 4
+    assert rows[70] == pytest.approx(300, abs=2) and rows[111] == pytest.approx(400, abs=2)
+
+
+def test_a_sensors_reading_carries_the_time_it_was_read(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cache replays it for the plan's date, whenever that was recorded."""
+    monkeypatch.delenv(purpleair.KEY_ENV_VAR, raising=False)
+    with SqliteCache() as cache:
+        key = args_hash(purpleair.sensors_args(_route()))
+        cache.put("purpleair.sensors", key, DAY.isoformat(), SENSORS)
+        result = _measure(tmp_path, cache, REPORTING_AREAS, HOURLY)
+    line = next(c for c in result.coverage if c.source == "purpleair")
+    assert line.checked and "2026-12-24 20:00 UTC" in (line.reason or "")
+
+
+# --- what review #12 found --------------------------------------------------
+
+
+def _measure(tmp_path: Any, cache: SqliteCache, areas: str, hourly: str) -> Any:
+    """The scorer over these AirNow files and a model that says 30 all day."""
+    route = _route()
+    rows = airnow.parse_reporting_areas(areas, CELL)
+    cache.put("airnow.areas", args_hash(CELL), DAY.isoformat(), {"rows": rows})
+    hour = airnow.latest_hour(rows, -8.0)
+    assert hour is not None
+    cache.put(
+        "airnow.monitors",
+        args_hash({**CELL, "hour": hour.isoformat()}),
+        DAY.isoformat(),
+        {"hour": hour.isoformat(), "rows": airnow.parse_monitors(hourly, CELL)},
+    )
+    times = [f"{DAY.isoformat()}T{h:02d}:00" for h in range(24)]
+    for site in sample_points(route):
+        cache.put(
+            "open_meteo.air_quality",
+            args_hash(air_args(site.lat, site.lon, DAY)),
+            DAY.isoformat(),
+            {"hourly": {"time": times, "us_aqi": [30.0] * 24, "pm2_5": [5.0] * 24}},
+        )
+    segments = segment_route(route, way_ids=[1] * len(route.points))
+    start = START.replace(hour=10)
+    etas = [start + timedelta(seconds=15 * i) for i in range(len(route.points))]
+    return air_quality(route, segments, _ctx(tmp_path, cache), etas)
+
+
+def _summary(result: Any) -> dict[str, Any]:
+    return next(m.values for m in result.measurements if m.segment_id == ROUTE_SUMMARY_ID)
+
+
+def test_a_monitor_below_zero_is_clean_air_and_not_a_concentration(tmp_path: Any) -> None:
+    with SqliteCache() as cache:
+        result = _measure(tmp_path, cache, REPORTING_AREAS, HOURLY.replace('"4.2"', '"-1.2"'))
+    assert _summary(result)["max_observed_pm2_5_ug_m3"] == 0.0
+    assert result.measurements[0].values["observed_pm2_5_ug_m3"] == 0.0
+
+
+def test_a_category_without_a_number_reaches_the_summary_and_the_sheet(tmp_path: Any) -> None:
+    """A model's 30 stood alone at the top of a day the agency called Unhealthy."""
+    areas = REPORTING_AREAS.replace("PM2.5|50|Good", "PM2.5||Unhealthy")
+    with SqliteCache() as cache:
+        result = _measure(tmp_path, cache, areas, HOURLY)
+    summary = _summary(result)
+    assert summary["max_us_aqi"] == 30.0 and summary["source"] == MODEL
+    assert summary["worst_forecast_category"] == "Unhealthy"
+    line = next(c for c in result.coverage if c.kind == "aqi_forecast")
+    assert "Portland, OR: Unhealthy" in (line.reason or "")
+
+
+def test_the_forecast_and_the_reading_are_on_the_coverage_lines(tmp_path: Any) -> None:
+    with SqliteCache() as cache:
+        result = _measure(tmp_path, cache, REPORTING_AREAS, HOURLY)
+    said = " ".join(c.reason or "" for c in result.coverage)
+    assert "Portland, OR: AQI 50, Good" in said and "up to 4.2 ug/m3" in said

@@ -4,21 +4,22 @@ Optional. Its API answers only to a personal key and its terms forbid passing th
 it is asked only where `LONGRUN_PURPLEAIR_API_KEY` is set and `freeze-cassette` never records
 it (ADR 0075). One call covers the route's bounding box.
 
-A PurpleAir sensor counts particles by light and reads high, more so in humid air. The number
-reported is corrected the way EPA corrects it for its Fire and Smoke Map:
-`0.524 x cf_1 - 0.0862 x RH + 5.75` (Barkjohn et al. 2021, Atmos. Meas. Tech. 14, 4617).
+A PurpleAir sensor counts particles by light and reads high, more so in humid air, until heavy
+smoke, where it reads low. The number reported has EPA's extended US-wide correction: linear as
+in Barkjohn et al. 2021 (Atmos. Meas. Tech. 14, 4617) up to a raw 570, quadratic from 611, and
+a blend between (Barkjohn et al. 2022, Sensors 22, 9669, equations 1-3).
 """
 
 from __future__ import annotations
 
 import os
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
 from longrun.core.data.cache import COORD_PRECISION, fetch, peek
-from longrun.core.data.forecast import describe_failure
+from longrun.core.data.forecast import ask, describe_failure
 from longrun.core.geo.gpx import haversine_m
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -49,6 +50,9 @@ class Sensor(BaseModel):
 
 class PurpleAir(BaseModel):
     sensors: list[Sensor] = Field(default_factory=list)
+    #: When PurpleAir's data was as it is here, naive UTC. A recorded answer is replayed for the
+    #: plan's date however long ago it was asked, so the reading has to carry its own time.
+    read_at: datetime | None = None
     reason: str | None = None
 
     def near(self, lat: float, lon: float) -> Sensor | None:
@@ -59,8 +63,15 @@ class PurpleAir(BaseModel):
 
 
 def corrected(cf_1: float, humidity: float) -> float:
-    """EPA's US-wide correction. Never below zero, which its intercept can reach."""
-    return max(0.524 * cf_1 - 0.0862 * humidity + 5.75, 0.0)
+    """EPA's extended US-wide correction. Never below zero, which its RH term can reach."""
+    linear = 0.524 * cf_1 - 0.0862 * humidity + 5.75
+    if cf_1 < 570.0:
+        return max(linear, 0.0)
+    smoke = 4.21e-4 * cf_1**2 + 0.392 * cf_1 + 3.44
+    if cf_1 >= 611.0:
+        return smoke
+    weight = 0.0244 * cf_1 - 13.9
+    return weight * smoke + (1.0 - weight) * linear
 
 
 def sensors_args(route: Route) -> dict[str, Any]:
@@ -95,6 +106,16 @@ def parse_sensors(payload: dict[str, Any]) -> list[Sensor]:
     return out
 
 
+def _answer(payload: dict[str, Any]) -> PurpleAir:
+    sensors = parse_sensors(payload)
+    stamp = payload.get("data_time_stamp")
+    return PurpleAir(
+        sensors=sensors,
+        read_at=None if stamp is None else datetime.fromtimestamp(stamp, UTC).replace(tzinfo=None),
+        reason=None if sensors else "no sensor beside the route",
+    )
+
+
 def route_purpleair(route: Route, ctx: ScorerContext, day: date) -> PurpleAir:
     """Sensors beside a route now, or why they were not asked."""
     if not route.points:
@@ -105,23 +126,22 @@ def route_purpleair(route: Route, ctx: ScorerContext, day: date) -> PurpleAir:
         held = peek(ctx.cache, "purpleair.sensors", args, day)
         if held is None:
             return PurpleAir(reason=f"{KEY_ENV_VAR} is not set (https://develop.purpleair.com)")
-        return PurpleAir(sensors=parse_sensors(held))
+        return _answer(held)
 
-    def ask() -> Any:
+    def get() -> Any:
         import httpx
 
-        ctx.budget.spend_api_call()
         response = httpx.get(
             SENSORS_URL, params=args, headers={"X-API-Key": key}, timeout=HTTP_TIMEOUT_S
         )
-        response.raise_for_status()
-        return response.json()
+        return response.raise_for_status().json()
 
     try:
-        sensors = parse_sensors(fetch(ctx.cache, "purpleair.sensors", args, day, ask))
+        return _answer(
+            fetch(ctx.cache, "purpleair.sensors", args, day, lambda: ask(ctx, SENSORS_URL, get))
+        )
     except Exception as exc:
         return PurpleAir(reason=describe_failure(exc))
-    return PurpleAir(sensors=sensors, reason=None if sensors else "no sensor beside the route")
 
 
 __all__ = [

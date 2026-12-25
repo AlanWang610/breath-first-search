@@ -482,8 +482,8 @@ def sample_points(
 #: every later site by a street cost two calls a site to be told so (ADR 0090).
 SAME_PLACE_M = 1000.0
 
-#: Failures to answer at all, in one plan, after which a provider is not asked again. Five
-#: scorers ask for the forecast in every pass, and each would wait out the same timeout.
+#: Failures to answer at all, in one plan, after which a service with nothing standing behind
+#: it is not asked again. One that has another source behind it is asked once (`ask`).
 MAX_SILENCES = 2
 
 
@@ -517,23 +517,6 @@ def went_silent(exc: Exception) -> bool:
     if isinstance(exc, httpx.HTTPStatusError):
         return exc.response.status_code == 429 or exc.response.status_code >= 500
     return isinstance(exc, httpx.TransportError)
-
-
-def ask[T](ctx: ScorerContext, provider: str, call: Callable[[], T]) -> T:
-    """`call()`, unless `provider` has already gone silent `MAX_SILENCES` times this plan."""
-    failures, why = ctx.budget.silences.get(provider, (0, ""))
-    if failures >= MAX_SILENCES:
-        raise ProviderSilent(f"{provider} stopped answering during this plan ({why})")
-    try:
-        return call()
-    except Exception as exc:
-        if went_silent(exc):
-            ctx.budget.silences[provider] = (failures + 1, describe_failure(exc))
-        raise
-
-
-class ProviderSilent(RuntimeError):
-    """A provider not asked, because it had stopped answering. Its message is the reason."""
 
 
 # --- parsing ----------------------------------------------------------------
@@ -689,18 +672,32 @@ def _get_json(url: str, params: dict[str, Any] | None, headers: dict[str, str]) 
     return response.json()
 
 
-def _producer(ctx: ScorerContext, call: Callable[[], Any]) -> Callable[[], Any]:
-    """Wrap a real HTTP call so the budget is spent on it — and only on it.
+class ServiceDown(RuntimeError):
+    """A service that already hung or broke during this plan, and was not asked again."""
 
-    Spent inside the producer rather than around `fetch`, so a cache hit costs nothing.
-    Scope 6.4 caps external calls per plan, and a cassette replay is not an external call.
+
+def ask[T](ctx: ScorerContext, service: str, call: Callable[[], T], *, patience: int = 1) -> T:
+    """One external call, unless this service has already failed the plan (ADR 0075).
+
+    A timeout, a refused connection, a 5xx or a 429 is the service's state and not the
+    question's, so the next question would meet it too. Ten seconds each across a long route's
+    sites and five scorers is the whole latency budget, and what goes unscored at the end of it
+    is hazards and closures. Any other 4xx is about the question and stops nothing.
+
+    `patience` is how many such failures it takes: one where another source stands behind the
+    service, `MAX_SILENCES` where nothing does. Called inside `fetch`'s producer, so what the
+    cache holds is still served after the service has gone.
     """
-
-    def run() -> Any:
-        ctx.budget.spend_api_call()
+    failures, why = ctx.budget.silences.get(service, (0, ""))
+    if failures >= patience:
+        raise ServiceDown(why)
+    ctx.budget.spend_api_call()
+    try:
         return call()
-
-    return run
+    except Exception as exc:
+        if went_silent(exc):
+            ctx.budget.silences[service] = (failures + 1, describe_failure(exc))
+        raise
 
 
 #: Gridpoints already parsed, per cache - so per plan.
@@ -722,8 +719,10 @@ def _nws_site(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteForecast
         "nws.points",
         nws_points_args(site.lat, site.lon),
         STATIC_DAY,
-        _producer(
-            ctx, lambda: _get_json(f"{NWS_ROOT}/points/{site.lat},{site.lon}", None, headers)
+        lambda: ask(
+            ctx,
+            NWS_ROOT,
+            lambda: _get_json(f"{NWS_ROOT}/points/{site.lat},{site.lon}", None, headers),
         ),
     )
     properties = (grid or {}).get("properties") or {}
@@ -737,8 +736,9 @@ def _nws_site(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteForecast
         "nws.gridpoints",
         nws_grid_args(office, grid_x, grid_y),
         day,
-        _producer(
+        lambda: ask(
             ctx,
+            NWS_ROOT,
             lambda: _get_json(f"{NWS_ROOT}/gridpoints/{office}/{grid_x},{grid_y}", None, headers),
         ),
     )
@@ -808,10 +808,15 @@ def _open_meteo_site(site: ForecastSite, ctx: ScorerContext, days: Sequence[date
         query = {**args, "hourly": ",".join(OPEN_METEO_FIELDS)}
 
         def call(root: str = root, query: dict[str, Any] = query) -> Any:
-            return _open_meteo_fetch(root, query)
+            return ask(
+                ctx,
+                OPEN_METEO_ROOT,
+                lambda: _open_meteo_fetch(root, query),
+                patience=MAX_SILENCES,
+            )
 
         try:
-            payload = fetch(ctx.cache, "open_meteo.forecast", args, day, _producer(ctx, call))
+            payload = fetch(ctx.cache, "open_meteo.forecast", args, day, call)
         except BudgetExceeded:
             raise
         except Exception as exc:  # one day missing does not take the others with it
@@ -836,7 +841,7 @@ def describe_failure(exc: Exception) -> str:
         return "not in the cassette"
     if isinstance(exc, BudgetExceeded):
         return "external API budget exhausted"
-    if isinstance(exc, ProviderSilent):
+    if isinstance(exc, ServiceDown):
         return str(exc)
     status = getattr(getattr(exc, "response", None), "status_code", None)
     if status is not None:
@@ -935,8 +940,8 @@ def route_forecast(
     if etas and offset is not None:
         window = (to_utc(min(etas), offset), to_utc(max(etas), offset))
     providers: tuple[Callable[[ForecastSite], SiteForecast], ...] = (
-        lambda site: ask(ctx, "nws", lambda: _nws_site(site, ctx, day)),
-        lambda site: ask(ctx, "open_meteo", lambda: _open_meteo_site(site, ctx, days)),
+        lambda site: _nws_site(site, ctx, day),
+        lambda site: _open_meteo_site(site, ctx, days),
     )
     results: list[SiteForecast] = []
     exhausted = False
@@ -999,9 +1004,11 @@ __all__ = [
     "ForecastSite",
     "HourlyPoint",
     "RouteForecast",
+    "ServiceDown",
     "SiteForecast",
     "OPEN_METEO_FIELDS",
     "as_naive_utc",
+    "ask",
     "describe_failure",
     "expand_intervals",
     "nws_grid_args",
@@ -1012,9 +1019,8 @@ __all__ = [
     "parse_open_meteo",
     "route_forecast",
     "route_offset",
-    "ProviderSilent",
+    "MAX_SILENCES",
     "SAME_PLACE_M",
-    "ask",
     "sample_points",
     "sites_for",
     "to_utc",

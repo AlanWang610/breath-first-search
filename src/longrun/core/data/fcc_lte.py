@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from longrun.core.data.cache import STATIC_DAY, fetch
-from longrun.core.data.forecast import DEFAULT_USER_AGENT, describe_failure
+from longrun.core.data.forecast import DEFAULT_USER_AGENT, ask, describe_failure
 from longrun.core.data.tiles import MAX_LATITUDE
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -114,16 +114,18 @@ def unpack(mask: str) -> np.ndarray:
 def _fetch_tile(service: str, x: int, y: int, ctx: ScorerContext) -> dict[str, Any]:
     import httpx
 
-    ctx.budget.spend_api_call()
-    response = httpx.get(
-        f"{TILE_ROOT}/{service}/MapServer/tile/{ZOOM}/{y}/{x}",
-        headers={"User-Agent": DEFAULT_USER_AGENT},
-        timeout=HTTP_TIMEOUT_S,
-    )
+    def get() -> httpx.Response:
+        response = httpx.get(
+            f"{TILE_ROOT}/{service}/MapServer/tile/{ZOOM}/{y}/{x}",
+            headers={"User-Agent": DEFAULT_USER_AGENT},
+            timeout=HTTP_TIMEOUT_S,
+        )
+        return response if response.status_code == 404 else response.raise_for_status()
+
+    response = ask(ctx, TILE_ROOT, get)
     if response.status_code == 404:
         # The service draws no tile where a carrier has nothing for a long way round.
         return {"status": 404}
-    response.raise_for_status()
     if not response.content.startswith(b"\x89PNG"):
         raise ValueError(f"expected a PNG from {service}")
     return {"status": 200, "mask": pack(response.content)}
@@ -139,11 +141,11 @@ def route_lte(route: Route, ctx: ScorerContext) -> LteCoverage:
         for x, y in sorted({(x, y) for x, y, _, _ in pixels}):
             args = {"service": service, "z": ZOOM, "x": x, "y": y}
 
-            def ask(x: int = x, y: int = y, service: str = service) -> dict[str, Any]:
+            def tile_at(x: int = x, y: int = y, service: str = service) -> dict[str, Any]:
                 return _fetch_tile(service, x, y, ctx)
 
             try:
-                payload = fetch(ctx.cache, "fcc_lte.tile", args, STATIC_DAY, ask)
+                payload = fetch(ctx.cache, "fcc_lte.tile", args, STATIC_DAY, tile_at)
                 if payload["status"] == 404:
                     tiles[x, y] = False
                 else:
