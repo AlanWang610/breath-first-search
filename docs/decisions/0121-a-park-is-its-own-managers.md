@@ -70,7 +70,7 @@ the page.
 **A candidate found before this** waits for a person under its class, and no page may be adopted for
 one. `pages show`, `adopt` and `refuse` look up who runs the park, by its name and box, and file it under
 that manager where PAD-US has exactly one. The file is not written and nothing is decided. Where there
-are several, or none is named, the id stays and the command says why. It needs the region to be loaded
+are several, none is named, or no park there has that name, the id stays and the command says why. It needs the region to be loaded
 with its managers' names.
 
 **Loading.** The column is added to the table by the next load of any region, and each region's names
