@@ -65,6 +65,14 @@ MEET_REACH_M = 400.0
 #: because a large car park's centroid is properly inside it and away from the road.
 ROAD_REACH_M = 150.0
 
+#: One meet point is offered per this much of the route. A crew drives on by kilometres and not
+#: by car parks: 82 km down the San Francisco peninsula passes 5,996 of them, which was one
+#: drive asked for through 5,996 places and a course with as many entries (ADR 0090).
+MEET_EVERY_M = 1000.0
+
+#: And never fewer stretches than this, so that a short run still has a choice.
+MEET_STRETCHES = 12
+
 #: Prefix for a meet point's measurement id, following `ROUTE_SUMMARY_ID`'s precedent that
 #: a `segment_id` may name something that is not a segment.
 #:
@@ -76,6 +84,9 @@ MEET_PREFIX = "meet#"
 #: Legs asked for one at a time after the whole tour fails, which one unreachable car park is
 #: enough to make it do. Each is a request, so a city's two hundred are not all asked.
 MAX_SINGLE_LEGS = 20
+
+#: What a car park with no name is called.
+UNNAMED = "unnamed parking"
 
 #: Confidence for a meet point whose road access could not be checked.
 NO_ROADS_CONFIDENCE = 0.5
@@ -143,7 +154,7 @@ def crew_points(
                 "cum_dist_m": round(cum_m, 1),
                 "offset_m": round(offset_m, 1),
                 "road_m": None if road_m is None else round(road_m, 1),
-                "name": str(tags.get("name") or "unnamed parking"),
+                "name": str(tags.get("name") or UNNAMED),
                 "eta": eta_at(route, etas, cum_m) if etas else None,
                 # Kept so the waypoint can carry the true position. The measurement below
                 # keeps only `cum_dist_m`, from which a coordinate is recoverable only by
@@ -161,6 +172,8 @@ def crew_points(
     # A city start has several car parks projecting to 0.0 km along the route; distance
     # alone cannot tell them apart, and the order has to be the same on every run.
     found.sort(key=lambda item: (item["cum_dist_m"], item["offset_m"], item["name"]))
+    in_reach = found
+    found = _one_a_stretch(in_reach, route.length_m)
     legs, no_drive = _drive_legs(ctx, found)
     previous: float | None = None
     for index, item in enumerate(found):
@@ -214,9 +227,10 @@ def crew_points(
             segment_id=ROUTE_SUMMARY_ID,
             values={
                 "meet_points": len(found),
+                "car_parks_in_reach": len(in_reach),
                 "reach_m": MEET_REACH_M,
                 "road_access_checked": roads is not None,
-                "largest_gap_m": _largest_gap(route, found),
+                "largest_gap_m": _largest_gap(route, in_reach),
             },
             confidence=1.0,
         )
@@ -251,6 +265,23 @@ def crew_points(
             CoverageEntry(source="router", kind="crew_drive_time", checked=False, reason=no_drive)
         )
     return result
+
+
+def _one_a_stretch(found: list[dict[str, Any]], length_m: float) -> list[dict[str, Any]]:
+    """The best car park of each stretch: one with a name a driver can look up, then the one
+    nearest the line. The gaps are measured over all of them."""
+    stretch_m = max(min(MEET_EVERY_M, length_m / MEET_STRETCHES), 1.0)
+    best: dict[int, dict[str, Any]] = {}
+    for item in found:
+        stretch = int(item["cum_dist_m"] // stretch_m)
+        held = best.get(stretch)
+        if held is None or _worth(item) < _worth(held):
+            best[stretch] = item
+    return list(best.values())
+
+
+def _worth(item: dict[str, Any]) -> tuple[bool, float]:
+    return item["name"] == UNNAMED, float(item["offset_m"])
 
 
 def _drive_legs(

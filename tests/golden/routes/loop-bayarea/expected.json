@@ -152,10 +152,10 @@
       "vintage": null
     },
     {
-      "checked": false,
+      "checked": true,
       "jurisdiction": null,
       "kind": "warnings",
-      "reason": "not in the cassette",
+      "reason": null,
       "source": "nws_alerts",
       "tier": null,
       "vintage": null
@@ -493,7 +493,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "b8fdfff09a1378ad2e320212c879331dbab05ffa9aebe337a4277cf95b1cc9c3",
+  "measurements_sha256": "aed3b681c090eac914c6a902842debd94c650ccd70ad9877d145950bca5b94d1",
   "pacing": {
     "duration_s": 2838.3,
     "finish": "2026-09-15T08:47:18"
@@ -971,15 +971,16 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 110,
+      "measured_segments": 6,
       "summary": {
+        "car_parks_in_reach": 109,
         "largest_gap_m": 4725.5,
-        "meet_points": 109,
+        "meet_points": 5,
         "reach_m": 400.0,
         "road_access_checked": true
       },
       "waypoints": {
-        "crew": 109
+        "crew": 5
       },
       "worst": []
     },
@@ -1027,8 +1028,8 @@
       "measured_segments": 139,
       "summary": {
         "hazards": 0,
-        "sources_checked": 1,
-        "sources_missing": 5
+        "sources_checked": 2,
+        "sources_missing": 4
       },
       "waypoints": {},
       "worst": []
@@ -1377,18 +1378,18 @@
   "waypoints": {
     "by_kind": {
       "bailout": 6,
-      "crew": 109,
+      "crew": 5,
       "food": 252,
       "toilet": 11,
       "water": 4
     },
     "by_scorer": {
       "bailouts": 6,
-      "crew_points": 109,
+      "crew_points": 5,
       "resupply_schedule": 210,
       "services_along": 57
     },
     "max_offset_m": 422.4,
-    "total": 382
+    "total": 278
   }
 }

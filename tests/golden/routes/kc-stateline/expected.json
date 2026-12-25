@@ -493,7 +493,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "9105fb1e7b58d6fab3225540f23773936fb043988e7b1ba78d08f06b2006c91c",
+  "measurements_sha256": "5aae0b6bb3304ffb90bf71ac735c6779bdb70d0ef17512d324624bf2afa0b1d8",
   "pacing": {
     "duration_s": 1170.3,
     "finish": "2026-09-15T08:19:30"
@@ -639,15 +639,16 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 113,
+      "measured_segments": 9,
       "summary": {
+        "car_parks_in_reach": 112,
         "largest_gap_m": 1028.0,
-        "meet_points": 112,
+        "meet_points": 8,
         "reach_m": 400.0,
         "road_access_checked": true
       },
       "waypoints": {
-        "crew": 112
+        "crew": 8
       },
       "worst": []
     },
@@ -1067,16 +1068,16 @@
   ],
   "waypoints": {
     "by_kind": {
-      "crew": 112,
+      "crew": 8,
       "food": 33,
       "water": 1
     },
     "by_scorer": {
-      "crew_points": 112,
+      "crew_points": 8,
       "resupply_schedule": 27,
       "services_along": 7
     },
-    "max_offset_m": 386.6,
-    "total": 146
+    "max_offset_m": 305.1,
+    "total": 42
   }
 }

@@ -475,7 +475,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "4886d15eb50571d4d08cb39a7d6e7a1d590a2e612cdcb8b97e5175dc54076352",
+  "measurements_sha256": "7cffd88d459fe212bb8b4f5199aac37478caecd15efe8afde9fc7b0c8c68149f",
   "pacing": {
     "duration_s": 1698.2,
     "finish": "2026-09-12T07:28:18"
@@ -853,6 +853,7 @@
       "mean_confidence": 1.0,
       "measured_segments": 1,
       "summary": {
+        "car_parks_in_reach": 0,
         "largest_gap_m": 3954.0,
         "meet_points": 0,
         "reach_m": 400.0,
