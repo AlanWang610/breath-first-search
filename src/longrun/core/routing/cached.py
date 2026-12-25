@@ -112,6 +112,12 @@ def _rounded(waypoints: list[LatLon]) -> list[list[float]]:
 #: What a request is given to answer when the plan's time is all but gone.
 LEAST_WAIT_S = 5.0
 
+#: How long the line itself is waited for, and the most of what is left it may use. Every other
+#: request improves a plan and this one is the plan: the same 80 km search over a 9-county graph
+#: answered in 3 s and in 42 s on one afternoon, and giving up at thirty lost the plan.
+LINE_WAIT_S = 75.0
+LINE_SHARE = 0.5
+
 
 class _Unmatched(Exception):
     """A match that named no way: a server that was down or slow, and never a recording.
@@ -154,7 +160,8 @@ class CachedRouter:
         body = route_body(
             waypoints, profile, avoid_polygons, custom_model, details=(WAY_ID_DETAIL,)
         )
-        paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))
+        wait_s = max(TIMEOUT_S, min(LINE_WAIT_S, LINE_SHARE * self.budget.time_left_s))
+        paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints, wait_s))
         return path_to_route(paths[0], route_id="generated")
 
     def route_cues(
@@ -310,7 +317,7 @@ class CachedRouter:
 
     # -- the one door ----------------------------------------------------------
 
-    def _charge(self) -> None:
+    def _charge(self, wait_s: float = TIMEOUT_S) -> None:
         """One request spent, and given no longer to answer than the plan has left.
 
         A line that leaves the network can keep a match busy past any limit, and the turns are
@@ -319,11 +326,13 @@ class CachedRouter:
         """
         self.budget.spend_api_call()
         if hasattr(self.inner, "timeout_s"):
-            self.inner.timeout_s = min(TIMEOUT_S, max(LEAST_WAIT_S, self.budget.time_left_s))
+            self.inner.timeout_s = min(wait_s, max(LEAST_WAIT_S, self.budget.time_left_s))
 
-    def inner_paths(self, body: dict[str, Any], waypoints: list[LatLon]) -> list[dict[str, Any]]:
+    def inner_paths(
+        self, body: dict[str, Any], waypoints: list[LatLon], wait_s: float = TIMEOUT_S
+    ) -> list[dict[str, Any]]:
         """Charge the budget, then ask. Spent inside the producer, so a hit is free."""
-        self._charge()
+        self._charge(wait_s)
         paths = self.inner.paths(body, waypoints)
         return list(paths)
 

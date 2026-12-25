@@ -20,9 +20,15 @@ import pytest
 from longrun.core.data.cache import CacheMiss, SqliteCache, args_hash
 from longrun.core.models.context import Budget
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
-from longrun.core.routing.base import NoRouteError, RouterUnavailable
-from longrun.core.routing.cached import LEAST_WAIT_S, ROUTE_TOOL, CachedRouter, route_args
-from longrun.core.routing.graphhopper import route_body
+from longrun.core.routing.base import NoRouteError, RouterTooSlow, RouterUnavailable
+from longrun.core.routing.cached import (
+    LEAST_WAIT_S,
+    LINE_WAIT_S,
+    ROUTE_TOOL,
+    CachedRouter,
+    route_args,
+)
+from longrun.core.routing.graphhopper import GraphHopperRouter, route_body
 
 FERRY = LatLon(lat=37.7955, lon=-122.3937)
 DEYOUNG = LatLon(lat=37.7715, lon=-122.4686)
@@ -362,3 +368,49 @@ def test_a_router_is_waited_for_no_longer_than_the_plan_has_left(cache: Any) -> 
     spent.started_at -= 170.0
     CachedRouter(late, cache, spent, graph="b").map_match(_track())
     assert LEAST_WAIT_S <= late.timeout_s <= 10.0
+
+
+def test_the_line_itself_is_waited_for_longer_than_what_improves_it(cache: Any) -> None:
+    """The one request a plan cannot do without: 80 km over a wide graph took 42 s under load."""
+
+    class _Slow(FakeEngine):
+        timeout_s = 30.0
+
+    engine = _Slow()
+    router = CachedRouter(engine, cache, Budget(latency_budget_s=180.0), graph="a")
+    router.route([FERRY, DEYOUNG])
+    assert engine.timeout_s == LINE_WAIT_S
+    router.alternatives(_track(), k=2)
+    assert engine.timeout_s == 30.0
+
+
+class _Answer:
+    status_code = 400
+    text = ""
+
+    def json(self) -> dict[str, Any]:
+        return {"message": "Connection between locations not found"}
+
+
+@pytest.mark.parametrize(
+    ("took_s", "error"), [(0.5, NoRouteError), (12.0, RouterTooSlow)], ids=["no path", "cut off"]
+)
+def test_a_search_cut_off_at_its_limit_is_not_read_as_no_route(
+    took_s: float, error: type[Exception], monkeypatch: pytest.MonkeyPatch, cache: Any
+) -> None:
+    """GraphHopper answers both in the same words, and only one of them may be recorded."""
+    clock = iter([0.0, took_s])
+    sent: list[dict[str, Any]] = []
+
+    def post(url: str, *, json: dict[str, Any], timeout: float) -> _Answer:
+        sent.append({**json, "waited": timeout})
+        return _Answer()
+
+    monkeypatch.setattr("httpx.post", post)
+    monkeypatch.setattr("longrun.core.routing.graphhopper.time.monotonic", lambda: next(clock))
+    body = route_body([FERRY, DEYOUNG])
+    with pytest.raises(error):
+        GraphHopperRouter("http://router.invalid", timeout_s=10.0).paths(body, [FERRY, DEYOUNG])
+    # The server stops when nobody is waiting, and the question it is keyed on is unchanged.
+    assert sent[0]["timeout_ms"] == 10_000 and sent[0]["waited"] > 10.0
+    assert "timeout_ms" not in body

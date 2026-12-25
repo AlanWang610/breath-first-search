@@ -31,6 +31,7 @@ than fails.
 from __future__ import annotations
 
 import re
+import time
 from bisect import bisect_right
 from typing import TYPE_CHECKING, Any
 
@@ -38,7 +39,12 @@ from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.gpx import DEFAULT_DEDUPE_M, cumulative_after_normalize, densify, normalize
 from longrun.core.models.geometry import LatLon, Route, RoutePoint, RouteSource
 from longrun.core.models.routing import NOT_REQUESTED, NOT_RETURNED, Cue, CueSheet, flag_ambiguity
-from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavailable
+from longrun.core.routing.base import (
+    CostingModel,
+    NoRouteError,
+    RouterTooSlow,
+    RouterUnavailable,
+)
 from longrun.core.routing.custom_model import (
     COLLECTOR_ROAD_CLASSES,
     PATH_ROAD_CLASSES,
@@ -58,6 +64,9 @@ URL_ENV_VAR = "LONGRUN_GRAPHHOPPER_URL"
 #: Seconds. A pedestrian route across a region is well under a second; this is the budget
 #: for a server that is starting up or swapping, not for the routing itself.
 TIMEOUT_S = 30.0
+
+#: How much longer than its limit the server has to send what it found.
+ANSWER_GRACE_S = 2.0
 
 #: GraphHopper's own profile names, as `deploy/graphhopper/config-bayarea-lts.yml` defines
 #: them. `car` exists for `crew_points`' drive times (scope 7.7), not for runners.
@@ -591,12 +600,27 @@ class GraphHopperRouter:
         """
         import httpx
 
+        # The server is told the limit too. Without it a search nobody is waiting for any more
+        # goes on at full tilt: one abandoned set of alternatives over 80 km kept the graph
+        # busy for minutes, and every later request timed out behind it (ADR 0090). It goes in
+        # here and not in `route_body`, whose contents are what a recording is keyed on.
+        limit_s = self.timeout_s
+        sent = {**body, "timeout_ms": int(limit_s * 1000)}
+        too_slow = f"GraphHopper at {self.url} did not finish within {limit_s:.0f} s"
+        begun = time.monotonic()
         try:
-            response = httpx.post(f"{self.url}/route", json=body, timeout=self.timeout_s)
+            response = httpx.post(f"{self.url}/route", json=sent, timeout=limit_s + ANSWER_GRACE_S)
+        except httpx.ReadTimeout as exc:
+            raise RouterTooSlow(too_slow) from exc
         except httpx.HTTPError as exc:
             raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
 
         if response.status_code >= 400:
+            # A search cut off at its limit answers "Connection between locations not found",
+            # word for word what it says of two points with no path between them. Recorded as
+            # that, it would be believed for as long as the graph lasts.
+            if time.monotonic() - begun >= limit_s:
+                raise RouterTooSlow(too_slow)
             raise _routing_error(response, waypoints)
         paths = response.json().get("paths") or []
         if not paths:

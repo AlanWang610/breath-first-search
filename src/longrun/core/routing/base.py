@@ -37,6 +37,13 @@ class RouterUnavailable(RoutingError):
     """
 
 
+class RouterTooSlow(RouterUnavailable):
+    """The router is there and did not finish in the time it was given.
+
+    Worth telling apart from an outage: a smaller question may well be answered.
+    """
+
+
 class NoRouteError(RoutingError):
     """No path exists between two points, reported usefully (scope 6.4)."""
 

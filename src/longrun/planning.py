@@ -844,6 +844,13 @@ def run_plan(
                 lines = []
                 outcome.plan.manifest.degradation.append(f"no alternatives were drawn: {exc}")
                 report(outcome.plan.manifest.degradation[-1])
+            else:
+                # An empty answer is also what a refusal looks like: with via points, or over
+                # 80 km of a busy graph, the search for alternatives does not finish.
+                if len(lines) < alternatives:
+                    note = f"the router offered {len(lines)} of {alternatives} alternatives"
+                    outcome.plan.manifest.degradation.append(note)
+                    report(note)
             for candidate in lines[:alternatives]:
                 others.append(
                     plan_route(
