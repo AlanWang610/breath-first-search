@@ -170,7 +170,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.1 Weight by position not in the router | met | `core/plan/weighting.py`, used by the loop only |
 | 7.1 Tuning on pairs and known roads | person | `longrun tune` fits; saving is the runner's (ADR 0051) |
 | 7.1 Acceptance metrics | met | on every sheet; `longrun metrics --router` adds the detour ratio (CLI) |
-| 7.2 `segment_hostility` | met | MCP; volume, class, speed surveys (2,034 ways), notes and known roads. Posted speed: **regions** |
+| 7.2 `segment_hostility` | met | MCP; volume, class, speed surveys (2,034 ways), notes and known roads. Posted speed: **regions**. On a supplied line a hard flag is checked against the router's match, as `legality` is |
 | 7.2 `crossings` | waits: out | answers; misses a crossing of a road the route also runs along, fixed in task 50 |
 | 7.2 `stop_density` | met | MCP |
 | 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person |
@@ -339,9 +339,16 @@ Steps 1 to 5 wait for **regions**, whose `results/8.md` has the runs. `region-st
   | simplified to 2 m | 53% to 67% | | |
 
   The Ozarks, where the next road is far off, is 97% to 100% throughout, on the one line tried there.
-* **A noisy watch was called a trespass.** 72 of 104 legal runs, at 10 m and 4 m of noise in all six regions, had
-  a hard legality flag; now 4 do. Runs along private roads and motorways are still hard, 132 of 132. Along
-  `foot=no` roads it is 39 of 56: the other 17 had a permitted path within 8 m, and are said to be unverified.
+* **A noisy watch was called a trespass.** 62 of 84 legal runs, at 10 m and 4 m of noise in all six regions, had a
+  hard legality flag; now 1 does. A real trespass can come back "not verified" instead of hard: a review's own
+  tracks kept 120 of 131 runs along private and `access=no` ways hard, 56 of 56 along motorways and 39 of 58 along
+  `foot=no`, which mostly has a path right beside it. Noise in a tunnel or on a deck does it too. Every one is
+  said, on every surface, and check 5 does not pass (ADR 0096).
+* **And was put on the avenue beside its street.** 79 of those 84 had a hard traffic flag where there
+  was no such road, and it moves the line. Traffic is now asked the same way: 22 do, false hard length fell from
+  17.9 to 4.6 km, and 41 of 46 runs along an LTS 4 street are still flagged, the others not verified. Of 29 legal
+  lines repaired whole, 22 were moved for traffic before and 7 are now; what all moves added fell from 12.5 to
+  3.9 km.
 * `route`, `alternatives`, `map_match` and `cue_sheet` asked the Bay Area's router whatever the city.
 * Asking for alternatives to a loop lost the plan.
 * The rows marked "new here" above.
