@@ -21,6 +21,8 @@ from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, SqliteCache, ar
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.data.forecast import (
     DEFAULT_USER_AGENT,
+    MAX_SILENCES,
+    SAME_PLACE_M,
     USER_AGENT_ENV_VAR,
     ForecastSite,
     HourlyPoint,
@@ -34,6 +36,7 @@ from longrun.core.data.forecast import (
     parse_open_meteo,
     route_forecast,
     sample_points,
+    sites_for,
     to_utc,
     user_agent,
     utc_days,
@@ -658,3 +661,84 @@ class TestTheArchiveFallback:
         with pytest.raises(RuntimeError):
             module._open_meteo_fetch(module.OPEN_METEO_ARCHIVE_ROOT, self.QUERY)
         assert calls == [module.OPEN_METEO_ARCHIVE_ROOT]
+
+
+# --- a second line over the same ground (ADR 0090) ---------------------------
+
+
+def test_a_line_moved_by_a_street_asks_about_the_places_already_asked(tmp_path: Any) -> None:
+    """A detour shifts every later site a little. Each used to be two new calls."""
+    route = _route(points=40)
+    moved = route.model_copy(
+        update={
+            "points": [p.model_copy(update={"lat": p.lat + 0.004}) for p in route.points]
+        }  # about 440 m north
+    )
+    far = route.model_copy(
+        update={"points": [p.model_copy(update={"lat": p.lat + 0.02}) for p in route.points]}
+    )
+    with SqliteCache() as cache:
+        ctx = _ctx(tmp_path, cache)
+        first = sites_for(route, ctx, "forecast", spacing_m=5000.0, max_points=24)
+        second = sites_for(moved, ctx, "forecast", spacing_m=5000.0, max_points=24)
+        third = sites_for(far, ctx, "forecast", spacing_m=5000.0, max_points=24)
+        elsewhere = sites_for(moved, ctx, "air", spacing_m=5000.0, max_points=24)
+
+    assert SAME_PLACE_M >= 440.0
+    assert first == sample_points(route, spacing_m=5000.0)
+    assert [(s.lat, s.lon) for s in second] == [(s.lat, s.lon) for s in first]
+    assert [s.cum_dist_m for s in second] == [s.cum_dist_m for s in first]
+    assert third == sample_points(far, spacing_m=5000.0)
+    # Another provider was never asked there, so it is asked where the line now goes.
+    assert elsewhere == sample_points(moved, spacing_m=5000.0)
+
+
+def test_a_provider_that_stops_answering_is_not_waited_for_at_every_site(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NWS timing out cost ten seconds a site, in each of five scorers, in every pass."""
+    import httpx
+
+    asked: list[str] = []
+
+    def get(url: str, params: Any, headers: Any) -> Any:
+        asked.append(url)
+        if "weather.gov" in url:
+            raise httpx.ReadTimeout("slow")
+        return {"hourly": {"time": ["2026-09-12T19:00"], "temperature_2m": [20.0]}}
+
+    monkeypatch.setattr("longrun.core.data.forecast._get_json", get)
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "test agent")
+    route = _route(points=60)
+    with SqliteCache() as cache:
+        ctx = _ctx(tmp_path, cache)
+        forecast = route_forecast(route, ctx, DAY)
+        route_forecast(route, ctx, DAY)
+
+    assert len(forecast.sites) > MAX_SILENCES
+    assert sum("weather.gov" in url for url in asked) == MAX_SILENCES
+    # The second source still answered for every site.
+    assert forecast.providers == {"open-meteo": len(forecast.sites)}
+
+
+def test_a_provider_with_nothing_for_one_place_is_still_asked_about_the_next(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 404 is an answer: this point is outside its area. The next may not be."""
+    import httpx
+
+    asked: list[str] = []
+
+    def get(url: str, params: Any, headers: Any) -> Any:
+        asked.append(url)
+        request = httpx.Request("GET", url)
+        raise httpx.HTTPStatusError(
+            "no", request=request, response=httpx.Response(404, request=request)
+        )
+
+    monkeypatch.setattr("longrun.core.data.forecast._get_json", get)
+    monkeypatch.setenv(USER_AGENT_ENV_VAR, "test agent")
+    with SqliteCache() as cache:
+        forecast = route_forecast(_route(points=60), _ctx(tmp_path, cache), DAY)
+
+    assert sum("weather.gov" in url for url in asked) == len(forecast.sites)

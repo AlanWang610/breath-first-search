@@ -563,7 +563,7 @@
       }
     ]
   },
-  "measurements_sha256": "59001bacd006b404e7f8f65af24f80787124b62d7a8bcc8252d10d9fac463f73",
+  "measurements_sha256": "49347c745345a9838e7dcfc84196bb61803cd37e0867d2c579aec4e194fbbe6f",
   "pacing": {
     "duration_s": 8219.8,
     "finish": "2026-12-26T09:16:59"
@@ -1407,7 +1407,7 @@
         "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
         "max_wbgt_c": 5.368,
-        "mean_wbgt_c": 1.691,
+        "mean_wbgt_c": 1.609,
         "segments_above_soft": 0,
         "soft_threshold_c": 26.0
       },
@@ -1659,7 +1659,7 @@
       "mean_confidence": 0.5,
       "measured_segments": 245,
       "summary": {
-        "energy_j_m2": 481344.037,
+        "energy_j_m2": 481856.891,
         "mean_sky_view_factor": 0.998,
         "peak_irradiance_w_m2": 199.864,
         "raycast_rung": "full",

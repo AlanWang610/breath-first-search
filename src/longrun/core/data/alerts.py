@@ -29,7 +29,9 @@ from longrun.core.data.forecast import (
     NWS_ROOT,
     USER_AGENT_ENV_VAR,
     ForecastSite,
-    sample_points,
+    ProviderSilent,
+    ask,
+    sites_for,
     user_agent,
 )
 from longrun.core.models.context import BudgetExceeded
@@ -176,6 +178,8 @@ def _describe(exc: Exception) -> str:
         return "not in the cassette"
     if isinstance(exc, BudgetExceeded):
         return "API call budget exhausted"
+    if isinstance(exc, ProviderSilent):
+        return str(exc)
     return f"{type(exc).__name__}"
 
 
@@ -195,7 +199,7 @@ def _site_alerts(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteAlert
         return _get_json(f"{NWS_ROOT}/alerts", args, headers)
 
     try:
-        payload = fetch(ctx.cache, "nws.alerts", args, day, produce)
+        payload = ask(ctx, "nws_alerts", lambda: fetch(ctx.cache, "nws.alerts", args, day, produce))
     except Exception as exc:  # noqa: BLE001 - one site's failure is not the route's
         return SiteAlerts(site=site, reason=_describe(exc))
     return SiteAlerts(site=site, alerts=parse_alerts(payload))
@@ -221,7 +225,7 @@ def route_alerts(
     if result.beyond_horizon:
         return result
 
-    for site in sample_points(route, spacing_m=spacing_m, max_points=max_points):
+    for site in sites_for(route, ctx, "alerts", spacing_m=spacing_m, max_points=max_points):
         result.sites.append(_site_alerts(site, ctx, day))
     return result
 

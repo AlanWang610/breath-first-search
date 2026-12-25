@@ -99,6 +99,9 @@ def check_4_elevation_sane(elevations: list[float | None] | None) -> CheckResult
     """Elevation consistent with the DEM: no interpolation artifacts, no spikes."""
     if elevations is None:
         return _skip(4, "elevation_sane", "no elevation sampled")
+    if elevations and all(each is None for each in elevations):
+        # Nothing to be insane is not sane: a line off the edge of its terrain passed this.
+        return _skip(4, "elevation_sane", "the terrain model covers none of the route")
     offenders = []
     for i in range(1, len(elevations) - 1):
         prev, cur, nxt = elevations[i - 1], elevations[i], elevations[i + 1]

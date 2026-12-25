@@ -99,6 +99,10 @@ SAME_LINE_EVERY_M = 25.0
 #: How near the line one of the runner's own points must be for the line to be through it.
 THROUGH_M = 150.0
 
+#: Seconds of the plan's clock that no detour may use: the cue sheet, the checks, the files,
+#: and the second or two a busy machine takes to start (ADR 0090).
+WRITE_UP_S = 15.0
+
 #: Extra rounds a failing verification may ask for (scope 8.1 step 9).
 MAX_VERIFY_ROUNDS = 2
 
@@ -445,7 +449,7 @@ class _Search:
     def passes_left(self, budget: Budget) -> int:
         if self.pass_s <= 0 or budget.time_left_s == float("inf"):
             return MAX_TRIES
-        return int(budget.time_left_s / (1.3 * self.pass_s))
+        return int(max(0.0, budget.time_left_s - WRITE_UP_S) / (1.3 * self.pass_s))
 
 
 # --- the steps ---------------------------------------------------------------
@@ -977,20 +981,19 @@ def _arbitrate(
     before = _failed_checks(scored)
     for index, candidate in enumerate(candidates):
         label = f"alternative {index + 1}"
-        # `original=pad.route` is what lets check 10 mean anything: a candidate is a
-        # proposal to move the line, and a lock says which parts of it may not move.
-        pass_result = score_once(
+        pass_result = _score_detour(
             candidate,
-            _with_locks(request, pad),
+            pad,
+            request,
             ctx,
             start_at=start_at,
             router=router,
             manifest=manifest,
-            original=pad.route,
+            standing=scored,
         )
         # Scope 7.9: a line that fails a check this one passes is not an improvement, and
         # one whose scorers ran out of time or calls only *looks* clean.
-        if _failed_checks(pass_result) - before or _half_scored(scored, pass_result, ctx):
+        if pass_result is None or _failed_checks(pass_result) - before:
             continue
         scoredby[label] = pass_result
         field.append(
@@ -1051,6 +1054,47 @@ def _adopt(pad: Scratchpad, scored: ScoredRoute) -> None:
     pad.coverage = scored.coverage
     for result in scored.results:
         pad.put_result(result)
+
+
+def _score_detour(
+    candidate: Route,
+    pad: Scratchpad,
+    request: PlanRequest,
+    ctx: ScorerContext,
+    *,
+    start_at: datetime,
+    router: Router | None,
+    manifest: Manifest,
+    standing: ScoredRoute,
+) -> ScoredRoute | None:
+    """One detour's scoring, or `None` when time or calls ran out before it was finished.
+
+    Under a deadline `WRITE_UP_S` short of the plan's own, because half a detour is worth
+    nothing and the plan it would have improved still has to be written. What the cut says
+    is about the detour, so the sheet does not claim the kept line went unscored.
+
+    `original=pad.route` is what lets check 10 mean anything: a candidate is a proposal to
+    move the line, and a lock says which parts of it may not move.
+    """
+    noted = len(manifest.degradation)
+    ctx.budget.reserve_s = WRITE_UP_S
+    try:
+        scored = score_once(
+            candidate,
+            _with_locks(request, pad),
+            ctx,
+            start_at=start_at,
+            router=router,
+            manifest=manifest,
+            original=pad.route,
+        )
+        if not _half_scored(standing, scored, ctx):
+            return scored
+    finally:
+        ctx.budget.reserve_s = 0.0
+    del manifest.degradation[noted:]
+    ctx.budget.note("the last detour tried was set aside: the plan ran out before it was scored")
+    return None
 
 
 def _failed_checks(scored: ScoredRoute) -> frozenset[int]:
@@ -1128,17 +1172,20 @@ def _verify_rounds(
         # Off the network or across a gap, the ground is not what is wrong - the line is -
         # so nothing is closed and the router simply joins the two sides.
         for proposal in _propose(pad, router, stretch, search, avoid=number not in (2, 3)):
-            tried = score_once(
+            tried = _score_detour(
                 proposal.route,
-                _with_locks(pad.request, pad),
+                pad,
+                pad.request,
                 ctx,
                 start_at=start_at,
                 router=matcher,
                 manifest=pad.manifest,
-                original=pad.route,
+                standing=scored,
             )
+            if tried is None:
+                continue
             fails, failed = _failed_checks(tried), _failed_checks(scored)
-            if number in fails or fails - failed or _half_scored(scored, tried, ctx):
+            if number in fails or fails - failed:
                 continue
             assert pad.route is not None
             pad.attempts = carried(pad.attempts, pad.route, tried.route)

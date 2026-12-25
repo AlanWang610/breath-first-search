@@ -7,9 +7,15 @@ drawn route, and a group of one would be a file for the sake of the table.
 
 from __future__ import annotations
 
-from typing import Any
+import tempfile
+from bisect import bisect_right
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from longrun.tools.base import ToolSettings, read_route, start_of, unavailable
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.geometry import Route
 
 
 def register(server: Any, settings: ToolSettings) -> None:
@@ -57,30 +63,55 @@ def register(server: Any, settings: ToolSettings) -> None:
 
     @server.tool(name="route", description="Scope 7.1: draw a pedestrian route.")
     def route(
-        points: list[list[float]], profile: str = "foot", neutral: bool = False
+        points: list[list[float]],
+        profile: str = "foot",
+        neutral: bool = False,
+        avoid_polygons: list[dict[str, Any]] | None = None,
+        custom_model: dict[str, Any] | None = None,
+        destination: str | None = None,
     ) -> dict[str, Any]:
-        """`points` are [lat, lon], the order everything outside the router uses.
+        """Draw a line through `points` ([lat, lon] each) and write it as a GPX.
 
-        Drawn with the runner's saved vector unless `neutral` asks for stock foot_priority.
+        The GPX is at the returned `gpx_path`, which is what every other tool here takes; name
+        a `destination` to choose where. `ways` is the line from start to finish, one entry per
+        stretch on one OSM way, with that way's tags and the graph's own values for it.
+
+        `avoid_polygons` are GeoJSON polygons to stay out of. The line is drawn with the
+        runner's saved vector, unless `neutral` asks for stock foot_priority or `custom_model`
+        gives a GraphHopper custom model to use in its place.
         """
         from longrun.core.models.geometry import LatLon
+        from longrun.core.routing.avoid import area_from_polygon
         from longrun.core.routing.base import NoRouteError, RouterUnavailable
-        from longrun.core.routing.graphhopper import GraphHopperRouter
+        from longrun.core.routing.graphhopper import (
+            WAY_ID_DETAIL,
+            GraphHopperRouter,
+            encoded_along,
+            path_to_route,
+            route_body,
+            summary_details,
+        )
 
+        areas: list[dict[str, Any]] = []
+        for index, polygon in enumerate(avoid_polygons or []):
+            area, why = area_from_polygon(polygon, area_id=f"avoid_{index}")
+            if area is None:
+                # Drawn without it, the line could run through what it was told to avoid.
+                return unavailable("route", f"avoid polygon {index + 1}: {why}")
+            areas.append(area)
         waypoints = [LatLon(lat=p[0], lon=p[1]) for p in points]
         model, text = _vector(neutral)
+        if custom_model is not None:
+            model, text = custom_model, "the custom model given"
+        router = GraphHopperRouter(settings.router_url)
         try:
-            drawn = GraphHopperRouter(settings.router_url).route(
-                waypoints, profile=profile, custom_model=model
-            )
+            details = (*summary_details(has_lts="lts" in router.encoded_values()), WAY_ID_DETAIL)
+            body = route_body(waypoints, profile, areas or None, model, details=details)
+            path = router.paths(body, waypoints)[0]
+            drawn = path_to_route(path, route_id="generated")
         except (RouterUnavailable, NoRouteError) as exc:
             return unavailable("route", f"{type(exc).__name__}: {exc}")
-        return {
-            "route_id": drawn.id,
-            "length_m": drawn.length_m,
-            "points": len(drawn.points),
-            "drawn_with": text,
-        }
+        return {"drawn_with": text} | _line(settings, drawn, destination, encoded_along(path))
 
     @server.tool(name="alternatives", description="Scope 7.1: candidates to score.")
     def alternatives(
@@ -89,28 +120,46 @@ def register(server: Any, settings: ToolSettings) -> None:
         end_m: float | None = None,
         k: int = 3,
         neutral: bool = False,
+        segment_idx: int | None = None,
     ) -> dict[str, Any]:
-        """A detour around a span, or whole-route alternatives when no span is given."""
+        """Other lines for one part of a route, each the whole route with that part replaced.
+
+        Name the part in metres (`start_m`, `end_m`) or as `segment_idx`, the number in a
+        segment's id on the plan sheet. With neither, whole-route alternatives between the
+        same two ends. Each candidate is written as a GPX of its own.
+        """
         from longrun.core.routing.graphhopper import GraphHopperRouter
 
+        line = read_route(gpx_path)
+        if segment_idx is not None:
+            segments = _segments_of(settings, line)
+            if not 0 <= segment_idx < len(segments):
+                return unavailable(
+                    "alternatives", f"no segment {segment_idx}: the route has {len(segments)}"
+                )
+            start_m, end_m = segments[segment_idx].cum_start_m, segments[segment_idx].cum_end_m
         around = None if start_m is None or end_m is None else (start_m, end_m)
         model, text = _vector(neutral)
         found = GraphHopperRouter(settings.router_url).alternatives(
-            read_route(gpx_path), around, k=k, custom_model=model
+            line, around, k=k, custom_model=model
         )
         return {
             "count": len(found),
-            "candidates": [{"id": r.id, "length_m": r.length_m} for r in found],
+            "around_m": around,
+            "candidates": [{"id": each.id} | _line(settings, each, None) for each in found],
             "drawn_with": text,
         }
 
     @server.tool(name="map_match", description="Scope 7.1: snap a track to the graph.")
-    def map_match(gpx_path: str) -> dict[str, Any]:
+    def map_match(gpx_path: str, destination: str | None = None) -> dict[str, Any]:
+        """The ways a recorded track followed, and the track redrawn along them as a GPX."""
         from longrun.core.routing.graphhopper import GraphHopperRouter
 
         matched, way_ids = GraphHopperRouter(settings.router_url).map_match(read_route(gpx_path))
         known = sum(1 for w in way_ids if w is not None)
-        return {"points": len(matched.points), "way_ids_known": known}
+        if not known:
+            return unavailable("map_match", "no router here could match the track to its graph")
+        return {"way_ids_known": known} | _line(settings, matched, destination)
 
     @server.tool(name="elevation_profile", description="Scope 7.1: gain, loss and climbs.")
     def elevation_profile(gpx_path: str, date: str, start: str = "07:00") -> dict[str, Any]:
@@ -142,6 +191,80 @@ def register(server: Any, settings: ToolSettings) -> None:
             # gets times without the extrapolation warning has the least useful half.
             "caveats": list(etas.caveats),
         }
+
+
+def _line(
+    settings: ToolSettings,
+    line: Route,
+    destination: str | None,
+    encoded: list[tuple[float, dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
+    """A drawn line as an answer: where its GPX is, and what it is made of (scope 7.1).
+
+    A length and a count of points was all these tools gave until ADR 0090, and every other
+    tool asks for a GPX: a chat could draw a route and do nothing with it.
+    """
+    from longrun.core.geo.gpx import gpx_write
+
+    if destination is None:
+        destination = str(Path(tempfile.mkdtemp(prefix="longrun-")) / f"{line.id}.gpx")
+    written = gpx_write(line, destination)
+    ways, reason = _ways_along(settings, line, encoded or [])
+    return {
+        "route_id": line.id,
+        "gpx_path": str(written),
+        "length_m": round(line.length_m, 1),
+        "points": len(line.points),
+        "ways": ways,
+        "tags_checked": reason is None,
+    } | ({} if reason is None else {"tags_reason": reason})
+
+
+def _ways_along(
+    settings: ToolSettings, line: Route, encoded: list[tuple[float, dict[str, Any]]]
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Each stretch on one way, its tags and the graph's values; and why tags are missing."""
+    from longrun.core.data.file_store import LayerNotFound
+    from longrun.core.geo.segments import segment_route
+    from longrun.core.scorers._common import segment_tags, way_tags_in_corridor
+    from longrun.tools.base import scoring_context, start_of
+
+    way_ids = [point.way_id for point in line.points]
+    segments = segment_route(line, way_ids=way_ids)
+    by_way: dict[int, dict[str, Any]] = {}
+    reason: str | None = None
+    try:
+        # A tag has no date; a context needs one.
+        with scoring_context(settings, line, start_of("2026-01-01")) as ctx:
+            by_way = way_tags_in_corridor(line, ctx)
+    except (LayerNotFound, FileNotFoundError) as exc:
+        reason = f"no ways layer to read tags from: {exc}"
+    starts = [start for start, _ in encoded]
+    out: list[dict[str, Any]] = []
+    for segment in segments:
+        stretch: dict[str, Any] = {
+            "id": segment.id,
+            "start_m": round(segment.cum_start_m, 1),
+            "end_m": round(segment.cum_end_m, 1),
+            "way_id": segment.way_id,
+            "tags": segment_tags(segment, by_way),
+        }
+        if encoded:
+            middle = (segment.cum_start_m + segment.cum_end_m) / 2
+            stretch["encoded"] = encoded[max(bisect_right(starts, middle) - 1, 0)][1]
+        out.append(stretch)
+    return out, reason
+
+
+def _segments_of(settings: ToolSettings, line: Route) -> list[Any]:
+    """The segments a plan of this line would have, so an index means what the sheet's does."""
+    from longrun.core.geo.segments import segment_route
+    from longrun.core.plan.pipeline import match_ways
+    from longrun.tools.base import scoring_context, start_of
+
+    with scoring_context(settings, line, start_of("2026-01-01")) as ctx:
+        match = match_ways(line, ctx)
+    return segment_route(line, way_ids=match.way_ids if match else None)
 
 
 __all__ = ["register"]

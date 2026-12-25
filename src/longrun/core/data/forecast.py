@@ -477,6 +477,65 @@ def sample_points(
     ]
 
 
+#: A place this near one already asked about is asked about there. NWS cells are 2.5 km and
+#: the models behind Open-Meteo coarser, so it is the same answer, and a detour that moves
+#: every later site by a street cost two calls a site to be told so (ADR 0090).
+SAME_PLACE_M = 1000.0
+
+#: Failures to answer at all, in one plan, after which a provider is not asked again. Five
+#: scorers ask for the forecast in every pass, and each would wait out the same timeout.
+MAX_SILENCES = 2
+
+
+def sites_for(
+    route: Route, ctx: ScorerContext, provider: str, *, spacing_m: float, max_points: int
+) -> list[ForecastSite]:
+    """`sample_points`, each moved to a place this plan has asked `provider` about if one is
+    within `SAME_PLACE_M`. A site keeps its own distance along the line."""
+    from longrun.core.geo.gpx import haversine_m
+
+    asked = ctx.budget.asked_at.setdefault(provider, [])
+    # What earlier lines asked, so a line's own sites are where `sample_points` put them.
+    known = list(asked)
+    out: list[ForecastSite] = []
+    for site in sample_points(route, spacing_m=spacing_m, max_points=max_points):
+        away = [(haversine_m(site.lat, site.lon, *place), place) for place in known]
+        near = min(away, default=None)
+        if near is not None and near[0] <= SAME_PLACE_M:
+            lat, lon = near[1]
+            out.append(site.model_copy(update={"lat": lat, "lon": lon}))
+        else:
+            asked.append((site.lat, site.lon))
+            out.append(site)
+    return out
+
+
+def went_silent(exc: Exception) -> bool:
+    """Whether a provider failed to answer, as opposed to answering that it has nothing."""
+    import httpx
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code == 429 or exc.response.status_code >= 500
+    return isinstance(exc, httpx.TransportError)
+
+
+def ask[T](ctx: ScorerContext, provider: str, call: Callable[[], T]) -> T:
+    """`call()`, unless `provider` has already gone silent `MAX_SILENCES` times this plan."""
+    failures, why = ctx.budget.silences.get(provider, (0, ""))
+    if failures >= MAX_SILENCES:
+        raise ProviderSilent(f"{provider} stopped answering during this plan ({why})")
+    try:
+        return call()
+    except Exception as exc:
+        if went_silent(exc):
+            ctx.budget.silences[provider] = (failures + 1, describe_failure(exc))
+        raise
+
+
+class ProviderSilent(RuntimeError):
+    """A provider not asked, because it had stopped answering. Its message is the reason."""
+
+
 # --- parsing ----------------------------------------------------------------
 
 
@@ -777,6 +836,8 @@ def describe_failure(exc: Exception) -> str:
         return "not in the cassette"
     if isinstance(exc, BudgetExceeded):
         return "external API budget exhausted"
+    if isinstance(exc, ProviderSilent):
+        return str(exc)
     status = getattr(getattr(exc, "response", None), "status_code", None)
     if status is not None:
         return f"HTTP {status} from {exc.response.url.host}"  # type: ignore[attr-defined]
@@ -867,15 +928,15 @@ def route_forecast(
     function `sun_exposure`, `lighting` and `start_time_optimizer` already call with the
     same two arguments, so the forecast is read on the clock the shade is computed on.
     """
-    sites = sample_points(route, spacing_m=spacing_m, max_points=max_points)
+    sites = sites_for(route, ctx, "forecast", spacing_m=spacing_m, max_points=max_points)
     offset, how = route_offset(route, ctx)
     days = utc_days(day, offset, *etas, *also)
     window = None
     if etas and offset is not None:
         window = (to_utc(min(etas), offset), to_utc(max(etas), offset))
     providers: tuple[Callable[[ForecastSite], SiteForecast], ...] = (
-        lambda site: _nws_site(site, ctx, day),
-        lambda site: _open_meteo_site(site, ctx, days),
+        lambda site: ask(ctx, "nws", lambda: _nws_site(site, ctx, day)),
+        lambda site: ask(ctx, "open_meteo", lambda: _open_meteo_site(site, ctx, days)),
     )
     results: list[SiteForecast] = []
     exhausted = False
@@ -951,7 +1012,11 @@ __all__ = [
     "parse_open_meteo",
     "route_forecast",
     "route_offset",
+    "ProviderSilent",
+    "SAME_PLACE_M",
+    "ask",
     "sample_points",
+    "sites_for",
     "to_utc",
     "utc_days",
     "user_agent",
