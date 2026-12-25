@@ -28,6 +28,7 @@ from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan, SnapshotPins
 from longrun.core.plan.versions import store_plan
 from longrun.core.plan.warnings import kept_line
+from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
 from longrun.planning import (
@@ -133,6 +134,7 @@ def repair(
     budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
     try:
         route, stored = read_line(gpx_path)
+        profile = (load_profile if no_standing else profile_in_use)(profile_path)
         asked = build_request(
             {
                 "date": date,
@@ -151,7 +153,7 @@ def repair(
             route=route,
             stored=stored,
             forget=forget,
-            curves=load_profile(profile_path).pacing.value,
+            curves=profile.pacing.value,
         )
         where = Where(
             root=fixtures or Path("data"),
@@ -172,7 +174,7 @@ def repair(
                 where,
                 cache=cache,
                 budget=budget,
-                profile=load_profile(profile_path),
+                profile=profile,
                 route=route,
                 over=None if out is None else already_there(out / "plan.json", route),
                 rounds=rounds,

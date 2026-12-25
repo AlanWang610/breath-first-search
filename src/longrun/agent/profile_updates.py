@@ -7,6 +7,7 @@ and the `profile_say` tool show one and ask; `state_entry` is what a yes goes th
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
@@ -16,6 +17,8 @@ from longrun.agent.model import ask, build_agent
 from longrun.core.preferences.wording import AXIS_MEANINGS
 
 if TYPE_CHECKING:  # pragma: no cover
+    from pathlib import Path
+
     from longrun.core.models.context import Budget
     from longrun.core.models.profile import PreferenceProfile
 
@@ -80,8 +83,54 @@ def apply(profile: PreferenceProfile, update: ProposedUpdate, *, on: Any) -> Pre
     return state_entry(profile, update.axis, update.value, update.weight, on=on)
 
 
+@dataclass(frozen=True)
+class Read:
+    """A sentence read into one proposed change, or why there is none."""
+
+    #: `profile_set`'s arguments, with what the entry was and would be.
+    proposal: dict[str, Any] = field(default_factory=dict)
+    reason: str | None = None
+
+
+def read_words(statement: str, *, on: Any, profile_path: Path | None = None) -> Read:
+    """`propose` and `apply` for a surface that shows the answer and saves nothing."""
+    from longrun.agent.model import ModelFailed, settings_from_env
+    from longrun.core.preferences.remarks import profile_in_use
+    from longrun.core.preferences.standing import floor_note, standing_dir
+    from longrun.core.preferences.store import ProfileError, describe_entry, load_profile
+
+    if not settings_from_env().available:
+        return Read(
+            reason="no model is configured to read a sentence; `longrun profile set` and "
+            "profile_set take the entry itself"
+        )
+    held = profile_in_use(profile_path)
+    try:
+        update = propose(statement, held)
+    except ModelFailed as exc:
+        return Read(reason=f"{exc}; nothing was read")
+    if update is None:
+        return Read(reason="nothing in that is a profile entry")
+    try:
+        stated = apply(load_profile(profile_path), update, on=on)
+    except (ProfileError, ValueError) as exc:
+        return Read(reason=f"read as {update.axis}, which was refused: {exc}")
+    now = getattr(stated, update.axis)
+    return Read(
+        {
+            "key": update.axis,
+            "value": update.value,
+            "weight": update.weight,
+            "because": update.because,
+            "was": describe_entry(getattr(held, update.axis)),
+            "now": describe_entry(now),
+            "floor": floor_note(update.axis, now.value, standing_dir(profile_path)),
+        }
+    )
+
+
 def _shape(value: Any) -> Any:
     return value.model_dump() if hasattr(value, "model_dump") else value
 
 
-__all__ = ["SETTABLE", "ProposedUpdate", "apply", "propose"]
+__all__ = ["SETTABLE", "ProposedUpdate", "Read", "apply", "propose", "read_words"]

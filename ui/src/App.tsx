@@ -39,6 +39,7 @@ import { AttributionPanel } from "./components/AttributionPanel";
 import { ChatPane } from "./components/ChatPane";
 import { CoveragePanel, MetricsPanel, TradeOffsPanel, WarningsPanel } from "./components/Panels";
 import { PlansPanel } from "./components/PlansPanel";
+import { FeedbackPanel } from "./components/FeedbackPanel";
 import { PreferencePanel } from "./components/PreferencePanel";
 import { RegionsPanel } from "./components/RegionsPanel";
 import { api } from "./api";
@@ -364,6 +365,10 @@ export default function App() {
                   })
                 }
               />
+            )}
+
+            {plan && planId && (
+              <FeedbackPanel planId={planId} selection={selection} onProfile={setProfile} />
             )}
 
             {plan && planId && measured && (

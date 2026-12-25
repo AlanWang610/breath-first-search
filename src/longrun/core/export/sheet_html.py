@@ -537,6 +537,9 @@ def _empty() -> ScorerResult:
 
 
 def _flags_table(plan: Plan) -> str:
+    from longrun.core.export.sheet_md import flags_from_pace
+
+    said = flags_from_pace(plan)
     rows = []
     for result in sorted(plan.results, key=lambda r: r.name):
         worst = result.worst(WORST_N)
@@ -560,7 +563,7 @@ def _flags_table(plan: Plan) -> str:
     return (
         "<table><thead><tr><th>Segment</th><th>Kind</th><th>Severity</th>"
         "<th>Reason</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
-    )
+    ) + (f"<p>{_e(said)}</p>" if said else "")
 
 
 def _coverage_table(plan: Plan) -> str:
@@ -667,6 +670,7 @@ def render_html(plan: Plan, pacing_caveats: list[str] | None = None) -> str:
 <h1>{_e(title)}</h1>
 <p class="sub">{_e(plan.request.date)} · plan <code>{_e(plan.id)}</code></p>
 {_facts(plan)}
+{html_of(words["inferred"])}
 
 {html_of(words["warnings"])}
 

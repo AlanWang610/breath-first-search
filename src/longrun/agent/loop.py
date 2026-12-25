@@ -41,9 +41,9 @@ from longrun.core.geo.segments import locked_segment_ids
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import FlagKind
-from longrun.core.models.plan import Observation, Plan
+from longrun.core.models.plan import Observation, Plan, TradeOff
 from longrun.core.models.routing import RoutingPolicy
-from longrun.core.plan.arbitrate import arbitrate, rank_flags, score_candidate
+from longrun.core.plan.arbitrate import arbitrate, in_numbers, rank_flags, score_candidate
 from longrun.core.plan.attempts import attempt, carried
 from longrun.core.plan.cues import cues_for
 from longrun.core.plan.edits import distance_along, rejoin
@@ -256,6 +256,7 @@ def plan_route(
         ctx=ctx,
         drawn_with=drawn_with,
     )
+    pad.manifest.degradation.extend(ctx.standing.unread)
     # The scorers and the pacing model read the profile off the context, so an override that
     # stopped at the scratchpad was printed on the sheet and changed no number on it.
     ctx.profile = pad.profile
@@ -357,6 +358,7 @@ def plan_route(
             began = ctx.budget.elapsed_s
             winner, scored = _arbitrate(
                 pad,
+                search,
                 request,
                 ctx,
                 start_at=start_at,
@@ -460,6 +462,8 @@ class _Search:
     tries: int = 0
     #: Why the router may not be asked again, once a ceiling has said so (scope 6.4).
     spent: str | None = None
+    #: Comfort the present line gave up to the runner's remarks (`leaning.given_up`).
+    leaned: float = 0.0
     start_choice: StartChoice | None = None
 
     def saw_pass(self, seconds: float) -> None:
@@ -592,6 +596,13 @@ def apply_each_override(
             refused.append(f"per-run override refused: {said}")
         else:
             applied.append(key)
+            entry = getattr(profile, axis, None)
+            if dot and entry is not None and entry.inferred_from:
+                # Named for this run, so remarks about it are silent even where the value is
+                # the one the profile holds.
+                rest = tuple(each for each in entry.inferred_from if each.part != part)
+                entry = entry.model_copy(update={"inferred_from": rest})
+                profile = profile.model_copy(update={axis: entry})
     if applied:
         refused.insert(0, "per-run overrides applied to this plan only: " + ", ".join(applied))
     return profile, refused
@@ -1046,6 +1057,7 @@ def _nearest(route: Route, point: LatLon) -> LatLon:
 
 def _arbitrate(
     pad: Scratchpad,
+    search: _Search,
     request: PlanRequest,
     ctx: ScorerContext,
     *,
@@ -1064,10 +1076,18 @@ def _arbitrate(
     stands when the original holds. A close call is settled the same way and recorded in
     `pad.trade_offs` with what was kept (ADR 0067).
     """
+    from longrun.core.plan import leaning
+
     total = _total(pad)
-    field: list[Candidate] = [
-        score_candidate("original", pad.results, pad.segments, total),
-    ]
+
+    def lined_up(
+        label: str, results: list[ScorerResult], segments: list[Segment], length_m: float
+    ) -> Candidate:
+        leans = leaning.costs(pad.profile, results, segments, length_m, total)
+        made = score_candidate(label, results, segments, length_m)
+        return made.model_copy(update={"leans": leans})
+
+    field: list[Candidate] = [lined_up("original", pad.results, pad.segments, total)]
     scoredby: dict[str, ScoredRoute] = {}
     before = _failed_checks(scored)
     for index, candidate in enumerate(candidates):
@@ -1089,9 +1109,7 @@ def _arbitrate(
             continue
         scoredby[label] = pass_result
         field.append(
-            score_candidate(
-                label, pass_result.results, pass_result.segments, pass_result.route.length_m
-            )
+            lined_up(label, pass_result.results, pass_result.segments, pass_result.route.length_m)
         )
 
     if len(field) == 1:
@@ -1112,10 +1130,21 @@ def _arbitrate(
     decision = arbitrate(field, segment_id=segment_id, describe=sites.describe)
 
     adopted = _adopted(decision.winner, field)
-    if decision.trade_off is not None:
-        pad.trade_offs.append(
-            decision.trade_off.model_copy(update={"chosen": adopted or "original"})
+    trade_off = decision.trade_off
+    best = nearer = next(each for each in field if each.label == (adopted or "original"))
+    if settled := leaning.settle(field, best.label, search.leaned):
+        nearer, topics = settled
+        trade_off = TradeOff(
+            segment_id=segment_id,
+            option_a=best.label,
+            option_b=nearer.label,
+            comparison=f"{in_numbers(best, nearer)}; as good as each other otherwise, so what you "
+            f"said after earlier runs settled it ({topics})",
         )
+        adopted = None if nearer.label == "original" else nearer.label
+    search.leaned = leaning.given_up(nearer, best, field[0], search.leaned)
+    if trade_off is not None:
+        pad.trade_offs.append(trade_off.model_copy(update={"chosen": adopted or "original"}))
     assert pad.route is not None
     lines = {"original": (pad.route, list(pad.results))} | {
         label: (each.route, each.results) for label, each in scoredby.items()

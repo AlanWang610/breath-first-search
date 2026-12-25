@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Axis, AxisPart, AxisTable, Plan, Profile } from "../api";
 import { changeOf, differsFromPlan, draftOf, rebase, type Draft } from "../lib/profile";
+import { inferredText } from "../lib/feedback";
 import { drawnWithLine } from "../lib/vector";
 
 interface Props {
@@ -53,6 +54,7 @@ export function PreferencePanel({ profile, plan, busy, onProfile, onApply }: Pro
                 ? "Measured from your runs by longrun history, or a population curve."
                 : `Fitted by longrun tune.${plan ? ` This plan: ${drawnWithLine(plan)}` : ""}`}
             </p>
+            <Inferred axis={key} entry={profile[key]} onProfile={onProfile} />
           </div>
         ) : null,
       )}
@@ -78,6 +80,40 @@ export function PreferencePanel({ profile, plan, busy, onProfile, onApply }: Pro
 
 function Provenance({ of }: { of: string }) {
   return <span className={`prov prov-${of}`}>{of}</span>;
+}
+
+/** What the runner's remarks after runs infer, and the way back (ADR 0095). */
+function Inferred({
+  axis,
+  entry,
+  onProfile,
+}: {
+  axis: string;
+  entry: Profile[string];
+  onProfile: (profile: Profile) => void;
+}) {
+  const [said, setSaid] = useState<string | null>(null);
+  const lines = inferredText(entry);
+  if (lines.length === 0) return null;
+  return (
+    <div className="inferred small">
+      {lines.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+      <button
+        type="button"
+        onClick={() =>
+          void api
+            .undoInferred(axis)
+            .then((undone) => onProfile(undone.profile))
+            .catch((e: Error) => setSaid(e.message))
+        }
+      >
+        Undo what was inferred
+      </button>
+      {said && <p className="bad">{said}</p>}
+    </div>
+  );
 }
 
 function AxisRow({
@@ -165,6 +201,7 @@ function AxisRow({
         </p>
       )}
       <p className="muted small">{axis.help}</p>
+      <Inferred axis={axis.key} entry={entry} onProfile={onProfile} />
     </form>
   );
 }

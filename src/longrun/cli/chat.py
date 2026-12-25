@@ -54,7 +54,7 @@ def _exchange(
     """One message, its answer, and whatever of it was accepted. False when it was not read."""
     from longrun.agent.chat import Turn, read_message, router_offers
     from longrun.agent.edits import load_plan
-    from longrun.core.preferences.store import load_profile
+    from longrun.core.preferences.remarks import profile_in_use
 
     try:
         plan = load_plan(plan_path)
@@ -65,7 +65,7 @@ def _exchange(
     reply = read_message(
         said,
         plan,
-        load_profile(None),
+        profile_in_use(),
         today=date.today(),
         history=history,
         offers=router_offers(plan_path, settings),

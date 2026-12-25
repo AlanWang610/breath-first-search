@@ -79,6 +79,8 @@ class Candidate(BaseModel):
     ranked: list[RankedFlag] = Field(default_factory=list)
     #: What was measured, so that a scorer which never ran is not read as one that found nothing.
     results: list[ScorerResult] = Field(default_factory=list, exclude=True, repr=False)
+    #: What `leaning.costs` says of this line. Never in the key: it only settles a draw.
+    leans: dict[str, float] = Field(default_factory=dict)
 
     def tier_key(self) -> tuple[float, ...]:
         """Comparable lexicographic key: hard failures then weighted sum, per tier.

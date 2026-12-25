@@ -157,6 +157,7 @@ def sections(
     """
     return {
         "summary": _summary_section(plan, elevation),
+        "inferred": _inferred_section(plan),
         "metrics": _metrics_section(plan),
         "elevation": _elevation_section(plan, elevation),
         "resupply": _resupply_section(plan),
@@ -196,6 +197,79 @@ def _summary_section(plan: Plan, elevation: ElevationProfile | None) -> list[str
         out.append("- Projected duration: not computed")
     out.append("")
     return out
+
+
+def _inferred_section(plan: Plan) -> list[str]:
+    """What the runner's remarks after earlier runs infer in the profile this was made with.
+
+    Omitted where there were none, as the metrics are: most plans have nothing to say here, and
+    "nothing inferred" on each would read as something missing.
+    """
+    from longrun.core.preferences.remarks import inferred_lines
+
+    lines = inferred_lines(plan.profile)
+    if not lines:
+        return []
+    return [
+        "## From what you said after earlier runs",
+        "",
+        *(f"- {line}" for line in lines),
+        "",
+        inferred_note(plan),
+        "",
+    ]
+
+
+def inferred_note(plan: Plan) -> str:
+    """What the lines above did to this plan, which is little."""
+    from longrun.core.plan.leaning import leanings
+
+    said = []
+    if leanings(plan.profile):
+        said.append(
+            "What you said you like flags nothing and draws no line. It settles a draw between "
+            "lines or start hours that are otherwise as good as each other."
+        )
+    if pace_moved(plan):
+        said.append(
+            "Your finish times moved the pace, and with it every arrival time and any flag that "
+            "reads the clock."
+        )
+    said.append("`longrun profile set` overrides one, and `longrun profile undo` takes them back.")
+    return " ".join(said)
+
+
+def pace_moved(plan: Plan) -> bool:
+    """Whether the runner's own finish times made this plan's pace faster or slower."""
+    return any(each.counts and each.leaning for each in plan.profile.pacing.inferred_from)
+
+
+def flags_from_pace(plan: Plan) -> str | None:
+    """The one way a remark reaches a flag (ADR 0095), said beside the flags it can have raised.
+
+    Whether a flag would be there at the old pace is not known without scoring the line again, so
+    this names what read the arrival times and claims no more.
+    """
+    from longrun.core.plan.constraints import NAME
+    from longrun.core.scorers.freshness import TIME_DEPENDENT
+
+    if not pace_moved(plan):
+        return None
+    read_the_clock = [
+        result.name
+        for result in sorted(plan.results, key=lambda r: r.name)
+        if result.name in TIME_DEPENDENT
+        and result.flags
+        # The earliest start is broken by the start, whatever the pace.
+        or result.name == NAME
+        and any(f.reason_code != "starts_early" for f in result.flags)
+    ]
+    if not read_the_clock:
+        return None
+    return (
+        f"The pace here came from your own finish times, and these flags read the clock, so they "
+        f"can follow from it: {', '.join(read_the_clock)}."
+    )
 
 
 def _metrics_section(plan: Plan) -> list[str]:
@@ -323,6 +397,8 @@ def _flags_section(plan: Plan) -> list[str]:
         out.extend(_flag_line(plan, flag) for flag in worst)
     if not any_flags:
         out.append("No segment was flagged by any scorer that ran.")
+    if said := flags_from_pace(plan):
+        out += ["", said]
     silent = sorted(r.name for r in plan.results if not established(plan, r.name))
     if silent:
         # Beside the flags and not only under coverage: "no flags" from a scorer with nothing

@@ -166,6 +166,11 @@ def _caveats(
             "Pacing uses a population grade-adjusted curve (Minetti) with a default "
             "fatigue drift; no run history was supplied."
         )
+    if curves.reported_runs:
+        out.append(
+            f"The curve is moved by what {curves.reported_runs} earlier run(s) you reported took, "
+            "against what their plans gave."
+        )
     if curves.extrapolates_beyond_history(total_m):
         longest = curves.longest_effort_m
         if longest is None:

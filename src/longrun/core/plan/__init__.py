@@ -11,6 +11,8 @@ Planned modules:
                      100%; ceiling 1.5 for heat; never applied to legality
     arbitrate.py     lexicographic tiers safety -> physiological -> comfort; weighted sum
                      within a tier; close calls settled by the tier key and recorded
+    leaning.py       which of two lines as good as each other is nearer to what the runner said
+                     after earlier runs (ADR 0095)
     coverage.py      which sources were checked and which were not, per jurisdiction
     diff.py          route_diff, where two lines part company; result_diff, what two
                      scorings of one line disagree about. The second half was described

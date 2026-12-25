@@ -17,22 +17,19 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 
 ## Not met, and in no stream
 
-1. **"`inferred` entries come only from post-run feedback" (6.3).** There is nowhere to give feedback after a
-   run. Inferred entries come from an uploaded history (ADR 0073). Somebody has to say what a remark after a
-   run may infer.
-2. **Nothing that needs a model has been run live**: reading a sentence (`plan --say`, 8.1 step 1), the
+1. **Nothing that needs a model has been run live**: reading a sentence (`plan --say`, 8.1 step 1), the
    trade-off sentence (8.4), tier-4 extraction and search (7.10), the imagery check (8.1 step 8), free chat
    (10.2). There is no API key. Each says so and falls back.
-3. **8.2, "converges in 2-3 rounds".** Not so at length. **long** measured 2 to 5 rounds, ended by the clock.
-4. **8.3, "hazards: hard, any".** Partly. A National Weather Service flood or red-flag Warning in force
+2. **8.2, "converges in 2-3 rounds".** Not so at length. **long** measured 2 to 5 rounds, ended by the clock.
+3. **8.3, "hazards: hard, any".** Partly. A National Weather Service flood or red-flag Warning in force
    during the run is hard and fails check 12, and the sheet says to pick another day or place. A watch, a level
    crossing, a tunnel, a ford, a cattle grid and a windy bridge are soft by ADR 0011. That is a choice, and it
    still differs from the scope.
-5. **8.3, crossings at "speed >40" has no unit.** Decided as km/h, OpenStreetMap's own unit and the stricter
+4. **8.3, crossings at "speed >40" has no unit.** Decided as km/h, OpenStreetMap's own unit and the stricter
    reading (ADR 0002, addendum). In mph, a primary road posted at 56 km/h would not be a hard flag.
-6. **Keys** (person): MassDOT for all 23 of Boston's closure jurisdictions, 511.org for 165 of the Bay Area's
+5. **Keys** (person): MassDOT for all 23 of Boston's closure jurisdictions, 511.org for 165 of the Bay Area's
    187 and for three of its transit agencies, AC Transit, and the National Park Service.
-7. **GraphHopper in Docker (4.4)** is written and has never been started: this account may not open the
+6. **GraphHopper in Docker (4.4)** is written and has never been started: this account may not open the
    Docker socket. The routers run from the jar.
 
 ## Runs
@@ -92,7 +89,7 @@ Respected: no navigation, lodging, training plan, sharing, watch app or push to 
 | 4.2 No graph framework | met | the loop is `agent/loop.py` |
 | 4.2 Pauses and `needs_input` | changed | ADR 0067: the planner never asks. It settles a close call and says so |
 | 4.3 Custom models, areas, matching, elevation | met | MCP `route`, `alternatives`, `map_match`; heights in the graph are **regions'** |
-| 4.4 GraphHopper in Docker per region | waits: regions | see 7 above |
+| 4.4 GraphHopper in Docker per region | waits: regions | see 6 above |
 | 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 3.8 million buildings |
 | 4.4 Rasters as COGs, windowed | waits: regions | nothing staged in this checkout, so no plan here has heights |
 | 4.4 Region build as idempotent steps with a manifest | waits: regions | `build-region` is here; **regions** made it build from a bare polygon |
@@ -145,7 +142,7 @@ refresh the scope sets.
 | 6.3 Overrides do not persist unless kept | met | REQ, then `profile keep` made both `stated` |
 | 6.3 A remark becomes a proposal, confirmed before saving | met | "I don't mind sun when it's cool" proposes and saves nothing without `--save` |
 | 6.3 Stated over inferred | met | HIST with a stated surface leaves it (`test_cli_profile.py`) |
-| 6.3 Inferred only from feedback after a run | **no** | item 1 above |
+| 6.3 Inferred only from feedback after a run | changed | `longrun feedback`, the page, the API and MCP (ADR 0095, `test_feedback.py`). An uploaded history infers too (ADR 0073), and keeps its say. A remark counts once two runs agree, and then only settles draws; finish times that agree move the pace, and flags that read the clock follow it |
 | 6.3 Floors: raised, never lowered | met | `profile floor` refuses 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here) |
 | 6.3 Ask in context, at most 3; two at first use | changed | ADR 0067 |
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
@@ -232,10 +229,10 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 8.1 step 9 verify and go back | met | the loop picks a failing check's stretch (`test_loop.py`) |
 | 8.1 step 10 outputs | met | section 9 |
 | 8.2 1.0 to 40%, then up to 2.0; heat to 1.5; not legality | test | `test_arbitrate.py` |
-| 8.2 Settles in 2-3 rounds | **no** | item 3 above |
+| 8.2 Settles in 2-3 rounds | **no** | item 2 above |
 | 8.3 Hostility, dry gap, heat, grade, daylight, time | met | codes seen in BOS, SF and the goldens; floors in `preferences/floors.py` |
-| 8.3 Crossings | person | item 5 above |
-| 8.3 Hazards hard | changed | item 4 above |
+| 8.3 Crossings | met | item 4 above; `test_crossings_by_place.py` |
+| 8.3 Hazards hard | partly | item 3 above |
 | 8.4 By tier, then a weighted sum | test | `test_arbitrate.py` |
 | 8.4 Never silent, one line on the trade | met | "kept original over alternative 1", with the length and the flags it would have cost (new here: it said "within 0.15") |
 | 8.4 What is left is always listed | met | every sheet |

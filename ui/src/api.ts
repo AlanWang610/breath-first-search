@@ -189,7 +189,16 @@ export interface Plan {
   coverage: { entries: CoverageEntry[] };
   metrics: Partial<Metrics>;
   elevation: { gain_m: number; loss_m: number; has_elevation: boolean } | null;
-  profile: Record<string, { value: unknown; provenance: string; weight: number }>;
+  profile: Record<
+    string,
+    {
+      value: unknown;
+      provenance: string;
+      weight: number;
+      /** What remarks after runs say about it (ADR 0095). The value is not changed by them. */
+      inferred_from?: { part: string | null; runs: number; counts: boolean; text: string }[];
+    }
+  >;
   /** Places the scorers found, merged by the pipeline. Absent on a plan from before M10. */
   waypoints?: PlanWaypoint[];
   /** What each round of the loop tried. Absent on a plan stored before it was recorded. */
@@ -313,6 +322,46 @@ export interface AxisTable {
 }
 
 export type Profile = Plan["profile"];
+
+/** What can be said after a run of a plan, and what was (ADR 0095). */
+export interface FeedbackView {
+  topics: { key: string; label: string; ways: { way: string; text: string }[] }[];
+  said: string[];
+  /** The plan's day, or `null` while it is still to come. */
+  ran_on: string | null;
+  /** Remarks that could not be read, and where they were put. */
+  unread: string[];
+}
+
+export interface FeedbackBody {
+  said: { topic: string; way: string; km?: string; temp_c?: number }[];
+  took?: string;
+  recording?: { name: string; data: string };
+  ran_on?: string;
+  words?: string;
+  note?: string;
+  note_km?: number;
+}
+
+export interface FeedbackAnswer {
+  said: string[];
+  /** What is inferred now, in the sheet's own lines, and what does not count and why. */
+  changes: string[];
+  unmoved: string[];
+  note: string | null;
+  /** The runner's words read into one change to state, saved only by a Save of its own. */
+  proposal: {
+    key: string;
+    value: unknown;
+    weight: number | null;
+    because: string;
+    was: string;
+    now: string;
+  } | null;
+  /** Why the words became no proposal. */
+  words: string | null;
+  profile: Profile;
+}
 
 export interface PlanVersion {
   number: number;
@@ -516,6 +565,25 @@ export const api = {
       body: JSON.stringify({ value, weight: weight ?? null }),
     });
     return { profile: (await response.json()) as Profile, notes: notesOf(response) };
+  },
+  /** Take back what remarks after runs inferred, for one entry or for all. */
+  undoInferred: (key?: string) =>
+    call<{ undone: string[]; profile: Profile }>(
+      `/api/profile/inferred${key ? `?what=${encodeURIComponent(key)}` : ""}`,
+      { method: "DELETE" },
+    ),
+  feedback: {
+    read: (id: string) => call<FeedbackView>(`/api/plans/${encodeURIComponent(id)}/feedback`),
+    give: (id: string, body: FeedbackBody) =>
+      call<FeedbackAnswer>(`/api/plans/${encodeURIComponent(id)}/feedback`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    forget: (id: string) =>
+      call<{ deleted: number; profile: Profile }>(
+        `/api/plans/${encodeURIComponent(id)}/feedback`,
+        { method: "DELETE" },
+      ),
   },
   plans: () => call<PlanSummary[]>("/api/plans"),
   plan: (id: string) => call<Plan>(`/api/plans/${encodeURIComponent(id)}`),

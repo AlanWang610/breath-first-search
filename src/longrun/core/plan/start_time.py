@@ -55,18 +55,33 @@ def choose_start(
     if not rows or not etas:
         return None
     duration = etas[-1] - etas[0]
-    ranked = sorted(
-        (
-            (_key(row, _at(row, etas[0], window), duration, profile, constraints, place), row)
-            for row in rows
-        ),
-        key=lambda pair: pair[0],
-    )
-    key, best = ranked[0]
+
+    def first(remarks: bool) -> tuple[tuple[float, ...], dict[str, Any]]:
+        return min(
+            (
+                (
+                    _key(
+                        row,
+                        _at(row, etas[0], window),
+                        duration,
+                        profile,
+                        constraints,
+                        place,
+                        remarks,
+                    ),
+                    row,
+                )
+                for row in rows
+            ),
+            key=lambda pair: pair[0],
+        )
+
+    key, best = first(remarks=True)
     start = _at(best, etas[0], window)
-    return StartChoice(
-        start=start, reason=_why(best, key, constraints, start, duration), considered=len(rows)
-    )
+    reason = _why(best, key, constraints, start, duration)
+    if best is not (beaten := first(remarks=False)[1]):
+        reason += _settled_by_remarks(best, beaten, profile)
+    return StartChoice(start=start, reason=reason, considered=len(rows))
 
 
 def _at(row: dict[str, Any], scored: datetime, window: TimeWindow | None) -> datetime:
@@ -83,6 +98,7 @@ def _key(
     profile: PreferenceProfile,
     constraints: TimeConstraints,
     place: LatLon | None,
+    remarks: bool = True,
 ) -> tuple[float, ...]:
     """Lower is better. An axis with no data ties, so it cannot decide."""
     late = sum(overruns_min(constraints, start, start + duration, place).values())
@@ -98,6 +114,10 @@ def _key(
         1.0 if row.get("finish_served") is False else 0.0,
         -float(row.get("water_open") or 0),
         round(-_sun_sign(row, profile) * float(row.get("sunlit_fraction") or 0.0), 2),
+        # Last before the clock: remarks after runs settle a draw and outrank nothing (ADR 0095).
+        round(-_sun_leaning(row, profile) * float(row.get("sunlit_fraction") or 0.0), 2)
+        if remarks
+        else 0.0,
         (start - datetime.min).total_seconds(),
     )
 
@@ -109,6 +129,29 @@ def _sun_sign(row: dict[str, Any], profile: PreferenceProfile) -> float:
         return 0.0
     sun = profile.sun.value
     return float(sun.cool if float(temp) < sun.pivot_c else sun.hot)
+
+
+def _sun_leaning(row: dict[str, Any], profile: PreferenceProfile) -> float:
+    """What the runner's remarks say about sun at this hour's temperature."""
+    temp = row.get("mean_temp_c")
+    if temp is None:
+        return 0.0
+    part = "cool" if float(temp) < profile.sun.value.pivot_c else "hot"
+    return sum(e.leaning for e in profile.sun.inferred_from if e.counts and e.part == part)
+
+
+def _settled_by_remarks(
+    best: dict[str, Any], beaten: dict[str, Any], profile: PreferenceProfile
+) -> str:
+    """What remarks about sun did. An hour can win with less of what was asked for: it is on the
+    other side of the pivot, where the remark says nothing or something else."""
+    sunnier = float(best.get("sunlit_fraction") or 0.0) - float(
+        beaten.get("sunlit_fraction") or 0.0
+    )
+    if sunnier * _sun_leaning(best, profile) > 0:
+        more = "sun" if sunnier > 0 else "shade"
+        return f", and has more {more} than an hour as good, as you said after earlier runs"
+    return ", and what you said about sun after earlier runs settled it between hours as good"
 
 
 def _why(

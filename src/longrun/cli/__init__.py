@@ -11,6 +11,7 @@ Commands, added here as their layers land:
     longrun diff before.json after.json
     longrun edit lock|unlock|via|avoid|choose|reroute plan.json
     longrun chat plan.json ["use B for segment 14"]
+    longrun feedback plan.json --hills fewer
     longrun versions plan.json
     longrun region-status [REGION]
 

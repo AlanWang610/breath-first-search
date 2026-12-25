@@ -2,9 +2,10 @@
 
 `set` and `floor` write what was typed. `say` reads a sentence with a model, shows the one
 change it makes of it, and writes only after a yes. `keep` is scope 6.3's "keep that": the
-overrides one stored plan was made with become standing preferences.
+overrides one stored plan was made with become standing preferences. `undo` takes back what was
+inferred from what they said after their runs, which `longrun feedback` keeps (ADR 0095).
 
-Everything written here is `stated`, one entry at a time, and every other line of a profile
+Everything `profile` writes is `stated`, one entry at a time, and every other line of a profile
 kept by hand is left as it was (`store.save_entry`).
 """
 
@@ -21,6 +22,7 @@ import yaml
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import LatLon
+    from longrun.core.models.plan import Plan
     from longrun.core.models.profile import PreferenceProfile
 
 #: A value may start with a minus sign, which click otherwise reads as an option.
@@ -49,23 +51,54 @@ def _refusals() -> Iterator[None]:
 @profile_app.command("show")
 def show(profile_path: Path | None = _PROFILE) -> None:
     """Every entry, who said it, and the safety floors beside them."""
+    from longrun.core.preferences.remarks import inferred_lines, load_remarks, profile_in_use
     from longrun.core.preferences.standing import load_standing, standing_dir
-    from longrun.core.preferences.store import describe_entry, load_profile
+    from longrun.core.preferences.store import describe_entry
     from longrun.core.preferences.wording import AXIS_MEANINGS
 
+    where = standing_dir(profile_path)
     with _refusals():
-        profile, standing = load_profile(profile_path), load_standing(standing_dir(profile_path))
+        profile, standing = profile_in_use(profile_path), load_standing(where)
+        remarks = load_remarks(where).remarks
+    for line in standing.unread:
+        typer.echo(f"warning: {line}", err=True)
     for key, meaning in AXIS_MEANINGS.items():
         typer.echo(f"{key}: {describe_entry(getattr(profile, key))}")
         typer.echo(f"    {meaning}")
+        for line in inferred_lines(profile, only={key}, noted=True):
+            typer.echo(f"    {line}")
     curves = profile.pacing.value
     typer.echo(f"pacing: {curves.provenance}, {curves.flat_speed_ms:.2f} m/s on the flat")
     if curves.habits.typical_start:
         typer.echo(f"    you usually start at {curves.habits.typical_start}")
+    for line in inferred_lines(profile, only={"pacing"}, noted=True):
+        typer.echo(f"    {line}")
     typer.echo("safety floors (they can be raised, never lowered):")
     for key, value in standing.floors.model_dump().items():
         typer.echo(f"    {key}: {value:g}")
     typer.echo(f"accepted roads: {len(standing.accepted)}; place notes: {len(standing.notes)}")
+    if remarks:
+        typer.echo(
+            f"remarks after runs: {len(remarks)}; `longrun profile undo [ENTRY]` takes back what "
+            "they infer"
+        )
+
+
+@profile_app.command("undo")
+def undo(
+    what: str | None = typer.Argument(
+        None, help="An entry (grade) or a topic (hills, pace). Left out, everything."
+    ),
+    profile_path: Path | None = _PROFILE,
+) -> None:
+    """Take back what was inferred from your remarks after runs. What you stated stays."""
+    from longrun.core.preferences.remarks import undo_inferred
+
+    with _refusals():
+        lines = undo_inferred(what, profile_path=profile_path)
+    for line in lines:
+        typer.echo(f"undone: {line}")
+    typer.echo("remarks from here on count again" if lines else "nothing was inferred")
 
 
 @profile_app.command("set", context_settings=_SIGNED)
@@ -83,9 +116,14 @@ def set_command(
     axis, _, part = key.partition(".")
     parsed: Any = yaml.safe_load(value)
     with _refusals():
-        held = load_profile(profile_path)
-        stated = state_entry(held, axis, {part: parsed} if part else parsed, weight, on=_today())
-        _save(held, stated, axis, profile_path)
+        stated = state_entry(
+            load_profile(profile_path),
+            axis,
+            {part: parsed} if part else parsed,
+            weight,
+            on=_today(),
+        )
+        _save(stated, axis, profile_path)
 
 
 @profile_app.command("say")
@@ -97,6 +135,7 @@ def say(
     """Read a sentence into one change, show it, and save it if you say so."""
     from longrun.agent.model import ModelFailed, settings_from_env
     from longrun.agent.profile_updates import apply, propose
+    from longrun.core.preferences.remarks import profile_in_use
     from longrun.core.preferences.store import describe_entry, load_profile
 
     settings = settings_from_env()
@@ -108,7 +147,7 @@ def say(
         )
         raise typer.Exit(code=3)
     with _refusals():
-        held = load_profile(profile_path)
+        held = profile_in_use(profile_path)
         try:
             update = propose(statement, held)
         except ModelFailed as exc:
@@ -117,14 +156,14 @@ def say(
         if update is None:
             typer.echo("nothing in that is a preference this profile holds; nothing changed")
             return
-        stated = apply(held, update, on=_today())
+        stated = apply(load_profile(profile_path), update, on=_today())
         typer.echo(f'from "{update.because}":')
         typer.echo(f"  {update.axis}: {describe_entry(getattr(held, update.axis))}")
         typer.echo(f"  becomes {describe_entry(getattr(stated, update.axis))}")
         if not yes and not typer.confirm("save it?", default=False):
             typer.echo("nothing changed")
             return
-        _save(held, stated, update.axis, profile_path)
+        _save(stated, update.axis, profile_path)
 
 
 @profile_app.command("keep")
@@ -133,19 +172,14 @@ def keep(
     profile_path: Path | None = _PROFILE,
 ) -> None:
     """Make the overrides one plan was run with your standing preferences (scope 6.3)."""
-    from longrun.core.models.plan import Plan
     from longrun.core.preferences.store import load_profile, state_entry
 
-    try:
-        plan = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        typer.echo(f"error: could not read {plan_path}: {exc}", err=True)
-        raise typer.Exit(code=2) from exc
+    plan = _read_plan(plan_path)
     if not plan.request.overrides:
         typer.echo("that plan was made with your profile as it stands; nothing to keep")
         return
     with _refusals():
-        held = stated = load_profile(profile_path)
+        stated = load_profile(profile_path)
         axes: list[str] = []
         # All of them stated before any is saved, so one that is refused leaves the file alone.
         for key, given in plan.request.overrides.items():
@@ -157,7 +191,7 @@ def keep(
             stated = state_entry(stated, axis, value, weight, on=_today())
             axes.append(axis)
         for axis in dict.fromkeys(axes):
-            _save(held, stated, axis, profile_path)
+            _save(stated, axis, profile_path)
 
 
 @profile_app.command("floor")
@@ -248,10 +282,11 @@ def remove(
     typer.echo(f"removed {gone.id}: {gone.note}")
 
 
-def _save(held: PreferenceProfile, stated: PreferenceProfile, key: str, path: Path | None) -> None:
+def _save(stated: PreferenceProfile, key: str, path: Path | None) -> None:
     from longrun.core.preferences.standing import floor_note, standing_dir
-    from longrun.core.preferences.store import describe_entry, save_entry
+    from longrun.core.preferences.store import describe_entry, load_profile, save_entry
 
+    held = load_profile(path)
     written = save_entry(key, getattr(stated, key), path)
     typer.echo(f"{key}: {describe_entry(getattr(held, key))}")
     typer.echo(f"  is now {describe_entry(getattr(stated, key))}, in {written}")
@@ -262,23 +297,20 @@ def _save(held: PreferenceProfile, stated: PreferenceProfile, key: str, path: Pa
 
 def _on_plan(path: Path, at_m: float) -> dict[str, Any]:
     """The way under a distance on a stored plan, or the spot itself where none is known."""
-    from longrun.core.models.geometry import LatLon
+    from longrun.core.preferences.feedback import place_on_plan
+
+    with _refusals():
+        return place_on_plan(_read_plan(path), at_m)
+
+
+def _read_plan(path: Path) -> Plan:
     from longrun.core.models.plan import Plan
-    from longrun.core.scorers._common import segment_at
 
     try:
-        plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+        return Plan.model_validate_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         typer.echo(f"error: could not read {path}: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    segment = segment_at(plan.segments, at_m)
-    if at_m < 0 or segment is None:
-        typer.echo(f"error: that plan is {plan.route.length_m / 1000:.2f} km long", err=True)
-        raise typer.Exit(code=2)
-    if segment.way_id is not None:
-        return {"way_id": int(segment.way_id)}
-    nearest = min(plan.route.points, key=lambda p: abs(p.cum_dist_m - at_m))
-    return {"area": [LatLon(lat=nearest.lat, lon=nearest.lon)]}
 
 
 def _where(note: Any) -> str:

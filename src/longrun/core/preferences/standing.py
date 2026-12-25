@@ -20,10 +20,15 @@ stricter floor that silently stopped applying is the worst way for this to go wr
 
 from __future__ import annotations
 
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any, Literal
+from threading import Lock
+from typing import IO, Any, Literal
+from uuid import uuid4
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -99,6 +104,8 @@ class Standing:
     notes: tuple[PlaceNote, ...] = ()
     #: Way id to how many recorded runs used it.
     accepted: dict[int, int] = field(default_factory=dict)
+    #: What the runner said after earlier runs that could not be read, for the sheet to say.
+    unread: tuple[str, ...] = ()
 
 
 NOTHING_STANDING = Standing()
@@ -110,7 +117,8 @@ def standing_dir(profile_path: Path | None = None) -> Path:
 
 
 def load_standing(directory: Path | None = None) -> Standing:
-    """All three files, from beside the profile unless told where.
+    """All three files, from beside the profile unless told where, and what is wrong with the
+    remarks kept there (ADR 0095), which stop no plan.
 
     Notes and roads are the named directory's alone. Floors are the stricter of it and the
     runner's own, limit by limit: pointing at another profile is not a way to loosen one.
@@ -126,7 +134,11 @@ def load_standing(directory: Path | None = None) -> Standing:
     floors = SafetyFloors.tighten(
         **{key: min(getattr(here, key), getattr(own, key)) for key in SafetyFloors.model_fields}
     )
-    return Standing(floors=floors, notes=tuple(load_notes(where)), accepted=accepted)
+    from longrun.core.preferences.remarks import unread
+
+    return Standing(
+        floors=floors, notes=tuple(load_notes(where)), accepted=accepted, unread=unread(where)
+    )
 
 
 def standing_for(profile_path: Path | None, *, leave_out: bool = False) -> Standing:
@@ -186,26 +198,28 @@ def add_note(
     note: str, *, on: date | None = None, directory: Path | None = None, **where: Any
 ) -> PlaceNote:
     """Store a note, as `stated`. `where` is `way_id`, or `area` with `radius_m` for a point."""
-    notes = load_notes(directory)
-    number = max((int(n.id[1:]) for n in notes if n.id[1:].isdigit()), default=0) + 1
     if len(where.get("area") or []) == 1 and where.get("radius_m") is None:
         where["radius_m"] = DEFAULT_NOTE_RADIUS_M
-    try:
-        added = PlaceNote(id=f"n{number}", note=note, created=on, **where)
-    except ValidationError as exc:
-        first = exc.errors()[0]
-        at = ".".join(str(part) for part in first["loc"])
-        raise ProfileError(f"{at + ': ' if at else ''}{first['msg']}") from exc
-    _write_notes([*notes, added], directory)
+    with writing(directory):
+        notes = load_notes(directory)
+        number = max((int(n.id[1:]) for n in notes if n.id[1:].isdigit()), default=0) + 1
+        try:
+            added = PlaceNote(id=f"n{number}", note=note, created=on, **where)
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            at = ".".join(str(part) for part in first["loc"])
+            raise ProfileError(f"{at + ': ' if at else ''}{first['msg']}") from exc
+        _write_notes([*notes, added], directory)
     return added
 
 
 def remove_note(note_id: str, directory: Path | None = None) -> PlaceNote:
-    notes = load_notes(directory)
-    gone = next((n for n in notes if n.id == note_id), None)
-    if gone is None:
-        raise ProfileError(f"no note called {note_id!r}")
-    _write_notes([n for n in notes if n.id != note_id], directory)
+    with writing(directory):
+        notes = load_notes(directory)
+        gone = next((n for n in notes if n.id == note_id), None)
+        if gone is None:
+            raise ProfileError(f"no note called {note_id!r}")
+        _write_notes([n for n in notes if n.id != note_id], directory)
     return gone
 
 
@@ -262,10 +276,58 @@ def _read(path: Path) -> dict[str, Any]:
 def _write(path: Path, data: dict[str, Any], header: str) -> None:
     """Through a temporary file, so a failure leaves the old one whole."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    staging = path.with_name(path.name + ".tmp")
+    # A name of its own, or two writers at once would share one.
+    staging = path.with_name(f"{path.name}.{uuid4().hex[:8]}.tmp")
     text = f"# {header}\n" + yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
-    staging.write_text(text, encoding="utf-8", newline="")
-    staging.replace(path)
+    try:
+        staging.write_text(text, encoding="utf-8", newline="")
+        staging.replace(path)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+#: The file two processes agree on. Empty, and left where it is.
+LOCK_FILE = ".lock"
+
+_THREADS = Lock()
+
+
+@contextmanager
+def writing(directory: Path | None = None) -> Iterator[None]:
+    """Alone with the remarks and the notes for a read, a change and a write.
+
+    Against the API's threads and against another process: the system drops the lock when its
+    holder ends, however it ends. Not to be taken twice by one caller.
+    """
+    where = directory or standing_dir()
+    where.mkdir(parents=True, exist_ok=True)
+    with _THREADS, (where / LOCK_FILE).open("a+b") as handle:
+        _hold(handle)
+        try:
+            yield
+        finally:
+            _let_go(handle)
+
+
+if sys.platform == "win32":  # pragma: no cover
+    import msvcrt
+
+    def _hold(handle: IO[bytes]) -> None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+
+    def _let_go(handle: IO[bytes]) -> None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+else:
+    import fcntl
+
+    def _hold(handle: IO[bytes]) -> None:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+
+    def _let_go(handle: IO[bytes]) -> None:
+        fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 __all__ = [
@@ -286,4 +348,5 @@ __all__ = [
     "save_accepted",
     "standing_dir",
     "standing_for",
+    "writing",
 ]

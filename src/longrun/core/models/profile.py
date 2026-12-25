@@ -9,8 +9,9 @@ weight. Two rules are structural rather than incidental:
   precisely so that no profile edit can reach them; a user may raise a floor, never lower it.
 
 Every entry carries provenance. `stated` beats `inferred` beats `default`, and `inferred`
-comes only from post-run feedback at low weight — because a preference the user asserted
-must never be silently overwritten by one the system guessed.
+comes from what a runner did (a history, ADR 0073) or said after a run (ADR 0095), at low
+weight — because a preference the user asserted must never be silently overwritten by one the
+system guessed.
 """
 
 from __future__ import annotations
@@ -44,6 +45,29 @@ class Provenance(IntEnum):
     STATED = 2
 
 
+class InferredFrom(BaseModel):
+    """What the runner's own remarks after their runs say about an entry (ADR 0095).
+
+    It never changes the entry's value, so no scorer and no router reads it. Only
+    `core.plan.leaning` and the choice of a start hour do, and only to settle a draw.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    #: A key of `remarks.TOPICS`, or `pace`.
+    topic: str
+    #: The part of a value that has parts, or `None` for the whole of a plain one.
+    part: str | None = None
+    #: How many runs agree.
+    runs: int = Field(ge=1)
+    #: Which way and how strongly, from -1 to 1. 0 is noted and does not count yet.
+    leaning: float = Field(default=0.0, ge=-1.0, le=1.0)
+    #: Whether a plan was made with it: two runs agree.
+    counts: bool = True
+    #: The line a sheet, a panel and a terminal all print.
+    text: str
+
+
 class PreferenceEntry[T](BaseModel):
     """One profile axis, with where its value came from."""
 
@@ -56,13 +80,17 @@ class PreferenceEntry[T](BaseModel):
     #: Which parts of a `value` that has parts the runner named. Stating one part makes the
     #: whole entry `stated`, and the others are still nobody's word. Empty when not recorded.
     stated_parts: tuple[str, ...] = ()
+    #: What remarks after runs say about this entry. Never in the runner's file:
+    #: `remarks.profile_in_use` works it out again each time.
+    inferred_from: tuple[InferredFrom, ...] = ()
 
     @model_serializer(mode="wrap")
     def _only_when_recorded(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """An entry with no parts recorded is written as it was before there was a record."""
+        """An entry with neither recorded is written as it was before there was a record."""
         written: dict[str, Any] = handler(self)
-        if not self.stated_parts:
-            written.pop("stated_parts", None)
+        for name in ("stated_parts", "inferred_from"):
+            if not getattr(self, name):
+                written.pop(name, None)
         return written
 
     @field_validator("provenance", mode="before")
