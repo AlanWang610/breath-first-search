@@ -445,7 +445,7 @@ def test_every_real_flag_on_ground_an_edit_left_alone_is_accounted_for(
     spans = [(0.5, 1000.0), (2412.0, 3598.0), (3200.0, points[-1].cum_dist_m - 60.0)]
     # Everything gone is the case that has to be right wherever the edit is. One layer gone
     # takes one of the three, by turns: each is a whole scoring of the route.
-    turn = FILES.index(next(iter(lost))) % len(spans)
+    turn = (FILES.index(next(iter(lost))) + 1) % len(spans)
     for span in spans if len(lost) > 1 else spans[turn : turn + 1]:
         ground = [
             (p.lat + 0.001, p.lon, None) for p in points if span[0] <= p.cum_dist_m <= span[1]

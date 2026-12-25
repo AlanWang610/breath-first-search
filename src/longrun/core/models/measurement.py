@@ -128,7 +128,9 @@ class Regrounded(BaseModel):
         """One line for a terminal or a sheet, in the terms a reader asks in."""
         parts = [f"{self.measurements_kept} measurement(s) kept"]
         if self.measurements_dropped:
-            parts.append(f"{self.measurements_dropped} dropped where the line moved")
+            parts.append(
+                f"{self.measurements_dropped} dropped where the line moved or is cut elsewhere"
+            )
         if self.route_totals_dropped:
             parts.append(f"{self.route_totals_dropped} route total(s) about the old line")
         if self.flags_dropped:

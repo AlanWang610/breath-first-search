@@ -227,7 +227,7 @@ def test_what_the_edit_took_away_is_reported_rather_than_dropped_quietly(
     assert alpha.regrounded is not None
     assert alpha.regrounded.measurements_dropped > 0
     assert alpha.regrounded.measurements_kept == len(alpha.measurements)
-    assert "no longer on the route" in alpha.regrounded.describe()
+    assert "dropped where the line moved or is cut elsewhere" in alpha.regrounded.describe()
 
 
 def test_a_rescored_scorer_is_measured_on_the_new_line_not_carried(

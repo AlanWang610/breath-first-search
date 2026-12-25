@@ -205,7 +205,8 @@ class SegmentMap:
     #: any ground left. What a flag follows: a road that is half gone is still that road.
     onto: Mapping[str, str] = field(default_factory=dict)
     #: Old id -> new id, for the measurements that still describe a whole segment. A new piece
-    #: that is partly new ground has not been measured, and takes no old number.
+    #: that is partly new ground, or half of the next old one, has not been measured, and takes
+    #: no old number.
     measures: Mapping[str, str] = field(default_factory=dict)
     #: Old ids with no ground left. Reported rather than swallowed: "this measurement is
     #: about ground that is not on the route any more" is an answer, and dropping it
@@ -277,8 +278,9 @@ def map_segments(
 
     **A flag and a measurement are not carried alike.** A flag goes to the new segment holding
     most of what is left of its ground, because a hazard on half a street is on the street. A
-    measurement is a number for a whole segment, and it goes only to one that is all old
-    ground: "close to where this was taken" is not "where this was taken".
+    measurement is a number for a whole segment, and on a line that moved it goes only to one
+    that is the same ground from end to end: half of the next segment is not what was measured,
+    and "close to where this was taken" is not "where this was taken".
 
     Only `lat`/`lon` are compared, never `ele_m`: `_score_pass` writes terrain heights onto
     the points it returns, so the elevations of two readings of the same line differ
@@ -293,6 +295,7 @@ def map_segments(
 
     pieces = unmoved_pieces(old_route, new_route)
     ground = joined([(p.new_start_m, p.new_end_m) for p in pieces])
+    same_line = _all_of(old_route, new_route, pieces)
     onto: dict[str, str] = {}
     #: New id -> how much of it the old segment that speaks for it held, and which that was.
     spoken: dict[str, tuple[float, str]] = {}
@@ -307,6 +310,8 @@ def map_segments(
         if whole:
             best = _holding(left, whole)
             held = _shared(left, best)
+            if not same_line and not _same_ground(segment, best, held):
+                continue
             if held > spoken.get(best.id, (0.0, ""))[0]:
                 spoken[best.id] = (held, segment.id)
     return SegmentMap(
@@ -314,7 +319,7 @@ def map_segments(
         onto=onto,
         measures={was: now for now, (_, was) in spoken.items()},
         lost=tuple(lost),
-        same_line=_all_of(old_route, new_route, pieces),
+        same_line=same_line,
         pieces=pieces,
         old={s.id: (s.cum_start_m, s.cum_end_m) for s in old},
         new=tuple(new),
@@ -357,6 +362,11 @@ def _covered(segment: Segment, ground: Sequence[Span]) -> bool:
         start <= segment.cum_start_m + slack and end >= segment.cum_end_m - slack
         for start, end in ground
     )
+
+
+def _same_ground(old: Segment, new: Segment, held: float) -> bool:
+    """Whether two segments are one stretch, given how much of the old one is in the new."""
+    return held >= max(old.length_m, new.length_m) - 2 * SAME_GROUND_M
 
 
 def _shared(spans: Sequence[Span], segment: Segment) -> float:

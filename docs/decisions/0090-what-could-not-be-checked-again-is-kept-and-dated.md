@@ -35,7 +35,8 @@ the check that reads it is skipped with that reason. It is never passed.
 **Not moved is a question about the ground** (`geo/unmoved.py`): the new line runs over the old
 one, in the same direction, within two metres. Not where either is cut into segments, which
 another ways layer changes, and not how far along it is, which an edit nearer the start changes.
-A flag records the stretch it is about in `span_m` and goes to whichever segment has it now.
+A flag records the stretch it is about in `span_m` and goes to whichever segment has it now. A
+measurement is a number for a whole segment, and stays only where one is the same stretch.
 
 ## Whose silence it is
 

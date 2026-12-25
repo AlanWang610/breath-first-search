@@ -85,8 +85,8 @@ followed, because the ground says where it went and no claim about the edit is n
 `geo/unmoved.py` finds the stretches of the old line the new one still runs over, in the same
 direction and within two metres. Dropping it cost more than re-measuring. When the new pass had
 no map to measure with, one edit took 26 of 27 flags off streets nobody had touched. A
-measurement still goes only to a segment that is old ground from end to end, and there is still
-no nearest-segment fallback.
+measurement still goes only to a segment that is the same ground from end to end, and there is
+still no nearest-segment fallback.
 
 ## Consequences
 
