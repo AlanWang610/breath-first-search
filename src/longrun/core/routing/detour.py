@@ -20,9 +20,12 @@ which is the same reason `arbitrate.py` takes scored candidates rather than a pr
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from longrun.core.models.geometry import LatLon, Route
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.routing.base import CostingModel, Router
 
 #: How far beyond the flagged span the avoid-area reaches. Wide enough that a router
 #: cannot clip its corner and call that a detour; narrow enough that it does not also
@@ -151,6 +154,51 @@ def detour_area(
     }
 
 
+def variants(
+    router: Router,
+    route: Route,
+    start_m: float,
+    end_m: float,
+    *,
+    k: int,
+    custom_model: CostingModel | None = None,
+) -> list[Route]:
+    """Up to `k` other lines for one stretch, each the whole route with that stretch replaced
+    (scope 7.1).
+
+    The router joins the two pins and nothing else. Asked for the whole route through them it
+    can answer with one line only, since its search for alternatives takes two points, and
+    that line redraws everything outside the pins.
+    """
+    from longrun.core.plan.edits import rejoin
+    from longrun.core.routing.spurs import without_spurs
+
+    a = index_at_distance(route, start_m - DETOUR_MARGIN_M)
+    b = min(index_at_distance(route, end_m + DETOUR_MARGIN_M), len(route.points) - 1)
+    if b <= a:
+        return []
+    origin = route.points[a].cum_dist_m
+    between = route.model_copy(
+        update={
+            "points": [
+                p.model_copy(update={"cum_dist_m": p.cum_dist_m - origin})
+                for p in route.points[a : b + 1]
+            ]
+        }
+    )
+    found = router.alternatives(
+        between,
+        None,
+        k=k,
+        avoid_polygons=[detour_area(route, start_m, end_m)],
+        custom_model=custom_model,
+    )
+    return [
+        rejoin(route, a, b, without_spurs(path))[0].model_copy(update={"id": path.id})
+        for path in found
+    ]
+
+
 def round_coordinates(value: Any, precision: int = AREA_PRECISION) -> Any:
     """Round every coordinate in a GeoJSON-shaped structure, in place of nothing.
 
@@ -177,4 +225,5 @@ __all__ = [
     "detour_area",
     "detour_waypoints",
     "index_at_distance",
+    "variants",
 ]

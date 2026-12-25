@@ -138,6 +138,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         same two ends. Each candidate is written as a GPX of its own.
         """
         from longrun.core.routing.base import RouterUnavailable
+        from longrun.core.routing.detour import variants
         from longrun.core.routing.graphhopper import GraphHopperRouter
         from longrun.core.routing.spurs import without_spurs
 
@@ -154,8 +155,11 @@ def register(server: Any, settings: ToolSettings) -> None:
             router, model, vector = _vector(neutral, GraphHopperRouter(settings.router_url))
         except RouterUnavailable as exc:
             return unavailable("alternatives", str(exc))
-        drawn = router.alternatives(line, around, k=k, custom_model=model)
-        found = [without_spurs(each) for each in drawn]
+        if around is None:
+            drawn = router.alternatives(line, None, k=k, custom_model=model)
+            found = [without_spurs(each) for each in drawn]
+        else:
+            found = variants(router, line, *around, k=k, custom_model=model)
         return {
             "count": len(found),
             "around_m": around,
