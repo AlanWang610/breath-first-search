@@ -291,7 +291,8 @@ def test_the_reason_kept_is_the_kept_line_s_own(monkeypatch: pytest.MonkeyPatch)
     )
     pad = Scratchpad(plan_id="p", request=request)
     pad.policy = RoutingPolicy(custom_model=dict(model))
-    assert _went_on_hills(loop._shaped(request, checked, pad, ENDS))
+    line, _notes = loop._shaped(request, checked, pad, ENDS, None)
+    assert _went_on_hills(line)
     assert checked.held is None
 
 
