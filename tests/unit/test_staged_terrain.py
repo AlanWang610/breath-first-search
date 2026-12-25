@@ -390,6 +390,21 @@ def test_a_staged_region_answers_for_a_route_wholly_inside_it(tmp_path: Path) ->
     assert staged_terrain(_route((LAT, LON), (10.0, 10.0), (11.0, 10.0)), tmp_path) is None
 
 
+def test_a_folder_not_named_after_its_region_is_passed_over(tmp_path: Path) -> None:
+    """`kcmetro.old105` lay beside `kcmetro` for 13 minutes of a swap, and its box was the
+    smaller, so Kansas City was planned on terrain that had been replaced."""
+    wide = (BOX[0] - 1, BOX[1] - 1, BOX[2] + 1, BOX[3] + 1)
+    _stage(tmp_path, "city", BOX, dem=_degrees(tmp_path / "city" / "dem.tif", 5.0))
+    (tmp_path / "city").rename(tmp_path / "city.old")
+    route = _route((LAT, LON), (LAT + 0.001, LON))
+    assert staged_terrain(route, tmp_path) is None
+
+    _stage(tmp_path, "city", wide, dem=_degrees(tmp_path / "city" / "dem.tif", 6.0))
+    found = staged_terrain(route, tmp_path)
+    assert found is not None and found.bounds == wide
+    assert found.files["dem"] == (tmp_path / "city" / "dem.tif",)
+
+
 def test_a_route_that_slips_past_the_edge_keeps_the_region_it_is_in(tmp_path: Path) -> None:
     """110 km through Kansas City went 700 m past the staged box at its north end, and the
     whole plan had no elevation, no shade and flat pacing (ADR 0090)."""
