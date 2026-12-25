@@ -47,6 +47,7 @@ from longrun.core.plan.versions import OutOfTime, store_rescored
 from longrun.core.preferences.store import load_defaults
 from longrun.core.routing.base import NoRouteError
 from longrun.core.scorers import registry
+from longrun.core.scorers.base import unavailable
 
 LAT, LON, STEP = 37.7749, -122.4194, 0.00114
 MADE_AT = datetime(2026, 3, 15, 7, 30)
@@ -282,7 +283,12 @@ def test_a_pass_cut_short_is_compared_on_what_both_lines_were_asked(
                 severity=0.5,
                 reason_code=f"{name}_x",
             )
-            return ScorerResult(name=name, flags=[flag] * (0 if detoured else on_the_line))
+            return ScorerResult(
+                name=name,
+                flags=[flag] * (0 if detoured else on_the_line),
+                # A scorer that looked and found nothing still leaves these.
+                measurements=[SegmentMeasurement(segment_id=s.id) for s in segments],
+            )
 
         return scorer
 
@@ -550,6 +556,41 @@ def test_what_the_plan_still_holds_against_the_old_line_is_not_a_point_for_the_n
     assert "legality" in option.without and not option.better
     assert all(tier.hard == 0 for tier in option.tiers)
     assert any("legality" in n and "could not be scored again here" in n for n in found.notes)
+
+
+def test_a_scorer_with_nothing_to_read_on_the_way_past_is_not_a_point_for_it(
+    stored: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closures answered for the stored line and not for the other: nothing was found clear."""
+
+    def closures(route: Any, segments: Any, *_: Any, **__: Any) -> ScorerResult:
+        if max(p.lat for p in route.points) > LAT + 0.0005:
+            return unavailable("closures", "no answer")
+        shut = Flag(
+            scorer="closures",
+            segment_id=segments[0].id,
+            kind=FlagKind.HARD,
+            tier=Tier.SAFETY,
+            severity=1.0,
+            reason_code="closed_to_pedestrians",
+        )
+        return ScorerResult(
+            name="closures",
+            flags=[shut],
+            measurements=[SegmentMeasurement(segment_id=s.id) for s in segments],
+        )
+
+    real = registry.load_scorer
+    monkeypatch.setattr(
+        registry,
+        "load_scorer",
+        lambda path: closures if path == registry.SCORERS["closures"] else real(path),
+    )
+    lines = propose(stored, 900.0, 1100.0, _Parallels(), k=1)  # type: ignore[arg-type]
+    found = score_alternatives(stored, 900.0, 1100.0, lines, _timed(tmp_path, None, None))
+    (option,) = found.options
+    assert "closures" in option.without and not option.better
+    assert all(tier.hard == 0 for tier in option.tiers)
 
 
 # --- a pass the clock cut short -----------------------------------------------

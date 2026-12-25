@@ -54,7 +54,8 @@ is free, where a missing layer will be missing next time too.
   them is shorten them.
 * An unlit street is dropped when the sun, worked out again, is up for all of it.
 * Readings of the weather are not mixed into a new table. Kept whole, they are dated.
-* Two lines are not compared on a scorer that was not run for both. An alternative names it.
+* Two lines are not compared on a scorer that did not look at both. An alternative names it and
+  is not called better, and a comparison of two plans says which side was not scored.
 
 ## Consequences
 

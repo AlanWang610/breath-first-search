@@ -283,12 +283,15 @@ class ResultDiff:
             if moved
             else "no scorer changed its flags"
         )
-        apart = [d for d in self.scorers if not d.compared]
-        neither = [d.name for d in apart if d.unscored == "both"]
-        out = [said, *(d.line() for d in apart if d.unscored != "both")]
-        if neither:
+        return "; ".join([said, *self.apart()])
+
+    def apart(self) -> list[str]:
+        """What could not be compared. Said wherever `moved` is, or it reads as no difference."""
+        unscored = [d for d in self.scorers if not d.compared]
+        out = [d.line() for d in unscored if d.unscored != "both"]
+        if neither := [d.name for d in unscored if d.unscored == "both"]:
             out.append(f"not scored either time: {', '.join(neither)}")
-        return "; ".join(out)
+        return out
 
 
 _UNSCORED = {
