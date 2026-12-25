@@ -86,5 +86,5 @@ charged every time the line meets it, so a lap waits at its lights on every lap.
 
 ## Addendum, 2026-12-25: a stated capacity means stated (ADR 0095)
 
-The capacity flag fired for any entry that was not the default. A remark can now infer a capacity, so
+The capacity flag fired for any entry that was not the default. An inferred preference raises no flag, so
 the test is `stated`, as the table above always said.

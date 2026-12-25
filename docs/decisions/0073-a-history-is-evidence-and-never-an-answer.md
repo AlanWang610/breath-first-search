@@ -53,6 +53,6 @@ to measure: then the history is wrong about that runner, and belongs out of thei
 
 ## Addendum, 2026-12-25: remarks after a run (ADR 0095)
 
-What a history writes is where remarks start from. They move it by a small capped step when a plan is
-made, and never write over it. A finish time from before the last upload is ignored, since the history
-has that run already.
+What a history infers keeps its say: it is a value in the profile, and it flags and routes. What is said
+after a run is kept beside it, changes no value, and settles only a draw. A finish time from before the
+last upload is not counted, since the history has that run already.

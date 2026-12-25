@@ -72,7 +72,7 @@ uv run longrun profile show                    # every entry, its weight, and wh
 uv run longrun profile set surface dirt        # shows the change, saves on a yes
 uv run longrun profile say "I hate steep descents"   # needs ANTHROPIC_API_KEY
 uv run longrun profile floor wbgt_hard_c 28     # raise a safety floor; never lower one
-uv run longrun feedback plan.json --hills fewer --km 12-15 --took 3:42   # after a run (ADR 0095)
+uv run longrun feedback plan.json --hills fewer --km 12-15 --took 3:42   # after a run; counts once two runs agree (ADR 0095)
 uv run longrun profile undo hills               # stop counting what remarks inferred
 uv run longrun notes add "loose dog" --at 39.05,-94.59 --radius 80   # or --way ID
 uv run longrun ingest-history export.zip --save      # pace, habits, known roads (ADR 0073)
