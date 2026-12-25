@@ -19,7 +19,9 @@ import json
 import os
 import sqlite3
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -130,6 +132,11 @@ class SqliteCache:
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
+
+    @property
+    def path(self) -> Path | None:
+        """The file behind it, or None in memory: what else is kept is kept beside it."""
+        return None if self._path == ":memory:" else Path(self._path)
 
     @property
     def offline(self) -> bool:
@@ -253,6 +260,91 @@ def fetch(cache: Cache, tool: str, args: Any, day: date | str, producer: Callabl
     cache.put(tool, key, day_str, value)
     _record(cache, tool, key, started, cached=False)
     return value
+
+
+@dataclass(frozen=True)
+class Ahead:
+    """One answer that is about to be asked for with `fetch`, and how to get it."""
+
+    tool: str
+    args: Any
+    day: date | str
+    #: The bare request. It runs on another thread, so it may touch neither cache nor budget.
+    call: Callable[[], Any]
+
+
+#: Requests in flight at once, to one service. Its answers are small and it is a public one.
+AHEAD_AT_ONCE = 6
+
+
+def fetch_ahead(
+    cache: Cache, wanted: Sequence[Ahead], spend: Callable[[], None]
+) -> dict[tuple[str, str, str], Exception]:
+    """Fetch what a loop of `fetch` calls is about to ask for, several at a time.
+
+    A hundred kilometres is a dozen to two dozen sites of weather, asked one after another at
+    up to a second each: a sixth of a 110 km plan (ADR 0090). What arrives is in the cache for
+    `fetch` to find, so nothing downstream changes, and what failed is returned by key for the
+    caller to raise where it would have failed. `spend` is called here, once for each request;
+    when it refuses, the rest are left for `fetch`, which will be refused in turn.
+
+    Offline this does nothing: `fetch` says what is missing, and says it once.
+    """
+    if cache.offline:
+        return {}
+    todo: dict[tuple[str, str, str], Ahead] = {}
+    for each in wanted:
+        day = each.day.isoformat() if isinstance(each.day, date) else str(each.day)
+        key = (each.tool, args_hash(each.args), day)
+        if key in todo or cache.get(*key) is not None:
+            continue
+        try:
+            spend()
+        except RuntimeError:
+            break
+        todo[key] = each
+    if not todo:
+        return {}
+
+    def attempt(each: Ahead) -> tuple[Any, Exception | None]:
+        try:
+            return each.call(), None
+        except Exception as exc:  # noqa: BLE001 - handed back, to be raised where it belongs
+            return None, exc
+
+    started = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=AHEAD_AT_ONCE) as pool:
+        answers = list(pool.map(attempt, todo.values()))
+    # Each is logged with its share of the wait and not its own time, so that what a plan
+    # spent fetching adds up to the time it spent.
+    share = (time.perf_counter() - started) / len(todo)
+    failed: dict[tuple[str, str, str], Exception] = {}
+    for key, (value, refusal) in zip(todo, answers, strict=True):
+        if refusal is not None:
+            failed[key] = refusal
+        elif value is not None:
+            cache.put(*key, value)
+            _record(cache, key[0], key[1], time.perf_counter() - share, cached=False)
+    return failed
+
+
+def answer(
+    cache: Cache,
+    failed: Mapping[tuple[str, str, str], Exception],
+    tool: str,
+    args: Any,
+    day: date | str,
+    producer: Callable[[], Any],
+) -> Any:
+    """`fetch`, after `fetch_ahead`: a request that failed there fails here, unasked again."""
+    key = (tool, args_hash(args), day.isoformat() if isinstance(day, date) else str(day))
+
+    def produce() -> Any:
+        if key in failed:
+            raise failed[key]
+        return producer()
+
+    return fetch(cache, tool, args, day, produce)
 
 
 def peek(cache: Cache, tool: str, args: Any, day: date | str) -> Any | None:

@@ -78,7 +78,15 @@ from weakref import WeakKeyDictionary
 import numpy as np
 from pydantic import BaseModel, Field, PrivateAttr
 
-from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, fetch
+from longrun.core.data.cache import (
+    COORD_PRECISION,
+    STATIC_DAY,
+    Ahead,
+    CacheMiss,
+    answer,
+    args_hash,
+    fetch_ahead,
+)
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
@@ -510,6 +518,11 @@ def sites_for(
     return out
 
 
+def silent(ctx: ScorerContext, provider: str) -> bool:
+    """Whether this plan has stopped asking a provider."""
+    return ctx.budget.silences.get(provider, (0, ""))[0] >= MAX_SILENCES
+
+
 def went_silent(exc: Exception) -> bool:
     """Whether a provider failed to answer, as opposed to answering that it has nothing."""
     import httpx
@@ -707,7 +720,42 @@ def _producer(ctx: ScorerContext, call: Callable[[], Any]) -> Callable[[], Any]:
 _PARSED: WeakKeyDictionary[Any, dict[tuple[Any, ...], list[HourlyPoint]]] = WeakKeyDictionary()
 
 
-def _nws_site(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteForecast:
+#: What `fetch_ahead` could not get, by cache key.
+Failed = dict[tuple[str, str, str], Exception]
+
+
+def _nws_ahead(sites: Sequence[ForecastSite], ctx: ScorerContext, day: date, agent: str) -> Failed:
+    """Every site's grid cell, then every cell's hours, several requests at a time."""
+    headers = {"User-Agent": agent, "Accept": "application/geo+json"}
+
+    def points(site: ForecastSite) -> Ahead:
+        url = f"{NWS_ROOT}/points/{site.lat},{site.lon}"
+        args = nws_points_args(site.lat, site.lon)
+        return Ahead("nws.points", args, STATIC_DAY, lambda: _get_json(url, None, headers))
+
+    asked = [points(site) for site in sites]
+    failed = fetch_ahead(ctx.cache, asked, ctx.budget.spend_api_call)
+    cells: list[Ahead] = []
+    for each in asked:
+        grid = None
+        if not ctx.cache.offline:
+            grid = ctx.cache.get(each.tool, args_hash(each.args), STATIC_DAY)
+        properties = (grid or {}).get("properties") or {}
+        office, x, y = (properties.get(name) for name in ("gridId", "gridX", "gridY"))
+        if office is None or x is None or y is None:
+            continue
+        url = f"{NWS_ROOT}/gridpoints/{office}/{x},{y}"
+
+        def hours(url: str = url) -> Any:
+            return _get_json(url, None, headers)
+
+        cells.append(Ahead("nws.gridpoints", nws_grid_args(office, x, y), day, hours))
+    return failed | fetch_ahead(ctx.cache, cells, ctx.budget.spend_api_call)
+
+
+def _nws_site(
+    site: ForecastSite, ctx: ScorerContext, day: date, failed: Failed | None = None
+) -> SiteForecast:
     """Ask NWS for one site: `/points` for the grid cell, then the raw gridpoint."""
     agent = user_agent()
     if agent is None:
@@ -717,8 +765,9 @@ def _nws_site(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteForecast
         )
 
     headers = {"User-Agent": agent, "Accept": "application/geo+json"}
-    grid = fetch(
+    grid = answer(
         ctx.cache,
+        failed or {},
         "nws.points",
         nws_points_args(site.lat, site.lon),
         STATIC_DAY,
@@ -732,8 +781,9 @@ def _nws_site(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteForecast
     if office is None or grid_x is None or grid_y is None:
         return SiteForecast(site=site, reason="NWS returned no forecast grid for this point")
 
-    payload = fetch(
+    payload = answer(
         ctx.cache,
+        failed or {},
         "nws.gridpoints",
         nws_grid_args(office, grid_x, grid_y),
         day,
@@ -754,6 +804,23 @@ def _nws_site(site: ForecastSite, ctx: ScorerContext, day: date) -> SiteForecast
     return SiteForecast(
         site=site, provider="nws", provider_detail=f"{office}/{grid_x},{grid_y}", hours=hours
     )
+
+
+def _held_by_nws(
+    site: ForecastSite, ctx: ScorerContext, day: date, window: tuple[datetime, datetime] | None
+) -> bool:
+    """Whether the cache already holds NWS hours for a site that reach the whole plan."""
+    if ctx.cache.offline:
+        return False
+    grid = ctx.cache.get("nws.points", args_hash(nws_points_args(site.lat, site.lon)), STATIC_DAY)
+    properties = (grid or {}).get("properties") or {}
+    office, x, y = (properties.get(name) for name in ("gridId", "gridX", "gridY"))
+    if office is None or x is None or y is None:
+        return False
+    cell = args_hash(nws_grid_args(office, x, y))
+    if ctx.cache.get("nws.gridpoints", cell, day.isoformat()) is None:
+        return False
+    return _nws_site(site, ctx, day).covers(window)
 
 
 def open_meteo_root(day: date, today: date | None = None) -> str:
@@ -799,19 +866,24 @@ def _open_meteo_fetch(root: str, args: dict[str, Any]) -> Any:
         return _get_json(OPEN_METEO_ARCHIVE_ROOT, args, {"Accept": "application/json"})
 
 
-def _open_meteo_site(site: ForecastSite, ctx: ScorerContext, days: Sequence[date]) -> SiteForecast:
+def _open_meteo_day(site: ForecastSite, ctx: ScorerContext, day: date) -> Ahead:
+    args = open_meteo_args(site.lat, site.lon, day)
+    root = open_meteo_root(day, ctx.clock.now().date())
+    query = {**args, "hourly": ",".join(OPEN_METEO_FIELDS)}
+    return Ahead("open_meteo.forecast", args, day, lambda: _open_meteo_fetch(root, query))
+
+
+def _open_meteo_site(
+    site: ForecastSite, ctx: ScorerContext, days: Sequence[date], missed: Failed | None = None
+) -> SiteForecast:
     hours: list[HourlyPoint] = []
     failed: Exception | None = None
     for day in days:
-        args = open_meteo_args(site.lat, site.lon, day)
-        root = open_meteo_root(day, ctx.clock.now().date())
-        query = {**args, "hourly": ",".join(OPEN_METEO_FIELDS)}
-
-        def call(root: str = root, query: dict[str, Any] = query) -> Any:
-            return _open_meteo_fetch(root, query)
-
+        one = _open_meteo_day(site, ctx, day)
         try:
-            payload = fetch(ctx.cache, "open_meteo.forecast", args, day, _producer(ctx, call))
+            payload = answer(
+                ctx.cache, missed or {}, one.tool, one.args, day, _producer(ctx, one.call)
+            )
         except BudgetExceeded:
             raise
         except Exception as exc:  # one day missing does not take the others with it
@@ -934,10 +1006,28 @@ def route_forecast(
     window = None
     if etas and offset is not None:
         window = (to_utc(min(etas), offset), to_utc(max(etas), offset))
-    providers: tuple[Callable[[ForecastSite], SiteForecast], ...] = (
-        lambda site: ask(ctx, "nws", lambda: _nws_site(site, ctx, day)),
-        lambda site: ask(ctx, "open_meteo", lambda: _open_meteo_site(site, ctx, days)),
-    )
+    agent = user_agent()
+    refused = {} if agent is None or silent(ctx, "nws") else _nws_ahead(sites, ctx, day, agent)
+    missed: Failed | None = None
+
+    def from_nws(site: ForecastSite) -> SiteForecast:
+        return ask(ctx, "nws", lambda: _nws_site(site, ctx, day, refused))
+
+    def from_open_meteo(site: ForecastSite) -> SiteForecast:
+        nonlocal missed
+        # The first site NWS cannot answer for is seldom the last: they fail for one reason,
+        # a run past its week or a service that is down. The rest are fetched with it.
+        if missed is None and not silent(ctx, "open_meteo"):
+            ahead = [
+                _open_meteo_day(each, ctx, each_day)
+                for each in sites[site.index :]
+                for each_day in days
+                if not _held_by_nws(each, ctx, day, window)
+            ]
+            missed = fetch_ahead(ctx.cache, ahead, ctx.budget.spend_api_call)
+        return ask(ctx, "open_meteo", lambda: _open_meteo_site(site, ctx, days, missed))
+
+    providers = (from_nws, from_open_meteo)
     results: list[SiteForecast] = []
     exhausted = False
 
@@ -1015,6 +1105,7 @@ __all__ = [
     "ProviderSilent",
     "SAME_PLACE_M",
     "ask",
+    "silent",
     "sample_points",
     "sites_for",
     "to_utc",

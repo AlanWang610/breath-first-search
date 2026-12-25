@@ -713,10 +713,13 @@ def test_a_provider_that_stops_answering_is_not_waited_for_at_every_site(
     with SqliteCache() as cache:
         ctx = _ctx(tmp_path, cache)
         forecast = route_forecast(route, ctx, DAY)
+        first = sum("weather.gov" in url for url in asked)
         route_forecast(route, ctx, DAY)
 
+    # Asked about every site at once, so waited for once; and then not again in this plan.
     assert len(forecast.sites) > MAX_SILENCES
-    assert sum("weather.gov" in url for url in asked) == MAX_SILENCES
+    assert first == len(forecast.sites)
+    assert sum("weather.gov" in url for url in asked) == first
     # The second source still answered for every site.
     assert forecast.providers == {"open-meteo": len(forecast.sites)}
 

@@ -26,15 +26,17 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
-from longrun.core.data.cache import COORD_PRECISION, fetch
+from longrun.core.data.cache import COORD_PRECISION, Ahead, answer, fetch_ahead
 from longrun.core.data.forecast import (
     DEFAULT_SPACING_M,
     MAX_SAMPLE_POINTS,
+    Failed,
     ForecastSite,
     as_naive_utc,
     ask,
     describe_failure,
     route_offset,
+    silent,
     sites_for,
     to_utc,
     utc_days,
@@ -199,21 +201,28 @@ def _get(args: dict[str, Any]) -> Any:
     return response.json()
 
 
-def _site_hours(site: ForecastSite, ctx: ScorerContext, days: Sequence[date]) -> AirSite:
+def _site_day(site: ForecastSite, day: date) -> Ahead:
+    args = air_args(site.lat, site.lon, day)
+    return Ahead("open_meteo.air_quality", args, day, partial(_get, args))
+
+
+def _site_hours(
+    site: ForecastSite, ctx: ScorerContext, days: Sequence[date], failed: Failed
+) -> AirSite:
     hours: list[AirHour] = []
     reason = "no hours returned"
     for day in days:
-        args = air_args(site.lat, site.lon, day)
+        one = _site_day(site, day)
 
-        def producer(args: dict[str, Any] = args) -> Any:
+        def producer(one: Ahead = one) -> Any:
             ctx.budget.spend_api_call()
-            return _get(args)
+            return one.call()
 
         try:
             payload = ask(
                 ctx,
                 "open_meteo.air_quality",
-                partial(fetch, ctx.cache, "open_meteo.air_quality", args, day, producer),
+                partial(answer, ctx.cache, failed, one.tool, one.args, day, producer),
             )
         except BudgetExceeded:
             raise
@@ -243,10 +252,15 @@ def route_air_quality(
     results: list[AirSite] = []
     exhausted = False
 
-    for site in sites_for(route, ctx, "air", spacing_m=spacing_m, max_points=max_points):
+    sites = sites_for(route, ctx, "air", spacing_m=spacing_m, max_points=max_points)
+    failed: Failed = {}
+    if not silent(ctx, "open_meteo.air_quality"):
+        ahead = [_site_day(site, day) for site in sites for day in days]
+        failed = fetch_ahead(ctx.cache, ahead, ctx.budget.spend_api_call)
+    for site in sites:
         if not exhausted:
             try:
-                results.append(_site_hours(site, ctx, days))
+                results.append(_site_hours(site, ctx, days, failed))
                 continue
             except BudgetExceeded:
                 exhausted = True

@@ -40,9 +40,10 @@ ENOUGH = 3
 #: The share of a line run twice or beside fast traffic that is still a good place to start.
 CLEAN = 0.1
 
-#: Lines drawn in one search. A hundred-kilometre one is a third of a second on a busy
-#: machine, and scoring has the better use for the plan's three minutes (scope 6.4).
-MAX_DRAWS = 40
+#: Lines asked for in one search, drawn or refused. Each is a third of a second at 100 km on a
+#: busy machine and one of the plan's 200 calls, and scoring has the better use for both
+#: (scope 6.4): a 100 km loop spent 171 of them.
+MAX_DRAWS = 60
 
 #: How often one size may move a point no path comes near, and how far towards the middle.
 NUDGES = 3
@@ -300,8 +301,8 @@ class _Fit:
         return route.length_m
 
     def _consider(self, shape: list[LatLon]) -> Route:
-        route, stress = self.draw(_threaded(self.points, self.layout.leg, shape))
         self.ground.drawn += 1
+        route, stress = self.draw(_threaded(self.points, self.layout.leg, shape))
         miss = max(0.0, abs(route.length_m - self.target_m) - self.tolerance_m)
         # A metre run twice and a metre beside fast traffic cost the same here. The loop
         # weighs them properly; this only picks where it starts.
