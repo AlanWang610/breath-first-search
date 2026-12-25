@@ -65,17 +65,19 @@ point to the nearest way, often does. Check 8 passed over both.
   is one crossing, placed where it goes off. Going off to the left again is none. A route that
   starts on a road has not crossed it by leaving.
 * A road is its ways joined end to end, so a change of way id in mid-block changes nothing. The
-  two carriageways of one are two roads. Passing the end of a road crosses its mouth.
+  two carriageways of one are two roads. Passing the end of a road crosses its mouth. A road
+  that ends on another at the very place that other is crossed, as a second carriageway does where
+  the median begins, is not a second crossing: it is one, as bad as the worse of the two.
 * A road followed can be crossed at any signal along the stretch, and counts as signalized when
   there is one. Which side of the street to run on is not something the plan can tell a runner,
   so this is the hopeful reading; the other is a hard flag on every arterial with a signal at the
   first corner and none at the last.
 * A road split into two ways at a junction is crossed once there. It used to be counted twice.
 
-On 26 round trips drawn by the router (276 km, seeds in the result of task 50) this found 369
-crossings where there had been 328: 70 new and 29 gone. Matched by nearest way, as `repair`
-does, it found 378 where there had been 307. On those lines redrawn with the drift of a
-recording the old rule missed 189 of the 369, and this one 20.
+On 26 round trips drawn by the router (276 km, seeds in the result of task 50) this found 360
+crossings where there had been 328: 66 new and 34 gone. Matched by nearest way, as `repair`
+does, it found 369 where there had been 307. On those lines redrawn with the drift of a
+recording the old rule missed 185 of the 360, and this one 20.
 
 What it can still get wrong: a line that wanders over the centre of a road it was not matched to
 is counted each time. A road that bends back on itself inside 40 m is two roads, so a route that

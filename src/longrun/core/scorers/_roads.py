@@ -16,7 +16,8 @@ once. One that turns off to the side it came from has not.
 * **A road is its ways end to end.** It changes id at a bridge, a speed limit or a junction, and
   each piece alone has nothing to say about a route that came on at one and went off at another.
 * **Beyond the end of a road there is no side of it.** But passing its end is crossing its mouth.
-* **The two carriageways of one road are two roads**, each crossed or not.
+* **The two carriageways of one road are two roads**, each crossed or not. Where they become one,
+  or a slip road comes on, there is one road to cross.
 """
 
 from __future__ import annotations
@@ -122,11 +123,40 @@ def meetings(frame: RouteFrame, ways: Sequence[Way], on_way: Sequence[int | None
     beside: dict[int, list[Any]] = {}
     for way in np.unique(found):
         beside[int(way)] = asked[found == way]
-    out: list[Meeting] = []
+    through: list[Meeting] = []
+    ending: list[Meeting] = []
     for held, line in _roads(ways, sorted(beside)):
         near = np.unique(np.concatenate([beside[way] for way in held]))
-        out += _Road(line, held, ways).met(walk, near)
-    return sorted(out, key=lambda each: each.cum_m)
+        for each in _Road(line, held, ways).met(walk, near):
+            (ending if _is_its_end(line, each) else through).append(each)
+    return sorted(_with_what_ends_there(through, ending), key=lambda each: each.cum_m)
+
+
+def _is_its_end(line: Any, met: Meeting) -> bool:
+    ends = () if line.is_closed else (line.coords[0], line.coords[-1])
+    return any(math.hypot(met.x - x, met.y - y) <= TOUCH_M for x, y in ends)
+
+
+def _with_what_ends_there(through: list[Meeting], ending: list[Meeting]) -> list[Meeting]:
+    """One meeting where a road is crossed at the very place another comes to its end on it.
+
+    A second carriageway begins there, or a slip road comes on, and the route that crosses the
+    one has not a second road to cross. The ways of both are kept, so it is as bad as the worse.
+    Two roads that both go on through the place are both crossed.
+    """
+    out = list(through)
+    for each in ending:
+        for i, had in enumerate(out):
+            if math.hypot(had.x - each.x, had.y - each.y) <= TOUCH_M and all(
+                any(low - TOUCH_M <= start and end <= high + TOUCH_M for low, high in had.within_m)
+                for start, end in each.within_m
+            ):
+                ways = tuple(dict.fromkeys(had.ways + each.ways))
+                out[i] = replace(had, own=had.own or each.own, ways=ways)
+                break
+        else:
+            out.append(each)
+    return out
 
 
 def _walk(frame: RouteFrame, on_way: Sequence[int | None]) -> _Walk:

@@ -203,6 +203,41 @@ def test_running_along_one_carriageway_still_crosses_the_other() -> None:
     assert _km(result) == [420]
 
 
+SPLIT = [
+    (A, PRIMARY, [(0, 0), (500, 0)]),
+    (B, PRIMARY, [(500, 0), (520, 8), (1000, 8)]),
+]
+
+
+@pytest.mark.parametrize("fast", [B, C])
+def test_a_road_crossed_where_its_median_begins_is_crossed_once(fast: int) -> None:
+    """One of three pieces is left with its end there, and it is no second road to cross. It is
+    still a piece of this one, and the crossing is as bad as the worst of them."""
+    pieces = [*SPLIT, (C, PRIMARY, [(1000, -8), (520, -8), (500, 0)])]
+    slow = {"highway": "primary", "maxspeed": "20"}
+    line = [(500, 200), (500, -200)]
+    result = _run(
+        (SIDE, line),
+        ways=[
+            *((way, tags if way == fast else slow, at) for way, tags, at in pieces),
+            (SIDE, STREET, line),
+        ],
+    )
+
+    assert _count(result) == 1
+    assert _km(result) == [200]
+
+
+def test_two_roads_crossed_at_the_corner_where_they_cross_are_two() -> None:
+    line = [(300, 200), (700, -200)]
+    result = _run(
+        (SIDE, line),
+        ways=[ROAD, (B, PRIMARY, [(500, -500), (500, 500)]), (SIDE, STREET, line)],
+    )
+
+    assert _count(result) == 2
+
+
 def test_a_layer_and_a_route_with_no_way_ids() -> None:
     """Along the road and over its centre line as a drawn line is, off it, and then across."""
     along: list[Place] = [(x, -4.0 if x % 80 else 4.0) for x in range(0, 401, 40)]
