@@ -23,6 +23,7 @@ is scope 3.6 applied to the question of who owns the ground.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -327,9 +328,17 @@ def _from_frames(
     return records, park_rows
 
 
-def parks_met(
-    route: Route, rows: Sequence[ParkRow]
-) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+class ParksMet(NamedTuple):
+    """One manager's parks along a line, those of each sort in the order they are to be named."""
+
+    entered: tuple[str, ...]
+    beside: tuple[str, ...]
+    #: How far along the first of `entered` is, or of `beside` when it enters none. The park the
+    #: run ends in is before the start.
+    first_m: float
+
+
+def parks_met(route: Route, rows: Sequence[ParkRow]) -> dict[str, ParksMet]:
     """By manager, the parks a line enters and those it only passes within `PARK_BUFFER_M`.
 
     The park the run ends in is first, because it is the one a runner asked for, and the rest
@@ -363,7 +372,10 @@ def parks_met(
     for jurisdiction in {**entered, **passed}:
         within = _by_distance(entered.get(jurisdiction, {}))
         beside = _by_distance(passed.get(jurisdiction, {}))
-        out[jurisdiction] = (within, tuple(name for name in beside if name not in within))
+        at = entered.get(jurisdiction) or passed[jurisdiction]
+        out[jurisdiction] = ParksMet(
+            within, tuple(name for name in beside if name not in within), min(at.values())
+        )
     return out
 
 
@@ -527,36 +539,34 @@ def _scan(route: Route, box: Corridor, ctx: ScorerContext) -> JurisdictionScan:
         }
     )
     met = parks_met(route, park_rows)
-    spans = park_spans(route, park_rows)
     named = [
-        j.model_copy(update=dict(zip(("parks", "beside"), met[j.id], strict=True)))
+        j.model_copy(update={"parks": met[j.id].entered, "beside": met[j.id].beside})
         if j.id in met
         else j
         for j in found
     ]
     return JurisdictionScan(
-        jurisdictions=sorted(named, key=lambda j: _asked_first(j, spans)),
+        jurisdictions=sorted(named, key=lambda j: _asked_first(j, met)),
         boundaries_checked=boundaries is not None,
         parks_checked=parks is not None,
         reasons=reasons,
         unattributed_parks=len(parks) - len(park_rows) if parks is not None else 0,
         unqualified_agencies=unqualified,
-        spans=spans,
+        spans=park_spans(route, park_rows),
     )
 
 
-def _asked_first(
-    j: Jurisdiction, spans: Mapping[str, tuple[tuple[float, float], ...]]
-) -> tuple[int, bool, float]:
+def _asked_first(j: Jurisdiction, met: Mapping[str, ParksMet]) -> tuple[int, bool, float]:
     """Census boundaries as they were, then whoever manages a park the line enters.
 
-    A plan asks about so many places and no more, and searches the web for one. Whose parks it
-    only passes come last, and the park the run ends in first.
+    A plan asks about so many places and no more, and searches the web for one. The park the run
+    ends in is first, the others in the order the line enters them, and whose parks it only
+    passes come last. By the parks entered and not by all of a manager's ground: the last of
+    that can be a park past the finish, and it put another city's before the one the run ends in.
     """
     if j.source != "padus":
         return (0, False, 0.0)
-    runs = spans.get(j.id, ())
-    return (1, not j.parks, -max((end for _, end in runs), default=0.0))
+    return (1, not j.parks, met[j.id].first_m if j.id in met else math.inf)
 
 
 #: The kinds a scorer asks at plan time. `speed_survey` is not one: it is merged into the

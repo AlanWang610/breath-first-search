@@ -234,6 +234,18 @@
     },
     {
       "checked": true,
+      "jurisdiction": "City of Prairie Village (padus:CITY:20:city-of-prairie-village)",
+      "kind": "closures",
+      "parks": [
+        "Porter"
+      ],
+      "reason": "state roads only: its own roads and paths were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.0"
+    },
+    {
+      "checked": true,
       "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
       "kind": "closures",
       "parks": [
@@ -246,16 +258,16 @@
       "vintage": "wzdx-4.1"
     },
     {
-      "checked": true,
+      "checked": false,
       "jurisdiction": "City of Prairie Village (padus:CITY:20:city-of-prairie-village)",
-      "kind": "closures",
+      "kind": "trail_status",
       "parks": [
         "Porter"
       ],
-      "reason": "state roads only: its own roads and paths were not looked up",
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.0"
+      "reason": "no page in pages.yaml covers padus:CITY:20:city-of-prairie-village where this route crosses it",
+      "source": "trail_status",
+      "tier": null,
+      "vintage": null
     },
     {
       "checked": false,
@@ -273,12 +285,12 @@
     {
       "checked": false,
       "jurisdiction": "City of Prairie Village (padus:CITY:20:city-of-prairie-village)",
-      "kind": "trail_status",
+      "kind": "access_hours",
       "parks": [
         "Porter"
       ],
       "reason": "no page in pages.yaml covers padus:CITY:20:city-of-prairie-village where this route crosses it",
-      "source": "trail_status",
+      "source": "access_hours",
       "tier": null,
       "vintage": null
     },
@@ -291,18 +303,6 @@
         "Parkway/Boulevard 577"
       ],
       "reason": "pages.yaml refuses padus:CITY:29:city-of-kansas-city for access_hours: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "City of Prairie Village (padus:CITY:20:city-of-prairie-village)",
-      "kind": "access_hours",
-      "parks": [
-        "Porter"
-      ],
-      "reason": "no page in pages.yaml covers padus:CITY:20:city-of-prairie-village where this route crosses it",
       "source": "access_hours",
       "tier": null,
       "vintage": null

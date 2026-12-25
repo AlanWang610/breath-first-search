@@ -271,8 +271,9 @@ def test_the_park_a_run_ends_in_is_named_first_and_one_beside_the_line_is_kept_a
     _, rows = _from_frames(KANSAS, parks)
     met = parks_met(_line(), rows)
     # `Early` lies between two of the line's points, and the line still goes through it.
-    assert met["padus:CITY:20:city-of-shawnee"] == (("Finish", "Early", "Middle"), ("Beside",))
-    assert met["padus:CITY:20:city-of-merriam"] == ((), ("Elsewhere",))
+    shawnee, merriam = (met[f"padus:CITY:20:city-of-{city}"] for city in ("shawnee", "merriam"))
+    assert (shawnee.entered, shawnee.beside) == (("Finish", "Early", "Middle"), ("Beside",))
+    assert (merriam.entered, merriam.beside) == ((), ("Elsewhere",))
 
 
 def test_parks_in_no_known_state_are_one_class_and_carry_no_managers_name() -> None:
@@ -292,17 +293,44 @@ def test_a_region_loaded_before_the_names_were_read_asks_about_a_class() -> None
     assert (park.id, park.name) == ("padus:CITY:20", UNNAMED_MANAGER)
 
 
-def test_the_managers_of_parks_the_line_enters_are_asked_first() -> None:
+@pytest.mark.parametrize(
+    ("parks", "order"),
+    [
+        # Lenexa's second park is past the finish and no part of the run. It was the furthest
+        # ground of either city's, so Lenexa was asked before the city the run ends in.
+        (
+            [
+                ("Early", "City of Lenexa", box(0.05, 0.4, 0.1, 0.6)),
+                ("Beyond", "City of Lenexa", box(1.001, 0.4, 1.1, 0.6)),
+                ("Finish", "City of Shawnee", box(0.9, 0.4, 1.0005, 0.6)),
+            ],
+            ["City of Shawnee", "City of Lenexa"],
+        ),
+        # And those between were asked about last to first.
+        (
+            [
+                ("Past", "City of Olathe", box(0.3, 0.6, 0.4, 0.7)),
+                ("First", "City of Lenexa", box(0.12, 0.4, 0.18, 0.6)),
+                ("Second", "City of Merriam", box(0.5, 0.4, 0.55, 0.6)),
+                ("Finish", "City of Shawnee", box(0.9, 0.4, 1.1, 0.6)),
+            ],
+            ["City of Shawnee", "City of Lenexa", "City of Merriam", "City of Olathe"],
+        ),
+    ],
+)
+def test_the_manager_of_the_park_a_run_ends_in_is_asked_first_and_then_in_running_order(
+    parks: list[Any], order: list[str]
+) -> None:
     """A plan asks about forty places and searches the web for one."""
-    from longrun.core.data.jurisdictions import _asked_first
+    from types import SimpleNamespace
 
-    beside = _manager("CITY", "City of A", "20").model_copy(update={"beside": ("x",)})
-    early = _manager("CITY", "City of B", "20").model_copy(update={"parks": ("y",)})
-    finish = _manager("CITY", "City of C", "20").model_copy(update={"parks": ("z",)})
-    town = Jurisdiction(id="tiger:place:2064500", level="place", name="Shawnee")
-    spans = {beside.id: ((9.0, 9.0),), early.id: ((1.0, 2.0),), finish.id: ((8.0, 9.0),)}
-    ordered = sorted([beside, early, finish, town], key=lambda j: _asked_first(j, spans))
-    assert [j.name for j in ordered] == ["Shawnee", "City of C", "City of B", "City of A"]
+    from longrun.core.data.jurisdictions import _scan
+
+    layers = SimpleNamespace(
+        lines_crossing=lambda *_: KANSAS, polygons_intersecting=lambda *_: _parks(*parks)
+    )
+    asked = _scan(_line(), None, SimpleNamespace(layers=layers)).jurisdictions
+    assert [j.name for j in asked] == ["Kansas", *order]
 
 
 # --- what a sheet says --------------------------------------------------------

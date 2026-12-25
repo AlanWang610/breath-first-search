@@ -199,18 +199,6 @@
     },
     {
       "checked": true,
-      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
-      "kind": "closures",
-      "parks": [
-        "Mill Creek Park"
-      ],
-      "reason": "state roads only: its own roads and paths were not looked up",
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.1"
-    },
-    {
-      "checked": true,
       "jurisdiction": "Nelson Gallery Foundation (padus:NGO:29:nelson-gallery-foundation)",
       "kind": "closures",
       "parks": [
@@ -223,8 +211,11 @@
     },
     {
       "checked": true,
-      "jurisdiction": "Ewing Marion Kauffman (padus:PVT:29:ewing-marion-kauffman)",
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
       "kind": "closures",
+      "parks": [
+        "Mill Creek Park"
+      ],
       "reason": "state roads only: its own roads and paths were not looked up",
       "source": "closures",
       "tier": 1,
@@ -240,16 +231,13 @@
       "vintage": "wzdx-4.0"
     },
     {
-      "checked": false,
-      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
-      "kind": "trail_status",
-      "parks": [
-        "Mill Creek Park"
-      ],
-      "reason": "pages.yaml refuses padus:CITY:29:city-of-kansas-city for trail_status: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
+      "checked": true,
+      "jurisdiction": "Ewing Marion Kauffman (padus:PVT:29:ewing-marion-kauffman)",
+      "kind": "closures",
+      "reason": "state roads only: its own roads and paths were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.1"
     },
     {
       "checked": false,
@@ -265,9 +253,12 @@
     },
     {
       "checked": false,
-      "jurisdiction": "Ewing Marion Kauffman (padus:PVT:29:ewing-marion-kauffman)",
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
       "kind": "trail_status",
-      "reason": "pages.yaml refuses padus:PVT:29:ewing-marion-kauffman for trail_status: private land (a private landowner, which publishes nothing a plan may read)",
+      "parks": [
+        "Mill Creek Park"
+      ],
+      "reason": "pages.yaml refuses padus:CITY:29:city-of-kansas-city for trail_status: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -283,13 +274,10 @@
     },
     {
       "checked": false,
-      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
-      "kind": "access_hours",
-      "parks": [
-        "Mill Creek Park"
-      ],
-      "reason": "pages.yaml refuses padus:CITY:29:city-of-kansas-city for access_hours: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
-      "source": "access_hours",
+      "jurisdiction": "Ewing Marion Kauffman (padus:PVT:29:ewing-marion-kauffman)",
+      "kind": "trail_status",
+      "reason": "pages.yaml refuses padus:PVT:29:ewing-marion-kauffman for trail_status: private land (a private landowner, which publishes nothing a plan may read)",
+      "source": "trail_status",
       "tier": null,
       "vintage": null
     },
@@ -307,9 +295,12 @@
     },
     {
       "checked": false,
-      "jurisdiction": "Ewing Marion Kauffman (padus:PVT:29:ewing-marion-kauffman)",
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
       "kind": "access_hours",
-      "reason": "pages.yaml refuses padus:PVT:29:ewing-marion-kauffman for access_hours: private land (a private landowner, which publishes nothing a plan may read)",
+      "parks": [
+        "Mill Creek Park"
+      ],
+      "reason": "pages.yaml refuses padus:CITY:29:city-of-kansas-city for access_hours: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -319,6 +310,15 @@
       "jurisdiction": "City of Westwood (padus:CITY:20:city-of-westwood)",
       "kind": "access_hours",
       "reason": "no page in pages.yaml covers padus:CITY:20:city-of-westwood where this route crosses it",
+      "source": "access_hours",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": "Ewing Marion Kauffman (padus:PVT:29:ewing-marion-kauffman)",
+      "kind": "access_hours",
+      "reason": "pages.yaml refuses padus:PVT:29:ewing-marion-kauffman for access_hours: private land (a private landowner, which publishes nothing a plan may read)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
