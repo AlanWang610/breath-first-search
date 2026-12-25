@@ -35,5 +35,9 @@ shipped defaults, two rounds.
   routing changed, delete the `graphhopper.*` rows first and the weather stays as it was. Expect the
   weather to have moved on: a forecast is only served for days ahead, so change `date` too.
 
+- **Weather warnings** were recorded on 2026-12-25, the day before the run, by making this plan
+  online with every other answer kept: NWS's flood and red-flag alerts in force across the country,
+  and the two forecast zones the line is in (ADR 0110). None of them was on the line.
+
 **What it does not show:** 50 to 100 km. Those are measured live by `tests/bench/long_runs.py`
 (ADR 0091), because their layers would not fit under ADR 0031's cap.

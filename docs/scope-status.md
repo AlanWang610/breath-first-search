@@ -173,7 +173,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.1 Tuning on pairs and known roads | person | `longrun tune` fits; saving is the runner's (ADR 0051) |
 | 7.1 Acceptance metrics | met | on every sheet; `longrun metrics --router` adds the detour ratio (CLI) |
 | 7.2 `segment_hostility` | met | MCP; volume, class, speed surveys (2,034 ways), notes and known roads. Posted speed: **regions** |
-| 7.2 `crossings` | test | `test_crossings_by_place`: by which side of the road the route is on, so one it also runs along counts. At a signal on a followed stretch only if the sheet, the cue sheet and the course files say which |
+| 7.2 `crossings` | test | `test_crossings_by_place`: by which side of the road the route is on, so one it also runs along counts. At a signal on a followed stretch only if the sheet, the cue sheet and the course files say which, and it is on that road (ADR 0111) |
 | 7.2 `stop_density` | met | MCP |
 | 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person |
 | 7.2 `cue_sheet` | met | MCP: 47 turns, 41 ambiguous, on the BOS course |
@@ -188,7 +188,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.6 `closures`, four tiers, per jurisdiction | met | SF flags tier-3 street permits; BOS names seven places whose closures nobody could check |
 | 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. Tides: `test_scorer_access.py` |
 | 7.6 `legality` | met | MCP. It called a clean course private until this task: see below |
-| 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and fire warnings. A Warning in force during the run is hard: `test_weather_warnings` |
+| 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and fire warnings. A Warning in force during the run is hard, wherever on the line it is; silence counts for three days ahead (ADR 0110): `test_weather_warnings` |
 | 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston; Kansas City says it has no timetable |
 | 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible |
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router |

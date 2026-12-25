@@ -152,10 +152,10 @@
       "vintage": null
     },
     {
-      "checked": true,
+      "checked": false,
       "jurisdiction": null,
       "kind": "warnings",
-      "reason": null,
+      "reason": "not in the cassette",
       "source": "nws_alerts",
       "tier": null,
       "vintage": null
@@ -493,7 +493,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "8fef1de2b4d56bcd1537d531bb35f2ddc22f4510acd44e2dd43566d56cda3f26",
+  "measurements_sha256": "5c7341094f47ef16a0d4ecf1d28885af8c2a256ed9ff2693b2a28e7d87d790e3",
   "pacing": {
     "duration_s": 2838.3,
     "finish": "2026-09-15T08:47:18"
@@ -1029,8 +1029,8 @@
       "measured_segments": 139,
       "summary": {
         "hazards": 0,
-        "sources_checked": 2,
-        "sources_missing": 4
+        "sources_checked": 1,
+        "sources_missing": 5
       },
       "waypoints": {},
       "worst": []
@@ -1379,7 +1379,7 @@
       "name": "no_weather_warning",
       "number": 12,
       "offenders": 0,
-      "status": "passed"
+      "status": "skipped"
     }
   ],
   "waypoints": {
