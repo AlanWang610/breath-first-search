@@ -79,9 +79,8 @@ def choose_start(
     key, best = first(remarks=True)
     start = _at(best, etas[0], window)
     reason = _why(best, key, constraints, start, duration)
-    if best is not first(remarks=False)[1]:
-        more = "sun" if _sun_leaning(best, profile) > 0 else "shade"
-        reason += f", and has more {more} than an hour as good, as you said after earlier runs"
+    if best is not (beaten := first(remarks=False)[1]):
+        reason += _settled_by_remarks(best, beaten, profile)
     return StartChoice(start=start, reason=reason, considered=len(rows))
 
 
@@ -139,6 +138,20 @@ def _sun_leaning(row: dict[str, Any], profile: PreferenceProfile) -> float:
         return 0.0
     part = "cool" if float(temp) < profile.sun.value.pivot_c else "hot"
     return sum(e.leaning for e in profile.sun.inferred_from if e.counts and e.part == part)
+
+
+def _settled_by_remarks(
+    best: dict[str, Any], beaten: dict[str, Any], profile: PreferenceProfile
+) -> str:
+    """What remarks about sun did. An hour can win with less of what was asked for: it is on the
+    other side of the pivot, where the remark says nothing or something else."""
+    sunnier = float(best.get("sunlit_fraction") or 0.0) - float(
+        beaten.get("sunlit_fraction") or 0.0
+    )
+    if sunnier * _sun_leaning(best, profile) > 0:
+        more = "sun" if sunnier > 0 else "shade"
+        return f", and has more {more} than an hour as good, as you said after earlier runs"
+    return ", and what you said about sun after earlier runs settled it between hours as good"
 
 
 def _why(

@@ -36,6 +36,8 @@ places read it:
   the search and not to the round: it is measured from the best line the search would have had without
   remarks. Measured from each round's own line, five rounds in a test gave up 0.43.
 - **Between start hours in a window**, for sun, after every other measure ties and before "the earliest".
+  The reason says "more sun" or "more shade" only where the hour chosen has it. An hour can also win by
+  being cool enough that the remark is not about it.
 
 "Busier roads are fine" is no reason to choose a busier road. On the topics that say what a runner puts
 up with, that direction only cancels remarks the other way.
