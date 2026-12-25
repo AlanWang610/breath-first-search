@@ -134,7 +134,8 @@ def closed_first(warnings: Iterable[str]) -> list[str]:
 REFUSED_SAID = "a preference for this run was refused: "
 
 #: Notes about what the runner asked for, which hold until they ask for something else.
-_ASKED_AND_NOT_GIVEN = (REFUSED_SAID, "your floor ")
+#: The second is how plans stored before ADR 0117 have it.
+_ASKED_AND_NOT_GIVEN = (REFUSED_SAID, "per-run override refused: ", "your floor ")
 _NAME_NOT_KEPT = (
     " was not honoured",
     "no street near this run is called",
@@ -156,6 +157,7 @@ _OF_THE_LINE = (
     "scored as given, not improved",
 )
 _RUN_TWICE = " of this line is run twice"
+_NO_HILLS = " was drawn without your hills preference"
 
 #: How a scoring that ran out of time begins.
 STOPPED_SAID = "stopped scoring after "
@@ -185,7 +187,7 @@ def _of_the_request(note: str) -> bool:
 
 
 def _of_the_line(note: str) -> bool:
-    return _begins(note, _OF_THE_LINE) or _RUN_TWICE in note
+    return _begins(note, _OF_THE_LINE) or _RUN_TWICE in note or _NO_HILLS in note
 
 
 def runner_must_know(note: str) -> bool:
@@ -224,6 +226,19 @@ def still_told(warnings: Iterable[str], notes: Iterable[str], *, edited: bool) -
 
 #: How a failed check is said, and found again when the checks have been made again.
 CHECK_SAID = "Failed check "
+
+#: How the checks nobody could make are said, all in one line.
+SKIPPED_SAID = "Checks not made: "
+
+#: Those that are skipped for want of something to read. Of the others, 7, 9 and 10 are skipped when
+#: nothing was asked for, and whose closures nobody published is a warning by place already.
+_READ_FOR = (2, 4, 5, 8, 12)
+
+#: Warnings that have said so of some of them, with the reason.
+_SKIPPED_FOR = {STOPPED_SAID: (5, 8, 12), "no map": (2, 5, 8)}
+
+#: What `CLOSED_SAID` says with the places: no ground closed to people on foot, and no closure.
+_OF_CLOSED_GROUND = (5, 6)
 
 #: What each check of `verify.checks` is for, to somebody who has not read scope 7.9.
 _CHECKED = {
@@ -274,10 +289,37 @@ def _first(items: Sequence[str]) -> list[str]:
     return [*items[:_NAMED], *([f"{more} more like it"] if more > 0 else [])]
 
 
+def of_the_checks(
+    verify: VerifyReport | None, segments: Sequence[Segment], beside: Sequence[str]
+) -> list[str]:
+    """What to say of a report's checks that the warnings `beside` it have not said."""
+    if verify is None:
+        return []
+    if any(text.startswith(CLOSED_SAID) for text in beside):
+        left = [check for check in verify.results if check.number not in _OF_CLOSED_GROUND]
+        verify = verify.model_copy(update={"results": left})
+    told = {
+        number
+        for start, numbers in _SKIPPED_FOR.items()
+        if any(_begins(text, (start,)) for text in beside)
+        for number in numbers
+    }
+    skipped = [
+        f"{check.number}, {_CHECKED[check.number]}"
+        for check in verify.results
+        if check.status == "skipped"
+        and check.number in _READ_FOR
+        and check.number not in told
+        and not check.undecided  # by place, in `unverified.sentences`
+    ]
+    unmade = [f"{SKIPPED_SAID}{'; '.join(skipped)}. The checklist says why."] if skipped else []
+    return [*failed_checks(verify, segments), *unmade]
+
+
 def with_failed_checks(plan: Plan) -> Plan:
     """`plan` with its warnings naming the checks its report says failed, and no others."""
-    rest = [text for text in plan.warnings if not text.startswith(CHECK_SAID)]
-    said = closed_first([*failed_checks(plan.verify, plan.segments), *rest])
+    rest = [text for text in plan.warnings if not text.startswith((CHECK_SAID, SKIPPED_SAID))]
+    said = closed_first([*of_the_checks(plan.verify, plan.segments, rest), *rest])
     return plan if said == plan.warnings else plan.model_copy(update={"warnings": said})
 
 
@@ -548,6 +590,7 @@ __all__ = [
     "HEAT_SAID",
     "JUMPS_SAID",
     "REFUSED_SAID",
+    "SKIPPED_SAID",
     "STOPPED_SAID",
     "clock_change",
     "closed_first",
@@ -558,6 +601,7 @@ __all__ = [
     "kept_line",
     "less_checked",
     "next_day",
+    "of_the_checks",
     "private_ends",
     "runner_must_know",
     "said_of_the_start",

@@ -45,7 +45,7 @@ from longrun.core.plan.warnings import (
     clock_change,
     closed_first,
     explicit_warnings,
-    failed_checks,
+    of_the_checks,
     told_apart,
 )
 from longrun.core.scorers.registry import run_scorers
@@ -403,6 +403,12 @@ def build_plan(
     told, notes = told_apart(manifest.degradation)
     if told:
         manifest = manifest.model_copy(update={"degradation": notes})
+    beside = [
+        *warnings,
+        *(said for said in told if said not in warnings),
+        *clock_change(scored.route, scored.etas),
+        *explicit_warnings(scored.results, scored.segments, coverage),
+    ]
     return Plan(
         id=plan_id or f"{scored.route.id}-{uuid.uuid4().hex[:8]}",
         request=request,
@@ -419,15 +425,7 @@ def build_plan(
         manifest=manifest,
         pacing_caveats=scored.caveats,
         waypoints=merge_waypoints(scored.results),
-        warnings=closed_first(
-            [
-                *failed_checks(scored.verify, scored.segments),
-                *warnings,
-                *(said for said in told if said not in warnings),
-                *clock_change(scored.route, scored.etas),
-                *explicit_warnings(scored.results, scored.segments, coverage),
-            ]
-        ),
+        warnings=closed_first([*of_the_checks(scored.verify, scored.segments, beside), *beside]),
         # `None` means the caller did not say, which is not the same as asking and getting
         # nothing back.
         cues=cues if cues is not None else CueSheet(checked=False, reason=NOT_REQUESTED),

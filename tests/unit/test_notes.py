@@ -77,6 +77,10 @@ SIDES: dict[str, tuple[str, str]] = {
         "a start at 07:00 was not taken, because it could not be checked: closures had no answer "
         "for it",
     ),
+    "a way round km {} was drawn without your hills preference: {}": (
+        WARNING,
+        "a way round km 3.0 was drawn without your hills preference: the router has no elevation",
+    ),
     # --- something the runner relies on was not read
     "no map: the database holds no ways for {}, so nothing that reads OSM was scored": (
         WARNING,
@@ -131,10 +135,6 @@ SIDES: dict[str, tuple[str, str]] = {
     "per-run overrides applied to this plan only: {}": (
         NOTE,
         "per-run overrides applied to this plan only: sun.hot",
-    ),
-    "a way round km {} was drawn without your hills preference: {}": (
-        NOTE,
-        "a way round km 3.0 was drawn without your hills preference: the router has no elevation",
     ),
     "a way round km {} to {} was found and not taken, because it could not be checked: {} had an "
     "answer for this line and none for that one": (
