@@ -239,6 +239,26 @@ def test_no_route_is_the_graphs_answer_and_replays_as_one(cache: Any, tmp_path: 
     assert engine.calls == 2  # once each, never asked again
 
 
+def test_an_alternative_of_no_length_is_left_out_and_ends_nothing(cache: Any) -> None:
+    """The two ends of a flagged stretch can be one place, on a line that runs up a street and
+    back. The router then answers with a path that goes nowhere, and `longrun repair` ended in
+    a traceback on it."""
+    nowhere = _path((-122.3937, 37.7955), (-122.3937, 37.7955))
+    somewhere = _path((-122.3937, 37.7955), (-122.4686, 37.7715))
+
+    class Engine(FakeEngine):
+        def paths(self, body: dict[str, Any], waypoints: Any) -> list[dict[str, Any]]:
+            return [nowhere, somewhere]
+
+    class Live(GraphHopperRouter):
+        def paths(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+            return [nowhere, somewhere]
+
+    for router in (CachedRouter(Engine(), cache, Budget(), graph="g"), Live("http://unused")):
+        found = router.alternatives(_track(), None, k=2)
+        assert [line.id for line in found] == ["alt-1"]
+
+
 # --- the key learning a field, and not re-keying anything --------------------------------
 
 #: The args hash `loop-bayarea`'s opening route call has carried since M9 re-recorded it.
