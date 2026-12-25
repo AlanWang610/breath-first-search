@@ -34,7 +34,9 @@ an answer is lost and none is borrowed. A catalog row lists the other names of i
 **A park whose manager is not named has a class id and nothing answers for it.** That is `Unknown`,
 `Private` or a blank in PAD-US, 261 city parks round Phoenix among them, and any park in a region
 loaded before this. An adapter that claims a class does not load, a page cannot be adopted or refused
-for one, and discovery does not search for one. A refusal for `padus:OTHF` is the one exception: that
+for one, and discovery does not search for one. Nor is a kind of ground a name, or a department that any city
+has: `Mixed Ownership`, `PRIVATE LANDOWNER`, `DPW`, `County Parks`. Each of those is in PAD-US in the
+six regions, and as an id it would join bodies that are not one. A refusal for `padus:OTHF` is the one exception: that
 somebody looked at federal land whose agency nobody names is worth saying, and no page is adopted by
 it.
 
@@ -56,8 +58,20 @@ greenways answered for a park in Cary.
 **A record is called by its manager, and the parks are listed beside it.** Every park the line enters
 is named, the one the run ends in first and then in the order they are met. Parks within 500 m that
 the line only passes are said to be beside it. The parks are not in the label, which later passes
-compare: leaving one park of a city is not a new city. Managers whose parks the line enters are asked
-first, since a plan asks about forty places and searches the web for one.
+compare: leaving one park of a city is not a new city. The manager of the park the run ends in is asked
+first, then the others in the order the line enters their parks, then those it only passes, since a plan
+asks about forty places and searches the web for one. It goes by the parks the line enters and not by
+the furthest ground a manager has, which can be past the finish.
+
+The warning names the parks and not their managers, and is said once where trail conditions and opening
+hours are missing for the same ground. Who manages what is in the coverage list, on the sheet and on
+the page.
+
+**A candidate found before this** waits for a person under its class, and no page may be adopted for
+one. `pages show`, `adopt` and `refuse` look up who runs the park, by its name and box, and file it under
+that manager where PAD-US has exactly one. The file is not written and nothing is decided. Where there
+are several, or none is named, the id stays and the command says why. It needs the region to be loaded
+with its managers' names.
 
 **Loading.** The column is added to the table by the next load of any region, and each region's names
 come when that region is loaded: `longrun build-region deploy/regions/NAME.yaml --refresh padus`. A

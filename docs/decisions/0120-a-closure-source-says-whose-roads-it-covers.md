@@ -14,7 +14,7 @@ had been looked up by nobody.
 
 A state's feed is asked for every county and town inside the state, which is what makes a plan two
 requests and not twelve. The registry took "the feed that covers this place answered" for "this
-place's closures were read". 9,952 places counted as covered, and 19 of them have a source for their
+place's closures were read". 9,952 places counted as covered, and 16 of them have a source for their
 own streets.
 
 ## Decision
@@ -22,14 +22,35 @@ own streets.
 **Every closure source declares what it covers**: `Covers`, on the adapter or in its catalog row.
 `roads` is `state`, `local` or `both`. `said` is the publisher's own words, with the address they were
 read at and the day. `places` lists whose own streets are in it, where that is not what it is
-registered against: Maricopa County's feed names eight cities as sources, and Arizona's names Tucson.
-Where a publisher says nothing of its reach, what counts is whom its payload names as the source of
+registered against: Nashville's list is Davidson County's too. Where a publisher says nothing of its reach, what counts is whom its payload names as the source of
 its records. Where that is one state agency, it is `state`. That is the claim that clears least, so a
 wrong one costs a skipped check and never a false pass. A test holds every source to a declaration.
 
 **What a publisher says it leaves out is kept too** (`without`). Seattle's street closures have no
 construction in them, San Francisco's are one department's, and 511 SF Bay's are of the jurisdictions
 that take part, which it does not list. Such a source is read and shown, and clears nowhere.
+
+**In a feed several publishers share, each counts only while it is still sending.** Maricopa County's
+has ten, and dates each (`data_sources[].update_date`). On 2026-12-25 eight had been updated within
+three days, over Christmas. Peoria's date was 2025-12-23 and Tempe's 2024-09-18, neither had a record in
+force, and both had been declared covered here because their names were in the list. So `sources` says
+which of a feed's sources is each place's own, and a place counts while that one's date is **at most 14
+days** before the feed was read. After that, or when the source is gone from the list, the line says
+`county roads only: its own streets are out of date, last sent to this feed on 2024-09-18`. The
+records are still read, and one in force still counts against the route.
+
+Fourteen days is several times the longest quiet spell of a publisher that is alive, and a city with
+street works and none begun, changed or ended in a fortnight is rare. The two mistakes are not alike:
+too short skips a check, too long passes one over streets nobody reports on. So it errs short. A feed
+with no date for a source is taken at its word, since the standard makes the date optional. The rule is
+for a town's own streets in a shared feed. A state's feed with one publisher is not held to it, though
+Illinois's gives dates that are months old.
+
+**What the payload shows is not enough where it shows something else.** Arizona's feed names Tucson as
+a source, and it was declared for Tucson's streets. It had 14 records under that name, 8 of them begin
+outside the city, and its date is the feed's own clock. No page of the city or of ADOT says that the city
+reports its closures there. Tucson is not declared. Nor does the National Park Service's list answer for
+every park: thirteen use it, so an empty answer for another is no news.
 
 **An answer says whether the body's own roads were read.** For a state, any state source is that. For
 a county, a town or a park's manager it is a source that publishes theirs. Where none answered, the
@@ -38,17 +59,21 @@ that declares nothing is named as one that does not say.
 
 **Check 6 is `skipped` there, and not a pass with a caveat.** ADR 0013 settles it: partial coverage
 skips, a pass over ground nobody looked at is the vacuous pass the check exists to avoid, and its
-addendum says that one feed does not answer for another. The reason names the places: `not checked for
-every closure: state roads only for Merriam (tiger:place:2046000), ...`. A hard closure still fails
+addendum says that one feed does not answer for another. The reason names the places and what is
+missing: `not checked for every closure: state roads only for Merriam and Shawnee, and the county of
+Johnson, and the parks of City of Shawnee`. The ids are in the coverage list, where every place is; the
+reason counts what is past six of a sort. A hard closure still fails
 first, whoever found it. So check 6 is skipped on most routes through towns, and ADR 0013 expected
-that: it passes only where every town on the line publishes, as Phoenix does, and every park's manager.
+that: it passes only where every town on the line publishes, as Phoenix does, and the manager of every
+park the line enters. A park it only goes past is asked about and listed, and does not count, for the
+runner stands on none of it. Counted, it skipped 32 of 120 lines round Phoenix on its own account.
 
 **A plan stored before this does not say whose roads were read**, and `None` is not `yes`. Its stored
 report is shown as it was. When check 6 is made again from its stored coverage, it is skipped and says
 that whose roads were read was not recorded.
 
 **The build and `adapter-coverage` count the two apart**: how many places have a source, and how many
-have one for their own roads.
+have one for their own roads. A source with no key set is not counted as either.
 
 **Kansas City.** The cities were looked at once more on 2026-12-25.
 

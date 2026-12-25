@@ -194,5 +194,25 @@ A feed can answer for a place and hold none of its streets. Missouri's and Kansa
 and publish state highways, and check 6 passed over 28 km of city streets on their word. Partial
 coverage skips, whether the part is a jurisdiction, a feed, or whose roads were read. **Check 6 is
 `skipped` for a place whose own roads no source publishes**, and names it: `state roads only for
-Merriam (tiger:place:2046000)`. [ADR 0120](0120-a-closure-source-says-whose-roads-it-covers.md) has how
+Merriam`. [ADR 0120](0120-a-closure-source-says-whose-roads-it-covers.md) has how
 a source says what it covers.
+
+## Addendum, 2026-12-25: a road shut along the line, by a source that may not fail it
+
+Gate 5 says whose word may fail a route, and a city's portal is not among them. It stays. But check 6
+passed as well. On 28 December, North 12th Street in Kansas City, Kansas is shut from 30 November to 11
+January, by the Unified Government's own layer. A line along it had that as one soft flag among others,
+and `no closure on this line` beside it.
+
+**Where a closure clears the first four gates and not the fifth, check 6 is `skipped` and names it**:
+what is closed, from when to when, and by whose word. It is neither a failure, which gate 5 forbids, nor
+a pass, which would be false. The check was made and could not be settled, so a plan with it has not
+passed. A hard closure still fails first.
+
+**The runner is told in a warning**, with where along the line it is. The flag is soft and its code is
+`closed_on_the_line`, so that it is not lost among closures near the route. A cross-street, a lane, a
+standing condition and a window the run misses fail an earlier gate and are as they were.
+
+**And a park beside the line does not count.** A place that no source answers for skips the check when
+the line is in it. The managers of parks within 500 m are asked too, and one whose parks the line only
+goes past is a coverage line and no more.
