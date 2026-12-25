@@ -28,6 +28,7 @@ longrun plan request.yaml                 # the same fields as keys: from, to, l
 longrun plan --say "20 miles from ..."    # the same, read from a sentence (needs a key)
 longrun repair my-route.gpx --date 2027-03-06 --lock 0-2000 --out plans/mine
 longrun repair my-route.gpx --date 2027-03-06 --score-only   # measure it and change nothing
+longrun repair plans/loop/plan.json --forget avoid_names --out plans/loop2   # improve it again
 ```
 
 `--from` and `--to` take `lat,lon`, a place name or `stop:NAME` for a transit stop. `--set

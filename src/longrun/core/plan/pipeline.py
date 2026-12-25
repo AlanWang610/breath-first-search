@@ -39,7 +39,7 @@ from longrun.core.pacing.model import pacing_model
 from longrun.core.plan.arbitrate import residual_flags
 from longrun.core.plan.constraints import time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
-from longrun.core.plan.warnings import explicit_warnings
+from longrun.core.plan.warnings import clock_change, explicit_warnings
 from longrun.core.scorers.registry import run_scorers
 from longrun.core.verify.runner import gpx_verify
 
@@ -363,7 +363,10 @@ def build_plan(
         manifest=manifest,
         pacing_caveats=scored.caveats,
         waypoints=merge_waypoints(scored.results),
-        warnings=explicit_warnings(scored.results, scored.segments, coverage),
+        warnings=[
+            *clock_change(scored.route, scored.etas),
+            *explicit_warnings(scored.results, scored.segments, coverage),
+        ],
         # `None` means the caller did not say, which is not the same as asking and getting
         # nothing back.
         cues=cues if cues is not None else CueSheet(checked=False, reason=NOT_REQUESTED),

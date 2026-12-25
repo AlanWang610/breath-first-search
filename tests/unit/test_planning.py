@@ -693,3 +693,62 @@ def test_the_mcp_tools_take_an_offset_and_the_stock_vector(engine: Any, tmp_path
         ).request.utc_offset_hours
         == -8
     )
+
+
+@pytest.mark.parametrize(
+    ("day", "start", "says"),
+    [
+        ("2027-03-14", "01:30", "go forward during this run"),
+        ("2027-11-07", "00:45", "go back during this run"),
+        ("2027-03-14", "07:00", None),
+        ("2027-03-13", "01:30", None),
+    ],
+)
+def test_a_run_the_clocks_change_on_says_so(
+    engine: Any, tmp_path: Path, day: str, start: str, says: str | None
+) -> None:
+    out = tmp_path / "out"
+    result = runner.invoke(
+        app,
+        ["plan", "--from", "37.7749,-122.4194", "--to", "37.7749,-122.2694", "--rounds", "0"]
+        + ["--date", day, "--start", start, "--out", str(out)]
+        + ["--fixtures", str(tmp_path / "empty")],
+    )
+    assert result.exit_code == 0, result.output
+    plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    said = [line for line in plan.warnings if "clocks" in line]
+    assert (len(said) == 1 and says in said[0]) if says else said == []
+
+
+def test_the_eleventh_tile_is_refused_and_the_plan_is_not(tmp_path: Path) -> None:
+    """Scope 7.9's ten calls a plan, spent through the budget the looker is handed."""
+    from longrun.agent.loop import CallSites
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.models.context import Budget
+    from longrun.core.preferences.store import load_defaults
+    from longrun.planning import Where, run_plan
+
+    looked: list[int] = []
+
+    def looker(route: Any, segments: Any, results: Any, ctx: Any) -> list[Any]:
+        for _ in range(25):
+            ctx.budget.spend_imagery_tile()
+            looked.append(1)
+        return []
+
+    raw = [(37.7749, -122.4194 + i * 0.0005, None) for i in range(121)]
+    line = Route(id="mine", points=normalize(raw))
+    with SqliteCache(tmp_path / "c.sqlite") as cache:
+        plan = run_plan(
+            build_request({"date": DAY}, route=line),
+            Where(root=tmp_path / "empty"),
+            cache=cache,
+            budget=Budget(),
+            profile=load_defaults(),
+            route=line,
+            rounds=0,
+            sites=CallSites(spot_check=looker),
+        ).outcome.plan
+    assert plan is not None and len(looked) == 10
+    assert plan.manifest.imagery_tiles_used == 10
+    assert "step 8 stopped: imagery budget exhausted (10 tiles)" in plan.manifest.degradation

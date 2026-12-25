@@ -106,3 +106,7 @@ and whenever the start or the finish was missed.
 an unknown key in a request file is an error even when it is empty; `rounds:` in a file is honoured.
 "Arrive by 06:00" on a 07:00 start is still the next morning, and the sheet now says it was read so.
 `repair plan.json --forget overrides` drops a field of the stored request.
+
+**A run the clocks change on says so.** Every time on a plan is the start plus the time taken, so the
+sun and the weather are right and the hour printed after the change is one out. The warning gives
+the finish by the new clock. A time limit after the change is still checked against the old one.
