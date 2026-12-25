@@ -106,10 +106,11 @@ def open_context(
             layers.set_vintage(layer, vintage)
 
         # A region's own rasters, when most of the route is in one (ADR 0089, 0090) - or all of
-        # it, where the caller let the rest be read over the network. Not offline: a golden is
-        # offline, and its answer may not depend on what this machine has staged.
+        # it, where the caller let the rest be read over the network. Not in a replay, whose
+        # answer may not depend on what this machine has staged.
+        replay = is_replay(root, offline)
         staged = (
-            None if offline else staged_terrain(route, least=1.0 if remote_rasters else MOSTLY_HELD)
+            None if replay else staged_terrain(route, least=1.0 if remote_rasters else MOSTLY_HELD)
         )
         if staged is not None:
             pin_terrain(snapshot, staged, root)
@@ -123,7 +124,7 @@ def open_context(
         # but the import itself is still work nobody asked for on most invocations.
         from longrun.adapters.registry import build_registry
 
-        replay = offline and not _is_own_cache(cache)
+        dated = not replay or _is_own_cache(cache)
         ctx = ScorerContext(
             layers=layers,
             rasters=FileRasterStore(
@@ -135,8 +136,8 @@ def open_context(
             ),
             cache=cache,
             clock=FrozenClock(start_at),
-            made_on=None if replay else datetime.now().date(),
-            made_at=None if replay else datetime.now(UTC),
+            made_on=datetime.now().date() if dated else None,
+            made_at=datetime.now(UTC) if dated else None,
             coverage=CoverageManifest(),
             profile=profile,
             budget=budget,
@@ -146,16 +147,16 @@ def open_context(
             ),
             utc_offset_hours=utc_offset,
             start_window=start_window,
-            router=_named_router(cache, budget, snapshot, offline),
+            router=_named_router(cache, budget, snapshot, replay),
             timetable=timetable,
-            skylines=_skylines_for(cache, root, offline),
+            skylines=_skylines_for(cache, root),
             standing=standing,
         )
         from longrun.regions.routers import covering, router_along
 
         if drawn:
             ctx.router = router_along(route, ctx, graph=snapshot.graph_identity)
-        if not offline:
+        if not replay:
             ctx.matcher = covering(route, ctx, graph=snapshot.graph_identity)
         yield ctx
 
@@ -195,14 +196,25 @@ def reads_files(root: Path) -> bool:
     )
 
 
+def is_replay(root: Path, offline: bool) -> bool:
+    """Whether a run is a recording played back: offline, over the layers frozen beside it.
+
+    Offline alone asks no service outside this machine. The region's database, its terrain and
+    the skylines kept from other plans are on it, and a plan made offline reads them as any plan
+    does (ADR 0116). Reading none of them, it asked the router about a map with no name, and
+    the same command with the same cache stopped at a line it held.
+    """
+    return offline and reads_files(root)
+
+
 @contextmanager
-def region_database(root: Path, *, offline: bool) -> Iterator[Any | None]:
+def region_database(root: Path) -> Iterator[Any | None]:
     """A read-only connection to the region database, or None where a plan reads files.
 
     None as well when nothing answers, and `_layers_for` is what says so on the sheet: a
     machine with no PostGIS can still route, and the plan it gets has no map in it.
     """
-    if offline or reads_files(root) or os.environ.get(DSN_ENV_VAR, "").strip() == NO_DATABASE:
+    if reads_files(root) or os.environ.get(DSN_ENV_VAR, "").strip() == NO_DATABASE:
         yield None
         return
     import psycopg
@@ -238,9 +250,7 @@ def region_of(points: Sequence[LatLon]) -> str | None:
     return region_for([points[0], points[-1]], region_specs()).region
 
 
-def pin_snapshot(
-    snapshot: SnapshotPins, points: Sequence[LatLon], root: Path, *, offline: bool
-) -> SnapshotPins:
+def pin_snapshot(snapshot: SnapshotPins, points: Sequence[LatLon], root: Path) -> SnapshotPins:
     """The snapshot, with every vintage the region database holds (scope 6.4).
 
     Called *before* the router is wrapped in the cache: the graph identity is part of the
@@ -250,7 +260,7 @@ def pin_snapshot(
     region = snapshot.region or region_of(points)
     if region is None:
         return snapshot
-    with region_database(root, offline=offline) as connection:
+    with region_database(root) as connection:
         if connection is None:
             return snapshot
         from longrun.core.data.live import RegionSource, pin_region
@@ -272,10 +282,10 @@ def _layers_for(
     Until M34 this was always the files, so a live plan on a built region read no map at all
     and reported no flags (ADR 0090).
     """
-    region = None if offline or reads_files(root) else snapshot.region or region_of(route.points)
+    region = None if reads_files(root) else snapshot.region or region_of(route.points)
     # The live half asks nothing unless the run is near and its feed publishes (ADR 0079).
     live = live_transit(cache, budget, offline=offline)
-    with region_database(root, offline=offline) as connection:
+    with region_database(root) as connection:
         if connection is not None and region is not None:
             from longrun.core.data.live import RegionLayerStore, RegionSource, RegionTimetable
 
@@ -289,7 +299,7 @@ def _layers_for(
                 )
             yield layers, RegionTimetable(connection, present, live=live, source=source)
             return
-        if not offline and not reads_files(root):
+        if not reads_files(root):
             budget.degradation.append(
                 "no map layers: "
                 + (
@@ -321,7 +331,7 @@ def open_transit(
 
 
 def _named_router(
-    cache: Any, budget: Budget, snapshot: SnapshotPins, offline: bool
+    cache: Any, budget: Budget, snapshot: SnapshotPins, replay: bool
 ) -> CachedRouter | None:
     """The router the environment names, for the drive times of a line no router drew.
 
@@ -332,7 +342,7 @@ def _named_router(
     from longrun.core.routing.graphhopper import URL_ENV_VAR, GraphHopperRouter
 
     url = os.environ.get(URL_ENV_VAR, "").strip()
-    if offline or not url:
+    if replay or not url:
         return None
     return CachedRouter(GraphHopperRouter(url), cache, budget, graph=snapshot.graph_identity)
 
@@ -400,13 +410,13 @@ def _cache_for(
         yield opened
 
 
-def _skylines_for(cache: SqliteCache, root: Path, offline: bool) -> SkylineStore | None:
+def _skylines_for(cache: SqliteCache, root: Path) -> SkylineStore | None:
     """Where this plan's skylines are kept, or None where nothing should be.
 
-    Never beside a fixture, whose directory is committed, and never in a replay, whose answer
-    may not depend on what this machine has already worked out.
+    Never beside a fixture, whose directory is committed, and whose replay may not depend on what
+    this machine has already worked out.
     """
-    if offline or cache.path is None or reads_files(root):
+    if cache.path is None or reads_files(root):
         return None
     return SkylineStore(cache.path.parent / SKYLINES_FILE, date.today())
 
@@ -460,6 +470,7 @@ def remote_raster_map(route: Any, enabled: bool) -> dict[str, list[str]]:
 __all__ = [
     "PLAN_LATENCY_BUDGET_S",
     "RESCORE_LATENCY_BUDGET_S",
+    "is_replay",
     "live_transit",
     "open_context",
     "pin_snapshot",

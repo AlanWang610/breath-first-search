@@ -485,10 +485,16 @@ def test_a_plan_reads_the_staged_region_and_pins_what_it_read(
     assert (pins.dem_resolution_m, pins.canopy_version) == (10.0, "canopy@city")
     assert pins.layer_vintages == {"dem": "dem@city", "canopy": "canopy@city"}
 
-    offline = SnapshotPins()
+    # Offline it is still this machine's own ground. A recording's is what was frozen beside it.
+    offline, replay = SnapshotPins(), SnapshotPins()
     with _open(tmp_path, offline, offline=True) as ctx:
+        assert ctx.rasters.has_layer("canopy")
+    assert offline == pins
+    (tmp_path / "root").mkdir()
+    (tmp_path / "root" / "ways.gpkg").touch()
+    with _open(tmp_path, replay, offline=True) as ctx:
         assert not ctx.rasters.has_layer("canopy")
-    assert offline == SnapshotPins()
+    assert replay == SnapshotPins()
 
 
 def test_lidar_is_painted_over_the_ten_metre_ground(tmp_path: Path) -> None:

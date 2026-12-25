@@ -300,3 +300,10 @@ With every outside service hanging, a 30 km loop took 131 s, where it had taken 
 
 A region is wide enough that no 100 km loop reaches its edge, or the router and the weather are
 on another machine, where 1 km and two silences were not measured.
+
+## Addendum, 2026-12-25
+
+One call is kept back for the turns beside the 15 s for the write-up
+([ADR 0114](0114-a-day-no-service-has-is-not-asked-for.md)). Offline, a plan with no recorded layers
+reads the region database as a live one does
+([ADR 0116](0116-offline-a-plan-reads-this-machines-map.md)).

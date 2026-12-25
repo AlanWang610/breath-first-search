@@ -22,6 +22,7 @@ from datetime import time as time_type
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, args_hash, peek
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import SnapshotPins
@@ -803,7 +804,7 @@ def run_plan(
     )
     from longrun.core.routing.custom_model import costing, drawn_with, with_hills
     from longrun.core.routing.hills import CheckedHills
-    from longrun.runtime import open_context, pin_snapshot
+    from longrun.runtime import is_replay, open_context, pin_snapshot
 
     request = asked.request
     rounds = MAX_ROUNDS if rounds is None else rounds
@@ -815,6 +816,7 @@ def run_plan(
 
     where = replace(where, snapshot=where.snapshot.model_copy(deep=True))
     wants_router = route is None or rounds > 0
+    replay = is_replay(where.root, where.offline)
     chosen, unrouted = (
         _router_for(where, placed, required=route is None) if wants_router else (None, None)
     )
@@ -825,7 +827,7 @@ def run_plan(
         report(budget.degradation[-1])
     if chosen is not None and chosen.region and where.snapshot.region is None:
         where.snapshot.region = chosen.region
-    where.snapshot = pin_snapshot(where.snapshot, placed, where.root, offline=where.offline)
+    where.snapshot = pin_snapshot(where.snapshot, placed, where.root)
 
     # The model is a function of the profile, so it is built from the profile this run uses:
     # an override that changed the scores and not the costing would draw one runner's line
@@ -851,6 +853,8 @@ def run_plan(
             # A line to be drawn needs the answer. One that is here already does without.
             if route is None:
                 raise
+        except CacheMiss as miss:
+            raise _not_kept(miss, cache, placed, where, replay) from miss
         if route is None:
             report(f"routing {len(asked_points)} point(s) through {chosen.note}")
             report(f"drawn with {drawn.text}")
@@ -874,7 +878,7 @@ def run_plan(
         budget=budget,
         standing=standing,
     ) as ctx:
-        if router is not None and not where.offline:
+        if router is not None and not replay:
             ctx.matcher = router  # the one this run named, if it named one
         shared: dict[str, Any] = {
             "start_at": asked.start_at,
@@ -884,16 +888,21 @@ def run_plan(
             "drawn_with": drawn if route is None else None,
             "sites": sites if sites is not None else call_sites_from_env(budget),
         }
-        outcome = plan_route(
-            request,
-            ctx,
-            route=route,
-            snapshot=where.snapshot,
-            max_rounds=rounds,
-            keep_line=route is not None,
-            over=over,
-            **shared,
-        )
+        try:
+            outcome = plan_route(
+                request,
+                ctx,
+                route=route,
+                snapshot=where.snapshot,
+                max_rounds=rounds,
+                keep_line=route is not None,
+                over=over,
+                **shared,
+            )
+        except CacheMiss as miss:
+            raise _not_kept(miss, cache, placed, where, replay) from miss
+        if not where.offline and router is not None:
+            cache.put(MAP_TOOL, args_hash(_map_args(placed)), STATIC_DAY, _map_named(where))
         if outcome.error is not None:
             if chosen is not None and chosen.hint and not where.router_url:
                 report(f"{chosen.note.partition(';')[0]}: {chosen.hint}")
@@ -1035,6 +1044,7 @@ def _router_for(
     import os
 
     from longrun.regions.routers import resolve
+    from longrun.runtime import is_replay
 
     chosen = resolve(points, region=where.region, explicit=where.router_url)
     found = _Chosen(chosen.url, chosen.region, chosen.note, chosen.hint)
@@ -1051,11 +1061,59 @@ def _router_for(
     if chosen.region is None and not configured:
         return None, chosen.note.partition(";")[0]
     if where.offline:
-        # Offline a router is only its recordings, and those are named with it.
-        return (found, None) if where.router_url else (None, "offline, and no router was named")
+        # Offline a router is only its recordings. A frozen one's are named with it, and the rest
+        # are under the name of the region's map (`pin_snapshot`).
+        if where.router_url or not is_replay(where.root, True):
+            return found, None
+        return None, "offline, and no router was named"
     if not _answers(chosen.url):
         return None, f"no router answers at {chosen.url}"
     return found, None
+
+
+#: Which map a plan between these points was last drawn on, kept beside its answers.
+MAP_TOOL = "longrun.drawn_on"
+
+
+def _map_args(points: Sequence[LatLon]) -> list[list[float]]:
+    return [[round(p.lat, COORD_PRECISION), round(p.lon, COORD_PRECISION)] for p in points]
+
+
+def _map_named(where: Where) -> dict[str, str]:
+    return {"map": where.snapshot.graph_identity or "one with no name (no region database)"}
+
+
+def _not_kept(
+    miss: CacheMiss, cache: Any, points: Sequence[LatLon], where: Where, replay: bool
+) -> CacheMiss:
+    """What an offline plan could not find, and why it is not there.
+
+    The hash it was looked for under says neither. A replay keeps it: whoever records a cassette
+    goes by it.
+    """
+    if replay:
+        return miss
+    drawn = peek(cache, MAP_TOOL, _map_args(points), STATIC_DAY)
+    here = _map_named(where)["map"]
+    if drawn is None:
+        why = "no plan between these points was made with this cache"
+    elif drawn["map"] != here:
+        why = (
+            f"the plan kept here was drawn on another build of the map ({drawn['map']}; this "
+            f"machine now has {here}), and a line is only good for the map it was drawn on"
+        )
+    else:
+        why = (
+            "a plan between these points was kept, and this request is not the same one: the "
+            "distance, the points, what to avoid and the preferences all have to match"
+        )
+    return CacheMiss(
+        miss.tool,
+        miss.args_hash,
+        miss.day,
+        why=f"offline, and the cache has no answer from {miss.tool} for this: {why}. Plan it once "
+        "without --offline, with the same --cache",
+    )
 
 
 def _answers(url: str) -> bool:

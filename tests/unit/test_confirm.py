@@ -244,6 +244,7 @@ def test_every_door_has_the_regions_router_to_ask_and_never_another_citys(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The context is opened in one place, so a refresh, an edit and a tool all ask it."""
+    from longrun.core.data.cache import CacheMiss
     from longrun.core.models.plan import SnapshotPins
     from longrun.core.models.profile import PreferenceProfile
     from longrun.regions.routers import REGISTRY_PATH
@@ -264,11 +265,16 @@ def test_every_door_has_the_regions_router_to_ask_and_never_another_citys(
             offline=offline,
         ) as ctx:
             assert ctx.router is None, "nobody drew it"
+            if offline and ctx.matcher is not None:
+                with pytest.raises(CacheMiss):  # what is kept answers, and no server
+                    ctx.matcher.map_match(line)
             return ctx.matcher
 
     assert matcher(LAT, LON) is not None
     assert matcher(39.7392, -104.9903) is None, "Denver is in no region"
-    assert matcher(LAT, LON, offline=True) is None
+    assert matcher(LAT, LON, offline=True) is not None, "a match kept from before is read"
+    (tmp_path / "ways.geojson").write_text("{}", encoding="utf-8")
+    assert matcher(LAT, LON, offline=True) is None, "a recording is replayed with none (ADR 0116)"
 
 
 def test_an_exact_run_through_a_tunnel_is_not_the_footways_over_it() -> None:

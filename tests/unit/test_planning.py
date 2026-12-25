@@ -703,7 +703,130 @@ def test_a_spent_call_cap_stops_the_improving_and_keeps_the_plan(
     assert plan is not None and plan.route.length_m > 5_000
     assert [f for f in plan.residual_flags if f.scorer == "street"], "the flag is still said"
     sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
-    assert "stopped improving after 0 round(s): external API budget exhausted (1 calls)" in sheet
+    stopped = "stopped improving after 0 stretch(es) tried, 0 rerouted: external API budget"
+    assert f"{stopped} exhausted (1 calls)" in sheet
+
+
+def _with_turns(monkeypatch: pytest.MonkeyPatch) -> None:
+    def match_path(self: Engine, track: Route) -> dict[str, Any]:
+        coords = [[p.lon, p.lat] for p in track.points]
+        last = len(coords) - 1
+        there = {"sign": 0, "text": "", "distance": track.length_m, "interval": [0, last]}
+        here = {"sign": 4, "text": "", "distance": 0.0, "interval": [last, last]}
+        turns = [there | {"street_name": "Market Street"}, here]
+        return {"points": {"coordinates": coords}, "instructions": turns}
+
+    monkeypatch.setattr(Engine, "match_path", match_path)
+
+
+@pytest.mark.parametrize("cap", [2, 3, 4])
+def test_the_rounds_leave_a_call_for_the_turns(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cap: int
+) -> None:
+    """ADR 0114. The turns are asked for last, and the looking spent whatever there was."""
+    _flag_the_middle(monkeypatch)
+    _with_turns(monkeypatch)
+    _capped(monkeypatch, cap)
+    plan, said = _plan(tmp_path, *STREET)
+    assert plan is not None and plan.manifest.api_calls_used <= cap
+    assert plan.cues.checked and plan.cues.cues, plan.cues.reason
+    assert "NO TURN LIST" not in said
+
+
+def test_a_plan_with_no_turns_says_so_first_on_every_surface(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _capped(monkeypatch, 1)
+    plan, said = _plan(tmp_path, *STREET, "--rounds", "0")
+    assert plan is not None
+    [warning] = [w for w in plan.warnings if w.startswith("NO TURN LIST")]
+    assert "external API budget exhausted (1 calls)" in warning
+    assert warning in said
+    sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    assert warning in sheet.partition("## Warnings")[2]
+
+
+def test_a_day_that_is_over_is_said(engine: Any, tmp_path: Path) -> None:
+    plan, said = _plan(tmp_path, *STREET, "--rounds", "0")
+    assert plan is not None
+    assert any(
+        w.startswith("THIS DATE HAS PASSED: the plan is for 2026-03-15") for w in plan.warnings
+    )
+    assert "warning: THIS DATE HAS PASSED" in said
+    ahead = (date.today() + timedelta(days=60)).isoformat()
+    plan, said = _plan(tmp_path, *STREET, "--rounds", "0", "--date", ahead)
+    assert plan is not None and "HAS PASSED" not in said + str(plan.warnings)
+
+
+def test_a_start_window_nobody_has_forecast_is_settled_by_the_sun(
+    engine: Any, tmp_path: Path
+) -> None:
+    summer = date(date.today().year + 1, 7, 24).isoformat()
+    window = ("--start-window", "05:00-10:00", "--rounds", "0", "--date", summer)
+    plan, said = _plan(tmp_path, *STREET, *window)
+    assert plan is not None and plan.start_choice is not None
+    assert "chosen without a heat forecast, 0 min in the dark, 0 min with the sun over 45" in said
+    assert plan.start_choice.start.hour < 8
+    [heat] = [w for w in plan.warnings if w.startswith("HEAT WAS NOT CHECKED")]
+    assert "Open-Meteo does not reach" in heat and "refresh this plan on or after" in heat
+
+
+# --- offline, from a runner's own cache (ADR 0116) -----------------------------------
+
+
+def _offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str, code: int = 0) -> Any:
+    def refuse(*_: Any, **__: Any) -> Any:
+        raise AssertionError("an offline plan asked the router")
+
+    with monkeypatch.context() as patch:
+        for ask in ("paths", "map_match", "match_path"):
+            patch.setattr(Engine, ask, refuse)
+        return _plan(tmp_path, *args, "--offline", code=code)
+
+
+def test_the_same_command_offline_makes_the_same_plan(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _flag_the_middle(monkeypatch)
+    _with_turns(monkeypatch)
+    asked = (*STREET, "--cache", str(tmp_path / "mine.sqlite"))
+    made, _ = _plan(tmp_path, *asked)
+    again, _ = _offline(tmp_path, monkeypatch, *asked)
+    assert made is not None and again is not None and made.attempts
+    assert again.route.points == made.route.points
+    assert again.cues == made.cues and len(again.attempts) == len(made.attempts)
+    assert again.manifest.api_calls_used == 0
+
+
+def test_offline_the_looking_ends_where_the_cache_does(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """How far a plan looked depended on the time it had, and offline has more of it."""
+    _flag_the_middle(monkeypatch)
+    asked = (*STREET, "--cache", str(tmp_path / "mine.sqlite"))
+    made, _ = _plan(tmp_path, *asked, "--rounds", "0")
+    again, _ = _offline(tmp_path, monkeypatch, *asked)
+    assert made is not None and again is not None
+    assert again.route.points == made.route.points
+    assert any("looked no further" in note for note in again.manifest.degradation)
+
+
+def test_offline_what_is_missing_is_said_and_why(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = ("--cache", str(tmp_path / "mine.sqlite"), "--rounds", "0")
+    _, said = _offline(tmp_path, monkeypatch, *STREET, *asked, code=5)
+    assert "no plan between these points was made with this cache" in said
+    assert "Plan it once without --offline" in said and "cassette" not in said
+    _plan(tmp_path, *STREET, *asked)
+    _, said = _offline(
+        tmp_path, monkeypatch, *STREET, *asked, "--neutral", "--target-km", "9", code=5
+    )
+    assert "this request is not the same one" in said
+    pins = tmp_path / "pins.json"
+    pins.write_text('{"graph": "kcmetro@2026-12-20"}', encoding="utf-8")
+    _, said = _offline(tmp_path, monkeypatch, *STREET, *asked, "--snapshot", str(pins), code=5)
+    assert "another build of the map" in said and "kcmetro@2026-12-20" in said
 
 
 def test_a_cap_reached_before_the_first_line_is_named_as_the_reason(

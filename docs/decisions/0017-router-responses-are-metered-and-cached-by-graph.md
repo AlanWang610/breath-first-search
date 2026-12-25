@@ -108,3 +108,8 @@ last 124 carried none. Every tag-driven scorer on a generated route read those i
 
 Storing the raw match would be better and is not done: it changes what `PathRouter` asks of an
 engine, and the key now protects against the same mistake.
+
+## Addendum, 2026-12-25: an offline plan knows its graph
+
+The graph's name is read from the region database offline too, so an ordinary plan replays from its own
+cache ([ADR 0116](0116-offline-a-plan-reads-this-machines-map.md)).
