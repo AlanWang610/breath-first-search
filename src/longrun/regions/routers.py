@@ -199,6 +199,11 @@ class Resolved:
     #: says why the fallback is being used, because "the default router answered" and "the
     #: right router answered" are different facts about the same route.
     note: str
+    #: Points no region holds, when there are regions to hold them. No graph here covers the
+    #: route, so a router fallen back to can only answer for some other city.
+    outside: tuple[LatLon, ...] = ()
+    #: What would get this route a region, when it has none.
+    hint: str | None = None
 
 
 def resolve(
@@ -228,14 +233,48 @@ def resolve(
     specs = _load_specs(specs_dir, registry)
     if not specs:
         url = router_url(None, env=env, registry=registry)
-        return Resolved(url, None, f"no region specs available; using {url}")
+        root = (specs_dir or Path("deploy/regions")).absolute()
+        return Resolved(
+            url,
+            None,
+            f"no region specs available; using {url}",
+            hint=f"regions are read from {root}, and there are none there; run longrun from the "
+            "top of its repository",
+        )
 
     match = region_for(points, specs)
     if match.region is not None:
         url = router_url(match.region, env=env, registry=registry)
         return Resolved(url, match.region, f"region {match.region} ({url})")
     url = router_url(None, env=env, registry=registry)
-    return Resolved(url, None, f"{match.reason}; falling back to {url}")
+    held = [spec.shape() for spec in specs.values()]
+    outside = tuple(p for p in points if not any(_holds(shape, p) for shape in held))
+    return Resolved(
+        url,
+        None,
+        f"{match.reason}; falling back to {url}",
+        outside=outside,
+        hint=_outside_hint(match, outside),
+    )
+
+
+def _holds(shape: Any, point: LatLon) -> bool:
+    from shapely.geometry import Point
+
+    return bool(shape.contains(Point(point.lon, point.lat)))
+
+
+def _outside_hint(match: RegionMatch, outside: tuple[LatLon, ...]) -> str | None:
+    if not outside:
+        return None
+    if not match.candidates:
+        return "`longrun build-region AREA.geojson` builds one from a polygon"
+    # Beside a region that is built, and another one there would not hold the whole route.
+    where = "; ".join(dict.fromkeys(f"{p.lat:.4f},{p.lon:.4f}" for p in outside[:3]))
+    return (
+        f"{where} is outside {' and '.join(match.candidates)}, which holds the rest; move it "
+        "inside, or rebuild the region from a wider polygon"
+    )
 
 
 def router_along(

@@ -27,7 +27,7 @@ from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
 from longrun.core.plan.warnings import next_day
-from longrun.core.routing.base import RouterUnavailable
+from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.routing.cached import stood_in
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -856,11 +856,8 @@ def run_plan(
             **shared,
         )
         if outcome.error is not None:
-            if chosen is not None and chosen.region is None and not where.router_url:
-                report(
-                    f"{chosen.note.partition(';')[0]}: `longrun build-region AREA.geojson` "
-                    "builds one from a polygon"
-                )
+            if chosen is not None and chosen.hint and not where.router_url:
+                report(f"{chosen.note.partition(';')[0]}: {chosen.hint}")
             raise outcome.error
         if outcome.plan is None:  # pragma: no cover - a failed loop says why
             raise RuntimeError("no plan was produced")
@@ -921,6 +918,7 @@ class _Chosen:
     url: str
     region: str | None
     note: str
+    hint: str | None = None
 
 
 def _router_for(
@@ -937,10 +935,17 @@ def _router_for(
     from longrun.regions.routers import resolve
 
     chosen = resolve(points, region=where.region, explicit=where.router_url)
-    found = _Chosen(chosen.url, chosen.region, chosen.note)
-    if required:
-        return found, None
+    found = _Chosen(chosen.url, chosen.region, chosen.note, chosen.hint)
     configured = where.router_url or os.environ.get("LONGRUN_GRAPHHOPPER_URL", "").strip()
+    if required:
+        if chosen.outside and not configured:
+            # The router fallen back to is another city's, and its refusal names its own bounds.
+            raise NoRouteError(
+                points[0],
+                points[-1],
+                detail=f"{chosen.note.partition(';')[0]}: {chosen.hint}",
+            )
+        return found, None
     if chosen.region is None and not configured:
         return None, chosen.note.partition(";")[0]
     if where.offline:

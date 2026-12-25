@@ -929,3 +929,29 @@ def test_a_place_in_no_region_is_told_how_to_have_one(
 
     assert "longrun build-region" in said
     assert "build-region" not in near
+
+
+def test_a_place_just_outside_a_region_is_told_that_and_not_another_citys_bounds(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The point is a kilometre past Boston's polygon, and the refusal gave the Bay Area's."""
+    monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
+    _, said = _plan(tmp_path, "--from", "42.36,-71.06", "--to", "42.41,-71.06", code=4)
+
+    assert "42.4100,-71.0600 is outside boston" in said
+    assert "build-region" not in said
+    assert Engine.asked == [], "no router here has that ground, so none was asked"
+
+
+def test_away_from_the_repository_a_built_city_is_not_said_to_need_building(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(self: Engine, body: dict[str, Any], waypoints: list[LatLon]) -> list[Any]:
+        raise NoRouteError(waypoints[0], waypoints[-1], detail="Point 0 is out of bounds")
+
+    monkeypatch.setattr(Engine, "paths", refused)
+    monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
+    monkeypatch.chdir(tmp_path)
+    _, said = _plan(tmp_path, "--from", "42.36,-71.06", "--to", "42.35,-71.07", code=4)
+
+    assert "regions are read from" in said and "build-region" not in said
