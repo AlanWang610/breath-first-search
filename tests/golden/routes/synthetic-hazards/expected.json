@@ -475,7 +475,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "5691bef0459e57089eacc8ea8887b77ed5f079a130eb72b15e57e49fba5d5ff5",
+  "measurements_sha256": "b546da12b09661afb974969806ac9afe722024f2390804d3ddf43d8181826560",
   "pacing": {
     "duration_s": 1698.2,
     "finish": "2026-09-12T07:28:18"
@@ -762,7 +762,7 @@
         "segments_out_of_reach": 0,
         "segments_pickup_doubtful": 0,
         "transit_checked": false,
-        "worst_exit_m": 772.6
+        "worst_exit_m": 812.2
       },
       "waypoints": {
         "bailout": 3
@@ -956,8 +956,8 @@
       "summary": {
         "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 13.991,
-        "mean_wbgt_c": 13.627,
+        "max_wbgt_c": 13.981,
+        "mean_wbgt_c": 13.616,
         "segments_above_soft": 0,
         "soft_threshold_c": 26.0
       },
@@ -1024,8 +1024,8 @@
       "mean_confidence": 1.0,
       "measured_segments": 20,
       "summary": {
-        "max_temp_c": 15.403,
-        "min_temp_c": 13.815,
+        "max_temp_c": 15.401,
+        "min_temp_c": 13.805,
         "providers": "open-meteo:2",
         "sites": 2,
         "sites_answered": 2,
@@ -1053,7 +1053,7 @@
         "suggested_carry_ml": 239.241,
         "water_hard_threshold_min": 150.0,
         "water_soft_threshold_min": 90.0,
-        "wbgt_used_c": 13.991
+        "wbgt_used_c": 13.981
       },
       "waypoints": {
         "food": 1,
@@ -1226,7 +1226,7 @@
       "mean_confidence": 0.999,
       "measured_segments": 20,
       "summary": {
-        "energy_j_m2": 36137.823,
+        "energy_j_m2": 36137.97,
         "mean_sky_view_factor": 0.908,
         "peak_irradiance_w_m2": 52.388,
         "raycast_rung": "full",
@@ -1369,7 +1369,7 @@
       "hazards": 2,
       "resupply_schedule": 4
     },
-    "max_offset_m": 217.9,
+    "max_offset_m": 198.1,
     "total": 9
   }
 }

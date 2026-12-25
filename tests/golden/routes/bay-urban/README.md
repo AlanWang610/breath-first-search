@@ -45,16 +45,21 @@ the M4 adapter registry, `hazards` needs NHD, `bailouts` needs GTFS.
 
 ## What the OSM layers changed, and what to read in them
 
-Segments went from 9 to 51. That is scope's segment rule working rather than a tuning
+Segments went from 9 to 51 (46 since the change below). That is scope's segment rule working rather than a tuning
 change: with no way ids a route is cut into uniform ~250 m pieces, and with them it is cut
 at way-change boundaries.
 
-**Seven HARD legality flags on a waterfront route is not a bug, and it took checking.**
-Two are pier gangways tagged `foot=private, bridge=yes, layer=1`, snapped 2 m and 20 m from
-the line. Three more are at 1655–1726 m where the route leaves the promenade and runs onto
-The Embarcadero itself (`highway=primary, foot=no, lanes=4`), its Muni busway
-(`access=no`), and the Bay Street ramp (`primary_link, foot=no`, snapped 0.1 m). The route
-really does go there. This is `repair` mode doing its job on a route with problems in it.
+**Four HARD legality flags on a waterfront route is not a bug, and it took checking.**
+One is a pier gangway tagged `foot=private, bridge=yes, layer=1`, up to 24 m from the line. Two
+are at 1655-1708 m, where the route leaves the promenade and runs onto The Embarcadero itself
+(`highway=primary, foot=no, lanes=4`) and its Muni busway (`access=no`). The last is a private
+service way at 1850 m, up to 16 m off. The route really does go there. This is `repair` mode doing
+its job on a route with problems in it.
+
+There were seven until December 2026, when a point began to be read as on the way its stretch
+*follows* and not on whichever is nearest the point. The Bay Street ramp (`primary_link, foot=no`)
+was one of the three that went: the line comes within 0.1 m of it and leaves it at once, 13 m away
+by the next point.
 
 **One crossing on a 2 km San Francisco route is also right, and checking it caught a
 wrong explanation.** Eighteen ways meet the route line; twelve are `service` driveways and

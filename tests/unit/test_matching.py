@@ -49,6 +49,32 @@ def test_points_snap_to_the_way_beneath_them() -> None:
     assert match.match_rate == 1.0
 
 
+def test_a_point_is_on_the_way_its_stretch_follows_and_not_on_one_it_crosses() -> None:
+    """At a junction every way that meets there is equally near. The private drive had the lowest
+    id, so a course drawn along the street was flagged illegal and rerouted off itself."""
+    corner = LON + 10 * 0.00045
+    line = Route(
+        id="corner",
+        points=[
+            RoutePoint(lat=LAT, lon=LON, cum_dist_m=0.0),
+            RoutePoint(lat=LAT, lon=corner, cum_dist_m=396.0),
+            RoutePoint(lat=LAT + 0.001, lon=corner, cum_dist_m=507.0),
+            RoutePoint(lat=LAT + 0.002, lon=corner, cum_dist_m=618.0),
+        ],
+    )
+    ways = gpd.GeoDataFrame(
+        {"way_id": [1, 7, 8]},
+        geometry=[
+            LineString([(corner, LAT), (corner + 0.002, LAT)]),
+            LineString([(LON, LAT), (corner, LAT)]),
+            LineString([(corner, LAT), (corner, LAT + 0.002)]),
+        ],
+        crs="EPSG:4326",
+    )
+
+    assert assign_way_ids(line, ways).way_ids == [7, 8, 8, 8]
+
+
 def test_distances_are_metric_not_degrees() -> None:
     match = assign_way_ids(_route(), _ways())
     assert all(d < 1.0 for d in match.distances_m)

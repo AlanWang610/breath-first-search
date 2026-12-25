@@ -484,7 +484,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "426367a091e6a7b0c6dea3a0ca2cee849823144ab2995334846ff00f7ba1b973",
+  "measurements_sha256": "5a4d5a6fa2784760dcdc66c263c15608841a6afea0c2b7ee4fb2870134e77c27",
   "pacing": {
     "duration_s": 2334.2,
     "finish": "2026-07-15T12:38:54"
@@ -494,38 +494,6 @@
       "kind": "hard",
       "reason_code": "wbgt_above_hard_floor",
       "scorer": "heat_stress",
-      "segment_id": "s00094",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00093",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00092",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00091",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
       "segment_id": "s00090",
       "severity": 1.0,
       "tier": "physiological"
@@ -847,6 +815,62 @@
       "reason_code": "wbgt_above_hard_floor",
       "scorer": "heat_stress",
       "segment_id": "s00050",
+      "severity": 1.0,
+      "tier": "physiological"
+    },
+    {
+      "kind": "hard",
+      "reason_code": "wbgt_above_hard_floor",
+      "scorer": "heat_stress",
+      "segment_id": "s00049",
+      "severity": 1.0,
+      "tier": "physiological"
+    },
+    {
+      "kind": "hard",
+      "reason_code": "wbgt_above_hard_floor",
+      "scorer": "heat_stress",
+      "segment_id": "s00048",
+      "severity": 1.0,
+      "tier": "physiological"
+    },
+    {
+      "kind": "hard",
+      "reason_code": "wbgt_above_hard_floor",
+      "scorer": "heat_stress",
+      "segment_id": "s00047",
+      "severity": 1.0,
+      "tier": "physiological"
+    },
+    {
+      "kind": "hard",
+      "reason_code": "wbgt_above_hard_floor",
+      "scorer": "heat_stress",
+      "segment_id": "s00046",
+      "severity": 1.0,
+      "tier": "physiological"
+    },
+    {
+      "kind": "hard",
+      "reason_code": "wbgt_above_hard_floor",
+      "scorer": "heat_stress",
+      "segment_id": "s00045",
+      "severity": 1.0,
+      "tier": "physiological"
+    },
+    {
+      "kind": "hard",
+      "reason_code": "wbgt_above_hard_floor",
+      "scorer": "heat_stress",
+      "segment_id": "s00044",
+      "severity": 1.0,
+      "tier": "physiological"
+    },
+    {
+      "kind": "hard",
+      "reason_code": "wbgt_above_hard_floor",
+      "scorer": "heat_stress",
+      "segment_id": "s00043",
       "severity": 1.0,
       "tier": "physiological"
     },
@@ -1195,94 +1219,6 @@
       "tier": "physiological"
     },
     {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00043",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00044",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00045",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00046",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00047",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00048",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "hard",
-      "reason_code": "wbgt_above_hard_floor",
-      "scorer": "heat_stress",
-      "segment_id": "s00049",
-      "severity": 1.0,
-      "tier": "physiological"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00094",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00093",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00092",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00091",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
@@ -1566,14 +1502,6 @@
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00055",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
       "segment_id": "s00054",
       "severity": 1.0,
       "tier": "comfort"
@@ -1607,6 +1535,62 @@
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
       "segment_id": "s00050",
+      "severity": 1.0,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00049",
+      "severity": 1.0,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00048",
+      "severity": 1.0,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00047",
+      "severity": 1.0,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00046",
+      "severity": 1.0,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00045",
+      "severity": 1.0,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00044",
+      "severity": 1.0,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00043",
       "severity": 1.0,
       "tier": "comfort"
     },
@@ -1956,65 +1940,9 @@
     },
     {
       "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00043",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00044",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00045",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00046",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00047",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00048",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00049",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
       "reason_code": "rail_at_grade",
       "scorer": "hazards",
-      "segment_id": "s00023",
+      "segment_id": "s00022",
       "severity": 0.5,
       "tier": "comfort"
     },
@@ -2022,16 +1950,24 @@
       "kind": "soft",
       "reason_code": "rail_at_grade",
       "scorer": "hazards",
-      "segment_id": "s00029",
+      "segment_id": "s00027",
       "severity": 0.5,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00055",
+      "severity": 0.333,
       "tier": "comfort"
     }
   ],
   "route": {
     "length_m": 5187.7,
     "point_count": 244,
-    "segment_count": 95,
-    "segments_matched_to_a_way": 95
+    "segment_count": 91,
+    "segments_matched_to_a_way": 91
   },
   "scorers": {
     "access_hours": {
@@ -2040,7 +1976,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "access_violations": 0,
         "agencies_answered": 0,
@@ -2055,7 +1991,7 @@
         "soft": 0
       },
       "mean_confidence": 0.802,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "max_observed_pm2_5_ug_m3": 9.1,
         "max_us_aqi": 154.0,
@@ -2076,14 +2012,14 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 0,
         "segments_pickup_doubtful": 0,
         "transit_checked": true,
-        "worst_exit_m": 14.8
+        "worst_exit_m": 12.7
       },
       "waypoints": {},
       "worst": []
@@ -2094,7 +2030,7 @@
         "soft": 0
       },
       "mean_confidence": 0.5,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "carriers": "AT&T, T-Mobile, Verizon",
         "dark_fraction": 0.0,
@@ -2111,7 +2047,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "closures": 0,
         "jurisdictions_answered": 0,
@@ -2145,7 +2081,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "crossings": 8,
         "crossings_per_km": 1.542,
@@ -2162,7 +2098,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "hills": 0.0,
         "hilly_m": 0.0,
@@ -2180,7 +2116,7 @@
         "soft": 2
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "hazards": 2,
         "rail_at_grade": 2,
@@ -2194,14 +2130,14 @@
         {
           "kind": "soft",
           "reason_code": "rail_at_grade",
-          "segment_id": "s00023",
+          "segment_id": "s00022",
           "severity": 0.5,
           "tier": "comfort"
         },
         {
           "kind": "soft",
           "reason_code": "rail_at_grade",
-          "segment_id": "s00029",
+          "segment_id": "s00027",
           "severity": 0.5,
           "tier": "comfort"
         }
@@ -2209,17 +2145,17 @@
     },
     "heat_stress": {
       "flags": {
-        "hard": 95,
+        "hard": 91,
         "soft": 0
       },
       "mean_confidence": 0.604,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
         "max_wbgt_c": 33.747,
-        "mean_wbgt_c": 33.58,
-        "segments_above_soft": 95,
+        "mean_wbgt_c": 33.584,
+        "segments_above_soft": 91,
         "soft_threshold_c": 26.0
       },
       "waypoints": {},
@@ -2267,7 +2203,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "length_m": 5187.674,
         "prohibited_m": 0.0,
@@ -2283,7 +2219,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "dark_m": 0.0,
         "finishes_in_daylight": true,
@@ -2304,7 +2240,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "max_temp_c": 39.417,
         "min_temp_c": 39.0,
@@ -2324,7 +2260,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "carry_capacity_ml": 500.0,
         "max_dry_gap_min": 27.001,
@@ -2350,9 +2286,9 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
-        "off_street_fraction": 0.009,
+        "off_street_fraction": 0.0,
         "scenery_vs_directness": 0.0
       },
       "waypoints": {},
@@ -2364,7 +2300,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "fraction_lts3_plus": 0.0,
         "length_m": 5187.674,
@@ -2381,7 +2317,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "buffer_m": 200.0,
         "food_count": 38,
@@ -2421,10 +2357,10 @@
     "stop_density": {
       "flags": {
         "hard": 0,
-        "soft": 95
+        "soft": 91
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "gates": 14,
         "signals": 77,
@@ -2477,7 +2413,7 @@
         "soft": 0
       },
       "mean_confidence": 0.499,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "energy_j_m2": 2267996.108,
         "mean_sky_view_factor": 0.999,
@@ -2497,15 +2433,15 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.842,
-      "measured_segments": 96,
+      "mean_confidence": 0.895,
+      "measured_segments": 92,
       "summary": {
-        "paved_fraction": 0.823,
-        "paved_m": 4269.103,
+        "paved_fraction": 0.859,
+        "paved_m": 4453.714,
         "surface_preference": "mixed",
         "surface_weight": 0.1,
-        "unknown_fraction": 0.177,
-        "unknown_m": 918.571,
+        "unknown_fraction": 0.141,
+        "unknown_m": 733.96,
         "unpaved_fraction": 0.0,
         "unpaved_m": 0.0
       },
@@ -2518,7 +2454,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 96,
+      "measured_segments": 92,
       "summary": {
         "agencies_answered": 0,
         "agencies_crossed": 1,
