@@ -65,12 +65,18 @@ class AustinClosures:
         ),
         at=URL,
         read_on=date(2026, 12, 25),
+        sources={
+            AUSTIN: (
+                "7424752a-50db-5bbf-87fa-72172ff3b7c9",  # right-of-way permits
+                "94f42b9d-2c02-506a-a0eb-d9d3c1e50edb",  # excavation permits
+            )
+        },
     )
     source = "wzdx_austin"
     vintage: str | None = None
 
     def fetch(self, polygon: Any, day: date, ctx: AdapterContext) -> AdapterResult:
-        return fetch_feed(URL, self.name, day, ctx)
+        return fetch_feed(URL, self.name, day, ctx, sources=self.covers.sources)
 
 
 CLOSURES = AustinClosures()

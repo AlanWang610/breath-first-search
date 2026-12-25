@@ -100,6 +100,9 @@ class AdapterResult:
     #: What the sheet must say beside an answer that stands: that nobody reviewed the page
     #: it came from, or that its records are points. Not a `reason`, which would unanswer it.
     note: str | None = None
+    #: Whose own roads this answer does not have after all, by jurisdiction id, and since when:
+    #: a city that has stopped sending to a feed several publishers share (ADR 0120).
+    lapsed: dict[str, str] = field(default_factory=dict)
 
     @property
     def answered(self) -> bool:
@@ -145,8 +148,11 @@ class Covers(BaseModel):
     at: str
     read_on: date
     #: The places whose own streets are in it, where that is not what it is registered against:
-    #: Arizona's feed carries Tucson's records and no other city's.
+    #: Nashville's list is Davidson County's too.
     places: tuple[str, ...] = ()
+    #: Of a feed several publishers share: which of its sources are each place's own, by the name
+    #: the feed gives them. A place counts while the feed says those were updated lately.
+    sources: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     #: What the publisher says is not in it. Such a source is read, and clears nowhere.
     without: str | None = None
 
@@ -164,6 +170,12 @@ class Covers(BaseModel):
             raise ValueError(f"malformed jurisdiction id(s): {', '.join(bad)}")
         return value
 
+    @field_validator("sources")
+    @classmethod
+    def _source_ids(cls, value: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+        cls._ids(tuple(value))
+        return value
+
 
 def covers_of(adapter: Adapter) -> Covers | None:
     """What a closure source declares. `None` from one that does not say."""
@@ -176,7 +188,7 @@ def own_roads_of(adapter: Adapter) -> frozenset[str]:
     covers = covers_of(adapter)
     if covers is None:
         return frozenset()
-    ids = covers.places or tuple(adapter.jurisdictions)
+    ids = covers.places or tuple(covers.sources) or tuple(adapter.jurisdictions)
     if covers.roads == "state":
         ids = tuple(each for each in ids if each.startswith("tiger:state:"))
     return frozenset(ids)

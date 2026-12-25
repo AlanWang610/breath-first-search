@@ -7,6 +7,11 @@ statewide one and it needs a key nobody here has.
 This is the feed every one of `closures`' five gates was calibrated against. It carries 115
 work zones, most of them lane closures on highways no pedestrian is on, and one running
 2024-10-22 to 2028-06-16 - which is what `STANDING_CONDITION_DAYS` exists to catch.
+
+**It is ten publishers' records in one feed, and they stop one at a time.** On 2026-12-25 Tempe
+had last sent anything on 2024-09-18 and Peoria on 2025-12-23, and no record of either was in
+force. Both were declared covered at first (results/108). So neither is, and the other seven cities
+and the county are only while the feed's own date for each is recent (`client.lapsed`).
 """
 
 from __future__ import annotations
@@ -39,27 +44,25 @@ class MaricopaClosures:
         said=(
             "the feed names ten sources of its records: ADOT, the county (MCDOT), and the "
             "cities of Buckeye, Chandler, Goodyear, Mesa, Peoria, Phoenix, Scottsdale and "
-            "Tempe"
+            "Tempe, of which Peoria's was last updated in 2025 and Tempe's in 2024"
         ),
         at=URL,
         read_on=date(2026, 12, 25),
-        places=(
-            "tiger:county:04013",
-            "tiger:place:0407940",
-            "tiger:place:0412000",
-            "tiger:place:0428380",
-            "tiger:place:0446000",
-            "tiger:place:0454050",
-            "tiger:place:0455000",
-            "tiger:place:0465000",
-            "tiger:place:0473000",
-        ),
+        sources={
+            "tiger:county:04013": ("MCDOT",),
+            "tiger:place:0407940": ("Buckeye",),
+            "tiger:place:0412000": ("Chandler",),
+            "tiger:place:0428380": ("Goodyear",),
+            "tiger:place:0446000": ("Mesa",),
+            "tiger:place:0455000": ("Phoenix",),
+            "tiger:place:0465000": ("Scottsdale",),
+        },
     )
     source = "wzdx_maricopa"
     vintage: str | None = None
 
     def fetch(self, polygon: Any, day: date, ctx: AdapterContext) -> AdapterResult:
-        return fetch_feed(URL, self.name, day, ctx)
+        return fetch_feed(URL, self.name, day, ctx, sources=self.covers.sources)
 
 
 CLOSURES = MaricopaClosures()

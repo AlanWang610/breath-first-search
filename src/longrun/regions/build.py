@@ -833,15 +833,19 @@ def keyless_coverage(
 
 
 def own_roads_coverage(covered: list[Jurisdiction]) -> int:
-    """How many have a source for the closures of their own roads. A state's feed covers every
-    town in it and holds the state's roads, so check 6 passes over none of the others."""
+    """How many have a source for the closures of their own roads that can be asked. A state's
+    feed covers every town in it and holds the state's roads, so check 6 passes over none of the
+    others, and one with no key set is read by nobody."""
     from longrun.adapters.registry import AdapterRegistry
     from longrun.core.data.cache import SqliteCache
     from longrun.core.models.context import Budget
 
     with SqliteCache() as cache:
         registry = AdapterRegistry(cache, Budget(), offline=True)
-        return sum(any(i.own_roads for i in registry.adapters_for("closures", j)) for j in covered)
+        return sum(
+            any(i.own_roads and i.key_present for i in registry.adapters_for("closures", j))
+            for j in covered
+        )
 
 
 def record_elevation(connection: Any, region: str, vintage: str | None) -> None:

@@ -568,7 +568,7 @@ class AdapterRegistry:
 
         reach = _Reach()
         if kind == "closures":
-            reach = _reach(jurisdiction, [a for a, _ in answered])
+            reach = _reach(jurisdiction, answered)
         count = len(
             _distinct(
                 [
@@ -757,24 +757,28 @@ class _Reach(NamedTuple):
     caveat: str | None = None
 
 
-def _reach(jurisdiction: Jurisdiction, answered: list[Adapter]) -> _Reach:
+def _reach(jurisdiction: Jurisdiction, results: list[tuple[Adapter, AdapterResult]]) -> _Reach:
     """What the closure sources that answered for a body say they cover of it (ADR 0120)."""
-    if any(answers_for_own_roads(a, jurisdiction.id) for a in answered):
+    where = jurisdiction.id
+    if any(answers_for_own_roads(a, where) and where not in r.lapsed for a, r in results):
         return _Reach(own=True)
-    mine = [covers_of(a) for a in answered if jurisdiction.id in own_roads_of(a)]
+    answered = [a for a, _ in results]
+    since = next((r.lapsed[where] for _, r in results if where in r.lapsed), None)
+    mine = [covers_of(a) for a, r in results if where in own_roads_of(a) and where not in r.lapsed]
     if partial := [covers.without for covers in mine if covers and covers.without]:
         limit = f"only some closures ({'; '.join(dict.fromkeys(partial))})"
         return _Reach(False, limit, limit)
     if unsaid := [a.name for a in answered if covers_of(a) is None]:
         limit = f"only {', '.join(unsaid)}, which does not say whose roads it covers,"
     else:
-        ids = [each for a in answered for each in own_roads_of(a)]
+        ids = [each for a, r in results for each in own_roads_of(a) if each not in r.lapsed]
         whose = [w for w in ("state", "county") if any(i.startswith(f"tiger:{w}:") for i in ids)]
         limit = f"{' and '.join(whose) or 'other'} roads only"
     return _Reach(
         False,
         limit,
-        f"{limit.rstrip(',')}: its own {_ROADS[jurisdiction.level]} were not looked up",
+        f"{limit.rstrip(',')}: its own {_ROADS[jurisdiction.level]} "
+        + (f"are out of date, {since}" if since else "were not looked up"),
     )
 
 

@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 from datetime import date
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from longrun.adapters.base import AdapterResult, Covers, covers_of, own_roads_of
+from longrun.adapters.base import (
+    AdapterResult,
+    Covers,
+    answers_for_own_roads,
+    covers_of,
+    own_roads_of,
+)
 from longrun.adapters.portals.catalog import read
 from longrun.adapters.registry import AdapterRegistry, discover
 from longrun.core.data.cache import SqliteCache
@@ -122,6 +129,114 @@ def test_a_source_whose_publisher_leaves_closures_out_clears_nothing() -> None:
     assert _short_of([city])
 
 
+class Shared(Feed):
+    """A feed of several publishers, of which one has stopped."""
+
+    def __init__(self, stopped: dict[str, str]) -> None:
+        sources = {"tiger:county:20209": ("County",), KCK.id: ("City",)}
+        super().__init__("wzdx.shared", "tiger:county:20209", _covers("both", sources=sources))
+        self.stopped = stopped
+
+    def fetch(self, *_: Any) -> AdapterResult:
+        return AdapterResult(lapsed=self.stopped)
+
+
+def test_a_city_that_stopped_sending_to_a_shared_feed_is_not_covered_by_it() -> None:
+    """Tempe was "covered" by records it last sent to Maricopa County's feed in 2024."""
+    county, city = _ask(Shared({}), about=(WYANDOTTE, KCK))
+    assert county.own_roads and city.own_roads and _short_of([county, city]) == []
+
+    county, city = _ask(
+        Shared({KCK.id: "last sent to this feed on 2024-09-18"}), about=(WYANDOTTE, KCK)
+    )
+    assert county.own_roads and county.reason is None
+    assert city.checked and not city.own_roads
+    assert city.reason == (
+        "county roads only: its own streets are out of date, last sent to this feed on 2024-09-18"
+    )
+    assert _short_of([county, city]) == ["county roads only for Kansas City"]
+    # A feed of the city's own beside it still answers for it.
+    own = Feed("portal.arcgis.kck", KCK.id, _covers("local"), tier=3)
+    (city,) = _ask(Shared({KCK.id: "last sent to this feed on 2024-09-18"}), own, about=(KCK,))
+    assert city.own_roads
+
+
+def test_no_source_here_claims_a_place_its_publisher_does_not_report_on() -> None:
+    """Peoria and Tempe send nothing now. Tucson's records in the state's feed are not said to
+    be its street closures, and more than half begin outside it. Thirteen parks use the NPS's."""
+    adapters, _ = discover()
+    closures = [a for a in adapters if a.kind == "closures"]
+    clears = {w for a in closures for w in own_roads_of(a) if answers_for_own_roads(a, w)}
+    assert "tiger:place:0455000" in clears
+    assert not clears & {"tiger:place:0454050", "tiger:place:0473000", "tiger:place:0477000"}
+    assert "padus:NPS" not in clears
+
+
+# --- a park beside the line --------------------------------------------------
+
+
+def _park(**more: Any) -> CoverageEntry:
+    return CoverageEntry(
+        source="closures",
+        kind="closures",
+        jurisdiction="City of Kansas (padus:CITY:20:city-of-kansas)",
+        **{"checked": True, "tier": 1, "own_roads": False, "reason": "state roads only: x", **more},
+    )
+
+
+@pytest.mark.parametrize("unheard", [{}, {"checked": False, "tier": None, "own_roads": None}])
+def test_only_the_parks_a_line_enters_count_against_it(unheard: dict[str, Any]) -> None:
+    """32 of 120 lines round Phoenix were not passed for a park they went past, and no more."""
+    town = _ask(Feed("portal.arcgis.kck", KCK.id, _covers("local"), tier=3), about=(KCK,))
+    past = _park(beside=("Rosedale Park",), **unheard)
+    assert _short_of([*town, past]) == []
+    assert "beside Rosedale Park" in str(past), "the coverage list still has it"
+    (said,) = _short_of([*town, past.model_copy(update={"parks": ("Pierson Park",)})])
+    assert said.endswith("for the parks of City of Kansas")
+
+
+def test_nor_does_one_that_was_beside_it_and_was_not_asked_again() -> None:
+    town = _ask(Feed("portal.arcgis.kck", KCK.id, _covers("local"), tier=3), about=(KCK,))
+    old = _park(own_roads=True, reason=None, answered=("portal.arcgis.parks",))
+
+    def short(**more: Any) -> list[str]:
+        gone = [old.model_copy(update=more)]
+        kept = ScorerResult(name="closures", coverage=town, unrenewed=gone)
+        return _unanswered([kept], "closures", "closures")
+
+    assert short(beside=("Rosedale Park",)) == []
+    assert short(parks=("Pierson Park",)) != []
+
+
+# --- how long the reason is --------------------------------------------------
+
+
+def test_a_reason_names_bodies_and_tells_two_of_one_name_apart() -> None:
+    """Union Station to Shawnee Mission Park: 1,100 characters, most of them ids."""
+    missouri = Jurisdiction(id="tiger:state:29", level="state", name="Missouri")
+    kcmo = KCK.model_copy(update={"id": "tiger:place:2938000", "within": ("tiger:state:29",)})
+    johnson = Jurisdiction(
+        id="tiger:county:20091", level="county", name="Johnson", within=("tiger:state:20",)
+    )
+    modot = Feed("wzdx.modot", "tiger:state:29", _covers("state"))
+    asked = (KANSAS, missouri, johnson, KCK, kcmo, PARK)
+    assert _short_of(_ask(STATE, modot, about=asked)) == [
+        "state roads only for Kansas City (Kansas) and Kansas City (Missouri), and the county of "
+        "Johnson, and the parks of A park"
+    ]
+
+
+def test_a_long_list_is_counted_and_not_recited() -> None:
+    towns = tuple(
+        KCK.model_copy(update={"id": f"tiger:place:20{i:05d}", "name": f"Town {i}"})
+        for i in range(9)
+    )
+    (said,) = _short_of(_ask(STATE, about=towns))
+    assert said == (
+        "state roads only for Town 0, Town 1, Town 2, Town 3, Town 4, Town 5 and 3 more"
+    )
+
+
 def test_a_source_that_does_not_say_clears_nothing() -> None:
     (city,) = _ask(Feed("other.kck", "tiger:place:2036000", None), about=(KCK,))
     assert "only other.kck, which does not say whose roads it covers" in (city.reason or "")
@@ -170,6 +285,22 @@ def test_the_count_of_places_covered_says_how_many_have_a_source_of_their_own() 
     merriam = KCK.model_copy(update={"id": "tiger:place:2046000", "name": "Merriam"})
     covered, _ = adapter_coverage([KANSAS, WYANDOTTE, KCK, merriam])
     assert (len(covered), own_roads_coverage(covered)) == (4, 3)
+
+
+def test_a_source_with_no_key_is_not_counted_as_one_for_a_places_own_roads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It is asked for nothing, and the count was of places somebody could clear."""
+    from longrun.regions.build import own_roads_coverage
+
+    parks = Jurisdiction(id="padus:TEST", level="park", name="Parks")
+    key = SimpleNamespace(env="LONGRUN_TEST_API_KEY", value=lambda: None)
+    keyed = Feed("wzdx.keyed", parks.id, _covers("local"))
+    keyed.key = key  # type: ignore[attr-defined]
+    monkeypatch.setattr("longrun.adapters.registry.discover", lambda: ([keyed], []))
+    assert own_roads_coverage([parks]) == 0
+    key.value = lambda: "k"
+    assert own_roads_coverage([parks]) == 1
 
 
 @pytest.mark.parametrize(

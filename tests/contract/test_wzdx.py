@@ -26,7 +26,7 @@ import pytest
 
 from longrun.adapters.base import AdapterContext
 from longrun.adapters.wzdx import kdot, maricopa, modot
-from longrun.adapters.wzdx.client import fetch_feed, wzdx_args
+from longrun.adapters.wzdx.client import fetch_feed, lapsed, wzdx_args
 from longrun.adapters.wzdx.feed import (
     feed_publisher,
     feed_version,
@@ -179,6 +179,39 @@ def test_a_parsed_time_is_naive_utc_so_two_feeds_share_one_clock() -> None:
 
 
 # --- the failure cases the README names -------------------------------------
+
+
+def test_a_publisher_that_stopped_sending_to_a_shared_feed_is_seen_to_have() -> None:
+    """Maricopa's envelope is dated the day it is read, whoever has stopped. As recorded on
+    2026-09-11, Peoria had last sent anything on 2025-12-23 and Tempe on 2024-09-18."""
+    payload = _payload("maricopa")
+    ten = {each["data_source_id"]: each for each in payload["feed_info"]["data_sources"]}
+    places = {f"tiger:place:{i:07d}": (name,) for i, name in enumerate(sorted(ten))}
+    names = {place: name for place, (name,) in places.items()}
+    out = {names[place]: why for place, why in lapsed(payload, places, None).items()}
+    assert out == {
+        "Peoria": "last sent to this feed on 2025-12-23",
+        "Tempe": "last sent to this feed on 2024-09-18",
+    }
+    # A feed frozen whole is dated by when it was read, and then everybody has lapsed.
+    assert len(lapsed(payload, places, datetime(2026, 12, 25))) == len(ten)
+    # One it no longer lists has gone, and one it gives no date for is taken at its word.
+    phoenix = {"tiger:place:0455000": ("Phoenix",)}
+    ten["Phoenix"].pop("update_date")
+    assert lapsed(payload, phoenix, None) == {}
+    payload["feed_info"]["data_sources"].remove(ten["Phoenix"])
+    assert lapsed(payload, phoenix, None) == {
+        "tiger:place:0455000": "no longer sent to this feed as Phoenix"
+    }
+
+
+def test_the_adapter_holds_each_publisher_to_when_the_feed_was_read() -> None:
+    with SqliteCache() as cache:
+        key = args_hash(wzdx_args("wzdx.maricopa", DAY))
+        cache.put("adapter.wzdx.maricopa", key, str(DAY), _payload("maricopa"))
+        found = maricopa.CLOSURES.fetch(None, DAY, _ctx(cache))
+    # Stored now and recorded in September, so all of it is old.
+    assert found.answered and set(found.lapsed) == set(maricopa.CLOSURES.covers.sources)
 
 
 def test_an_empty_result_is_an_answer_not_a_failure() -> None:

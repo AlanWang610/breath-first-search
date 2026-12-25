@@ -36,6 +36,10 @@ state roads, not two answers to one question.
 
 The key travels in the `X-Api-Key` header, as for `portal.nps`. The records carry their id
 as `properties.Id` rather than WZDx's feature-level `id`, so `Feature.ref` is empty.
+
+**Its silence about a park clears nothing** (ADR 0120). The recording of 2026-10-28 names 13
+parks as its sources, of more than 400, and the newest date on any of them was seven months old.
+What it does carry is shown, and can fail a route.
 """
 
 from __future__ import annotations
@@ -65,6 +69,7 @@ class NpsRoadClosures:
         said="the feed names the parks themselves as the sources of its records",
         at=URL,
         read_on=date(2026, 12, 25),
+        without="parks that send it nothing, and it lists thirteen",
     )
     source = "wzdx_nps"
     key = NPS
