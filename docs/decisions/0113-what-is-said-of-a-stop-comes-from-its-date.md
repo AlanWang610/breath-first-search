@@ -48,7 +48,10 @@ the relation says it takes emergencies.
 **Urgent care is a place, once.** An Overture `emergency_department` has to be named as one: of 257,
 135 are physicians, wards, laboratories or a pet hospital. A clinician's degree in a name is not a
 place in any category. An emergency room within 150 m of a hospital is that hospital's, and two
-medical places of one name within 400 m are one campus. The sheet names the nearest, with its
+medical places of one name within 400 m are one campus, and two of OSM's only where the names say the
+same: a hospital inside another's name is not that one. A name inside a name was enough at first, and
+the nearer was kept, so Legacy Emanuel in Portland was lost to the children's hospital beside it and
+Washington Hospital in Fremont to an urgent care that shuts. The sheet names the nearest, with its
 distance, under "Getting out".
 
 **A trip is on a board once**, at the asked stop where it calls there. A live plan's slice keeps every

@@ -1256,15 +1256,15 @@ def _places(root: Path, rows: list[tuple[dict[str, Any], Point]]) -> None:
 def test_one_emergency_room_is_listed_once(
     services_corridor: tuple[Path, Route, list[Segment]],
 ) -> None:
-    """A hospital in OSM, its emergency room in Overture under two names, and the hospital in the
-    next block. 100 m of longitude here is 0.00114 degrees."""
+    """A hospital in OSM twice, its emergency room in Overture under two names, and the hospital in
+    the next block. 100 m of longitude here is 0.00114 degrees."""
     root, route, segments = services_corridor
     at = _lat(route, 20)
     _write_points(
         root,
         [
             {"kind": "hospital", "emergency": "yes", "name": "Boston Medical Center"},
-            {"kind": "hospital", "emergency": "yes", "name": "Boston Medical Center - Menino"},
+            {"kind": "hospital", "emergency": "yes", "name": "Boston Medical Center Campus"},
         ],
         [Point(LON + 0.008, at), Point(LON + 0.010, at)],
     )
@@ -1289,6 +1289,41 @@ def test_one_emergency_room_is_listed_once(
         "Tufts Medical Center Emergency Department",
     ]
     assert _summary(result)["medical_count"] == 2
+
+
+@pytest.mark.parametrize(
+    ("osm", "overture"),
+    [
+        (["Legacy Emanuel Medical Center", "Randall Children's Hospital at Legacy Emanuel"], []),
+        (["Banner Desert Medical Center", "Banner Children’s at Desert"], []),
+        (["Washington Health Urgent Care", "Washington Hospital"], ["Washington Hospital ~ ER"]),
+        (["Mercy Hospital", "Mercy Heart Hospital"], []),
+    ],
+)
+def test_a_hospital_is_not_lost_to_a_neighbour_with_part_of_its_name(
+    services_corridor: tuple[Path, Route, list[Segment]], osm: list[str], overture: list[str]
+) -> None:
+    """Whichever was nearer the route was kept, so an adult was sent to a children's hospital,
+    or to a clinic that shuts. Either may be the nearer."""
+    root, route, segments = services_corridor
+    at = _lat(route, 20)
+
+    def kind(name: str) -> dict[str, Any]:
+        care = {"kind": "clinic"} if "Urgent" in name else {"kind": "hospital", "emergency": "yes"}
+        return care | {"name": name}
+
+    if overture:
+        rows = [{"place_id": n, "kind": "emergency_department", "name": n} for n in overture]
+        _places(root, [(row, Point(LON + 0.0015, at)) for row in rows])
+
+    for names in (osm, osm[::-1]):
+        _write_points(
+            root,
+            [kind(name) for name in names],
+            [Point(LON + 0.005 - i * 0.002, at) for i in range(len(names))],
+        )
+        found = services_along(route, segments, _ctx(root)).waypoints
+        assert {w.label for w in found if w.kind == "medical"} == set(osm)
 
 
 @pytest.mark.parametrize(

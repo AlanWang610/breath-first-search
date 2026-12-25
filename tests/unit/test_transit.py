@@ -711,6 +711,24 @@ def test_each_missing_source_is_named_separately(source: str) -> None:
     assert not entry.checked
 
 
+@pytest.mark.parametrize("road", ["nothing", "gravel"])
+def test_a_flag_does_not_say_there_is_no_exit_where_a_stop_could_not_be_judged(road: str) -> None:
+    """Kansas City's feed began on 3 January. Until then its flags said "nothing within 2 km"
+    of a stop that the route runs past, and only the coverage said it was unknown."""
+    unknown = _stop(weekday_first_s=None, weekday_last_s=None) | {"stop_id": "S1", "name": "Main"}
+    layers: dict[str, Any] = {"transit_stops": _stops_frame([unknown], [Point(LON, LAT)])}
+    if road == "gravel":
+        track = LineString([(LON, LAT + 0.0002), (LON + 0.04, LAT + 0.0002)])
+        layers["ways"] = _ways(
+            [{"way_id": 1, "highway": "unclassified", "surface": "gravel"}], [track]
+        )
+    flags = _run_bailouts(_Layers(**layers)).flags
+    code = "no_bailout_in_reach" if road == "nothing" else "pickup_doubtful"
+    said = next(f.detail or "" for f in flags if f.reason_code == code)
+    assert "known within 2 km" in said and "nothing within" not in said
+    assert "whether anything leaves the stop" in said and "is not known" in said
+
+
 # --- a feed that is not a feed (M26.1) ----------------------------------------
 
 

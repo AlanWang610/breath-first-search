@@ -253,19 +253,26 @@ def bailouts(
     if ctx.timetable is not None:
         ctx.timetable.hold(
             str(row["stop_key"])
-            for stop_m, _at, row, _unread in served
+            for stop_m, _at, row, *_ in served
             if row and row.get("stop_key") and stop_m is not None and stop_m <= BAILOUT_REACH_M
         )
 
     for index, segment in enumerate(segments):
         midpoint, eta = midpoints[index], reached[index]
-        stop_m, stop_at, stop_row, unread = served[index]
+        stop_m, stop_at, stop_row, unread, unread_m = served[index]
         if unread is not None:
             unknown_service.append(unread)
         road_m = _nearest_road(road_tree, midpoint)
 
         pickup = _best_pickup(pickups, midpoint)
         pickup_m = None if pickup is None else pickup.distance_m
+
+        # An exit nobody can vouch for is not one, and it is not the lack of one either.
+        maybe = (
+            f"; whether anything leaves the stop {unread_m:.0f} m away then is not known"
+            if unread_m is not None and unread_m <= BAILOUT_REACH_M
+            else ""
+        )
 
         candidates = [d for d in (stop_m, pickup_m) if d is not None]
         nearest = min(candidates) if candidates else None
@@ -284,9 +291,10 @@ def bailouts(
                     severity=SEVERITY_BY_CODE["no_bailout_in_reach"],
                     reason_code="no_bailout_in_reach",
                     detail=(
-                        f"nothing within {BAILOUT_REACH_M / 1000:.0f} km at "
-                        f"{segment.cum_start_m / 1000:.1f} km"
+                        f"{'no exit known' if maybe else 'nothing'} within "
+                        f"{BAILOUT_REACH_M / 1000:.0f} km at {segment.cum_start_m / 1000:.1f} km"
                         + ("" if nearest is None else f"; nearest exit {nearest / 1000:.1f} km")
+                        + maybe
                     ),
                 )
             )
@@ -304,9 +312,10 @@ def bailouts(
                         severity=SEVERITY_BY_CODE["pickup_doubtful"],
                         reason_code="pickup_doubtful",
                         detail=(
-                            f"the only exit within {BAILOUT_REACH_M / 1000:.0f} km at "
+                            f"the only exit {'known ' if maybe else ''}within "
+                            f"{BAILOUT_REACH_M / 1000:.0f} km at "
                             f"{segment.cum_start_m / 1000:.1f} km is {pickup.label}, where a "
-                            f"driver may not be able to reach you"
+                            f"driver may not be able to reach you{maybe}"
                         ),
                     )
                 )
@@ -466,7 +475,12 @@ class _Served(NamedTuple):
     stop: dict[str, Any] | None = None
     #: Why a nearer stop could not be judged, when one could not.
     unread: str | None = None
+    #: And how far off that one is.
+    unread_m: float | None = None
 
+
+#: Every nearer stop could be judged.
+_READ: tuple[str | None, float | None] = (None, None)
 
 #: The longest walk to a stop allowed for in asking whether it is served. A stop beyond the reach
 #: is reported for its distance, and not as somewhere a runner would arrive in three hours.
@@ -535,7 +549,7 @@ class _Stops:
         leave from.
         """
         found: dict[int, _Served] = {}
-        unread: dict[int, str] = {}
+        unread: dict[int, tuple[str, float]] = {}
         looked = 0
         size = FIRST_ASKED
         while len(found) < len(wheres):
@@ -551,13 +565,16 @@ class _Stops:
                     distance = float(away[n])
                     served, why = self._served(n, reached[i], distance)
                     if served:
-                        found[i] = _Served(distance, self._places[n], self._rows[n], unread.get(i))
+                        found[i] = _Served(
+                            distance, self._places[n], self._rows[n], *unread.get(i, _READ)
+                        )
                         break
                     if why is not None:
-                        unread.setdefault(i, why)
+                        unread.setdefault(i, (why, distance))
                 else:
                     if size == len(self._rows):
-                        found[i] = _Served(unread=unread.get(i))
+                        why_not, at_m = unread.get(i, _READ)
+                        found[i] = _Served(unread=why_not, unread_m=at_m)
             looked, size = size, size * 4
         return [found[i] for i in range(len(wheres))]
 

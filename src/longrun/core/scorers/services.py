@@ -124,6 +124,9 @@ CARE_WORDS = frozenset(
     "hospital medical medicine center centre health healthcare campus services trauma".split()
 )
 
+#: A hospital for children is another hospital, whatever else its name has.
+CHILDRENS = frozenset("children childrens child kids pediatric pediatrics".split())
+
 #: How an emergency department's name says that it is one, rather than a doctor or a ward of it.
 SAYS_EMERGENCY = re.compile(
     r"\b(emergenc|emergeny|urgent|hospital\b|medical cent|express ?care|complete care|er\b|ed\b)",
@@ -364,25 +367,46 @@ def _same_place(place: Service, held: Service) -> bool:
 
 def _same_campus(place: Service, held: Service) -> bool:
     """Whether two medical places are one by name: "Boston Medical Center" and "Trauma and
-    Emergency Services at Boston Medical Center"."""
+    Emergency Services at Boston Medical Center".
+
+    A hospital inside another's name is not that one. Two of OSM's are one only when their
+    names say the same, and nothing for children is one with what is not: a runner in Portland
+    was sent to Randall Children's at Legacy Emanuel, with Legacy Emanuel not on the sheet.
+    """
     if haversine_m(place.lat, place.lon, held.lat, held.lon) > SAME_CAMPUS_M:
         return False
-    which, other = (
-        frozenset(
-            re.findall(r"[^\W_]+", re.sub(r"['’.]", "", str(s.tags.get("name") or "")).lower())
-        )
-        - CARE_WORDS
-        for s in (place, held)
-    )
-    return bool(which and other) and (which <= other or other <= which)
+    if _takes_emergencies(place) != _takes_emergencies(held):
+        return False
+    which, other = _which_one(place), _which_one(held)
+    if not (which and other):
+        return False
+    if which == other:
+        return True
+    if (which ^ other) & CHILDRENS or place.layer == held.layer == "amenities":
+        return False
+    return other < which
+
+
+def _which_one(place: Service) -> frozenset[str]:
+    """The words of a medical place's name that say which one it is."""
+    name = re.sub(r"['’.]", "", str(place.tags.get("name") or "")).lower()
+    return frozenset(re.findall(r"[^\W_]+", name)) - CARE_WORDS
+
+
+def _takes_emergencies(place: Service) -> bool:
+    kind = str(place.tags.get("kind") or "")
+    return kind in {"hospital", "emergency_department"} or place.tags.get("emergency") == "yes"
 
 
 def _each_campus_once(found: list[Service]) -> list[Service]:
-    """A hospital and its wing, both tagged in OSM, as the nearer of the two."""
+    """Two places of one source and one name, as the nearer of the two."""
     kept: list[Service] = []
     for service in sorted(found, key=lambda s: s.offset_m if s.category == "medical" else -1.0):
         if service.category != "medical" or not any(
-            held.category == "medical" and _same_campus(service, held) for held in kept
+            held.category == "medical"
+            and held.layer == service.layer
+            and (_same_campus(service, held) or _same_campus(held, service))
+            for held in kept
         ):
             kept.append(service)
     return kept
