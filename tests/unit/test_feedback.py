@@ -9,7 +9,10 @@ from __future__ import annotations
 import ast
 import base64
 import json
+import os
 import re
+import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -21,19 +24,28 @@ from tests.unit.test_cli_edit import MADE_AT, plan_file
 from typer.testing import CliRunner
 
 from longrun.agent import profile_updates
+from longrun.agent.loop import apply_each_override
 from longrun.agent.profile_updates import ProposedUpdate
 from longrun.cli.main import app
 from longrun.core.geo.gpx import gpx_write, normalize
+from longrun.core.geo.segments import segment_route
 from longrun.core.models.geometry import Route
-from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
+from longrun.core.models.measurement import ScorerResult, SegmentMeasurement, Tier
 from longrun.core.models.plan import Plan
-from longrun.core.models.profile import PreferenceEntry, PreferenceProfile, Provenance
+from longrun.core.models.profile import (
+    InferredFrom,
+    PreferenceEntry,
+    PreferenceProfile,
+    Provenance,
+)
 from longrun.core.pacing.after import NotThisRun, time_on_line
 from longrun.core.pacing.curves import PacingCurves
 from longrun.core.pacing.history import Activity, TrackPoint
 from longrun.core.pacing.model import pacing_model
+from longrun.core.plan.arbitrate import Candidate, TierScore
+from longrun.core.plan.leaning import costs, settle
+from longrun.core.plan.versions import store_plan
 from longrun.core.preferences.feedback import Account, read, temperature
-from longrun.core.preferences.floors import DEFAULT_FLOORS, SafetyFloors
 from longrun.core.preferences.remarks import (
     PACE_CAP,
     TOPICS,
@@ -49,7 +61,13 @@ from longrun.core.preferences.remarks import (
     take_back,
     undo_inferred,
 )
-from longrun.core.preferences.standing import load_notes, standing_dir
+from longrun.core.preferences.standing import (
+    add_note,
+    load_notes,
+    load_standing,
+    remove_note,
+    standing_dir,
+)
 from longrun.core.preferences.store import (
     ProfileError,
     apply_overrides,
@@ -58,6 +76,7 @@ from longrun.core.preferences.store import (
     save_entry,
     state_entry,
 )
+from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
 __all__ = ["plan_file"]
 
@@ -66,9 +85,20 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "longrun"
 FIRST = date(2026, 9, 1)
 
 
+LONG_M = 10_000.0
+
+
 def _run(day: int, *said: Said, plan: str | None = None, took: Took | None = None) -> Remark:
     on = FIRST + timedelta(days=day)
-    return Remark(plan=plan or f"p{day}", ran_on=on, said_on=on, said=said, took=took)
+    return Remark(
+        plan=plan or f"p{day}",
+        line="a",
+        length_m=LONG_M,
+        ran_on=on,
+        said_on=on,
+        said=said,
+        took=took,
+    )
 
 
 def _all(*remarks: Remark, **fields: Any) -> Remarks:
@@ -77,72 +107,70 @@ def _all(*remarks: Remark, **fields: Any) -> Remarks:
 
 
 def _infer(
-    *remarks: Remark,
-    profile: PreferenceProfile | None = None,
-    floors: SafetyFloors = DEFAULT_FLOORS,
+    *remarks: Remark, profile: PreferenceProfile | None = None
 ) -> tuple[PreferenceProfile, dict[str, str]]:
-    made = infer(profile or load_defaults(), _all(*remarks), floors)
+    made = infer(profile or load_defaults(), _all(*remarks))
     return made.profile, made.unmoved
 
 
-def _hills(*ways: str) -> float:
-    """What hills come to when each run, oldest first, said one word."""
+def _values(profile: PreferenceProfile) -> dict[str, Any]:
+    """Everything a scorer or a router reads of it."""
+    return {
+        axis: (entry.value, entry.weight, entry.provenance, entry.stated_parts)
+        for axis in PreferenceProfile.model_fields
+        if axis != "version" and (entry := getattr(profile, axis))
+    }
+
+
+def _hills(*ways: str) -> InferredFrom:
+    """What is inferred of hills when each run, oldest first, said one word."""
     made, _ = _infer(*(_run(n, Said(topic="hills", way=way)) for n, way in enumerate(ways)))
-    return made.grade.value.hills
+    return made.grade.inferred_from[0]
 
 
-# --- how far remarks go -----------------------------------------------------------
+# --- what remarks come to ---------------------------------------------------------
 
 
-def test_one_remark_moves_little_and_agreeing_ones_approach_a_cap() -> None:
-    cap = TOPICS["hills"].cap
-    one, two, three = (_hills(*["fewer"] * n) for n in (1, 2, 3))
-    assert one == -0.08
-    assert 0 > one > two > three > -cap
-    assert _hills(*["fewer"] * 60) == -cap
-    assert _hills(*["more"] * 60) == cap
+def test_one_run_is_noted_and_two_that_agree_count_and_more_count_for_more() -> None:
+    one = _hills("fewer")
+    assert (one.counts, one.leaning, one.runs) == (False, 0.0, 1)
+    assert "noted from one run; it counts once a second run says the same" in one.text
+    two, three = _hills(*["fewer"] * 2), _hills(*["fewer"] * 3)
+    assert two.counts and (two.leaning, three.leaning) == (-0.44, -0.58)
+    assert "inferred from 2 runs: fewer hills on 2026-09-02; fewer hills on 2026-09-01" in two.text
+    assert _hills(*["more"] * 60).leaning == 1.0
 
 
 def test_opposite_remarks_cancel_and_the_newest_counts_most() -> None:
-    assert _hills("more", "fewer") == _hills("fewer", "more") == 0.0
-    assert _hills("more", "fewer", "fewer") < 0 < _hills("fewer", "fewer", "more", "more", "more")
+    for ways in (("more", "fewer"), ("fewer", "more")):
+        said = [_run(n, Said(topic="hills", way=way)) for n, way in enumerate(ways)]
+        made, why = _infer(*said)
+        assert made.grade.inferred_from == () and "cancel" in why["hills"]
     # The same three words, in the other order.
-    assert _hills("fewer", "more", "more") > _hills("more", "more", "fewer")
-    _, why = _infer(
-        _run(0, Said(topic="hills", way="more")), _run(1, Said(topic="hills", way="fewer"))
+    assert _hills("more", "fewer", "fewer").leaning == -0.3
+    made, why = _infer(
+        *(_run(n, Said(topic="hills", way=w)) for n, w in enumerate(("fewer", "fewer", "more")))
     )
-    assert "cancel" in why["hills"]
+    assert made.grade.inferred_from == () and "cancel" in why["hills"]
+    assert "2 of 3 runs" in _hills("more", "fewer", "fewer").text
 
 
 @pytest.mark.parametrize("way", ["up", "down"])
-@pytest.mark.parametrize("topic", [t for t in TOPICS if t != "sun"])
-def test_every_topic_moves_its_own_entry_by_no_more_than_its_cap(topic: str, way: str) -> None:
-    about = TOPICS[topic]
+@pytest.mark.parametrize("topic", list(TOPICS))
+def test_no_number_of_remarks_changes_what_a_scorer_or_a_router_reads(topic: str, way: str) -> None:
+    """Every value, so no flag is raised or lost and no floor can be reached."""
+    from longrun.core.routing.custom_model import costing, drawn_with
+
+    about, base = TOPICS[topic], load_defaults()
     word = about.up if way == "up" else about.down
-    base = load_defaults()
-    made, _ = _infer(*(_run(n, Said(topic=topic, way=word)) for n in range(40)))
-    for axis in PreferenceProfile.model_fields:
-        if axis not in ("version", about.axis):
-            assert getattr(made, axis) == getattr(base, axis)
-    entry, held = getattr(made, about.axis), getattr(base, about.axis)
-    if (topic, way) == ("darkness", "down"):
-        assert entry == held
-        return
-    assert entry.provenance is Provenance.INFERRED and entry.inferred_from[0].runs == 40
-    if topic == "surface":
-        assert (entry.value, entry.weight) == (word, 0.2)
-    elif topic == "darkness":
-        assert entry.value is True
-    else:
-        now, was = entry.value, held.value
-        if about.part:
-            now, was = getattr(now, about.part), getattr(was, about.part)
-        assert now - was == pytest.approx(about.cap if way == "up" else -about.cap)
-        assert type(now) is type(was)
+    made, _ = _infer(*(_run(n, Said(topic=topic, way=word, temp_c=30)) for n in range(40)))
+    assert getattr(made, about.axis).inferred_from[0].counts
+    assert _values(made) == _values(base)
+    assert costing(drawn_with(made), made) == costing(drawn_with(base), base)
 
 
 def test_a_stated_entry_is_never_moved() -> None:
-    stated = state_entry(load_defaults(), "grade", {"max_climb_pct": 8}, on=FIRST)
+    stated = state_entry(load_defaults(), "grade", {"hills": 0.5}, on=FIRST)
     stated = state_entry(stated, "surface", "paved", on=FIRST)
     said = (Said(topic="hills", way="fewer"), Said(topic="surface", way="dirt"))
     made, why = _infer(*(_run(n, *said) for n in range(9)), profile=stated)
@@ -150,61 +178,152 @@ def test_a_stated_entry_is_never_moved() -> None:
     assert "you set this yourself" in why["hills"] and "you set this yourself" in why["surface"]
 
 
-def test_no_number_of_remarks_passes_a_safety_floor() -> None:
-    busier = [_run(n, Said(topic="traffic", way="busier")) for n in range(40)]
-    later = [_run(n, Said(topic="water", way="later")) for n in range(40)]
-    assert _infer(*busier)[0].traffic_tolerance.value == 3
-    raised = SafetyFloors(lts_hard=3, dry_gap_hard_min=95.0)
-    made, why = _infer(*busier, *later, floors=raised)
-    assert made.traffic_tolerance.value == 2 and "floor" in why["traffic"]
-    assert made.water_gap_max_min.value == 95.0
-    # Already looser than a floor raised since: not loosened further, and not hidden either.
-    made, _ = _infer(*later, floors=SafetyFloors(dry_gap_hard_min=45.0))
-    assert made.water_gap_max_min == load_defaults().water_gap_max_min
+def test_stating_one_part_leaves_what_is_inferred_of_the_others() -> None:
+    said = (Said(topic="hills", way="fewer"), Said(topic="sun", way="shade", temp_c=5))
+    runs = [_run(n, *said) for n in range(3)]
+    stated = state_entry(load_defaults(), "sun", {"hot": -0.5}, on=FIRST)
+    stated = state_entry(stated, "grade", {"max_climb_pct": 12}, on=FIRST)
+    made, why = _infer(*runs, profile=stated)
+    assert [(e.part, e.leaning) for e in made.sun.inferred_from] == [("cool", -0.58)]
+    assert [(e.part, e.leaning) for e in made.grade.inferred_from] == [("hills", -0.58)]
+    assert why == {}
+    both = state_entry(stated, "sun", {"cool": 0.2}, on=FIRST)
+    made, why = _infer(*runs, profile=both)
+    assert made.sun.inferred_from == () and "you set this yourself" in why["sun"]
 
 
-def test_a_level_waits_for_three_runs_that_agree() -> None:
-    quieter = [_run(n, Said(topic="traffic", way="quieter")) for n in range(3)]
-    made, why = _infer(*quieter[:2])
-    assert made.traffic_tolerance.value == 2 and "three runs" in why["traffic"]
-    made, why = _infer(*quieter)
-    assert made.traffic_tolerance.value == 1 and not why
+def test_an_entry_that_does_not_say_who_said_it_is_the_runner_s() -> None:
+    path = standing_dir() / "profile.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "grade:\n  value: {hills: -0.9}\nstops_tolerance: {value: 5}\n"
+        "surface: {value: paved, weight: 0.2, provenance: inferred}\n",
+        encoding="utf-8",
+    )
+    held = load_profile()
+    assert held.grade.provenance is held.stops_tolerance.provenance is Provenance.STATED
+    assert held.grade.stated_parts == ("hills",)
+    assert held.surface.provenance is Provenance.INFERRED
+    runs = [_run(n, Said(topic="hills", way="more")) for n in range(3)]
+    made, why = _infer(*runs, profile=held)
+    assert made.grade == held.grade and "you set this yourself" in why["hills"]
 
 
 def test_sun_goes_to_the_weight_for_the_temperature_it_was_said_at() -> None:
-    made, _ = _infer(
-        _run(0, Said(topic="sun", way="shade", temp_c=30)),
-        _run(1, Said(topic="sun", way="sun", temp_c=8)),
-    )
-    assert made.sun.value.hot == -0.08 and made.sun.value.cool == 0.08
-    assert {each.part for each in made.sun.inferred_from} == {"hot", "cool"}
+    warm, cool = Said(topic="sun", way="shade", temp_c=30), Said(topic="sun", way="sun", temp_c=8)
+    made, _ = _infer(_run(0, warm), _run(1, cool), _run(2, warm), _run(3, cool))
+    assert {e.part: e.leaning for e in made.sun.inferred_from} == {"hot": -0.44, "cool": 0.44}
     made, why = _infer(_run(0, Said(topic="sun", way="shade")))
     assert made.sun == load_defaults().sun and "temperature" in why["sun"]
+    for wrong in (1e308, 61.0, -61.0):
+        with pytest.raises(ValueError, match="less than or equal|greater than or equal"):
+            Said(topic="sun", way="sun", temp_c=wrong)
 
 
-def test_a_run_counts_once_and_a_later_word_replaces_an_earlier_one() -> None:
-    fewer = Said(topic="hills", way="fewer")
-    once, _ = _infer(_run(0, fewer))
-    twice, _ = _infer(_run(0, fewer), _run(0, fewer))
-    assert once.grade.value == twice.grade.value and twice.grade.inferred_from[0].runs == 1
-    changed, _ = _infer(_run(0, fewer), _run(0, Said(topic="hills", way="more")))
-    assert changed.grade.value.hills == 0.08
-    # Two stretches of one run that disagree say nothing about hills as such.
-    early = Said(topic="hills", way="fewer", start_m=0, end_m=3000)
-    late = Said(topic="hills", way="more", start_m=5000, end_m=9000)
-    both, why = _infer(_run(0, early, late))
-    assert both.grade.value.hills == 0.0 and "cancel" in why["hills"]
+def _heard_of(*said: Said) -> float:
+    """One run's word on hills, read off a second, whole-run remark that agrees with it."""
+    from longrun.core.preferences.remarks import _heard
+
+    runs = _all(*(_run(0, each) for each in said))
+    return round(_heard(TOPICS["hills"], runs, load_defaults())["hills"][0].value, 3)
 
 
-def test_remarks_start_from_what_a_history_found() -> None:
+def test_a_run_counts_once_and_a_stretch_by_its_share_of_the_route() -> None:
+    fewer, more = Said(topic="hills", way="fewer"), Said(topic="hills", way="more")
+    assert _heard_of(fewer, fewer) == -1.0
+    assert _heard_of(fewer, more) == 1.0, "the last word on the whole run"
+    there = Said(topic="hills", way="more", start_m=3000, end_m=4000)
+    # The whole-run word stands for the other nine kilometres, whichever was said first.
+    assert _heard_of(fewer, there) == _heard_of(there, fewer) == -0.8
+    assert _heard_of(there) == 0.1
+    again = Said(topic="hills", way="fewer", start_m=3500, end_m=4500)
+    assert _heard_of(there, again) == -0.05
+    made, why = _infer(_run(0, there), _run(1, there))
+    assert made.grade.inferred_from == () and "too little" in why["hills"]
+    # Said twice of one run is one run; the same day on another plan is another.
+    assert _infer(_run(0, fewer), _run(0, fewer))[0].grade.inferred_from[0].counts is False
+    two, _ = _infer(_run(0, fewer), _run(0, fewer, plan="other"))
+    assert two.grade.inferred_from[0].runs == 2
+
+
+def test_what_a_history_found_keeps_its_say() -> None:
     history = PreferenceEntry(value="paved", weight=0.2, provenance=Provenance.INFERRED)
     ran = load_defaults().model_copy(update={"surface": history})
-    dirt = [_run(n, Said(topic="surface", way="dirt")) for n in range(40)]
-    made, _ = _infer(dirt[0], profile=ran)
-    assert (made.surface.value, made.surface.weight) == ("paved", 0.15)
-    made, _ = _infer(*dirt, profile=ran)
-    # A whole history's word is as strong as every remark there can be: they come out even.
-    assert made.surface.value == "mixed"
+    made, _ = _infer(*(_run(n, Said(topic="surface", way="dirt")) for n in range(9)), profile=ran)
+    assert (made.surface.value, made.surface.weight) == ("paved", 0.2)
+    assert made.surface.inferred_from[0].leaning > 0
+
+
+# --- what they settle -------------------------------------------------------------
+
+
+def _leaning_profile(topic: str, way: str, runs: int = 2, **said: Any) -> PreferenceProfile:
+    return _infer(*(_run(n, Said(topic=topic, way=way, **said)) for n in range(runs)))[0]
+
+
+def _candidate(label: str, comfort: float, leans: dict[str, float], hard: int = 0) -> Candidate:
+    tiers = {int(t): TierScore(tier=t) for t in Tier}
+    tiers[int(Tier.COMFORT)].weighted_sum = comfort
+    tiers[int(Tier.SAFETY)].hard_count = hard
+    return Candidate(label=label, tiers=tiers, leans=leans)
+
+
+def test_a_leaning_settles_a_draw_and_outranks_nothing() -> None:
+    kept = _candidate("original", 1.0, {"hills": 0.4})
+    nearer = {"hills": 0.1}
+    assert settle([kept, _candidate("b", 1.1, nearer)], "original") is not None
+    assert settle([kept, _candidate("b", 1.2, nearer)], "original") is None, "clearly worse"
+    assert settle([kept, _candidate("b", 1.0, nearer, hard=1)], "original") is None
+    assert settle([kept, _candidate("b", 1.0, {"hills": 0.399})], "original") is None, "noise"
+    assert settle([kept, _candidate("b", 1.0, {})], "original") is None, "not measured on b"
+
+
+def test_a_line_s_cost_is_what_it_has_of_what_was_said() -> None:
+    route = _line()
+    segments = segment_route(route)
+    grade = ScorerResult(
+        name="grade",
+        measurements=[
+            SegmentMeasurement(segment_id=ROUTE_SUMMARY_ID, values={"hilly_m": route.length_m / 2})
+        ],
+    )
+
+    def cost(profile: PreferenceProfile, *results: ScorerResult) -> dict[str, float]:
+        return costs(profile, results, segments, route.length_m, route.length_m)
+
+    assert cost(_leaning_profile("hills", "fewer"), grade)["hills"] == pytest.approx(0.22)
+    assert cost(_leaning_profile("hills", "more"), grade)["hills"] == pytest.approx(-0.22)
+    assert cost(_leaning_profile("hills", "fewer", runs=1), grade) == {}, "one run only"
+    assert cost(_leaning_profile("hills", "fewer")) == {}, "nothing measured it"
+    assert cost(_leaning_profile("detours", "fewer")) == {"detours": pytest.approx(0.44)}
+    assert cost(_leaning_profile("detours", "more")) == {}, "not minding is no reason"
+    stated = state_entry(load_defaults(), "grade", {"hills": -1.0})
+    assert cost(stated, grade) == {}, "a stated preference has its flags"
+
+
+@pytest.mark.parametrize("topic", list(TOPICS))
+def test_every_topic_is_measured_on_a_scored_plan(topic: str, plan: Plan) -> None:
+    about = TOPICS[topic]
+    word = about.down
+    temp = {"temp_c": 30.0} if topic == "sun" else {}
+    found = costs(
+        _leaning_profile(topic, word, **temp),
+        plan.results,
+        plan.segments,
+        plan.route.length_m,
+        plan.route.length_m,
+    )
+    answered = {r.name for r in plan.results if r.measurements}
+    needs = {
+        "hills": "grade",
+        "surface": "surface_profile",
+        "sun": "sun_exposure",
+        "scenery": "scenery",
+        "traffic": "segment_hostility",
+        "stops": "stop_density",
+        "darkness": "lighting",
+    }.get(topic, "resupply_schedule" if topic != "detours" else None)
+    assert bool(found) == (needs is None or needs in answered), (topic, sorted(answered))
 
 
 # --- how long it took ---------------------------------------------------------------
@@ -214,25 +333,45 @@ def _took(ratio: float, flat: float = PacingCurves().flat_speed_ms, km: float = 
     return Took(took_s=10_000 * ratio, predicted_s=10_000, distance_m=km * 1000, plan_flat_ms=flat)
 
 
-def test_a_slow_run_moves_the_curve_a_quarter_of_the_way() -> None:
-    made, _ = _infer(_run(0, took=_took(1 / 0.9)))
+def test_two_slow_runs_move_the_curve_and_one_does_not() -> None:
     base = PacingCurves()
-    assert made.pacing.value.flat_speed_ms / base.flat_speed_ms == pytest.approx(0.975, abs=1e-3)
-    assert made.pacing.value.longest_effort_m == 30_000 and made.pacing.value.reported_runs == 1
-    assert "2.5% slower: inferred from 1 run" in made.pacing.inferred_from[0].text
-    fast, _ = _infer(*(_run(n, took=_took(0.5)) for n in range(40)))
-    assert fast.pacing.value.flat_speed_ms == pytest.approx(base.flat_speed_ms * (1 + PACE_CAP))
+    made, _ = _infer(_run(0, took=_took(1 / 0.9)))
+    assert made.pacing.value == base and "noted from one run" in made.pacing.inferred_from[0].text
+    made, _ = _infer(_run(0, took=_took(1 / 0.9)), _run(1, took=_took(1 / 0.9)))
+    assert made.pacing.value.flat_speed_ms / base.flat_speed_ms == pytest.approx(0.956, abs=1e-3)
+    assert made.pacing.value.longest_effort_m == 30_000 and made.pacing.value.reported_runs == 2
+    assert "4.4% slower: inferred from 2 runs" in made.pacing.inferred_from[0].text
+
+
+def test_one_far_off_time_is_one_run_s_word_and_no_more() -> None:
+    base = PacingCurves()
+    one, _ = _infer(_run(0, took=_took(0.5)))
+    assert one.pacing.value == base
+    # Beside a run that went to plan it still has nobody to agree with it.
+    for order in ((0.5, 1.0), (1.0, 0.5)):
+        both, _ = _infer(*(_run(n, took=_took(each)) for n, each in enumerate(order)))
+        assert both.pacing.value == base
+    two, _ = _infer(*(_run(n, took=_took(0.5)) for n in range(2)))
+    assert two.pacing.value.flat_speed_ms == pytest.approx(
+        base.flat_speed_ms * (1 + 0.4375 * PACE_CAP), rel=1e-3
+    )
+    many, _ = _infer(*(_run(n, took=_took(0.5)) for n in range(40)))
+    assert many.pacing.value.flat_speed_ms == pytest.approx(base.flat_speed_ms * (1 + PACE_CAP))
+    split, why = _infer(_run(0, took=_took(0.8)), _run(1, took=_took(1.25)))
+    assert split.pacing.value == base and "cancel" in why["pace"]
+    level, _ = _infer(_run(0, took=_took(1.0)), _run(1, took=_took(1.01)))
+    assert level.pacing.value.flat_speed_ms == base.flat_speed_ms
+    assert "pace as it was: inferred from 2 runs" in level.pacing.inferred_from[0].text
 
 
 def test_the_same_pace_means_the_same_under_a_curve_already_moved() -> None:
-    """The second plan is paced by the moved curve, so its times are read against that one."""
+    """The later plan is paced by the moved curve, so its times are read against that one."""
     base = PacingCurves().flat_speed_ms
-    slower = _infer(_run(0, took=_took(1 / 0.9)))[0].pacing.value.flat_speed_ms
-    again = _took(1 / 0.9).model_copy(
-        update={"plan_flat_ms": slower, "predicted_s": 10_000 * base / slower}
-    )
-    alike, _ = _infer(_run(0, took=_took(1 / 0.9)), _run(1, took=again))
-    plain, _ = _infer(_run(0, took=_took(1 / 0.9)), _run(1, took=_took(1 / 0.9)))
+    slow = _took(1 / 0.9)
+    slower = _infer(_run(0, took=slow), _run(1, took=slow))[0].pacing.value.flat_speed_ms
+    again = slow.model_copy(update={"plan_flat_ms": slower, "predicted_s": 10_000 * base / slower})
+    alike, _ = _infer(_run(0, took=slow), _run(1, took=slow), _run(2, took=again))
+    plain, _ = _infer(_run(0, took=slow), _run(1, took=slow), _run(2, took=slow))
     assert alike.pacing.value.flat_speed_ms == pytest.approx(plain.pacing.value.flat_speed_ms)
 
 
@@ -240,18 +379,19 @@ def test_a_history_read_since_the_run_has_that_run_already() -> None:
     curves = PacingCurves(provenance="history", longest_effort_m=20_000, flat_speed_ms=3.0)
     held = PreferenceEntry(value=curves, provenance=Provenance.INFERRED, updated=FIRST)
     ran = load_defaults().model_copy(update={"pacing": held})
-    made, _ = _infer(_run(-1, took=_took(1.2, flat=3.0)), profile=ran)
+    slow = _took(1.2, flat=3.0)
+    made, _ = _infer(_run(-1, took=slow), _run(-2, took=slow), profile=ran)
     assert made.pacing == held
-    made, _ = _infer(_run(1, took=_took(1.2, flat=3.0)), profile=ran)
+    made, _ = _infer(_run(1, took=slow), _run(2, took=slow), profile=ran)
     assert made.pacing.value.flat_speed_ms < 3.0
     assert made.pacing.value.longest_effort_m == 30_000
 
 
 def test_the_sheet_says_the_curve_was_moved_and_by_how_many_runs() -> None:
-    made, _ = _infer(_run(0, took=_took(1.0)))
+    made, _ = _infer(_run(0, took=_took(1.0)), _run(1, took=_took(1.0)))
     route = Route(id="r", points=normalize([(39.0, -94.0, None), (39.0, -93.9, None)]))
     said = " ".join(pacing_model(route, MADE_AT, curves=made.pacing.value).caveats)
-    assert "1 earlier run(s) you reported" in said and "No recorded effort" not in said
+    assert "2 earlier run(s) you reported" in said and "No recorded effort" not in said
     assert "you reported" not in " ".join(pacing_model(route, MADE_AT).caveats)
 
 
@@ -334,52 +474,106 @@ def test_a_recording_of_something_else_is_refused() -> None:
 # --- the file ------------------------------------------------------------------------
 
 
+def _twice(*said: Said, first: int = 0) -> None:
+    add_remark(_run(first, *said))
+    add_remark(_run(first + 1, *said))
+
+
 def test_the_profile_file_is_never_written_and_undo_leaves_later_remarks_counting() -> None:
     save_entry(
         "stops_tolerance", state_entry(load_defaults(), "stops_tolerance", 2).stops_tolerance
     )
     before = (standing_dir() / "profile.yaml").read_bytes()
-    add_remark(_run(0, Said(topic="hills", way="fewer"), Said(topic="water", way="sooner")))
-    assert profile_in_use().grade.value.hills == -0.08
+    _twice(Said(topic="hills", way="fewer"), Said(topic="water", way="sooner"))
+    assert profile_in_use().grade.inferred_from[0].leaning == -0.44
     assert load_profile().grade == load_defaults().grade
 
     assert ["hills" in line for line in undo_inferred("hills")] == [True]
     assert profile_in_use().grade == load_defaults().grade
-    assert profile_in_use().water_gap_max_min.value == 85.0
-    add_remark(_run(5, Said(topic="hills", way="more")))
-    assert profile_in_use().grade.value.hills == 0.08
+    assert profile_in_use().water_gap_max_min.inferred_from
+    _twice(Said(topic="hills", way="more"), first=5)
+    assert profile_in_use().grade.inferred_from[0].leaning == 0.44
     assert len(undo_inferred()) == 2 and profile_in_use() == load_profile()
     assert undo_inferred() == []
     with pytest.raises(ProfileError, match="nothing is inferred about 'legality'"):
         undo_inferred("legality")
 
-    assert take_back("p0") == 1 and take_back("p0") == 0
-    assert [r.plan for r in load_remarks().remarks] == ["p5"]
+    assert take_back("p0") == (1, []) and take_back("p0") == (0, [])
+    assert [r.plan for r in load_remarks().remarks] == ["p1", "p5", "p6"]
     assert (standing_dir() / "profile.yaml").read_bytes() == before
     # An id is not used again, or what was undone would silence it.
-    assert add_remark(_run(9, Said(topic="hills", way="more"))).id == 3
+    assert add_remark(_run(9, Said(topic="hills", way="more"))).id == 5
 
 
 @pytest.mark.parametrize(
-    ("text", "said"),
-    [
-        ("version: 2\n", "is version 2; this build reads 1"),
-        ("version: 1\nremarks: [{plan: x}]\n", "Field required"),
-        ("- a list\n", "mapping"),
-    ],
+    "damage", [b"version: 1\nremarks: [{plan: x}]\n", b"- a list\n", b"a: [", b"\xff\xfe\x00"]
 )
-def test_a_file_that_will_not_read_is_an_error_and_not_an_empty_one(text: str, said: str) -> None:
+def test_a_damaged_file_is_set_aside_and_said_and_stops_nothing(
+    damage: bytes, plan_file: Path
+) -> None:
     path = standing_dir() / "remarks.yaml"
-    path.parent.mkdir(parents=True)
-    path.write_text(text, encoding="utf-8")
-    with pytest.raises(ProfileError, match=said):
-        profile_in_use()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(damage)
+    assert profile_in_use() == load_defaults()
+    aside = path.with_name("remarks.yaml.damaged1")
+    assert aside.read_bytes() == damage and not path.exists()
+    said = load_standing().unread
+    assert len(said) == 1 and str(aside) in said[0] and "not counted" in said[0]
+    assert "not counted" in _longrun("profile", "show")
+    # What is said next is kept, and a second damaged file does not replace the first.
+    _longrun("feedback", str(plan_file), "--hills", "fewer")
+    assert len(load_remarks().remarks) == 1
+    path.write_bytes(damage)
+    assert len(load_standing().unread) == 2
+    aside.unlink()
+
+
+def test_a_later_build_s_file_is_left_alone(plan_file: Path) -> None:
+    path = standing_dir() / "remarks.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("version: 2\nremarks: something new\n", encoding="utf-8")
+    assert profile_in_use() == load_defaults()
+    assert "is version 2; this build reads 1" in load_standing().unread[0]
+    out = _longrun("feedback", str(plan_file), "--hills", "fewer", code=2)
+    assert "is version 2" in out
+    assert path.read_text(encoding="utf-8").startswith("version: 2")
+
+
+def test_three_processes_at_once_lose_nothing(tmp_path: Path) -> None:
+    """Each a process of its own, which is what the API and a shell are."""
+    script = (
+        "import sys; from datetime import date; from pathlib import Path\n"
+        "from longrun.core.preferences.remarks import Remark, add_remark\n"
+        "from longrun.core.preferences.standing import add_note\n"
+        "where = Path(sys.argv[1])\n"
+        "for n in range(8):\n"
+        "    day = date(2026, 9, 1 + n)\n"
+        "    add_remark(Remark(plan=sys.argv[2], line='a', length_m=1, ran_on=day, said_on=day),"
+        " where)\n"
+        "    add_note('dog', directory=where, way_id=n)\n"
+    )
+    running = [
+        subprocess.Popen([sys.executable, "-c", script, str(tmp_path), name]) for name in "abc"
+    ]
+    assert [each.wait(timeout=60) for each in running] == [0, 0, 0]
+    kept = load_remarks(tmp_path)
+    assert kept.last_id == 24 and len({each.id for each in kept.remarks}) == 24
+    assert len({note.id for note in load_notes(tmp_path)}) == 24
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_a_run_s_own_word_is_not_credited_to_remarks() -> None:
     made, _ = _infer(
-        _run(0, Said(topic="hills", way="fewer"), Said(topic="water", way="sooner")),
-        _run(1, Said(topic="sun", way="shade", temp_c=30), Said(topic="sun", way="sun", temp_c=5)),
+        *(
+            _run(
+                n,
+                Said(topic="hills", way="fewer"),
+                Said(topic="water", way="sooner"),
+                Said(topic="sun", way="shade", temp_c=30, start_m=0, end_m=5000),
+                Said(topic="sun", way="sun", temp_c=5, start_m=5000, end_m=10_000),
+            )
+            for n in range(3)
+        )
     )
     now = apply_overrides(made, {"water_gap_max_min": 60})
     assert now.water_gap_max_min.inferred_from == () and now.grade == made.grade
@@ -387,6 +581,10 @@ def test_a_run_s_own_word_is_not_credited_to_remarks() -> None:
     now = apply_overrides(made, {"sun": {**sun, "hot": -1.0}})
     assert [each.part for each in now.sun.inferred_from] == ["cool"]
     assert len(inferred_lines(now)) == len(inferred_lines(made)) - 1
+    # Naming the value the profile already holds is naming it.
+    now, _ = apply_each_override(made, {"grade.hills": 0.0, "sun.cool": 0})
+    assert now.grade.inferred_from == ()
+    assert [each.part for each in now.sun.inferred_from] == ["hot"]
 
 
 # --- an account read against a plan ---------------------------------------------------
@@ -432,12 +630,16 @@ def test_sun_takes_the_plan_s_temperature_on_that_stretch(plan: Plan) -> None:
         (Account(said={"hills": "fewer"}, km="1-90"), "not a stretch"),
         (Account(said={"hills": "fewer"}, km="nan-2"), "could not read the stretch"),
         (Account(said={"hills": "fewer"}, km="2-1"), "not a stretch"),
-        (Account(said={"sun": "sun"}, temp_c=float("nan")), "finite"),
+        (Account(said={"sun": "sun"}, temp_c=float("nan")), "temperature"),
+        (Account(said={"sun": "sun"}, temp_c=1e308), "temperature"),
         (Account(said={"hills": "fewer"}, ran_on=date(2026, 9, 2)), "sooner"),
         (Account(took="0:12", finished="09:00"), "give one of"),
         (Account(started="09:00"), "goes with a finish"),
         (Account(took="fast"), "H:MM"),
         (Account(took="4:00"), "too far from"),
+        # Half of it typed as the whole, and a slip: the plan gives about 13 minutes.
+        (Account(took="0:07"), "a recording of the run shows it"),
+        (Account(took="0:21"), "a recording of the run shows it"),
         (Account(finished="25:00"), "HH:MM"),
         (Account(recording=("run.gpx", b"<gpx/>")), "holds no recorded track"),
         (Account(recording=("run.gpx", b"not xml")), "could not read run.gpx"),
@@ -527,43 +729,116 @@ def proposes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(profile_updates, "propose", lambda *_, **__: update)
 
 
+AGAIN = ("--ran-on", "2026-03-16")
+
+
 def test_the_command_keeps_it_shows_it_and_takes_it_back(plan: Plan, plan_file: Path) -> None:
     path = str(plan_file)
     assert "nothing said about this plan" in _longrun("feedback", path)
     tried = _longrun("feedback", path, "--hills", "fewer", "--km", "0-1", "--dry-run")
-    assert "hills -0.08, not 0: inferred from 1 run" in tried and "nothing was saved" in tried
-    assert not (standing_dir() / "remarks.yaml").exists()
+    assert "not counted: hills: noted from one run; it counts once a second run" in tried
+    assert "nothing was saved" in tried and not (standing_dir() / "remarks.yaml").exists()
 
-    out = _longrun("feedback", path, "--hills", "fewer", "--km", "0-1", "--took", "0:15",
+    out = _longrun("feedback", path, "--hills", "fewer", "--took", "0:12",
                    "--note", "loose dog", "--note-km", "0.4", "--say", "hot")  # fmt: skip
-    assert "pace" in out and "n1: loose dog" in out and "no model is configured" in out
-    assert [n.note for n in load_notes()] == ["loose dog"]
-    assert "fewer hills, km 0.0-1.0" in _longrun("feedback", path)
-
+    assert "pace: noted from one run" in out and "no model is configured" in out
+    assert "n1: loose dog" in out and [n.note for n in load_notes()] == ["loose dog"]
+    assert "place note n1: loose dog" in _longrun("feedback", path)
     shown = _longrun("profile", "show")
-    assert "hills -0.08 (inferred 2026-03-15)" in shown
-    assert "inferred from 1 run: fewer hills, km 0.0-1.0 on 2026-03-15" in shown
-    assert "remarks after runs: 1" in shown
+    assert "hills: noted from one run; it counts once a second run says the same" in shown
+
+    out = _longrun("feedback", path, "--hills", "fewer", "--took", "0:12", *AGAIN)
+    assert "hills: fewer hills, at 44% strength: inferred from 2 runs" in out
+    assert "slower: inferred from 2 runs" in out or "faster: inferred from 2 runs" in out
+    shown = _longrun("profile", "show")
+    assert "hills 0 (default" in shown and "inferred from 2 runs: fewer hills on" in shown
+    assert "remarks after runs: 2" in shown
 
     assert "undone: hills" in _longrun("profile", "undo", "grade")
     assert "undone: pace" in _longrun("profile", "undo")
     assert "nothing was inferred" in _longrun("profile", "undo")
-    assert "deleted 1" in _longrun("feedback", path, "--undo")
+    out = _longrun("feedback", path, "--undo")
+    assert "deleted 2" in out and "the place note n1" in out and load_notes() == []
     assert "error: hills takes" in _longrun("feedback", path, "--hills", "no", code=2)
     assert "error: could not read" in _longrun(
         "feedback", path, "--recording", "nowhere.fit", code=2
     )
 
 
+def test_a_note_written_since_under_the_same_number_is_not_deleted(
+    plan: Plan, plan_file: Path
+) -> None:
+    _longrun("feedback", str(plan_file), "--note", "loose dog", "--note-km", "0.4")
+    remove_note("n1")
+    add_note("flooded", way_id=7)
+    assert "place note" not in _longrun("feedback", str(plan_file), "--undo")
+    assert [(n.id, n.note) for n in load_notes()] == [("n1", "flooded")]
+
+
+def test_a_second_account_of_one_day_is_one_run_and_says_so(plan: Plan, plan_file: Path) -> None:
+    _longrun("feedback", str(plan_file), "--hills", "fewer")
+    out = _longrun("feedback", str(plan_file), "--hills", "fewer")
+    assert "the run on 2026-03-15: added to what you said of it before, as one run" in out
+    assert "give its own day" in out and "noted from one run" in out
+    out = _longrun("feedback", str(plan_file), "--hills", "fewer", *AGAIN)
+    assert "inferred from 2 runs" in out and "added to what you said" not in out
+
+
+def test_a_time_from_before_the_history_says_why_it_does_not_count(
+    plan: Plan, plan_file: Path
+) -> None:
+    held = PreferenceEntry(
+        value=PacingCurves(provenance="history", longest_effort_m=20_000),
+        provenance=Provenance.INFERRED,
+        updated=date(2026, 3, 20),
+    )
+    save_entry("pacing", held)
+    out = _longrun("feedback", str(plan_file), "--took", "0:12")
+    assert "the run on 2026-03-15 is from before your history was last read, on 2026-03-20" in out
+
+
+def test_what_was_said_is_about_the_plan_as_it_was_run(plan: Plan, plan_file: Path) -> None:
+    """A refresh for another day, or an edit after the run, leaves another plan in the file."""
+    from longrun.core.preferences.feedback import plan_as_run
+
+    def replaced_by(changed: Plan, on: datetime) -> None:
+        store_plan(changed, plan_file)
+        newest = max((plan_file.with_suffix(".versions")).glob("*.json"))
+        os.utime(newest, (on.timestamp(), on.timestamp()))
+
+    ran = plan.request.date
+    cold = plan.model_copy(
+        update={
+            "request": plan.request.model_copy(update={"date": date(2026, 4, 1)}),
+            "results": [r for r in plan.results if r.name != "microclimate"],
+        }
+    )
+    # Refreshed for April on the evening of the run.
+    replaced_by(cold, datetime(2026, 3, 15, 20, tzinfo=UTC))
+    assert plan_as_run(plan_file, ran) == plan
+    assert plan_as_run(plan_file, None) == cold
+    out = _longrun("feedback", str(plan_file), "--sun", "shade", "--km", "0-0.5", "--ran-on",
+                   str(ran))  # fmt: skip
+    assert "read against the plan as it stood on 2026-03-15" in out and "at 30 C" in out
+
+    # Edited before a run on the same day: the run was on the edited line.
+    short = Route(id="short", points=cold.route.points[: len(cold.route.points) // 2])
+    edited = cold.model_copy(update={"route": short})
+    replaced_by(edited, datetime(2026, 4, 1, 6, tzinfo=UTC))
+    assert plan_as_run(plan_file, date(2026, 4, 1)) == edited
+    assert plan_as_run(plan_file, ran) == plan
+    assert "(the line has changed since)" in _longrun("feedback", str(plan_file))
+
+
 def test_stating_an_entry_silences_the_remarks_about_it(plan: Plan, plan_file: Path) -> None:
     _longrun("feedback", str(plan_file), "--hills", "fewer")
-    out = _longrun("profile", "set", "grade.max_climb_pct", "8")
-    # What it was, as plans had it; and what was inferred is not carried into what is stated.
-    assert "hills -0.08 (inferred" in out
-    assert load_profile().grade.value.hills == 0.0
+    _longrun("feedback", str(plan_file), "--hills", "fewer", *AGAIN)
+    _longrun("profile", "set", "grade.max_climb_pct", "8")
+    assert profile_in_use().grade.inferred_from[0].leaning == -0.44, "another part of the entry"
+    _longrun("profile", "set", "grade.hills", "0.3")
     assert profile_in_use().grade == load_profile().grade
     out = _longrun("feedback", str(plan_file), "--hills", "fewer")
-    assert "nothing moved for hills: you set this yourself" in out
+    assert "not counted: hills: you set this yourself" in out
 
 
 @pytest.mark.usefixtures("proposes")
@@ -586,18 +861,22 @@ def test_words_are_stated_only_on_a_yes_on_every_surface(
 def test_the_tool_saves_only_when_the_runner_confirmed(
     plan: Plan, plan_file: Path, tool: Any
 ) -> None:
-    given: dict[str, Any] = {"plan_path": str(plan_file), "said": {"stops": "fewer"}, "km": "0-1"}
+    given: dict[str, Any] = {"plan_path": str(plan_file), "said": {"stops": "fewer"}}
     asked = tool("feedback", **given)
-    assert asked["saved"] is False and "stops 2.75 per km, not 3 per km" in asked["infers"][0]
+    assert asked["saved"] is False and "noted from one run" in asked["not_counted"][0]
     assert load_remarks() == Remarks() and load_notes() == []
     assert tool("feedback", **given, confirmed=True)["saved"] is True
-    assert profile_in_use().stops_tolerance.value == 2.75
+    assert tool("profile")["noted_from_remarks"] == asked["not_counted"]
+    twice = tool("feedback", **given, ran_on=date(2026, 3, 16), confirmed=True)
+    assert "stops: fewer stops, at 44% strength: inferred from 2 runs" in twice["infers"][0]
 
     before = tool("feedback", plan_path=str(plan_file))["said_before"]
-    assert before == ["2026-03-15: fewer stops, km 0.0-1.0"]
-    assert tool("profile")["inferred_from_remarks"] == asked["infers"]
-    assert tool("undo_inferred", what="stops")["undone"] == asked["infers"]
-    assert profile_in_use().stops_tolerance.value == 2.75
+    assert before == ["2026-03-15: fewer stops", "2026-03-16: fewer stops"]
+    shown = tool("profile")
+    assert shown["inferred_from_remarks"] == twice["infers"] and shown["noted_from_remarks"] == []
+    assert shown["entries"]["stops_tolerance"]["value"] == 3.0
+    assert tool("undo_inferred", what="stops")["undone"] == twice["infers"]
+    assert profile_in_use().stops_tolerance.inferred_from
     assert tool("undo_inferred", confirmed=True)["saved"] is True
     assert profile_in_use() == load_defaults()
 
@@ -610,30 +889,63 @@ def test_the_page_s_endpoints_keep_it_undo_it_and_refuse_in_words(plan: Plan, we
     url = "/api/plans/mine/feedback"
     offered = web.get(url).json()
     assert {t["key"] for t in offered["topics"]} == set(TOPICS)
-    assert offered["said"] == [] and offered["ran_on"] == "2026-03-15"
+    assert offered["said"] == offered["unread"] == [] and offered["ran_on"] == "2026-03-15"
 
-    said = [{"topic": "hills", "way": "fewer", "km": "0-1"}, {"topic": "toilets", "way": "sooner"}]
-    told = web.post(url, json={"said": said, "took": "0:15"})
+    said = [{"topic": "hills", "way": "fewer"}, {"topic": "toilets", "way": "sooner"}]
+    note = {"note": "loose dog", "note_km": 0.4}
+    told = web.post(url, json={"said": said, "took": "0:12", **note})
     assert told.status_code == 201
     body = told.json()
-    assert len(body["changes"]) == 3 and body["proposal"] is None
-    assert body["profile"]["grade"]["inferred_from"][0]["runs"] == 1
+    assert body["changes"] == [] and len(body["unmoved"]) == 3 and body["proposal"] is None
+    body = web.post(url, json={"said": said, "took": "0:12", "ran_on": "2026-03-16"}).json()
+    assert len(body["changes"]) == 3 and body["unmoved"] == []
+    assert body["profile"]["grade"]["inferred_from"][0]["runs"] == 2
+    assert body["profile"]["grade"]["value"]["hills"] == 0
     assert web.get("/api/profile").json() == body["profile"]
 
     undone = web.delete("/api/profile/inferred", params={"what": "grade"}).json()
     assert len(undone["undone"]) == 1 and "inferred_from" not in undone["profile"]["grade"]
     assert web.delete("/api/profile/inferred", params={"what": "x"}).status_code == 422
-    assert web.delete(url).json()["deleted"] == 1
+    gone = web.delete(url).json()
+    assert (gone["deleted"], gone["notes"]) == (2, ["n1"]) and load_notes() == []
     assert profile_in_use() == load_defaults()
 
     for wrong in (
         {"said": [{"topic": "hills", "way": "sideways"}]},
+        {"said": [{"topic": "sun", "way": "sun", "temp_c": 1e300}]},
         {"sayed": []},
+        {"took": "0:07"},
         {"recording": {"name": "r.gpx", "data": base64.b64encode(b"<gpx/>").decode()}},
         {},
     ):
-        assert web.post(url, json=wrong).status_code == 422
-    assert web.post("/api/plans/nobody/feedback", json={"took": "0:15"}).status_code == 404
+        assert web.post(url, json=wrong).status_code == 422, wrong
+    assert web.post("/api/plans/nobody/feedback", json={"took": "0:12"}).status_code == 404
+
+
+def test_the_page_says_a_damaged_file_and_every_endpoint_still_answers(web: Any) -> None:
+    path = standing_dir() / "remarks.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xff\xfe\x00")
+    assert web.get("/api/profile").status_code == 200
+    unread = web.get("/api/plans/mine/feedback").json()["unread"]
+    assert len(unread) == 1 and "damaged1" in unread[0]
+    assert web.delete("/api/plans/mine/feedback").json()["deleted"] == 0
+    assert web.delete("/api/profile/inferred").status_code == 200
+
+
+def test_the_page_s_stretch_is_not_read_off_a_line_that_was_not_run(
+    plan: Plan, plan_file: Path, web: Any
+) -> None:
+    stored = plan_file.parent / "plans" / "mine" / "plan.json"
+    short = Route(id="short", points=plan.route.points[: len(plan.route.points) // 2])
+    # Written today, so the old line is what stood on the day of the run.
+    store_plan(plan.model_copy(update={"route": short}), stored)
+    there = [{"topic": "hills", "way": "fewer", "km": "0-0.5"}]
+    told = web.post("/api/plans/mine/feedback", json={"said": there})
+    assert told.status_code == 422 and "the line has changed since" in told.json()["detail"]
+    whole = web.post("/api/plans/mine/feedback", json={"said": [{"topic": "hills", "way": "more"}]})
+    assert whole.status_code == 201
+    assert load_remarks().remarks[0].length_m == plan.route.length_m
 
 
 def test_a_plan_made_after_a_remark_uses_it_and_says_so(
@@ -653,21 +965,31 @@ def test_a_plan_made_after_a_remark_uses_it_and_says_so(
     first, sheet = made("first")
     assert "earlier runs" not in sheet
     _longrun("feedback", str(plan_file), "--hills", "fewer", "--took", "0:15")
+    once, sheet = made("once")
+    assert "earlier runs" not in sheet and _values(once.profile) == _values(first.profile)
+    assert once.etas == first.etas
     _longrun("feedback", str(tmp_path / "first" / "plan.json"), "--hills", "fewer", "--ran-on",
-             "2026-03-20")  # fmt: skip
+             "2026-03-20", "--took", "0:15")  # fmt: skip
 
     after, sheet = made("after")
-    assert after.profile.grade.value.hills == -0.13
-    assert "- hills -0.13, not 0: inferred from 2 runs: fewer hills on 2026-03-20" in sheet
-    assert "- pace" in sheet and after.etas[-1] > first.etas[-1]
+    assert "- hills: fewer hills, at 44% strength: inferred from 2 runs: fewer hills on" in sheet
+    assert "These flag nothing and draw no line." in sheet
+    assert "- pace" in sheet and "The pace moves every arrival time." in sheet
+    assert after.etas[-1] > first.etas[-1]
+    grade = [(r.name, r.flags) for r in after.results if r.name == "grade"]
+    assert grade == [(r.name, r.flags) for r in first.results if r.name == "grade"]
     from longrun.core.export.sheet_html import render_html
 
     assert "inferred from 2 runs: fewer hills" in render_html(after)
 
     _, sheet = made("own", "--set", "grade.hills=-1")
-    assert "inferred from 2 runs" not in sheet and "- pace" in sheet
+    assert "hills: fewer" not in sheet and "- pace" in sheet
     alone, sheet = made("nobody", "--no-standing")
     assert "earlier runs" not in sheet and alone.profile == first.profile
+
+    (standing_dir() / "remarks.yaml").write_text("- broken\n", encoding="utf-8")
+    _, sheet = made("damaged")
+    assert "what you said after earlier runs could not be read and is not counted" in sheet
 
 
 # --- a remark is not a label ----------------------------------------------------------

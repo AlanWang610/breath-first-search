@@ -46,13 +46,24 @@ class Provenance(IntEnum):
 
 
 class InferredFrom(BaseModel):
-    """What the runner's own remarks after a run moved, and which runs said so (ADR 0095)."""
+    """What the runner's own remarks after their runs say about an entry (ADR 0095).
+
+    It never changes the entry's value, so no scorer and no router reads it. Only
+    `core.plan.leaning` and the choice of a start hour do, and only to settle a draw.
+    """
 
     model_config = ConfigDict(frozen=True)
 
+    #: A key of `remarks.TOPICS`, or `pace`.
+    topic: str
     #: The part of a value that has parts, or `None` for the whole of a plain one.
     part: str | None = None
+    #: How many runs agree.
     runs: int = Field(ge=1)
+    #: Which way and how strongly, from -1 to 1. 0 is noted and does not count yet.
+    leaning: float = Field(default=0.0, ge=-1.0, le=1.0)
+    #: Whether a plan was made with it: two runs agree.
+    counts: bool = True
     #: The line a sheet, a panel and a terminal all print.
     text: str
 
@@ -69,8 +80,8 @@ class PreferenceEntry[T](BaseModel):
     #: Which parts of a `value` that has parts the runner named. Stating one part makes the
     #: whole entry `stated`, and the others are still nobody's word. Empty when not recorded.
     stated_parts: tuple[str, ...] = ()
-    #: Set on a profile a plan is made with, where remarks moved this entry. Never in the
-    #: runner's file: `remarks.profile_in_use` works it out again each time.
+    #: What remarks after runs say about this entry. Never in the runner's file:
+    #: `remarks.profile_in_use` works it out again each time.
     inferred_from: tuple[InferredFrom, ...] = ()
 
     @model_serializer(mode="wrap")

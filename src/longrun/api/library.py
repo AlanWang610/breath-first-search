@@ -168,7 +168,7 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
 
     @app.post("/api/plans/{plan_id}/feedback", status_code=201)
     async def give_feedback(plan_id: str, given: RunFeedback) -> dict[str, Any]:
-        """Keep what the runner said, and say what it moved in their profile.
+        """Keep what the runner said, and say what it comes to.
 
         `words` come back as a `proposal`, which is saved by `PUT /api/profile/{key}` and not here.
         """
@@ -302,7 +302,7 @@ def _undo_inferred(what: str | None) -> dict[str, Any]:
 def _feedback(path: Path) -> dict[str, Any]:
     from longrun.agent.edits import load_plan
     from longrun.core.preferences.feedback import spoken
-    from longrun.core.preferences.remarks import TOPICS, load_remarks
+    from longrun.core.preferences.remarks import TOPICS, load_remarks, unread
 
     plan = load_plan(path)
     day = plan.request.date
@@ -315,7 +315,8 @@ def _feedback(path: Path) -> dict[str, Any]:
             }
             for t in TOPICS.values()
         ],
-        "said": spoken(load_remarks(), plan.id),
+        "said": spoken(load_remarks(), plan),
+        "unread": list(unread()),
         # A plan for next week that was run today has no day to offer.
         "ran_on": day.isoformat() if day <= date_type.today() else None,
     }
@@ -324,8 +325,10 @@ def _feedback(path: Path) -> dict[str, Any]:
 def _give_feedback(path: Path, given: RunFeedback) -> dict[str, Any]:
     from longrun.agent.edits import load_plan
     from longrun.agent.profile_updates import read_words
-    from longrun.core.preferences.feedback import Account, read, spoken, tell
+    from longrun.core.plan.alternatives import line_digest
+    from longrun.core.preferences.feedback import Account, plan_as_run, read, spoken, tell
     from longrun.core.preferences.remarks import load_remarks, profile_in_use
+    from longrun.core.preferences.store import ProfileError
 
     plan = load_plan(path)
     fields = given.model_dump(exclude={"recording", "said"})
@@ -335,10 +338,18 @@ def _give_feedback(path: Path, given: RunFeedback) -> dict[str, Any]:
         **fields,
     )
     today = date_type.today()
-    told = tell(read(plan, account, today=today), save=True)
+    then = plan_as_run(path, given.ran_on)
+    where = given.note_km is not None or any(each.km for each in given.said)
+    if where and line_digest(then.route) != line_digest(plan.route):
+        # The page's stretch is on the line it shows, and that is not the one that was run.
+        raise ProfileError(
+            f"the line has changed since {given.ran_on or plan.request.date}, so a stretch of this "
+            "one is not a stretch of that run; say it of the whole run"
+        )
+    told = tell(read(then, account, today=today), save=True)
     words = read_words(told.remark.words, on=today) if told.remark.words else None
     return {
-        "said": spoken(load_remarks(), plan.id),
+        "said": spoken(load_remarks(), plan),
         "changes": told.changes,
         "unmoved": told.unmoved,
         "note": None if told.note is None else told.note.id,
@@ -352,8 +363,8 @@ def _delete_feedback(path: Path) -> dict[str, Any]:
     from longrun.agent.edits import load_plan
     from longrun.core.preferences.remarks import profile_in_use, take_back
 
-    gone = take_back(load_plan(path).id)
-    return {"deleted": gone, "profile": profile_in_use().model_dump(mode="json")}
+    gone, notes = take_back(load_plan(path).id)
+    return {"deleted": gone, "notes": notes, "profile": profile_in_use().model_dump(mode="json")}
 
 
 def _refresh(path: Path, plan_id: str, asked: RefreshRequest, report: Any) -> Any:

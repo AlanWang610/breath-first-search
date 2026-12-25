@@ -2,8 +2,9 @@
 
 Nothing asks for it. Each option is one thing about the run just done, and any of them may be
 left out; with none, the command prints what was already said about the plan. What is said is
-kept beside the profile and moves the entries nobody stated, a little. `longrun profile show`
-says what it moved, and `longrun profile undo` takes that back.
+kept beside the profile. Once two runs agree it settles draws between lines and start hours; it
+never raises a flag. `longrun profile show` says what it infers, and `longrun profile undo` takes
+that back.
 
 `--say` is read by a model where one is configured, as `longrun profile say` is, and becomes a
 *stated* change only on a yes. The words are kept either way.
@@ -65,14 +66,16 @@ def feedback(
         None, "--profile", help="The profile it is kept beside."
     ),
 ) -> None:
-    """Say how a run went. It moves what you have not stated yourself, a little."""
-    from longrun.core.preferences.feedback import Account, read, spoken, tell
-    from longrun.core.preferences.remarks import load_remarks, take_back
+    """Say how a run went. Once two runs agree, it settles close calls in later plans."""
+    from longrun.core.preferences.feedback import Account, plan_as_run, read, spoken, tell
+    from longrun.core.preferences.remarks import load_remarks, take_back, unread
     from longrun.core.preferences.standing import standing_dir
     from longrun.core.preferences.store import ProfileError
 
     plan = _read_plan(plan_path)
     where = standing_dir(profile_path)
+    for line in unread(where):
+        typer.echo(f"warning: {line}", err=True)
     said = {
         topic: way
         for topic, way in (
@@ -92,11 +95,13 @@ def feedback(
     }
     with _refusals():
         if undo:
-            gone = take_back(plan.id, where)
+            gone, notes = take_back(plan.id, where)
             typer.echo(f"deleted {gone} remark(s) about this plan")
+            for note_id in notes:
+                typer.echo(f"  and the place note {note_id}")
             return
         if not said and not any((took, finished, started, recording, words, note, note_km)):
-            lines = spoken(load_remarks(where), plan.id)
+            lines = spoken(load_remarks(where), plan)
             for line in lines:
                 typer.echo(line)
             if not lines:
@@ -106,8 +111,12 @@ def feedback(
             file = None if recording is None else (recording.name, recording.read_bytes())
         except OSError as exc:
             raise ProfileError(f"could not read {recording}: {exc}") from exc
+        day = None if ran_on is None else ran_on.date()
+        then = plan_as_run(plan_path, day)
+        if then != plan:
+            typer.echo(f"read against the plan as it stood on {day or plan.request.date}")
         heard = read(
-            plan,
+            then,
             Account(
                 said=said,
                 km=km,
@@ -116,7 +125,7 @@ def feedback(
                 finished=finished,
                 started=started,
                 recording=file,
-                ran_on=None if ran_on is None else ran_on.date(),
+                ran_on=day,
                 words=words,
                 note=note,
                 note_km=note_km,
@@ -132,7 +141,7 @@ def feedback(
     for line in told.changes:
         typer.echo(f"  {line}")
     for line in told.unmoved:
-        typer.echo(f"  nothing moved for {line}")
+        typer.echo(f"  not counted: {line}")
     if dry_run:
         typer.echo("nothing was saved")
     elif words is not None:

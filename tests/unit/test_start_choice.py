@@ -92,6 +92,26 @@ def test_no_limit_is_not_a_limit_that_was_met() -> None:
     assert time_constraint_result(TimeConstraints(), ETAS) is None
 
 
+def test_what_two_runs_said_of_sun_settles_hours_as_good_as_each_other() -> None:
+    """ADR 0095: before the clock, after everything else, and not from one run."""
+
+    def sun(leaning: float, **value: float) -> dict[str, Any]:
+        said = {"topic": "sun", "part": "cool", "runs": 2, "leaning": leaning, "text": "x"}
+        said["counts"] = leaning != 0.0
+        return {"value": value, "inferred_from": [said]}
+
+    shady = _row("08:00", sunlit_fraction=0.2, mean_temp_c=10.0)
+    sunny = _row("09:00", sunlit_fraction=0.8, mean_temp_c=10.0)
+    liked = _pick([shady, sunny], sun=sun(0.44))
+    assert liked.start.hour == 9
+    assert "has more sun than an hour as good, as you said after earlier runs" in liked.reason
+    assert _pick([shady, sunny], sun=sun(0.0)).start.hour == 8, "the earlier, as ever"
+    assert "earlier runs" not in _pick([shady, sunny], sun=sun(-0.44)).reason
+    dark = sunny | {"dark_minutes": 20.0}
+    assert _pick([shady, dark], sun=sun(1.0)).start.hour == 8, "nothing outranked"
+    assert _pick([shady, sunny], sun=sun(1.0, cool=-0.1)).start.hour == 8, "nor a stated sign"
+
+
 def test_a_start_after_midnight_is_ranked_and_said_on_its_own_day() -> None:
     """00:30 in a 22:00-02:00 window comes after 23:00, and finishes three hours into the day
     the limit is on."""

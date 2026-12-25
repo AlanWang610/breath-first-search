@@ -447,11 +447,15 @@ def render_html(plan: Plan, pacing_caveats: list[str] | None = None) -> str:
 
 
 def _inferred(plan: Plan) -> str:
-    """What remarks after earlier runs moved, in the markdown sheet's own lines."""
+    """What remarks after earlier runs infer, in the markdown sheet's own lines."""
+    from longrun.core.export.sheet_md import inferred_note
     from longrun.core.preferences.remarks import inferred_lines
 
     lines = "".join(f"<li>{_e(line)}</li>" for line in inferred_lines(plan.profile))
-    return f"<h2>From what you said after earlier runs</h2><ul>{lines}</ul>" if lines else ""
+    if not lines:
+        return ""
+    note = _e(inferred_note(plan).replace("`", ""))
+    return f"<h2>From what you said after earlier runs</h2><ul>{lines}</ul><p>{note}</p>"
 
 
 def _credits(plan: Plan) -> str:

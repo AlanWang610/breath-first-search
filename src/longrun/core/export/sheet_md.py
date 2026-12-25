@@ -171,7 +171,7 @@ def _summary_section(plan: Plan, elevation: ElevationProfile | None) -> list[str
 
 
 def _inferred_section(plan: Plan) -> list[str]:
-    """What the runner's remarks after earlier runs moved in the profile this was made with.
+    """What the runner's remarks after earlier runs infer in the profile this was made with.
 
     Omitted where there were none, as the metrics are: most plans have nothing to say here, and
     "nothing inferred" on each would read as something missing.
@@ -186,10 +186,25 @@ def _inferred_section(plan: Plan) -> list[str]:
         "",
         *(f"- {line}" for line in lines),
         "",
-        "You stated none of these. `longrun profile set` overrides one, and `longrun profile "
-        "undo` takes them back.",
+        inferred_note(plan),
         "",
     ]
+
+
+def inferred_note(plan: Plan) -> str:
+    """What the lines above did to this plan, which is little."""
+    from longrun.core.plan.leaning import leanings
+
+    said = []
+    if leanings(plan.profile):
+        said.append(
+            "These flag nothing and draw no line. They settle a draw between lines or start hours "
+            "that are otherwise as good as each other."
+        )
+    if plan.profile.pacing.value.reported_runs:
+        said.append("The pace moves every arrival time.")
+    said.append("`longrun profile set` overrides one, and `longrun profile undo` takes them back.")
+    return " ".join(said)
 
 
 def _metrics_section(plan: Plan) -> list[str]:

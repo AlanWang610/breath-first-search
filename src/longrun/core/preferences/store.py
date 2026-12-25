@@ -74,9 +74,24 @@ def load_profile(path: Path | None = None) -> PreferenceProfile:
         raise ProfileError(f"could not parse profile at {target}: {exc}") from exc
 
     merged = load_defaults().model_dump()
-    merged.update(raw)
+    merged.update(_somebody_s(raw))
     profile = PreferenceProfile.model_validate(merged)
     return _check_floors(profile)
+
+
+def _somebody_s(raw: dict[str, Any]) -> dict[str, Any]:
+    """The file's entries, with one that does not say who said it taken as `stated`.
+
+    Everything this project writes says so, so an entry that does not was typed by the runner,
+    and the parts of it they typed are the parts they stated.
+    """
+    out = dict(raw)
+    for key, entry in raw.items():
+        if key in STATABLE and isinstance(entry, dict) and "provenance" not in entry:
+            value = entry.get("value")
+            parts = {"stated_parts": tuple(value)} if isinstance(value, dict) else {}
+            out[key] = {**entry, "provenance": Provenance.STATED, **parts}
+    return out
 
 
 def save_profile(profile: PreferenceProfile, path: Path | None = None) -> Path:
@@ -200,7 +215,7 @@ def _numbers(value: Any) -> Iterator[tuple[str, float]]:
             yield (f".{name}" if name else ""), part
 
 
-def _parts_said(entry: PreferenceEntry[Any], shipped: PreferenceEntry[Any]) -> set[str]:
+def parts_said(entry: PreferenceEntry[Any], shipped: PreferenceEntry[Any]) -> set[str]:
     """The parts of an entry somebody named. One stated before parts were recorded, or by hand,
     named the parts that are not the shipped ones, as far as anybody can tell."""
     if entry.stated_parts or entry.provenance != Provenance.STATED:
@@ -248,7 +263,7 @@ def state_entry(
         if unknown:
             raise ProfileError(f"{key} has no part called {', '.join(sorted(unknown))}")
         named = [f"{key}.{part}" for part in value]
-        said = set(value) | _parts_said(current, type(profile).model_fields[key].default)
+        said = set(value) | parts_said(current, type(profile).model_fields[key].default)
         parts = tuple(name for name in type(current.value).model_fields if name in said)
         value = {**current.value.model_dump(), **value}
     if weight is None:
@@ -329,7 +344,7 @@ def apply_overrides(profile: PreferenceProfile, overrides: dict[str, Any]) -> Pr
         # The parts this run names, so that a limit given for one run is somebody's word.
         if hasattr(after.value, "model_dump") and (moved := _moved(after.value, before.value)):
             shipped = type(profile).model_fields[key].default
-            named = tuple(sorted(moved | _parts_said(before, shipped)))
+            named = tuple(sorted(moved | parts_said(before, shipped)))
             applied = applied.model_copy(
                 update={key: after.model_copy(update={"stated_parts": named})}
             )

@@ -532,6 +532,66 @@ def test_a_close_call_keeps_the_route_when_the_route_is_ahead(
     assert [(t.chosen, t.passed_over) for t in pad.trade_offs] == [("original", "alternative 1")]
 
 
+def _likes_the_next_street(ctx: ScorerContext, runs: int) -> ScorerContext:
+    """`runs` runs that all asked for a more scenic line."""
+    from longrun.core.models.profile import InferredFrom
+
+    said = InferredFrom(
+        topic="scenery", runs=runs, leaning=0.44 if runs > 1 else 0.0, counts=runs > 1, text="x"
+    )
+    entry = ctx.profile.scenery_vs_directness.model_copy(update={"inferred_from": (said,)})
+    ctx.profile = ctx.profile.model_copy(update={"scenery_vs_directness": entry})
+    return ctx
+
+
+@pytest.mark.parametrize(
+    ("street", "detour", "runs", "chosen"),
+    [
+        (0.79, 0.80, 2, "alternative 1"),
+        (0.80, 0.80, 2, "alternative 1"),
+        (0.79, 0.80, 1, "original"),
+        (0.80, 0.80, 1, None),
+        # Clearly worse, so what was said after earlier runs has no say.
+        (0.50, 0.80, 2, None),
+    ],
+)
+def test_what_two_runs_said_settles_a_draw_and_only_a_draw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    street: float,
+    detour: float,
+    runs: int,
+    chosen: str | None,
+) -> None:
+    """ADR 0095. The line the loop was comparing anyway, and never one drawn for it."""
+    from longrun.core.models.measurement import SegmentMeasurement
+    from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+
+    tie = _tie(original=street, alternative=detour)
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        scored: ScoredRoute = tie(route, *args, **kwargs)
+        path = any(abs(p.lat - STREET) > 1e-9 for p in route.points)
+        measured = SegmentMeasurement(
+            segment_id=ROUTE_SUMMARY_ID, values={"off_street_fraction": 0.5 if path else 0.0}
+        )
+        scored.results.append(ScorerResult(name="scenery", measurements=[measured]))
+        return scored
+
+    monkeypatch.setattr(loop, "score_once", fake)
+    ctx = _likes_the_next_street(_ctx(tmp_path), runs)
+    outcome = plan_route(
+        _request(), ctx, start_at=START, route=_route(), router=StubRouter(), max_rounds=1
+    )
+    assert outcome.plan is not None
+    assert [t.chosen for t in outcome.plan.trade_offs] == ([] if chosen is None else [chosen])
+    moved = any(abs(p.lat - STREET) > 1e-9 for p in outcome.plan.route.points)
+    assert moved == (chosen == "alternative 1")
+    if moved:
+        said = outcome.plan.trade_offs[0].comparison
+        assert "what you said after earlier runs settled it (scenery)" in said
+
+
 def test_a_stored_scratchpad_holds_no_question(tmp_path: Path, tied: None) -> None:
     """Nothing is waiting on the runner, so nothing about a question is persisted."""
     outcome = plan_route(

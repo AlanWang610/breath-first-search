@@ -77,6 +77,8 @@ class Candidate(BaseModel):
     length_m: float = 0.0
     tiers: dict[int, TierScore] = Field(default_factory=dict)
     ranked: list[RankedFlag] = Field(default_factory=list)
+    #: What `leaning.costs` says of this line. Never in the key: it only settles a draw.
+    leans: dict[str, float] = Field(default_factory=dict)
 
     def tier_key(self) -> tuple[float, ...]:
         """Comparable lexicographic key: hard failures then weighted sum, per tier.

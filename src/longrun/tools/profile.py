@@ -6,8 +6,9 @@ without it the same call answers what would change. No tool here lowers a safety
 `traffic_tolerance` 4 and a water gap past the hard limit are refused by the store.
 
 `feedback` keeps what a runner says after a run (ADR 0095): too hilly, more shade, how long it
-took. That is not a label. A label is a person's verdict on a *plan* or a choice between two lines,
-it is kept in another place, and this layer never has a tool for one (ADR 0048).
+took. It counts once two runs agree, and only to settle a draw. That is not a label. A label is a
+person's verdict on a *plan* or a choice between two lines, it is kept in another place, and this
+layer never has a tool for one (ADR 0048).
 """
 
 from __future__ import annotations
@@ -40,6 +41,12 @@ def register(server: Any, settings: ToolSettings) -> None:
             },
             "pacing_from": held.pacing.value.provenance,
             "inferred_from_remarks": inferred_lines(held),
+            "noted_from_remarks": [
+                line
+                for line in inferred_lines(held, noted=True)
+                if line not in inferred_lines(held)
+            ],
+            "unread": list(standing.unread),
             "habits": held.pacing.value.habits.model_dump(mode="json"),
             "safety_floors": standing.floors.model_dump(mode="json"),
             "accepted_roads": len(standing.accepted),
@@ -128,12 +135,12 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         from longrun.agent.edits import load_plan
         from longrun.agent.profile_updates import read_words
-        from longrun.core.preferences.feedback import Account, read, spoken, tell
+        from longrun.core.preferences.feedback import Account, plan_as_run, read, spoken, tell
         from longrun.core.preferences.remarks import load_remarks
 
         try:
             plan = load_plan(Path(plan_path))
-            before = spoken(load_remarks(), plan.id)
+            before = spoken(load_remarks(), plan)
             file = None
             if recording_path is not None:
                 file = (Path(recording_path).name, Path(recording_path).read_bytes())
@@ -153,7 +160,8 @@ def register(server: Any, settings: ToolSettings) -> None:
             )
             if account == Account():
                 return {"name": "feedback", "checked": True, "saved": False, "said_before": before}
-            told = tell(read(plan, account, today=date.today()), save=confirmed)
+            then = plan_as_run(Path(plan_path), ran_on)
+            told = tell(read(then, account, today=date.today()), save=confirmed)
         except (OSError, ValueError) as exc:
             return unavailable("feedback", str(exc))
         out: dict[str, Any] = {
@@ -162,7 +170,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "saved": told.saved,
             "heard": told.remark.lines(),
             "infers": told.changes,
-            "moved_nothing": told.unmoved,
+            "not_counted": told.unmoved,
             "note": None if told.note is None else told.note.id,
             "said_before": before,
         }
@@ -187,7 +195,9 @@ def register(server: Any, settings: ToolSettings) -> None:
             lines = (
                 remarks.undo_inferred(what)
                 if confirmed
-                else remarks.inferred_lines(remarks.profile_in_use(), only=remarks.axes_named(what))
+                else remarks.inferred_lines(
+                    remarks.profile_in_use(), only=remarks.axes_named(what), noted=True
+                )
             )
         except ValueError as exc:
             return unavailable("undo_inferred", str(exc))

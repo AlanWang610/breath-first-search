@@ -60,16 +60,18 @@ def show(profile_path: Path | None = _PROFILE) -> None:
     with _refusals():
         profile, standing = profile_in_use(profile_path), load_standing(where)
         remarks = load_remarks(where).remarks
+    for line in standing.unread:
+        typer.echo(f"warning: {line}", err=True)
     for key, meaning in AXIS_MEANINGS.items():
         typer.echo(f"{key}: {describe_entry(getattr(profile, key))}")
         typer.echo(f"    {meaning}")
-        for line in inferred_lines(profile, only={key}):
+        for line in inferred_lines(profile, only={key}, noted=True):
             typer.echo(f"    {line}")
     curves = profile.pacing.value
     typer.echo(f"pacing: {curves.provenance}, {curves.flat_speed_ms:.2f} m/s on the flat")
     if curves.habits.typical_start:
         typer.echo(f"    you usually start at {curves.habits.typical_start}")
-    for line in inferred_lines(profile, only={"pacing"}):
+    for line in inferred_lines(profile, only={"pacing"}, noted=True):
         typer.echo(f"    {line}")
     typer.echo("safety floors (they can be raised, never lowered):")
     for key, value in standing.floors.model_dump().items():
@@ -281,12 +283,10 @@ def remove(
 
 
 def _save(stated: PreferenceProfile, key: str, path: Path | None) -> None:
-    from longrun.core.preferences.remarks import profile_in_use
     from longrun.core.preferences.standing import floor_note, standing_dir
-    from longrun.core.preferences.store import describe_entry, save_entry
+    from longrun.core.preferences.store import describe_entry, load_profile, save_entry
 
-    # What plans have been using, which a remark may have moved from what the file says.
-    held = profile_in_use(path)
+    held = load_profile(path)
     written = save_entry(key, getattr(stated, key), path)
     typer.echo(f"{key}: {describe_entry(getattr(held, key))}")
     typer.echo(f"  is now {describe_entry(getattr(stated, key))}, in {written}")

@@ -1,8 +1,9 @@
 """One runner's account of one run, from any surface, into remarks (scope 6.3, ADR 0095).
 
 `longrun feedback`, the page, the API and the MCP tool each collect the same fields and hand them
-here, so a stretch, a finish time and a refusal read the same on all four. `read` checks what was
-said against the plan and changes nothing; `tell` says what it moves, and keeps it when asked to.
+here, so a stretch, a finish time and a refusal read the same on all four. `plan_as_run` finds the
+plan as it was run, `read` checks what was said against it and changes nothing, and `tell` says
+what it comes to, and keeps it when asked to.
 
 Nothing here asks the runner anything (ADR 0067), and nothing here is a label (ADR 0048).
 """
@@ -13,7 +14,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, time, timedelta
+from datetime import date, time, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,21 +30,23 @@ from longrun.core.preferences.remarks import (
     Took,
     add_remark,
     axis_of,
+    history_has,
     infer,
-    inferred_lines,
     load_remarks,
     reason,
 )
-from longrun.core.preferences.standing import PlaceNote, add_note, load_standing, standing_dir
+from longrun.core.preferences.standing import PlaceNote, add_note, standing_dir
 from longrun.core.preferences.store import ProfileError, load_profile
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, segment_at
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.plan import Plan
 
-#: A run that took more than this many times the plan's time, or less than one over it, is a
-#: time read wrong: 3:45 for a plan of 40 minutes.
-BELIEVABLE = 3.0
+#: A typed time outside these shares of the plan's is a slip, or half the run typed as the whole.
+BELIEVABLE = (0.7, 1.5)
+
+#: A recording shows the run was run, so only a clock gone wrong is refused.
+BELIEVABLE_RECORDED = (1 / 3, 3.0)
 
 
 @dataclass(frozen=True)
@@ -85,7 +88,7 @@ class Told:
     remark: Remark
     #: What is inferred of the entries it was about, once it counts.
     changes: list[str]
-    #: What it did not move, and why.
+    #: What does not count, or not yet, and why.
     unmoved: list[str]
     note: PlaceNote | None
     saved: bool
@@ -93,6 +96,8 @@ class Told:
 
 def read(plan: Plan, account: Account, *, today: date) -> Heard:
     """Check an account against its plan. `ProfileError` with the reason when it cannot be one."""
+    from longrun.core.plan.alternatives import line_digest
+
     stretch = _stretch(account.km, plan)
     rows = (
         [{"topic": topic, "way": way} for topic, way in account.said.items()]
@@ -101,7 +106,7 @@ def read(plan: Plan, account: Account, *, today: date) -> Heard:
     )
     said = tuple(_said(plan, row, stretch, account.temp_c) for row in rows)
     for n, each in enumerate(said):
-        if any(each.topic == other.topic and each.overlaps(other) for other in said[:n]):
+        if any(each.topic == other.topic and each.repeats(other) for other in said[:n]):
             raise ProfileError(f"{each.topic} is said twice about the same stretch")
 
     took, recorded_on = _took(plan, account)
@@ -112,43 +117,100 @@ def read(plan: Plan, account: Account, *, today: date) -> Heard:
     note = _note(plan, account)
     if not said and took is None and words is None and note is None:
         raise ProfileError("nothing was said about the run")
-    return Heard(
-        Remark(plan=plan.id, ran_on=ran_on, said_on=today, said=said, took=took, words=words), note
+    remark = Remark(
+        plan=plan.id,
+        line=line_digest(plan.route),
+        length_m=plan.route.length_m,
+        ran_on=ran_on,
+        said_on=today,
+        said=said,
+        took=took,
+        words=words,
     )
+    return Heard(remark, note)
+
+
+def plan_as_run(path: Path, ran_on: date | None) -> Plan:
+    """The stored plan as it stood when a run was run: `ran_on`, or else the plan's own day.
+
+    An edit or a refresh since then left another line, or another day's weather, in the file. What
+    was said is about the one that was run, and `plan.versions` kept it.
+    """
+    from longrun.core.models.plan import Plan
+    from longrun.core.plan.versions import list_versions
+
+    def load(at: Path) -> Plan:
+        return Plan.model_validate_json(at.read_text(encoding="utf-8"))
+
+    current = load(path)
+    day = ran_on or current.request.date
+    here = timezone(timedelta(hours=current.request.utc_offset_hours or 0.0))
+    for version in list_versions(path):
+        replaced = version.written_at.astimezone(here).date()
+        if version.current or replaced < day:
+            continue
+        try:
+            then = load(version.path)
+        except (OSError, ValueError):  # an earlier build's, which this one cannot read
+            continue
+        # Replaced on the day itself: by an edit before the run, or by a refresh for the next one.
+        if replaced > day or then.request.date == day != current.request.date:
+            return then
+    return current
 
 
 def tell(heard: Heard, *, profile_path: Path | None = None, save: bool) -> Told:
     """What an account infers with every remark before it, kept only when `save` is set."""
     where = standing_dir(profile_path)
     remark, note = heard.remark, None
-    counts = bool(remark.said or remark.took or remark.words)
     held = load_remarks(where)
+    already = any((r.plan, r.ran_on) == (remark.plan, remark.ran_on) for r in held.remarks)
     if save:
         if heard.note is not None:
             note = add_note(on=remark.said_on, directory=where, **heard.note)
-        if counts:
-            remark = add_remark(remark, where)
-            held = load_remarks(where)
-    elif counts:
+            remark = remark.model_copy(update={"note": note.id, "note_text": note.note})
+        remark = add_remark(remark, where)
+        held = load_remarks(where)
+    else:
         remark = remark.model_copy(update={"id": held.last_id + 1})
         held = held.model_copy(update={"remarks": (*held.remarks, remark)})
-    topics = [t for t in TOPICS if any(each.topic == t for each in remark.said)]
-    topics += [PACE] if remark.took is not None else []
-    made = infer(load_profile(profile_path), held, load_standing(where).floors)
+    profile = load_profile(profile_path)
+    made = infer(profile, held)
+    topics = {each.topic for each in remark.said} | ({PACE} if remark.took is not None else set())
+    about = [
+        each
+        for axis in dict.fromkeys(axis_of(t) for t in (*TOPICS, PACE) if t in topics)
+        for each in getattr(made.profile, axis).inferred_from
+        if each.topic in topics
+    ]
+    unmoved = [each.text for each in about if not each.counts]
+    unmoved += [f"{t}: {made.unmoved[t]}" for t in (*TOPICS, PACE) if t in topics & {*made.unmoved}]
+    if remark.took is not None and (old := history_has(profile, remark.ran_on)):
+        unmoved.append(f"{PACE}: {old}")
+    if already:
+        unmoved.append(
+            f"the run on {remark.ran_on}: added to what you said of it before, as one run. If this "
+            "was another run, delete this and give its own day"
+        )
     return Told(
         remark=remark,
-        changes=inferred_lines(made.profile, only={axis_of(t) for t in topics}),
-        unmoved=[f"{t}: {made.unmoved[t]}" for t in topics if t in made.unmoved],
+        changes=[each.text for each in about if each.counts],
+        unmoved=unmoved,
         note=note,
         saved=save,
     )
 
 
-def spoken(remarks: Remarks, plan_id: str) -> list[str]:
+def spoken(remarks: Remarks, plan: Plan) -> list[str]:
     """Everything said about one plan's runs, a line each."""
+    from longrun.core.plan.alternatives import line_digest
+
+    line = line_digest(plan.route)
     return [
-        f"{each.ran_on}: {line}" for each in remarks.about(plan_id) for line in each.lines()
-    ]  # fmt: skip
+        f"{each.ran_on}: {said}" + ("" if each.line == line else " (the line has changed since)")
+        for each in remarks.about(plan.id)
+        for said in each.lines()
+    ]
 
 
 def temperature(
@@ -262,10 +324,13 @@ def _recorded(plan: Plan, name: str, data: bytes) -> tuple[Took, date]:
 
 
 def _believed(plan: Plan, took_s: float, planned: float, distance_m: float, source: str) -> Took:
-    if took_s <= 0 or planned <= 0 or not 1 / BELIEVABLE <= took_s / planned <= BELIEVABLE:
+    recorded = source == "recording"
+    low, high = BELIEVABLE_RECORDED if recorded else BELIEVABLE
+    if took_s <= 0 or planned <= 0 or not low <= took_s / planned <= high:
         raise ProfileError(
             f"{timedelta(seconds=round(took_s))} is too far from the "
             f"{timedelta(seconds=round(planned))} the plan gave to be that run"
+            + ("" if recorded else "; if it is right, a recording of the run shows it")
         )
     return Took(
         took_s=round(took_s),
@@ -312,6 +377,7 @@ __all__ = [
     "Heard",
     "Told",
     "place_on_plan",
+    "plan_as_run",
     "read",
     "spoken",
     "tell",
