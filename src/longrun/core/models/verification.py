@@ -28,6 +28,9 @@ class CheckResult(BaseModel):
     status: CheckStatus
     offenders: list[str] = Field(default_factory=list)
     detail: str | None = None
+    #: The route points a failure is about, where it is about points. An edit that leaves one of
+    #: them where it was has not answered for it (ADR 0090).
+    points: list[int] = Field(default_factory=list)
 
     @property
     def passed(self) -> bool:

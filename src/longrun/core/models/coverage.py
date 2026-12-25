@@ -41,6 +41,27 @@ class CoverageEntry(BaseModel):
     #: Whose data it was, as `attribution.LICENCES` names them, when `source` is a scorer that
     #: asked an adapter. Scope 14's credit is owed to these and not to `closures`.
     providers: tuple[str, ...] = ()
+    #: The adapters asked for this one, by name: who answered, and who was asked and did not.
+    #: `checked` is true when any of them answered, and another's silence is not covered by it:
+    #: a closure only the city publishes is not cleared by the state's feed (ADR 0090).
+    answered: tuple[str, ...] = ()
+    silent: tuple[str, ...] = ()
+
+    @property
+    def subject(self) -> str:
+        """What was asked and where, which is all the name an unnamed source has."""
+        return f"{self.kind} [{self.jurisdiction}]" if self.jurisdiction else self.kind
+
+    @property
+    def heard(self) -> tuple[str, ...]:
+        """Who this answer is from, as finely as it says. Nobody, when nothing answered.
+
+        A layer or a forecast is known by what it was asked, since the question has one answer
+        whichever service gives it. Plans stored before `answered` name licences at best.
+        """
+        if not self.checked:
+            return ()
+        return self.answered or self.providers or (self.subject,)
 
     def __str__(self) -> str:
         """One line of the plan sheet's coverage section.

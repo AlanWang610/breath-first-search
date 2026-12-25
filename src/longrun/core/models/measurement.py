@@ -63,6 +63,14 @@ class Flag(BaseModel):
     #: again (ADR 0090). `None` is a flag of the pass itself, or of a wholly carried result,
     #: whose `carried_from` says it once for all of them.
     measured_for: datetime | None = None
+    #: The ground this is about, in metres along the line, where that is not `segment_id`: one
+    #: place in it, or a stretch that begins there and runs on. An edit that leaves this ground
+    #: alone leaves the flag, whatever it did to the rest of the segment (ADR 0090).
+    span_m: tuple[float, float] | None = None
+    #: What raised it, as `CoverageEntry.heard` names it: every adapter that published the
+    #: record, or every layer and forecast it was read from. The flag goes when all of them
+    #: have answered again without it, and an answer from anybody else says nothing of it.
+    sources: tuple[str, ...] = ()
 
 
 class SegmentMeasurement(BaseModel):
@@ -120,11 +128,11 @@ class Regrounded(BaseModel):
         """One line for a terminal or a sheet, in the terms a reader asks in."""
         parts = [f"{self.measurements_kept} measurement(s) kept"]
         if self.measurements_dropped:
-            parts.append(f"{self.measurements_dropped} on ground that is no longer on the route")
+            parts.append(f"{self.measurements_dropped} dropped where the line moved")
         if self.route_totals_dropped:
             parts.append(f"{self.route_totals_dropped} route total(s) about the old line")
         if self.flags_dropped:
-            parts.append(f"{self.flags_dropped} flag(s) dropped")
+            parts.append(f"{self.flags_dropped} flag(s) on ground that is no longer on the route")
         if self.waypoints_dropped:
             parts.append(f"{self.waypoints_dropped} waypoint(s) dropped")
         return ", ".join(parts)

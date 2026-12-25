@@ -8,13 +8,13 @@ and why it was not measured again, until something answers.
 Two cases, and they differ in how much is old:
 
 * **The scorer did not run at all.** Its stored result stands, whole.
-* **It ran and one of its sources did not answer.** Its new result stands, with what only that
-  source could have said brought forward.
+* **It ran and one of its sources did not answer.** Its new result stands, with the flags that
+  source raised brought forward. Every flag names its sources and every coverage entry names who
+  answered and who did not, so this is asked of each flag and not of the scorer.
 """
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
@@ -27,26 +27,47 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Route
     from longrun.core.models.waypoint import PlanWaypoint
 
-#: Which source a flag or a marked place came from, by its code, where one scorer has several.
-#: Anything not listed could have come from any of its scorer's sources, and is kept when any
-#: of them is silent: a flag kept too long is a second look, and one dropped is a hazard.
-_ONLY_FROM: dict[str, str] = {
-    "tunnel": "osm_hazard_tags",
-    "bridge_no_walkway": "osm_hazard_tags",
-    "rail_at_grade": "rail_crossings",
-    "confirmed_ford": "water_crossings",
-    "possible_water_crossing": "water_crossings",
-    "cattle_grid": "cattle_grids",
-    "seasonal_snow": "seasonal_snow",
-    "flood_warning": "warnings",
-    "fire_weather_warning": "warnings",
-    "unlit_in_darkness": "lit_tags",
-    "bailout": "bailout_transit",
-    "crew": "crew_parking",
+#: What each flag and each marked place is read from, by its code, where one scorer has several
+#: sources. A flag that names no source and is not listed could have come from any of its
+#: scorer's, and is kept when any of them is silent: a flag kept too long is a second look, and
+#: one dropped is a hazard.
+_READ_FROM: dict[str, tuple[str, ...]] = {
+    "tunnel": ("osm_hazard_tags",),
+    "bridge_no_walkway": ("osm_hazard_tags",),
+    "rail_at_grade": ("rail_crossings",),
+    "confirmed_ford": ("water_crossings",),
+    "possible_water_crossing": ("water_crossings",),
+    "cattle_grid": ("cattle_grids",),
+    "seasonal_snow": ("seasonal_snow",),
+    "flood_warning": ("warnings",),
+    "fire_weather_warning": ("warnings",),
+    "unlit_in_darkness": ("lit_tags",),
+    "finish_after_last_departure": ("transit_service",),
+    "finish_unserved": ("transit_service",),
+    "start_unserved": ("transit_service",),
+    "gate_closed_at_eta": ("access_hours",),
+    "gate_hours_unknown": ("access_hours",),
+    "tide_conflict_at_eta": ("tidal_ground",),
+    "tide_unknown": ("tidal_ground",),
+    "gate": ("access_hours",),
+    "bailout": ("bailout_transit",),
+    "crew": ("crew_parking",),
     # Taps, toilets and shops are all points in one layer.
-    "water": "services",
-    "toilet": "services",
-    "food": "services",
+    "water": ("services",),
+    "toilet": ("services",),
+    "food": ("services",),
+}
+
+#: The reading of a segment each scorer flags on. A source can answer for a route and have
+#: nothing for one street of it: a way the edited line was not matched to, an hour past the
+#: end of a forecast. An empty reading there does not take away what a full one found.
+_READING: dict[str, str] = {
+    "legality": "prohibited",
+    "segment_hostility": "lts",
+    "surface_profile": "surface_class",
+    "crossings": "unsignalized",
+    "heat_stress": "wbgt_c",
+    "lighting": "lit",
 }
 
 #: Readings of the ground, by the source that gives them. They do not change with the hour, so
@@ -84,22 +105,103 @@ def renewed(result: ScorerResult | None) -> bool:
     return scored(result) and not (result is not None and result.carried and result.not_renewed)
 
 
+def attributed(result: ScorerResult) -> ScorerResult:
+    """`result` with each flag saying what raised it, where its scorer did not.
+
+    A scorer that asks adapters names them itself, record by record. For the rest it is the
+    layers and forecasts the pass read, or the one of them that a code belongs to.
+    """
+
+    def read_from(code: str) -> tuple[str, ...]:
+        kinds = _READ_FROM.get(code)
+        named = [e for e in result.coverage if kinds is None or e.kind in kinds]
+        names = tuple(dict.fromkeys(name for entry in named for name in entry.heard))
+        # Flagged from a source that is not down as checked: it answered for some of the line.
+        return names or kinds or ()
+
+    result.flags = [
+        flag if flag.sources else flag.model_copy(update={"sources": read_from(flag.reason_code)})
+        for flag in result.flags
+    ]
+    return result
+
+
+def heard(result: ScorerResult) -> set[str]:
+    """Every source that answered, under each name an earlier pass may have known it by."""
+    entries = [entry for entry in result.coverage if entry.checked]
+    names = {name for e in entries for name in (*e.answered, *e.providers, e.subject)}
+    return names - {name for entry in result.coverage for name in entry.silent}
+
+
 def went_silent(
     was: ScorerResult, now: ScorerResult, *, unmoved: bool = False
 ) -> list[CoverageEntry]:
     """What answered `was` and gave `now` nothing, as it stood when it answered.
 
-    `unmoved` is whether both passes were over one line. Then a jurisdiction the second did not
-    name is one it failed to ask, and otherwise it may be one the line no longer enters.
+    Source by source: a jurisdiction has several, and its entry is checked when any of them
+    answered. An entry here names only the ones that went quiet.
+
+    A source `now` does not name at all may be one the line no longer comes near, or one a
+    better source stood in for, and neither is a silence. It is one when the place it answered
+    for was asked in vain; when it could not be asked, because what says whose ground this is
+    did not answer; and when `unmoved`, both passes being over one line, `now` never named it.
     """
-    again = {(e.kind, e.jurisdiction) for e in now.coverage if e.checked}
-    asked = {(e.kind, e.jurisdiction) for e in now.coverage}
-    out: dict[tuple[str, str, str | None], CoverageEntry] = {}
+    answered = heard(now)
+    missed = {name for entry in now.coverage for name in entry.silent}
+    said = {(e.kind, e.reason) for e in was.coverage if not e.checked}
+    # An unchecked entry about nowhere in particular is the lookup of places failing.
+    blind = {
+        e.kind
+        for e in now.coverage
+        if not e.checked and e.jurisdiction is None and (e.kind, e.reason) not in said
+    }
+    asked: dict[str, list[CoverageEntry]] = {}
+    for entry in now.coverage:
+        asked.setdefault(entry.subject, []).append(entry)
+
+    out: dict[tuple[str, tuple[str, ...]], CoverageEntry] = {}
     for entry in (*was.coverage, *was.unrenewed):
-        place = (entry.kind, entry.jurisdiction)
-        if entry.checked and place not in again and (unmoved or place in asked):
-            out.setdefault((entry.source, *place), entry)
+        here = asked.get(entry.subject, [])
+        if _less_heard(entry, here):
+            out.setdefault((entry.subject, entry.heard), entry)
+            continue
+        quiet = tuple(name for name in entry.heard if name not in answered)
+        if not quiet:
+            continue
+        in_vain = bool(here) and not any(e.checked and e.answered for e in here)
+        if in_vain or entry.kind in blind or missed & set(quiet) or (unmoved and not here):
+            out.setdefault((entry.subject, quiet), _only(entry, quiet))
     return list(out.values())
+
+
+def _less_heard(entry: CoverageEntry, here: Sequence[CoverageEntry]) -> bool:
+    """Whether an answer that does not say which adapters gave it may have lost one of them.
+
+    Plans stored before `answered` say whose licence the answer was under, and name in their
+    reason only the adapters that failed. One that fails now and is not named there answered
+    then, or is new since; either way what it said may be among the flags.
+    """
+    if entry.answered or not entry.checked:
+        return False
+    return any(name not in (entry.reason or "") for e in here for name in e.silent)
+
+
+def _only(entry: CoverageEntry, names: tuple[str, ...]) -> CoverageEntry:
+    """An entry as the answer of some of its sources."""
+    if entry.answered:
+        return entry.model_copy(update={"answered": names, "providers": ()})
+    return entry.model_copy(update={"providers": names}) if entry.providers else entry
+
+
+def names_of(silent: Sequence[CoverageEntry], was: ScorerResult) -> list[str]:
+    """Who went quiet, for a reader: the place, or the feed when the place has others."""
+    whole = {e.subject: len(e.heard) for e in was.coverage if e.checked}
+    out = []
+    for entry in silent:
+        place = entry.jurisdiction or entry.source
+        some = len(entry.heard) < whole.get(entry.subject, 0)
+        out.append(f"{', '.join(entry.heard)} for {place}" if some else place)
+    return list(dict.fromkeys(out))
 
 
 def keep(
@@ -116,6 +218,10 @@ def keep(
 
     `old` is `was` carried onto this pass's ground, so anything on ground that moved has
     already gone from it: new ground nobody scored stays unscored.
+
+    **A flag goes when what raised it has answered again, and not before.** Another source's
+    answer is not about it, whichever way it went: a state's feed does not clear a city's
+    closure, and its silence does not hold one the city says is over.
     """
     if not scored(was):
         return now
@@ -125,61 +231,108 @@ def keep(
         return _retimed(old, _reason(now), route, etas)
 
     silent = went_silent(was, now, unmoved=unmoved)
-    if not silent:
-        return now
+    answered = heard(now)
     kinds = {entry.kind for entry in silent}
+    unread = _unread(old, now)
+
+    def unanswered(flag: Flag) -> bool:
+        if flag.segment_id in unread:
+            return True
+        if flag.sources:
+            return any(name not in answered for name in flag.sources)
+        return _could_be(flag.reason_code, kinds)
+
     since = old.carried_from or as_of
     flags = [
         flag.model_copy(update={"measured_for": flag.measured_for or since})
-        for flag in _surplus(old.flags, now.flags)
-        if _could_be(flag.reason_code, kinds) and not _refuted(flag, now)
+        for flag in old.flags
+        if unanswered(flag) and not _refuted(flag, now, etas) and not _repeated(flag, now)
     ]
+    # Whoever raised a flag that is kept is silent, asked or not. Named, so that a later pass
+    # knows what it is still waiting for.
+    waiting = {name for flag in flags for name in flag.sources if name not in answered}
+    waiting -= {name for entry in silent for name in entry.heard}
+    for entry in (*was.coverage, *was.unrenewed):
+        if theirs := tuple(name for name in entry.heard if name in waiting):
+            silent.append(_only(entry, theirs))
+            waiting -= set(theirs)
+    if not silent and not flags:
+        return now
+
     held = {_place(w) for w in now.waypoints}
-    codes = {flag.reason_code for flag in flags}
     places = [
-        w
-        for w in old.waypoints
-        if _place(w) not in held
-        # A mark `hazards` makes is labelled with its flag's code, and goes where that goes.
-        and (w.label in codes if was.name == "hazards" else _could_be(w.kind, kinds))
+        w for w in old.waypoints if _place(w) not in held and _still_marked(w, was, flags, kinds)
     ]
-    names = ", ".join(dict.fromkeys(e.jurisdiction or e.source for e in silent))
+    quiet = names_of(silent, was)
+    why = f"no answer this time from {', '.join(quiet)}" if quiet else "nothing was read there"
     return now.model_copy(
         update={
             "flags": [*now.flags, *flags],
             "waypoints": [*now.waypoints, *_places(places, since, route, etas)],
             "measurements": _filled(now.measurements, old.measurements, kinds),
             "unrenewed": silent,
-            "not_renewed": f"no answer this time from {names}",
+            "not_renewed": why,
         }
     )
 
 
-def _could_be(code: str, kinds: Collection[str]) -> bool:
-    return code not in _ONLY_FROM or _ONLY_FROM[code] in kinds
+def _could_be(code: str, kinds: set[str]) -> bool:
+    return bool(kinds) and (code not in _READ_FROM or not kinds.isdisjoint(_READ_FROM[code]))
 
 
-def _surplus(was: Sequence[Flag], now: Sequence[Flag]) -> list[Flag]:
-    """Flags of `was` that `now` does not repeat: by place and code, and counted.
+def _unread(old: ScorerResult, now: ScorerResult) -> set[str]:
+    """Segments with a reading before and none now, from a source that did answer."""
+    key = _READING.get(now.name)
+    if key is None:
+        return set()
+    had = {m.segment_id for m in old.flags} - {
+        m.segment_id for m in old.measurements if m.values.get(key) is None and key in m.values
+    }
+    return {m.segment_id for m in now.measurements if m.values.get(key, 0) is None} & had
 
-    Counted because a stretch can have two closures beside it from two agencies, and the one
-    that answered again does not speak for the other. The wording settles which is which where
-    it can; it holds distances, so it is not asked to match.
+
+#: The scorers whose flags are somebody's records, of which one place can have several.
+_RECORDS = frozenset({"closures", "trail_status", "access_hours"})
+
+
+def _repeated(flag: Flag, now: ScorerResult) -> bool:
+    """Whether the new pass says the same of the same place, in its own words or another's.
+
+    A published record is the same one only when it reads the same: two closures beside one
+    block are two, and the agency that answered does not speak for the other.
     """
-    left = Counter((f.segment_id, f.reason_code) for f in now)
-    said = {(f.segment_id, f.reason_code, f.detail) for f in now}
-    out = []
-    for flag in sorted(was, key=lambda f: (f.segment_id, f.reason_code, f.detail) not in said):
-        place = (flag.segment_id, flag.reason_code)
-        if left[place] > 0:
-            left[place] -= 1
-        else:
-            out.append(flag)
-    return out
+    return any(
+        flag.segment_id == other.segment_id
+        and flag.reason_code == other.reason_code
+        and (flag.scorer not in _RECORDS or flag.detail == other.detail)
+        for other in now.flags
+    )
 
 
-def _refuted(flag: Flag, now: ScorerResult) -> bool:
-    """Whether what did answer settles it: no street is unlit in darkness at noon."""
+def _still_marked(
+    waypoint: PlanWaypoint, was: ScorerResult, flags: Sequence[Flag], kinds: set[str]
+) -> bool:
+    """Whether a place goes on being marked: with the flag that marked it, or its source."""
+    codes = {flag.reason_code for flag in was.flags}
+    # A mark a flag makes has the flag's code on it, and goes where that goes.
+    code = next((c for c in (waypoint.label, waypoint.detail) if c in codes), None)
+    if code is None:
+        return _could_be(waypoint.kind, kinds)
+    at = waypoint.cum_dist_m
+    return any(
+        flag.reason_code == code
+        and (flag.span_m is None or flag.span_m[0] - 1.0 <= at <= flag.span_m[1] + 1.0)
+        for flag in flags
+    )
+
+
+def _refuted(flag: Flag, now: ScorerResult, etas: Sequence[datetime]) -> bool:
+    """Whether what did answer settles it: no street is unlit in darkness at noon, and no snow
+    lies in a month that has none."""
+    if flag.reason_code == "seasonal_snow":
+        from longrun.core.scorers.hazards import SNOW_MONTHS
+
+        return bool(etas) and etas[0].month not in SNOW_MONTHS
     if flag.reason_code != "unlit_in_darkness":
         return False
     return any(
@@ -262,4 +415,4 @@ def _places(
     return out
 
 
-__all__ = ["keep", "renewed", "scored", "went_silent"]
+__all__ = ["attributed", "heard", "keep", "names_of", "renewed", "scored", "went_silent"]

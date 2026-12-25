@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -308,9 +308,9 @@ class AdapterRegistry:
         }
 
         features: list[Feature] = []
-        for _, result in results.values():
+        for adapter, result in results.values():
             if result.answered:
-                features.extend(result.features)
+                features.extend(_from(adapter.name, result.features))
 
         answers: list[JurisdictionAnswer] = []
         for jurisdiction in considered:
@@ -568,7 +568,13 @@ class AdapterRegistry:
         pages, and the first one's reading must not answer for the second. An extractor's
         `memo_key(request)` names what it would read - its pages' URLs - and joins the key.
         """
-        from longrun.core.models.features import Attempt, JurisdictionAnswer, render_attempts
+        from longrun.core.models.features import (
+            EXTRACTION,
+            Attempt,
+            JurisdictionAnswer,
+            render_attempts,
+            source_name,
+        )
 
         request = ExtractionRequest(jurisdiction=jurisdiction, kind=kind, polygon=polygon, day=day)
         keyed = getattr(self._extractor, "memo_key", None)
@@ -609,7 +615,7 @@ class AdapterRegistry:
 
         attempts = (
             *attempts,
-            Attempt(tier=4, adapter="extraction", outcome=_outcome(result), reason=result.reason),
+            Attempt(tier=4, adapter=EXTRACTION, outcome=_outcome(result), reason=result.reason),
         )
         confidences = [float(f.confidence) for f in result.features]
         return (
@@ -619,7 +625,7 @@ class AdapterRegistry:
                 kind=kind,
                 checked=result.answered,
                 tier=4 if result.answered else None,
-                adapter="extraction" if result.answered else None,
+                adapter=EXTRACTION if result.answered else None,
                 count=len(_distinct(list(result.features))),
                 # What a partly readable page lost travels with the answer (M22.1), the way
                 # a ladder's vintage does: "3 records, 1 dropped" is not "3 records".
@@ -632,7 +638,9 @@ class AdapterRegistry:
                 ),
                 attempts=attempts,
             ),
-            list(result.features) if result.answered else [],
+            _from(source_name(EXTRACTION, jurisdiction.id), result.features)
+            if result.answered
+            else [],
         )
 
 
@@ -712,6 +720,11 @@ def _extent(geometry: dict[str, Any]) -> tuple[float, float, float, float] | Non
     return (min(xs), min(ys), max(xs), max(ys)) if xs else None
 
 
+def _from(source: str, features: Iterable[Feature]) -> list[Feature]:
+    """Records marked with who gave them. A copy, because the memo's are every corridor's."""
+    return [feature.model_copy(update={"sources": (source,)}) for feature in features]
+
+
 def _distinct(features: list[Feature]) -> list[Feature]:
     """Each record once, however many peers published it (M17).
 
@@ -720,8 +733,10 @@ def _distinct(features: list[Feature]) -> list[Feature]:
     a state feed may keep the ids or mint new ones, and two unrelated feeds may both have a
     `1`. The description is in the key because two notices read off one page can share a
     jurisdiction-wide geometry and have no window, and are still two notices.
+
+    The one kept says who all of them were: a record is gone when each of them has dropped it.
     """
-    seen: set[tuple[Any, ...]] = set()
+    seen: dict[tuple[Any, ...], int] = {}
     out: list[Feature] = []
     for feature in features:
         key = (
@@ -733,8 +748,11 @@ def _distinct(features: list[Feature]) -> list[Feature]:
             feature.detail,
         )
         if key not in seen:
-            seen.add(key)
+            seen[key] = len(out)
             out.append(feature)
+        elif more := [s for s in feature.sources if s not in out[seen[key]].sources]:
+            first = out[seen[key]]
+            out[seen[key]] = first.model_copy(update={"sources": (*first.sources, *more)})
     return out
 
 

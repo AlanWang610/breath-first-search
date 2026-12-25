@@ -78,7 +78,15 @@ is what a synthetic result in a test has.
 
 *Added by ADR 0090:* the same points cut in other places are not an edit. A piece then maps to
 the new piece it overlaps most, and the whole-route measurements stay, because the route they
-are about is the same one. Everything above is about a line that moved.
+are about are about is the same one. Everything above is about a line that moved.
+
+*Changed by ADR 0090, 2026-12-25:* parts 1 and 2 no longer hold. A segment that slid is
+followed, because the ground says where it went and no claim about the edit is needed:
+`geo/unmoved.py` finds the stretches of the old line the new one still runs over, in the same
+direction and within two metres. Dropping it cost more than re-measuring. When the new pass had
+no map to measure with, one edit took 26 of 27 flags off streets nobody had touched. A
+measurement still goes only to a segment that is old ground from end to end, and there is still
+no nearest-segment fallback.
 
 ## Consequences
 

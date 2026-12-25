@@ -344,7 +344,12 @@ def _one_sided(as_is: Plan, option: Plan) -> set[str]:
         for name in here.keys() | there.keys()
         if any(r is not None and r.not_renewed for r in (here.get(name), there.get(name)))
         or renewed(here.get(name)) != renewed(there.get(name))
-        or (name in here and name in there and went_silent(here[name], there[name]))
+        or (
+            name in here
+            and name in there
+            # Either way round: a feed that answered for one line alone is half a comparison.
+            and (went_silent(here[name], there[name]) or went_silent(there[name], here[name]))
+        )
     }
 
 

@@ -254,7 +254,7 @@ def _gates(
     for rules in _by_gate(found.features):
         first = rules[0]
         label = str(first.name or first.detail or first.category or "gate")
-        for cum_m, offset_m, at in _places(first, frame, route, scan):
+        for cum_m, offset_m, at, ground in _places(first, frame, route, scan):
             segment = segment_at(segments, cum_m)
             segment_id = segment.id if segment is not None else ROUTE_SUMMARY_ID
             arrival = _eta_for(route, etas, cum_m)
@@ -291,6 +291,8 @@ def _gates(
                     severity=round(severity * confidence, 3),
                     reason_code=code,
                     detail=f"{label} ({where}, tier {first.tier})",
+                    span_m=ground,
+                    sources=tuple(dict.fromkeys(s for rule in rules for s in rule.sources)),
                 )
             )
             # Only where it flagged. A gate that is open when the runner reaches it is not
@@ -460,6 +462,8 @@ def _tides(
                 # rule and its reason: a flag per segment would let a 2 km beach outweigh a
                 # worse 300 m causeway purely by covering more of them.
                 detail=f"{stretch.length_m / 1000:.2f} km of {stretch.kind} ground, {detail}",
+                span_m=(stretch.cum_start_m, stretch.cum_end_m),
+                sources=(tides.gauge,) if tides.answered and tides.gauge else (),
             )
         )
         if first is not None:
@@ -513,8 +517,9 @@ def _stretch_conflict(
 
 def _places(
     feature: Feature, frame: RouteFrame, route: Route, scan: JurisdictionScan
-) -> list[tuple[float, float, LatLon]]:
-    """Where a gate's rules are tested: along the route, how far off, and where on a map.
+) -> list[tuple[float, float, LatLon, tuple[float, float]]]:
+    """Where a gate's rules are tested: along the route, how far off, where on a map, and the
+    stretch of route the gate is for.
 
     A gate with a geometry is one place, or none past `GATE_REACH_M`. A rule for a whole
     park (`{}` geometry) is tested where the route **enters** each of that agency's parks
@@ -530,9 +535,10 @@ def _places(
         if offset_m > GATE_REACH_M:
             return []
         lon, lat = coords[0]
-        return [(cum_m, offset_m, LatLon(lat=lat, lon=lon))]
-    entries = sorted({start for start, _ in scan.spans.get(feature.jurisdiction or "", ())})
-    return [(cum_m, 0.0, _point_at(route, cum_m)) for cum_m in entries or [0.0]]
+        return [(cum_m, offset_m, LatLon(lat=lat, lon=lon), frame.beside(coords, GATE_REACH_M))]
+    # The longest run from each entry: two units of one agency can begin at one place.
+    runs = dict(sorted(scan.spans.get(feature.jurisdiction or "", ()))) or {0.0: 0.0}
+    return [(start, 0.0, _point_at(route, start), (start, end)) for start, end in runs.items()]
 
 
 def _point_at(route: Route, cum_m: float) -> LatLon:

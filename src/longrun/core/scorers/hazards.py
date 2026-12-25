@@ -139,7 +139,7 @@ def has_walkway(tags: dict[str, Any]) -> bool | None:
     return None
 
 
-def _flag(segment_id: str, code: str, detail: str) -> Flag:
+def _flag(segment_id: str, code: str, detail: str, at_m: float | None) -> Flag:
     return Flag(
         scorer=name,
         segment_id=segment_id,
@@ -150,6 +150,7 @@ def _flag(segment_id: str, code: str, detail: str) -> Flag:
         severity=SEVERITY_BY_CODE[code],
         reason_code=code,
         detail=detail,
+        span_m=None if at_m is None else (at_m, at_m),
     )
 
 
@@ -186,7 +187,7 @@ def hazards(
     ) -> None:
         counts.setdefault(segment_id, {})
         counts[segment_id][code] = counts[segment_id].get(code, 0) + 1
-        result.flags.append(_flag(segment_id, code, detail))
+        result.flags.append(_flag(segment_id, code, detail, cum_m))
         # The intersection points were computed here from M1 and survived only inside the
         # flag's prose, so a stored plan could say "crosses a railway at 2.31 km" and could
         # not put a marker on it (scope 9). An area hazard - an NWS alert over a county -
@@ -556,7 +557,17 @@ def _alerts(route: Route, ctx: ScorerContext, day: date, result: ScorerResult, r
         code = "flood_warning" if alert.family == "flood" else "fire_weather_warning"
         record(ROUTE_SUMMARY_ID, code, f"{alert.event}: {alert.headline}")
 
-    record_coverage(result, source="nws_alerts", kind="warnings")
+    # A warning is issued for a zone, and the point that did not answer may be in another one.
+    # The answer stands, and does not speak for a warning an earlier pass was given.
+    partial = any(not site.answered for site in found.sites)
+    result.coverage.append(
+        CoverageEntry(
+            source="nws_alerts",
+            kind="warnings",
+            checked=True,
+            silent=("warnings",) if partial else (),
+        )
+    )
 
 
 score = hazards

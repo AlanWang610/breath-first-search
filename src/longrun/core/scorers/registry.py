@@ -25,7 +25,7 @@ from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Regrounded, ScorerResult
 from longrun.core.models.plan import Manifest, ToolCall
 from longrun.core.scorers.base import unavailable
-from longrun.core.scorers.kept import keep
+from longrun.core.scorers.kept import attributed, keep
 
 #: Scorer name -> module path. Scope 8.1 step 5's list, minus the ones whose milestone
 #: has not landed; each missing module is reported, never silently omitted.
@@ -139,8 +139,8 @@ def carry(result: ScorerResult, as_of: datetime, onto: SegmentMap | None = None)
     that moves the line renumbers every segment downstream of it - so a carried measurement
     whose id is merely *reused* is a measurement of different ground, presented as this
     one's. Where the map says the segmentation did not move, nothing here changes, which is
-    every refresh. Where it moved, every measurement, flag and waypoint is re-keyed or
-    dropped, and `Regrounded` records which.
+    every refresh. Where it moved, every measurement, flag and waypoint follows its ground to
+    wherever that is on the new line, or is dropped with it, and `Regrounded` records which.
 
     Dropped, never re-pointed. There is no rule by which the nearest surviving segment
     inherits a measurement: "close to where this was taken" is not "where this was taken",
@@ -151,43 +151,38 @@ def carry(result: ScorerResult, as_of: datetime, onto: SegmentMap | None = None)
         return carried
 
     kept_measurements = []
-    landed_on: set[str] = set()
     dropped = totals_dropped = 0
     for measurement in carried.measurements:
-        landed = onto.onto.get(measurement.segment_id)
+        landed = onto.measures.get(measurement.segment_id)
         if landed is not None:
-            # Two pieces of an old cut can land on one of a new one, and an id is said once.
-            if landed not in landed_on:
-                kept_measurements.append(measurement.model_copy(update={"segment_id": landed}))
-            landed_on.add(landed)
+            kept_measurements.append(measurement.model_copy(update={"segment_id": landed}))
+        elif measurement.segment_id in onto:
+            # On one line cut twice, two old pieces can be one new one, and an id is said once.
+            dropped += 0 if onto.same_line else 1
         elif onto.same_line:
             kept_measurements.append(measurement)
-        elif measurement.segment_id in onto:
-            dropped += 1
         else:
             totals_dropped += 1
 
     kept_flags = []
-    flags_dropped = 0
     for flag in carried.flags:
-        landed = onto.onto.get(flag.segment_id)
-        if landed is not None:
-            kept_flags.append(flag.model_copy(update={"segment_id": landed}))
-        elif onto.same_line:
-            kept_flags.append(flag)
-        else:
-            flags_dropped += 1
+        placed = onto.place(flag.segment_id, flag.span_m or _ROUTE_WIDE.get(flag.reason_code))
+        if placed is not None:
+            segment, span = placed
+            kept_flags.append(flag.model_copy(update={"segment_id": segment, "span_m": span}))
 
     # A waypoint carries no segment id - it is keyed on `cum_dist_m`, which is a distance
-    # along the line that was just edited. Kept only where the ground at that distance is
-    # ground this map matched, because that is exactly the condition under which the
-    # distance still points at the place the scorer found.
-    spans = onto.kept_spans
-    kept_waypoints = [w for w in carried.waypoints if _within(spans, w.cum_dist_m)]
+    # along the line that was just edited - so it is put at the new distance of the same place.
+    kept_waypoints = [
+        waypoint.model_copy(update={"cum_dist_m": at})
+        for waypoint in carried.waypoints
+        if (at := onto.along(waypoint.cum_dist_m)) is not None
+    ]
 
+    flags_dropped = len(carried.flags) - len(kept_flags)
+    dropped_waypoints = len(carried.waypoints) - len(kept_waypoints)
     carried.measurements = kept_measurements
     carried.flags = kept_flags
-    dropped_waypoints = len(carried.waypoints) - len(kept_waypoints)
     carried.waypoints = kept_waypoints
     carried.regrounded = Regrounded(
         measurements_kept=len(kept_measurements),
@@ -201,8 +196,12 @@ def carry(result: ScorerResult, as_of: datetime, onto: SegmentMap | None = None)
     return carried
 
 
-def _within(spans: Sequence[tuple[float, float]], distance_m: float) -> bool:
-    return any(start <= distance_m <= end for start, end in spans)
+#: Flags about the whole line that are put on its first segment. A plan stored before a flag
+#: could say what ground it is about has these as a claim about the first street alone.
+_ROUTE_WIDE: dict[str, tuple[float, float]] = dict.fromkeys(
+    ("dry_gap_above_hard_floor", "dry_gap_above_tolerance", "toilet_gap_above_tolerance"),
+    (0.0, float("inf")),
+)
 
 
 def load_scorer(module_path: str) -> Any | None:
@@ -402,7 +401,7 @@ def run_scorers(
             continue
         started = time.perf_counter()
         try:
-            fresh = _call(func, route, segments, ctx, etas, _prior(name, results))
+            fresh = attributed(_call(func, route, segments, ctx, etas, _prior(name, results)))
         except Exception as exc:  # a scorer must never take the whole plan down
             fresh = unavailable(name, f"scorer failed: {type(exc).__name__}: {exc}")
         results.append(settle(name, fresh))

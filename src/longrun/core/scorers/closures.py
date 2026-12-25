@@ -281,7 +281,11 @@ def closures(
         counts.setdefault(segment_id, {})
         code = "closed_to_pedestrians" if hard else "closure_nearby"
         counts[segment_id][code] = counts[segment_id].get(code, 0) + 1
-        result.flags.append(_flag(segment_id, feature, hard, offset_m))
+        # The ground this is about, so that an edit round it takes it off and one beside it
+        # does not: the works themselves, or as far as they are near enough to be flagged.
+        near = CLOSURE_BUFFER_M if offset_m <= CLOSURE_BUFFER_M else CLOSURE_BUFFER_M * 3
+        span = frame.beside(_coordinates(feature.geometry), near)
+        result.flags.append(_flag(segment_id, feature, hard, offset_m, span))
 
     return _summarise(result, segments, counts, jurisdictions=len(scan.jurisdictions), wide=wide)
 
@@ -321,6 +325,7 @@ def _note_jurisdiction_wide(
             reason_code="closure_jurisdiction_wide",
             detail=f"{detail} (all of {feature.jurisdiction or 'a jurisdiction crossed'}, "
             f"tier {feature.tier})",
+            sources=feature.sources,
         )
     )
     return True
@@ -336,7 +341,9 @@ def _eta_for(route: Route, etas: list[datetime] | None, cum_m: float) -> datetim
     return eta_at_distance(route, etas, cum_m) if etas else None
 
 
-def _flag(segment_id: str, feature: Feature, hard: bool, offset_m: float) -> Flag:
+def _flag(
+    segment_id: str, feature: Feature, hard: bool, offset_m: float, span: tuple[float, float]
+) -> Flag:
     detail = feature.detail or feature.category or "closure"
     where = f"{offset_m:.0f} m from the route"
     if hard:
@@ -348,6 +355,8 @@ def _flag(segment_id: str, feature: Feature, hard: bool, offset_m: float) -> Fla
             severity=1.0,
             reason_code="closed_to_pedestrians",
             detail=f"{detail} ({where}, tier {feature.tier})",
+            span_m=span,
+            sources=feature.sources,
         )
     return Flag(
         scorer=name,
@@ -359,6 +368,8 @@ def _flag(segment_id: str, feature: Feature, hard: bool, offset_m: float) -> Fla
         severity=round(SOFT_SEVERITY * feature.confidence, 3),
         reason_code="closure_nearby",
         detail=f"{detail} ({where}, tier {feature.tier})",
+        span_m=span,
+        sources=feature.sources,
     )
 
 

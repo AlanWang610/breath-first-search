@@ -37,7 +37,7 @@ from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import ScoreDelta
-from longrun.core.scorers.kept import renewed, scored, went_silent
+from longrun.core.scorers.kept import names_of, renewed, scored, went_silent
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.plan import Plan
@@ -335,11 +335,7 @@ def result_diff(before: Sequence[ScorerResult], after: Sequence[ScorerResult]) -
                 appeared=tuple(sorted(codes_after - codes_before)),
                 resolved=tuple(sorted(codes_before - codes_after)),
                 unscored=_UNSCORED[scored(was), renewed(now)],
-                silent=tuple(
-                    dict.fromkeys(e.jurisdiction or e.source for e in went_silent(was, now))
-                )
-                if was and now
-                else (),
+                silent=tuple(names_of(went_silent(was, now), was)) if was and now else (),
                 kept_from=now.carried_from if now and now.kept else None,
             )
         )

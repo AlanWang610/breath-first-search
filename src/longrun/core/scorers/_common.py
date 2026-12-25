@@ -105,6 +105,10 @@ def segment_tags(segment: Segment, by_way: dict[int, dict[str, Any]]) -> dict[st
     return by_way.get(int(segment.way_id))
 
 
+#: How finely `RouteFrame.beside` walks a route.
+_WALK_M = 5.0
+
+
 class RouteFrame:
     """The route in its own metric CRS: distance *along* it, and distance *to* it.
 
@@ -148,6 +152,29 @@ class RouteFrame:
         offset_m = self.line.distance(other)
         near_route, _ = nearest_points(self.line, other)
         return self.line.project(near_route) * self._scale, offset_m
+
+    def beside(self, coords: list[tuple[float, float]], within_m: float) -> tuple[float, float]:
+        """The stretch of the route that runs beside a path, around where it comes nearest.
+
+        Walked outwards from there, a few metres at a time, for as long as the path is no
+        further than `within_m`. The other pass of an out-and-back is as near and is not this
+        stretch, and it is not reached.
+        """
+        cum_m, _ = self.locate_path(coords)
+        xs, ys = self._to_local.transform([c[0] for c in coords], [c[1] for c in coords])
+        path = (
+            LineString(list(zip(xs, ys, strict=True))) if len(coords) > 1 else Point(xs[0], ys[0])
+        )
+
+        def edge(step: float) -> float:
+            at = cum_m
+            while 0.0 <= at + step <= self.length_m:
+                if self.line.interpolate((at + step) / self._scale).distance(path) > within_m:
+                    break
+                at += step
+            return at
+
+        return edge(-_WALK_M), edge(_WALK_M)
 
 
 def segment_at(segments: list[Segment], cum_m: float) -> Segment | None:

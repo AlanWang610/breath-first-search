@@ -268,6 +268,7 @@ def transit(
                     "finish_after_last_departure",
                     f"{_describe(stop)} is {distance:.0f} m from the finish but has no "
                     f"service at {when:%H:%M} on a {when:%A}",
+                    finish.cum_dist_m,
                 )
             )
         elif label == "finish" and not within:
@@ -276,6 +277,7 @@ def transit(
                     "finish_unserved",
                     f"nearest transit to the finish is {_describe(stop)}, "
                     f"{distance / 1000:.1f} km away",
+                    finish.cum_dist_m,
                 )
             )
         elif label == "start" and not within:
@@ -284,6 +286,7 @@ def transit(
                     "start_unserved",
                     f"nearest transit to the start is {_describe(stop)}, "
                     f"{distance / 1000:.1f} km away",
+                    start.cum_dist_m,
                 )
             )
 
@@ -316,7 +319,7 @@ def transit(
     return result
 
 
-def _flag(code: str, detail: str) -> Flag:
+def _flag(code: str, detail: str, at_m: float) -> Flag:
     return Flag(
         scorer=name,
         # A route-wide finding with no position: `arbitrate` gives an unrecognised segment
@@ -328,6 +331,8 @@ def _flag(code: str, detail: str) -> Flag:
         severity=SEVERITY_BY_CODE[code],
         reason_code=code,
         detail=detail,
+        # Which end it is about. A start that moved took its nearest stop with it.
+        span_m=(at_m, at_m),
     )
 
 

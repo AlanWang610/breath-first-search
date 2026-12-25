@@ -23,12 +23,14 @@ MCP tool are two callers of one function rather than two implementations of one 
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from bisect import bisect_left
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Any
 
 from longrun.core.geo.dem import sample_elevation
+from longrun.core.geo.unmoved import UNMOVED_M, Piece, unmoved_pieces, within
 from longrun.core.models.context import DEADLINE_REASON, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route
@@ -161,12 +163,6 @@ def _measured_at(stored: Plan) -> datetime:
     return datetime.combine(stored.request.date, stored.request.start_time or time.min)
 
 
-#: How far apart, in metres, two drawings of a line may be and still be the same line. Far
-#: under `diff.SAME_LINE_M`: the question here is not "is this the same street" but "are the
-#: stored measurements still about this ground", and the pavement across the road is not.
-UNMOVED_M = 2.0
-
-
 def line_moved(before: Route, after: Route) -> bool:
     """Whether `after` runs over different ground from `before`.
 
@@ -250,28 +246,75 @@ def _metrics(stored: Plan, built: Plan) -> dict[str, Any]:
     }
 
 
-def _still_failing(stored: Plan, built: Plan) -> VerifyReport | None:
-    """This pass's report, with the failures it could not look at again.
+def still_failing(stored: Plan, built: Plan) -> VerifyReport | None:
+    """This pass's report, with the failures it could not look at again (ADR 0090).
 
-    On one line, a check that failed and now has nothing to read has not been passed. One that
-    passed and has nothing to read is a skip: nobody checked it today.
+    A check that failed and now has nothing to read has not been passed, for as long as the
+    ground it failed on is on the line. One that passed and has nothing to read is a skip:
+    nobody checked it today.
     """
     if stored.verify is None or built.verify is None:
         return built.verify
     failed = {check.number: check for check in stored.verify.results if check.status == "failed"}
+    moved = stored.route.points != built.route.points
+    pieces = unmoved_pieces(stored.route, built.route) if moved else ()
     when = f"{_measured_at(stored):%Y-%m-%d %H:%M}"
 
     def settled(check: CheckResult) -> CheckResult:
         was = failed.get(check.number)
-        if check.status != "skipped" or was is None:
+        if was is None or not _unlooked(check, was, built):
             return check
-        said = was.detail or ""
+        left = _where_it_was(was, stored.route, built.route, pieces) if moved else was
+        if left is None:
+            return check
+        said = left.detail or ""
         if "not checked again" not in said:
             why = f"failed for {when} and not checked again: {check.detail or 'no answer'}"
             said = f"{said}; {why}" if said else why
-        return was.model_copy(update={"detail": said})
+        return left.model_copy(update={"detail": said})
 
     return VerifyReport(results=[settled(check) for check in built.verify.results])
+
+
+def _unlooked(check: CheckResult, was: CheckResult, built: Plan) -> bool:
+    """Whether this pass had nothing to run a check on. No heights at all have no spike in them,
+    which `elevation_sane` takes for a pass."""
+    blank = check.number == 4 and all(point.ele_m is None for point in built.route.points)
+    return check.status == "skipped" or (check.status == "passed" and blank)
+
+
+def _where_it_was(
+    was: CheckResult, before: Route, after: Route, pieces: Sequence[Piece]
+) -> CheckResult | None:
+    """A failure over points of `before`, as the points of `after` it is still about.
+
+    `None` when the line has left all of them, and for the checks that fail on a scorer's flags:
+    those flags have been carried already, and the check has read what is left of them.
+    """
+    if was.name not in ("on_network", "elevation_sane"):
+        return None
+    if not was.points:
+        # Stored before a failure said which points. It holds while any of the old line does.
+        return was if pieces else None
+    cum = [point.cum_dist_m for point in after.points]
+    points, offenders = [], []
+    for old, offender in zip(was.points, was.offenders, strict=False):
+        at = before.points[old].cum_dist_m
+        if left := within(pieces, (at, at)):
+            new = min(bisect_left(cum, left[0][0] - 0.5), len(cum) - 1)
+            points.append(new)
+            offenders.append(offender.replace(f"point {old}", f"point {new}", 1))
+    return was.model_copy(update={"points": points, "offenders": offenders}) if points else None
+
+
+def standing(stored: Plan) -> dict[str, Any]:
+    """What `score_once` needs to keep of `stored` whatever it cannot measure again."""
+    return {
+        "carried": stored.results,
+        "carried_as_of": _measured_at(stored),
+        "carried_route": stored.route,
+        "carried_segments": stored.segments,
+    }
 
 
 def rescore_plan(
@@ -300,7 +343,9 @@ def rescore_plan(
     **What cannot be measured again is kept** (ADR 0090). On ground that has not moved, a scorer
     with no data, no answer or no time leaves its stored result standing, marked with the start
     it was measured for and why it was not renewed, and a check that failed stays failed. On
-    ground that has moved there is nothing to keep, and it is not checked.
+    ground that has moved there is nothing to keep, and it is not checked. Which is which is
+    asked of the ground itself (`geo.unmoved`), so an edit to the middle of a route leaves both
+    its ends as they were.
 
     A caller wanting to report the widening should call `closure()` itself first -
     `run_scorers` refuses an unclosed set rather than expanding one quietly.
@@ -326,7 +371,6 @@ def rescore_plan(
     if only is None:
         only = set(SCORERS) if edited else rescore_set()
     wanted = closure(only)
-    as_of = _measured_at(stored)
     request = stored.request.model_copy(
         update={
             "date": start_at.date(),
@@ -360,14 +404,11 @@ def rescore_plan(
         start_at=start_at,
         manifest=manifest,
         only=wanted,
-        carried=stored.results,
-        carried_as_of=as_of,
         # The stored plan's own line and its own cut of it. A refresh keeps both, so
         # `map_segments` finds them unchanged and every carried result keeps every
         # measurement it had, whether or not the ways answer today. An edit moves them, and
         # that is the case the map exists for.
-        carried_route=stored.route,
-        carried_segments=stored.segments,
+        **standing(stored),
         # Terrain does not change between Tuesday and Friday, and reading a DEM this machine
         # may not have would overwrite the stored profile with nulls. See M10.4.
         #
@@ -404,7 +445,7 @@ def rescore_plan(
             "observations": [] if edited else list(stored.observations),
             "metrics": built.metrics if edited else _metrics(stored, built),
             "status": stored.status,
-            "verify": built.verify if edited else _still_failing(stored, built),
+            "verify": still_failing(stored, built),
         }
     )
 
@@ -479,5 +520,7 @@ __all__ = [
     "affected_scorers",
     "line_moved",
     "rescore_plan",
+    "standing",
+    "still_failing",
     "unreached",
 ]

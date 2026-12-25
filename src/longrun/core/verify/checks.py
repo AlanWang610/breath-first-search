@@ -12,7 +12,7 @@ false assurance scope 3.6 exists to prevent.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import datetime
 from math import ceil, isfinite
 from pathlib import Path
@@ -57,6 +57,7 @@ def _result(
     name: str,
     offenders: list[str],
     detail: str | None = None,
+    points: Sequence[int] = (),
 ) -> CheckResult:
     return CheckResult(
         number=number,
@@ -64,6 +65,7 @@ def _result(
         status="failed" if offenders else "passed",
         offenders=offenders,
         detail=detail,
+        points=list(points),
     )
 
 
@@ -182,12 +184,9 @@ def check_2_on_network(route: Route, snapped_distances_m: list[float] | None) ->
     """Every trackpoint within 15 m of a routable way with foot != no."""
     if snapped_distances_m is None:
         return _skip(2, "on_network", "no map-matching result available")
-    offenders = [
-        f"point {i} is {d:.0f} m from the nearest routable way"
-        for i, d in enumerate(snapped_distances_m)
-        if d > MAX_SNAP_DISTANCE_M
-    ]
-    return _result(2, "on_network", offenders)
+    far = {i: d for i, d in enumerate(snapped_distances_m) if d > MAX_SNAP_DISTANCE_M}
+    offenders = [f"point {i} is {d:.0f} m from the nearest routable way" for i, d in far.items()]
+    return _result(2, "on_network", offenders, points=list(far))
 
 
 def check_3_no_gaps(route: Route) -> CheckResult:
@@ -205,7 +204,7 @@ def check_4_elevation_sane(elevations: list[float | None] | None) -> CheckResult
     """Elevation consistent with the DEM: no interpolation artifacts, no spikes."""
     if elevations is None:
         return _skip(4, "elevation_sane", "no elevation sampled")
-    offenders = []
+    offenders, spikes = [], []
     for i in range(1, len(elevations) - 1):
         prev, cur, nxt = elevations[i - 1], elevations[i], elevations[i + 1]
         if prev is None or cur is None or nxt is None:
@@ -216,7 +215,8 @@ def check_4_elevation_sane(elevations: list[float | None] | None) -> CheckResult
             and abs(nxt - prev) < SPIKE_THRESHOLD_M
         ):
             offenders.append(f"elevation spike at point {i}: {cur:.0f} m")
-    return _result(4, "elevation_sane", offenders)
+            spikes.append(i)
+    return _result(4, "elevation_sane", offenders, points=spikes)
 
 
 def check_5_no_illegal_ways(legality_offenders: list[str] | None) -> CheckResult:

@@ -8,7 +8,8 @@ carried results by scorer name alone.
 
 These tests are about the two ways that goes wrong and the one way it does not:
 
-* the ids shift, and a carried measurement follows its **ground** or is dropped;
+* the ids shift, and a carried measurement follows its **ground**, wherever along the new line
+  that now is, or is dropped (ADR 0090: ground that slid has not moved);
 * the ids *do not* shift - an equal-length replacement in the middle leaves every distance
   downstream untouched - and a span match alone would silently re-point the replaced
   stretch, so the ground is checked as well;
@@ -23,7 +24,7 @@ import pytest
 
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.geo.segments import map_segments, segment_route
-from longrun.core.models.geometry import Route, RoutePoint
+from longrun.core.models.geometry import Route, RoutePoint, Segment
 from longrun.core.models.measurement import (
     Flag,
     FlagKind,
@@ -139,9 +140,20 @@ def _detoured() -> Route:
     return _measured(coords[:10] + bulge + coords[15:])
 
 
-def test_a_segment_before_the_edit_keeps_its_ground_and_a_segment_after_it_is_lost() -> None:
-    """Both halves in one assertion, because either alone permits the bug: a map that kept
-    nothing is useless, and one that kept everything is the bug."""
+def _midpoint(route: Route, segment: Segment) -> tuple[float, float]:
+    """The place halfway along a segment, as a coordinate."""
+    along = (segment.cum_start_m + segment.cum_end_m) / 2.0
+    points = route.points
+    after = next(i for i, p in enumerate(points) if p.cum_dist_m >= along)
+    a, b = points[max(after - 1, 0)], points[after]
+    part = (along - a.cum_dist_m) / max(b.cum_dist_m - a.cum_dist_m, 1e-9)
+    return a.lat + (b.lat - a.lat) * part, a.lon + (b.lon - a.lon) * part
+
+
+def test_a_segment_either_side_of_the_edit_keeps_its_ground_and_one_under_it_is_lost() -> None:
+    """Both halves in one test, because either alone permits the bug: a map that kept nothing
+    is useless, and one that kept everything is the bug. The tail is at other distances and
+    under other ids, and it is the same streets."""
     old_route = _measured(_east())
     new_route = _detoured()
     old, new = segment_route(old_route), segment_route(new_route)
@@ -149,15 +161,19 @@ def test_a_segment_before_the_edit_keeps_its_ground_and_a_segment_after_it_is_lo
     onto = map_segments(old_route, old, new_route, new)
 
     assert onto.moved is True
-    assert onto.onto, "the stretch before the edit is untouched and must survive"
-    assert onto.lost, "the stretch after it moved down the route and must not"
-    # Everything kept is at the same distance in both segmentations, which is the claim.
-    by_id = {segment.id: segment for segment in new}
-    for old_segment in old:
-        landed = onto.onto.get(old_segment.id)
-        if landed is None:
-            continue
-        assert abs(by_id[landed].cum_start_m - old_segment.cum_start_m) < 1.0
+    assert onto.lost, "the stretch under the detour is gone"
+    assert old[0].id in onto.onto and old[-1].id in onto.onto
+    assert onto.onto[old[-1].id] == new[-1].id
+    # What a measurement lands on is ground it was measured on, which is the claim.
+    assert onto.measures
+    was, now = {s.id: s for s in old}, {s.id: s for s in new}
+    edited = (old_route.points[9].lon, old_route.points[15].lon)
+    for source, target in onto.measures.items():
+        lat, lon = _midpoint(new_route, now[target])
+        assert lat == pytest.approx(BASE_LAT), "never on the detour"
+        assert not edited[0] < lon < edited[1]
+        ends = (old_route.points[was[source].start_idx], old_route.points[was[source].end_idx])
+        assert ends[0].lon - 1e-6 <= lon <= ends[1].lon + 1e-6
 
 
 def test_a_carried_measurement_is_dropped_rather_than_left_pointing_at_new_ground() -> None:
@@ -183,13 +199,13 @@ def test_a_carried_measurement_is_dropped_rather_than_left_pointing_at_new_groun
     assert kept <= {segment.id for segment in new}
 
 
-def test_a_flag_follows_its_measurement_and_is_dropped_with_it() -> None:
+def test_a_flag_follows_its_ground_and_is_dropped_with_it() -> None:
     """A flag names a segment too, and a flag on the wrong segment is the same lie in the
     tier that decides whether a route is safe."""
     old_route = _measured(_east())
     new_route = _detoured()
     old, new = segment_route(old_route), segment_route(new_route)
-    gone = old[-1].id
+    under = next(s.id for s in old if s.start_idx <= 12 < s.end_idx)
     stored = ScorerResult(
         name="segment_hostility",
         flags=[
@@ -201,13 +217,13 @@ def test_a_flag_follows_its_measurement_and_is_dropped_with_it() -> None:
                 severity=0.5,
                 reason_code="lts_above_tolerance",
             )
-            for name in (old[0].id, gone)
+            for name in (old[0].id, under, old[-1].id)
         ],
     )
 
     carried = carry(stored, MEASURED_AT, map_segments(old_route, old, new_route, new))
 
-    assert [f.segment_id for f in carried.flags] == [old[0].id]
+    assert [f.segment_id for f in carried.flags] == [old[0].id, new[-1].id]
     assert carried.regrounded is not None
     assert carried.regrounded.flags_dropped == 1
 
@@ -235,11 +251,11 @@ def test_a_route_total_is_dropped_because_the_route_is_what_changed() -> None:
     assert carried.regrounded.measurements_dropped == 0, "a route total is not a lost segment"
 
 
-def test_a_waypoint_past_the_edit_does_not_keep_its_kilometre_mark() -> None:
+def test_a_waypoint_past_the_edit_gets_the_new_kilometre_mark_and_one_under_it_goes() -> None:
     """A `PlanWaypoint` carries no segment id - it is keyed on `cum_dist_m`, a distance along
     the line that was just edited. A fountain at 1.6 km on the old route is at some other
     distance on the new one, and a course point placed from the old number is in the wrong
-    place."""
+    place. It is still beside the route, so it is moved and not dropped."""
     old_route = _measured(_east())
     new_route = _detoured()
     old, new = segment_route(old_route), segment_route(new_route)
@@ -254,6 +270,13 @@ def test_a_waypoint_past_the_edit_does_not_keep_its_kilometre_mark() -> None:
                 scorer="services_along",
             ),
             PlanWaypoint(
+                position={"lat": BASE_LAT, "lon": BASE_LON + 12 * STEP_DEG},
+                kind="water",
+                label="under the detour",
+                cum_dist_m=old_route.points[12].cum_dist_m,
+                scorer="services_along",
+            ),
+            PlanWaypoint(
                 position={"lat": BASE_LAT, "lon": BASE_LON + 18 * STEP_DEG},
                 kind="water",
                 label="past the detour",
@@ -265,7 +288,9 @@ def test_a_waypoint_past_the_edit_does_not_keep_its_kilometre_mark() -> None:
 
     carried = carry(stored, MEASURED_AT, map_segments(old_route, old, new_route, new))
 
-    assert [w.label for w in carried.waypoints] == ["near the start"]
+    assert [w.label for w in carried.waypoints] == ["near the start", "past the detour"]
+    assert carried.waypoints[0].cum_dist_m == 50.0
+    assert carried.waypoints[1].cum_dist_m == pytest.approx(new_route.length_m - 50.0, abs=1.0)
     assert carried.regrounded is not None
     assert carried.regrounded.waypoints_dropped == 1
 
@@ -309,7 +334,11 @@ def test_an_equal_length_replacement_in_the_middle_loses_only_the_middle() -> No
     assert onto.onto, "the head and the tail did not move"
     assert onto.lost, "the replaced middle did"
     displaced = {s.id for s in old if s.start_idx in range(8, 13) or s.end_idx in range(8, 13)}
-    assert set(onto.lost) == displaced
+    # No measurement of a segment the replacement touched is still a measurement of it...
+    assert {s.id for s in old} - set(onto.measures) == displaced
+    # ...and the two that are only partly replaced still have a street for a flag to be on.
+    assert set(onto.lost) < displaced
+    assert displaced - set(onto.lost) == {min(displaced), max(displaced)}
 
 
 # --- and the refusal ----------------------------------------------------------

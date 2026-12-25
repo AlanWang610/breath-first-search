@@ -63,11 +63,20 @@ def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str
     result = next((r for r in results if r.name == scorer), None)
     if result is None:
         return []
-    return [
+    unanswered = [
         (entry.jurisdiction or entry.source) + (" (read only at tier 4)" if entry.checked else "")
         for entry in result.coverage
         if entry.kind == kind and (not entry.checked or entry.tier == 4)
     ]
+    # And a feed that answered an earlier pass and not this one, where another feed answered
+    # for the same place: that one's word is not this one's.
+    quiet = [entry for entry in result.unrenewed if entry.kind == kind]
+    unanswered += [
+        f"{', '.join(entry.heard)} in {entry.jurisdiction or 'one place'}"
+        for entry in quiet
+        if entry.jurisdiction not in unanswered
+    ]
+    return unanswered
 
 
 def gpx_verify(

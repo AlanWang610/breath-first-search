@@ -65,6 +65,9 @@ class Feature(BaseModel):
     #: What the publisher calls the thing - a gate, a road - where it says. Used to match a
     #: survey to a way and to group a gate's rules; never shown as the record's identity.
     name: str | None = None
+    #: Every adapter this record came from, set by the registry that asked them and never by
+    #: an adapter. Two, when an aggregator republishes what a state also publishes.
+    sources: tuple[str, ...] = ()
 
     @field_validator("start", "end", mode="after")
     @classmethod
@@ -172,6 +175,16 @@ class Attempt(BaseModel):
     reason: str | None = None
 
 
+#: The name an `Attempt` at reading a page has. One reader for every jurisdiction.
+EXTRACTION = "extraction"
+
+
+def source_name(adapter: str, jurisdiction: str) -> str:
+    """An adapter as a source: by its name, except that reading one place's page is not
+    reading another's."""
+    return f"{EXTRACTION}:{jurisdiction}" if adapter == EXTRACTION else adapter
+
+
 def render_attempts(attempts: tuple[Attempt, ...], *, checked: bool) -> str | None:
     """The one sentence a coverage entry carries about everything that did not answer.
 
@@ -235,6 +248,16 @@ class JurisdictionAnswer(BaseModel):
     #: key from a failed feed without parsing the sentence.
     attempts: tuple[Attempt, ...] = ()
 
+    def asked(self, answered: bool) -> tuple[str, ...]:
+        """The adapters that answered, or those that did not, as a flag's `sources` name them."""
+        return tuple(
+            dict.fromkeys(
+                source_name(a.adapter, self.jurisdiction)
+                for a in self.attempts
+                if (a.outcome == "answered") is answered
+            )
+        )
+
     def label(self) -> str:
         """How this jurisdiction is named in the plan sheet.
 
@@ -258,6 +281,8 @@ class JurisdictionAnswer(BaseModel):
             vintage=self.vintage,
             covered_by=self.covered_by,
             providers=self.providers,
+            answered=self.asked(True),
+            silent=self.asked(False),
         )
 
 

@@ -24,14 +24,35 @@ flags and failed checks**, marked with when they were measured and why they were
 any door and an alternative all pass through the one place.
 
 * **Nothing answered.** The stored result stands whole, with `carried_from` and `not_renewed`.
-* **One source of several did not.** The new result stands, and what only that source could
-  have said is added to it: each such flag has `measured_for`. A flag whose source is not known
-  to the table is kept when any source is silent.
+* **One source of several did not.** The new result stands, and the flags that source raised
+  are added to it, each with `measured_for`. See "Whose silence it is".
 * **It answered.** The new result stands alone. An old flag goes when something has looked and
   not found it, and never because nobody looked.
 
 **Ground that moved with no new score is not checked.** Nothing is brought across to it, and
 the check that reads it is skipped with that reason. It is never passed.
+
+**Not moved is a question about the ground** (`geo/unmoved.py`): the new line runs over the old
+one, in the same direction, within two metres. Not where either is cut into segments, which
+another ways layer changes, and not how far along it is, which an edit nearer the start changes.
+A flag records the stretch it is about in `span_m` and goes to whichever segment has it now.
+
+## Whose silence it is
+
+Every flag names what raised it in `sources`, and every coverage entry names who `answered` and
+who was `silent`. **A flag goes when what raised it has answered and no longer says it.** Asked
+of the jurisdiction, which has several feeds, it was wrong both ways: a state's feed cleared a
+closure only the city publishes, and one agency's silence held a closure another said was over.
+
+* An adapter is known by its name, and a page read by the model by its jurisdiction too. A layer
+  or a forecast is known by the question, which has one answer whichever service gives it.
+* A record two feeds publish names both, and goes when both have dropped it.
+* **A lookup of whose ground this is that failed is silence from every agency it would have
+  named.** They were not asked, and not because they had nothing to do with the line.
+* Check 6 cannot pass while a feed that answered before is silent, whether or not it had
+  flagged anything.
+* A plan stored before this names neither. A feed that fails now, and that the old answer does
+  not name among its failures, may have raised any of that place's flags, so they all stay.
 
 **An old answer can fail a check and cannot pass one.** A motorway on an unmoved line is still
 there. A road that was open last month has not been seen open for this one. A check that failed
@@ -60,11 +81,20 @@ is free, where a missing layer will be missing next time too.
 ## Consequences
 
 A flag can outlive the thing it was about, for as long as nothing answers. A closure that ended
-stays on the sheet with its date until a feed says otherwise, and when one of several agencies
-is silent every old closure the new pass did not repeat is kept. That is the side to be wrong on.
+stays on the sheet with its date until the feed that published it says otherwise. That is the
+side to be wrong on, and there are places where it shows:
+
+* A flag raised by a lower tier stays while a better tier answers in its place, since nobody
+  asked the lower one again.
+* In a plan stored before `span_m`, a stretch of several segments is known by its first. An edit
+  that replaces only that one takes the flag with it.
+* A line turned round keeps nothing. The side of the road, the hours and the light all differ.
 
 Arrivals at kept places are worked out for the new start. Anything the old text said about
 being open is marked with the start it was true for.
 
 `Flag.measured_for`, `ScorerResult.not_renewed` and `ScorerResult.unrenewed` are new in
 `plan.json`, and absent in a first pass, so a stored plan reads as it did and no golden moved.
+`Flag.sources`, `Flag.span_m`, `CoverageEntry.answered` and `CoverageEntry.silent` are written
+by every pass. `tests/unit/test_kept_sources.py` asks the rule as a property: every combination
+of silent sources, over a line edited at its start, its middle, its end and not at all.

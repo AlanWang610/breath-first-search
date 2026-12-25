@@ -254,13 +254,14 @@ def _flag_gaps(
     toilet_soft: float,
     wbgt: float | None,
 ) -> None:
-    """One flag per exceeded gap, on the segment the gap starts in.
+    """One flag per exceeded gap, on the first segment and about the whole line.
 
     Scope 8.4 puts the dry gap in the physiological tier — the same tier as heat, and for
     the same reason.
     """
     if not segments:
         return
+    whole = (0.0, segments[-1].cum_end_m)
     heat_note = f" (thresholds scaled for WBGT {wbgt:.1f} C)" if wbgt else ""
 
     if gaps["water"] > water_soft:
@@ -277,6 +278,7 @@ def _flag_gaps(
                     f"{gaps['water']:.0f} min without open water against "
                     f"{water_soft:.0f} min{heat_note}"
                 ),
+                span_m=whole,
             )
         )
     if gaps["toilet"] > toilet_soft:
@@ -289,6 +291,7 @@ def _flag_gaps(
                 severity=min(gaps["toilet"] / max(toilet_soft * 2.0, 1.0), 1.0),
                 reason_code="toilet_gap_above_tolerance",
                 detail=f"{gaps['toilet']:.0f} min without an open toilet",
+                span_m=whole,
             )
         )
 

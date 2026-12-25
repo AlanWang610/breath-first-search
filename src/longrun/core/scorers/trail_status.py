@@ -166,6 +166,8 @@ def trail_status(
                         else f"({offset_m:.0f} m from the route, tier {feature.tier})"
                     )
                 ),
+                span_m=_ground(feature, frame, scan, cum_m),
+                sources=feature.sources,
             )
         )
 
@@ -190,6 +192,17 @@ def _place(
         return (entries[0] if entries else 0.0), 0.0
     cum_m, offset_m = frame.locate_path(coords)
     return (cum_m, offset_m) if offset_m <= ALERT_REACH_M else None
+
+
+def _ground(
+    feature: Feature, frame: RouteFrame, scan: JurisdictionScan, cum_m: float
+) -> tuple[float, float]:
+    """The stretch an alert is about: beside what it names, or all of the agency's ground."""
+    coords = _coordinates(feature.geometry)
+    if coords:
+        return frame.beside(coords, ALERT_REACH_M)
+    runs = scan.spans.get(feature.jurisdiction or "", ())
+    return (cum_m, max((end for _, end in runs), default=cum_m))
 
 
 def _summarise(
