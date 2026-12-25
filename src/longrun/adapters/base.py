@@ -207,12 +207,12 @@ def describe(exc: BaseException) -> str:
     fact to a reader, and including the args hash makes them two strings that cannot be
     deduplicated. `forecast.py` settled this and the wording is deliberately identical.
     """
-    from longrun.core.data.cache import CacheMiss
+    from longrun.core.data.cache import CacheMiss, said_of_miss
     from longrun.core.data.outage import ServiceDown
     from longrun.core.models.context import BudgetExceeded, DeadlineExceeded
 
     if isinstance(exc, CacheMiss):
-        return "not in the cassette"
+        return said_of_miss(exc)
     if isinstance(exc, DeadlineExceeded):
         # Said as it is (M18): "API call budget exhausted" for a plan that ran out of time
         # sent the reader looking for a call count that was nowhere near its limit.

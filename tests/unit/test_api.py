@@ -363,6 +363,9 @@ def test_a_submissions_vector_is_the_one_its_plan_is_drawn_with_and_says_so(
     )
     monkeypatch.setenv("LONGRUN_FIXTURES", str(tmp_path / "empty"))
     monkeypatch.setenv("LONGRUN_OFFLINE", "1")
+    # Offline is only to keep the scorers off the network. Over a runner's own cache it would
+    # refuse a plan that was never made there (ADR 0116), so this one is a recording.
+    monkeypatch.setattr("longrun.runtime.is_dated", lambda *args: False)
 
     submission = PlanSubmission(
         start="37.7955,-122.3937",

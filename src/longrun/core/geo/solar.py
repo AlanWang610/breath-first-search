@@ -99,6 +99,11 @@ class ClearSky:
     dhi: NDArray[np.float64]
 
 
+#: The sun this far up casts a shadow shorter than the runner. It is the usual rule for when sun
+#: is strong, and it needs no forecast (ADR 0115).
+HIGH_SUN_DEG = 45.0
+
+
 def utc_offset_from_longitude(lon: float) -> float:
     """Mean-solar-time offset for a longitude, in hours.
 

@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, fetch
+from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, fetch, said_of_miss
 from longrun.core.data.outage import MAX_SILENCES, ask, within
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
@@ -356,7 +356,7 @@ def _producer(ctx: ScorerContext, call: Callable[[], Any]) -> Callable[[], Any]:
 def _describe(exc: Exception) -> str:
     """A short cause for a coverage line. No cache key: see `forecast._describe`."""
     if isinstance(exc, CacheMiss):
-        return "not in the cassette"
+        return said_of_miss(exc)
     if isinstance(exc, BudgetExceeded):
         return "external API budget exhausted for this plan"
     return f"{type(exc).__name__}: {exc}"

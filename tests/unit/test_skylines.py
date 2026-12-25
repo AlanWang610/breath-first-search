@@ -218,6 +218,29 @@ def test_shade_stops_in_time_and_says_what_it_did_not_measure(
     assert len(casts) == again
 
 
+def test_a_plan_made_again_leaves_the_shade_the_first_had_no_time_for(
+    tmp_path: Path, opened: Any, casts: list[int]
+) -> None:
+    """With all the time there is, and with that ground worked out by another plan since."""
+    from longrun.core.data.replay import Tape
+
+    _dem(tmp_path, bump_m=40.0, width_deg=0.5)
+    route, late, kept = _route(points=900), _late(0.5), tmp_path / "skylines.sqlite"
+    late.tape = Tape()
+    first = corridor_horizons(route, opened(late, SkylineStore(kept, TODAY)))
+    assert first.uncast.any() and first.settings.rung != "full"
+    whole = corridor_horizons(
+        route, opened(Budget(), SkylineStore(kept, TODAY)), settings=first.settings
+    )
+    assert not whole.uncast.any()
+    again = corridor_horizons(
+        route, opened(Budget(tape=Tape(late.tape.to_keep())), SkylineStore(kept, TODAY))
+    )
+    assert again.settings == first.settings
+    assert np.array_equal(again.uncast, first.uncast)
+    assert np.array_equal(again.horizons, first.horizons)
+
+
 def test_a_plan_with_time_casts_every_tile(tmp_path: Path, opened: Any) -> None:
     _dem(tmp_path)
     assert not corridor_horizons(_route(), opened(Budget(latency_budget_s=600.0))).uncast.any()

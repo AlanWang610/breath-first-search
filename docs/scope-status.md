@@ -147,7 +147,7 @@ refresh the scope sets.
 | GTFS, weekly | met | the Ozarks have none to load. Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
 | DEM, canopy | met | staged by region (ADR 0089); LIVE: gain on every sheet, canopy checked |
 | Sky view factor tiles | changed | ADR 0005; kept as skylines per point |
-| Weather, air, closures cache | met | forecasts, AirNow and closures in SF's manifest: 173 calls |
+| Weather, air, closures cache | met | forecasts, AirNow and closures in SF's manifest: 173 calls. The same command with `--offline` makes the same plan from its cache with no request, also where the first ran out of time (30 and 48 km in San Francisco), and says first how old its answers are; or it fails and says what is missing or has changed (ADR 0116) |
 | Profile, notes, curves, roads, habits | met | EDIT and HIST |
 | Strava heatmap | changed | Strava is out |
 
@@ -182,7 +182,7 @@ refresh the scope sets.
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
 | 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT |
 | 6.4 Locks and pins | met | FIX, EDIT |
-| 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090) |
+| 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114) |
 | 6.4 The ray-cast coarsens before time runs out | test | `test_raycast.py`. No run of 20 to 100 km needed it: shade took 11 to 37 s (ADR 0090) |
 | 6.4 Snapshot pins | met | SF's manifest: OSM date, feed versions, graph |
 | 6.4 No route names the pair that failed | met | Boston to a harbour island: names the two points and why |
@@ -207,7 +207,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.2 `crossings` | test | `test_crossings_by_place`: by which side of the road the route is on, so one it also runs along counts. At a signal on a followed stretch only if the sheet, the cue sheet and the course files say which, and it is on that road (ADR 0111) |
 | 7.2 `stop_density` | met | MCP |
 | 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person |
-| 7.2 `cue_sheet` | met | MCP: 47 turns, 41 ambiguous, on the BOS course |
+| 7.2 `cue_sheet` | met | MCP: 47 turns, 41 ambiguous, on the BOS course. A plan with no turns has a warning (ADR 0114) |
 | 7.3 `pacing_model` | met | MCP |
 | 7.4 `sun_exposure` | met | MCP; footprints, heights and canopy |
 | 7.4 `heat_stress` | met | MCP; WBGT from sun, wind and humidity (ADR 0074) |
@@ -224,7 +224,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible. LIVE: next departures at each |
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router |
 | 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |
-| 7.7 `start_time_optimizer(gpx, date, window)` | met | MCP (new here: it took no window); in a plan with `--start-window` |
+| 7.7 `start_time_optimizer(gpx, date, window)` | met | MCP (new here: it took no window); in a plan with `--start-window`. With no forecast the sun and the dark choose the hour, and the reason says so: 05:30 and not 10:00 for 48 km in Portland in July (ADR 0115) |
 | 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via` |
 | 7.8 `route_diff` | met | MCP and CLI: "1.98-4.91 km (+310 m): crossings -1 soft; ..." |
 | 7.8 `distance_markers` | met | MCP: miles with times |

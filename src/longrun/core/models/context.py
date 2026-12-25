@@ -22,6 +22,7 @@ from longrun.core.preferences.standing import NOTHING_STANDING, Standing
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache, FeatureSource, LayerStore, RasterStore, Timetable
+    from longrun.core.data.replay import Tape
     from longrun.core.geo.skylines import SkylineStore
     from longrun.core.models.coverage import CoverageManifest
     from longrun.core.models.profile import PreferenceProfile
@@ -67,7 +68,7 @@ class DeadlineExceeded(BudgetExceeded):
 
 
 #: What a budget holds, beside its counts, that is about the line being scored.
-_OF_ONE_LINE = frozenset({"held_s", "reserve_s", "hung_until_s", "started_at"})
+_OF_ONE_LINE = frozenset({"held_s", "reserve_s", "reserve_calls", "hung_until_s", "started_at"})
 
 
 @dataclass
@@ -138,6 +139,9 @@ class Budget:
     #: Seconds kept back for writing the plan up while a detour is being scored: running out
     #: then loses a detour, and running out later loses the deadline (ADR 0090).
     reserve_s: float = 0.0
+    #: Calls kept back for the turns, which are asked for last and are what the runner steers by.
+    #: Nothing else may spend them (ADR 0114).
+    reserve_calls: int = 0
     #: Where this plan has already asked each provider, so a line that moves 200 m does not
     #: ask again for the weather 200 m away. `forecast.sites_for` owns it.
     asked_at: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
@@ -145,10 +149,17 @@ class Budget:
     #: failure is not cached, so every scorer that wanted the service would otherwise wait out
     #: its timeout again, and the plan's clock with it. `data.outage` owns it.
     silences: dict[str, tuple[int, str]] = field(default_factory=dict)
+    #: The days each service has said it holds, and the days it refused without saying. A refusal
+    #: is not cached either, and it is the same for every site. `data.reach` owns both.
+    days_held: dict[str, tuple[date, date]] = field(default_factory=dict)
+    days_refused: dict[tuple[str, date], str] = field(default_factory=dict)
     #: Seconds this plan has lost to requests that hung, and when the last one was given up
     #: (as `elapsed_s`), so that several waiting at once are counted once. `data.outage`'s too.
     hung_s: float = 0.0
     hung_until_s: float = 0.0
+    #: What this plan's clock decides, kept for the same plan offline, or what the plan being
+    #: followed there decided (`data.replay`). `None` where nobody will ask for it again.
+    tape: Tape | None = field(default=None, repr=False)
     #: Set when the budget is constructed, which is when the plan starts.
     started_at: float = field(default_factory=time.perf_counter, repr=False)
 
@@ -163,6 +174,12 @@ class Budget:
         if self.latency_budget_s is None:
             return math.inf
         return max(0.0, self.latency_budget_s - self.reserve_s - self.elapsed_s)
+
+    def decided[T](self, what: str, now: T) -> T:
+        """`now`, which the plan's clock or its counts gave; or, where a plan is being made again
+        offline, what they gave the first time. Every branch taken for time or calls asks here:
+        one that did not made another plan of the same answers (ADR 0116)."""
+        return now if self.tape is None else self.tape.decided(what, now)
 
     def restart(self) -> None:
         """Begin the clock and the counts again, for the next line scored in one context.
@@ -182,8 +199,13 @@ class Budget:
         if line not in self.degradation:
             self.degradation.append(line)
 
+    @property
+    def api_calls_left(self) -> int:
+        """Calls that may still be made, less those kept back for the turns."""
+        return max(0, self.api_calls_max - self.reserve_calls - self.api_calls_used)
+
     def spend_api_call(self, n: int = 1) -> None:
-        if self.api_calls_used + n > self.api_calls_max:
+        if n > self.api_calls_left:
             raise BudgetExceeded(f"external API budget exhausted ({self.api_calls_max} calls)")
         self.api_calls_used += n
 
@@ -248,16 +270,24 @@ class Budget:
         self.spot_checks_used += 1
         self.model_tokens_used += max(0, tokens)
 
-    def check_deadline(self) -> None:
+    def check_deadline(self, what: str | None = None) -> None:
         """Raise once the plan has outrun scope 6.4's latency target.
+
+        `what` names the work this stops, where a plan made again has to stop at the same place.
+        A producer inside `cache.fetch` names none: what it raises is kept there.
 
         Raised rather than degraded in place, for the reason `BudgetExceeded` gives: the
         caller picks the rung of the ladder to drop to, and records the choice.
         """
+        said = None
         if (left := self.remaining_s) is not None and left < 0:
-            raise DeadlineExceeded(
+            said = (
                 f"{DEADLINE_REASON} ({self.latency_budget_s:.0f} s); {self.elapsed_s:.0f} s elapsed"
             )
+        if what is not None:
+            said = self.decided(what, said)
+        if said is not None:
+            raise DeadlineExceeded(said)
 
 
 @dataclass
@@ -283,6 +313,9 @@ class ScorerContext:
     #: The moment of it, with its zone: how old an answer nobody can renew has become, and what
     #: day it is at the route, which `made_on` need not be (that is the machine's).
     made_at: datetime | None = None
+    #: The moment a plan is made again offline, when `made_at` is the moment it was first made. An
+    #: answer that can clear a run is as old as it is now, and not as it was then (ADR 0110).
+    again_at: datetime | None = None
     #: Hours **from** UTC, in `datetime.utcoffset`'s sense: -7 for Pacific Daylight Time.
     #: Subtracted from a naive plan time to reach UTC, never added - this said "hours to
     #: add ... to get UTC" until ADR 0045, which is the opposite sign from every reader of it
@@ -328,3 +361,12 @@ class ScorerContext:
     #: beside the profile (ADR 0071). Read from disk by `runtime.open_context`; empty here,
     #: so a scorer never has to ask whether it was given one.
     standing: Standing = NOTHING_STANDING
+
+    @property
+    def from_own_cache(self) -> bool:
+        """Offline on what earlier plans of the runner's were told, and not on a recording.
+
+        A recording that lacks an answer has to be made again, loudly. This one lacks what no plan
+        asked, or what the service did not answer then either.
+        """
+        return self.cache.offline and self.made_on is not None

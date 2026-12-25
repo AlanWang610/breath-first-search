@@ -61,3 +61,9 @@ The window's table still ranks nothing. No golden moves for this, because none s
 ## Revisit when
 
 A runner's feedback says the order is wrong for them. The order is a policy and is one tuple.
+
+## Addendum, 2026-12-25: past the end of the forecast the sun decides
+
+An axis with no data still ties, but where no hour has a temperature the sun now stands in for heat,
+ahead of the open shops, and the reason says so
+([ADR 0115](0115-with-no-forecast-the-hour-is-chosen-by-the-sun.md)).

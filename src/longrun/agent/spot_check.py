@@ -146,7 +146,7 @@ def _check(
         if looked >= ctx.budget.spot_checks_max:
             break
         try:
-            ctx.budget.check_deadline()
+            ctx.budget.check_deadline("photo")
             lat, lon = _viewpoint(route, segment)
             tile = fetch_tile(
                 USGS_NAIP, lat, lon, USGS_NAIP.maxzoom, cache=ctx.cache, budget=ctx.budget

@@ -20,6 +20,7 @@ from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
 from typing import Any, cast
 
+from longrun.core.data.offline import dated, given_when
 from longrun.core.geo.segments import SegmentMap, map_segments
 from longrun.core.geo.unmoved import Ground
 from longrun.core.models.context import BudgetExceeded, ScorerContext
@@ -420,7 +421,7 @@ def run_scorers(
             continue
         if exhausted is None:
             try:
-                ctx.budget.check_deadline()
+                ctx.budget.check_deadline("scoring")
             except BudgetExceeded as exc:
                 exhausted = str(exc)
                 if manifest is not None:
@@ -453,9 +454,11 @@ def run_scorers(
     for name, reason in NOT_YET_IMPLEMENTED.items():
         results.append(unavailable(name, reason))
 
+    # Every answer of the plan so far, and not one scorer's: adapters are asked once for all.
+    given = given_when(ctx)
     for result in results:
         for entry in said.get(result.name, result.coverage):
-            ctx.coverage.record(entry)
+            ctx.coverage.record(dated(entry, given) if result.name in said else entry)
     return results
 
 

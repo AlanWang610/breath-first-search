@@ -128,9 +128,9 @@ def patient_deadline() -> Iterator[None]:
     """
     real = Budget.check_deadline
 
-    def check(self: Budget) -> None:
+    def check(self: Budget, what: str | None = None) -> None:
         if self.elapsed_s > GOLDEN_LATENCY_BUDGET_S:
-            real(self)
+            real(self, what)
 
     # The loop and the ray-cast ladder ask how much time is *left*, and both change a plan
     # by the answer. A replay's speed is the machine's, so here there is always plenty.

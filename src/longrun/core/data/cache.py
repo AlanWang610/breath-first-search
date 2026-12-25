@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from longrun.core.data.base import Cache
+    from longrun.core.data.replay import Tape
     from longrun.core.models.plan import ToolCall  # pragma: no cover
 
 #: Set to 1 to make a cache miss an error. Golden and contract tests run this way.
@@ -69,17 +70,34 @@ class CacheMiss(LookupError):
     """An offline cache was asked for something it does not hold.
 
     Carries the key so the failure names what was missing and, for a test, exactly which
-    cassette needs recording.
+    cassette needs recording. `why` says it for a runner instead, whose own cache it is, and
+    `own` says that it is one.
     """
 
-    def __init__(self, tool: str, args_hash: str, day: str) -> None:
+    def __init__(
+        self, tool: str, args_hash: str, day: str, why: str | None = None, *, own: bool = False
+    ) -> None:
         super().__init__(
-            f"offline cache miss: {tool}(args={args_hash[:12]}) for {day}. "
+            why
+            or f"offline cache miss: {tool}(args={args_hash[:12]}) for {day}. "
             f"Record this cassette, or mark the test `network`."
         )
         self.tool = tool
         self.args_hash = args_hash
         self.day = day
+        self.own = own or why is not None
+
+
+def said_of_miss(miss: CacheMiss) -> str:
+    """Why a source has no answer, for a coverage line. One line for every source and place, so
+    that two missing for the same reason read as one fact.
+
+    A cassette is what a developer records. To a runner, offline on their own cache, the word said
+    neither what was missing nor why.
+    """
+    if not miss.own:
+        return "not in the cassette"
+    return "offline, and no earlier plan on this machine was given an answer"
 
 
 def args_hash(args: Any) -> str:
@@ -139,6 +157,10 @@ class SqliteCache:
         #: Scope 6.4's tool-call record. Kept on the cache rather than passed to every
         #: call site because the cache is already the one door and already per-plan.
         self.calls: list[ToolCall] = []
+        #: What the plan being made decides and is refused, or the plan being followed did.
+        self.tape: Tape | None = None
+        #: Whether this is the runner's own and not a recording (`runtime.from_own_answers`).
+        self.own = False
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
@@ -190,7 +212,7 @@ class SqliteCache:
         ).fetchone()
         if row is None:
             if self._offline:
-                raise CacheMiss(tool, key, day)
+                raise CacheMiss(tool, key, day, own=self.own)
             return None
         return json.loads(row[0])
 
@@ -307,15 +329,33 @@ def fetch(
     day_str = day.isoformat() if isinstance(day, date) else str(day)
     started = time.perf_counter()
     ask = fresh and not getattr(cache, "offline", False)
+    tape: Tape | None = getattr(cache, "tape", None)
+    whole = (tool, key, day_str)
+    if tape is not None and tape.following:
+        as_of = tape.then(whole)
+        try:
+            kept = cache.get(tool, key, day_str)
+        except CacheMiss as miss:
+            tape.lacks(miss)
+            raise
+        _record(cache, tool, key, started, cached=True, as_of=as_of, day=day_str)
+        return kept
     hit = None if ask else cache.get(tool, key, day_str)
     if hit is not None:
-        _record(cache, tool, key, started, cached=True)
+        if tape is not None:
+            tape.answered(whole)
+        _record(cache, tool, key, started, cached=True, day=day_str)
         return hit
     try:
         value = producer()
-    except Exception:
+    except Exception as exc:
         # One asked again for not being believed is no better for being the last one there is.
         old = None if ask else _aged(cache, tool, key, day_str)
+        if tape is not None:
+            if old is None:
+                tape.refused(whole, exc)
+            else:
+                tape.aged(whole, old[1])
         if old is None:
             raise
         _record(cache, tool, key, started, cached=True, as_of=old[1])
@@ -326,6 +366,8 @@ def fetch(
             "or None will read as a cache miss on every later call"
         )
     cache.put(tool, key, day_str, value)
+    if tape is not None:
+        tape.answered(whole)
     _record(cache, tool, key, started, cached=False)
     return value
 
@@ -463,24 +505,38 @@ def peek(cache: Cache, tool: str, args: Any, day: date | str) -> Any | None:
     except CacheMiss:
         return None
     if hit is not None:
-        _record(cache, tool, key, started, cached=True)
+        _record(cache, tool, key, started, cached=True, day=day_str)
     return hit
 
 
 def _record(
-    cache: Cache, tool: str, key: str, started: float, *, cached: bool, as_of: str | None = None
+    cache: Cache,
+    tool: str,
+    key: str,
+    started: float,
+    *,
+    cached: bool,
+    as_of: str | None = None,
+    day: str = STATIC_DAY,
 ) -> None:
     """Log one trip through the door, hit or miss.
 
     A miss that *raised* - an offline `CacheMiss`, a dead endpoint, a budget refusal - is
     deliberately not logged: it did not happen, and the reason it did not is already
     reported through the coverage manifest, which is where scope 3.6 puts it.
+
+    Offline, an answer about a `day` is logged with when it was given: nobody was asked for a
+    newer one, and the plan has to say so.
     """
     from longrun.core.models.plan import ToolCall
 
     log = getattr(cache, "calls", None)
     if log is None:  # pragma: no cover - every cache in this codebase keeps one
         return
+    given = None
+    if cached and day != STATIC_DAY and cache.offline:
+        look = getattr(cache, "stored_at", None)
+        given = None if look is None else look(tool, key, day)
     log.append(
         ToolCall(
             tool=tool,
@@ -488,5 +544,6 @@ def _record(
             args_hash=key,
             cached=cached,
             as_of=as_of,
+            given=given,
         )
     )

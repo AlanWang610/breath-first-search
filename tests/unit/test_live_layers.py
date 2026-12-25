@@ -158,19 +158,40 @@ def test_a_plan_with_no_map_says_so(tmp_path: Path) -> None:
     assert len(budget.degradation) == 1 and "no map layers" in budget.degradation[0]
 
 
-def test_an_offline_plan_reaches_no_database(
+def test_a_plan_over_frozen_layers_reaches_no_database(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import psycopg
 
     def refuse(*args: Any, **kwargs: Any) -> None:
-        raise AssertionError("an offline plan opened a connection")
+        raise AssertionError("a replay opened a connection")
 
     monkeypatch.setenv("LONGRUN_POSTGIS_DSN", "postgresql://localhost/none")
     monkeypatch.setattr(psycopg, "connect", refuse)
     pins = SnapshotPins()
     ends = [LatLon(lat=39.0, lon=-94.6), LatLon(lat=39.1, lon=-94.5)]
-    assert pin_snapshot(pins, ends, tmp_path, offline=True) is pins
+    with (tmp_path / "ways.gpkg").open("wb"):  # layers frozen beside a recording
+        assert pin_snapshot(pins, ends, tmp_path) is pins
+
+
+def test_an_offline_plan_reads_the_map_on_this_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A line is kept under the name of the map it was drawn on. Offline the map was not asked
+    for, so it had no name, and a plan could not find the line it had made (results/21, 10)."""
+    asked: list[Any] = []
+
+    def connect(*_: Any, **how: Any) -> Any:
+        asked.append(how)
+        raise OperationalError("down")
+
+    monkeypatch.setenv("LONGRUN_POSTGIS_DSN", "postgresql://localhost/x")
+    monkeypatch.setattr("psycopg.connect", connect)
+    pins = SnapshotPins(region="kcmetro")
+    pin_snapshot(pins, [LatLon(lat=39.0, lon=-94.6)], tmp_path)
+    route, cache = _route(-94.6, -94.5), SqliteCache(offline=True)
+    with _layers_for(route, tmp_path, pins, True, Budget(), cache):
+        assert len(asked) == 2
 
 
 def test_rows_from_several_fetches_are_one_answer_in_a_steady_order() -> None:
@@ -288,7 +309,7 @@ def test_a_database_without_the_region_in_it_is_said_and_not_a_traceback(
     monkeypatch.setattr("psycopg.connect", lambda *_, **__: Connection())
     pins, budget = SnapshotPins(region="kcmetro"), Budget()
     ends = [LatLon(lat=39.0, lon=-94.6), LatLon(lat=39.1, lon=-94.5)]
-    assert pin_snapshot(pins, ends, tmp_path, offline=False) is pins
+    assert pin_snapshot(pins, ends, tmp_path) is pins
     with _layers_for(_route(-94.6, -94.5), tmp_path, pins, False, budget, SqliteCache()) as (
         layers,
         _,
@@ -330,6 +351,6 @@ def test_the_server_is_told_how_long_one_statement_may_take(
 
     monkeypatch.setenv("LONGRUN_POSTGIS_DSN", "postgresql://localhost/x")
     monkeypatch.setattr("psycopg.connect", connect)
-    with region_database(tmp_path, offline=False) as connection:
+    with region_database(tmp_path) as connection:
         assert connection is None
     assert "statement_timeout=20000" in asked["options"]

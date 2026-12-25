@@ -78,6 +78,54 @@ def test_an_unknown_temperature_does_not_decide_and_the_earlier_hour_wins() -> N
     assert _pick([]) is None
 
 
+def _unforecast(start: str, high: float, lit: float, shops: int, **values: Any) -> dict[str, Any]:
+    """An hour of a day nobody has forecast, as `start_time_optimizer` measures it."""
+    blind = {"peak_wbgt_c": None, "mean_temp_c": None, "noon_sun_deg": 64.0}
+    known = {"high_sun_minutes": high, "sunlit_fraction": lit, "water_open": shops}
+    return _row(start, **blind | known | values)
+
+
+def test_with_no_forecast_the_sun_and_the_dark_come_before_the_shops() -> None:
+    """ADR 0115. Portland, 24 July: 10:00 was taken for its 541 open shops, 91% in the sun."""
+    dark = _unforecast("05:00", 40.0, 0.47, 120, dark_minutes=10.0)
+    early = _unforecast("05:30", 65.0, 0.52, 180)
+    late = _unforecast("10:00", 330.0, 0.91, 541)
+    chosen = _pick([dark, early, late])
+    assert (chosen.start.hour, chosen.start.minute) == (5, 30)
+    assert chosen.reason.startswith("chosen without a heat forecast, 0 min in the dark, 65 min")
+    assert "with the sun over 45 degrees up, 52% of the line in the sun, 180 water" in chosen.reason
+    assert _pick([dark, early, late], darkness_tolerance={"value": True}).start.minute == 0
+
+
+def test_with_no_forecast_the_runners_own_sun_setting_still_counts() -> None:
+    """Which side of the pivot a day falls on is read from how high its sun gets."""
+    shady, sunny = _unforecast("07:00", 0.0, 0.2, 5), _unforecast("08:00", 0.0, 0.9, 90)
+    asked: dict[str, Any] = {"value": {"cool": 1.0, "hot": -1.0, "pivot_c": 22.0}}
+    assert _pick([shady, sunny], sun=asked).start.hour == 7
+    winter = [row | {"noon_sun_deg": 27.0} for row in (shady, sunny)]
+    assert _pick(winter, sun=asked).start.hour == 8
+    assert _pick([shady, sunny]).start.hour == 8, "with nothing asked of the sun, the shops do"
+
+
+def test_a_run_longer_than_the_high_sun_is_settled_by_how_strong_the_sun_is() -> None:
+    """Kansas City, 96 km on 17 July: from six or from eight it is out in all of the high sun."""
+    six = _unforecast("06:00", 388.2, 0.77, 258, mean_clear_sky_w_m2=512.5)
+    eight = _unforecast("08:00", 387.9, 0.85, 264, mean_clear_sky_w_m2=580.0)
+    chosen = _pick([six, eight])
+    assert chosen.start.hour == 6 and "clear-sky sun of 512 W/m2 on average" in chosen.reason
+    march = [row | {"noon_sun_deg": 45.4, "high_sun_minutes": 2.7} for row in (six, eight)]
+    assert _pick(march).start.hour == 8, "a low sun is not to be kept out of"
+    likes: dict[str, Any] = {"value": {"cool": 1.0, "hot": 1.0, "pivot_c": 22.0}}
+    assert _pick([six, eight], sun=likes).start.hour == 8
+
+
+def test_a_forecast_is_still_what_decides_where_there_is_one() -> None:
+    known = _row("05:30", water_open=1, sunlit_fraction=0.5, mean_temp_c=15.0)
+    more = _row("09:00", water_open=9, sunlit_fraction=0.5, mean_temp_c=15.0)
+    chosen = _pick([known, more])
+    assert chosen.start.hour == 9 and "without a heat forecast" not in chosen.reason
+
+
 def test_each_broken_limit_is_a_hard_safety_flag() -> None:
     limits = TimeConstraints(
         arrive_by=DAY + timedelta(hours=2, minutes=30),

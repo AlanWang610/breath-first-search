@@ -1,0 +1,159 @@
+"""What a plan did that its answers do not show, kept so that it can be made again (ADR 0116).
+
+A cache holds what the services said. It does not hold what the plan's clock decided: how many
+stretches there was time for, which scorers were cut off, how finely the shade was cast. Nor does
+it hold that a service was down, or that the calls had run out. Made again offline from the
+answers alone, a plan had all the time there is and drew another line, with nothing to say so.
+
+So a plan made online keeps a `Tape` beside its answers. The same request offline follows it: each
+decision is the one that was made, each refusal is raised again where it was met, and an answer
+that is no longer there is `missing` and stops the plan.
+"""
+
+from __future__ import annotations
+
+import importlib
+import threading
+from collections import defaultdict
+from collections.abc import Mapping
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.data.cache import CacheMiss
+
+#: Changed when what a tape means does. One of another version is not followed.
+VERSION = 1
+
+#: The key an answer is kept under: the tool, the hash of what was asked, and the day.
+Key = tuple[str, str, str]
+
+#: Modules whose exceptions are made again as what they were, since a handler asks for them by
+#: class. Any other keeps its name and its words, which is all a coverage line has of it.
+_OURS = ("longrun.", "httpx")
+
+
+class Tape:
+    """One plan's decisions and refusals: written as it is made, or followed when it is again."""
+
+    def __init__(self, kept: Mapping[str, Any] | None = None) -> None:
+        self.following = kept is not None
+        self._kept = dict(kept or {})
+        self._decided: dict[str, list[Any]] = defaultdict(list)
+        self._met: dict[str, list[dict[str, Any]]] = {}
+        if kept is not None:
+            self._decided.update({name: list(each) for name, each in kept["decided"].items()})
+            self._met = {name: list(each) for name, each in kept["met"].items()}
+        #: The first decision this plan had to take that the one it follows never did.
+        self.strayed: str | None = None
+        #: The first answer it wanted that is not kept, and that was not refused then either.
+        self.missing: CacheMiss | None = None
+        # Adapters are asked side by side.
+        self._lock = threading.Lock()
+
+    def __getitem__(self, name: str) -> Any:
+        return self._kept.get(name)
+
+    def decided[T](self, what: str, now: T) -> T:
+        """`now`, kept; or what was decided at this point of the plan that is followed."""
+        with self._lock:
+            if not self.following:
+                self._decided[what].append(now)
+                return now
+            if not self._decided[what]:
+                self.strayed = self.strayed or what
+                return now
+            then: T = self._decided[what].pop(0)
+            return then
+
+    # -- what `cache.fetch` met -------------------------------------------------
+
+    def refused(self, key: Key, exc: Exception) -> None:
+        with self._lock:
+            self._met.setdefault("|".join(key), []).append(described(exc))
+
+    def aged(self, key: Key, when: str) -> None:
+        """An answer past its age stood in for the one nobody gave."""
+        with self._lock:
+            self._met.setdefault("|".join(key), []).append({"as_of": when})
+
+    def answered(self, key: Key) -> None:
+        """Kept only for a question that had been refused: any other is answered every time."""
+        with self._lock:
+            if (met := self._met.get("|".join(key))) is not None:
+                met.append({})
+
+    def then(self, key: Key) -> str | None:
+        """The age of an answer that was old then. Raises what was raised."""
+        with self._lock:
+            met = self._met.get("|".join(key))
+            if not met:
+                return None
+            # The last holds for whatever is asked past it: a service does not come back.
+            one = met.pop(0) if len(met) > 1 else met[0]
+        if "class" in one:
+            raise again(one)
+        as_of: str | None = one.get("as_of")
+        return as_of
+
+    def lacks(self, miss: CacheMiss) -> None:
+        with self._lock:
+            self.missing = self.missing or miss
+
+    def to_keep(self, **about: Any) -> dict[str, Any]:
+        return {
+            "version": VERSION,
+            "decided": dict(self._decided),
+            "met": self._met,
+            **about,
+        }
+
+    @property
+    def made_at(self) -> datetime | None:
+        said = self["made_at"]
+        return None if said is None else datetime.fromisoformat(said)
+
+
+def described(exc: Exception) -> dict[str, Any]:
+    """An exception as JSON: its class, its words, and whatever plain values it carries."""
+    cls = type(exc)
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    out: dict[str, Any] = {
+        "class": f"{cls.__module__}:{cls.__qualname__}",
+        "says": str(exc),
+        "has": {
+            name: value
+            for name, value in vars(exc).items()
+            if not name.startswith("_") and isinstance(value, str | int | float | bool | None)
+        },
+    }
+    if status is not None:
+        host = exc.response.url.host  # type: ignore[attr-defined]
+        # Not httpx's own words, which are the whole address: some of them hold a key.
+        out |= {"says": f"HTTP {status} from {host}", "answer": [status, host]}
+    return out
+
+
+def again(kept: Mapping[str, Any]) -> Exception:
+    """The exception `described` was given, or one of its name that says the same."""
+    module, _, name = str(kept["class"]).partition(":")
+    cls: Any = None
+    if module.startswith(_OURS):
+        cls = getattr(importlib.import_module(module), name, None)
+    if not (isinstance(cls, type) and issubclass(cls, Exception)):
+        cls = type(name, (RuntimeError,), {})
+    # Past the constructor, which may want what the exception was made from.
+    exc: Any = cls.__new__(cls, kept["says"])
+    exc.args = (kept["says"],)
+    vars(exc).update(kept["has"])
+    if (answer := kept.get("answer")) is not None:
+        import httpx
+
+        status, host = answer
+        request = httpx.Request("GET", f"https://{host}/")
+        exc.response = httpx.Response(status, request=request)
+    made: Exception = exc
+    return made
+
+
+__all__ = ["VERSION", "Tape", "again", "described"]

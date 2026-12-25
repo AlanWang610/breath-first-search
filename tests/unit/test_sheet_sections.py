@@ -319,8 +319,11 @@ def test_the_sheet_says_what_was_tried_and_what_it_would_have_cost() -> None:
         outcome="kept",
         options=[passed_over],
     )
-    sheet = render_markdown(_plan(attempts=[tried]))
-    assert "**Round 2**, 0.5-1.0 km for `unsignalized_crossing` (crossings)" in sheet
+    # Named by its try: six that rerouted nothing were six times "Round 1" (results/21, 10).
+    before = tried.model_copy(update={"round": 2, "outcome": "no_alternative", "options": []})
+    sheet = render_markdown(_plan(attempts=[before, tried]))
+    assert "**Try 1**, 0.5-1.0" in sheet
+    assert "**Try 2**, 0.5-1.0 km for `unsignalized_crossing` (crossings)" in sheet
     assert "no alternative scored better" in sheet
     assert "`2B` alternative 1, passed over: +240 m; crossings -2 soft" in sheet
 
@@ -340,7 +343,8 @@ def test_a_hard_flag_nothing_was_tried_for_is_named_with_what_ended_the_looking(
         )
 
     tried = Attempt(round=1, segment_id="s00001", start_m=500.0, end_m=1000.0, outcome="kept")
-    stopped = "stopped improving after 1 round(s): the time left would not score another candidate"
+    stopped = "stopped improving after 1 stretch(es) tried, 0 rerouted: "
+    stopped += "the time left would not score another candidate"
     plan = _plan(
         attempts=[tried],
         residual_flags=[

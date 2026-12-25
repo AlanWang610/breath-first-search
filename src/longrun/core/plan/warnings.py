@@ -14,13 +14,18 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
+from typing import TYPE_CHECKING
 
 from longrun.core.models.coverage import CoverageManifest
-from longrun.core.models.geometry import Route, Segment
+from longrun.core.models.geometry import Route, RoutePoint, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
+from longrun.core.models.routing import CueSheet
 from longrun.core.plan.lengths import SHUT_SCORERS
 from longrun.core.plan.unverified import sentences, unverified
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.context import ScorerContext
 
 #: What each jurisdiction-scoped source would have told the runner, in a reader's words.
 _ASKED: dict[str, str] = {
@@ -100,9 +105,40 @@ class _Shut:
     shut_m: float
 
 
+#: How the warning about a plan made offline begins. Every other line is only as good as it is.
+OFFLINE_SAID = "MADE OFFLINE:"
+
+
 def closed_first(warnings: Iterable[str]) -> list[str]:
-    """Warnings with closed ground before the rest, whoever added theirs last."""
-    return sorted(warnings, key=lambda text: not text.startswith(CLOSED_SAID))
+    """Warnings with how old they are first, then closed ground, whoever added theirs last."""
+    first = (OFFLINE_SAID, CLOSED_SAID)
+
+    def place(text: str) -> int:
+        return next((at for at, said in enumerate(first) if text.startswith(said)), len(first))
+
+    return sorted(warnings, key=place)
+
+
+def made_offline(ctx: ScorerContext) -> list[str]:
+    """What to say, before anything else, of a plan nobody was asked anything for.
+
+    Its sheet read like one made that hour: closures "checked", no alert in force, and nothing to
+    say that the answers were a day old (ADR 0116). A replay of a recording says nothing.
+    """
+    from longrun.core.data.offline import answers_span, given_when
+
+    if not ctx.from_own_cache:
+        return []
+    span = answers_span(given_when(ctx))
+    return [
+        f"{OFFLINE_SAID} from what this machine was told before. "
+        + (
+            "It has no answer about closures, weather or alerts for this day."
+            if span is None
+            else f"What it says of closures, weather and alerts was fetched {span}, and what has "
+            "changed since is not in it."
+        )
+    ]
 
 
 def closed_to_runners(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
@@ -227,6 +263,39 @@ def heat_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) ->
     ]
 
 
+def no_turns(cues: CueSheet) -> list[str]:
+    """What to say where a plan has no turn list. It was in the cue section and in no other
+    place, so a runner loaded a course with no turns and met that at the first corner."""
+    if cues.checked:
+        return []
+    return [
+        "NO TURN LIST: this plan does not say where to turn, and neither will a watch course made "
+        f"from it. Follow the line on the map. Why: {cues.reason or 'none was recorded'}."
+    ]
+
+
+#: How the warning about a day that is over begins, for the terminal to find it.
+PAST_SAID = "THIS DATE HAS PASSED:"
+
+
+def past_day(
+    day: date, made_at: datetime | None, place: RoutePoint, again_at: datetime | None = None
+) -> list[str]:
+    """What to say of a plan for a day that is over where it is run. `made_at` is `None` in a
+    replay of a recording, which has no today. A plan made again offline, at `again_at`, was still
+    made when it was first."""
+    from longrun.core.geo.solar import local_day
+
+    if made_at is None or day >= local_day(again_at or made_at, place.lat, place.lon):
+        return []
+    made = local_day(made_at, place.lat, place.lon)
+    return [
+        f"{PAST_SAID} the plan is for {day:%Y-%m-%d} and was made on {made:%Y-%m-%d}. Closures, "
+        "trail conditions and weather warnings are what was published on the day it was made, "
+        "not what held on the day of the run."
+    ]
+
+
 def kept_line(result: ScorerResult) -> str | None:
     """What of a result is an earlier pass's, from when, and why it was not measured again."""
     if result.not_renewed is None:
@@ -337,6 +406,8 @@ def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
 
 
 __all__ = [
+    "OFFLINE_SAID",
+    "PAST_SAID",
     "clock_change",
     "closed_first",
     "closed_to_runners",
@@ -344,7 +415,10 @@ __all__ = [
     "heat_unread",
     "kept_line",
     "less_checked",
+    "made_offline",
     "next_day",
+    "no_turns",
+    "past_day",
     "private_ends",
     "said_of_the_start",
 ]

@@ -44,7 +44,7 @@ from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.models.plan import Observation, Plan, TradeOff
 from longrun.core.plan.arbitrate import arbitrate, in_numbers, rank_flags, score_candidate
-from longrun.core.plan.attempts import Aside, Scored, attempt, carried
+from longrun.core.plan.attempts import Aside, Scored, attempt, carried, stopped_improving
 from longrun.core.plan.avoided import (
     along_avoided,
     draw_staying_off,
@@ -53,7 +53,7 @@ from longrun.core.plan.avoided import (
     price_avoiding,
     said_of_drawing,
 )
-from longrun.core.plan.cues import cues_for
+from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.edits import distance_along, rejoin
 from longrun.core.plan.lengths import (
     NOT_A_DETOURS_BUSINESS,
@@ -72,6 +72,7 @@ from longrun.core.plan.pipeline import build_plan, filled_along_roads, record_sp
 from longrun.core.plan.refresh import standing as stands_on
 from longrun.core.plan.refresh import still_failing
 from longrun.core.plan.scratchpad import Scratchpad
+from longrun.core.plan.warnings import made_offline, past_day
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
 from longrun.core.routing.hills import CheckedHills
@@ -305,6 +306,7 @@ def plan_route(
         route=route,
     )
     pad.manifest.degradation.extend(ctx.standing.unread)
+    keep_calls_for_turns(ctx.budget, router)
     # The scorers and the pacing model read the profile off the context, so an override that
     # stopped at the scratchpad was printed on the sheet and changed no number on it.
     ctx.profile = pad.profile
@@ -407,10 +409,7 @@ def plan_route(
         later = 1 if request.start_window is not None and not settled else 0
         fits = search.passes_left(ctx.budget) - later
         if fits < 1:
-            ctx.budget.note(
-                f"stopped improving after {pad.round} round(s): the time left would not "
-                "score another candidate"
-            )
+            search.out_of_time = "the time left would not score another candidate"
             break
 
         proposals = _propose(pad, router, stretch, search, layers=ctx.layers)[:fits]
@@ -463,15 +462,17 @@ def plan_route(
     scored = _verify_rounds(
         pad, ctx, search, scored, start_at=start_at, router=router, matcher=matcher
     )
-    if search.spent is not None:
-        ctx.budget.note(f"stopped improving after {pad.round} round(s): {search.spent}")
+    # Said once the last stretch has been tried. The checks go on where the rounds left off, so
+    # what the rounds counted was one or two short of the sheet's own list.
+    if (why := search.spent or search.out_of_time) is not None:
+        ctx.budget.note(stopped_improving(pad.attempts, why))
     request = pad.request
     scored = _checked_against_the_first_line(scored, first_line, first_locks)
 
     observations = _spot_check(pad, ctx, sites, manifest)
     pad.status = "complete"
     # Last, because only now is this the line the runner gets.
-    cues = cues_for(scored.route, router, ctx.layers)
+    cues = cues_for(scored.route, router, ctx.layers, ctx.budget)
     record_spend(manifest, ctx.budget)
     plan = _finish(pad, search, request, scored, manifest, cues, ctx)
     plan = plan.model_copy(
@@ -557,6 +558,8 @@ class _Search:
     shut_tries: int = 0
     #: Why the router may not be asked again, once a ceiling has said so (scope 6.4).
     spent: str | None = None
+    #: What ended the rounds, where it was the clock.
+    out_of_time: str | None = None
     #: Comfort the present line gave up to the runner's remarks (`leaning.given_up`).
     leaned: float = 0.0
     start_choice: StartChoice | None = None
@@ -600,6 +603,9 @@ class _Search:
         return self.passes_left(budget) >= passes
 
     def passes_left(self, budget: Budget) -> int:
+        return budget.decided("passes", self._passes_left(budget))
+
+    def _passes_left(self, budget: Budget) -> int:
         if self.pass_s <= 0 or budget.time_left_s == float("inf"):
             return MAX_TRIES
         # A third to spare for a machine that gets busier, once a pass has been timed. The
@@ -1648,7 +1654,9 @@ def _score_in_time(
             # The untouched stretches keep the heights the last pass gave them.
             elevations=None if router is not None else _heights(candidate, ctx),
         )
-        spent = ctx.budget.time_left_s <= 0 or ctx.budget.api_calls_used >= ctx.budget.api_calls_max
+        spent = ctx.budget.decided(
+            "spent", ctx.budget.time_left_s <= 0 or not ctx.budget.api_calls_left
+        )
         if not (spent and unanswered(standing, scored)):
             return scored
     finally:
@@ -2072,6 +2080,8 @@ def _finish(
         plan_id=pad.plan_id,
         cues=cues,
         warnings=[
+            *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
+            *made_offline(ctx),
             *along_avoided(scored.route, request.avoid_names, ctx.layers),
             *said_of_drawing(pad.policy),
             *lengths,

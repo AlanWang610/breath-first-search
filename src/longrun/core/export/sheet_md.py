@@ -22,6 +22,7 @@ from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
+from longrun.core.plan.attempts import tries
 from longrun.core.plan.unverified import unverified_in
 from longrun.core.plan.warnings import closed_first, kept_line
 
@@ -59,8 +60,8 @@ def _flag_line(plan: Plan, flag: Flag) -> str:
         f"`{flag.reason_code}` severity {flag.severity:.2f}{detail}{old_mark(plan, flag)}"
     )
     tried = attempts_for(plan, segment, flag) if segment else []
-    rounds = list(dict.fromkeys(str(a.round) for a in tried))
-    return line + (f" (tried in round {', '.join(rounds)}, below)" if rounds else "")
+    tries = [str(at) for at, each in enumerate(plan.attempts, 1) if each in tried]
+    return line + (f" (try {', '.join(tries)}, below)" if tries else "")
 
 
 def old_mark(plan: Plan, flag: Flag) -> str:
@@ -490,8 +491,10 @@ _OUTCOMES = {
 def _tried_section(plan: Plan) -> list[str]:
     """Scope 9: the worst segments "with reasons and what was tried".
 
-    Each alternative is named by its round and letter - `2B` - which is also its name on the
-    HTML sheet's map, where it is a dashed line.
+    Each alternative is named by its try and letter - `2B` - which is also its name on the
+    HTML sheet's map, where it is a dashed line. By its try and not its round: a round ends when
+    something is rerouted, and six tries that rerouted nothing were six times "Round 1" beside a
+    terminal that said none.
     """
     out = ["## What was tried", ""]
     untried = _untried(plan)
@@ -509,14 +512,15 @@ def _tried_section(plan: Plan) -> list[str]:
             continue
         alike = heads.count(heads[at])
         times = f" ({alike} such stretches)" if not each.options and alike > 1 else ""
-        out.append(f"{heads[at]}{times}.")
+        out.append(f"- **Try {at + 1}**, {heads[at]}{times}.")
         for option in each.options:
             name = "the line as it was" if option.label == "original" else option.label
             out.append(
-                f"  - `{each.round}{option.option}` {name}, passed over: "
+                f"  - `{at + 1}{option.option}` {name}, passed over: "
                 f"{option.length_delta_m:+.0f} m; {option.difference}"
             )
-    out += ["", "Every change is the passed-over line less the one kept.", ""]
+    count = tries(plan.attempts)
+    out += ["", f"{count}. Every change is the passed-over line less the one kept.", ""]
     return [*out, *untried]
 
 
@@ -530,7 +534,7 @@ def _tried_head(each: Attempt) -> str:
     ended = _OUTCOMES[each.outcome]
     if each.scorer == "gpx_verify" and each.outcome == "kept":
         ended = "kept the line; no alternative passed every check it has to"
-    return f"- **Round {each.round}**, {where}{why}: {ended}"
+    return f"{where}{why}: {ended}"
 
 
 #: How the loop begins the note it leaves when it stops with stretches still to try.

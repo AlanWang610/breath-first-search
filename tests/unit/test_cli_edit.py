@@ -303,7 +303,8 @@ def test_a_command_that_scores_a_line_again_says_it_is_on_closed_ground(
     ran = runner.invoke(app, [*args, *extra])
     assert ran.exit_code == 0, ran.output
     assert "warning: DO NOT RUN THIS LINE AS IT IS." in ran.output
-    assert _plan(plan_file).warnings[0].startswith("DO NOT RUN")
+    first, second, *_ = _plan(plan_file).warnings
+    assert first.startswith("MADE OFFLINE") and second.startswith("DO NOT RUN")
 
 
 def test_chat_says_that_the_plan_it_wrote_is_on_closed_ground(
@@ -489,3 +490,17 @@ def test_a_reroute_of_a_plan_that_names_no_street_asks_once_and_closes_nothing(
     _run("reroute", str(named_plan), *at)
 
     assert [asked["avoid_polygons"] for asked in _Straight.asked] == [None]
+
+
+def test_a_reroute_offline_with_no_line_kept_is_an_error_in_words(
+    named_plan: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A traceback, and `CacheMiss` with a hash in it."""
+    monkeypatch.undo()
+    monkeypatch.setenv("LONGRUN_CACHE_DIR", str(tmp_path / "cache"))
+    at = ("--router", "http://router.invalid", "--fixtures", str(tmp_path / "none"), "--offline")
+    result = runner.invoke(app, ["edit", "reroute", str(named_plan), *at])
+    said = result.output
+    assert result.exit_code == 5, said
+    assert "error: offline, and this cache has no line drawn for this plan" in said
+    assert "Traceback" not in said and "graphhopper.route(" not in said

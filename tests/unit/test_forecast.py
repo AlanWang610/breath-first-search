@@ -12,15 +12,18 @@ can drive a golden, and there is no second recording system to keep in step.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import httpx
 import numpy as np
 import pytest
 import tzfpy
 
+from longrun.core.data.air import RouteAirQuality, route_air_quality
 from longrun.core.data.cache import (
     AHEAD_AT_ONCE,
     COORD_PRECISION,
@@ -53,6 +56,7 @@ from longrun.core.data.forecast import (
     utc_days,
     window_gap_entry,
 )
+from longrun.core.data.reach import AIR, ARCHIVE, FORECAST
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
@@ -734,67 +738,128 @@ def test_the_points_lookup_is_keyed_without_a_date() -> None:
     assert STATIC_DAY == "static"
 
 
-class TestTheArchiveFallback:
-    """The archive endpoint was unreachable for eight milestones, and nothing said so.
+class TestADayAServiceDoesNotHave:
+    """A forecast ends two weeks out and starts three months back (ADR 0114).
 
-    `open_meteo_root(day, today)` is only useful if `today` is the real date. Every call site
-    passed `ctx.clock.now().date()`, and that clock is `FrozenClock(start_at)` — pinned to the
-    plan's *own* date so plans are reproducible. Reference and day were therefore always equal,
-    `(reference - day).days` was always 0, and `ARCHIVE_AFTER_DAYS` never once fired.
-
-    It went unnoticed because `phoenix-heat` pins a date 57 days back, and Open-Meteo's
-    *forecast* endpoint serves about 92 days of history itself — so the wrong endpoint returned
-    the right answer. `boston-winter` is 244 days back, got `400 Bad Request` at every site, and
-    would have pinned a golden with no forecast in it at all.
-
-    The fix asks rather than calculates, so no wall clock enters `core/` (scope 3.3).
+    Every site was asked for every line and refused, and each refusal was charged: a loop dated
+    in March spent 156 of its 200 calls so, and had none left for its turns.
     """
 
-    QUERY = {"latitude": 42.37, "longitude": -71.13, "start_date": "2026-01-15"}
+    FAR = date(2027, 3, 6)
+    TODAY = date(2026, 12, 25)
 
-    def test_the_forecast_endpoint_is_tried_first(self, monkeypatch: Any, tmp_path: Any) -> None:
-        from longrun.core.data import forecast as module
-
+    def _serve(self, monkeypatch: pytest.MonkeyPatch, says: str | None = None) -> list[str]:
+        """Open-Meteo as it answered on 2026-12-25: a 400 that names the days it has."""
         asked: list[str] = []
-        monkeypatch.setattr(
-            module, "_get_json", lambda root, *_a, **_k: asked.append(root) or {"ok": 1}
-        )
-        module._open_meteo_fetch(_ctx(tmp_path, SqliteCache()), module.OPEN_METEO_ROOT, self.QUERY)
-        assert asked == [module.OPEN_METEO_ROOT]
+        held = {
+            FORECAST.url: ("2026-09-23", "2027-01-09"),
+            ARCHIVE.url: ("1940-01-01", "2026-12-25"),
+            AIR.url: ("2013-01-01", "2026-12-31"),
+        }
 
-    def test_a_refusal_falls_back_to_the_archive(self, monkeypatch: Any, tmp_path: Any) -> None:
-        from longrun.core.data import forecast as module
-
-        asked: list[str] = []
-
-        def fake(root: str, *_a: Any, **_k: Any) -> Any:
+        def handle(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+            root = str(request.url.copy_with(query=None))
             asked.append(root)
-            if root == module.OPEN_METEO_ROOT:
-                raise RuntimeError("400 Bad Request")
-            return {"hourly": {}}
+            if root not in held:
+                return httpx.Response(404, request=request)
+            first, last = held[root]
+            day = request.url.params["start_date"]
+            if not first <= day <= last:
+                why = says or (
+                    f"Parameter 'start_date' is out of allowed range from {first} to {last}"
+                )
+                return httpx.Response(400, json={"error": True, "reason": why}, request=request)
+            hours = [f"{day}T{hour:02d}:00" for hour in range(24)]
+            hourly = {"time": hours, "temperature_2m": [12.0] * 24, "us_aqi": [30.0] * 24}
+            return httpx.Response(200, json={"hourly": hourly}, request=request)
 
-        monkeypatch.setattr(module, "_get_json", fake)
-        module._open_meteo_fetch(_ctx(tmp_path, SqliteCache()), module.OPEN_METEO_ROOT, self.QUERY)
-        assert asked == [module.OPEN_METEO_ROOT, module.OPEN_METEO_ARCHIVE_ROOT]
+        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+        return asked
 
-    def test_the_archive_refusing_is_raised_rather_than_looped(
-        self, monkeypatch: Any, tmp_path: Any
+    def _ask(self, ctx: ScorerContext, day: date) -> tuple[RouteForecast, RouteAirQuality]:
+        """What scoring one more line asks: every site, of the weather and of the air."""
+        etas = [datetime.combine(day, time(9)), datetime.combine(day, time(12))]
+        found = route_forecast(_route(), ctx, day, etas=etas)
+        return found, route_air_quality(_route(), ctx, day, etas=etas)
+
+    def test_a_day_past_them_all_is_asked_of_nobody(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
     ) -> None:
-        """A day neither endpoint covers is a reason on the coverage line, not a retry storm."""
-        from longrun.core.data import forecast as module
+        asked = self._serve(monkeypatch)
+        ctx = _ctx(tmp_path, SqliteCache())
+        ctx.made_on = self.TODAY
+        weather, air = self._ask(ctx, self.FAR)
+        assert asked == [] and ctx.budget.api_calls_used == 0
+        assert not weather.answered and not air.answered
+        [entry] = weather.coverage()
+        assert "the National Weather Service does not reach 2027-03-06 yet" in str(entry.reason)
+        assert "so refresh this plan on or after 2027-02-19" in str(entry.reason)
+        assert "does not reach 2027-03-06 yet (it goes 6 days ahead)" in str(air.coverage())
 
-        calls: list[str] = []
+    def test_a_run_into_a_day_past_them_all_says_when_to_ask_again(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+    ) -> None:
+        """To 23:00 on the last day there is, and its last hours are on the next one in UTC."""
+        self._serve(monkeypatch)
+        ctx = _ctx(tmp_path, SqliteCache())
+        ctx.made_on, last = self.TODAY, date(2027, 1, 9)
+        etas = [datetime.combine(last, time(12)), datetime.combine(last, time(23))]
+        forecast = route_forecast(_route(), ctx, last, etas=etas)
+        assert forecast.answered
+        entry = window_gap_entry(forecast, [forecast.at_distance(0.0, eta) for eta in etas])
+        assert entry is not None and "do not cover 1 of 2" in str(entry.reason)
+        assert "Open-Meteo does not reach 2027-01-10 yet" in str(entry.reason)
+        assert "refresh this plan on or after 2026-12-26" in str(entry.reason)
 
-        def always_fails(root: str, *_a: Any, **_k: Any) -> Any:
-            calls.append(root)
-            raise RuntimeError("nope")
+    @pytest.mark.parametrize("says", [None, "no such day"])
+    def test_a_refusal_is_remembered_for_the_plan(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, says: str | None
+    ) -> None:
+        """With no day to reckon from, each is asked by the requests in flight and by no other,
+        whether or not it says which days it has."""
+        monkeypatch.setenv(USER_AGENT_ENV_VAR, "")
+        asked = self._serve(monkeypatch, says)
+        ctx = _ctx(tmp_path, SqliteCache())
+        self._ask(ctx, self.FAR)
+        first = Counter(asked)
+        assert max(first.values()) <= AHEAD_AT_ONCE
+        for _ in range(3):
+            weather, _ = self._ask(ctx, self.FAR)
+        assert Counter(asked) == first
+        assert "2027-03-06" in str(weather.coverage()[0].reason)
 
-        monkeypatch.setattr(module, "_get_json", always_fails)
-        with pytest.raises(RuntimeError):
-            module._open_meteo_fetch(
-                _ctx(tmp_path, SqliteCache()), module.OPEN_METEO_ARCHIVE_ROOT, self.QUERY
-            )
-        assert calls == [module.OPEN_METEO_ARCHIVE_ROOT]
+    def test_one_place_refused_for_itself_says_nothing_of_the_day(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+    ) -> None:
+        def refuse(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+            return httpx.Response(404, request=request)
+
+        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+        ctx = _ctx(tmp_path, SqliteCache())
+        ctx.made_on = self.TODAY
+        self._ask(ctx, self.TODAY)
+        assert not ctx.budget.days_held and not ctx.budget.days_refused
+
+    def test_a_day_that_is_over_is_read_from_the_archive(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+    ) -> None:
+        """A cassette's date slides out of the forecast's window, and the archive holds the same
+        hours. Without the day of asking, one refusal a request in flight finds that out."""
+        for made_on, most in ((self.TODAY, 0), (None, AHEAD_AT_ONCE)):
+            asked = self._serve(monkeypatch)
+            ctx = _ctx(tmp_path, SqliteCache())
+            ctx.made_on = made_on
+            monkeypatch.setenv(USER_AGENT_ENV_VAR, "")
+            weather, _ = self._ask(ctx, date(2026, 1, 15))
+            assert weather.answered and Counter(asked)[FORECAST.url] <= most
+
+    def test_offline_a_day_nobody_had_is_not_called_unrecorded(self, tmp_path: Any) -> None:
+        ctx = _ctx(tmp_path, SqliteCache(offline=True))
+        ctx.made_on = self.TODAY
+        weather, air = self._ask(ctx, self.FAR)
+        assert "not in the cassette" not in str([*weather.coverage(), *air.coverage()])
+        near, _ = self._ask(ctx, self.TODAY)
+        assert "not in the cassette" in str(near.coverage())
 
 
 # --- a second line over the same ground (ADR 0090) ---------------------------

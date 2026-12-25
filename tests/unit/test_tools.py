@@ -467,7 +467,7 @@ def test_transit_at_reads_the_region_a_point_is_in(
             return gpd.GeoDataFrame({"stop_key": []}, geometry=[], crs="EPSG:4326")
 
     @contextmanager
-    def database(root: Any, *, offline: bool) -> Any:
+    def database(root: Any) -> Any:
         yield object()
 
     monkeypatch.setattr(runtime, "region_database", database)

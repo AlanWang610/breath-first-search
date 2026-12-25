@@ -70,6 +70,7 @@ def _ctx(tmp: Path, **more: Any) -> ScorerContext:
         budget=Budget(),
         made_on=more.pop("made_on", None),
         made_at=more.pop("made_at", None),
+        again_at=more.pop("again_at", None),
     )
 
 
@@ -631,6 +632,18 @@ def test_offline_with_ones_own_cache_an_old_answer_is_an_old_answer(
     assert check.status == "skipped" and "its last word is from" in str(check.detail)
 
 
+def test_a_plan_made_again_is_cleared_by_no_older_an_answer(tmp_path: Path, nws: Nws) -> None:
+    """When it was first made the answer was a minute old. Now it is two hours old (ADR 0110)."""
+    path, now = tmp_path / "c.sqlite", datetime.now(UTC)
+    with SqliteCache(path) as cache:
+        _find(tmp_path, day=TODAY, cache=cache)
+    _stored(path, f"{now - timedelta(hours=2):%Y-%m-%d %H:%M:%S}")
+    for again_at, status in ((None, "passed"), (now, "skipped")):
+        with SqliteCache(path, offline=True) as cache:
+            made = {"made_at": now - timedelta(hours=2), "again_at": again_at}
+            assert _scored(tmp_path, cache, TODAY, **made)[1].status == status
+
+
 def _stored(path: Path, when: str) -> None:
     with SqliteCache(path) as cache:
         cache._conn.execute("UPDATE cache SET stored_at = ?", (when,))
@@ -686,11 +699,13 @@ def test_an_old_answer_nobody_will_renew_is_no_all_clear(
         assert check.status == "skipped" and "did not answer again" in str(check.detail)
 
 
-def test_a_plan_made_online_knows_what_day_it_is_made(tmp_path: Path) -> None:
+def test_only_a_recording_does_not_know_what_day_it_is_made(tmp_path: Path) -> None:
     from longrun.core.models.plan import SnapshotPins
     from longrun.runtime import open_context
 
-    for offline, made_on in ((False, TODAY), (True, None)):
+    for offline, frozen in ((False, False), (True, False), (True, True)):
+        if frozen:
+            (tmp_path / "ways.gpkg").touch()
         with open_context(
             route=ROUTE,
             root=tmp_path,
@@ -700,7 +715,8 @@ def test_a_plan_made_online_knows_what_day_it_is_made(tmp_path: Path) -> None:
             offline=offline,
             cache_path=tmp_path / "c.sqlite",
         ) as ctx:
-            assert ctx.made_on == made_on and (ctx.made_at is None) == offline
+            assert ctx.made_on == (None if frozen else TODAY)
+            assert (ctx.made_at is None) == frozen
 
 
 @pytest.mark.parametrize("named", [False, True])

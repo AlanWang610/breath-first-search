@@ -24,6 +24,7 @@ from longrun.core.scorers._common import RouteFrame
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import LayerStore
+    from longrun.core.models.context import Budget
 
 
 @runtime_checkable
@@ -33,13 +34,33 @@ class CueSource(Protocol):
     def match_cues(self, track: Route) -> CueSheet: ...
 
 
-def cues_for(route: Route, router: object | None, layers: LayerStore | None = None) -> CueSheet:
+#: What asking for the turns costs. Kept back from everything a plan does before it asks.
+TURN_CALLS = 1
+
+
+def keep_calls_for_turns(budget: Budget, router: object | None) -> None:
+    """Nothing but the turns may spend a plan's last call (ADR 0114). `cues_for` is what spends it,
+    and an answer that is held already costs none. The one call there is left, if it is only one,
+    is for a line to have turns."""
+    wanted = isinstance(router, CueSource) and budget.api_calls_left > TURN_CALLS
+    budget.reserve_calls = TURN_CALLS if wanted else 0
+
+
+def cues_for(
+    route: Route,
+    router: object | None,
+    layers: LayerStore | None = None,
+    budget: Budget | None = None,
+) -> CueSheet:
     """The turns along `route`, or why there are none. Never raises for a missing answer.
 
     A cue sheet is the last thing a finished plan needs and never a reason to lose the plan,
     so a router that is down, a spent budget and a replay with no recording each become the
-    sheet's reason. `layers` is where a turn onto a way with no name learns what the way is.
+    sheet's reason. `layers` is where a turn onto a way with no name learns what the way is, and
+    `budget` is the one `keep_calls_for_turns` was told to keep a call in.
     """
+    if budget is not None:
+        budget.reserve_calls = 0
     if router is None:
         return CueSheet(reason=NO_ROUTER)
     if not isinstance(router, CueSource):
@@ -132,4 +153,4 @@ _STRAIGHT_DEG = 25.0
 _BENDS = frozenset({-98, -8, -3, -2, -1, 1, 2, 3, 8})
 
 
-__all__ = ["CueSource", "cues_for"]
+__all__ = ["CueSource", "cues_for", "keep_calls_for_turns"]

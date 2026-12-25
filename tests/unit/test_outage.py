@@ -97,6 +97,7 @@ def _score(
         cache_path=tmp_path / "cache.sqlite",
         budget=budget,
     ) as ctx:
+        ctx.made_on = at.date()  # a run that every service can still speak for
         etas = [at + timedelta(seconds=30 * i) for i in range(len(route.points))]
         results = run_scorers(route, segment_route(route), ctx, etas)
     assert [result.name for result in results] == list(SCORERS), "listed as they always were"

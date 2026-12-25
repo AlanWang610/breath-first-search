@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.cache import STATIC_DAY, CacheMiss, args_hash, fetch, peek
+from longrun.core.data.cache import STATIC_DAY, CacheMiss, args_hash, fetch, peek, said_of_miss
 from longrun.core.data.outage import MAX_SILENCES, ask, within
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
@@ -215,7 +215,7 @@ def geocode(
         reason = "external API budget exhausted for this plan"
         return Geocoded(query=query, reason=reason, failed=True)
     except Exception as exc:  # noqa: BLE001 - a lookup that failed is a reason, not a crash
-        reason = "not in the cassette" if isinstance(exc, CacheMiss) else f"{type(exc).__name__}"
+        reason = said_of_miss(exc) if isinstance(exc, CacheMiss) else f"{type(exc).__name__}"
         return Geocoded(query=query, reason=reason, failed=True)
 
     places = parse_places(payload)

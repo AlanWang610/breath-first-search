@@ -14,7 +14,7 @@ from contextvars import ContextVar
 from threading import Lock
 from typing import TYPE_CHECKING, Protocol
 
-from longrun.core.data.cache import CacheMiss
+from longrun.core.data.cache import CacheMiss, said_of_miss
 from longrun.core.models.context import BudgetExceeded
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -73,6 +73,15 @@ def went_silent(exc: Exception) -> bool:
 
 class ServiceDown(RuntimeError):
     """A service that already hung or broke during this plan, and was not asked again."""
+
+
+class OutOfReach(RuntimeError):
+    """A service has nothing for this day, whichever place is asked about (`data.reach`)."""
+
+    def __init__(self, why: str, *, later: bool = False) -> None:
+        super().__init__(why)
+        #: The day is past the end of what the service forecasts, rather than before its start.
+        self.later = later
 
 
 def guarded[T](budget: Budget, service: str, call: Callable[[], T], *, patience: int = 1) -> T:
@@ -134,10 +143,10 @@ def describe_failure(exc: Exception) -> str:
     each one's coordinates in it is two that cannot be deduplicated.
     """
     if isinstance(exc, CacheMiss):
-        return "not in the cassette"
+        return said_of_miss(exc)
     if isinstance(exc, BudgetExceeded):
         return "external API budget exhausted"
-    if isinstance(exc, ServiceDown):
+    if isinstance(exc, ServiceDown | OutOfReach):
         return str(exc)
     status = getattr(getattr(exc, "response", None), "status_code", None)
     if status is not None:
@@ -149,6 +158,7 @@ __all__ = [
     "ENOUGH_S",
     "MAX_SILENCES",
     "SHORT_S",
+    "OutOfReach",
     "ServiceDown",
     "ask",
     "describe_failure",
