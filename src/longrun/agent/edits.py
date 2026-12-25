@@ -300,7 +300,7 @@ def open_router(
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon
-    from longrun.core.routing.cached import CachedRouter
+    from longrun.core.routing.cached import CachedRouter, stood_in
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.regions.routers import resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S
@@ -312,15 +312,14 @@ def open_router(
         chosen = resolve(points, explicit=settings.router_url)
         report(f"routing {len(points)} point(s) through {chosen.note}")
         budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
-        router = CachedRouter(
+        yield CachedRouter(
             GraphHopperRouter(chosen.url),
             cache,
             budget,
             graph=stored.manifest.snapshot.graph_identity,
         )
-        yield router
-        if router.stood_in:
-            report(router.stood_in)
+        if held := stood_in(budget):
+            report(held)
 
 
 def named_areas(stored: Plan, settings: ToolSettings) -> tuple[list[dict[str, Any]], list[str]]:

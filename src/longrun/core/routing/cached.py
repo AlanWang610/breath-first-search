@@ -117,6 +117,11 @@ HELD = (
 )
 
 
+def stood_in(budget: Budget) -> str | None:
+    """What to say of a line drawn on this budget when a recording stood in for the router."""
+    return HELD if HELD in budget.degradation else None
+
+
 def _rounded(waypoints: list[LatLon]) -> list[list[float]]:
     """Coordinates as they go into a cache key.
 
@@ -154,11 +159,6 @@ class CachedRouter:
         self._asked: set[str] = set()
         #: Set when an unpinned router did not answer and a recording stood in for it.
         self._down = False
-
-    @property
-    def stood_in(self) -> str | None:
-        """What to say when a recording stood in for a router that did not answer."""
-        return HELD if HELD in self.budget.degradation else None
 
     # -- the three protocol methods -------------------------------------------
 

@@ -28,6 +28,7 @@ from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraint
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
 from longrun.core.plan.warnings import next_day
 from longrun.core.routing.base import RouterUnavailable
+from longrun.core.routing.cached import stood_in
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
@@ -860,8 +861,8 @@ def run_plan(
             raise RuntimeError("no plan was produced")
         outcome.plan.warnings[:0] = asked.read_as
         report(f"routed {outcome.plan.route.length_m / 1000:.2f} km")
-        if router is not None and router.stood_in:
-            report(router.stood_in)
+        if held := stood_in(budget):
+            report(held)
 
         settled = outcome.plan.manifest.drawn_with
         if settled is not None and settled != drawn:

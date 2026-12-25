@@ -493,7 +493,7 @@ def seed(
             except httpx.HTTPError as exc:
                 raise _fail(
                     f"no router answering at {resolved.url} ({exc}); start it with "
-                    f"`longrun router-serve {resolved.region or 'bayarea'}`"
+                    f"`longrun router-serve {resolved.region or '<region>'}`"
                 ) from None
             checked.add(resolved.url)
         outcome = seed_request(

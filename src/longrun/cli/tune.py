@@ -326,7 +326,7 @@ def _reroute(pairs: list[Any], params: Any, profile: Any, router_url: str | None
             except httpx.HTTPError as exc:
                 raise RouterUnavailable(
                     f"no router answering at {resolved.url} ({exc}); start it with "
-                    f"`longrun router-serve {resolved.region or 'bayarea'}`"
+                    f"`longrun router-serve {resolved.region or '<region>'}`"
                 ) from None
             routers[resolved.url] = GraphHopperRouter(resolved.url)
         return routers[resolved.url]

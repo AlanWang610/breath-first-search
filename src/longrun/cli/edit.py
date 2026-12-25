@@ -345,7 +345,7 @@ def reroute_command(
     from longrun.core.models.context import Budget
     from longrun.core.plan.edits import carrier, redraw, relocate_locks
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
-    from longrun.core.routing.cached import CachedRouter
+    from longrun.core.routing.cached import CachedRouter, stood_in
     from longrun.core.routing.custom_model import drawn_with, hills_again
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.core.routing.hills import CheckedHills
@@ -404,8 +404,8 @@ def reroute_command(
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=3) from exc
 
-    if router.stood_in:
-        typer.echo(router.stood_in)
+    if held := stood_in(budget):
+        typer.echo(held)
     settled = checked.settled(drawn)
     if settled != drawn:
         typer.echo(f"drawn with {settled.text}")

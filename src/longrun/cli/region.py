@@ -232,7 +232,7 @@ def load_gtfs(
 def build_region(
     spec_path: Path = typer.Argument(
         ...,
-        help="Region spec YAML, e.g. deploy/regions/bayarea.yaml, or a polygon as GeoJSON.",
+        help="Region spec YAML, e.g. deploy/regions/<name>.yaml, or a polygon as GeoJSON.",
     ),
     dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
     manifest: Path | None = typer.Option(
