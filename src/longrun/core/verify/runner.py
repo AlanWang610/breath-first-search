@@ -120,8 +120,8 @@ def _listed(names: Iterable[str]) -> str:
 
 
 def _shut(results: list[ScorerResult]) -> list[str]:
-    """The closures on the line that no source may fail it for: what, when, and who says so."""
-    found = list(dict.fromkeys(said for _, said in closed_on_line(results)))
+    """The closures on the line that it may not be failed for: where, what, when, and who says."""
+    found = closed_on_line(results)
     more = [f"{len(found) - _NAMED} more"] if len(found) > _NAMED else []
     return [*found[:_NAMED], *more]
 

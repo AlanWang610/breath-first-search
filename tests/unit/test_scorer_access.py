@@ -185,7 +185,7 @@ def test_a_sidewalk_closure_described_in_prose_is_caught() -> None:
 def test_a_closure_running_along_the_route_is_parallel() -> None:
     route = _route()
     frame = cl.RouteFrame(route)
-    parallel, offset_m, _ = cl.runs_along(_feature(geometry=_along()), frame, route)
+    parallel, offset_m, _ = cl.runs_along(_feature(geometry=_along()), frame)
     assert parallel and offset_m < cl.CLOSURE_BUFFER_M
 
 
@@ -194,7 +194,7 @@ def test_a_cross_street_closure_is_not_parallel() -> None:
     cannot get through four hundred metres of closed sidewalk."""
     route = _route()
     frame = cl.RouteFrame(route)
-    parallel, offset_m, _ = cl.runs_along(_feature(geometry=_across()), frame, route)
+    parallel, offset_m, _ = cl.runs_along(_feature(geometry=_across()), frame)
     assert not parallel
     assert offset_m < cl.CLOSURE_BUFFER_M, "it does touch the route - that is the point"
 
@@ -205,7 +205,7 @@ def test_a_closure_digitised_backwards_is_still_parallel() -> None:
     route = _route()
     frame = cl.RouteFrame(route)
     backwards = _feature(geometry=_along(lon0=-122.392, lon1=-122.395))
-    assert cl.runs_along(backwards, frame, route)[0]
+    assert cl.runs_along(backwards, frame)[0]
 
 
 def test_a_closure_far_from_the_route_is_not_on_it() -> None:
@@ -214,7 +214,7 @@ def test_a_closure_far_from_the_route_is_not_on_it() -> None:
     far = _feature(
         geometry={"type": "LineString", "coordinates": [[-122.395, 37.85], [-122.39, 37.85]]}
     )
-    parallel, offset_m, _ = cl.runs_along(far, frame, route)
+    parallel, offset_m, _ = cl.runs_along(far, frame)
     assert not parallel and offset_m > 1000
 
 
@@ -224,7 +224,7 @@ def test_a_single_point_closure_is_placed_but_never_parallel() -> None:
     route = _route()
     frame = cl.RouteFrame(route)
     point = _feature(geometry={"type": "Point", "coordinates": [-122.395, LAT]})
-    parallel, offset_m, _ = cl.runs_along(point, frame, route)
+    parallel, offset_m, _ = cl.runs_along(point, frame)
     assert not parallel and offset_m < cl.CLOSURE_BUFFER_M
 
 
@@ -236,7 +236,7 @@ def test_geometry_type_does_not_matter() -> None:
     multi = _feature(
         geometry={"type": "MultiLineString", "coordinates": [[[-122.395, LAT], [-122.392, LAT]]]}
     )
-    assert cl.runs_along(multi, frame, route)[0]
+    assert cl.runs_along(multi, frame)[0]
 
 
 def _shut_point(north_m: float, **kwargs: Any) -> Feature:
@@ -625,7 +625,8 @@ def test_a_route_wholly_inside_a_closed_area_meets_it(ctx_factory: Any, tmp_path
 
     closed = _feature(geometry=area, tier=3, confidence=0.7)
     found = cl.closures(route, segments, ctx_factory([closed]), [START] * len(segments))
-    assert [f.reason_code for f in found.flags] == ["closure_nearby"]
+    # And runs in closed ground all the way, by a portal's word.
+    assert [f.reason_code for f in found.flags] == ["closed_on_the_line"]
     assert all(f.kind is FlagKind.SOFT for f in found.flags)
 
 
@@ -1115,30 +1116,58 @@ def _portal(**more: Any) -> Feature:
     return _feature(**{**said, **more})
 
 
-def test_a_road_shut_along_the_line_by_a_city_portal_is_neither_failed_nor_passed(
-    ctx_factory: Any, tmp_path: Any
-) -> None:
-    """Gate 5 of ADR 0013 holds: a city's dataset fails no route. Kansas City, Kansas had two
-    roads shut along one, and check 6 said there was no closure on it."""
-    from longrun.core.plan.warnings import _shut_by_the_city
+def _told(ctx: ScorerContext) -> tuple[Any, list[str], Any]:
+    """Check 6 and the warnings as a plan gets them, and what was measured."""
+    from longrun.core.models.request import PlanRequest
+    from longrun.core.plan.warnings import explicit_warnings
+    from longrun.core.verify.runner import gpx_verify
 
-    _write_boundaries(tmp_path)
-    _write_parks(tmp_path)
     route = _route()
     segments = segment_route(route)
-    result = cl.closures(route, segments, ctx_factory([_portal()]), [START] * len(segments))
+    result = cl.closures(route, segments, ctx, [START] * len(route.points))
+    report = gpx_verify(route, PlanRequest(mode="repair", date=START.date()), segments, [result])
+    (check,) = [c for c in report.results if c.number == 6]
+    said = explicit_warnings([result], segments, CoverageManifest(entries=result.coverage))
+    return check, [line for line in said if "said to be closed" in line], result
+
+
+@pytest.mark.parametrize(
+    ("other", "dates"),
+    [
+        # It is shut to the end of 4 October, where the run is.
+        ({}, "2026-08-31 to 2026-10-04, shut 15 days by then"),
+        ({"end": None}, "from 2026-08-31 with no end given, shut 15 days by then"),
+        ({"start": None}, "until 2026-10-04"),
+        ({"start": None, "end": None}, "with no dates given"),
+        ({"start": datetime(2025, 9, 15, 7)}, "2025-09-15 to 2026-10-04, shut 365 days by then"),
+        # A state's feed as well: gate 4 keeps it from failing the route, and no more than that.
+        (
+            {"tier": 1, "confidence": 0.95, "start": datetime(2025, 9, 15, 7)},
+            "2025-09-15 to 2026-10-04, shut 365 days by then",
+        ),
+    ],
+    ids=["a portal's", "no end", "no start", "no dates", "a year", "a year, by a state's feed"],
+)
+def test_a_road_shut_along_the_line_that_may_not_fail_it_is_not_passed_over(
+    ctx_factory: Any, tmp_path: Any, other: dict[str, Any], dates: str
+) -> None:
+    """Gates 4 and 5 of ADR 0013 hold: neither a city's dataset nor a standing condition fails a
+    route. Kansas City, Kansas had two roads shut along one, and three of its seven full closures
+    in force had been for more than half a year, and check 6 said there was none on the line."""
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    check, warnings, result = _told(ctx_factory([_portal(**other)]))
     (flag,) = result.flags
     assert (flag.kind, flag.tier, flag.reason_code) == (
         FlagKind.SOFT,
         Tier.COMFORT,
         "closed_on_the_line",
     )
-    check = _check6(result)
-    # It is shut to the end of 4 October, where the run is.
-    said = "Construction: North 12th Street, 2026-08-31 to 2026-10-04, by portal_kck"
+    at = flag.ground_m[0][0] / 1000
+    said = f"km {at:.1f}, Construction: North 12th Street, {dates}, by portal_kck"
     assert (check.status, check.undecided, check.offenders) == ("skipped", True, [])
-    assert check.detail == f"closed on this line, by a source that may not fail it: {said}"
-    (warning,) = _shut_by_the_city([result], segments)
+    assert check.detail == f"closed on this line, by a record that may not fail it: {said}"
+    (warning,) = warnings
     assert warning.startswith("This line runs along a road said to be closed while you are on it:")
     assert said in warning
 
@@ -1148,25 +1177,55 @@ def test_a_road_shut_along_the_line_by_a_city_portal_is_neither_failed_nor_passe
     [
         {"geometry": _across()},
         {"end": START - timedelta(days=1)},
-        {"start": START - timedelta(days=400), "end": START + timedelta(days=1)},
         {"category": "some-lanes-closed"},
+        {"geometry": _along(-122.38, -122.37)},
     ],
-    ids=["a cross-street", "over", "a standing condition", "one lane"],
+    ids=["a cross-street", "over", "one lane", "from where the run ends"],
 )
 def test_what_does_not_shut_the_line_leaves_check_six_as_it_was(
     ctx_factory: Any, tmp_path: Any, other: dict[str, Any]
 ) -> None:
-    from longrun.core.plan.warnings import _shut_by_the_city
-
     _write_boundaries(tmp_path)
     _write_parks(tmp_path)
-    route = _route()
-    segments = segment_route(route)
-    ctx = ctx_factory([_portal(**other)])
-    result = cl.closures(route, segments, ctx, [START] * len(segments))
+    check, warnings, result = _told(ctx_factory([_portal(**other)]))
     assert "closed_on_the_line" not in [f.reason_code for f in result.flags]
-    assert _check6(result).status == "passed"
-    assert _shut_by_the_city([result], segments) == []
+    assert (check.status, warnings) == ("passed", [])
+
+
+def test_one_closure_of_two_sources_is_said_once_and_two_of_one_wording_twice(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    here = _portal(detail="Construction")
+    again = here.model_copy(update={"sources": ("portal_county",)})
+    further = _portal(detail="Construction", geometry=_along(-122.388, -122.384))
+    check, (warning,), result = _told(ctx_factory([here, again, further]))
+    assert len(result.flags) == 3
+    for said in (check.detail or "", warning):
+        assert said.count("Construction") == 2
+        assert "by portal_kck and portal_county; km " in said
+
+
+def test_a_street_run_twice_is_judged_by_the_time_it_is_shut(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Out before it shuts, and back after."""
+    from longrun.core.geo.gpx import normalize
+
+    _write_boundaries(tmp_path)
+    out = [(LAT, -122.40 + i * 0.0005, None) for i in range(41)]
+    route = Route(id="r", points=normalize([*out, *reversed(out[:-1])]))
+    segments = segment_route(route)
+    n = len(route.points)
+    etas = [START + timedelta(minutes=2 * i) for i in range(n)]
+    shuts = START + timedelta(hours=1, minutes=30) + timedelta(hours=7)
+    shut = _feature(geometry=_along(), start=shuts, end=shuts + timedelta(days=5))
+    result = cl.closures(route, segments, ctx_factory([shut]), etas)
+    (flag,) = result.flags
+    assert flag.kind is FlagKind.HARD
+    placed = next(s for s in segments if s.id == flag.segment_id)
+    assert placed.cum_end_m > route.length_m / 2
 
 
 def test_a_first_tier_feeds_closure_beside_a_portals_still_fails(

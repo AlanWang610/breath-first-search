@@ -16,7 +16,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from longrun.core.models.coverage import CoverageEntry, CoverageManifest
+from longrun.core.models.coverage import CoverageEntry, CoverageManifest, name_and_id
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.plan.lengths import SHUT_SCORERS
@@ -65,7 +65,7 @@ def explicit_warnings(
         *closed_to_runners(results, segments),
         *private_ends(results, segments),
         *heat_unread(results, segments),
-        *_shut_by_the_city(results, segments),
+        *_said_to_be_shut(results),
         *_old(results),
         *sentences(unverified(results, segments)),
         *_sidewalks(results, segments),
@@ -290,21 +290,16 @@ def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
     ]
 
 
-def _shut_by_the_city(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
-    """What to say of a road shut along the line where only a source that may not fail it says so
-    (ADR 0013, gate 5). Among a hundred soft flags it is one, and it is the way that is shut."""
-    at = {segment.id: segment.cum_start_m for segment in segments}
-    found = [
-        (flag.ground_m[0][0] if flag.ground_m else at.get(flag.segment_id, 0.0), said)
-        for flag, said in closed_on_line(results)
-    ]
+def _said_to_be_shut(results: Sequence[ScorerResult]) -> list[str]:
+    """What to say of a road shut along the line by a record that may not fail it (ADR 0013, gates
+    4 and 5). Among a hundred soft flags it is one, and it is the way that is shut."""
+    found = closed_on_line(results)
     if not found:
         return []
-    named = [f"km {start / 1000:.1f}, {said}" for start, said in sorted(found)]
-    more = f"; and {len(named) - _NAMED} more" if len(named) > _NAMED else ""
+    more = f"; and {len(found) - _NAMED} more" if len(found) > _NAMED else ""
     return [
-        f"This line runs along a road said to be closed while you are on it: "
-        f"{'; '.join(named[:_NAMED])}{more}. That source's word does not fail a plan. Look "
+        "This line runs along a road said to be closed while you are on it: "
+        f"{'; '.join(found[:_NAMED])}{more}. A record of this sort does not fail a plan. Look "
         "before you go."
     ]
 
@@ -314,7 +309,7 @@ def _where(missing: Sequence[CoverageEntry]) -> str:
     first, then the towns, then how many parks it goes past. Who runs them is in the coverage."""
     parks = list(dict.fromkeys(park for e in missing for park in e.parks))
     towns = sorted(
-        {(e.jurisdiction or "").partition(" (")[0] for e in missing if not (e.parks or e.beside)}
+        {name_and_id(e.jurisdiction or "")[0] for e in missing if not (e.parks or e.beside)}
     )
     beside = sum(len(e.beside) for e in missing)
     named = [*parks, *towns[:_NAMED]]
