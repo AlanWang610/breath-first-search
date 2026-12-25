@@ -2667,25 +2667,49 @@ def test_the_way_left_for_one_with_every_answer_is_on_record(
     assert len(attempt.options) == 2, "the line there was, and the other way"
 
 
+def _checked_too(monkeypatch: pytest.MonkeyPatch, *, private_under_m: float = 0.0) -> None:
+    """Check 5 fails where the street is prohibited, and all along a way round that adds less
+    than `private_under_m`."""
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    unchecked = loop.score_once
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = unchecked(route, *args, **kwargs)
+        legality, *others = made.results
+        flags = list(legality.flags)
+        if 1 < route.length_m - _route().length_m < private_under_m:
+            flags += [
+                Flag(
+                    scorer="legality",
+                    segment_id=s.id,
+                    kind=FlagKind.HARD,
+                    tier=Tier.SAFETY,
+                    severity=1.0,
+                    reason_code="access_private",
+                )
+                for s in made.segments
+                if not _on_the_street(route, s)
+            ]
+        ids = [f.segment_id for f in flags]
+        status = "failed" if ids else "passed"
+        five = CheckResult(number=5, name="no_illegal_ways", status=status, segment_ids=ids)
+        results = [legality.model_copy(update={"flags": flags}), *others]
+        return replace(made, results=results, verify=VerifyReport(results=[five]))
+
+    monkeypatch.setattr(loop, "score_once", fake)
+
+
+ESTATE = [(at, at + 100.0) for at in range(10_000, 11_000, 200)]
+
+
 @pytest.mark.parametrize("run", [_repaired, _verified])
 def test_pieces_with_one_way_round_them_all_are_asked_about_joined(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run: Any
 ) -> None:
     """An estate: a private 100 m, a public 100 m, five times over."""
-    from longrun.core.models.verification import CheckResult, VerifyReport
-
-    shut = [(at, at + 100.0) for at in range(10_000, 11_000, 200)]
-    _shut_and_bad(monkeypatch, shut=shut, bad=[])
-    unchecked = loop.score_once
-
-    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
-        made = unchecked(route, *args, **kwargs)
-        ids = [f.segment_id for f in made.results[0].flags]
-        status = "failed" if ids else "passed"
-        five = CheckResult(number=5, name="no_illegal_ways", status=status, segment_ids=ids)
-        return replace(made, verify=VerifyReport(results=[five]))
-
-    monkeypatch.setattr(loop, "score_once", fake)
+    _shut_and_bad(monkeypatch, shut=ESTATE, bad=[])
+    _checked_too(monkeypatch)
     router = _OnlyFor(900, lambda start, end: start <= 10_000 and end >= 10_900)
     outcome = run(tmp_path, router)
     assert outcome.scratchpad.round == 1 and _shut_left(outcome) == 0
@@ -2694,10 +2718,75 @@ def test_pieces_with_one_way_round_them_all_are_asked_about_joined(
 def test_joined_pieces_are_asked_about_once_and_hide_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    shut = [(at, at + 100.0) for at in range(10_000, 11_000, 200)]
-    _shut_and_bad(monkeypatch, shut=shut, bad=[(10_500, 10_600)])
+    _shut_and_bad(monkeypatch, shut=ESTATE, bad=[(10_500, 10_600)])
     router = _OnlyFor(900, lambda start, end: False)
     _repaired(tmp_path, router)
     asked = [(round(a, -2), round(b, -2)) for a, b in router.spans]
     assert len([1 for a, b in asked if b - a > 1_200]) <= 2, "with nothing closed, and closed"
     assert (10_200, 10_900) in asked or (10_200, 10_800) in asked, "the road between two of them"
+
+
+def test_an_estate_is_asked_about_joined_where_each_piece_had_a_useless_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three ways that led through as much private ground used up the scorer's misses."""
+    _shut_and_bad(monkeypatch, shut=ESTATE, bad=[])
+    _checked_too(monkeypatch, private_under_m=600)
+
+    class Router(_OnlyFor):
+        def alternatives(self, gpx: Route, *args: Any, **kw: Any) -> list[Route]:
+            self.ways["closed"] = 900 if gpx.length_m > 1_000 else 300
+            return super().alternatives(gpx, *args, **kw)
+
+    outcome = _repaired(tmp_path, Router(900, lambda start, end: True))
+    assert outcome.scratchpad.round == 1 and _shut_left(outcome) == 0
+
+
+def test_a_closed_piece_is_asked_about_alone_when_joined_led_nowhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No way round the first of two, nor round both: the second was then never asked about."""
+    _shut_and_bad(monkeypatch, shut=[(10_000, 10_100), (10_300, 10_400)], bad=[])
+    _checked_too(monkeypatch)
+    # The second is left from 10.0 km on, which takes the first with it.
+    router = _OnlyFor(300, lambda start, end: start > 9_900)
+    outcome = _verified(tmp_path, router)
+    assert outcome.scratchpad.round == 1 and _shut_left(outcome) == 0
+
+
+def test_nothing_is_asked_about_joined_that_was_asked_about(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two short pieces and a long one: from the long one they are one run already."""
+    pieces = [(10_000, 10_100), (10_300, 10_400), (10_600, 11_600)]
+    _shut_and_bad(monkeypatch, shut=[(float(a), float(b)) for a, b in pieces], bad=[])
+    router = _OnlyFor(300, lambda start, end: False)
+    outcome = _repaired(tmp_path, router)
+    assert outcome.plan is not None
+    spans = [(round(a.start_m), round(a.end_m)) for a in outcome.plan.attempts]
+    assert spans and len(spans) == len(set(spans))
+
+
+@pytest.mark.parametrize("run", [_repaired, _verified])
+def test_a_lock_between_two_pieces_is_not_a_way_looked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run: Any
+) -> None:
+    from longrun.core.models.request import LockedRange
+
+    _shut_and_bad(monkeypatch, shut=[(10_000, 10_100), (10_300, 10_400)], bad=[])
+    _checked_too(monkeypatch)
+    router = _OnlyFor(300, lambda start, end: False)
+    lock = LockedRange(start_m=10_120.0, end_m=10_180.0, reason="mine")
+    outcome = run(tmp_path, router, locked=[lock])
+    assert outcome.plan is not None and router.spans
+    assert all(a.end_m - a.start_m < 200 for a in outcome.plan.attempts)
+
+
+def test_a_check_is_not_mended_by_more_closed_ground_in_one_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Five private pieces for one way that is private all along is fewer places, and worse."""
+    _shut_and_bad(monkeypatch, shut=ESTATE, bad=[])
+    _checked_too(monkeypatch, private_under_m=2_000)
+    outcome = _verified(tmp_path, _OnlyFor(1_500, lambda start, end: end - start > 1_000))
+    assert outcome.scratchpad.round == 0 and _shut_left(outcome) == 5

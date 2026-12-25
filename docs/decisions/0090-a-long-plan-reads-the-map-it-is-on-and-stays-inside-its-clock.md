@@ -169,7 +169,7 @@ places whose hours were already in the cache. NWS answered in its place, with th
   unread in this sense: no line could be given shade there. Nor is what a longer line runs after
   the hour the standing one was last read at, which is where the forecast ends for both. That hour
   is set for both lines: what the standing one runs after it excuses no gap in the other before it.
-* **A timetable is the exception, where a way leaves closed ground or has fewer hard flags.** All that
+* **A timetable is the exception, where a way leaves closed ground or runs on less hard-flagged road.** All that
   `transit` and `bailouts` ever flag is a soft matter of comfort, so what they did not say cannot make
   that way the worse one. Kansas City's bus calendar began on 3 January, and a run of 27 December
   kept 3 km of dangerous road because the way round it passed a stop. A way with every answer comes

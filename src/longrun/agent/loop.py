@@ -167,6 +167,9 @@ ALIKE_M = 50.0
 #: The check that a dangerous crossing fails, which is ground and not the line.
 CROSSINGS_CHECK = 8
 
+#: The checks that fail on ground nobody may run on: a prohibited way, a closure.
+SHUT_CHECKS = (5, 6)
+
 #: Extra rounds a failing verification may ask for (scope 8.1 step 9), each for one place. A
 #: supplied line can jump more than one gap; the clock stops them sooner on a long run.
 MAX_VERIFY_ROUNDS = 4
@@ -579,6 +582,13 @@ class _Search:
         """Whether ground was asked about, for a flag that says it is shut or for another."""
         return any(t.start_m <= middle_m <= t.end_m and (shut or not t.shut) for t in self.tried)
 
+    def has_asked(self, span: _Span) -> bool:
+        """Whether the router was asked for a way round exactly this."""
+        return any(
+            abs(t.start_m - span.start_m) < 1 and abs(t.end_m - span.end_m) < 1
+            for t in (*self.tried, *self.joined)
+        )
+
     @property
     def exhausted(self) -> bool:
         if self.spent is not None:
@@ -919,13 +929,13 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
         at = index_of.get(flag.segment_id)
         if at is None or flag.scorer in NOT_A_DETOURS_BUSINESS:
             continue
-        if search.misses[flag.scorer] >= MAX_MISSES_PER_SCORER:
-            continue
         segment = pad.segments[at]
         middle = segment.cum_start_m + segment.length_m / 2
         if search.has_tried(middle, shut=_is_shut(flag)):
             if _is_shut(flag):
                 pieces.append(item)
+            continue
+        if search.misses[flag.scorer] >= MAX_MISSES_PER_SCORER:
             continue
         return _Stretch(
             segment_id=segment.id,
@@ -946,7 +956,7 @@ def _joined(
     pad: Scratchpad, search: _Search, pieces: list[RankedFlag], ranked: list[RankedFlag]
 ) -> _Stretch | None:
     """The shut pieces around one of `pieces` as one stretch, however little of it is shut,
-    where that is more than was asked about and has not been itself."""
+    where that is more than was asked about, has not been itself, and can be."""
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
     for item in pieces:
         at = index_of[item.flag.segment_id]
@@ -957,7 +967,7 @@ def _joined(
         alike = _alike(item, ranked)
         narrow = _spans(pad.segments, at, alike, shut=True)[0]
         wide = _spans(pad.segments, at, alike, shut=True, share=0.0)[0]
-        if wide != narrow:
+        if wide != narrow and not search.has_asked(wide) and _pins(pad, wide) is not None:
             flag = item.flag
             return _Stretch(segment.id, flag.scorer, True, flag.tier, [wide], joined=True)
     return None
@@ -1769,10 +1779,11 @@ def _verify_rounds(
             layers=ctx.layers,
         )
         if not ways_round and number != CROSSINGS_CHECK:
-            wide = _joined_failing(pad, check, stretch)
+            wide = _joined_failing(pad, search, check, stretch)
             if wide is not None:
+                # Not `asked` yet: without a way round them all, each is still to be asked alone.
                 stretch = wide
-                asked |= _places_in(pad, check, stretch)
+                search.joined.append(_Tried(*stretch.widest, shut=True))
                 ways_round = _propose(
                     pad,
                     router,
@@ -1863,6 +1874,7 @@ def _verify_rounds(
                     passed_over=[line, *passed, *dropped],
                 ),
             ]
+            asked |= _places_in(pad, check, stretch)
             _adopt(pad, tried)
             scored = tried
             pad.round += 1
@@ -1916,12 +1928,14 @@ def _mends(check: CheckResult, stretch: _Stretch, scored: ScoredRoute, tried: Sc
     """Whether the way leaves less of the line failing than there was.
 
     One place fewer, or most of the stretch: a long one off the network is mended in parts. A
-    way that closes one gap and opens another does neither.
+    way that closes one gap and opens another does neither. Nor does one that has five short
+    closed pieces run together into a longer one.
     """
     places, metres = _failing(scored, check.number)
     left, left_m = _failing(tried, check.number)
     start, end = stretch.widest
-    return left < places or metres - left_m > (end - start) / 2
+    fewer = left < places and (left_m <= metres or check.number not in SHUT_CHECKS)
+    return fewer or metres - left_m > (end - start) / 2
 
 
 def _failing(scored: ScoredRoute, number: int) -> tuple[int, float]:
@@ -1954,7 +1968,7 @@ def _failing_stretch(
     locked = locked_segment_ids(pad.segments, pad.locked)
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
     # Prohibited and closed ground first, as the rounds before have it.
-    for check in sorted(scored.verify.results, key=lambda c: c.number not in (5, 6)):
+    for check in sorted(scored.verify.results, key=lambda c: c.number not in SHUT_CHECKS):
         at = [i for sid in check.segment_ids if (i := index_of.get(sid)) is not None]
         if check.status != "failed" or not at:
             continue
@@ -1982,12 +1996,17 @@ def _failing_stretch(
     return None
 
 
-def _joined_failing(pad: Scratchpad, check: CheckResult, stretch: _Stretch) -> _Stretch | None:
-    """A failing stretch with the others near it, where no way round it alone was found."""
+def _joined_failing(
+    pad: Scratchpad, search: _Search, check: CheckResult, stretch: _Stretch
+) -> _Stretch | None:
+    """A failing stretch with the others near it, where no way round it alone was found, unless
+    that was asked already or cannot be."""
     at = next(i for i, s in enumerate(pad.segments) if s.id == stretch.segment_id)
     alike = frozenset(check.segment_ids) - locked_segment_ids(pad.segments, pad.locked)
     [wide, *_] = _spans(pad.segments, at, alike, shut=True, share=0.0)
-    return None if wide in stretch.spans else replace(stretch, spans=[wide], joined=True)
+    if wide in stretch.spans or search.has_asked(wide) or _pins(pad, wide) is None:
+        return None
+    return replace(stretch, spans=[wide], joined=True)
 
 
 def _checked_against_the_first_line(
