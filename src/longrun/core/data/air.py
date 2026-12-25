@@ -39,6 +39,7 @@ from longrun.core.data.forecast import (
     to_utc,
     utc_days,
 )
+from longrun.core.data.outage import within
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
@@ -193,7 +194,7 @@ def _get(args: dict[str, Any]) -> Any:
         OPEN_METEO_AIR_ROOT,
         params={**args, "hourly": ",".join(AIR_FIELDS)},
         headers={"Accept": "application/json"},
-        timeout=HTTP_TIMEOUT_S,
+        timeout=within(HTTP_TIMEOUT_S),
     )
     response.raise_for_status()
     return response.json()

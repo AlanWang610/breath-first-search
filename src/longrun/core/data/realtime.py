@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.outage import MAX_SILENCES, guarded, within
 from longrun.core.models.transit import ServiceAlert
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -381,10 +382,18 @@ class LiveTransit:
     def _download(self, url: str) -> bytes:
         import httpx
 
+        if self._budget is None:
+            return self._read(url)
+        host = httpx.URL(url).host
+        return guarded(self._budget, host, lambda: self._read(url), patience=MAX_SILENCES)
+
+    def _read(self, url: str) -> bytes:
+        import httpx
+
         with httpx.stream(
             "GET",
             url,
-            timeout=TIMEOUT_S,
+            timeout=within(TIMEOUT_S),
             follow_redirects=True,
             headers={"User-Agent": "longrun"},
         ) as response:

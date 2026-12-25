@@ -55,7 +55,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, Field
 
 from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, fetch
-from longrun.core.data.outage import MAX_SILENCES, ask
+from longrun.core.data.outage import MAX_SILENCES, ask, within
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
@@ -326,7 +326,7 @@ def _get_json(url: str, params: dict[str, Any]) -> Any:
         url,
         params=params,
         headers={"Accept": "application/json"},
-        timeout=HTTP_TIMEOUT_S,
+        timeout=within(HTTP_TIMEOUT_S),
         follow_redirects=True,
     )
     response.raise_for_status()

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import STATIC_DAY, CacheMiss, args_hash, fetch, peek
-from longrun.core.data.outage import MAX_SILENCES, ask
+from longrun.core.data.outage import MAX_SILENCES, ask, within
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
@@ -225,7 +225,7 @@ def _get(args: Any, contact: str) -> Any:
         NOMINATIM_ROOT,
         params=args,
         headers={"User-Agent": contact, "Accept": "application/json"},
-        timeout=HTTP_TIMEOUT_S,
+        timeout=within(HTTP_TIMEOUT_S),
         follow_redirects=True,
     )
     response.raise_for_status()

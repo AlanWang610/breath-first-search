@@ -130,8 +130,12 @@ class Budget:
     asked_at: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     #: How often each service has hung or broken during this plan, and how it last did. A
     #: failure is not cached, so every scorer that wanted the service would otherwise wait out
-    #: its timeout again, and the plan's clock with it. `forecast.ask` owns it.
+    #: its timeout again, and the plan's clock with it. `data.outage` owns it.
     silences: dict[str, tuple[int, str]] = field(default_factory=dict)
+    #: Seconds this plan has lost to requests that hung, and when the last one was given up
+    #: (as `elapsed_s`), so that several waiting at once are counted once. `data.outage`'s too.
+    hung_s: float = 0.0
+    hung_until_s: float = 0.0
     #: Set when the budget is constructed, which is when the plan starts.
     started_at: float = field(default_factory=time.perf_counter, repr=False)
 

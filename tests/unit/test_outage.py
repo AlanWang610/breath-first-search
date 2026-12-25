@@ -15,9 +15,17 @@ import pytest
 import respx
 
 from longrun.adapters.base import AdapterContext, describe
-from longrun.adapters.http import FeedRefused, get_json
+from longrun.adapters.http import FeedRefused, get_json, get_public_bytes
 from longrun.core.data.cache import SqliteCache
-from longrun.core.data.outage import MAX_SILENCES, ServiceDown, guarded, went_silent
+from longrun.core.data.outage import (
+    ENOUGH_S,
+    MAX_SILENCES,
+    SHORT_S,
+    ServiceDown,
+    guarded,
+    went_silent,
+    within,
+)
 from longrun.core.geo.gpx import normalize
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import DEADLINE_REASON, Budget
@@ -101,10 +109,12 @@ def test_a_service_that_hangs_costs_a_plan_no_scorer(
 def test_when_everything_hangs_what_is_safe_is_still_scored(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    results, asked, _ = _score(monkeypatch, tmp_path, EVERYTHING)
+    results, asked, budget = _score(monkeypatch, tmp_path, EVERYTHING)
     assert max(asked.values()) <= MAX_SILENCES
     assert not [name for name in SAFETY_FIRST if _out_of_time(results[name])]
     assert "hung" in str(results["microclimate"].coverage), "and the rest say why"
+    assert budget.elapsed_s < PLAN_LATENCY_BUDGET_S / 2
+    assert not [name for name, result in results.items() if _out_of_time(result)]
 
 
 def test_the_scorers_run_first_read_no_other() -> None:
@@ -146,3 +156,82 @@ def test_a_feeds_host_is_given_up_on(tmp_path: Path) -> None:
             get_json("https://portal.example.gov/another", ctx)
         assert get_json("https://other.example.gov/a", ctx) == {"features": []}
     assert (portal.call_count, other.call_count) == (MAX_SILENCES, 1)
+
+
+def _hang(budget: Budget, service: str, usual_s: float = 20.0) -> float:
+    """Ask a service that never answers, and say how long it was given."""
+    given: list[float] = []
+
+    def call() -> None:
+        given.append(within(usual_s))
+        budget.started_at -= given[0]
+        raise httpx.ReadTimeout("hung")
+
+    with pytest.raises(httpx.ReadTimeout):
+        guarded(budget, service, call, patience=MAX_SILENCES)
+    return given[0]
+
+
+def test_a_plan_that_has_lost_enough_asks_the_rest_once_and_briefly() -> None:
+    """Several hosts silent is the network, and not worth each one's own timeout to learn."""
+    budget = Budget()
+    assert [_hang(budget, host) for host in ("a", "b")] == [20.0, 20.0]
+    assert budget.hung_s >= ENOUGH_S
+    assert _hang(budget, "c") == SHORT_S
+    for host in ("a", "b", "c"):
+        with pytest.raises(ServiceDown):
+            guarded(budget, host, lambda: None, patience=MAX_SILENCES)
+    assert guarded(budget, "d", lambda: "an answer", patience=MAX_SILENCES) == "an answer"
+
+
+def test_requests_that_hang_side_by_side_are_lost_time_once() -> None:
+    budget = Budget()
+
+    def outer() -> None:
+        _hang(budget, "inner", usual_s=10.0)
+        budget.started_at -= 2.0
+        raise httpx.ReadTimeout("hung")
+
+    with pytest.raises(httpx.ReadTimeout):
+        guarded(budget, "outer", outer)
+    assert budget.hung_s == pytest.approx(12.0, abs=0.5), "and not twenty-two"
+
+
+def test_a_refused_connection_is_a_silence_and_no_time_lost() -> None:
+    budget = Budget()
+
+    def refuse() -> None:
+        budget.started_at -= 1.0
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(httpx.ConnectError):
+        guarded(budget, "a", refuse)
+    assert "a" in budget.silences and budget.hung_s == 0.0
+
+
+def test_no_request_waits_longer_than_the_plan_has_left() -> None:
+    budget = Budget(latency_budget_s=180.0)
+    budget.started_at -= 172.0
+    assert 1.0 <= guarded(budget, "a", lambda: within(20.0)) <= 8.0
+    assert within(20.0) == 20.0, "with no plan asking, the usual"
+
+
+def test_a_page_from_the_open_web_is_given_up_on_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[float] = []
+
+    def hang(here: httpx.URL, address: str, ctx: AdapterContext, timeout_s: float, *_: int) -> None:
+        asked.append(timeout_s)
+        raise httpx.ReadTimeout("hung")
+
+    monkeypatch.setattr("longrun.adapters.http.public_addresses", lambda here: ["203.0.113.7"])
+    monkeypatch.setattr("longrun.adapters.http._public_hop", hang)
+    with SqliteCache() as cache:
+        ctx = AdapterContext(cache=cache, budget=Budget())
+        for page in range(MAX_SILENCES):
+            with pytest.raises(httpx.ReadTimeout):
+                get_public_bytes(f"https://pages.example.gov/{page}", ctx)
+        with pytest.raises(ServiceDown):
+            get_public_bytes("https://pages.example.gov/another", ctx)
+    assert len(asked) == MAX_SILENCES

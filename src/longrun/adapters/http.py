@@ -27,7 +27,7 @@ import ssl
 from typing import TYPE_CHECKING, Any
 from urllib.request import getproxies, proxy_bypass
 
-from longrun.core.data.outage import MAX_SILENCES, guarded
+from longrun.core.data.outage import MAX_SILENCES, guarded, within
 
 if TYPE_CHECKING:  # pragma: no cover
     import httpx
@@ -115,7 +115,12 @@ def get_bytes(
 
     def read() -> tuple[bytes, str]:
         with httpx.stream(
-            "GET", url, params=params, headers=headers, timeout=timeout_s, follow_redirects=True
+            "GET",
+            url,
+            params=params,
+            headers=headers,
+            timeout=within(timeout_s),
+            follow_redirects=True,
         ) as response:
             return _body(response, ctx, max_bytes)
 
@@ -157,7 +162,23 @@ def get_public_bytes(
 
     Each address is tried in turn, as a client left to itself would: a host with an IPv6
     address first is otherwise unreadable from a network that has no IPv6.
+
+    Its host is given up on as a feed's is, by the name that was asked for.
     """
+    import httpx
+
+    return guarded(
+        ctx.budget,
+        httpx.URL(url).host,
+        lambda: _public_page(url, ctx, timeout_s, max_bytes),
+        patience=MAX_SILENCES,
+    )
+
+
+def _public_page(
+    url: str, ctx: AdapterContext, timeout_s: float, max_bytes: int
+) -> tuple[bytes, str]:
+    """The hops themselves, each to an address that was checked."""
     import httpx
 
     for _ in range(MAX_REDIRECTS + 1):
@@ -195,7 +216,7 @@ def _public_hop(
     name = here.raw_host.decode("ascii")
     with (
         httpx.Client(
-            timeout=httpx.Timeout(timeout_s, connect=timeout_s / tries),
+            timeout=httpx.Timeout(within(timeout_s), connect=within(timeout_s) / tries),
             follow_redirects=False,
             trust_env=False,
             verify=_certificates_for(name),

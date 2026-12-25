@@ -3,10 +3,14 @@
 A failure is not cached, so everything that wanted the service would otherwise wait out its
 timeout again: ten seconds each across a long route's sites and scorers is the whole latency
 budget. Every live source asks through here, keyed by the service or by its host.
+
+One host down is that host's trouble. Several is usually the network's, so a plan that has lost
+`ENOUGH_S` to requests that never came back asks everybody else once, and briefly (`within`).
 """
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Protocol
 
 from longrun.core.data.cache import CacheMiss
@@ -28,6 +32,28 @@ class Charged(Protocol):
 #: Failures to answer at all, in one plan, after which a service with nothing standing behind
 #: it is not asked again. One that has another source behind it is asked once (`ask`).
 MAX_SILENCES = 2
+
+#: Seconds lost to requests that hung, after which a plan's patience is short, and how long it
+#: then waits for an answer.
+ENOUGH_S = 30.0
+SHORT_S = 5.0
+
+#: The plan whose request is being made, for `within`: a transport function is handed a URL and
+#: its parameters, and has no other way to know how much time there is.
+_ASKING: ContextVar[Budget | None] = ContextVar("asking", default=None)
+
+
+def within(usual_s: float) -> float:
+    """The timeout to give a request: the usual one, or what the plan asking can still spare.
+
+    Never under a second, which is less than an answer takes: the plan's own deadline is what
+    stops it asking.
+    """
+    budget = _ASKING.get()
+    if budget is None:
+        return usual_s
+    patience_s = SHORT_S if budget.hung_s >= ENOUGH_S else usual_s
+    return max(min(usual_s, patience_s, budget.time_left_s), 1.0)
 
 
 def went_silent(exc: Exception) -> bool:
@@ -52,18 +78,34 @@ def guarded[T](budget: Budget, service: str, call: Callable[[], T], *, patience:
     and stops nothing.
 
     `patience` is how many such failures it takes: one where another source stands behind the
-    service, `MAX_SILENCES` where nothing does. Called inside `fetch`'s producer, so what the
+    service, `MAX_SILENCES` where nothing does, and one for every service once the plan has
+    lost `ENOUGH_S` to hangs. Called inside `fetch`'s producer, so what the
     cache holds is still served after the service has gone.
     """
     failures, why = budget.silences.get(service, (0, ""))
-    if failures >= patience:
+    if failures >= (1 if budget.hung_s >= ENOUGH_S else patience):
         raise ServiceDown(why)
+    begun_s = budget.elapsed_s
+    asking = _ASKING.set(budget)
     try:
         return call()
     except Exception as exc:
         if went_silent(exc):
             budget.silences[service] = (failures + 1, describe_failure(exc))
+            _count_hang(budget, exc, begun_s)
         raise
+    finally:
+        _ASKING.reset(asking)
+
+
+def _count_hang(budget: Budget, exc: Exception, begun_s: float) -> None:
+    """Add the wait to what this plan has lost. Requests that hung side by side cost it once."""
+    import httpx
+
+    if isinstance(exc, httpx.TimeoutException):
+        now_s = budget.elapsed_s
+        budget.hung_s += max(0.0, now_s - max(begun_s, budget.hung_until_s))
+        budget.hung_until_s = max(budget.hung_until_s, now_s)
 
 
 def ask[T](ctx: Charged, service: str, call: Callable[[], T], *, patience: int = 1) -> T:
@@ -95,4 +137,14 @@ def describe_failure(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-__all__ = ["MAX_SILENCES", "ServiceDown", "ask", "describe_failure", "guarded", "went_silent"]
+__all__ = [
+    "ENOUGH_S",
+    "MAX_SILENCES",
+    "SHORT_S",
+    "ServiceDown",
+    "ask",
+    "describe_failure",
+    "guarded",
+    "went_silent",
+    "within",
+]

@@ -89,13 +89,15 @@ def canopy_tile_for(lat: float, lon: float, ctx: ScorerContext) -> str | None:
     polygons.
     """
     from longrun.core.data.cache import fetch
-    from longrun.core.data.outage import MAX_SILENCES, ask
+    from longrun.core.data.outage import MAX_SILENCES, ask, within
 
     def producer() -> Any:
         import httpx
 
         def get() -> Any:
-            response = httpx.get(CANOPY_INDEX_URL, timeout=HTTP_TIMEOUT_S, follow_redirects=True)
+            response = httpx.get(
+                CANOPY_INDEX_URL, timeout=within(HTTP_TIMEOUT_S), follow_redirects=True
+            )
             response.raise_for_status()
             return index_bounds(response.json())
 

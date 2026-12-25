@@ -85,6 +85,7 @@ from longrun.core.data.outage import (
     ask,
     describe_failure,
     went_silent,
+    within,
 )
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
@@ -660,7 +661,7 @@ def _get_json(url: str, params: dict[str, Any] | None, headers: dict[str, str]) 
     import httpx
 
     response = httpx.get(
-        url, params=params, headers=headers, timeout=HTTP_TIMEOUT_S, follow_redirects=True
+        url, params=params, headers=headers, timeout=within(HTTP_TIMEOUT_S), follow_redirects=True
     )
     response.raise_for_status()
     return response.json()

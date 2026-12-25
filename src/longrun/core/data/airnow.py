@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from longrun.core.data.cache import fetch
 from longrun.core.data.forecast import DEFAULT_USER_AGENT, ask, describe_failure
+from longrun.core.data.outage import within
 from longrun.core.geo.gpx import haversine_m
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -231,7 +232,7 @@ def _get_text(url: str, ctx: ScorerContext) -> str | None:
 
     def get() -> str | None:
         response = httpx.get(
-            url, headers={"User-Agent": DEFAULT_USER_AGENT}, timeout=HTTP_TIMEOUT_S
+            url, headers={"User-Agent": DEFAULT_USER_AGENT}, timeout=within(HTTP_TIMEOUT_S)
         )
         if response.status_code == 404:
             return None

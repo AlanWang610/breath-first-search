@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from longrun.core.data.cache import COORD_PRECISION, fetch, peek
 from longrun.core.data.forecast import ask, describe_failure
+from longrun.core.data.outage import within
 from longrun.core.geo.gpx import haversine_m
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -132,7 +133,7 @@ def route_purpleair(route: Route, ctx: ScorerContext, day: date) -> PurpleAir:
         import httpx
 
         response = httpx.get(
-            SENSORS_URL, params=args, headers={"X-API-Key": key}, timeout=HTTP_TIMEOUT_S
+            SENSORS_URL, params=args, headers={"X-API-Key": key}, timeout=within(HTTP_TIMEOUT_S)
         )
         return response.raise_for_status().json()
 

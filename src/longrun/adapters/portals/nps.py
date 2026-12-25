@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.adapters.base import AdapterResult, describe
 from longrun.adapters.keys import NPS
-from longrun.core.data.outage import MAX_SILENCES, guarded
+from longrun.core.data.outage import MAX_SILENCES, guarded, within
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable
@@ -134,7 +134,7 @@ def _pages(
                 url,
                 params={"parkCode": code, "limit": PAGE_SIZE, "start": start, **params},
                 headers={"X-Api-Key": key},
-                timeout=HTTP_TIMEOUT_S,
+                timeout=within(HTTP_TIMEOUT_S),
                 follow_redirects=True,
             )
             response.raise_for_status()

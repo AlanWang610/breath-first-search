@@ -34,6 +34,7 @@ from longrun.core.data.forecast import (
     sites_for,
     user_agent,
 )
+from longrun.core.data.outage import within
 from longrun.core.models.context import BudgetExceeded
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -162,7 +163,7 @@ def _get_json(url: str, params: dict[str, Any], headers: dict[str, str]) -> Any:
     import httpx
 
     response = httpx.get(
-        url, params=params, headers=headers, timeout=HTTP_TIMEOUT_S, follow_redirects=True
+        url, params=params, headers=headers, timeout=within(HTTP_TIMEOUT_S), follow_redirects=True
     )
     response.raise_for_status()
     return response.json()

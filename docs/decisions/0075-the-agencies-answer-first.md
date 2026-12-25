@@ -32,7 +32,10 @@ they are given up. What the cache already holds is served either way.
 
 The rule holds for every live source, not only the weather (`core/data/outage.py`). An agency's
 feed is counted by its host, because one portal serves many agencies, and Open-Meteo's forecast
-and archive are two hosts given up on apart. And the scorers a runner's safety rests on -
+and archive are two hosts given up on apart. One host that hangs is that host's trouble, and
+several are usually the network's: once a plan has lost 30 seconds to requests that never came
+back, every other service is asked once, for five seconds at most. No request waits longer than
+the plan has left. And the scorers a runner's safety rests on -
 legality, traffic, crossings, hazards and closures - run before the rest, so what a plan runs out
 of time for is the weather and the view. With every service hanging at once, a 22 km plan in San
 Francisco still scored all five.

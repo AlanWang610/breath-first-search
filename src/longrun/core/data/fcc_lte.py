@@ -31,6 +31,7 @@ import numpy as np
 
 from longrun.core.data.cache import STATIC_DAY, fetch
 from longrun.core.data.forecast import DEFAULT_USER_AGENT, ask, describe_failure
+from longrun.core.data.outage import within
 from longrun.core.data.tiles import MAX_LATITUDE
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -118,7 +119,7 @@ def _fetch_tile(service: str, x: int, y: int, ctx: ScorerContext) -> dict[str, A
         response = httpx.get(
             f"{TILE_ROOT}/{service}/MapServer/tile/{ZOOM}/{y}/{x}",
             headers={"User-Agent": DEFAULT_USER_AGENT},
-            timeout=HTTP_TIMEOUT_S,
+            timeout=within(HTTP_TIMEOUT_S),
         )
         return response if response.status_code == 404 else response.raise_for_status()
 
