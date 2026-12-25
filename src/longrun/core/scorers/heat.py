@@ -153,9 +153,12 @@ def heat_stress(
 
     forecast = route_forecast(route, ctx, etas[0].date(), etas=etas)
     if not forecast.answered or forecast.utc_offset_hours is None:
+        # Said here because the warning is made of it, and "not yet" is worth a second look later.
+        why = "; ".join(dict.fromkeys(site.reason for site in forecast.sites if site.reason))
         return unavailable(
             name,
-            "no forecast: WBGT needs temperature and humidity, and neither may be assumed",
+            "no forecast: WBGT needs temperature and humidity, and neither may be assumed"
+            + (f" ({why})" if why else ""),
             kind="forecast",
         )
 

@@ -67,7 +67,7 @@ class DeadlineExceeded(BudgetExceeded):
 
 
 #: What a budget holds, beside its counts, that is about the line being scored.
-_OF_ONE_LINE = frozenset({"held_s", "reserve_s", "hung_until_s", "started_at"})
+_OF_ONE_LINE = frozenset({"held_s", "reserve_s", "reserve_calls", "hung_until_s", "started_at"})
 
 
 @dataclass
@@ -138,6 +138,9 @@ class Budget:
     #: Seconds kept back for writing the plan up while a detour is being scored: running out
     #: then loses a detour, and running out later loses the deadline (ADR 0090).
     reserve_s: float = 0.0
+    #: Calls kept back for the turns, which are asked for last and are what the runner steers by.
+    #: Nothing else may spend them (ADR 0114).
+    reserve_calls: int = 0
     #: Where this plan has already asked each provider, so a line that moves 200 m does not
     #: ask again for the weather 200 m away. `forecast.sites_for` owns it.
     asked_at: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
@@ -145,6 +148,10 @@ class Budget:
     #: failure is not cached, so every scorer that wanted the service would otherwise wait out
     #: its timeout again, and the plan's clock with it. `data.outage` owns it.
     silences: dict[str, tuple[int, str]] = field(default_factory=dict)
+    #: The days each service has said it holds, and the days it refused without saying. A refusal
+    #: is not cached either, and it is the same for every site. `data.reach` owns both.
+    days_held: dict[str, tuple[date, date]] = field(default_factory=dict)
+    days_refused: dict[tuple[str, date], str] = field(default_factory=dict)
     #: Seconds this plan has lost to requests that hung, and when the last one was given up
     #: (as `elapsed_s`), so that several waiting at once are counted once. `data.outage`'s too.
     hung_s: float = 0.0
@@ -182,8 +189,13 @@ class Budget:
         if line not in self.degradation:
             self.degradation.append(line)
 
+    @property
+    def api_calls_left(self) -> int:
+        """Calls that may still be made, less those kept back for the turns."""
+        return max(0, self.api_calls_max - self.reserve_calls - self.api_calls_used)
+
     def spend_api_call(self, n: int = 1) -> None:
-        if self.api_calls_used + n > self.api_calls_max:
+        if n > self.api_calls_left:
             raise BudgetExceeded(f"external API budget exhausted ({self.api_calls_max} calls)")
         self.api_calls_used += n
 
@@ -328,3 +340,12 @@ class ScorerContext:
     #: beside the profile (ADR 0071). Read from disk by `runtime.open_context`; empty here,
     #: so a scorer never has to ask whether it was given one.
     standing: Standing = NOTHING_STANDING
+
+    @property
+    def from_own_cache(self) -> bool:
+        """Offline on what earlier plans of the runner's were told, and not on a recording.
+
+        A recording that lacks an answer has to be made again, loudly. This one lacks what no plan
+        asked, or what the service did not answer then either.
+        """
+        return self.cache.offline and self.made_on is not None

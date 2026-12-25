@@ -63,7 +63,8 @@ plan is dated runs out in its own afternoon: at UTC-7, local 17:00. `utc_days` n
 day the plan's hours touch and each is fetched under its own key, which leaves every key an
 older cassette holds as it was. A provider answers for a plan only if its hours reach from the
 first arrival to the last (`SiteForecast.covers`); NWS stops seven days out, and a plan for the
-weekend after next goes to Open-Meteo rather than reading as no weather at all.
+weekend after next goes to Open-Meteo rather than reading as no weather at all. Past what either
+reaches, nobody is asked (`core.data.reach`, ADR 0114).
 """
 
 from __future__ import annotations
@@ -83,18 +84,21 @@ from longrun.core.data.cache import (
     COORD_PRECISION,
     STATIC_DAY,
     Ahead,
+    CacheMiss,
     answer,
     args_hash,
     fetch_ahead,
 )
 from longrun.core.data.outage import (
     MAX_SILENCES,
+    OutOfReach,
     ServiceDown,
     ask,
     describe_failure,
     went_silent,
     within,
 )
+from longrun.core.data.reach import ARCHIVE, FORECAST, NWS, Reach, ask_for_day
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
@@ -114,21 +118,17 @@ DEFAULT_SPACING_M = 5000.0
 MAX_SAMPLE_POINTS = 24
 
 
-NWS_ROOT = "https://api.weather.gov"
-OPEN_METEO_ROOT = "https://api.open-meteo.com/v1/forecast"
+NWS_ROOT = NWS.url
+OPEN_METEO_ROOT = FORECAST.url
 
 #: The same fields, for a day the forecast endpoint no longer covers.
 #:
-#: The forecast API reaches about a fortnight either side of today; a golden route pins an
-#: **absolute** date forever (scope 11), so the day a golden was recorded on slides out of
-#: that window and its cassette becomes unrecordable. `freeze-cassette`'s docstring said as
-#: much - "a forecast for a past date can never be re-fetched" - and that is a property of
-#: the endpoint, not of the weather. The archive holds the reanalysis for the same hours.
-OPEN_METEO_ARCHIVE_ROOT = "https://archive-api.open-meteo.com/v1/archive"
-
-#: How far back before the archive is used instead. The archive lags real time by a few
-#: days, and inside that window the forecast endpoint is the one with data.
-ARCHIVE_AFTER_DAYS = 10
+#: The forecast API goes back about three months; a golden route pins an **absolute** date
+#: forever (scope 11), so the day a golden was recorded on slides out of that window and its
+#: cassette becomes unrecordable. `freeze-cassette`'s docstring said as much - "a forecast for
+#: a past date can never be re-fetched" - and that is a property of the endpoint, not of the
+#: weather. The archive holds the reanalysis for the same hours.
+OPEN_METEO_ARCHIVE_ROOT = ARCHIVE.url
 
 #: Open-Meteo hourly fields, in the order they go into the cache key. Kept as a tuple
 #: so the key cannot change because a set iterated differently.
@@ -713,16 +713,21 @@ _PARSED: WeakKeyDictionary[Any, dict[tuple[Any, ...], list[HourlyPoint]]] = Weak
 Failed = dict[tuple[str, str, str], Exception]
 
 
-def _nws_get(ctx: ScorerContext, url: str) -> Callable[[], Any]:
-    """One request to NWS, for `fetch` to make where it is wanted or `fetch_ahead` before."""
+def _nws_get(ctx: ScorerContext, url: str, day: date) -> Callable[[], Any]:
+    """One request to NWS, for `fetch` to make where it is wanted or `fetch_ahead` before.
+
+    `day` is the plan's, whatever is asked: past its week NWS has nothing for it, and which grid
+    cell a place is in is then no use either.
+    """
     headers = {"User-Agent": user_agent() or "", "Accept": "application/geo+json"}
-    return partial(ask, ctx, NWS_ROOT, lambda: _get_json(url, None, headers))
+    return partial(ask_for_day, ctx, NWS, day, lambda: _get_json(url, None, headers))
 
 
-def _nws_point(site: ForecastSite, ctx: ScorerContext) -> Ahead:
+def _nws_point(site: ForecastSite, ctx: ScorerContext, day: date) -> Ahead:
     """Which grid cell a site is in."""
     url = f"{NWS_ROOT}/points/{site.lat},{site.lon}"
-    return Ahead("nws.points", nws_points_args(site.lat, site.lon), STATIC_DAY, _nws_get(ctx, url))
+    args = nws_points_args(site.lat, site.lon)
+    return Ahead("nws.points", args, STATIC_DAY, _nws_get(ctx, url, day))
 
 
 def _nws_cell(grid: Any, ctx: ScorerContext, day: date) -> Ahead | None:
@@ -732,14 +737,14 @@ def _nws_cell(grid: Any, ctx: ScorerContext, day: date) -> Ahead | None:
     if office is None or x is None or y is None:
         return None
     url = f"{NWS_ROOT}/gridpoints/{office}/{x},{y}"
-    return Ahead("nws.gridpoints", nws_grid_args(office, x, y), day, _nws_get(ctx, url))
+    return Ahead("nws.gridpoints", nws_grid_args(office, x, y), day, _nws_get(ctx, url, day))
 
 
 def _nws_ahead(sites: Sequence[ForecastSite], ctx: ScorerContext, day: date) -> Failed:
     """Every site's grid cell, then every cell's hours, several requests at a time."""
     if ctx.cache.offline:
         return {}
-    asked = [_nws_point(site, ctx) for site in sites]
+    asked = [_nws_point(site, ctx, day) for site in sites]
     failed = fetch_ahead(ctx.cache, asked)
     grids = (ctx.cache.get(each.tool, args_hash(each.args), STATIC_DAY) for each in asked)
     cells = [cell for grid in grids if (cell := _nws_cell(grid, ctx, day)) is not None]
@@ -756,7 +761,7 @@ def _nws_site(
             reason=f"{USER_AGENT_ENV_VAR} is not set; NWS requires a contact string",
         )
 
-    point = _nws_point(site, ctx)
+    point = _nws_point(site, ctx, day)
     grid = answer(ctx.cache, failed or {}, point.tool, point.args, STATIC_DAY, point.call)
     cell = _nws_cell(grid, ctx, day)
     if cell is None:
@@ -784,84 +789,62 @@ def _held_by_nws(
     """Whether the cache already holds NWS hours for a site that reach the whole plan."""
     if ctx.cache.offline:
         return False
-    point = _nws_point(site, ctx)
+    point = _nws_point(site, ctx, day)
     cell = _nws_cell(ctx.cache.get(point.tool, args_hash(point.args), STATIC_DAY), ctx, day)
     if cell is None or ctx.cache.get(cell.tool, args_hash(cell.args), day.isoformat()) is None:
         return False
     return _nws_site(site, ctx, day).covers(window)
 
 
-def open_meteo_root(day: date, today: date | None = None) -> str:
-    """Which Open-Meteo endpoint can answer for a day.
+def _open_meteo_fetch(ctx: ScorerContext, day: date, args: dict[str, Any]) -> Any:
+    """One site's hours for a day: the forecast's, or the archive's for a day it no longer has.
 
-    A named function so the choice is testable without the network, and because it is the
-    kind of thing that looks like an implementation detail and is not: the two endpoints
-    return the same fields for the same hours but one of them returns *nothing* outside
-    its window, which reads downstream as "Open-Meteo returned no hours".
-    """
-    from datetime import date as _date
-
-    reference = today or _date.today()
-    return (
-        OPEN_METEO_ARCHIVE_ROOT if (reference - day).days > ARCHIVE_AFTER_DAYS else OPEN_METEO_ROOT
-    )
-
-
-def _open_meteo_fetch(ctx: ScorerContext, root: str, args: dict[str, Any]) -> Any:
-    """One site's hours, falling back to the archive when the forecast endpoint refuses.
-
-    The endpoint choice is deliberately **not** in the cache key: a cassette recorded from the
+    Which one answered is deliberately **not** in the cache key: a cassette recorded from the
     archive has to replay for a scorer that would have asked the forecast endpoint, and it is
     the same weather either way.
 
-    **Chosen by asking rather than by arithmetic, because the arithmetic could not work.**
-    `open_meteo_root` compares the day against "today", and the only clock `core/` may read is
-    `ctx.clock` — which is `FrozenClock(start_at)`, pinned to *the plan's own date* so plans are
-    reproducible. So the reference and the day were always the same date, the difference was
-    always zero, and the archive branch could never be taken. Found in M9 recording a January
-    cassette in September: the forecast endpoint answered `400 Bad Request` for a day 244 days
-    past, and `ARCHIVE_AFTER_DAYS` had never once fired. `phoenix-heat` had not caught it
-    because its July date was 57 days back, inside the forecast endpoint's own ~92-day window.
-
-    Asking is better than a wall clock here regardless: it needs no clock at all, so the
-    no-implicit-clock rule stands, and it cannot drift as the provider changes its window.
+    The archive has no tomorrow to give, so it is not asked for one, and its own refusal is
+    never the reason: what the forecast said is.
 
     The two are different hosts and are given up on apart: one that hangs is not asked a third
     time, and the other goes on answering.
     """
 
-    def one(url: str) -> Any:
-        return ask(
+    def one(reach: Reach) -> Any:
+        return ask_for_day(
             ctx,
-            url,
-            lambda: _get_json(url, args, {"Accept": "application/json"}),
+            reach,
+            day,
+            lambda: _get_json(reach.url, args, {"Accept": "application/json"}),
             patience=MAX_SILENCES,
         )
 
     try:
-        return one(root)
+        return one(FORECAST)
     except BudgetExceeded:
         raise
     except Exception as exc:
-        if root == OPEN_METEO_ARCHIVE_ROOT:
+        if isinstance(exc, OutOfReach) and exc.later:
             raise
         try:
-            return one(OPEN_METEO_ARCHIVE_ROOT)
+            return one(ARCHIVE)
         except BudgetExceeded:
             raise
         except Exception as second:
-            # The archive has no tomorrow to give, so its refusal says nothing of why there is
-            # no weather when the forecast hung.
-            if went_silent(exc) or isinstance(exc, ServiceDown):
+            if isinstance(second, OutOfReach) or went_silent(exc) or isinstance(exc, ServiceDown):
                 raise exc from second
             raise
 
 
+def missing(ctx: ScorerContext, reach: Reach, day: date, exc: Exception) -> Exception:
+    """Why there is no answer: offline, a day the service never had is not one left unrecorded."""
+    return (reach.without(ctx, day) or exc) if isinstance(exc, CacheMiss) else exc
+
+
 def _open_meteo_day(site: ForecastSite, ctx: ScorerContext, day: date) -> Ahead:
     args = open_meteo_args(site.lat, site.lon, day)
-    root = open_meteo_root(day, ctx.clock.now().date())
     query = {**args, "hourly": ",".join(OPEN_METEO_FIELDS)}
-    return Ahead("open_meteo.forecast", args, day, lambda: _open_meteo_fetch(ctx, root, query))
+    return Ahead("open_meteo.forecast", args, day, lambda: _open_meteo_fetch(ctx, day, query))
 
 
 def _open_meteo_site(
@@ -876,7 +859,7 @@ def _open_meteo_site(
         except BudgetExceeded:
             raise
         except Exception as exc:  # one day missing does not take the others with it
-            failed = exc
+            failed = missing(ctx, FORECAST, day, exc)
             continue
         hours.extend(parse_open_meteo(payload or {}))
     if not hours:
@@ -1014,7 +997,10 @@ def route_forecast(
     missed: Failed | None = None
 
     def from_nws(site: ForecastSite) -> SiteForecast:
-        return _nws_site(site, ctx, day, refused)
+        try:
+            return _nws_site(site, ctx, day, refused)
+        except CacheMiss as exc:
+            raise missing(ctx, NWS, day, exc) from exc
 
     def from_open_meteo(site: ForecastSite) -> SiteForecast:
         nonlocal missed
@@ -1084,7 +1070,6 @@ __all__ = [
     "COORD_PRECISION",
     "DEFAULT_SPACING_M",
     "MAX_SAMPLE_POINTS",
-    "ARCHIVE_AFTER_DAYS",
     "OPEN_METEO_ARCHIVE_ROOT",
     "OPEN_METEO_ROOT",
     "NWS_ROOT",
@@ -1100,11 +1085,11 @@ __all__ = [
     "as_naive_utc",
     "ask",
     "describe_failure",
+    "missing",
     "expand_intervals",
     "nws_grid_args",
     "nws_points_args",
     "open_meteo_args",
-    "open_meteo_root",
     "parse_nws_gridpoint",
     "parse_open_meteo",
     "route_forecast",

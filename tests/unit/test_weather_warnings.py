@@ -686,11 +686,13 @@ def test_an_old_answer_nobody_will_renew_is_no_all_clear(
         assert check.status == "skipped" and "did not answer again" in str(check.detail)
 
 
-def test_a_plan_made_online_knows_what_day_it_is_made(tmp_path: Path) -> None:
+def test_only_a_recording_does_not_know_what_day_it_is_made(tmp_path: Path) -> None:
     from longrun.core.models.plan import SnapshotPins
     from longrun.runtime import open_context
 
-    for offline, made_on in ((False, TODAY), (True, None)):
+    for offline, frozen in ((False, False), (True, False), (True, True)):
+        if frozen:
+            (tmp_path / "ways.gpkg").touch()
         with open_context(
             route=ROUTE,
             root=tmp_path,
@@ -700,7 +702,8 @@ def test_a_plan_made_online_knows_what_day_it_is_made(tmp_path: Path) -> None:
             offline=offline,
             cache_path=tmp_path / "c.sqlite",
         ) as ctx:
-            assert ctx.made_on == made_on and (ctx.made_at is None) == offline
+            assert ctx.made_on == (None if frozen else TODAY)
+            assert (ctx.made_at is None) == frozen
 
 
 @pytest.mark.parametrize("named", [False, True])

@@ -46,7 +46,7 @@ from longrun.core.plan.avoided import (
     along_avoided,
     said_of_drawing,
 )
-from longrun.core.plan.cues import cues_for
+from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.lengths import LONGER_SAID, SHORTER_SAID, not_taken
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON
@@ -56,6 +56,7 @@ from longrun.core.plan.warnings import (
     closed_first,
     kept_line,
     less_checked,
+    past_day,
     said_of_the_start,
 )
 from longrun.core.plan.ways import ways_for, with_way_ids
@@ -266,14 +267,14 @@ def _judged_again(
     )
 
 
-def _cues(stored: Plan, line: Route, router: object | None, layers: LayerStore) -> CueSheet:
+def _cues(stored: Plan, line: Route, router: object | None, ctx: ScorerContext) -> CueSheet:
     """The stored turns while they are still about this line, and new ones when they are not."""
     moved = route_diff(stored.route, line)
     if not moved.spans and not moved.added:
         return stored.cues
     if router is None:
         return CueSheet(reason=REROUTED)
-    return cues_for(line, router, layers)
+    return cues_for(line, router, ctx.layers, ctx.budget)
 
 
 def _metrics(stored: Plan, built: Plan) -> dict[str, Any]:
@@ -477,6 +478,8 @@ def rescore_plan(
         notes = [n for n in stored.manifest.degradation if n.startswith(AVOID_SAID)]
     manifest.degradation.extend(notes)
 
+    if edited:
+        keep_calls_for_turns(ctx.budget, router)
     scored = score_once(
         line,
         request,
@@ -509,8 +512,12 @@ def rescore_plan(
         manifest=manifest,
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
-        cues=_cues(stored, scored.route, router, ctx.layers),
-        warnings=[*along_avoided(scored.route, request.avoid_names, ctx.layers), *said],
+        cues=_cues(stored, scored.route, router, ctx),
+        warnings=[
+            *past_day(request.date, ctx.made_at, scored.route.points[0]),
+            *along_avoided(scored.route, request.avoid_names, ctx.layers),
+            *said,
+        ],
     )
     plan = built.model_copy(
         # `build_plan` writes what a scoring pass knows and the loop patches the rest

@@ -36,6 +36,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.dem import sample_elevation
 from longrun.core.geo.gpx import haversine_m, off_line_m
 from longrun.core.geo.segments import locked_segment_ids
@@ -53,7 +54,7 @@ from longrun.core.plan.avoided import (
     price_avoiding,
     said_of_drawing,
 )
-from longrun.core.plan.cues import cues_for
+from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.edits import distance_along, rejoin
 from longrun.core.plan.lengths import (
     NOT_A_DETOURS_BUSINESS,
@@ -72,6 +73,7 @@ from longrun.core.plan.pipeline import build_plan, filled_along_roads, record_sp
 from longrun.core.plan.refresh import standing as stands_on
 from longrun.core.plan.refresh import still_failing
 from longrun.core.plan.scratchpad import Scratchpad
+from longrun.core.plan.warnings import past_day
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
 from longrun.core.routing.hills import CheckedHills
@@ -305,6 +307,7 @@ def plan_route(
         route=route,
     )
     pad.manifest.degradation.extend(ctx.standing.unread)
+    keep_calls_for_turns(ctx.budget, router)
     # The scorers and the pacing model read the profile off the context, so an override that
     # stopped at the scratchpad was printed on the sheet and changed no number on it.
     ctx.profile = pad.profile
@@ -408,12 +411,13 @@ def plan_route(
         fits = search.passes_left(ctx.budget) - later
         if fits < 1:
             ctx.budget.note(
-                f"stopped improving after {pad.round} round(s): the time left would not "
-                "score another candidate"
+                f"{_stopped_after(pad)}: the time left would not score another candidate"
             )
             break
 
-        proposals = _propose(pad, router, stretch, search, layers=ctx.layers)[:fits]
+        proposals = _propose(
+            pad, router, stretch, search, layers=ctx.layers, kept_only=ctx.from_own_cache
+        )[:fits]
         search.tried += (tried := _tries(pad, stretch))
         if stretch.joined:
             search.joined.append(tried[0])
@@ -464,14 +468,14 @@ def plan_route(
         pad, ctx, search, scored, start_at=start_at, router=router, matcher=matcher
     )
     if search.spent is not None:
-        ctx.budget.note(f"stopped improving after {pad.round} round(s): {search.spent}")
+        ctx.budget.note(f"{_stopped_after(pad)}: {search.spent}")
     request = pad.request
     scored = _checked_against_the_first_line(scored, first_line, first_locks)
 
     observations = _spot_check(pad, ctx, sites, manifest)
     pad.status = "complete"
     # Last, because only now is this the line the runner gets.
-    cues = cues_for(scored.route, router, ctx.layers)
+    cues = cues_for(scored.route, router, ctx.layers, ctx.budget)
     record_spend(manifest, ctx.budget)
     plan = _finish(pad, search, request, scored, manifest, cues, ctx)
     plan = plan.model_copy(
@@ -1075,6 +1079,7 @@ def _propose(
     avoid: bool = True,
     prohibited: bool = False,
     layers: LayerStore | None = None,
+    kept_only: bool = False,
 ) -> list[_Proposal]:
     """Whole candidate lines for one stretch, each costed exactly as the present one was.
 
@@ -1157,6 +1162,12 @@ def _propose(
     except BudgetExceeded as exc:
         # The line in hand is scored and is a plan. What is over is the looking.
         search.spent = str(exc)
+    except CacheMiss:
+        # A recording that ends here is one to record again. A runner's own cache ends where the
+        # plan that filled it stopped looking, and that depended on the time it had.
+        if not kept_only:
+            raise
+        search.spent = "offline, and the plan this cache was filled by looked no further"
     # Where there is no time to score them all, it is the longest that go.
     out.sort(
         key=lambda each: each.route.length_m if _too_long(pad, search, each.route.length_m) else 0.0
@@ -1648,7 +1659,7 @@ def _score_in_time(
             # The untouched stretches keep the heights the last pass gave them.
             elevations=None if router is not None else _heights(candidate, ctx),
         )
-        spent = ctx.budget.time_left_s <= 0 or ctx.budget.api_calls_used >= ctx.budget.api_calls_max
+        spent = ctx.budget.time_left_s <= 0 or not ctx.budget.api_calls_left
         if not (spent and unanswered(standing, scored)):
             return scored
     finally:
@@ -1732,6 +1743,11 @@ def _choose_start(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute) ->
     )
 
 
+def _stopped_after(pad: Scratchpad) -> str:
+    """In the sheet's and the terminal's own count: a stretch tried and kept is no round."""
+    return f"stopped improving after {len(pad.attempts)} stretch(es) tried, {pad.round} rerouted"
+
+
 def _verify_rounds(
     pad: Scratchpad,
     ctx: ScorerContext,
@@ -1777,6 +1793,7 @@ def _verify_rounds(
             avoid=number not in (2, 3),
             prohibited=number == 5,
             layers=ctx.layers,
+            kept_only=ctx.from_own_cache,
         )
         if not ways_round and number != CROSSINGS_CHECK:
             wide = _joined_failing(pad, search, check, stretch)
@@ -1792,6 +1809,7 @@ def _verify_rounds(
                     avoid=number not in (2, 3),
                     prohibited=number == 5,
                     layers=ctx.layers,
+                    kept_only=ctx.from_own_cache,
                 )
         # What the rounds weighed and left weighs the same now, and is on record.
         known = list(search.refused)
@@ -2072,6 +2090,7 @@ def _finish(
         plan_id=pad.plan_id,
         cues=cues,
         warnings=[
+            *past_day(request.date, ctx.made_at, scored.route.points[0]),
             *along_avoided(scored.route, request.avoid_names, ctx.layers),
             *said_of_drawing(pad.policy),
             *lengths,

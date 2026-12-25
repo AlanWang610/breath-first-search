@@ -75,3 +75,9 @@ no reading.
 
 Reporting areas are matched by distance to a centre point. AirNow also publishes their
 boundaries; if a route is ever matched to the wrong metro, that is the fix.
+
+## Addendum, 2026-12-25: a day a service does not have is not asked for
+
+A 4xx "stops nothing" was right about places and wrong about days: Open-Meteo refuses a day past its
+range with a 400 at every site. That is now remembered for the plan, and a day known to be out of
+reach is not asked for ([ADR 0114](0114-a-day-no-service-has-is-not-asked-for.md)).

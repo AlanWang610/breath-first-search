@@ -69,12 +69,13 @@ class CacheMiss(LookupError):
     """An offline cache was asked for something it does not hold.
 
     Carries the key so the failure names what was missing and, for a test, exactly which
-    cassette needs recording.
+    cassette needs recording. `why` says it for a runner instead, whose own cache it is.
     """
 
-    def __init__(self, tool: str, args_hash: str, day: str) -> None:
+    def __init__(self, tool: str, args_hash: str, day: str, why: str | None = None) -> None:
         super().__init__(
-            f"offline cache miss: {tool}(args={args_hash[:12]}) for {day}. "
+            why
+            or f"offline cache miss: {tool}(args={args_hash[:12]}) for {day}. "
             f"Record this cassette, or mark the test `network`."
         )
         self.tool = tool

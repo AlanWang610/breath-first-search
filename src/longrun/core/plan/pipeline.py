@@ -41,7 +41,7 @@ from longrun.core.pacing.on_route import pace_route
 from longrun.core.plan.arbitrate import residual_flags
 from longrun.core.plan.constraints import start_of, time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
-from longrun.core.plan.warnings import clock_change, closed_first, explicit_warnings
+from longrun.core.plan.warnings import clock_change, closed_first, explicit_warnings, no_turns
 from longrun.core.scorers.registry import run_scorers
 from longrun.core.verify.checks import MAX_SNAP_DISTANCE_M, gap_indices
 from longrun.core.verify.runner import gpx_verify
@@ -184,7 +184,11 @@ def _score_pass(
     # Repair mode has no router by design (scope 6.1), so it snaps geometrically instead;
     # without that every way-tag scorer reads `unknown` for the whole route and the
     # commonest entry mode is the least useful.
-    matched = matched_way_ids(route, router) if router is not None and ways is None else None
+    matched = (
+        matched_way_ids(route, router, kept_only=ctx.from_own_cache)
+        if router is not None and ways is None
+        else None
+    )
     snapped: list[float] | None
     if ways is not None:
         segments, snapped = ways.segments, ways.snapped_m
@@ -412,6 +416,7 @@ def build_plan(
         warnings=closed_first(
             [
                 *warnings,
+                *([] if cues is None else no_turns(cues)),
                 *clock_change(scored.route, scored.etas),
                 *explicit_warnings(scored.results, scored.segments, coverage),
             ]
@@ -589,7 +594,9 @@ def matching_coverage(match: Any) -> CoverageEntry:
     )
 
 
-def matched_way_ids(route: Route, router: Any) -> tuple[Route, list[int | None]] | None:
+def matched_way_ids(
+    route: Route, router: Any, *, kept_only: bool = False
+) -> tuple[Route, list[int | None]] | None:
     """The snapped route and its per-point way ids, or None when the matcher could not say.
 
     Returns both, because the matcher's answer is a *different route*: it snaps each point
@@ -610,8 +617,11 @@ def matched_way_ids(route: Route, router: Any) -> tuple[Route, list[int | None]]
         matched, way_ids = router.map_match(route)
     except CacheMiss:
         # Re-raised for the reason `map_match` gives: an offline miss must be loud, and
-        # this handler is the second place it would otherwise become a silent fall-back.
-        raise
+        # this handler is the second place it would otherwise become a silent fall-back. In a
+        # runner's own cache a match is missing because the router had none, which is not kept.
+        if not kept_only:
+            raise
+        return None
     except Exception:  # noqa: BLE001 - matching is optional; the route is not
         return None
     if not way_ids or len(way_ids) != len(matched.points) or not any(way_ids):

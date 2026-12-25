@@ -34,14 +34,15 @@ from longrun.core.data.forecast import (
     Failed,
     ForecastSite,
     as_naive_utc,
-    ask,
     describe_failure,
+    missing,
     route_offset,
     sites_for,
     to_utc,
     utc_days,
 )
 from longrun.core.data.outage import within
+from longrun.core.data.reach import AIR, ask_for_day
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
@@ -51,7 +52,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route
 
-OPEN_METEO_AIR_ROOT = "https://air-quality-api.open-meteo.com/v1/air-quality"
+OPEN_METEO_AIR_ROOT = AIR.url
 
 #: Hourly fields, as a tuple so the cache key cannot change because a set iterated
 #: differently.
@@ -204,7 +205,7 @@ def _get(args: dict[str, Any]) -> Any:
 
 def _site_day(site: ForecastSite, ctx: ScorerContext, day: date) -> Ahead:
     args = air_args(site.lat, site.lon, day)
-    call = partial(ask, ctx, OPEN_METEO_AIR_ROOT, partial(_get, args), patience=MAX_SILENCES)
+    call = partial(ask_for_day, ctx, AIR, day, partial(_get, args), patience=MAX_SILENCES)
     return Ahead("open_meteo.air_quality", args, day, call)
 
 
@@ -220,7 +221,7 @@ def _site_hours(
         except BudgetExceeded:
             raise
         except Exception as exc:  # one day missing does not take the others with it
-            reason = describe_failure(exc)
+            reason = describe_failure(missing(ctx, AIR, day, exc))
             continue
         hours.extend(parse_air(payload or {}))
     return AirSite(site=site, hours=hours, reason=None if hours else reason)

@@ -75,6 +75,15 @@ class ServiceDown(RuntimeError):
     """A service that already hung or broke during this plan, and was not asked again."""
 
 
+class OutOfReach(RuntimeError):
+    """A service has nothing for this day, whichever place is asked about (`data.reach`)."""
+
+    def __init__(self, why: str, *, later: bool = False) -> None:
+        super().__init__(why)
+        #: The day is past the end of what the service forecasts, rather than before its start.
+        self.later = later
+
+
 def guarded[T](budget: Budget, service: str, call: Callable[[], T], *, patience: int = 1) -> T:
     """One external call, unless this service has already failed the plan.
 
@@ -137,7 +146,7 @@ def describe_failure(exc: Exception) -> str:
         return "not in the cassette"
     if isinstance(exc, BudgetExceeded):
         return "external API budget exhausted"
-    if isinstance(exc, ServiceDown):
+    if isinstance(exc, ServiceDown | OutOfReach):
         return str(exc)
     status = getattr(getattr(exc, "response", None), "status_code", None)
     if status is not None:
@@ -149,6 +158,7 @@ __all__ = [
     "ENOUGH_S",
     "MAX_SILENCES",
     "SHORT_S",
+    "OutOfReach",
     "ServiceDown",
     "ask",
     "describe_failure",

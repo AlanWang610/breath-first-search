@@ -14,11 +14,12 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from longrun.core.models.coverage import CoverageManifest
-from longrun.core.models.geometry import Route, Segment
+from longrun.core.models.geometry import Route, RoutePoint, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
+from longrun.core.models.routing import CueSheet
 from longrun.core.plan.lengths import SHUT_SCORERS
 from longrun.core.plan.unverified import sentences, unverified
 
@@ -227,6 +228,35 @@ def heat_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) ->
     ]
 
 
+def no_turns(cues: CueSheet) -> list[str]:
+    """What to say where a plan has no turn list. It was in the cue section and in no other
+    place, so a runner loaded a course with no turns and met that at the first corner."""
+    if cues.checked:
+        return []
+    return [
+        "NO TURN LIST: this plan does not say where to turn, and neither will a watch course made "
+        f"from it. Follow the line on the map. Why: {cues.reason or 'none was recorded'}."
+    ]
+
+
+#: How the warning about a day that is over begins, for the terminal to find it.
+PAST_SAID = "THIS DATE HAS PASSED:"
+
+
+def past_day(day: date, made_at: datetime | None, place: RoutePoint) -> list[str]:
+    """What to say of a plan for a day that is over where it is run. `made_at` is `None` in a
+    replay, which has no today."""
+    from longrun.core.geo.solar import local_day
+
+    if made_at is None or day >= (today := local_day(made_at, place.lat, place.lon)):
+        return []
+    return [
+        f"{PAST_SAID} the plan is for {day:%Y-%m-%d} and was made on {today:%Y-%m-%d}. Closures, "
+        "trail conditions and weather warnings are what was published on the day it was made, "
+        "not what held on the day of the run."
+    ]
+
+
 def kept_line(result: ScorerResult) -> str | None:
     """What of a result is an earlier pass's, from when, and why it was not measured again."""
     if result.not_renewed is None:
@@ -337,6 +367,7 @@ def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
 
 
 __all__ = [
+    "PAST_SAID",
     "clock_change",
     "closed_first",
     "closed_to_runners",
@@ -345,6 +376,8 @@ __all__ = [
     "kept_line",
     "less_checked",
     "next_day",
+    "no_turns",
+    "past_day",
     "private_ends",
     "said_of_the_start",
 ]
