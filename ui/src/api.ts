@@ -195,6 +195,7 @@ export interface Plan {
    * between. A repaired plan has neither end - its line is the runner's own.
    */
   request?: {
+    date?: string;
     start?: { lat: number; lon: number } | null;
     end?: { lat: number; lon: number } | null;
     loop?: boolean;
@@ -248,11 +249,138 @@ export interface Basemap {
   licence?: string;
 }
 
+/**
+ * One region of `region-status` (scope 10.3): what loaded, how fine, and who can be asked.
+ *
+ * `built: false` says nobody built it on this machine, and then every list is empty.
+ */
 export interface Region {
   name: string;
   built: boolean;
-  steps?: Record<string, boolean>;
+  updated_at: string | null;
+  steps: Record<string, boolean>;
+  details: { name: string; status: string; detail: string; at: string | null }[];
+  layers: {
+    name: string;
+    loaded: boolean;
+    rows: number | null;
+    vintage: string | null;
+    resolution: string | null;
+    note: string | null;
+  }[];
+  adapters: {
+    kind: string;
+    covered: number;
+    of: number;
+    by_tier: Record<string, number>;
+    key_missing: number;
+  }[];
+  router: string | null;
+  router_answers: boolean | null;
+  notes: string[];
 }
+
+/** One preference as a form: `core.preferences.describe`, which is where the words live. */
+export interface AxisPart {
+  /** The part of a compound value this edits, or `null` for a plain one. */
+  part: string | null;
+  label: string;
+  control: "number" | "choice" | "toggle";
+  unit: string | null;
+  low: number | null;
+  high: number | null;
+  step: number | null;
+  choices: string[];
+}
+
+export interface Axis {
+  key: string;
+  label: string;
+  help: string;
+  parts: AxisPart[];
+}
+
+export interface AxisTable {
+  axes: Axis[];
+  /** The limits no preference can loosen (scope 6.3). Text, because there is nothing to edit. */
+  floors: { name: string; text: string }[];
+}
+
+export type Profile = Plan["profile"];
+
+export interface PlanVersion {
+  number: number;
+  current: boolean;
+  written_at: string;
+  date: string | null;
+  length_m: number | null;
+  hard: number;
+  soft: number;
+  readable: boolean;
+}
+
+export interface PlanDiff {
+  a: number;
+  b: number;
+  lines: string[];
+  length_delta_m: number;
+  shared_fraction: number;
+  spans: {
+    start_m: number;
+    end_m: number;
+    b_start_m: number;
+    b_end_m: number;
+    length_delta_m: number;
+    scores: string[];
+  }[];
+  scorers: string[];
+}
+
+export interface Attribution {
+  sources: { text: string; share_alike: boolean }[];
+  credits: string[];
+  unrecorded: string[];
+  snapshot: Record<string, unknown>;
+}
+
+/**
+ * One change the planner offers to make, as `agent.chat.Proposal` dumps it.
+ *
+ * Sent back whole when its button is pressed, so what was described is what is done. Only
+ * the fields the pane reads are named; the rest travel untouched.
+ */
+export interface Proposal {
+  operation:
+    | "lock"
+    | "unlock"
+    | "choose"
+    | "avoid"
+    | "via"
+    | "reroute"
+    | "refresh"
+    | "preference";
+  summary: string;
+  key: string | null;
+  value: unknown;
+  weight: number | null;
+  [field: string]: unknown;
+}
+
+export interface Reply {
+  text: string;
+  proposals: Proposal[];
+  /** Read by rule, by the configured model, or not read at all. */
+  read_by: "exact" | "model" | "none";
+}
+
+export interface ChatStatus {
+  model: boolean;
+  note: string | null;
+  help: string;
+}
+
+export const EXPORT_FORMATS = ["html", "md", "gpx", "fit", "tcx"] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 /**
  * What a verdict's bounds can name and this plan's value for each (ADR 0048).
@@ -325,7 +453,7 @@ export interface LabelQueue {
   probes: { agree: number; total: number };
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+async function answered(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(path, {
     headers: { "content-type": "application/json" },
     ...init,
@@ -343,12 +471,35 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new Error(detail);
   }
-  return (await response.json()) as T;
+  return response;
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await (await answered(path, init)).json()) as T;
+}
+
+/** A file the server made, its name, and what it could not put in the file. */
+async function file(path: string): Promise<{ name: string; blob: Blob; notes: string[] }> {
+  const response = await answered(path);
+  const named = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "");
+  const notes = response.headers.get("x-longrun-notes");
+  return {
+    name: named?.[1] ?? "plan",
+    blob: await response.blob(),
+    notes: notes ? (JSON.parse(notes) as string[]) : [],
+  };
 }
 
 export const api = {
   health: () => call<Health>("/api/health"),
-  profile: () => call<Plan["profile"]>("/api/profile"),
+  profile: () => call<Profile>("/api/profile"),
+  axes: () => call<AxisTable>("/api/profile/axes"),
+  /** Save one preference as `stated`. The server refuses one that would loosen a floor. */
+  state: (key: string, value: unknown, weight?: number | null) =>
+    call<Profile>(`/api/profile/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify({ value, weight: weight ?? null }),
+    }),
   plans: () => call<PlanSummary[]>("/api/plans"),
   plan: (id: string) => call<Plan>(`/api/plans/${encodeURIComponent(id)}`),
   regions: () => call<Region[]>("/api/regions"),
@@ -359,6 +510,36 @@ export const api = {
     call<JobView>("/api/plans", { method: "POST", body: JSON.stringify(body) }),
   /** The HTML sheet of the plan as it stands, for reading before judging it. */
   sheetUrl: (id: string) => `/api/plans/${encodeURIComponent(id)}/sheet`,
+  versions: (id: string) =>
+    call<PlanVersion[]>(`/api/plans/${encodeURIComponent(id)}/versions`),
+  diff: (id: string, sides: { a?: number; b?: number; other?: string }) => {
+    const query = new URLSearchParams();
+    for (const [name, value] of Object.entries(sides)) {
+      if (value !== undefined) query.set(name, String(value));
+    }
+    return call<PlanDiff>(`/api/plans/${encodeURIComponent(id)}/diff?${query}`);
+  },
+  exported: (id: string, format: ExportFormat) =>
+    file(`/api/plans/${encodeURIComponent(id)}/export/${format}`),
+  attribution: (id: string) =>
+    call<Attribution>(`/api/plans/${encodeURIComponent(id)}/attribution`),
+  chat: {
+    status: () => call<ChatStatus>("/api/chat"),
+    /** Reads a message and answers it. Changes nothing: see `act` and `state`. */
+    say: (
+      id: string,
+      body: {
+        text: string;
+        selection: { start_m: number; end_m: number } | null;
+        history: { who: "runner" | "planner"; text: string }[];
+      },
+    ) =>
+      call<Reply>(`/api/plans/${encodeURIComponent(id)}/messages`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    act: (id: string, proposal: Proposal) => write(id, "actions", proposal),
+  },
   measured: (id: string) => call<Measured>(`/api/plans/${encodeURIComponent(id)}/measured`),
   /**
    * A person's verdict. Not a job: it changes no plan, and its refusal — every sentence
@@ -402,6 +583,11 @@ export const api = {
       id: string,
       body: { start_m: number; end_m: number; alternative: string[]; only?: string[] },
     ) => write(id, "choose", body),
+    /** Score the same line for another day, or against the profile as it is saved now. */
+    refresh: (
+      id: string,
+      body: { date: string; start?: string; every?: boolean; saved_profile?: boolean },
+    ) => write(id, "refresh", body),
     /** Draw the line again through the stored request - what makes a via and an avoid count. */
     reroute: (id: string, body: { only?: string[] } = {}) => write(id, "reroute", body),
     /** The slider's hour, on the plan's own date: only what reads the clock is re-scored. */

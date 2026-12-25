@@ -17,21 +17,35 @@ vacuous: it returns "same line; +0 m" every time, after comparing every point of
 against every point of the other. Worse than useless, because a reader who sees "same line"
 beside a refresh may conclude nothing changed when the trail has just closed. What a refresh
 changes is *time*, so what it reports has to be measured over flags, not over geometry.
+
+**`plan_diff` puts the two together** (M34): each place the lines part company, with what
+every scorer says differently *there*. That is scope 7.8's "per-difference score deltas",
+and it needs two plans, because a GPX file carries no scores.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+import numpy as np
+import shapely
 
 from longrun.core.geo.gpx import haversine_m
-from longrun.core.models.geometry import Route
-from longrun.core.models.measurement import FlagKind, ScorerResult
+from longrun.core.models.geometry import Route, Segment
+from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+from longrun.core.models.plan import ScoreDelta
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.plan import Plan
 
 #: How far apart two routes must be, laterally, before this calls it a difference. Below
 #: this they are the same street: a matched route is snapped to the graph and a routed one
 #: is not, so two readings of the same line differ by metres.
 SAME_LINE_M = 25.0
+
+_M_PER_DEGREE = 111_195.0
 
 
 @dataclass(frozen=True)
@@ -68,14 +82,16 @@ class RouteDiff:
 
 def route_diff(a: Route, b: Route, *, tolerance_m: float = SAME_LINE_M) -> RouteDiff:
     """Where `a` and `b` part company, measured along `a`."""
+    if _same_points(a, b):
+        return RouteDiff(length_delta_m=0.0)
+    offsets = _offsets_m(a, b)
     spans: list[DiffSpan] = []
     open_start: float | None = None
     worst = 0.0
     shared = 0
     previous = a.points[0].cum_dist_m
 
-    for point in a.points:
-        offset = _nearest_m(point.lat, point.lon, b)
+    for point, offset in zip(a.points, offsets, strict=True):
         if offset > tolerance_m:
             if open_start is None:
                 open_start = previous
@@ -102,15 +118,39 @@ def route_diff(a: Route, b: Route, *, tolerance_m: float = SAME_LINE_M) -> Route
     )
 
 
-def _nearest_m(lat: float, lon: float, other: Route) -> float:
-    """Distance to the closest point of `other`.
+def _same_points(a: Route, b: Route) -> bool:
+    """The same line exactly, which is what most comparisons in a refresh or a list are."""
+    return len(a.points) == len(b.points) and all(
+        p.lat == q.lat and p.lon == q.lon for p, q in zip(a.points, b.points, strict=True)
+    )
 
-    Point-to-point rather than point-to-segment, which over-reports on a sparse route by
-    up to half a point spacing. `densify` keeps routed geometry under
-    `DEFAULT_MAX_SPACING_M`, so the error is bounded and well under `SAME_LINE_M`; a
-    hand-drawn GPX with kilometre spacing would need the line version.
+
+def _offsets_m(a: Route, b: Route) -> list[float]:
+    """How far each point of `a` lies from the line of `b`.
+
+    From the *line*, not from its nearest point: a hand-drawn GPX with a kilometre between
+    points is the same street as the densified copy of it, and point-to-point called every
+    metre between two of its points a difference.
     """
-    return min(haversine_m(lat, lon, point.lat, point.lon) for point in other.points)
+    lat0 = a.points[0].lat
+    scale = np.array([np.cos(np.radians(lat0)) * _M_PER_DEGREE, _M_PER_DEGREE])
+    here = np.array([(p.lon, p.lat) for p in a.points]) * scale
+    there = np.array([(p.lon, p.lat) for p in b.points]) * scale
+    line = shapely.linestrings(there) if len(there) > 1 else shapely.points(there[0])
+    shapely.prepare(line)
+    return [float(d) for d in shapely.distance(shapely.points(here), line)]
+
+
+def place_along(route: Route, lat: float, lon: float, near_m: float) -> float | None:
+    """Where on `route` a point lies, or `None` when the route does not pass it.
+
+    `near_m` is where it is expected. An out-and-back passes every place twice, and the
+    nearest point alone would put the way home on the way out.
+    """
+    found = [
+        p.cum_dist_m for p in route.points if haversine_m(lat, lon, p.lat, p.lon) <= SAME_LINE_M
+    ]
+    return min(found, key=lambda at: abs(at - near_m)) if found else None
 
 
 @dataclass(frozen=True)
@@ -205,6 +245,140 @@ def result_diff(before: Sequence[ScorerResult], after: Sequence[ScorerResult]) -
     return ResultDiff(scorers=tuple(deltas))
 
 
+def score_deltas(kept: Sequence[Flag], option: Sequence[Flag]) -> list[ScoreDelta]:
+    """What `option` flags differently from `kept`, per scorer and tier: option minus kept.
+
+    Only what moved. Most important tier first, then by scorer, so the first line is the one
+    arbitration would have read first (scope 8.4).
+    """
+    totals: dict[tuple[Tier, str], list[float]] = {}
+    for sign, flags in ((-1, kept), (1, option)):
+        for flag in flags:
+            total = totals.setdefault((flag.tier, flag.scorer), [0, 0, 0.0])
+            total[0 if flag.kind is FlagKind.HARD else 1] += sign
+            total[2] += sign * flag.severity
+    return [
+        ScoreDelta(
+            scorer=scorer,
+            tier=tier,
+            hard=int(hard),
+            soft=int(soft),
+            severity=round(severity, 4),
+        )
+        for (tier, scorer), (hard, soft, severity) in sorted(totals.items())
+        if hard or soft or abs(severity) >= 0.00005
+    ]
+
+
+@dataclass(frozen=True)
+class SpanDelta:
+    """One place two plans part company, and what each scorer says differently there."""
+
+    #: Along the first plan's line, then along the second's. A stretch only one of them runs
+    #: has no length on the other.
+    start_m: float
+    end_m: float
+    b_start_m: float
+    b_end_m: float
+    max_offset_m: float
+    scores: tuple[ScoreDelta, ...] = ()
+
+    @property
+    def length_delta_m(self) -> float:
+        return (self.b_end_m - self.b_start_m) - (self.end_m - self.start_m)
+
+    def line(self) -> str:
+        scores = "; ".join(delta.line() for delta in self.scores) or "no scorer differs"
+        return (
+            f"{self.start_m / 1000:.2f}-{self.end_m / 1000:.2f} km "
+            f"({self.length_delta_m:+.0f} m, up to {self.max_offset_m:.0f} m apart): {scores}"
+        )
+
+
+@dataclass(frozen=True)
+class PlanDiff:
+    """Two plans, compared: the line, the whole-route scores, and each difference's own."""
+
+    geometry: RouteDiff
+    results: ResultDiff
+    spans: tuple[SpanDelta, ...] = ()
+
+    def lines(self) -> list[str]:
+        return [
+            f"line: {self.geometry.summary()}",
+            *(span.line() for span in self.spans),
+            f"whole route: {self.results.summary()}",
+        ]
+
+
+def plan_diff(a: Plan, b: Plan) -> PlanDiff:
+    """Scope 7.8's `route_diff` in full: "geometry plus per-difference score deltas"."""
+    return PlanDiff(
+        geometry=route_diff(a.route, b.route),
+        results=result_diff(a.results, b.results),
+        spans=tuple(
+            SpanDelta(
+                start_m=start,
+                end_m=end,
+                b_start_m=b_start,
+                b_end_m=b_end,
+                max_offset_m=offset,
+                scores=tuple(
+                    score_deltas(_flags_within(a, start, end), _flags_within(b, b_start, b_end))
+                ),
+            )
+            for start, end, b_start, b_end, offset in _paired_spans(a.route, b.route)
+        ),
+    )
+
+
+def _paired_spans(a: Route, b: Route) -> list[tuple[float, float, float, float, float]]:
+    """Each difference as a stretch of `a` and the stretch of `b` that stands in for it.
+
+    Read from both sides, because a spur only `b` runs is invisible from `a`: every point of
+    `a` is still on `b`'s line.
+    """
+    drift = 0.0
+    pairs = []
+    for span in route_diff(a, b).spans:
+        start = _across(a, b, span.start_m, span.start_m + drift)
+        end = max(start, _across(a, b, span.end_m, start + span.length_m))
+        drift = end - span.end_m
+        pairs.append((span.start_m, span.end_m, start, end, span.max_offset_m))
+    for span in route_diff(b, a).spans:
+        if any(start < span.end_m and span.start_m < end for _, _, start, end, _ in pairs):
+            continue
+        before = [pair for pair in pairs if pair[3] <= span.start_m]
+        drift = before[-1][1] - before[-1][3] if before else 0.0
+        start = _across(b, a, span.start_m, span.start_m + drift)
+        end = max(start, _across(b, a, span.end_m, start))
+        pairs.append((start, end, span.start_m, span.end_m, span.max_offset_m))
+        pairs.sort(key=lambda pair: pair[2])
+    return sorted(pairs)
+
+
+def _across(route: Route, other: Route, at_m: float, near_m: float) -> float:
+    """Where the point `at_m` along `route` falls along `other`.
+
+    A difference at either end of a line has no shared point there, so it runs to the end the
+    expected place is nearer.
+    """
+    point = min(route.points, key=lambda p: abs(p.cum_dist_m - at_m))
+    found = place_along(other, point.lat, point.lon, near_m)
+    if found is not None:
+        return found
+    return 0.0 if at_m < route.length_m / 2 else other.length_m
+
+
+def _flags_within(plan: Plan, start_m: float, end_m: float) -> list[Flag]:
+    ids = {s.id for s in plan.segments if _overlaps(s, start_m, end_m)}
+    return [flag for result in plan.results for flag in result.flags if flag.segment_id in ids]
+
+
+def _overlaps(segment: Segment, start_m: float, end_m: float) -> bool:
+    return segment.cum_start_m < end_m and segment.cum_start_m + segment.length_m > start_m
+
+
 def _count(result: ScorerResult | None, kind: FlagKind) -> int:
     return sum(1 for flag in result.flags if flag.kind is kind) if result else 0
 
@@ -212,9 +386,14 @@ def _count(result: ScorerResult | None, kind: FlagKind) -> int:
 __all__ = [
     "SAME_LINE_M",
     "DiffSpan",
+    "PlanDiff",
     "ResultDiff",
     "RouteDiff",
     "ScorerDelta",
+    "SpanDelta",
+    "place_along",
+    "plan_diff",
     "result_diff",
     "route_diff",
+    "score_deltas",
 ]

@@ -41,11 +41,14 @@ from longrun.core.plan.edits import (
     NotAnEdit,
     insert_via,
     lock_range,
+    locks_after_splice,
+    on_line,
     scored_at,
     splice,
     unlock_range,
 )
 from longrun.core.plan.refresh import rescore_plan
+from longrun.core.plan.versions import store_plan
 from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.scorers.registry import SCORERS, StalePrior, UnknownScorer, closure
 from longrun.runtime import open_context
@@ -66,8 +69,7 @@ def _load(path: Path) -> Plan:
 
 
 def _write(plan: Plan, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+    store_plan(plan, path)
     typer.echo(f"wrote {path}")
 
 
@@ -89,6 +91,11 @@ def lock_command(
 ) -> None:
     """Exclude a range from rerouting (scope 6.4, 10.3)."""
     plan = _load(plan_path)
+    try:
+        start_m, end_m = on_line(plan.route, start_m, end_m)
+    except NotAnEdit as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
     locked = lock_range(plan.request.locked, start_m, end_m, reason, source="user")
     edited = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": locked})})
     typer.echo(f"locked {start_m:.0f}-{end_m:.0f} m; {len(locked)} lock(s) on this plan")
@@ -291,8 +298,14 @@ def choose_command(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
+    delta_m = line.length_m - plan.route.length_m
+    # The lock covers the new stretch, and locks after it move with the ground they hold.
     locked = lock_range(
-        plan.request.locked, start_m, end_m, reason="chose an alternative", source="user"
+        locks_after_splice(plan.request.locked, start_m, end_m, delta_m),
+        start_m,
+        end_m + delta_m,
+        reason="chose an alternative",
+        source="user",
     )
     stored = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": locked})})
     typer.echo(
@@ -327,15 +340,17 @@ def reroute_command(
     first half of a line was already drawn without would cost the invariant and buy a line
     that is half one thing and half another.
     """
+    from longrun.agent.edits import named_areas
     from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
-    from longrun.core.plan.edits import carrier, redraw
+    from longrun.core.plan.edits import carrier, redraw, relocate_locks
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
     from longrun.core.routing.cached import CachedRouter
     from longrun.core.routing.custom_model import drawn_with
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.regions.routers import resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S
+    from longrun.tools.base import ToolSettings
 
     plan = _load(plan_path)
     if plan.request.start is None or plan.request.end is None:
@@ -347,6 +362,16 @@ def reroute_command(
     # the loop's own state: the policy is the plan's own, so the new line is drawn with the costing
     # model the old one was, plus whatever areas the request has grown since.
     pad = carrier(plan)
+    if plan.request.avoid_names:
+        # The names the plan was made with, resolved again: the areas they became were on the
+        # loop's scratchpad, so without this a redraw dropped them without a word.
+        settings = ToolSettings(
+            root=fixtures or Path("data"), cache_path=cache_path, offline=offline
+        )
+        areas, notes = named_areas(plan, settings)
+        for text in notes:
+            typer.echo(text)
+        pad.policy = pad.policy.model_copy(update={"avoid_polygons": areas})
     if plan.manifest.drawn_with is None:
         # Repair mode, or a plan stored before M24: nothing recorded a vector, so the line is
         # drawn neutral, and the stored plan now says so rather than "nobody routed this".
@@ -373,7 +398,25 @@ def reroute_command(
             raise typer.Exit(code=3) from exc
 
     typer.echo(f"redrew {plan.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
-    _rescore(plan, line, plan_path, date, start, only, fixtures, cache_path, offline, out)
+    if plan.request.locked:
+        kept, lost = relocate_locks(plan.request.locked, plan.route, line)
+        for text in lost:
+            typer.echo(text)
+        plan = plan.model_copy(update={"request": plan.request.model_copy(update={"locked": kept})})
+    _rescore(
+        plan,
+        line,
+        plan_path,
+        date,
+        start,
+        only,
+        fixtures,
+        cache_path,
+        offline,
+        out,
+        region=region,
+        router_url=router_url,
+    )
 
 
 def _rescore(
@@ -387,6 +430,9 @@ def _rescore(
     cache_path: Path | None,
     offline: bool,
     out: Path | None,
+    *,
+    region: str | None = None,
+    router_url: str | None = None,
 ) -> None:
     """Score the edited line against the stored plan, and say what the carry cost.
 
@@ -395,6 +441,8 @@ def _rescore(
     this line now", not "what will it be in March", and silently moving the date would
     change every time-dependent answer under cover of a geometry change.
     """
+    from longrun.regions.routers import router_along
+
     start_at = _start_at(stored, date, start)
     wanted = _wanted(only)
     if wanted is not None and only is not None:
@@ -413,7 +461,16 @@ def _rescore(
         utc_offset=stored.request.utc_offset_hours,
         start_window=stored.request.start_window,
     ) as ctx:
-        rescored = rescore_plan(stored, ctx, start_at=start_at, route=line, only=wanted)
+        router = router_along(
+            line,
+            ctx,
+            graph=stored.manifest.snapshot.graph_identity,
+            region=region,
+            explicit=router_url,
+        )
+        rescored = rescore_plan(
+            stored, ctx, start_at=start_at, route=line, only=wanted, router=router
+        )
 
     for report in rescored.delta.lines():
         typer.echo(report)

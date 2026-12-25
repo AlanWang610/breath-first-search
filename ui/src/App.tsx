@@ -35,14 +35,12 @@ import { PlanForm } from "./components/PlanForm";
 import { StartSlider } from "./components/StartSlider";
 import { JudgePanel } from "./components/JudgePanel";
 import { ReviewView } from "./components/ReviewView";
-import {
-  CoveragePanel,
-  MetricsPanel,
-  PreferencePanel,
-  RegionsPanel,
-  TradeOffsPanel,
-  WarningsPanel,
-} from "./components/Panels";
+import { AttributionPanel } from "./components/AttributionPanel";
+import { ChatPane } from "./components/ChatPane";
+import { CoveragePanel, MetricsPanel, TradeOffsPanel, WarningsPanel } from "./components/Panels";
+import { PlansPanel } from "./components/PlansPanel";
+import { PreferencePanel } from "./components/PreferencePanel";
+import { RegionsPanel } from "./components/RegionsPanel";
 import { api } from "./api";
 import type { FoundAlternatives, Health, JobView, Measured, Plan, PlanSummary, Region } from "./api";
 import { askedOptions, passedOver, type Option } from "./lib/alternatives";
@@ -281,6 +279,12 @@ export default function App() {
     );
   }
 
+  /** The same day and hour, so what changes is what the preference changed. */
+  function rescoreWithProfile() {
+    const day = plan?.request?.date ?? plan?.etas[0]?.slice(0, 10);
+    if (day) void edit((id) => api.edit.refresh(id, { date: day, saved_profile: true }));
+  }
+
   function pickOption(key: string | null) {
     setActiveOption(key);
     const option = options.find((each) => each.key === key);
@@ -345,6 +349,23 @@ export default function App() {
               />
             )}
 
+            {plan && planId && (
+              <ChatPane
+                planId={planId}
+                plan={plan}
+                selection={selection}
+                busy={busy}
+                onAct={(proposal) => void edit((id) => api.chat.act(id, proposal))}
+                onProfile={setProfile}
+                onSegment={(segment) =>
+                  select({
+                    startM: segment.cum_start_m,
+                    endM: segment.cum_start_m + segment.length_m,
+                  })
+                }
+              />
+            )}
+
             {plan && planId && measured && (
               <JudgePanel
                 planId={planId}
@@ -373,30 +394,24 @@ export default function App() {
               </section>
             )}
 
-            <section className="panel">
-              <h2>Stored plans</h2>
-              {summaries.length === 0 ? (
-                <p className="muted small">Nothing planned yet.</p>
-              ) : (
-                <ul className="plans">
-                  {summaries.map((summary) => (
-                    <li key={summary.plan_id}>
-                      <button className="link" onClick={() => openPlan(summary.plan_id)}>
-                        {summary.plan_id}
-                      </button>{" "}
-                      <span className="muted small">
-                        {summary.date ?? "—"} ·{" "}
-                        {summary.length_m ? `${(summary.length_m / 1000).toFixed(1)} km` : "—"}
-                        {summary.trade_offs > 0 ? ` · ${summary.trade_offs} to decide` : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+            <PlansPanel
+              summaries={summaries}
+              planId={planId}
+              plan={plan}
+              busy={busy}
+              onOpen={openPlan}
+              onRefresh={(body) => void edit((id) => api.edit.refresh(id, body))}
+              onStretch={(startM, endM) => select({ startM, endM })}
+            />
 
+            <PreferencePanel
+              profile={profile}
+              plan={plan}
+              busy={busy}
+              onProfile={setProfile}
+              onApply={rescoreWithProfile}
+            />
             <RegionsPanel regions={regions} />
-            <PreferencePanel profile={plan?.profile ?? profile} />
           </aside>
 
           <main className="main">
@@ -448,6 +463,7 @@ export default function App() {
                 <TradeOffsPanel tradeOffs={plan.trade_offs ?? []} />
                 <WarningsPanel plan={plan} />
                 <CoveragePanel entries={plan.coverage?.entries ?? []} />
+                {planId && <AttributionPanel planId={planId} plan={plan} />}
               </div>
             )}
           </main>

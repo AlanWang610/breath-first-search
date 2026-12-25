@@ -23,6 +23,7 @@ from longrun.core.plan.metrics import (
     metrics_with_router,
     shortest_legal_length,
 )
+from longrun.core.plan.versions import list_versions
 from longrun.core.routing.base import NullRouter
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
@@ -213,8 +214,10 @@ def test_the_command_writes_the_metrics_back_only_when_asked(tmp_path: Path) -> 
     CliRunner().invoke(app, ["metrics", str(plan_file)])
     assert Plan.model_validate_json(plan_file.read_text(encoding="utf-8")).metrics == {}
 
+    before = plan_file.read_bytes()
     CliRunner().invoke(app, ["metrics", str(plan_file), "--write"])
     assert Plan.model_validate_json(plan_file.read_text(encoding="utf-8")).metrics
+    assert [v.path.read_bytes() for v in list_versions(plan_file) if not v.current] == [before]
 
 
 def test_a_file_that_is_not_a_plan_exits_two_rather_than_traces(tmp_path: Path) -> None:

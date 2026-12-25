@@ -25,17 +25,21 @@ from __future__ import annotations
 
 import struct
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from longrun.core.export.course import (
     DEVICE_COURSE_POINT_MAX,
+    CourseKind,
+    CoursePoint,
     at_distance,
+    course_points,
+    in_utc,
     require_etas,
     select_for_device,
-    short_name,
 )
 from longrun.core.models.geometry import Route
+from longrun.core.models.routing import Cue
 from longrun.core.models.waypoint import PlanWaypoint, WaypointKind
 
 #: Seconds between the Unix epoch and the FIT epoch, 1989-12-31T00:00:00Z. Equal to
@@ -57,6 +61,23 @@ COURSE_POINT_TYPE: dict[WaypointKind, int] = {
     "toilet": 39,  # toilet
     "gate": 46,  # obstacle
     "bailout": 51,  # transport
+}
+
+#: The same enumeration's turns. `slight_left` and the rest are what a Garmin shows as an
+#: arrow with a countdown, which is the whole of "turn-by-turn" on a course.
+TURN_POINT_TYPE: dict[str, int] = {
+    "left": 6,
+    "right": 7,
+    "straight": 8,
+    "keep left": 16,  # left_fork
+    "keep right": 17,  # right_fork
+    "slight left": 19,
+    "sharp left": 20,
+    "slight right": 21,
+    "sharp right": 22,
+    "u-turn": 23,
+    "left u-turn": 23,
+    "right u-turn": 23,
 }
 
 #: FIT's own CRC-16, four bits at a time.
@@ -82,8 +103,21 @@ def crc16(data: bytes, crc: int = 0) -> int:
 
 
 def _timestamp(when: datetime) -> int:
-    moment = when if when.tzinfo else when.replace(tzinfo=UTC)
-    return max(0, int(moment.timestamp()) - FIT_EPOCH)
+    """`when` must know its zone: `in_utc` has already said which one a plan's ETAs are in."""
+    return max(0, int(when.timestamp()) - FIT_EPOCH)
+
+
+def _point_type(point: CoursePoint) -> int:
+    """The profile's type, or `generic`: a roundabout has none, and neither does a sign the
+    decoder did not know. Its name still says what it is."""
+    if point.kind == "turn":
+        return TURN_POINT_TYPE.get(point.manoeuvre or "", 0)
+    return COURSE_POINT_TYPE[point.kind]
+
+
+def _utf8(text: str, limit: int) -> bytes:
+    """At most `limit` bytes, never ending inside a character."""
+    return text.encode("utf-8")[:limit].decode("utf-8", "ignore").encode("utf-8")
 
 
 def _semicircles(degrees: float) -> int:
@@ -106,13 +140,18 @@ def fit_course(
     waypoints: Sequence[PlanWaypoint],
     *,
     etas: Sequence[datetime],
+    cues: Sequence[Cue] = (),
+    utc_offset_hours: float | None = None,
     name: str | None = None,
     max_course_points: int = DEVICE_COURSE_POINT_MAX,
 ) -> tuple[bytes, list[str]]:
     """The FIT course as bytes, and the notes saying what the device cap dropped."""
     require_etas(route, etas)
-    kept, notes = select_for_device(waypoints, route.length_m, max_course_points)
-    title = (route.name or name or route.id).encode("utf-8")[: _NAME_BYTES - 1]
+    etas = in_utc(route, etas, utc_offset_hours)
+    kept, notes = select_for_device(
+        course_points(waypoints, cues), route.length_m, max_course_points
+    )
+    title = _utf8(route.name or name or route.id, _NAME_BYTES - 1)
 
     body = bytearray()
 
@@ -189,26 +228,26 @@ def fit_course(
             (6, _NAME_BYTES, _STRING),
         ],
     )
-    seen: dict[WaypointKind, int] = {}
+    seen: dict[CourseKind, int] = {}
     for index, waypoint in enumerate(kept):
         # `at_distance`, never `waypoint.position`: a course point goes on the track. A
         # bailout 6 km off the line would otherwise send a watch 6 km off the line.
         position, arrival, cum_m = at_distance(route, etas, waypoint.cum_dist_m)
         seen[waypoint.kind] = seen.get(waypoint.kind, 0) + 1
-        label = short_name(waypoint.kind, seen[waypoint.kind], _NAME_BYTES - 1)
+        label = _utf8(waypoint.name(seen[waypoint.kind], _NAME_BYTES - 1), _NAME_BYTES - 1)
         # Field order here must match the definition above, not the profile's field numbers.
         body += _data(
             4,
             struct.pack(
                 "<HIiiIB",
                 index,
-                _timestamp(arrival or waypoint.eta or etas[0]),
+                _timestamp(arrival or etas[0]),
                 _semicircles(position.lat),
                 _semicircles(position.lon),
                 int(cum_m * 100),
-                COURSE_POINT_TYPE.get(waypoint.kind, 0),
+                _point_type(waypoint),
             )
-            + label.encode("utf-8").ljust(_NAME_BYTES, b"\x00"),
+            + label.ljust(_NAME_BYTES, b"\x00"),
         )
 
     # The 14-byte header carries its own CRC, and the file carries a second over header
@@ -226,11 +265,19 @@ def fit_write(
     destination: str | Path,
     *,
     etas: Sequence[datetime],
+    cues: Sequence[Cue] = (),
+    utc_offset_hours: float | None = None,
     name: str | None = None,
     max_course_points: int = DEVICE_COURSE_POINT_MAX,
 ) -> tuple[Path, list[str]]:
     data, notes = fit_course(
-        route, waypoints, etas=etas, name=name, max_course_points=max_course_points
+        route,
+        waypoints,
+        etas=etas,
+        cues=cues,
+        utc_offset_hours=utc_offset_hours,
+        name=name,
+        max_course_points=max_course_points,
     )
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -238,4 +285,4 @@ def fit_write(
     return path, notes
 
 
-__all__ = ["COURSE_POINT_TYPE", "FIT_EPOCH", "crc16", "fit_course", "fit_write"]
+__all__ = ["COURSE_POINT_TYPE", "FIT_EPOCH", "TURN_POINT_TYPE", "crc16", "fit_course", "fit_write"]

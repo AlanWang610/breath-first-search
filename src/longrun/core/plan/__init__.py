@@ -15,9 +15,17 @@ Planned modules:
     diff.py          route_diff, where two lines part company; result_diff, what two
                      scorings of one line disagree about. The second half was described
                      here from M1 and written in M10, which is the milestone that needed
-                     it: a refresh does not re-route, so a geometry diff of one is vacuous
+                     it: a refresh does not re-route, so a geometry diff of one is vacuous.
+                     plan_diff puts the two together, per place the lines part (M34)
+    cues.py          the turns of the line a plan ends up with, read by matching it (M34)
+    attempts.py      what the loop tried on each flagged segment and the lines it passed
+                     over, for the sheet and the map (M34)
     refresh.py       re-score the date-sensitive scorers against a new date and carry the
                      rest, reporting which was which (scope 7.8)
+    versions.py      what a stored plan was before each edit replaced it (ADR 0087)
+    explain.py       a plan's own facts in sentences, by segment id, with no model
+    ways.py          which way a re-scored line is on: what the router matched when the line
+                     was drawn, matched again where it has moved
     edits.py         the two scope 10.3 gestures that change the *line* rather than the
                      request - splice an alternative into a flagged stretch, redraw through
                      the request's current waypoints. Both mark the result `source="edited"`

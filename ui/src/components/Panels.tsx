@@ -1,5 +1,5 @@
 /**
- * The read-only panels (scope 10.3): metrics, trade-offs, coverage, preferences, regions.
+ * The read-only panels about the open plan (scope 10.3): metrics, trade-offs, coverage.
  *
  * Every one of these renders an absence as an absence. That is the whole reason they are
  * hand-written rather than a generic JSON viewer: the backend spends real effort keeping
@@ -7,7 +7,7 @@
  * `checked: false` and a reason, a jurisdiction nobody had an adapter for — and a panel
  * that printed `0`, or omitted the row, would throw all of it away at the last step.
  */
-import type { CoverageEntry, Plan, Region, TradeOff } from "../api";
+import type { CoverageEntry, Plan, TradeOff } from "../api";
 import { drawnWithLine } from "../lib/vector";
 
 function fmt(value: number | null | undefined, digits = 1, suffix = ""): string {
@@ -128,58 +128,6 @@ export function WarningsPanel({ plan }: { plan: Plan }) {
         {all.map((warning) => (
           <li key={warning}>{warning}</li>
         ))}
-      </ul>
-    </section>
-  );
-}
-
-export function PreferencePanel({ profile }: { profile: Plan["profile"] | null }) {
-  if (!profile) return null;
-  const rows = Object.entries(profile).filter(
-    ([, entry]) => entry && typeof entry === "object" && "provenance" in entry,
-  );
-  return (
-    <section className="panel">
-      <h2>Preferences</h2>
-      {/* Provenance is the point, not a detail. `stated` outranks `inferred` outranks
-          `default` (scope 6.3), and the store refuses a write that would lower one, so a
-          panel that hid it could not show the one distinction every write turns on. */}
-      <table className="profile">
-        <tbody>
-          {rows.map(([key, entry]) => (
-            <tr key={key}>
-              <td>{key.replace(/_/g, " ")}</td>
-              <td className="mono">{JSON.stringify(entry.value)}</td>
-              <td className={`prov prov-${entry.provenance}`}>{entry.provenance}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
-  );
-}
-
-export function RegionsPanel({ regions }: { regions: Region[] }) {
-  if (regions.length === 0) return null;
-  return (
-    <section className="panel">
-      <h2>Regions</h2>
-      <ul className="regions">
-        {regions.map((region) => {
-          const steps = region.steps ?? {};
-          const done = Object.values(steps).filter(Boolean).length;
-          const total = Object.keys(steps).length;
-          return (
-            <li key={region.name}>
-              <strong>{region.name}</strong>{" "}
-              {/* "not built" and "does not exist" are different answers, so an unbuilt
-                  region is listed rather than omitted. */}
-              <span className="muted">
-                {region.built ? `${done}/${total} steps` : "not built"}
-              </span>
-            </li>
-          );
-        })}
       </ul>
     </section>
   );

@@ -37,6 +37,8 @@ from longrun.core.geo.segments import locked_segment_ids
 from longrun.core.models.plan import Plan
 from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.arbitrate import arbitrate, rank_flags, score_candidate
+from longrun.core.plan.attempts import attempt, carried
+from longrun.core.plan.cues import cues_for
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.scratchpad import Scratchpad
 
@@ -45,6 +47,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from longrun.core.models.context import Budget, ScorerContext
     from longrun.core.models.geometry import Route, Segment
+    from longrun.core.models.measurement import Flag
     from longrun.core.models.plan import Manifest, SnapshotPins
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.models.request import PlanRequest
@@ -184,6 +187,16 @@ def plan_route(
             # answer that will not change. R12: a detour around one segment in a dense
             # grid may be identical to the original or may not exist, and that is a
             # property of the city rather than of this code.
+            if router is not None and pad.route is not None:
+                pad.attempts.append(
+                    attempt(
+                        round=pad.round + 1,
+                        segment_id=flagged.id,
+                        span=span,
+                        kept=("original", pad.route, pad.results),
+                        flag=_worst_flag(pad, flagged.id),
+                    )
+                )
             break
 
         winner, scored = _arbitrate(
@@ -196,6 +209,7 @@ def plan_route(
             scored=scored,
             candidates=candidates,
             segment_id=flagged.id,
+            span=span,
             sites=sites,
         )
         if winner is None:
@@ -207,7 +221,7 @@ def plan_route(
         pad.lock(*span, reason=f"round {pad.round}: rerouted", source="loop")
 
     pad.status = "complete"
-    plan = _finish(pad, request, scored, manifest)
+    plan = _finish(pad, request, scored, manifest, router)
     return LoopOutcome(scratchpad=pad, plan=plan, scored=scored)
 
 
@@ -387,6 +401,12 @@ def _worst_segment(pad: Scratchpad) -> Segment | None:
     return None
 
 
+def _worst_flag(pad: Scratchpad, segment_id: str) -> Flag | None:
+    """The flag that made `_worst_segment` pick this segment, for the record of the attempt."""
+    ranked = rank_flags(pad.results, pad.segments, _total(pad))
+    return next((r.flag for r in ranked if r.flag.segment_id == segment_id), None)
+
+
 def _with_locks(request: PlanRequest, pad: Scratchpad) -> PlanRequest:
     """The request as the *plan* now stands, not as it arrived.
 
@@ -428,6 +448,7 @@ def _arbitrate(
     scored: ScoredRoute,
     candidates: list[Route],
     segment_id: str,
+    span: tuple[float, float],
     sites: CallSites,
 ) -> tuple[str | None, ScoredRoute]:
     """Score the field and choose - and when the choice was close, say so on the sheet.
@@ -470,10 +491,25 @@ def _arbitrate(
         pad.trade_offs.append(
             decision.trade_off.model_copy(update={"chosen": adopted or "original"})
         )
+    assert pad.route is not None
+    lines = {"original": (pad.route, list(pad.results))} | {
+        label: (each.route, each.results) for label, each in scoredby.items()
+    }
+    kept = adopted or "original"
+    record = attempt(
+        round=pad.round + 1,
+        segment_id=segment_id,
+        span=span,
+        kept=(kept, *lines[kept]),
+        passed_over=[(label, *each) for label, each in lines.items() if label != kept],
+        flag=_worst_flag(pad, segment_id),
+    )
     if adopted is None:
+        pad.attempts.append(record)
         return None, scored
 
     chosen = scoredby[adopted]
+    pad.attempts = [*carried(pad.attempts, pad.route, chosen.route), record]
     pad.route = chosen.route
     pad.segments = chosen.segments
     pad.etas = chosen.etas
@@ -501,7 +537,13 @@ def _adopted(winner: str | None, field: list[Candidate]) -> str | None:
     return winner
 
 
-def _finish(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute, manifest: Manifest) -> Plan:
+def _finish(
+    pad: Scratchpad,
+    request: PlanRequest,
+    scored: ScoredRoute,
+    manifest: Manifest,
+    router: Router | None,
+) -> Plan:
     plan = build_plan(
         scored,
         request,
@@ -509,10 +551,13 @@ def _finish(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute, manifest
         coverage=pad.coverage,
         manifest=manifest,
         plan_id=pad.plan_id,
+        # Last, because only now is this the line the runner gets.
+        cues=cues_for(scored.route, router),
     )
     return plan.model_copy(
         update={
             "trade_offs": list(pad.trade_offs),
+            "attempts": list(pad.attempts),
             "status": "complete",
         }
     )

@@ -12,7 +12,12 @@ databases of OSM, so distributing them carries share-alike obligations.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from pydantic import BaseModel, ConfigDict
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.plan import Plan
 
 
 class SourceLicence(BaseModel):
@@ -446,6 +451,30 @@ def unattributed(sources: list[str]) -> list[str]:
     be visible on the sheet the moment someone adds a scorer without adding its source.
     """
     return sorted({s for s in sources if licence_for(s) is None})
+
+
+def sources_of(plan: Plan) -> list[str]:
+    """Every source a plan owes a line for: what its scorers read, and the map it was drawn on.
+
+    What was read and not what was asked for. OpenStreetMap is there whenever the line came off
+    a routing graph, whatever the last scoring could reach: the line is still OSM's when a
+    refresh finds no layer to read (scope 14).
+    """
+    sources = [entry.source for entry in plan.coverage.checked()]
+    if plan.route.source != "imported":
+        sources.append("osm")
+    return sources
+
+
+def credits(plan: Plan) -> str:
+    """Who the map data in an exported course belongs to, on one line (scope 14).
+
+    OpenStreetMap whenever the line came off a routing graph or was matched to one, which is
+    every drawn plan and every repaired one that had a ways layer. A runner's own GPX that
+    nothing was matched to owes nothing, and this is then empty.
+    """
+    owed = [each for each in attributions_for(sources_of(plan)) if each.share_alike]
+    return "; ".join(each.line() for each in owed)
 
 
 def render(sources: list[str]) -> str:

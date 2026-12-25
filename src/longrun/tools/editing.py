@@ -10,9 +10,22 @@ and still for its own reason: nothing in the tree models a user note.
 
 from __future__ import annotations
 
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
-from longrun.tools.base import ToolSettings, read_route, unavailable
+from longrun.core.models.geometry import Route
+from longrun.core.models.plan import Plan
+from longrun.tools.base import ToolSettings, read_route, scoring_context, start_of, unavailable
+
+
+def _plan_or_route(path: str) -> Plan | Route:
+    if path.lower().endswith(".json"):
+        return Plan.model_validate_json(Path(path).read_text(encoding="utf-8"))
+    return read_route(path)
+
+
+def _route_of(source: Plan | Route) -> Route:
+    return source.route if isinstance(source, Plan) else source
 
 
 def register(server: Any, settings: ToolSettings) -> None:
@@ -43,12 +56,21 @@ def register(server: Any, settings: ToolSettings) -> None:
         pad.save(scratchpad_path)
         return {"locked": [r.model_dump(mode="json") for r in pad.locked]}
 
-    @server.tool(name="route_diff", description="Scope 7.8: where two routes differ.")
-    def route_diff_tool(gpx_a: str, gpx_b: str) -> dict[str, Any]:
-        from longrun.core.plan.diff import route_diff
+    @server.tool(
+        name="route_diff",
+        description="Scope 7.8: where two routes differ, and what each scorer says there.",
+    )
+    def route_diff_tool(a: str, b: str) -> dict[str, Any]:
+        """`a` and `b` are each a GPX file or a stored `plan.json`.
 
-        diff = route_diff(read_route(gpx_a), read_route(gpx_b))
-        return {
+        The per-difference score deltas need a plan on both sides, since a GPX carries no
+        scores; without them `scored` is false rather than the deltas merely absent.
+        """
+        from longrun.core.plan.diff import plan_diff, route_diff
+
+        first, second = _plan_or_route(a), _plan_or_route(b)
+        diff = route_diff(_route_of(first), _route_of(second))
+        out: dict[str, Any] = {
             "length_delta_m": diff.length_delta_m,
             "shared_fraction": round(diff.shared_fraction, 3),
             "summary": diff.summary(),
@@ -60,18 +82,101 @@ def register(server: Any, settings: ToolSettings) -> None:
                 }
                 for s in diff.spans
             ],
+            "scored": False,
+        }
+        if isinstance(first, Plan) and isinstance(second, Plan):
+            full = plan_diff(first, second)
+            out["scored"] = True
+            out["results"] = full.results.summary()
+            out["spans"] = [
+                {
+                    "start_m": round(s.start_m, 1),
+                    "end_m": round(s.end_m, 1),
+                    "b_start_m": round(s.b_start_m, 1),
+                    "b_end_m": round(s.b_end_m, 1),
+                    "max_offset_m": round(s.max_offset_m, 1),
+                    "length_delta_m": round(s.length_delta_m, 1),
+                    "scores": [delta.model_dump(mode="json") for delta in s.scores],
+                }
+                for s in full.spans
+            ]
+        return out
+
+    @server.tool(
+        name="distance_markers",
+        description="Scope 7.8: a waypoint every N km or miles, with its ETA.",
+    )
+    def distance_markers(
+        path: str, interval: str = "5km", date: str | None = None, start: str = "07:00"
+    ) -> dict[str, Any]:
+        """`path` is a stored `plan.json`, whose own ETAs are used, or a GPX file.
+
+        A GPX has no ETAs: give a `date` and they come from the pacing model at `start`.
+        """
+        from longrun.core.export.markers import distance_markers as markers_along
+        from longrun.core.export.markers import parse_interval
+
+        try:
+            every = parse_interval(interval)
+        except ValueError as exc:
+            return unavailable("distance_markers", str(exc))
+        source = _plan_or_route(path)
+        route = _route_of(source)
+        etas = source.etas if isinstance(source, Plan) else []
+        if not etas and date is not None:
+            from longrun.core.geo.dem import sample_elevation
+            from longrun.core.pacing.model import pacing_model
+
+            with scoring_context(settings, route, start_of(date, start)) as ctx:
+                etas = pacing_model(
+                    route,
+                    start_of(date, start),
+                    curves=ctx.profile.pacing.value,
+                    elevations=sample_elevation(route, ctx.rasters),
+                ).etas
+        return {
+            "interval": interval,
+            "markers": [
+                {
+                    "at_m": round(m.cum_dist_m, 1),
+                    "label": m.label,
+                    "lat": m.position.lat,
+                    "lon": m.position.lon,
+                    "eta": m.eta.isoformat() if m.eta else None,
+                }
+                for m in (markers_along(route, etas, every) if every else [])
+            ],
         }
 
-    @server.tool(name="distance_markers", description="Scope 7.8: waypoints every N metres.")
-    def distance_markers(gpx_path: str, interval_m: float = 1000.0) -> dict[str, Any]:
-        route = read_route(gpx_path)
-        markers: list[dict[str, Any]] = []
-        target = interval_m
-        for point in route.points:
-            if point.cum_dist_m >= target:
-                markers.append({"at_m": round(target), "lat": point.lat, "lon": point.lon})
-                target += interval_m
-        return {"interval_m": interval_m, "markers": markers}
+    @server.tool(
+        name="export",
+        description="Scope 7.8: write a stored plan as md, html, gpx, fit or tcx.",
+    )
+    def export(
+        plan_path: str, format: str, destination: str, markers: str = "5km"
+    ) -> dict[str, Any]:
+        """What `longrun export` writes, from the same function, with the same notes."""
+        from longrun.core.export.course import ExportError
+        from longrun.core.export.formats import FORMATS, ExportFormat, export_plan
+        from longrun.core.export.markers import parse_interval
+
+        if format not in FORMATS:
+            return unavailable("export", f"{format!r} is not one of {', '.join(FORMATS)}")
+        plan = Plan.model_validate_json(Path(plan_path).read_text(encoding="utf-8"))
+        try:
+            written = export_plan(plan, cast(ExportFormat, format), markers=parse_interval(markers))
+        except (ExportError, ValueError) as exc:
+            return unavailable("export", str(exc))
+        target = Path(destination)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(written.body)
+        return {
+            "checked": True,
+            "wrote": str(target),
+            "media_type": written.media_type,
+            "bytes": len(written.body),
+            "notes": list(written.notes),
+        }
 
     @server.tool(name="refresh_plan", description="Scope 7.8: re-score a stored plan.")
     def refresh_plan(
@@ -95,7 +200,7 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         from longrun.core.models.plan import Plan
         from longrun.core.plan.refresh import rescore_plan
-        from longrun.tools.base import scoring_context, start_of
+        from longrun.core.plan.versions import store_plan
 
         stored = Plan.model_validate_json(_Path(plan_path).read_text(encoding="utf-8"))
         start_at = start_of(date, start)
@@ -103,7 +208,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         with scoring_context(pinned, stored.route, start_at) as ctx:
             out = rescore_plan(stored, ctx, start_at=start_at)
         if write:
-            _Path(plan_path).write_text(out.plan.model_dump_json(indent=2), encoding="utf-8")
+            store_plan(out.plan, _Path(plan_path))
         return {
             "plan_id": out.plan.id,
             "was": stored.request.date.isoformat(),

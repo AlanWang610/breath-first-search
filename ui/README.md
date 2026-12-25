@@ -48,8 +48,11 @@ version, and it stays small: **every control calls a tool that already works fro
 - **When to start**: the hours `start_time_optimizer` swept, on a slider, with what each
   would mean against the hour planned. It ranks nothing; **Start at** is the write.
 - **Panels**: acceptance metrics, the close calls the planner settled (which route it kept,
-  which it passed over, and how they differ), warnings, coverage, preferences with
-  provenance, region status.
+  which it passed over, and how they differ), warnings, coverage, and the data the plan was
+  made from with its credits (scope 14).
+- **Regions**: each region's layers with rows, vintage and resolution, how many of its
+  jurisdictions have an adapter, and whether its router answers. One nobody built on this
+  machine is listed as that. `longrun region-status` prints the same.
 - **Jobs**: submit a plan and watch its events until it is complete or failed. A job never
   waits on you (ADR 0067): a close call is settled by the tier order and shown in the panel
   above, and disagreeing with one is an edit - **Replace this stretch** on that segment.
@@ -98,6 +101,37 @@ whatever fit has been saved since (ADR 0051) — and re-scores it in the same jo
 because a browser that could point the server at one would not be making a gesture. A
 repaired plan has no start and end to draw between, so the button is off and the page says
 why.
+
+## Ask or change: the chat pane (ADR 0086)
+
+Type a question or an instruction beside the map. `why is this flagged` answers from what the
+plan recorded, and the segment ids in an answer select themselves on the map. `use B for segment
+14`, `avoid Foothill Expressway` and `I don't mind sun when it's cool` come back as
+**proposals**, each saying what it would do, and nothing happens until its button is pressed.
+
+- **"This" is the selected stretch**, and "B" is the B on the map, else the B on the sheet.
+- **A preference has its own Save.** It is written to your profile as `stated`, never as a side
+  effect of changing the plan.
+- **With no `ANTHROPIC_API_KEY` the pane says so** and reads the exact forms it lists. With one,
+  a message costs at most two calls.
+
+`longrun chat plan.json "lock segment 14"` is the same thing at a shell, with `--yes` for the
+plan and `--save` for the profile.
+
+## Stored plans
+
+The open plan has three things under it in the list. **Refresh** scores the same line for
+another day (`longrun refresh`). **Compare** diffs it against a version an edit replaced, or
+against another plan, place by place (`longrun versions`, `longrun diff`; ADR 0087). **Export**
+saves the sheet or a course; what a format could not hold is printed under the buttons.
+
+## Preferences
+
+Every axis of scope 6.3 with who said it, editable in place: a save is `stated`. The panel shows
+your **saved** profile. A plan keeps the one it was scored with, so when they differ the panel
+names the axes and offers to score the plan again. The safety floors are listed below as text.
+They are not in the profile, so there is nothing to edit, and a value that would reach past one
+is refused with the reason.
 
 ## What it records about you (M23)
 
@@ -201,6 +235,9 @@ scores for itself from `tests/golden/routes/` (ADR 0041 — nothing is committed
 | **the form** | a loop, a window, a range of distances, vias, streets and limits in the body as the server spells them; a validation refusal shown as its sentence |
 | **a phone** | 390 px wide: map first, nothing off the side, a tap selects |
 | **re-route** | on a repaired plan the button is off and the reason is on the page; the redraw itself is the API tests' (stubbed router) and the contract tier's (a live one) |
+| **chat** | a message changes nothing until its button is pressed; a preference is saved only by its own button; "this" is the selection; the no-key notice |
+| **preferences** | an edit saved as `stated`; a floor refused in the server's words; the plan re-scored against the saved profile |
+| **plan list** | an edit leaves a version and the two compare; each export button downloads its file |
 | **the camera across a write** | a pan survives a lock, its poll and its re-render; `Fit to route` brings it back; a different plan still refits |
 
 The last row is the one M12 flagged as the reason M12.4 exists and nothing checked.
@@ -226,15 +263,8 @@ blue. Both are fixed; neither was reachable without a browser.
 
 ## Not built
 
-**The chat pane**, which wants the MCP session and the browser talking to one agent.
-`api/` reaches `tools/` only by importing the same `core/` functions those tools wrap,
-never through `MCPServer` itself — that is a second integration, not a panel. Deferred
-three times now, so M16 wrote the argument down:
-[ADR 0044](../docs/decisions/0044-the-chat-pane-is-a-second-integration.md). The cheap
-experiment it named — a *question* panel over the `needs_input` job state — existed from
-M7.2 and was removed in M33 with the state it rendered: the runner decided the planner
-never asks (ADR 0067). What a chat pane would carry now is preference updates and
-explanations, not answers the loop is waiting for.
+Nothing on scope 10.3's list. **The chat pane** was the last of it, declined four times and
+built as ADR 0086, which says what changed.
 
 **A re-route endpoint** was listed here until M32, as a write path the hermetic suite could
 not reach. It reaches it the way `_run_plan` is reached — `GraphHopperRouter` stubbed where

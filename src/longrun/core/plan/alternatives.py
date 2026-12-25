@@ -190,6 +190,7 @@ def score_alternatives(
     lines: Sequence[StretchLine],
     context: Callable[[Route], AbstractContextManager[ScorerContext]],
     *,
+    router: object | None = None,
     report: Callable[[str], None] = lambda _message: None,
 ) -> StretchAlternatives:
     """Score each line in place of the stretch, against the stored line scored the same way.
@@ -198,6 +199,9 @@ def score_alternatives(
     the latency budget lives on the context: the third candidate must not report fewer flags
     for having run out of the first one's time. A pass that does run out is dropped and
     named, since a scorer that never ran would read as a scorer with nothing to flag.
+
+    `router` says which ways each line is on. The stored line knows its own; a line scored
+    without them would have no traffic stress to compare.
     """
     found = StretchAlternatives(
         plan_id=stored.id, line=line_digest(stored.route), start_m=start_m, end_m=end_m
@@ -207,7 +211,7 @@ def score_alternatives(
         return found
 
     report("scoring the line as it stands")
-    as_is, cut_short = _pass(stored, stored.route, context)
+    as_is, cut_short = _pass(stored, stored.route, context, router)
     if cut_short:
         found.notes.append(f"nothing to compare against: {cut_short}")
         return found
@@ -227,7 +231,7 @@ def score_alternatives(
             id="alternative", points=normalize([(lat, lon, None) for lat, lon in line.points])
         )
         spliced = splice(stored.route, line.start_m, line.end_m, replacement)
-        plan, cut_short = _pass(stored, spliced, context)
+        plan, cut_short = _pass(stored, spliced, context, router)
         if cut_short:
             found.notes.append(f"{option} was not compared: {cut_short}")
             continue
@@ -248,12 +252,20 @@ def score_alternatives(
 
 
 def _pass(
-    stored: Plan, route: Route, context: Callable[[Route], AbstractContextManager[ScorerContext]]
+    stored: Plan,
+    route: Route,
+    context: Callable[[Route], AbstractContextManager[ScorerContext]],
+    router: object | None,
 ) -> tuple[Plan, str | None]:
     """One full scoring of `route` as this plan's line, and why it stopped if it did."""
     with context(route) as ctx:
         scored = rescore_plan(
-            stored, ctx, start_at=scored_at(stored), route=route, only=set(SCORERS)
+            stored,
+            ctx,
+            start_at=scored_at(stored),
+            route=route,
+            only=set(SCORERS),
+            router=router,
         ).plan
     stopped = [n for n in scored.manifest.degradation if n.startswith("stopped scoring")]
     return scored, stopped[0] if stopped else None

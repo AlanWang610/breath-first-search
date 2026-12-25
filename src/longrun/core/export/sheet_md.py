@@ -54,10 +54,15 @@ def render_markdown(
 ) -> str:
     """Render a plan as a markdown sheet.
 
-    `pacing_caveats` defaults to the plan's own. Passing them explicitly is the older
-    path and still wins, so a caller holding a fresher `ETAVector` than the stored plan
-    can say so.
+    The three optional arguments default to the plan's own. Passing them explicitly is the
+    older path and still wins, so a caller holding a fresher reading than the stored plan can
+    say so. Until M34 only the caveats had a default, and `longrun refresh --out` wrote a
+    sheet reading "no elevation data" beside a plan that had it.
     """
+    if elevation is None:
+        elevation = plan.elevation
+    if verify is None:
+        verify = plan.verify
     if pacing_caveats is None:
         pacing_caveats = plan.pacing_caveats
     out: list[str] = []
@@ -295,11 +300,10 @@ def _manifest_section(plan: Plan) -> list[str]:
 
 
 def _attribution_section(plan: Plan) -> list[str]:
-    sources = [entry.source for entry in plan.coverage.checked()]
     from longrun.core.export.departures import feed_credits
 
     credits = "".join(f"\n- {line}" for line in feed_credits(plan))
-    return ["## Attribution", "", attribution.render(sources) + credits, ""]
+    return ["## Attribution", "", attribution.render(attribution.sources_of(plan)) + credits, ""]
 
 
 def _cue_section(plan: Plan) -> list[str]:
