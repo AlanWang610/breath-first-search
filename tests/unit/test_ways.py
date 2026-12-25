@@ -106,6 +106,25 @@ def test_a_refresh_that_changes_nothing_keeps_every_way(stored: Plan, tmp_path: 
     assert out.delta.stopped_answering == ()
 
 
+def test_the_plans_own_line_scored_again_is_not_taken_for_an_edit(
+    stored: Plan, tmp_path: Path
+) -> None:
+    """What "find other ways" measures the others against. A plan read from a file has no way ids
+    on its points, so the line was matched again and one of Portland's stretches cut differently."""
+    drawn = stored.model_copy(update={"drawn_on_ways": True})
+    router = Matcher()
+    out = rescore_plan(
+        drawn,
+        _ctx(tmp_path),
+        start_at=AT,
+        route=drawn.route,
+        only={"segment_hostility"},
+        router=router,
+    ).plan
+    assert router.asked == 0
+    assert out.segments == stored.segments
+
+
 def _edited(stored: Plan) -> Route:
     """300 m of the line swapped for a street 200 m north of it."""
     return splice(stored.route, 850.0, 1150.0, _east(4, north=0.0018, begin=8))
@@ -133,6 +152,20 @@ def test_an_edited_line_is_matched_and_stays_the_line_it_was(stored: Plan, tmp_p
     assert router.asked == 1
     assert _ways_at_points(out) == [Matcher.way(p.lat, p.lon) for p in drawn[:-1]]
     assert _matching(out)[0]
+
+
+def test_ground_an_edit_did_not_touch_keeps_the_ways_it_was_drawn_on(
+    stored: Plan, tmp_path: Path
+) -> None:
+    class Beside(Matcher):
+        """Matched whole, the last third of the line lands on the way beside it."""
+
+        @staticmethod
+        def way(lat: float, lon: float) -> int:
+            return 7 if lon > LON + 14.5 * STEP else Matcher.way(lat, lon)
+
+    out = _edit(stored, tmp_path, Beside()).plan
+    assert _ways_at_points(out) == [Matcher.way(p.lat, p.lon) for p in out.route.points[:-1]]
 
 
 class Down:

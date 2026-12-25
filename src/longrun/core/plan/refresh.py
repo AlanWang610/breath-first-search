@@ -422,7 +422,11 @@ def rescore_plan(
     """
     if router is not None and ctx.router is None and stored.manifest.drawn_with is not None:
         ctx.router = router
-    stored = with_way_ids(stored)
+    given, stored = stored.route, with_way_ids(stored)
+    if route is not None and route.points == given.points:
+        # The same line, which knows its ways now. Taken for an edited one it was matched again,
+        # and cut a segment differently: Portland's flags there were "not checked again".
+        route = stored.route
     ctx.drawn = bool(stored.drawn_on_ways) or stored.manifest.drawn_with is not None
     due = out_of_date(stored, ctx.profile, ctx.standing)
     if route is not None and only is None and not line_moved(stored.route, route):

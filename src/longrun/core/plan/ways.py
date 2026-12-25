@@ -9,7 +9,9 @@ A refresh for the same morning changed what the plan said about its streets.
 * **The line did not move**: the plan's own segments, ids included. Nothing is asked.
 * **It did**: the router is asked again, and its answer is laid back on the line *as it was
   given*. A first pass takes the matcher's geometry instead, which an edit may not: a runner
-  drew this one, and their locks, heights and distances are measured along it.
+  drew this one, and their locks, heights and distances are measured along it. The ground that
+  did not move keeps the ids it had. A match of the whole line put 80 m of a Portland street on
+  the way beside it, a mile from the edit, and its two flags were "not checked again".
 * **It did and the router cannot say**: the ground that did not move keeps its ids and the
   rest has none, and the coverage entry says so. A ways layer, where there is one, is better
   than that and is left to answer.
@@ -25,6 +27,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from longrun.core.data.cache import CacheMiss
@@ -93,7 +96,8 @@ def ways_for(
             why = "the router did not match it"
         if answer is not None:
             matched, ids = answer
-            return _laid(line, matched, ids, tolerance_m=DEFAULT_TOLERANCE_M)
+            held = _held_ids(stored, line)
+            return _laid(line, matched, ids, tolerance_m=DEFAULT_TOLERANCE_M, held=held)
 
     if _has_ways_layer(line, ctx):
         return None
@@ -114,8 +118,9 @@ def _laid(
     *,
     tolerance_m: float,
     unmatched: str | None = None,
+    held: Sequence[int | None] = (),
 ) -> RouteWays:
-    """The ids of `onto`'s points, at the points of `line` that run along it."""
+    """The ids of `onto`'s points, at the points of `line` that run along it, less any `held`."""
     marks = Track(onto).follow(line.points, 0.0, tolerance_m, _REACH_M)
     cum = [p.cum_dist_m for p in onto.points]
 
@@ -125,11 +130,28 @@ def _laid(
         return None if mark.at_m is None else ids[bisect_right(cum, mark.at_m + 0.5) - 1]
 
     found = [under(mark) for mark in marks]
+    for index, way_id in enumerate(held):
+        found[index] = way_id if way_id is not None else found[index]
     return RouteWays(
         segment_route(line, way_ids=found),
         [mark.gap_m for mark in marks],
         router_coverage(found, unmatched=unmatched),
     )
+
+
+def _held_ids(stored: Plan, line: Route) -> list[int | None]:
+    """The stored id at each point of `line` whose next step is one the stored line took too."""
+    ids, points = _point_ids(stored), line.points
+    cum = [p.cum_dist_m for p in stored.route.points]
+    marks = Track(stored.route).follow(points, 0.0, _SAME_GROUND_M, _REACH_M)
+    out: list[int | None] = [None] * len(points)
+    for index, (here, there) in enumerate(pairwise(marks)):
+        if here.at_m is None or there.at_m is None:
+            continue
+        step = points[index + 1].cum_dist_m - points[index].cum_dist_m
+        if abs(there.at_m - here.at_m - step) <= _SAME_GROUND_M:
+            out[index] = ids[bisect_right(cum, here.at_m + 0.5) - 1]
+    return out
 
 
 def with_way_ids(stored: Plan) -> Plan:
