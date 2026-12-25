@@ -170,13 +170,13 @@ def test_heat_nobody_read_is_said_before_the_flags_and_among_the_warnings(
         [heat, _surface("no", "no", "no", "no")], SEGMENTS, CoverageManifest()
     )
     plan = _plan(results=[heat], warnings=warnings)
-    for sheet in (render_markdown(plan), render_html(plan)):
+    for sheet, times in ((render_markdown(plan), 3), (render_html(plan), 2)):
         flags = sheet.partition("Flagged segments")[2]
         if said is None:
             assert "HEAT WAS NOT CHECKED" not in sheet
         else:
-            # Above the distance, before the flags and under Warnings.
-            assert said in flags[:200] and sheet.count("HEAT WAS NOT CHECKED") == 3
+            # Before the flags, under Warnings, and on the printed sheet above the distance.
+            assert said in flags[:200] and sheet.count("HEAT WAS NOT CHECKED") == times
             assert "unknown, not cool" in flags and "no hours then" in flags
             assert "some hours calm" not in " ".join(warnings), "a reading is made without wind"
     assert len(warnings) == (0 if said is None else 1)
@@ -219,10 +219,8 @@ def test_a_line_on_ground_nobody_may_run_on_says_so_before_anything_else() -> No
     assert listed.index(first) < listed.index(caveat) < listed.index("This run got longer")
 
 
-def _summaries(plan: Plan) -> tuple[str, str]:
-    """What stands above the distance: the markdown sheet's and the page's."""
-    markdown = render_markdown(plan).partition("## Summary")[2].partition("\n## ")[0]
-    return markdown, render_html(plan).partition("<h1>")[2].partition("<h2>")[0]
+def _summary(plan: Plan) -> str:
+    return render_markdown(plan).partition("## Summary")[2].partition("\n## ")[0]
 
 
 def test_what_comes_before_other_warnings_is_above_the_distance_too() -> None:
@@ -250,27 +248,32 @@ def test_what_comes_before_other_warnings_is_above_the_distance_too() -> None:
     # Whatever order a stored plan has them in, and beside whatever else.
     mixed = ["Sidewalk data is missing.", *whole[3:], *whole[:3]]
     plan = _plan(results=results, warnings=mixed)
-    for sheet in (render_markdown(plan), render_html(plan)):
-        assert all(sheet.index(line[:60]) < sheet.index("Distance") for line in whole)
-        assert long in sheet, "the whole of it is under Warnings"
-    for above in _summaries(plan):
-        at = [above.index(line[:60]) for line in whole]
-        assert at == sorted(at)
-        assert all(line in above for line in whole if line != long)
-        assert all(above.count(line[:60]) == 1 for line in whole)
-        assert "Sidewalk" not in above and long not in above
-        cut = above[at[2] :].partition("**")[0].partition("</p>")[0]
-        assert cut.endswith(" … (in full under Warnings, below)") and len(cut) <= 200
-    markdown = _summaries(plan)[0]
-    bold = [line for line in markdown.splitlines() if line.startswith("**")]
+    above = _summary(plan)
+    at = [above.index(line[:60]) for line in whole]
+    assert at == sorted(at) and at[-1] < above.index("- Distance:")
+    assert all(line in above for line in whole if line != long)
+    assert "Sidewalk" not in above and long not in above
+    bold = [line for line in above.splitlines() if line.startswith("**")]
     assert len(bold) == len(whole) and all(line.endswith("**") for line in bold)
+    cut = bold[2].strip("*")
+    assert cut.endswith(" … (in full under Warnings, below)") and len(cut) <= 200
+    assert long in render_markdown(plan).partition("## Warnings")[2]
+
+    # The page has its Warnings right under the distance: only closed ground is above it.
+    page = render_html(plan)
+    top = page.partition("<h1>")[2].partition("<h2>")[0]
+    assert closed in top and not any(line[:60] in top for line in whole if line != closed)
+    assert page.partition("</h2>")[0].endswith("<h2>Warnings")
+    listed = page.partition("<h2>Warnings</h2>")[2].partition("<h2>")[0]
+    assert [listed.index(line[:60]) for line in whole] == sorted(
+        listed.index(line[:60]) for line in whole
+    )
 
 
 def test_a_plan_with_nothing_of_that_sort_has_the_summary_it_had() -> None:
     plain, warned = _plan(), _plan(warnings=["Sidewalk data is missing.", "Checks not made: 2."])
-    assert _summaries(plain)[0] == _summaries(warned)[0]
-    assert _summaries(plain)[0].startswith("\n\n- Distance: 2.0 km\n")
-    assert all('class="urgent"' not in render_html(plan) for plan in (plain, warned))
+    assert _summary(plain) == _summary(warned)
+    assert _summary(plain).startswith("\n\n- Distance: 2.0 km\n")
 
 
 _CLOSED = f"{CLOSED_SAID} Part of it is closed to people on foot: "

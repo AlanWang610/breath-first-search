@@ -152,7 +152,7 @@ def _said_first() -> tuple[str, ...]:
 
 
 def in_the_summary(plan: Plan) -> list[str]:
-    """What goes above the distance and the finish time: whatever comes before other warnings.
+    """What the markdown sheet has above the distance: whatever comes before other warnings.
 
     The Warnings are the fifteenth heading of the markdown sheet, five hundred lines down. Closed
     ground is said here in full, as read from the results. The others are cut to a line, and the
