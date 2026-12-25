@@ -79,7 +79,13 @@ class StubSource:
     def fetch(self, kind: Any, jurisdictions: Any, polygon: Any, day: date) -> FeatureSet:
         answers = self._answers or [
             JurisdictionAnswer(
-                jurisdiction=j.id, name=j.name, kind=kind, checked=True, tier=1, adapter="stub"
+                jurisdiction=j.id,
+                name=j.name,
+                kind=kind,
+                checked=True,
+                tier=1,
+                adapter="stub",
+                own_roads=True,
             )
             for j in jurisdictions
         ]
@@ -897,7 +903,12 @@ def test_check_six_is_neither_failed_nor_cleared_by_a_page_a_model_read() -> Non
 
     def answered(jurisdiction: str, tier: int) -> CoverageEntry:
         return CoverageEntry(
-            source="closures", kind="closures", checked=True, jurisdiction=jurisdiction, tier=tier
+            source="closures",
+            kind="closures",
+            checked=True,
+            jurisdiction=jurisdiction,
+            tier=tier,
+            own_roads=True if tier < 4 else None,
         )
 
     read_only = ScorerResult(name="closures", coverage=[answered("Riverways (padus:NPS)", 4)])
@@ -921,7 +932,13 @@ def _covered(place: str, **said: Any) -> Any:
     checked = bool(said.get("answered"))
     tier = 1 if checked else None
     return CoverageEntry(
-        source="closures", kind="closures", checked=checked, jurisdiction=place, tier=tier, **said
+        source="closures",
+        kind="closures",
+        checked=checked,
+        jurisdiction=place,
+        tier=tier,
+        own_roads=checked or None,
+        **said,
     )
 
 

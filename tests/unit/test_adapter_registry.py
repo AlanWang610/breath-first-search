@@ -22,6 +22,7 @@ from longrun.adapters.base import (
     Adapter,
     AdapterContext,
     AdapterResult,
+    Covers,
     valid_jurisdiction_id,
 )
 from longrun.adapters.extraction.seam import ExtractionRequest, NullExtractor
@@ -59,6 +60,12 @@ WYANDOTTE = Jurisdiction(
 )
 
 
+#: A feed of every road of whoever it is registered against.
+EVERY_ROAD = Covers(
+    roads="both", said="every road", at="https://example.gov/feed", read_on=date(2026, 12, 25)
+)
+
+
 @dataclass
 class FakeAdapter:
     """An adapter that records how often it was asked."""
@@ -71,6 +78,7 @@ class FakeAdapter:
     result: AdapterResult = field(default_factory=AdapterResult)
     calls: list[Jurisdiction | None] = field(default_factory=list)
     raises: BaseException | None = None
+    covers: Covers | None = EVERY_ROAD
 
     def fetch(self, polygon: Any, day: date, ctx: AdapterContext) -> AdapterResult:
         self.calls.append(ctx.jurisdiction)
@@ -688,7 +696,7 @@ def test_a_failed_peer_is_named_on_an_answered_jurisdiction(registry_factory: An
     found = registry_factory(azdot, maricopa).fetch("closures", [phoenix], None, DAY)
     answer = found.answers[0]
     assert answer.checked and answer.tier == 1
-    assert answer.reason == "tier 1 wzdx.maricopa: not in the cassette"
+    assert (answer.reason or "").endswith("tier 1 wzdx.maricopa: not in the cassette")
 
 
 # --- volume hygiene (M17) ---------------------------------------------------

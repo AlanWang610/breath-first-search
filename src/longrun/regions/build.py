@@ -746,6 +746,7 @@ def step_jurisdictions(ctx: BuildContext) -> StepRecord:
     counts = dict(by_level)
     counts["with_adapter"] = len(covered)
     counts["key_missing"] = len(keyless)
+    counts["own_roads"] = own = own_roads_coverage(covered)
     for tier, n in sorted(by_tier.items()):
         counts[f"tier_{tier}"] = n
     # The other three kinds, prefixed so the closure counts every existing build manifest
@@ -760,7 +761,8 @@ def step_jurisdictions(ctx: BuildContext) -> StepRecord:
     tiers = ", ".join(f"{n} at tier {tier}" for tier, n in sorted(by_tier.items()))
     waiting = f"; {len(keyless)} of those wait on a key that is not set" if keyless else ""
     adapters = (
-        f"{len(covered)} of {len(found)} have a closure adapter ({tiers}){waiting}"
+        f"{len(covered)} of {len(found)} have a closure adapter ({tiers}){waiting}; "
+        f"{own} of them for their own roads"
         if covered
         else f"no closure adapter for any of {len(found)}"
     )
@@ -828,6 +830,18 @@ def keyless_coverage(
             if best is not None and not any(i.key_present for i in infos if int(i.tier) == best):
                 out.append(jurisdiction)
     return out
+
+
+def own_roads_coverage(covered: list[Jurisdiction]) -> int:
+    """How many have a source for the closures of their own roads. A state's feed covers every
+    town in it and holds the state's roads, so check 6 passes over none of the others."""
+    from longrun.adapters.registry import AdapterRegistry
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.models.context import Budget
+
+    with SqliteCache() as cache:
+        registry = AdapterRegistry(cache, Budget(), offline=True)
+        return sum(any(i.own_roads for i in registry.adapters_for("closures", j)) for j in covered)
 
 
 def record_elevation(connection: Any, region: str, vintage: str | None) -> None:

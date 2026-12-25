@@ -58,6 +58,10 @@ def _silent(result: ScorerResult, kind: str) -> bool:
     return any(entry.kind == kind and not entry.checked for entry in result.coverage)
 
 
+#: What check 6 says of a plan from before each answer said whose roads it was about.
+UNRECORDED = "whose roads were read was not recorded"
+
+
 def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str]:
     """What a scorer was not told, as the parts of a skip reason (ADR 0013).
 
@@ -76,6 +80,10 @@ def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str
     either: "checked, nothing closed" from a reading would turn check 6 from skipped into
     passed on the strength of an unverified tier. So it is named, apart from the places nobody
     answered for: somebody did.
+
+    **Nor does a state's feed answer for a town's streets** (ADR 0120). It covers the place and
+    holds the state's roads, so its silence is not news of any other. A place whose own roads no
+    source publishes is named beside whose roads were read.
     """
     result = next((r for r in results if r.name == scorer), None)
     if result is None:
@@ -83,6 +91,12 @@ def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str
     entries = [entry for entry in result.coverage if entry.kind == kind]
     places = {e.jurisdiction for e in entries if e.jurisdiction and not e.checked}
     read_only = {e.jurisdiction or "" for e in entries if e.checked and e.tier == 4} - places
+    # Whose roads were read, where the place's own were not. A plan stored before this was asked
+    # does not say, which is not the same as having been told that they were.
+    others: dict[str, set[str]] = {}
+    for entry in entries:
+        if entry.checked and entry.tier != 4 and entry.jurisdiction and not entry.own_roads:
+            others.setdefault(entry.limit or UNRECORDED, set()).add(entry.jurisdiction)
     keyless = {name for entry in entries for name in entry.keyless if not is_a_reading(name)}
     silent = {name for entry in entries for name in entry.silent if not is_a_reading(name)}
     needed = {name: key for entry in entries for name, key in entry.needs_key.items()}
@@ -110,6 +124,7 @@ def _unanswered(results: list[ScorerResult], scorer: str, kind: str) -> list[str
     parts = (
         ("no source answered for", places),
         ("only a page was read, and by a model, for", read_only),
+        *((f"{limit} for", named) for limit, named in sorted(others.items())),
         ("no answer from", silent - keyless),
         (
             "switched off, with no key set for it:",

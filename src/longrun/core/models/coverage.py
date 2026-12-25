@@ -61,6 +61,12 @@ class CoverageEntry(BaseModel):
     keyless: tuple[str, ...] = ()
     #: The key each of those needs, by the adapter's name, so the runner is told what to set.
     needs_key: dict[str, str] = Field(default_factory=dict)
+    #: Of closures: whether a source for this place's own roads was read. A state's feed answers
+    #: for a town and holds the state's roads (ADR 0120). `None` for any other question, for a
+    #: page, and in a plan stored before it was asked.
+    own_roads: bool | None = None
+    #: Whose roads were read where the place's own were not: `state roads only`.
+    limit: str | None = None
 
     @property
     def subject(self) -> str:

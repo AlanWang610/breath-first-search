@@ -32,7 +32,7 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from math import isfinite
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from shapely.geometry import shape
 
@@ -42,10 +42,13 @@ from longrun.adapters.base import (
     AdapterContext,
     AdapterResult,
     LoadFailure,
+    answers_for_own_roads,
+    covers_of,
     describe,
     facet_of,
     is_complete,
     key_of,
+    own_roads_of,
     scope_of,
     valid_jurisdiction_id,
 )
@@ -296,6 +299,7 @@ class AdapterRegistry:
                 kind=a.kind,
                 source=a.source,
                 key_present=(key := key_of(a)) is None or key.value() is not None,
+                own_roads=answers_for_own_roads(a, jurisdiction.id),
             )
             for a in self._adapters
             if matches(a, kind, jurisdiction)
@@ -548,6 +552,9 @@ class AdapterRegistry:
                 )
             return self._extracted(kind, jurisdiction, day, polygon, attempts)
 
+        reach = _Reach()
+        if kind == "closures":
+            reach = _reach(jurisdiction, [a for a, _ in answered])
         count = len(
             _distinct(
                 [
@@ -576,8 +583,14 @@ class AdapterRegistry:
                 count=count,
                 vintage="; ".join(dict.fromkeys(r.vintage for _, r in answered if r.vintage))
                 or None,
-                reason=_noted([r for _, r in answered], render_attempts(attempts, checked=True)),
+                reason=_noted(
+                    [r for _, r in answered],
+                    render_attempts(attempts, checked=True),
+                    *([reach.caveat] if reach.caveat else []),
+                ),
                 attempts=attempts,
+                own_roads=reach.own,
+                limit=reach.limit,
             ),
             [],
         )
@@ -716,6 +729,41 @@ def build_registry(
     )
 
 
+#: What a body's own ground is called where nobody was asked about it.
+_ROADS = {"state": "roads", "county": "roads", "place": "streets", "park": "roads and paths"}
+
+
+class _Reach(NamedTuple):
+    """Whether a body's own closures were read, and if not, whose were."""
+
+    own: bool | None = None
+    #: Short enough to stand before a list of places, as check 6 has it: `state roads only`.
+    limit: str | None = None
+    #: The same for one place, as its coverage line has it.
+    caveat: str | None = None
+
+
+def _reach(jurisdiction: Jurisdiction, answered: list[Adapter]) -> _Reach:
+    """What the closure sources that answered for a body say they cover of it (ADR 0120)."""
+    if any(answers_for_own_roads(a, jurisdiction.id) for a in answered):
+        return _Reach(own=True)
+    mine = [covers_of(a) for a in answered if jurisdiction.id in own_roads_of(a)]
+    if partial := [covers.without for covers in mine if covers and covers.without]:
+        limit = f"only some closures ({'; '.join(dict.fromkeys(partial))})"
+        return _Reach(False, limit, limit)
+    if unsaid := [a.name for a in answered if covers_of(a) is None]:
+        limit = f"only {', '.join(unsaid)}, which does not say whose roads it covers,"
+    else:
+        ids = [each for a in answered for each in own_roads_of(a)]
+        whose = [w for w in ("state", "county") if any(i.startswith(f"tiger:{w}:") for i in ids)]
+        limit = f"{' and '.join(whose) or 'other'} roads only"
+    return _Reach(
+        False,
+        limit,
+        f"{limit.rstrip(',')}: its own {_ROADS[jurisdiction.level]} were not looked up",
+    )
+
+
 def _clipped(result: AdapterResult, polygon: Any) -> AdapterResult:
     """An answer with only the records whose extent meets the corridor's (M17).
 
@@ -801,10 +849,11 @@ def _distinct(features: list[Feature]) -> list[Feature]:
     return out
 
 
-def _noted(answered: list[AdapterResult], reason: str | None) -> str | None:
-    """What an answer's sources say about themselves, then what did not answer. The sheet
-    prints a coverage entry's `reason` and not its `vintage`, so a caveat goes here."""
-    notes = list(dict.fromkeys(r.note for r in answered if r.answered and r.note))
+def _noted(answered: list[AdapterResult], reason: str | None, *caveats: str) -> str | None:
+    """What an answer is short of, what its sources say about themselves, then what did not
+    answer. The sheet prints a coverage entry's `reason` and not its `vintage`, so a caveat
+    goes here."""
+    notes = list(dict.fromkeys([*caveats, *(r.note for r in answered if r.answered and r.note)]))
     return ". ".join([*notes, *([reason] if reason else [])]) or None
 
 

@@ -114,6 +114,9 @@ class AdapterInfo(BaseModel):
     #: not set (M17). A region with an adapter nobody can ask is not a covered region, and
     #: counting it as one is the inflation `adapters/wzdx/__init__.py` warned about.
     key_present: bool = True
+    #: Of closures: whether it publishes this jurisdiction's own roads, and not only those of a
+    #: state or a county around it (ADR 0120).
+    own_roads: bool = False
 
 
 def tiger_id(level: str, geoid: str) -> str:

@@ -295,6 +295,10 @@ class JurisdictionAnswer(BaseModel):
     #: from these by `render_attempts`; they are kept whole so a caller can tell a skipped
     #: key from a failed feed without parsing the sentence.
     attempts: tuple[Attempt, ...] = ()
+    #: Of closures: whether a source for this body's own roads answered, and where none did,
+    #: whose roads the answer is about (ADR 0120).
+    own_roads: bool | None = None
+    limit: str | None = None
 
     def asked(self, answered: bool) -> tuple[str, ...]:
         """The adapters that answered, or those that did not, as a flag's `sources` name them."""
@@ -331,6 +335,8 @@ class JurisdictionAnswer(BaseModel):
             providers=self.providers,
             answered=self.asked(True),
             silent=self.asked(False),
+            own_roads=self.own_roads,
+            limit=self.limit,
             keyless=tuple(
                 dict.fromkeys(
                     source_name(a.adapter, self.jurisdiction)

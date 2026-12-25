@@ -104,6 +104,9 @@ class CoverageRow:
     #: Claimants declaring `complete = False` (a turnpike's own roads). They add records and
     #: never end a ladder, so they never count as covering the jurisdiction (ADR 0047).
     partial: tuple[str, ...] = ()
+    #: Of closures: whether one that can be asked publishes this jurisdiction's own roads, and
+    #: not only a state's or a county's around it (ADR 0120).
+    own_roads: bool = False
 
 
 # --- building the table -----------------------------------------------------
@@ -258,7 +261,7 @@ def coverage_table(
     counts exactly what a plan would find, and park kinds are skipped because no census
     jurisdiction is a park agency.
     """
-    from longrun.adapters.base import is_complete, key_of
+    from longrun.adapters.base import answers_for_own_roads, is_complete, key_of
     from longrun.adapters.registry import matches
 
     def askable(adapter: Adapter) -> bool:
@@ -289,6 +292,9 @@ def coverage_table(
                     key_missing=claimed is not None and (tier is None or claimed < tier),
                     claimed_tier=claimed,
                     partial=tuple(sorted(a.name for a in claimants if not is_complete(a))),
+                    own_roads=any(
+                        askable(a) and answers_for_own_roads(a, entry.id) for a in claimants
+                    ),
                 )
             )
     return rows
@@ -359,6 +365,12 @@ def summarise(
             "places_covered": sum(1 for r in usable if r.level == "place"),
             "places_total": sum(1 for r in of_kind if r.level == "place"),
         }
+        if kind == "closures":
+            # A state's feed covers every place in it and holds the state's roads (ADR 0120).
+            out[kind]["own_roads"] = {
+                level: sum(1 for r in of_kind if r.level == level and r.own_roads)
+                for level in ("state", "county", "place")
+            }
     return out
 
 

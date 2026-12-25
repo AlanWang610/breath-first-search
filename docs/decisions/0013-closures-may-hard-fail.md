@@ -187,3 +187,12 @@ state.511 (LONGRUN_511SF_API_KEY)`.
 
 **Consequence.** Where a keyed feed covers the route and the key is not set, check 6 is skipped
 until it is, even where a keyless feed has always answered. That was a pass before.
+
+## Addendum, 2026-12-25: a state's feed does not answer for a town's streets
+
+A feed can answer for a place and hold none of its streets. Missouri's and Kansas's cover Kansas City
+and publish state highways, and check 6 passed over 28 km of city streets on their word. Partial
+coverage skips, whether the part is a jurisdiction, a feed, or whose roads were read. **Check 6 is
+`skipped` for a place whose own roads no source publishes**, and names it: `state roads only for
+Merriam (tiger:place:2046000)`. [ADR 0120](0120-a-closure-source-says-whose-roads-it-covers.md) has how
+a source says what it covers.

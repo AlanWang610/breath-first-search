@@ -671,6 +671,11 @@ def adapter_coverage(
             f"  population in a covered county: {s['county_population_share']:.1%}; "
             f"places covered: {s['places_covered']} of {s['places_total']}"
         )
+        if own := s.get("own_roads"):
+            typer.echo(
+                f"  with a source for their own roads, and not only a state's: "
+                f"{own['county']} counties, {own['place']} places"
+            )
         if largest:
             for row in largest_places(rows, k, largest):  # type: ignore[arg-type]
                 decided = decided_by.get((row.id, k))
