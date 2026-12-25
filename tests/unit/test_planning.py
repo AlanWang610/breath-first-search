@@ -912,3 +912,20 @@ def test_the_eleventh_tile_is_refused_and_the_plan_is_not(tmp_path: Path) -> Non
     assert plan is not None and len(looked) == 10
     assert plan.manifest.imagery_tiles_used == 10
     assert "step 8 stopped: imagery budget exhausted (10 tiles)" in plan.manifest.degradation
+
+
+def test_a_place_in_no_region_is_told_how_to_have_one(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scope 13 stands regions up on demand; the refusal named another city's bounds instead."""
+
+    def refused(self: Engine, body: dict[str, Any], waypoints: list[LatLon]) -> list[Any]:
+        raise NoRouteError(waypoints[0], waypoints[-1], detail="Point 0 is out of bounds")
+
+    monkeypatch.setattr(Engine, "paths", refused)
+
+    _, said = _plan(tmp_path, "--from", "39.7392,-104.9903", "--to", "39.75,-105.0", code=4)
+    _, near = _plan(tmp_path, "--from", FERRY, "--to", PARK, code=4)
+
+    assert "longrun build-region" in said
+    assert "build-region" not in near

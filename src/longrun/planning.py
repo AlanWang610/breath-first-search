@@ -856,6 +856,11 @@ def run_plan(
             **shared,
         )
         if outcome.error is not None:
+            if chosen is not None and chosen.region is None and not where.router_url:
+                report(
+                    f"{chosen.note.partition(';')[0]}: `longrun build-region AREA.geojson` "
+                    "builds one from a polygon"
+                )
             raise outcome.error
         if outcome.plan is None:  # pragma: no cover - a failed loop says why
             raise RuntimeError("no plan was produced")
