@@ -178,7 +178,7 @@
     },
     {
       "checked": false,
-      "jurisdiction": "Civic Space (padus:CITY)",
+      "jurisdiction": "state not known (padus:CITY)",
       "kind": "closures",
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "closures",
@@ -196,7 +196,7 @@
     },
     {
       "checked": false,
-      "jurisdiction": "Civic Space (padus:CITY)",
+      "jurisdiction": "state not known (padus:CITY)",
       "kind": "trail_status",
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "trail_status",
@@ -214,7 +214,7 @@
     },
     {
       "checked": false,
-      "jurisdiction": "Civic Space (padus:CITY)",
+      "jurisdiction": "state not known (padus:CITY)",
       "kind": "access_hours",
       "reason": "padus:CITY names every such manager in the country, so no page may be matched to it",
       "source": "access_hours",

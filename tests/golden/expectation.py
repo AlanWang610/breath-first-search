@@ -254,6 +254,9 @@ def digest(plan: Plan, scratchpad: Any = None) -> dict[str, Any]:
                 # crossed" - and four jurisdictions would freeze as four near-identical
                 # dicts distinguishable only by prose.
                 "jurisdiction": entry.jurisdiction,
+                # Which of a manager's parks the line enters, the one it ends in first (ADR
+                # 0121): said only of a manager, so a layer's entry does not grow a blank.
+                **({"parks": list(entry.parks)} if entry.parks else {}),
                 "tier": entry.tier,
                 "reason": entry.reason,
                 "vintage": entry.vintage,

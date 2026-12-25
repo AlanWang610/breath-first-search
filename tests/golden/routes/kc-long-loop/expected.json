@@ -173,7 +173,7 @@
       "checked": true,
       "jurisdiction": "Johnson (tiger:county:20091)",
       "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own roads were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.0"
@@ -182,7 +182,7 @@
       "checked": true,
       "jurisdiction": "Jackson (tiger:county:29095)",
       "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own roads were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.1"
@@ -191,7 +191,7 @@
       "checked": true,
       "jurisdiction": "Leawood (tiger:place:2039075)",
       "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own streets were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.0"
@@ -200,7 +200,7 @@
       "checked": true,
       "jurisdiction": "Mission Hills (tiger:place:2047350)",
       "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own streets were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.0"
@@ -209,7 +209,7 @@
       "checked": true,
       "jurisdiction": "Overland Park (tiger:place:2053775)",
       "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own streets were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.0"
@@ -218,7 +218,7 @@
       "checked": true,
       "jurisdiction": "Prairie Village (tiger:place:2057575)",
       "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own streets were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.0"
@@ -227,61 +227,82 @@
       "checked": true,
       "jurisdiction": "Kansas City (tiger:place:2938000)",
       "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own streets were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.1"
     },
     {
       "checked": true,
-      "jurisdiction": "Bennet (padus:CITY:20)",
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
       "kind": "closures",
-      "reason": null,
+      "parks": [
+        "Trolley Track Trail",
+        "Parkway/Boulevard 577"
+      ],
+      "reason": "state roads only: its own roads and paths were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "City of Prairie Village (padus:CITY:20:city-of-prairie-village)",
+      "kind": "closures",
+      "parks": [
+        "Porter"
+      ],
+      "reason": "state roads only: its own roads and paths were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.0"
     },
     {
-      "checked": true,
-      "jurisdiction": "Trolley Track Trail (padus:CITY:29)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.1"
-    },
-    {
       "checked": false,
-      "jurisdiction": "Bennet (padus:CITY:20)",
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
       "kind": "trail_status",
-      "reason": "pages.yaml refuses padus:CITY:20 for trail_status: no page (the City of Roeland Park's own page for Granada Park lists its address and amenities and states no hours, alerts or closures; no other official page appeared in the search)",
+      "parks": [
+        "Trolley Track Trail",
+        "Parkway/Boulevard 577"
+      ],
+      "reason": "pages.yaml refuses padus:CITY:29:city-of-kansas-city for trail_status: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
     },
     {
       "checked": false,
-      "jurisdiction": "Trolley Track Trail (padus:CITY:29)",
+      "jurisdiction": "City of Prairie Village (padus:CITY:20:city-of-prairie-village)",
       "kind": "trail_status",
-      "reason": "pages.yaml refuses padus:CITY:29 for trail_status: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
+      "parks": [
+        "Porter"
+      ],
+      "reason": "no page in pages.yaml covers padus:CITY:20:city-of-prairie-village where this route crosses it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
     },
     {
       "checked": false,
-      "jurisdiction": "Bennet (padus:CITY:20)",
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
       "kind": "access_hours",
-      "reason": "pages.yaml refuses padus:CITY:20 for access_hours: no page (the City of Roeland Park's own page for Granada Park lists its address and amenities and states no hours, alerts or closures; no other official page appeared in the search)",
+      "parks": [
+        "Trolley Track Trail",
+        "Parkway/Boulevard 577"
+      ],
+      "reason": "pages.yaml refuses padus:CITY:29:city-of-kansas-city for access_hours: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
     },
     {
       "checked": false,
-      "jurisdiction": "Trolley Track Trail (padus:CITY:29)",
+      "jurisdiction": "City of Prairie Village (padus:CITY:20:city-of-prairie-village)",
       "kind": "access_hours",
-      "reason": "pages.yaml refuses padus:CITY:29 for access_hours: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
+      "parks": [
+        "Porter"
+      ],
+      "reason": "no page in pages.yaml covers padus:CITY:20:city-of-prairie-village where this route crosses it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -1832,7 +1853,7 @@
       "name": "no_active_closures",
       "number": 6,
       "offenders": 0,
-      "status": "passed"
+      "status": "skipped"
     },
     {
       "name": "distance_in_tolerance",
