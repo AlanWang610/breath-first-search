@@ -458,6 +458,96 @@ def test_a_start_at_a_transit_stop(engine: Any, tmp_path: Path) -> None:
     assert plan.request.start == LatLon(lat=37.7929, lon=-122.3970)
 
 
+def _car_parks(root: Path) -> None:
+    import geopandas
+    from shapely.geometry import Point
+
+    root.mkdir(exist_ok=True)
+    at = [Point(-122.3937, 37.7955), Point(-122.4068, 37.7890), Point(-122.4200, 37.7825)]
+    frame = geopandas.GeoDataFrame({"kind": ["parking"] * 3}, geometry=at, crs="EPSG:4326")
+    frame.to_file(root / "amenities.gpkg", driver="GPKG")
+
+
+def _drives(plan: Plan) -> tuple[list[float | None], bool]:
+    (crew,) = [r for r in plan.results if r.name == "crew_points"]
+    meets = [m.values for m in crew.measurements if m.segment_id.startswith("meet#")]
+    (asked,) = [c.checked for c in crew.coverage if c.kind == "crew_drive_time"]
+    return [m.get("drive_min") for m in meets][1:], asked
+
+
+@pytest.mark.parametrize("door", ["shell", "mcp", "chat", "slider", "edit"])
+def test_a_drawn_plan_keeps_its_crews_drives_through_every_re_score(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, door: str
+) -> None:
+    """Only the planner's own pass had a router, so the first refresh lost every driving time."""
+
+    def driving(self: Engine, body: dict[str, Any], waypoints: list[LatLon]) -> list[Any]:
+        (path,) = drawn_as(self, body, waypoints)
+        if "leg_time" in (body.get("details") or []):
+            gaps = range(len(waypoints) - 1)
+            path["details"] = {
+                "leg_time": [[i, i + 1, 240_000] for i in gaps],
+                "leg_distance": [[i, i + 1, 1800.0] for i in gaps],
+            }
+        return [path]
+
+    drawn_as = Engine.paths
+    monkeypatch.setattr(Engine, "paths", driving)
+    monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
+    _car_parks(tmp_path / "empty")
+    plan, _ = _plan(tmp_path, "--from", FERRY, "--to", PARK, "--start", "08:00", "--rounds", "0")
+    assert plan is not None and _drives(plan) == ([4.0, 4.0], True)
+
+    path = tmp_path / "out" / "plan.json"
+    where = ["--fixtures", str(tmp_path / "empty")]
+    if door == "shell":
+        said = runner.invoke(app, ["refresh", str(path), "--date", DAY, "--start", "09:00", *where])
+        assert said.exit_code == 0, said.output
+    elif door == "mcp":
+        pytest.importorskip("mcp.server.mcpserver", reason="the `tools` extra is not installed")
+        from longrun.tools.server import build_server
+
+        tools = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}
+        tools["refresh_plan"](plan_path=str(path), date=DAY, start="09:00", write=True)
+    elif door == "chat":
+        from longrun.agent import edits
+        from longrun.tools.base import ToolSettings
+
+        at = datetime(2026, 3, 15, 9)
+        edits.refresh(path, at, ToolSettings.from_env(), lambda said: None)
+    elif door == "slider":
+        from longrun.api.planning import _move_start
+
+        _move_start(path, plan.id, time(9), lambda *said: None)
+    else:
+        ring = [[-122.43, 37.78], [-122.425, 37.78], [-122.425, 37.785], [-122.43, 37.78]]
+        area = tmp_path / "keep-out.json"
+        area.write_text(json.dumps({"type": "Polygon", "coordinates": [ring]}), encoding="utf-8")
+        avoid = runner.invoke(app, ["edit", "avoid", str(path), "--polygon", str(area)])
+        assert avoid.exit_code == 0, avoid.output
+        said = runner.invoke(app, ["edit", "reroute", str(path), *where])
+        assert said.exit_code == 0, said.output
+    again = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    assert door == "edit" or again.etas[0] == datetime(2026, 3, 15, 9)
+    assert door != "edit" or again.route.points != plan.route.points, "the line moved"
+    assert _drives(again) == ([4.0, 4.0], True)
+
+
+def test_a_line_the_runner_brought_asks_no_router_on_a_refresh_either(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Which router happens to be running must not change a plan no router drew."""
+    monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
+    _car_parks(tmp_path / "empty")
+    out, where = tmp_path / "own", ["--fixtures", str(tmp_path / "empty")]
+    own = ["repair", str(_gpx(tmp_path)), "--score-only", "--date", DAY, "--out", str(out)]
+    assert runner.invoke(app, [*own, *where]).exit_code == 0
+    Engine.asked.clear()
+    said = runner.invoke(app, ["refresh", str(out / "plan.json"), "--date", DAY, *where])
+    assert said.exit_code == 0, said.output
+    assert Engine.asked == []
+
+
 def test_a_sentence_carries_its_limits_and_its_overrides(
     engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

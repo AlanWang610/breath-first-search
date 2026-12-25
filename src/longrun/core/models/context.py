@@ -268,7 +268,8 @@ class ScorerContext:
     #: "nothing was configured" and "a timetable that runs nothing here" are different claims.
     timetable: Timetable | None = None
     #: The router a plan was drawn with, for `crew_points`' drive times (scope 7.7). `None` in
-    #: repair mode unless `LONGRUN_GRAPHHOPPER_URL` names one: a supplied line needs none.
+    #: repair mode unless `LONGRUN_GRAPHHOPPER_URL` names one: a supplied line needs none. A
+    #: stored plan that a router drew has it back on every refresh and edit.
     router: Any = None
     #: Raised safety floors, notes on places and the accepted roads: what the runner keeps
     #: beside the profile (ADR 0071). Read from disk by `runtime.open_context`; empty here,

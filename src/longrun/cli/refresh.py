@@ -131,6 +131,7 @@ def refresh(
         # would make `longrun refresh` quietly answer a different question from the one
         # `longrun plan` answered about the same route.
         start_window=stored.request.start_window,
+        drawn=stored.manifest.drawn_with is not None,
         latency_budget_s=RESCORE_LATENCY_BUDGET_S,
     ) as ctx:
         refreshed = rescore_plan(

@@ -68,6 +68,7 @@ def open_context(
     cache: SqliteCache | None = None,
     budget: Budget | None = None,
     standing: Standing | None = None,
+    drawn: bool = False,
 ) -> Iterator[ScorerContext]:
     """Open the one context a plan is scored against, and close its cache afterwards.
 
@@ -81,6 +82,9 @@ def open_context(
     belongs to whoever opened it.
 
     `standing` is read from beside the profile unless it is given.
+
+    `drawn` says a router drew this line, as a stored plan's `drawn_with` does. It is then on
+    the context again, so a refresh keeps the crew's driving times the plan was made with.
     """
     standing = load_standing() if standing is None else standing
     # Precedence: an explicit path, then LONGRUN_CACHE_DIR, then in-memory. A golden route
@@ -117,7 +121,7 @@ def open_context(
         # but the import itself is still work nobody asked for on most invocations.
         from longrun.adapters.registry import build_registry
 
-        yield ScorerContext(
+        ctx = ScorerContext(
             layers=layers,
             rasters=FileRasterStore(
                 root,
@@ -141,6 +145,11 @@ def open_context(
             timetable=timetable,
             standing=standing,
         )
+        if drawn:
+            from longrun.regions.routers import router_along
+
+            ctx.router = router_along(route, ctx, graph=snapshot.graph_identity)
+        yield ctx
 
 
 #: Set `LONGRUN_POSTGIS_DSN` to this to plan without a database at all.

@@ -238,6 +238,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             cache_path=settings.cache_path,
             utc_offset=stored.request.utc_offset_hours,
             start_window=stored.request.start_window,
+            drawn=stored.manifest.drawn_with is not None,
             latency_budget_s=RESCORE_LATENCY_BUDGET_S,
         ) as ctx:
             out = rescore_plan(stored, ctx, start_at=start_at)

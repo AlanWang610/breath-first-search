@@ -257,9 +257,12 @@ def rescore_plan(
     as the grounding for everything carried, so a carried measurement lands on the same
     ground it was taken on or is dropped and reported (ADR 0032).
 
-    `router` is only ever asked about an edited line: which ways it is on, and its turns.
-    Nothing is routed, and the line stays the one it was handed.
+    `router` is only ever asked about an edited line: which ways it is on, and its turns, and
+    the crew's drives where a router drew the plan. Nothing is routed, and the line stays the
+    one it was handed.
     """
+    if router is not None and ctx.router is None and stored.manifest.drawn_with is not None:
+        ctx.router = router
     if route is not None and only is None and not line_moved(stored.route, route):
         # The stored line, not the redrawn copy of it: the stored one carries the elevations
         # and is what every measurement about to be carried was taken on.
