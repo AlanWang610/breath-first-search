@@ -101,10 +101,8 @@ def rung_for(ctx: ScorerContext) -> RaycastSettings:
     budget's degradation, so the sheet says the shade was read coarser and why.
     """
     budget = ctx.budget
-    if not budget.latency_budget_s:
-        return LADDER[0]
-    left = budget.time_left_s / budget.latency_budget_s
-    index = sum(1 for need in RUNG_NEEDS if left <= need)
+    left = budget.time_left_s / budget.latency_budget_s if budget.latency_budget_s else 1.0
+    index = budget.decided("rung", sum(1 for need in RUNG_NEEDS if left <= need))
     config = LADDER[index]
     if index:
         budget.note(
@@ -148,6 +146,13 @@ def corridor_horizons(
     if store is not None and source is not None:
         held.update(store.read(source, [key for key in keys if key not in held]))
     fresh = [index for index, key in enumerate(keys) if key not in held]
+    tape = ctx.budget.tape
+    if tape is not None and tape.following:
+        # What there was no time for then is left now, whatever this machine has worked out since.
+        uncast_then: list[int] = tape.decided("uncast", [])
+        for left in uncast_then:
+            held[keys[left]] = None
+        fresh = [index for index in fresh if keys[index] not in held]
     if fresh:
         began, held_s = ctx.budget.elapsed_s, ctx.budget.held_s
         wanted = route.model_copy(update={"points": [route.points[index] for index in fresh]})
@@ -156,7 +161,7 @@ def corridor_horizons(
         # more than half of what was being warped.
         specs = tile_specs(wanted, cell_m=cell_m, settings=config, corridor_m=0.0)
 
-        stop_at = _cast_until(ctx.budget)
+        stop_at = math.inf if tape is not None and tape.following else _cast_until(ctx.budget)
         # Under way before the clock is looked at, so there is always a part that was measured.
         first = {spec.index for spec in specs[:TILE_THREADS]}
 
@@ -188,6 +193,8 @@ def corridor_horizons(
             store.write(source, {key: each for key, each in cast_now.items() if each is not None})
         # Not added to what the tiles' own reads of the map counted, which is in this time.
         ctx.budget.held_s = held_s + ctx.budget.elapsed_s - began
+    if tape is not None and not tape.following:
+        tape.decided("uncast", [index for index in fresh if held[keys[index]] is None])
 
     contributions: list[LayerContribution] = []
     tiles: set[int] = set()

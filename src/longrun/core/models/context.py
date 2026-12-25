@@ -22,6 +22,7 @@ from longrun.core.preferences.standing import NOTHING_STANDING, Standing
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache, FeatureSource, LayerStore, RasterStore, Timetable
+    from longrun.core.data.replay import Tape
     from longrun.core.geo.skylines import SkylineStore
     from longrun.core.models.coverage import CoverageManifest
     from longrun.core.models.profile import PreferenceProfile
@@ -156,6 +157,9 @@ class Budget:
     #: (as `elapsed_s`), so that several waiting at once are counted once. `data.outage`'s too.
     hung_s: float = 0.0
     hung_until_s: float = 0.0
+    #: What this plan's clock decides, kept for the same plan offline, or what the plan being
+    #: followed there decided (`data.replay`). `None` where nobody will ask for it again.
+    tape: Tape | None = field(default=None, repr=False)
     #: Set when the budget is constructed, which is when the plan starts.
     started_at: float = field(default_factory=time.perf_counter, repr=False)
 
@@ -170,6 +174,12 @@ class Budget:
         if self.latency_budget_s is None:
             return math.inf
         return max(0.0, self.latency_budget_s - self.reserve_s - self.elapsed_s)
+
+    def decided[T](self, what: str, now: T) -> T:
+        """`now`, which the plan's clock or its counts gave; or, where a plan is being made again
+        offline, what they gave the first time. Every branch taken for time or calls asks here:
+        one that did not made another plan of the same answers (ADR 0116)."""
+        return now if self.tape is None else self.tape.decided(what, now)
 
     def restart(self) -> None:
         """Begin the clock and the counts again, for the next line scored in one context.
@@ -260,16 +270,24 @@ class Budget:
         self.spot_checks_used += 1
         self.model_tokens_used += max(0, tokens)
 
-    def check_deadline(self) -> None:
+    def check_deadline(self, what: str | None = None) -> None:
         """Raise once the plan has outrun scope 6.4's latency target.
+
+        `what` names the work this stops, where a plan made again has to stop at the same place.
+        A producer inside `cache.fetch` names none: what it raises is kept there.
 
         Raised rather than degraded in place, for the reason `BudgetExceeded` gives: the
         caller picks the rung of the ladder to drop to, and records the choice.
         """
+        said = None
         if (left := self.remaining_s) is not None and left < 0:
-            raise DeadlineExceeded(
+            said = (
                 f"{DEADLINE_REASON} ({self.latency_budget_s:.0f} s); {self.elapsed_s:.0f} s elapsed"
             )
+        if what is not None:
+            said = self.decided(what, said)
+        if said is not None:
+            raise DeadlineExceeded(said)
 
 
 @dataclass
@@ -295,6 +313,9 @@ class ScorerContext:
     #: The moment of it, with its zone: how old an answer nobody can renew has become, and what
     #: day it is at the route, which `made_on` need not be (that is the machine's).
     made_at: datetime | None = None
+    #: The moment a plan is made again offline, when `made_at` is the moment it was first made. An
+    #: answer that can clear a run is as old as it is now, and not as it was then (ADR 0110).
+    again_at: datetime | None = None
     #: Hours **from** UTC, in `datetime.utcoffset`'s sense: -7 for Pacific Daylight Time.
     #: Subtracted from a naive plan time to reach UTC, never added - this said "hours to
     #: add ... to get UTC" until ADR 0045, which is the opposite sign from every reader of it

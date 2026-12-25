@@ -56,6 +56,7 @@ from longrun.core.plan.warnings import (
     closed_first,
     kept_line,
     less_checked,
+    made_offline,
     past_day,
     said_of_the_start,
 )
@@ -514,7 +515,8 @@ def rescore_plan(
         plan_id=stored.id,
         cues=_cues(stored, scored.route, router, ctx),
         warnings=[
-            *past_day(request.date, ctx.made_at, scored.route.points[0]),
+            *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
+            *made_offline(ctx),
             *along_avoided(scored.route, request.avoid_names, ctx.layers),
             *said,
         ],

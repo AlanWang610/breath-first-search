@@ -620,7 +620,7 @@ def _coverage_table(plan: Plan) -> str:
         for e in unchecked
     ] + [
         f"<tr><td>{_e(e.source)}</td><td>{_e(e.jurisdiction or e.kind)}</td><td>checked</td>"
-        f"<td>{_e(str(e).partition('checked')[2].strip(' -'))}</td></tr>"
+        f"<td>{_e(str(e).partition('checked')[2].strip(' ,-'))}</td></tr>"
         for e in checked
     ]
     return (

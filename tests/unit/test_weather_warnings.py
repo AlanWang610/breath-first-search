@@ -70,6 +70,7 @@ def _ctx(tmp: Path, **more: Any) -> ScorerContext:
         budget=Budget(),
         made_on=more.pop("made_on", None),
         made_at=more.pop("made_at", None),
+        again_at=more.pop("again_at", None),
     )
 
 
@@ -629,6 +630,18 @@ def test_offline_with_ones_own_cache_an_old_answer_is_an_old_answer(
     with SqliteCache(path, offline=True) as cache:
         _, check = _scored(tmp_path, cache, TODAY, made_at=datetime.now(UTC))
     assert check.status == "skipped" and "its last word is from" in str(check.detail)
+
+
+def test_a_plan_made_again_is_cleared_by_no_older_an_answer(tmp_path: Path, nws: Nws) -> None:
+    """When it was first made the answer was a minute old. Now it is two hours old (ADR 0110)."""
+    path, now = tmp_path / "c.sqlite", datetime.now(UTC)
+    with SqliteCache(path) as cache:
+        _find(tmp_path, day=TODAY, cache=cache)
+    _stored(path, f"{now - timedelta(hours=2):%Y-%m-%d %H:%M:%S}")
+    for again_at, status in ((None, "passed"), (now, "skipped")):
+        with SqliteCache(path, offline=True) as cache:
+            made = {"made_at": now - timedelta(hours=2), "again_at": again_at}
+            assert _scored(tmp_path, cache, TODAY, **made)[1].status == status
 
 
 def _stored(path: Path, when: str) -> None:

@@ -110,6 +110,18 @@ def attempt(
     )
 
 
+def tries(attempts: Sequence[Attempt]) -> str:
+    """How many stretches a plan tried and how many it rerouted. The one count of them, for the
+    terminal, the sheet, the page and the notes: each had its own, taken at another moment."""
+    done = sum(each.outcome == "rerouted" for each in attempts)
+    return f"{len(attempts)} stretch(es) tried, {done} rerouted"
+
+
+def stopped_improving(attempts: Sequence[Attempt], why: str) -> str:
+    """The note a plan leaves when it stops with stretches still to try."""
+    return f"stopped improving after {tries(attempts)}: {why}"
+
+
 def carried(attempts: Sequence[Attempt], before: Route, after: Route) -> list[Attempt]:
     """`attempts` measured along `before`, measured along `after` instead.
 
@@ -157,4 +169,4 @@ def _stretch(route: Route, kept: Route) -> list[tuple[float, float]]:
     return [(p.lat, p.lon) for p in route.points if start <= p.cum_dist_m <= end]
 
 
-__all__ = ["Aside", "alternative", "attempt", "carried"]
+__all__ = ["Aside", "alternative", "attempt", "carried", "stopped_improving", "tries"]

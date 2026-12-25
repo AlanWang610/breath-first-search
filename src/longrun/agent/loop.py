@@ -36,7 +36,6 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.dem import sample_elevation
 from longrun.core.geo.gpx import haversine_m, off_line_m
 from longrun.core.geo.segments import locked_segment_ids
@@ -45,7 +44,7 @@ from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.models.plan import Observation, Plan, TradeOff
 from longrun.core.plan.arbitrate import arbitrate, in_numbers, rank_flags, score_candidate
-from longrun.core.plan.attempts import Aside, Scored, attempt, carried
+from longrun.core.plan.attempts import Aside, Scored, attempt, carried, stopped_improving
 from longrun.core.plan.avoided import (
     along_avoided,
     draw_staying_off,
@@ -73,7 +72,7 @@ from longrun.core.plan.pipeline import build_plan, filled_along_roads, record_sp
 from longrun.core.plan.refresh import standing as stands_on
 from longrun.core.plan.refresh import still_failing
 from longrun.core.plan.scratchpad import Scratchpad
-from longrun.core.plan.warnings import past_day
+from longrun.core.plan.warnings import made_offline, past_day
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
 from longrun.core.routing.hills import CheckedHills
@@ -410,14 +409,10 @@ def plan_route(
         later = 1 if request.start_window is not None and not settled else 0
         fits = search.passes_left(ctx.budget) - later
         if fits < 1:
-            ctx.budget.note(
-                f"{_stopped_after(pad)}: the time left would not score another candidate"
-            )
+            search.out_of_time = "the time left would not score another candidate"
             break
 
-        proposals = _propose(
-            pad, router, stretch, search, layers=ctx.layers, kept_only=ctx.from_own_cache
-        )[:fits]
+        proposals = _propose(pad, router, stretch, search, layers=ctx.layers)[:fits]
         search.tried += (tried := _tries(pad, stretch))
         if stretch.joined:
             search.joined.append(tried[0])
@@ -467,8 +462,10 @@ def plan_route(
     scored = _verify_rounds(
         pad, ctx, search, scored, start_at=start_at, router=router, matcher=matcher
     )
-    if search.spent is not None:
-        ctx.budget.note(f"{_stopped_after(pad)}: {search.spent}")
+    # Said once the last stretch has been tried. The checks go on where the rounds left off, so
+    # what the rounds counted was one or two short of the sheet's own list.
+    if (why := search.spent or search.out_of_time) is not None:
+        ctx.budget.note(stopped_improving(pad.attempts, why))
     request = pad.request
     scored = _checked_against_the_first_line(scored, first_line, first_locks)
 
@@ -561,6 +558,8 @@ class _Search:
     shut_tries: int = 0
     #: Why the router may not be asked again, once a ceiling has said so (scope 6.4).
     spent: str | None = None
+    #: What ended the rounds, where it was the clock.
+    out_of_time: str | None = None
     #: Comfort the present line gave up to the runner's remarks (`leaning.given_up`).
     leaned: float = 0.0
     start_choice: StartChoice | None = None
@@ -604,6 +603,9 @@ class _Search:
         return self.passes_left(budget) >= passes
 
     def passes_left(self, budget: Budget) -> int:
+        return budget.decided("passes", self._passes_left(budget))
+
+    def _passes_left(self, budget: Budget) -> int:
         if self.pass_s <= 0 or budget.time_left_s == float("inf"):
             return MAX_TRIES
         # A third to spare for a machine that gets busier, once a pass has been timed. The
@@ -1079,7 +1081,6 @@ def _propose(
     avoid: bool = True,
     prohibited: bool = False,
     layers: LayerStore | None = None,
-    kept_only: bool = False,
 ) -> list[_Proposal]:
     """Whole candidate lines for one stretch, each costed exactly as the present one was.
 
@@ -1162,12 +1163,6 @@ def _propose(
     except BudgetExceeded as exc:
         # The line in hand is scored and is a plan. What is over is the looking.
         search.spent = str(exc)
-    except CacheMiss:
-        # A recording that ends here is one to record again. A runner's own cache ends where the
-        # plan that filled it stopped looking, and that depended on the time it had.
-        if not kept_only:
-            raise
-        search.spent = "offline, and the plan this cache was filled by looked no further"
     # Where there is no time to score them all, it is the longest that go.
     out.sort(
         key=lambda each: each.route.length_m if _too_long(pad, search, each.route.length_m) else 0.0
@@ -1659,7 +1654,9 @@ def _score_in_time(
             # The untouched stretches keep the heights the last pass gave them.
             elevations=None if router is not None else _heights(candidate, ctx),
         )
-        spent = ctx.budget.time_left_s <= 0 or not ctx.budget.api_calls_left
+        spent = ctx.budget.decided(
+            "spent", ctx.budget.time_left_s <= 0 or not ctx.budget.api_calls_left
+        )
         if not (spent and unanswered(standing, scored)):
             return scored
     finally:
@@ -1743,11 +1740,6 @@ def _choose_start(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute) ->
     )
 
 
-def _stopped_after(pad: Scratchpad) -> str:
-    """In the sheet's and the terminal's own count: a stretch tried and kept is no round."""
-    return f"stopped improving after {len(pad.attempts)} stretch(es) tried, {pad.round} rerouted"
-
-
 def _verify_rounds(
     pad: Scratchpad,
     ctx: ScorerContext,
@@ -1793,7 +1785,6 @@ def _verify_rounds(
             avoid=number not in (2, 3),
             prohibited=number == 5,
             layers=ctx.layers,
-            kept_only=ctx.from_own_cache,
         )
         if not ways_round and number != CROSSINGS_CHECK:
             wide = _joined_failing(pad, search, check, stretch)
@@ -1809,7 +1800,6 @@ def _verify_rounds(
                     avoid=number not in (2, 3),
                     prohibited=number == 5,
                     layers=ctx.layers,
-                    kept_only=ctx.from_own_cache,
                 )
         # What the rounds weighed and left weighs the same now, and is on record.
         known = list(search.refused)
@@ -2090,7 +2080,8 @@ def _finish(
         plan_id=pad.plan_id,
         cues=cues,
         warnings=[
-            *past_day(request.date, ctx.made_at, scored.route.points[0]),
+            *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
+            *made_offline(ctx),
             *along_avoided(scored.route, request.avoid_names, ctx.layers),
             *said_of_drawing(pad.policy),
             *lengths,

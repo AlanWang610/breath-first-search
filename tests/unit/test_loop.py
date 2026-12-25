@@ -1076,6 +1076,21 @@ def test_a_round_that_would_outrun_the_clock_is_not_started(
     assert any("stopped improving" in note for note in outcome.plan.manifest.degradation)
 
 
+def test_the_note_counts_what_the_sheet_and_the_terminal_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It was written when the rounds ended, and the checks then tried one more: "after 0
+    stretch(es) tried" beside a sheet that listed Try 1 and a terminal that said 1."""
+    _checked(monkeypatch, 8, 10_000, 11_000)
+    left = iter([0])
+    monkeypatch.setattr(loop._Search, "passes_left", lambda self, budget: next(left, 5))
+    plan = _repaired(tmp_path, _TwoWays(far=26_000, near=None)).plan
+    assert plan is not None and len(plan.attempts) == 1
+    [note] = [n for n in plan.manifest.degradation if n.startswith("stopped improving")]
+    assert note.startswith("stopped improving after 1 stretch(es) tried, 0 rerouted: ")
+    assert "1 stretch(es) tried, 0 rerouted." in render_markdown(plan)
+
+
 # --- step 7: the hour ------------------------------------------------------------
 
 

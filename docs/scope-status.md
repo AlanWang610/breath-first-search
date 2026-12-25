@@ -147,7 +147,7 @@ refresh the scope sets.
 | GTFS, weekly | met | the Ozarks have none to load. Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
 | DEM, canopy | met | staged by region (ADR 0089); LIVE: gain on every sheet, canopy checked |
 | Sky view factor tiles | changed | ADR 0005; kept as skylines per point |
-| Weather, air, closures cache | met | forecasts, AirNow and closures in SF's manifest: 173 calls. The same command with `--offline` makes the same plan from its cache with no request, on 28 km in Kansas City, or says what is missing and why (ADR 0116) |
+| Weather, air, closures cache | met | forecasts, AirNow and closures in SF's manifest: 173 calls. The same command with `--offline` makes the same plan from its cache with no request, also where the first ran out of time (30 and 48 km in San Francisco), and says first how old its answers are; or it fails and says what is missing or has changed (ADR 0116) |
 | Profile, notes, curves, roads, habits | met | EDIT and HIST |
 | Strava heatmap | changed | Strava is out |
 

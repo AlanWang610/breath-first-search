@@ -14,7 +14,7 @@ from contextvars import ContextVar
 from threading import Lock
 from typing import TYPE_CHECKING, Protocol
 
-from longrun.core.data.cache import CacheMiss
+from longrun.core.data.cache import CacheMiss, said_of_miss
 from longrun.core.models.context import BudgetExceeded
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -143,7 +143,7 @@ def describe_failure(exc: Exception) -> str:
     each one's coordinates in it is two that cannot be deduplicated.
     """
     if isinstance(exc, CacheMiss):
-        return "not in the cassette"
+        return said_of_miss(exc)
     if isinstance(exc, BudgetExceeded):
         return "external API budget exhausted"
     if isinstance(exc, ServiceDown | OutOfReach):

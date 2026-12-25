@@ -61,6 +61,9 @@ class CoverageEntry(BaseModel):
     keyless: tuple[str, ...] = ()
     #: The key each of those needs, by the adapter's name, so the runner is told what to set.
     needs_key: dict[str, str] = Field(default_factory=dict)
+    #: When the answer was given (UTC, in words), in a plan made offline. `None` in any other,
+    #: whose answers are of the hour it was made.
+    given: str | None = None
 
     @property
     def subject(self) -> str:
@@ -94,8 +97,9 @@ class CoverageEntry(BaseModel):
             # a page, and how sure the reading is belongs beside the fact that there was one.
             scraped = self.tier in (3, 4) and self.confidence is not None
             how += f", confidence {self.confidence:.1f})" if scraped else ")"
+        when = f", answered {self.given}" if self.given else ""
         why = f" - {self.reason}" if self.reason else ""
-        return f"{self.source}{where}: {state}{how}{why}"
+        return f"{self.source}{where}: {state}{how}{when}{why}"
 
 
 class CoverageManifest(BaseModel):

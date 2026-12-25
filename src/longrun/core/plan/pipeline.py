@@ -185,7 +185,7 @@ def _score_pass(
     # without that every way-tag scorer reads `unknown` for the whole route and the
     # commonest entry mode is the least useful.
     matched = (
-        matched_way_ids(route, router, kept_only=ctx.from_own_cache)
+        matched_way_ids(route, router, kept_only=ctx.from_own_cache and ctx.again_at is None)
         if router is not None and ways is None
         else None
     )
@@ -617,8 +617,8 @@ def matched_way_ids(
         matched, way_ids = router.map_match(route)
     except CacheMiss:
         # Re-raised for the reason `map_match` gives: an offline miss must be loud, and
-        # this handler is the second place it would otherwise become a silent fall-back. In a
-        # runner's own cache a match is missing because the router had none, which is not kept.
+        # this handler is the second place it would otherwise become a silent fall-back. An edit
+        # or a refresh offline does without: nothing says what the router had for this line.
         if not kept_only:
             raise
         return None

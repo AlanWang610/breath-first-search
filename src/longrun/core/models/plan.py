@@ -82,6 +82,9 @@ class ToolCall(BaseModel):
     #: When a cached answer was given (UTC), where it is past the age it is believed for and was
     #: used because nobody would give another. `None` on every other call.
     as_of: str | None = None
+    #: When an answer about a day was given (UTC), in a plan made offline. A place's grid cell or a
+    #: line on a map has no such date worth telling.
+    given: str | None = None
 
 
 class Manifest(BaseModel):

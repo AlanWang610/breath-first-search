@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import json
 import math
+import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -798,17 +800,139 @@ def test_the_same_command_offline_makes_the_same_plan(
     assert again.manifest.api_calls_used == 0
 
 
-def test_offline_the_looking_ends_where_the_cache_does(
+def _until(monkeypatch: pytest.MonkeyPatch, asked: int) -> None:
+    """A clock that runs out once the router was asked that many questions."""
+    from longrun.core.models.context import Budget
+
+    left = property(lambda self: math.inf if len(Engine.asked) < asked else 0.0)
+    monkeypatch.setattr(Budget, "time_left_s", left)
+    out_of_it = property(lambda self: None if len(Engine.asked) < asked else -1.0)
+    monkeypatch.setattr(Budget, "remaining_s", out_of_it)
+
+
+def _told(plan: Plan) -> list[str]:
+    """What the plan says of itself, less what is said of when it was made."""
+    said = [*plan.manifest.degradation, *plan.warnings]
+    return sorted(
+        each for each in said if not each.startswith(("MADE OFFLINE:", "THIS DATE HAS PASSED:"))
+    )
+
+
+@pytest.mark.parametrize("asked", [1, 2, 3, 4])
+def test_offline_a_plan_that_ran_out_of_time_ends_where_it_did(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asked: int
+) -> None:
+    """A 30 km loop in Portland came back as another line, with no turns and exit 0. Offline it had
+    all the time there is, and looked where the first plan never had (ADR 0116)."""
+    _flag_the_middle(monkeypatch)
+    _with_turns(monkeypatch)
+    with monkeypatch.context() as patch:
+        _until(patch, asked)
+        made, said = _plan(tmp_path, *STREET)
+    again, repeated = _offline(tmp_path, monkeypatch, *STREET)
+    assert made is not None and again is not None
+    assert again.route.points == made.route.points and again.cues == made.cues
+    assert again.attempts == made.attempts and again.etas == made.etas
+    assert _told(again) == _told(made)
+    [tried] = [line for line in said.splitlines() if line.startswith("loop:")]
+    assert tried in repeated.splitlines()
+
+
+@pytest.mark.parametrize("calls", [1, 2, 3])
+def test_offline_a_plan_that_ran_out_of_calls_ends_where_it_did(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, calls: int
+) -> None:
+    """An answer that is kept costs nothing, so offline the calls never ran out."""
+    _flag_the_middle(monkeypatch)
+    _with_turns(monkeypatch)
+    _capped(monkeypatch, calls)
+    made, _ = _plan(tmp_path, *STREET)
+    again, _ = _offline(tmp_path, monkeypatch, *STREET)
+    assert made is not None and again is not None
+    assert again.route.points == made.route.points and again.cues == made.cues
+    assert _told(again) == _told(made)
+
+
+def test_offline_a_router_that_was_down_is_down_again(
     engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """How far a plan looked depended on the time it had, and offline has more of it."""
-    _flag_the_middle(monkeypatch)
-    asked = (*STREET, "--cache", str(tmp_path / "mine.sqlite"))
-    made, _ = _plan(tmp_path, *asked, "--rounds", "0")
-    again, _ = _offline(tmp_path, monkeypatch, *asked)
+    from longrun.core.routing.base import RouterUnavailable
+
+    def down(*_: Any) -> Any:
+        raise RouterUnavailable("no answer in 30 s")
+
+    monkeypatch.setattr(Engine, "match_path", down)
+    made, _ = _plan(tmp_path, *STREET, "--rounds", "0")
+    again, _ = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0")
     assert made is not None and again is not None
-    assert again.route.points == made.route.points
-    assert any("looked no further" in note for note in again.manifest.degradation)
+    assert "no answer in 30 s" in str(made.cues.reason) and again.cues == made.cues
+
+
+def _rows(tmp_path: Path, sql: str, *values: Any) -> list[Any]:
+    with closing(sqlite3.connect(tmp_path / "cache" / "cache.sqlite")) as held, held:
+        return held.execute(sql, values).fetchall()
+
+
+def test_offline_an_answer_that_is_gone_fails_the_command_and_is_named(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The turns are asked for last and their absence is a reason on the sheet: it came out with
+    exit 0 and no turn list."""
+    _with_turns(monkeypatch)
+    _plan(tmp_path, *STREET)
+    _rows(tmp_path, "DELETE FROM cache WHERE tool = 'graphhopper.map_match'")
+    _, said = _offline(tmp_path, monkeypatch, *STREET, code=5)
+    assert "graphhopper.map_match" in said and "Plan it once without --offline" in said
+    _rows(tmp_path, "DELETE FROM cache WHERE tool = 'graphhopper.route'")
+    _, said = _offline(tmp_path, monkeypatch, *STREET, code=5)
+    assert "the answer from graphhopper.route that this plan was made with is not in it" in said
+
+
+def test_offline_a_plan_that_comes_out_another_is_not_given(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_turns(monkeypatch)
+    _plan(tmp_path, *STREET)
+    [(value,)] = _rows(tmp_path, "SELECT value FROM cache WHERE instr(value, 'Market Street')")
+    fewer = json.loads(value)
+    del fewer["instructions"][0]
+    _rows(tmp_path, "UPDATE cache SET value = ? WHERE value = ?", json.dumps(fewer), value)
+    _, said = _offline(tmp_path, monkeypatch, *STREET, code=5)
+    assert "no longer makes the plan of" in said and "not the same: turns" in said
+
+
+@pytest.mark.parametrize(("given", "says"), [("23:00", "renewed"), ("20:01", "has changed on")])
+def test_offline_another_plan_is_laid_to_what_changed(
+    monkeypatch: pytest.MonkeyPatch, given: str, says: str
+) -> None:
+    from types import SimpleNamespace
+
+    from longrun import planning
+    from longrun.core.data.cache import CacheMiss
+    from longrun.core.data.replay import Tape
+    from longrun.core.models.plan import ToolCall
+
+    monkeypatch.setattr(planning, "_came_out", lambda plan: {"line": plan, "start": "08:00"})
+    kept = {"decided": {}, "met": {}, "made_at": "2026-12-25T20:00:00+00:00"}
+    tape = Tape({**kept, "came_out": {"line": "a", "start": "08:00"}})
+    call = ToolCall(tool="nws.gridpoints", elapsed_s=0, given=f"2026-12-25 {given}:00")
+    cache: Any = SimpleNamespace(calls=[call])
+    planning._check_followed(tape, "a", {}, cache)  # type: ignore[arg-type]
+    with pytest.raises(CacheMiss, match=says) as failed:
+        planning._check_followed(tape, "b", {}, cache)  # type: ignore[arg-type]
+    assert "the plan of 2026-12-25 20:00 UTC again (not the same: line)" in str(failed.value)
+
+
+def test_offline_what_a_later_version_would_have_kept_is_said_to_be_missing(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cache filled before the decisions were kept cannot say where the looking stopped."""
+    _plan(tmp_path, *STREET)
+    _rows(tmp_path, "DELETE FROM cache WHERE tool = 'longrun.plan'")
+    old = json.dumps({"map": "one with no name (no region database)"})
+    _rows(tmp_path, "UPDATE cache SET value = ? WHERE tool = 'longrun.drawn_on'", old)
+    _, said = _offline(tmp_path, monkeypatch, *STREET, code=5)
+    assert "an earlier version of longrun, which did not keep how far it had looked" in said
 
 
 def test_offline_what_is_missing_is_said_and_why(
@@ -819,14 +943,59 @@ def test_offline_what_is_missing_is_said_and_why(
     assert "no plan between these points was made with this cache" in said
     assert "Plan it once without --offline" in said and "cassette" not in said
     _plan(tmp_path, *STREET, *asked)
-    _, said = _offline(
-        tmp_path, monkeypatch, *STREET, *asked, "--neutral", "--target-km", "9", code=5
-    )
-    assert "this request is not the same one" in said
+    for other in (("--neutral", "--target-km", "9"), ("--date", "2026-03-16"), ("--rounds", "5")):
+        _, said = _offline(tmp_path, monkeypatch, *STREET, *asked, *other, code=5)
+        assert "this request is not the same one" in said
     pins = tmp_path / "pins.json"
     pins.write_text('{"graph": "kcmetro@2026-12-20"}', encoding="utf-8")
     _, said = _offline(tmp_path, monkeypatch, *STREET, *asked, "--snapshot", str(pins), code=5)
     assert "another build of the map" in said and "kcmetro@2026-12-20" in said
+    profile = tmp_path / "other.yaml"
+    profile.write_text("traffic_tolerance:\n  value: 3\n", encoding="utf-8")
+    monkeypatch.setenv("LONGRUN_PROFILE_PATH", str(profile))
+    _, said = _offline(tmp_path, monkeypatch, *STREET, *asked, code=5)
+    assert "your profile, or the floors, notes and known roads beside it" in said
+
+
+def test_offline_the_first_warning_is_that_it_was_made_offline(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.core.export.sheet_html import render_html
+
+    made, said = _plan(tmp_path, *STREET, "--rounds", "0")
+    assert made is not None and "MADE OFFLINE" not in said + str(made.warnings)
+    again, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0")
+    assert again is not None and again.warnings[0].startswith(
+        "MADE OFFLINE: from what this machine was told"
+    )
+    warned = [line for line in said.splitlines() if line.startswith("warning: ")]
+    assert warned[0] == f"warning: {again.warnings[0]}"
+    sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    listed = sheet.partition("## Warnings")[2].strip().splitlines()
+    assert listed[0] == f"- {again.warnings[0]}"
+    assert "MADE OFFLINE" in render_html(again)
+
+
+def test_offline_a_line_nobody_planned_here_is_scored_as_given(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _flag_the_middle(monkeypatch)
+    line, out = _gpx(tmp_path), tmp_path / "fixed"
+    at = ("--date", DAY, "--fixtures", str(tmp_path / "empty"), "--out", str(out))
+    repair = ["repair", str(line), *at, "--utc-offset", "-7"]
+    result = runner.invoke(app, [*repair, "--offline"])
+    assert result.exit_code == 0, result.output
+    plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    assert plan.route.source != "generated" and plan.attempts == []
+    assert any(n.startswith("scored as given, not improved: offline") for n in _told(plan))
+    assert plan.warnings[0].startswith("MADE OFFLINE")
+
+    made = runner.invoke(app, repair)
+    first = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    assert made.exit_code == 0 and [a.outcome for a in first.attempts] == ["rerouted"]
+    assert runner.invoke(app, [*repair, "--offline"]).exit_code == 0
+    again = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    assert again.route.points == first.route.points
 
 
 def test_a_cap_reached_before_the_first_line_is_named_as_the_reason(

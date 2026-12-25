@@ -22,6 +22,7 @@ from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
+from longrun.core.plan.attempts import tries
 from longrun.core.plan.unverified import unverified_in
 from longrun.core.plan.warnings import closed_first, kept_line
 
@@ -518,7 +519,8 @@ def _tried_section(plan: Plan) -> list[str]:
                 f"  - `{at + 1}{option.option}` {name}, passed over: "
                 f"{option.length_delta_m:+.0f} m; {option.difference}"
             )
-    out += ["", "Every change is the passed-over line less the one kept.", ""]
+    count = tries(plan.attempts)
+    out += ["", f"{count}. Every change is the passed-over line less the one kept.", ""]
     return [*out, *untried]
 
 

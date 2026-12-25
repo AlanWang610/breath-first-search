@@ -16,13 +16,14 @@ import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from datetime import date as date_type
-from datetime import datetime, timedelta
 from datetime import time as time_type
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, args_hash, peek
+from longrun.core.data.replay import VERSION, Tape
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import SnapshotPins
@@ -795,7 +796,75 @@ def run_plan(
     is a plan with a note on it.
 
     `over` is the stored plan `route` is scored again in place of (`already_there`).
+
+    Offline, from a runner's own cache, this is the plan the same request made online: what its
+    clock and its refusals decided is followed (`data.replay`). Where that cannot be done the plan
+    fails with a `CacheMiss` that says why, and never comes out as another line (ADR 0116).
     """
+    from longrun.runtime import is_dated, is_replay
+
+    if is_replay(where.root, True) and not is_dated(cache, where.root, True):
+        # A recording, or the making of one. It is followed by its answers alone, and is loud.
+        tape = None
+    elif where.offline or cache.offline:
+        cache.own = True
+        tape = None  # until it is known which plan this is
+    else:
+        tape = Tape()
+    given = _Given(rounds, neutral, avoid_high_stress, alternatives, _on_disk(profile, standing))
+    try:
+        return _run_plan(
+            asked,
+            where,
+            cache=cache,
+            budget=budget,
+            profile=profile,
+            route=route,
+            over=over,
+            given=given,
+            standing=standing,
+            sites=sites,
+            report=report,
+            tape=tape,
+        )
+    finally:
+        cache.tape = budget.tape = None
+
+
+@dataclass(frozen=True)
+class _Given:
+    """What a plan was asked for beside its request, and what it was scored by."""
+
+    rounds: int | None
+    neutral: bool
+    avoid_high_stress: bool
+    alternatives: int
+    #: The profile and what stands beside it, as one hash.
+    judged_by: str
+
+
+def _on_disk(profile: PreferenceProfile, standing: Standing | None) -> str:
+    from longrun.core.preferences.standing import load_standing
+
+    stands = load_standing() if standing is None else standing
+    return args_hash([profile.model_dump(mode="json"), repr(stands)])
+
+
+def _run_plan(
+    asked: Asked,
+    where: Where,
+    *,
+    cache: Any,
+    budget: Budget,
+    profile: PreferenceProfile,
+    route: Route | None,
+    over: Plan | None,
+    given: _Given,
+    standing: Standing | None,
+    sites: CallSites | None,
+    report: Report,
+    tape: Tape | None,
+) -> Ran:
     from longrun.agent.loop import (
         MAX_ROUNDS,
         apply_each_override,
@@ -804,10 +873,12 @@ def run_plan(
     )
     from longrun.core.routing.custom_model import costing, drawn_with, with_hills
     from longrun.core.routing.hills import CheckedHills
-    from longrun.runtime import is_replay, open_context, pin_snapshot
+    from longrun.runtime import is_dated, is_replay, open_context, pin_snapshot
 
     request = asked.request
-    rounds = MAX_ROUNDS if rounds is None else rounds
+    rounds = MAX_ROUNDS if given.rounds is None else given.rounds
+    neutral, avoid_high_stress = given.neutral, given.avoid_high_stress
+    alternatives = given.alternatives
     for note in asked.notes:
         report(note)
     asked_points = [p for p in (request.start, *request.via, request.end) if p is not None]
@@ -820,14 +891,29 @@ def run_plan(
     chosen, unrouted = (
         _router_for(where, placed, required=route is None) if wants_router else (None, None)
     )
+    if chosen is not None and chosen.region and where.snapshot.region is None:
+        where.snapshot.region = chosen.region
+    where.snapshot = pin_snapshot(where.snapshot, placed, where.root)
+
+    plan_args = _plan_args(request, route, given, where)
+    offline = where.offline or cache.offline
+    own = is_dated(cache, where.root, offline)
+    if offline and own:
+        tape, why = _plan_to_follow(cache, plan_args, placed, where, given)
+        if tape is not None:
+            unrouted = tape["unrouted"]
+            chosen = None if unrouted is not None else chosen
+        elif route is None:
+            raise _cannot_follow(plan_args, why)
+        elif chosen is not None:
+            # The runner's own line is here, and scoring it needs no plan to have been made.
+            chosen, unrouted = None, f"offline, and {why}"
+    cache.tape = budget.tape = tape
     if unrouted is not None:
         # On the sheet and not only on the terminal: a line nobody tried to improve and one
         # that could not be improved are different plans.
         budget.note(f"scored as given, not improved: {unrouted}")
         report(budget.degradation[-1])
-    if chosen is not None and chosen.region and where.snapshot.region is None:
-        where.snapshot.region = chosen.region
-    where.snapshot = pin_snapshot(where.snapshot, placed, where.root)
 
     # The model is a function of the profile, so it is built from the profile this run uses:
     # an override that changed the scores and not the costing would draw one runner's line
@@ -880,6 +966,9 @@ def run_plan(
     ) as ctx:
         if router is not None and not replay:
             ctx.matcher = router  # the one this run named, if it named one
+        if tape is not None and tape.following:
+            ctx.again_at, ctx.made_at = ctx.made_at, tape.made_at
+            ctx.made_on = date_type.fromisoformat(tape["made_on"])
         shared: dict[str, Any] = {
             "start_at": asked.start_at,
             "router": checked,
@@ -901,7 +990,9 @@ def run_plan(
             )
         except CacheMiss as miss:
             raise _not_kept(miss, cache, placed, where, replay) from miss
-        if not where.offline and router is not None:
+        if tape is not None and tape.following:
+            _check_followed(tape, outcome.plan, plan_args, cache)
+        if not offline and router is not None:
             cache.put(MAP_TOOL, args_hash(_map_args(placed)), STATIC_DAY, _map_named(where))
         if outcome.error is not None:
             if chosen is not None and chosen.hint and not where.router_url:
@@ -973,6 +1064,18 @@ def run_plan(
                         f"{', '.join(silent)}: no answer for this one, or less of one"
                     )
                 others.append(other)
+        if tape is not None and tape.following:
+            _check_followed(tape, outcome.plan, plan_args, cache)
+        elif tape is not None and not offline:
+            made_at = ctx.made_at or datetime.now(UTC)
+            kept = tape.to_keep(
+                made_at=made_at.isoformat(),
+                made_on=(ctx.made_on or made_at.date()).isoformat(),
+                unrouted=unrouted,
+                judged_by=given.judged_by,
+                came_out=_came_out(outcome.plan),
+            )
+            cache.put(PLAN_TOOL, args_hash(plan_args), STATIC_DAY, kept)
     return Ran(outcome, drawn, others)
 
 
@@ -1079,8 +1182,125 @@ def _map_args(points: Sequence[LatLon]) -> list[list[float]]:
     return [[round(p.lat, COORD_PRECISION), round(p.lon, COORD_PRECISION)] for p in points]
 
 
-def _map_named(where: Where) -> dict[str, str]:
-    return {"map": where.snapshot.graph_identity or "one with no name (no region database)"}
+def _map_named(where: Where) -> dict[str, Any]:
+    named = where.snapshot.graph_identity or "one with no name (no region database)"
+    # `follow` tells a cache that keeps `PLAN_TOOL` from one filled before there was any.
+    return {"map": named, "follow": VERSION}
+
+
+#: What a plan decided and was refused, and what came out, for the same request offline.
+PLAN_TOOL = "longrun.plan"
+
+
+def _plan_args(
+    request: PlanRequest, route: Route | None, given: _Given, where: Where
+) -> dict[str, Any]:
+    """Everything that makes one plan another, less what a runner's files hold: those are kept in
+    the record, so that a change in them can be said to be what is in the way."""
+    return {
+        "request": request.model_dump(mode="json"),
+        "line": None if route is None else _line_hash(route),
+        "rounds": given.rounds,
+        "neutral": given.neutral,
+        "avoid_high_stress": given.avoid_high_stress,
+        "alternatives": given.alternatives,
+        "graph": where.snapshot.graph_identity,
+    }
+
+
+def _line_hash(route: Route) -> str:
+    return args_hash([[round(p.lat, 6), round(p.lon, 6)] for p in route.points])
+
+
+def _plan_to_follow(
+    cache: Any, plan_args: dict[str, Any], points: Sequence[LatLon], where: Where, given: _Given
+) -> tuple[Tape | None, str]:
+    """The record of the plan this request made online, or why there is none to go by."""
+    kept = peek(cache, PLAN_TOOL, plan_args, STATIC_DAY)
+    if kept is None:
+        return None, _why_not_kept(cache, points, where)
+    if kept.get("version") != VERSION:
+        return None, "the plan kept here was made by another version of longrun"
+    if kept["judged_by"] != given.judged_by:
+        return None, (
+            "your profile, or the floors, notes and known roads beside it, are not what they were "
+            "when the plan kept here was made"
+        )
+    return Tape(kept), ""
+
+
+def _came_out(plan: Plan) -> dict[str, Any]:
+    """What a runner would see is another plan: the line, its start, its turns and its dangers."""
+    from longrun.core.models.measurement import FlagKind
+
+    return {
+        "line": _line_hash(plan.route),
+        "start": plan.etas[0].isoformat() if plan.etas else None,
+        "turns": len(plan.cues.cues),
+        "stretches tried": len(plan.attempts),
+        "hard flags": sum(f.kind is FlagKind.HARD for f in plan.residual_flags),
+    }
+
+
+def _check_followed(tape: Tape, plan: Plan | None, plan_args: dict[str, Any], cache: Any) -> None:
+    """Whether the plan that was followed is the plan that came out, or an error that says why not.
+
+    A line that is nearly the one the runner was given, with nothing to tell them apart, is worse
+    than none: they may have the first one on their watch.
+    """
+    if (miss := tape.missing) is not None:
+        raise _gone(miss) from miss
+    if plan is None:
+        return
+    now, then = _came_out(plan), tape["came_out"]
+    other = [name for name, value in now.items() if value != then.get(name)]
+    if tape.strayed is None and not other:
+        return
+    made_at = tape.made_at
+    newer = sorted(
+        {
+            call.tool
+            for call in cache.calls
+            if call.given is not None
+            and made_at is not None
+            and datetime.fromisoformat(call.given).replace(tzinfo=UTC) > made_at + RENEWED_AFTER
+        }
+    )
+    cause = (
+        f"a later plan has renewed answers it was made with ({', '.join(newer)})"
+        if newer
+        else "the map, the terrain or longrun itself has changed on this machine since"
+    )
+    raise _cannot_follow(
+        plan_args,
+        f"what it holds no longer makes the plan of {made_at:%Y-%m-%d %H:%M} UTC again "
+        f"(not the same: {', '.join(other) or 'how far it looked'}). Most likely {cause}",
+    )
+
+
+#: An answer given this long after a plan began was not one of its own: a plan is three minutes.
+RENEWED_AFTER = timedelta(minutes=15)
+
+
+def _gone(miss: CacheMiss) -> CacheMiss:
+    of = "" if miss.day == STATIC_DAY else f" for {miss.day}"
+    why = f"the answer from {miss.tool}{of} that this plan was made with is not in it"
+    return CacheMiss(miss.tool, miss.args_hash, miss.day, why=_CANNOT.format(why=why))
+
+
+_CANNOT = (
+    "offline, and this cache cannot make this plan: {why}. Plan it once without --offline, with "
+    "the same --cache"
+)
+
+
+def _cannot_follow(plan_args: dict[str, Any], why: str) -> CacheMiss:
+    return CacheMiss(
+        PLAN_TOOL,
+        args_hash(plan_args),
+        STATIC_DAY,
+        why=_CANNOT.format(why=why),
+    )
 
 
 def _not_kept(
@@ -1093,26 +1313,36 @@ def _not_kept(
     """
     if replay:
         return miss
-    drawn = peek(cache, MAP_TOOL, _map_args(points), STATIC_DAY)
-    here = _map_named(where)["map"]
-    if drawn is None:
-        why = "no plan between these points was made with this cache"
-    elif drawn["map"] != here:
-        why = (
-            f"the plan kept here was drawn on another build of the map ({drawn['map']}; this "
-            f"machine now has {here}), and a line is only good for the map it was drawn on"
-        )
-    else:
-        why = (
-            "a plan between these points was kept, and this request is not the same one: the "
-            "distance, the points, what to avoid and the preferences all have to match"
-        )
+    if cache.tape is not None and cache.tape.following:
+        return _gone(miss)  # the request is one that was planned here: that is not what is wrong
     return CacheMiss(
         miss.tool,
         miss.args_hash,
         miss.day,
-        why=f"offline, and the cache has no answer from {miss.tool} for this: {why}. Plan it once "
-        "without --offline, with the same --cache",
+        why=f"offline, and the cache has no answer from {miss.tool} for this: "
+        f"{_why_not_kept(cache, points, where)}. Plan it once without --offline, with the same "
+        "--cache",
+    )
+
+
+def _why_not_kept(cache: Any, points: Sequence[LatLon], where: Where) -> str:
+    drawn = peek(cache, MAP_TOOL, _map_args(points), STATIC_DAY)
+    here = _map_named(where)["map"]
+    if drawn is None:
+        return "no plan between these points was made with this cache"
+    if drawn["map"] != here:
+        return (
+            f"the plan kept here was drawn on another build of the map ({drawn['map']}; this "
+            f"machine now has {here}), and a line is only good for the map it was drawn on"
+        )
+    if "follow" not in drawn:
+        return (
+            "the plan between these points was made by an earlier version of longrun, which did "
+            "not keep how far it had looked, so the same plan cannot be made again"
+        )
+    return (
+        "a plan between these points was kept, and this request is not the same one: the date, "
+        "the hours, the distance, the points, what to avoid and the preferences all have to match"
     )
 
 

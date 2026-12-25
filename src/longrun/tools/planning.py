@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from longrun.core.models.measurement import FlagKind
+from longrun.core.plan.attempts import tries
 from longrun.core.plan.versions import store_plan
 from longrun.tools.base import ToolSettings
 
@@ -214,6 +215,7 @@ def _run(
         "start_reason": made.start_choice.reason if made.start_choice else None,
         "rounds": pad.round,
         "tries": len(made.attempts),
+        "tried": tries(made.attempts),
         "flags": [
             {
                 "scorer": flag.scorer,

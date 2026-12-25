@@ -124,7 +124,9 @@ def open_context(
         # but the import itself is still work nobody asked for on most invocations.
         from longrun.adapters.registry import build_registry
 
-        dated = not replay or _is_own_cache(cache)
+        dated = is_dated(cache, root, offline)
+        if offline and dated and hasattr(cache, "own"):
+            cache.own = True
         ctx = ScorerContext(
             layers=layers,
             rasters=FileRasterStore(
@@ -159,6 +161,12 @@ def open_context(
         if not replay:
             ctx.matcher = covering(route, ctx, graph=snapshot.graph_identity)
         yield ctx
+
+
+def is_dated(cache: Any, root: Path, offline: bool) -> bool:
+    """Whether a plan is made today: any but the replay of a recording. Offline it is then made from
+    what a runner's own cache was told, and says so."""
+    return not is_replay(root, offline) or _is_own_cache(cache)
 
 
 def _is_own_cache(cache: Cache) -> bool:
