@@ -334,10 +334,11 @@ def _point_flag(segment_id: str, near: list[_Near], teller: Teller) -> Flag:
         detail=f"{teller.said(feature)} (given as one point, "
         f"{offset_m:.0f} m from the route, tier {feature.tier}; how far the closure runs is "
         f"not stated, so it may or may not reach the route{more})",
-        # Of several records, so no one of them is what it is about: it stays until every feed
-        # that gave one has answered, on whatever is left of the ground near any of them.
+        # Of several records, it stays until every feed that gave one has answered, on whatever is
+        # left of the ground near any of them.
         ground_m=tuple(joined([span for *_, ground in near for span in ground])),
         sources=tuple(dict.fromkeys(name for _, f, _ in near for name in f.sources)),
+        about="+".join(sorted(f.identity for _, f, _ in near)),
     )
 
 

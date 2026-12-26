@@ -104,6 +104,8 @@ class World:
     #: Scorer -> the ground its sources have all answered about since it came on the line.
     seen: dict[str, set[int]] = field(default_factory=dict)
     story: list[str] = field(default_factory=list)
+    #: The scorers in the order the dice are thrown for them: a set's own changes with every run.
+    order: tuple[str, ...] = ("closures", "crossings", "legality")
     #: How many points a block is drawn with. Another number is the same street.
     points: int = 5
     _grounds: int = 0
@@ -154,8 +156,8 @@ class World:
             if dice.random() < 0.3:
                 self.said[key] = not self.said[key]
         self.up = {source for source in EVERY if dice.random() < 0.6}
-        names = {name for name, _ in CHECKS.values()}
-        asked = names if dice.random() < 0.7 else {n for n in names if dice.random() < 0.5}
+        everyone = dice.random() < 0.7
+        asked = {name for name in self.order if everyone or dice.random() < 0.5}
         self.hear(asked)
         return asked
 
@@ -294,10 +296,7 @@ def _agrees(world: World, plan: Plan, asked: set[str]) -> None:
     assert closures is not None
     for hazard, (blocks, by) in SHUT.items():
         flags = [f for f in closures.flags if (f.detail or "").startswith(hazard)]
-        assert len(flags) <= 1 or {f.reason_code for f in flags} == {
-            "closed_to_pedestrians",
-            "closure_nearby",
-        }, f"{hazard} is listed twice\n{told}"
+        assert len(flags) <= 1, f"{hazard} is listed twice\n{told}"
         check(hazard, flags, by, blocks)
     for (name, code), (block, _) in MAPPED.items():
         result = plan.result(name)
@@ -322,11 +321,21 @@ def _agrees(world: World, plan: Plan, asked: set[str]) -> None:
             assert world.seen.get(name, set()) >= on, f"{result} over ground nobody saw\n{told}"
 
 
-@pytest.mark.parametrize("seed", range(60))
+#: The two histories in which the resurfacing was listed twice: kept from the city on four metres
+#: at the corner of a detour, and read again from the state a block before it.
+TWICE = [
+    (55, ("crossings", "legality", "closures")),
+    (55, ("legality", "crossings", "closures")),
+]
+
+
+@pytest.mark.parametrize(
+    ("seed", "order"), [*((seed, World.order) for seed in range(60)), *TWICE], ids=str
+)
 def test_a_plan_says_what_was_last_said_of_every_block_it_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: int, order: tuple[str, ...]
 ) -> None:
-    world = World(random.Random(seed))
+    world = World(random.Random(seed), order=order)
     load = {
         SCORERS["closures"]: real_closures,
         SCORERS["legality"]: world.mapped("legality"),

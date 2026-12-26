@@ -211,6 +211,8 @@ def _notices(
         ground = _ground(feature, frame, scan, placed[0])
         notice = _Notice(feature, *placed, ground, feature.sources, feature.identity)
         if feature.detail and vertices(feature.geometry):
+            # By its words, which every piece has: how many of them are met changes with the line.
+            notice = notice._replace(about=f"{feature.category}: {feature.detail}")
             key = (feature.category, feature.detail)
             if key in index:
                 had = out[index[key]]
@@ -218,8 +220,6 @@ def _notices(
                 out[index[key]] = first._replace(
                     ground=tuple(joined([*had.ground, *notice.ground])),
                     sources=tuple(dict.fromkeys((*had.sources, *notice.sources))),
-                    # By its words, which every piece has: which piece is met first can change.
-                    about=f"{feature.category}: {feature.detail}",
                 )
                 continue
             index[key] = len(out)
