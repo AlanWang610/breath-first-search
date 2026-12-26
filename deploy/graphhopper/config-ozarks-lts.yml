@@ -89,13 +89,14 @@ graphhopper:
   #    road_environment    : scope 7.2 segment_hostility inputs / LTS cross-checks
   #  - crossing            : scope 7.2 crossings
   #  - toll, road_access   : legality (scope 7.6)
+  #  - no_sidewalk         : scope 7.1's missing-sidewalk-on-collector term (ADR 0133)
   graph.encoded_values: >
     foot_access, foot_priority, foot_average_speed, foot_road_access,
     car_access, car_average_speed,
     road_access, road_class, road_class_link, road_environment,
     surface, smoothness, track_type, max_speed, lanes, crossing, footway, toll,
     hike_rating, mtb_rating, osm_way_id,
-    average_slope, max_slope,
+    average_slope, max_slope, no_sidewalk,
     lts
 
   prepare.min_network_size: 200

@@ -8,6 +8,8 @@ detour ratio is the one number the regulariser reads.
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -267,3 +269,31 @@ def _stored_plan() -> Plan:
         route=ROUTE,
         results=[_hostility(0.25, 2)],
     )
+
+
+def test_the_published_table_is_of_the_recorded_plans_as_they_are() -> None:
+    """Scope 7.1: "published for a set of reference routes". The table stood for three months
+    while the plans under it were recorded again and five more were added."""
+    root = Path(__file__).parents[2]
+    text = (root / "docs" / "tuning.md").read_text(encoding="utf-8")
+    rows = re.findall(
+        r"^\| `([\w-]+)` \| [\w ]+ \| (.+?) \| (.+?) \| (.+?) \| .+? \| (.+?) \|$", text, re.M
+    )
+
+    recorded = []
+    for path in sorted((root / "tests" / "golden" / "routes").glob("*/expected.json")):
+        said = json.loads(path.read_text(encoding="utf-8"))["scorers"]["segment_hostility"][
+            "summary"
+        ]
+        length = said["length_m"]
+        recorded.append(
+            (
+                path.parent.name,
+                f"{length:.0f} m",
+                f"{said['fraction_lts3_plus']:.1%}",
+                str(said["lts4_count"]),
+                f"{said['scored_m'] / length:.0%}",
+            )
+        )
+
+    assert rows == recorded

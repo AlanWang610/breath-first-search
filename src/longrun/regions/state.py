@@ -91,6 +91,7 @@ def graph_state(spec: RegionSpec, connection: Any) -> tuple[str, str]:
         graph_identity,
         graph_location,
         is_finished,
+        lacking,
         wants_ground,
     )
     from longrun.regions.terrain import held_ground
@@ -121,6 +122,8 @@ def graph_state(spec: RegionSpec, connection: Any) -> tuple[str, str]:
         )
     if behind:
         return STALE, f"{graph} is of {held}: {behind}"
+    if without := lacking(graph, entry.config_path):
+        return STALE, f"{graph} was built before its config asked for {', '.join(without)}"
     if wants_ground(entry.config_path):
         slopes = graph_elevation(graph)
         ground = held_ground(spec.name, spec.osm_bbox or spec.bounds(), root=terrain_root())

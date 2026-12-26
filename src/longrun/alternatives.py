@@ -129,14 +129,14 @@ def lines_past(
     """
     from longrun.core.models.geometry import LatLon
     from longrun.core.plan.alternatives import propose, stretch_of
-    from longrun.core.routing.custom_model import hills_again
+    from longrun.core.routing.custom_model import drawn_again
     from longrun.core.routing.hills import CheckedHills
     from longrun.planning import map_for_names
 
     asked = stored
     asker: Router = router
     if (last := stored.manifest.drawn_with) is not None:
-        drawn = hills_again(last)
+        drawn = drawn_again(last, stored.profile)
         manifest = stored.manifest.model_copy(update={"drawn_with": drawn})
         asked = stored.model_copy(update={"manifest": manifest})
         asker = CheckedHills(router, drawn, stored.profile)

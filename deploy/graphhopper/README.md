@@ -24,7 +24,7 @@ start.sh                     every region's router as a user service; run from a
 lts-wrapper/                 small Maven module: the custom ImportRegistry, and the region's own
                              ground as the elevation source. See its README.
 scripts/clip_pbf.py          bbox clip with complete-ways semantics (pyosmium IdTracker)
-scripts/add_lts_tags.py      write `lts=1..4` from osm_lts.way_lts into a .pbf by hand
+scripts/add_lts_tags.py      write `lts=1..4` from osm_lts.way_lts, and `no_sidewalk`, into a .pbf by hand
 scripts/verify_lts_routing.py  prove LTS actually steers routing (--ev lts | track_type)
 scripts/verify_slopes.py     prove the graph's slopes are the staged ground, and steer routing
 ```
@@ -72,6 +72,10 @@ The score has to be computed before it is written, so OSM loads before the graph
 tagging step reads `osm_lts.way_lts`, computed by the same `lts_from_tags` every scorer calls
 (ADR 0025). Until M9 it carried its own approximation, and on the Ozarks the two disagreed about
 **469 of 1,600 ways**: the LTS a plan reported was never the LTS its route had been drawn to avoid.
+
+The same step writes `no_sidewalk=yes` on every road whose tags say it has none, for scope 7.1's
+missing-sidewalk term (ADR 0133). A graph built before that has no such value. `region-status` calls
+it STALE, the next `build-region` makes it again, and it serves as it did until then.
 
 There is no fallback scoring path, deliberately. The step refuses to write a `.pbf` when
 fewer than 95% of the extract's roads carry a row, because a graph built on missing scores

@@ -28,7 +28,7 @@ from longrun.core.labels.review import route_of
 from longrun.core.labels.seeding import shared_fraction
 from longrun.core.models.geometry import LatLon
 from longrun.core.routing.base import Router, RouterUnavailable, RoutingError
-from longrun.core.routing.custom_model import KnowsItsGraph, costing, with_hills
+from longrun.core.routing.custom_model import KnowsItsGraph, costing, on_graph
 from longrun.core.routing.hills import CheckedHills
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -143,7 +143,7 @@ def reroute(
     report = RerouteReport(
         tolerance_pct=10.0 if profile is None else float(profile.detour_tolerance_pct.value)
     )
-    on_graph: dict[int, tuple[Router, DrawnWith]] = {}
+    asked: dict[int, tuple[Router, DrawnWith]] = {}
     for pair in pairs:
         task = by_ids.get(frozenset((pair.a.name, pair.b.name)))
         if task is None:
@@ -152,9 +152,9 @@ def reroute(
         ends = [LatLon(lat=lat, lon=lon) for lat, lon in task.ends]
         try:
             router = router_for(task)
-            if id(router) not in on_graph:
-                on_graph[id(router)] = (router, with_hills(drawn, profile, router))
-            here = on_graph[id(router)][1]
+            if id(router) not in asked:
+                asked[id(router)] = (router, on_graph(drawn, profile, router))
+            here = asked[id(router)][1]
             line = CheckedHills(router, here, profile).route(
                 ends, custom_model=costing(here, profile)
             )

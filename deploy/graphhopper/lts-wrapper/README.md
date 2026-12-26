@@ -2,7 +2,8 @@
 
 Adds a custom `lts` encoded value (IntEncodedValue, 1–4) to a GraphHopper import **without
 forking GraphHopper**, and builds the graph over the region's own 3DEP ground, with
-`average_slope` and `max_slope` measured along each street (ADR 0089). Six classes, ~14 kB of jar.
+`average_slope` and `max_slope` measured along each street (ADR 0089). A second value,
+`no_sidewalk` (true or false), is read the same way (ADR 0133). Seven classes, ~15 kB of jar.
 
 Proven end-to-end against GraphHopper 11.0 on a Bay Area extract — see
 `docs/decisions/0001-graphhopper-lts-encoded-value.md`.

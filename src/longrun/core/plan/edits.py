@@ -730,8 +730,8 @@ def carrier(plan: Plan, ctx: ScorerContext | None = None) -> Scratchpad:
     Until M25 the CLI built `Scratchpad(plan_id, request, route)` with the default policy, so
     a plan drawn with the runner's fit was redrawn neutral while the comment beside it said
     "the policy is the plan's own". A plan with no record - repair mode, or one stored before
-    M24 - has nothing to carry and is drawn neutral; `drawn_with(None)` says so in the same
-    words a neutral plan's sheet uses.
+    M24 - has no vector to carry, and is drawn with what its profile states and nothing else;
+    `drawn_again` says so.
 
     The avoid areas are the request's, and an area resolved from a name was never stored on
     the plan to be carried. So the names are looked up again in `ctx`: a caller with a plan

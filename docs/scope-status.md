@@ -205,11 +205,12 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7.1 `elevation_profile` | met | MCP on the Phoenix plan: 56 m up, 28 m down, no sample missing |
 | 7.1 `map_match` | met | MCP: 244 of 244 points on a way |
 | 7.1 LTS per way, in the graph | met | `osm_lts.way_lts`; graphs say which rules (`+lts2`) and speeds they hold |
-| 7.1 Six parameters; surface and hills from the profile | met | the sheet's "Drawn with" line. Neutral until fitted (ADR 0021) |
+| 7.1 Six parameters; surface and hills from the profile | met | the sheet's "Drawn with" line names every term sent, scenery and directness too, and says neutral only of none (ADR 0133). Neutral until fitted (ADR 0021) |
+| 7.1 Missing sidewalk on a collector | test | on roads known to have none, where the graph says (`no_sidewalk`). The six graphs here were built before that: until each is built again the term is on every collector, and a plan it draws says so (ADR 0133). At 1.0 until a fit moves it |
 | 7.1 Hard excludes | test | `verify_lts_routing.py`, contract tests |
 | 7.1 Weight by position not in the router | met | `core/plan/weighting.py`, used by the loop only |
 | 7.1 Tuning on pairs and known roads | person | `longrun tune` fits; saving is the runner's (ADR 0051) |
-| 7.1 Acceptance metrics | met | on every sheet; `longrun metrics --router` adds the detour ratio (CLI) |
+| 7.1 Acceptance metrics | met | on every sheet; `longrun metrics --router` adds the detour ratio (CLI). Published for the ten recorded plans in `docs/tuning.md`, 26 December; a test holds the table to them |
 | 7.2 `segment_hostility` | met | MCP; volume, class, speed surveys (2,034 ways), notes, known roads and posted speeds. On a supplied line a hard flag is checked against the router's match, as `legality` is |
 | 7.2 `crossings` | test | `test_crossings_by_place`: by which side of the road the route is on, so one it also runs along counts. At a signal on a followed stretch only if the sheet, the cue sheet and the course files say which, and it is on that road (ADR 0111) |
 | 7.2 `stop_density` | met | MCP. One stop per junction the runner goes through (ADR 0127) |

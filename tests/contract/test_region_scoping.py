@@ -241,6 +241,9 @@ def test_a_plan_is_pinned_to_the_ground_its_graph_was_built_over(conn: Any) -> N
     for ground in ("3dep-13@2025-01-01", "3dep-13@2026-01-01"):
         record_elevation(conn, HERE, ground)
         assert pinned() == f"2026+lts1+{ground}"
+    # One rebuilt to know its sidewalks is another graph: what it holds is remembered by name.
+    record_elevation(conn, HERE, "3dep-13@2026-01-01", sidewalks=True)
+    assert pinned() == "2026+lts1+3dep-13@2026-01-01+sidewalks"
     record_elevation(conn, HERE, None)
     assert pinned() == "2026+lts1"
 

@@ -1,5 +1,10 @@
 """Write the offline `lts=1..4` score onto every road in an OSM `.pbf`, from PostGIS.
 
+And `no_sidewalk=yes` onto every road whose own tags say it has none (ADR 0133), for the router's
+missing-sidewalk term. `core/routing/lts.py::has_sidewalk` reads the tags, as it does for the level
+and for the hostility scorer, so the three cannot take one road three ways. A road nobody has tagged
+gets nothing: that is unknown, and on most US collectors it is what there is.
+
 This is the transport for scope 7.1's claim that LTS is "computed offline per way in PostGIS and
 written as an encoded value at import". GraphHopper's tag parsers read OSM tags, so the way to
 get an externally computed number into an encoded value is to put it on the way as a tag before
@@ -28,7 +33,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from longrun.core.routing.custom_model import SIDEWALK_VALUE
+from longrun.core.routing.lts import has_sidewalk
+
 LTS_KEY = "lts"
+
+#: The tag is named as the encoded value it becomes, as `lts` is.
+SIDEWALK_KEY = SIDEWALK_VALUE
 
 #: The share of the `.pbf`'s roads that must carry a level before the output is kept.
 #:
@@ -51,6 +62,8 @@ class Tagged:
 
     roads: int = 0
     missing: int = 0
+    #: Roads known to have no sidewalk.
+    no_sidewalk: int = 0
     size_mb: float = 0.0
     seconds: float = 0.0
     levels: collections.Counter[int] = field(default_factory=collections.Counter)
@@ -111,16 +124,22 @@ def tag_extract(
             # landuse, and counting those as misses would hide a real gap under a big number.
             # `highway` is the same test `regions.lts.score_way` uses to decide whether a way
             # gets a row at all.
+            added: dict[str, str] = {}
             if obj.tags.get("highway"):
                 done.roads += 1
                 done.missing += level is None
-            if level is None:
+                if has_sidewalk(dict(obj.tags)) is False:
+                    done.no_sidewalk += 1
+                    added[SIDEWALK_KEY] = "yes"
+            if level is not None:
+                done.levels[level] += 1
+                added[LTS_KEY] = str(level)
+                if also_tracktype:
+                    added["tracktype"] = f"grade{level}"
+            if not added:
                 writer.add_way(obj)
                 continue
-            done.levels[level] += 1
-            tags = {**dict(obj.tags), LTS_KEY: str(level)}
-            if also_tracktype:
-                tags["tracktype"] = f"grade{level}"
+            tags = {**dict(obj.tags), **added}
             writer.add_way(obj.replace(tags=tags, nodes=list(obj.nodes)))
     finally:
         writer.close()
@@ -136,6 +155,8 @@ def tag_extract(
         share = 100 * done.levels[level] / tagged if tagged else 0
         log(f"  lts={level}: {done.levels[level]:>9,}  ({share:5.1f}%)")
 
+    log(f"  mapped as having no sidewalk: {done.no_sidewalk:,}")
+
     if done.hit_rate < min_hit_rate:
         staging.unlink(missing_ok=True)
         raise TooFewScored(
@@ -149,4 +170,4 @@ def tag_extract(
     return done
 
 
-__all__ = ["LTS_KEY", "MIN_HIT_RATE", "Tagged", "TooFewScored", "tag_extract"]
+__all__ = ["LTS_KEY", "MIN_HIT_RATE", "SIDEWALK_KEY", "Tagged", "TooFewScored", "tag_extract"]

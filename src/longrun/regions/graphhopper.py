@@ -44,6 +44,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from longrun.core.routing.custom_model import SIDEWALK_VALUE
+
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable, Iterator, Mapping
 
@@ -125,10 +127,45 @@ def graph_location(config: Path) -> Path:
     return Path(location)
 
 
+def declared_values(config: Path) -> frozenset[str]:
+    """The encoded values a config asks its graph for."""
+    values = _setting(config, "graph.encoded_values") or ""
+    return frozenset(v.strip() for v in values.replace("\n", ",").split(",") if v.strip())
+
+
 def declares_lts(config: Path) -> bool:
     """Whether the config's encoded values include `lts`, which only the wrapper can build."""
-    values = _setting(config, "graph.encoded_values") or ""
-    return "lts" in {v.strip() for v in values.replace("\n", ",").split(",")}
+    return "lts" in declared_values(config)
+
+
+def lacking(graph: Path, config: Path) -> list[str]:
+    """What the config asks for that a finished graph was built without, sorted.
+
+    A value added to the configs reaches a region when its graph is next built, and until then the
+    graph answers as it always did. Nothing for a graph that does not say what it holds.
+    """
+    held = _stored_values(graph)
+    return sorted(declared_values(config) - held) if held else []
+
+
+def holds_sidewalks(graph: Path) -> bool:
+    """Whether a finished graph can say which roads have no sidewalk (ADR 0133)."""
+    return SIDEWALK_VALUE in _stored_values(graph)
+
+
+def marks_no_sidewalk(graph: Path) -> bool:
+    """Whether any road in it is marked as having none. A thin region may have no such road, so
+    this refuses nothing: an extract tagged before ADR 0133 looks the same."""
+    return holds_sidewalks(graph) and not _stored_nothing(graph, SIDEWALK_VALUE)
+
+
+def _stored_values(graph: Path) -> frozenset[str]:
+    """The encoded values a finished graph says it has."""
+    try:
+        text = (graph / f"{FINISHED}.txt").read_text(encoding="utf-8")
+    except OSError:
+        return frozenset()
+    return frozenset(re.findall(r'"name\W+(\w+)', text))
 
 
 def wants_ground(config: Path) -> bool:
@@ -186,7 +223,12 @@ def import_launch(
 
     if wants_ground(config) and ground is None:
         raise LaunchError(f"{config} builds a graph with elevation, and no ground was given")
-    if ground is not None and not _reads_ground(wrapper):
+    if SIDEWALK_VALUE in declared_values(config) and not _has(wrapper, "OSMNoSidewalkParser"):
+        raise LaunchError(
+            f"{wrapper} was built before it could read which roads have no sidewalk, and would "
+            f"refuse the config. Build it again: `mvn -f {WRAPPER_POM} package`"
+        )
+    if ground is not None and not _has(wrapper, "GroundGrid"):
         raise LaunchError(
             f"{wrapper} was built before it could read the ground, and would import a flat graph "
             f"and exit 0. Build it again: `mvn -f {WRAPPER_POM} package`"
@@ -204,14 +246,14 @@ def import_launch(
     return Launch(argv=argv, config=config, graph=graph), stale
 
 
-def _reads_ground(wrapper: Path) -> bool:
-    """Whether a wrapper jar is new enough to know what `longrun.ground` is (ADR 0089)."""
+def _has(wrapper: Path, name: str) -> bool:
+    """Whether a wrapper jar is new enough to have one of its classes (ADR 0089, 0133)."""
     import zipfile
 
     if not zipfile.is_zipfile(wrapper):
         return True  # Not a jar at all, which the JVM says better.
     with zipfile.ZipFile(wrapper) as jar:
-        return f"{WRAPPER_MAIN.rpartition('.')[0].replace('.', '/')}/GroundGrid.class" in (
+        return f"{WRAPPER_MAIN.rpartition('.')[0].replace('.', '/')}/{name}.class" in (
             jar.namelist()
         )
 

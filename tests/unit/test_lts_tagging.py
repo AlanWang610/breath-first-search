@@ -41,6 +41,40 @@ def test_the_level_and_the_extracts_date_reach_the_tagged_file(tmp_path: Path) -
     assert extract_box(out) == (0.0, 0.0, 1.0, 1.0)
 
 
+@pytest.mark.parametrize(
+    ("tags", "marked"),
+    [
+        ({"sidewalk": "no"}, True),
+        ({"sidewalk": "none"}, True),
+        # Mapped as its own way, so this way has none: what the level already reads it as.
+        ({"sidewalk": "separate"}, True),
+        ({"sidewalk": "both"}, False),
+        ({"sidewalk:right": "yes"}, False),
+        # Nobody has said, which is most of them and is not "none" (scope 12).
+        ({}, False),
+    ],
+)
+def test_a_road_said_to_have_no_sidewalk_is_marked_and_an_untagged_one_is_not(
+    tmp_path: Path, tags: dict[str, str], marked: bool
+) -> None:
+    from osmium.osm.mutable import Node, Way
+
+    source, out = tmp_path / "in.osm.pbf", tmp_path / "out.osm.pbf"
+    writer = osmium.SimpleWriter(str(source))
+    for node in (1, 2):
+        writer.add_node(Node(id=node, location=(0.1 * node, 0.5), tags={}))
+    writer.add_way(Way(id=10, nodes=[1, 2], tags={"highway": "secondary", **tags}))
+    writer.add_way(Way(id=11, nodes=[1, 2], tags={"building": "yes", **tags}))
+    writer.close()
+
+    done = tag_extract(source, out, {10: 3}, log=lambda _: None)
+
+    ways = {w.id: dict(w.tags) for w in osmium.FileProcessor(str(out)) if w.is_way()}
+    assert ways[10].get("no_sidewalk") == ("yes" if marked else None) and ways[10]["lts"] == "3"
+    assert "no_sidewalk" not in ways[11], "a building is not a road without one"
+    assert done.no_sidewalk == marked
+
+
 def test_an_extracts_date_is_read_without_its_streets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

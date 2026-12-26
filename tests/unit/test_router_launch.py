@@ -329,9 +329,28 @@ def test_every_region_is_built_with_elevation_and_the_slopes_a_hills_term_reads(
 
     for entry in load_registry().values():
         values = _setting(entry.config_path, "graph.encoded_values") or ""
-        assert {"average_slope", "max_slope"} <= {v.strip() for v in values.split(",")}
+        assert {"average_slope", "max_slope", "no_sidewalk"} <= {
+            v.strip() for v in values.split(",")
+        }
         assert wants_ground(entry.config_path), entry.region
     assert not wants_ground(Path("deploy/graphhopper/config-bayarea-fallback.yml"))
+
+
+def test_a_wrapper_from_before_the_sidewalk_value_is_refused_before_it_runs(tree: Path) -> None:
+    """It dies on "Unknown encoded value" in a log nobody was pointed at."""
+    import zipfile
+
+    config = _entry().config_path
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace("lts\n", "lts, no_sidewalk\n"), encoding="utf-8")
+    assert "no_sidewalk" in graphhopper.declared_values(config)
+    with zipfile.ZipFile(graphhopper.WRAPPER, "w") as jar:
+        jar.writestr("com/longrun/graphhopper/lts/GroundGrid.class", b"")
+    with pytest.raises(LaunchError, match="mvn -f"):
+        import_launch(_entry(), java=Path("java"))
+    with zipfile.ZipFile(graphhopper.WRAPPER, "w") as jar:
+        jar.writestr("com/longrun/graphhopper/lts/OSMNoSidewalkParser.class", b"")
+    import_launch(_entry(), java=Path("java"))
 
 
 # --- the build's own import (ADR 0088) ---------------------------------------
