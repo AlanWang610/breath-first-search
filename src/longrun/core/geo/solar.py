@@ -27,7 +27,7 @@ import math
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from functools import lru_cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -218,17 +218,27 @@ def solar_positions(
     converting once here beats converting at every comparison, and pvlib's azimuth is
     already measured clockwise from north.
     """
-    import pvlib
-
     if not times:
         empty = np.zeros(0, dtype=np.float64)
         return SolarPosition(elevation=empty, azimuth=empty)
 
-    frame = pvlib.solarposition.get_solarposition(_index(times, utc_offset_hours), lat, lon)
+    frame = _positions(tuple(times), lat, lon, utc_offset_hours)
     return SolarPosition(
         elevation=np.radians(frame["apparent_elevation"].to_numpy(dtype=float)),
         azimuth=np.radians(frame["azimuth"].to_numpy(dtype=float)),
     )
+
+
+@lru_cache(maxsize=16)
+def _positions(times: tuple[datetime, ...], lat: float, lon: float, utc_offset_hours: float) -> Any:
+    """pvlib's table of the sun at these times. Not to be written to.
+
+    Kept, because four scorers ask it of one run and the irradiance of every hour the
+    start-time sweep tries is asked of the same sun as its shade (ADR 0125).
+    """
+    import pvlib
+
+    return pvlib.solarposition.get_solarposition(_index(times, utc_offset_hours), lat, lon)
 
 
 def sun_events(lat: float, lon: float, day: date, utc_offset_hours: float) -> SunEvents:
@@ -300,12 +310,56 @@ def clear_sky(
         return ClearSky(ghi=empty, dni=empty, dhi=empty)
 
     location = pvlib.location.Location(lat, lon, tz="UTC", altitude=max(0.0, altitude_m))
-    frame = location.get_clearsky(_index(times, utc_offset_hours), model="ineichen")
+    if location.altitude == 0.0:
+        sun = _positions(tuple(times), lat, lon, utc_offset_hours)
+        index = sun.index
+        known = {
+            "solar_position": _seen_through(sun, pvlib.atmosphere.alt2pres(0.0)),
+            "linke_turbidity": _turbidity(index, lat, lon),
+        }
+    else:
+        index, known = _index(times, utc_offset_hours), {}
+    frame = location.get_clearsky(index, model="ineichen", **known)
     return ClearSky(
         ghi=frame["ghi"].to_numpy(dtype=float),
         dni=frame["dni"].to_numpy(dtype=float),
         dhi=frame["dhi"].to_numpy(dtype=float),
     )
+
+
+def _seen_through(sun: Any, pressure_pa: float) -> Any:
+    """`sun` with its height as bent by air of this pressure, as pvlib would work it out.
+
+    A `Location` takes its pressure from its altitude, and at sea level that is a hair off the
+    standard one a bare position is given. The bending is the last step and the only one that
+    differs, so it is redone and the rest of the sum is not.
+    """
+    from pvlib import spa
+
+    true = sun["elevation"].to_numpy(dtype=float)
+    bent = spa.atmospheric_refraction_correction(pressure_pa / 100, 12, true, 0.5667)
+    seen = spa.topocentric_elevation_angle(true, bent)
+    return sun.assign(apparent_elevation=seen, apparent_zenith=spa.topocentric_zenith_angle(seen))
+
+
+def _turbidity(index: Any, lat: float, lon: float) -> Any:
+    """How hazy the air is there on each of these days, from pvlib's own table.
+
+    The figure is one to a day, and the table a file opened every time it is asked.
+    """
+    import pandas as pd
+
+    which, days = index.floor("D").factorize()
+    return pd.Series(np.array([_turbidity_on(day, lat, lon) for day in days])[which], index=index)
+
+
+@lru_cache(maxsize=256)
+def _turbidity_on(day: Any, lat: float, lon: float) -> float:
+    import pandas as pd
+    import pvlib
+
+    found = pvlib.clearsky.lookup_linke_turbidity(pd.DatetimeIndex([day]), lat, lon)
+    return float(found.iloc[0])
 
 
 __all__ = [

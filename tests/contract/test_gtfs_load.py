@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -209,6 +209,25 @@ def test_a_feed_with_half_of_what_a_plan_reads_is_named(conn: Any, tmp_path: Pat
     assert feed_gaps(conn, REGION, schema="no_such_schema") == []
 
 
+def _questions(conn: Any, work: Callable[[], Any]) -> int:
+    """How many statements `work` sends, by the cursors it opens."""
+    import psycopg
+
+    sent: list[str] = []
+
+    class Counting(psycopg.Cursor[Any]):
+        def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+            sent.append(str(query))
+            return super().execute(query, *args, **kwargs)
+
+    before, conn.cursor_factory = conn.cursor_factory, Counting
+    try:
+        work()
+    finally:
+        conn.cursor_factory = before
+    return len(sent)
+
+
 def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_path: Path) -> None:
     """M26.7: one model, two readers. The slice a freeze takes from the database is the one
     `FileTimetable` reads back, platform siblings included, with the feed's terms on it."""
@@ -223,7 +242,8 @@ def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_p
         "stops.txt": (
             "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"
             "STN,Central,37.79,-122.4,1,\nP1,Central 1,37.79,-122.4,0,STN\n"
-            "P2,Central 2,37.7901,-122.4001,0,STN\nEND,End,37.80,-122.4,0,\n"
+            "P2,Central 2,37.7901,-122.4001,0,STN\n"
+            "P3,Central 3,37.795,-122.4,0,STN\nEND,End,37.80,-122.4,0,\n"
         ),
         "routes.txt": "route_id,route_short_name,route_type\nR1,1,1\n",
         "trips.txt": "trip_id,route_id,service_id,trip_headsign\nT1,R1,SAT,End\nT2,R1,SAT,End\n",
@@ -259,7 +279,12 @@ def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_p
     )
 
     taken = timetable_slice(conn, ["four:P1"], schema=SCHEMA)
-    assert sorted(taken.stops) == ["four:P1", "four:P2"], "a platform brings its sibling"
+    asked = _questions(conn, lambda: timetable_slice(conn, ["four:P1"], schema=SCHEMA))
+    every = _questions(conn, lambda: timetable_slice(conn, ["four:P1", "four:END"], schema=SCHEMA))
+    assert asked == every, "a stop more is not a question more (ADR 0125)"
+    assert sorted(taken.stops) == ["four:P1", "four:P2", "four:P3"], (
+        "a platform brings its siblings, the one along the street too"
+    )
     assert taken.feeds["four"].redistribution == "granted"
     assert taken.exceptions == [("four:SAT", date(2026, 9, 19), False)]
     # What a live feed names a departure by (ADR 0079).

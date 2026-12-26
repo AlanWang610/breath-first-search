@@ -53,13 +53,17 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from longrun.core.data.realtime import LiveTransit
     from longrun.core.models.context import Budget
-    from longrun.core.models.geometry import Corridor, Route
+    from longrun.core.models.geometry import BBox, Corridor, Route
     from longrun.core.models.plan import SnapshotPins
     from longrun.core.models.transit import DepartureBoard
 
 #: How far past a query the first fetch reaches, in degrees (~550 m of latitude). Most detours
 #: stay inside it, so most rounds of the loop cost no second trip to the database.
 FETCH_MARGIN_DEG = 0.005
+
+#: The same for the ways, which are first asked for 400 m either side of the line and then, by
+#: the scorer that looks for where a crew can park, for 1,200: one reading and not two.
+WAYS_MARGIN_DEG = 0.012
 
 #: Simplification of the fetched area, in degrees (~55 m). The area is a cache boundary, not a
 #: question: an exact predicate runs against the *query's* polygon in memory, so a coarse area
@@ -241,7 +245,18 @@ class RegionLayerStore:
             return pieces[0][0].iloc[:0]
         return found[0] if len(found) == 1 else pd.concat(found)
 
-    def _holding(self, layer: str, geometry: Any) -> list[_Piece]:
+    def hold(self, layer: str, boxes: Sequence[BBox]) -> None:
+        """Read a layer over all of these boxes at once, for a caller about to ask for each.
+
+        The fifty tiles of a hundred kilometres were fifty questions, and each threw away what
+        it shared with the ones before it (ADR 0125). `LayerNotFound` as any question is.
+        """
+        import shapely
+
+        ground = [shapely.box(b.min_lon, b.min_lat, b.max_lon, b.max_lat) for b in boxes]
+        self._holding(layer, shapely.union_all(ground), scattered=True)
+
+    def _holding(self, layer: str, geometry: Any, *, scattered: bool = False) -> list[_Piece]:
         """The layer in memory, holding at least everything `geometry` can touch.
 
         One piece to a fetch, each with its own index and none ever rebuilt. Joined into one
@@ -259,8 +274,11 @@ class RegionLayerStore:
         from pandas import RangeIndex
 
         began = 0.0 if self._budget is None else self._budget.elapsed_s
-        wanted = _ground(geometry, FETCH_MARGIN_DEG)
-        fresh = self.source.ask(lambda: self._db.fetch(layer, wanted, held=area))
+        margin = WAYS_MARGIN_DEG if layer == "ways" else FETCH_MARGIN_DEG
+        wanted = _ground(geometry, margin)
+        fresh = self.source.ask(
+            lambda: self._db.fetch(layer, wanted, held=area, scattered=scattered)
+        )
         if len(fresh) or not pieces:
             # Row labels stay unique across the pieces, as they were in one frame.
             first = sum(len(frame) for frame, _ in pieces)
@@ -307,6 +325,9 @@ NIGHT_IS_OVER = time(8)
 #: How much more than it was asked `RegionTimetable.leaving` reads, before and after.
 HOURS_SPARE = timedelta(hours=1)
 
+#: From, until, and the route's clock.
+_Hours = tuple[datetime, datetime, float | None]
+
 
 class RegionTimetable:
     """The `Timetable` a live plan reads: each asked stop's departures, sliced on demand.
@@ -330,9 +351,10 @@ class RegionTimetable:
         self._held: dict[str, _Index] = {}
         #: Which services run on a date, for each feed a stop has been asked about.
         self._calendars: dict[str, _Index] = {}
-        #: The hours `leaving` has read, and what it read of each stop in them.
-        self._hours: tuple[datetime, datetime, float | None] | None = None
-        self._times: dict[str, StopTimes | None] = {}
+        #: The hours `leaving` has read, and what it read of each stop in them. More than one
+        #: at a time: the hours before a start and those of the run are asked for in every
+        #: round, and holding the last alone read a city's stops again each time (ADR 0125).
+        self._times: dict[_Hours, dict[str, StopTimes | None]] = {}
 
     def has_timetable(self) -> bool:
         return self._present
@@ -391,20 +413,21 @@ class RegionTimetable:
         asked = sorted(set(stop_keys))
         if not self._present:
             return {}
-        held = self._hours
-        if held is None or start < held[0] or end > held[1] or utc_offset_hours != held[2]:
-            held = self._hours = (start - HOURS_SPARE, end + HOURS_SPARE, utc_offset_hours)
-            self._times = {}
-        new = [key for key in asked if key not in self._times]
+        hours = next(
+            (h for h in self._times if h[0] <= start and end <= h[1] and h[2] == utc_offset_hours),
+            (start - HOURS_SPARE, end + HOURS_SPARE, utc_offset_hours),
+        )
+        held = self._times.setdefault(hours, {})
+        new = [key for key in asked if key not in held]
         if new:
             try:
-                self._times.update(self._source.ask(lambda: self._read_times(new, *held)))
+                held.update(self._source.ask(lambda: self._read_times(new, *hours)))
             except LayerNotFound as exc:
                 # Not the same as no timetable: there is one, and nobody could read it.
                 days = range((end.date() - start.date()).days + 1)
                 lost = StopTimes((), {start.date() + timedelta(days=n): str(exc) for n in days})
-                return {key: self._times.get(key) or lost for key in asked}
-        return {key: times for key in asked if (times := self._times[key]) is not None}
+                return {key: held.get(key) or lost for key in asked}
+        return {key: times for key in asked if (times := held[key]) is not None}
 
     def _read_times(
         self, keys: list[str], start: datetime, end: datetime, utc_offset_hours: float | None

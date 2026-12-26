@@ -17,7 +17,7 @@ import shapely
 from pyproj import CRS, Geod
 from shapely.geometry import LineString, shape
 
-from longrun.core.data.live import _ground
+from longrun.core.data.live import FETCH_MARGIN_DEG, WAYS_MARGIN_DEG, _ground
 from longrun.core.export.render import Stroke, _stroke
 from longrun.core.geo.around import around, is_whole
 from longrun.core.geo.followed import runs_along
@@ -234,10 +234,11 @@ def _on_the_map(at: Any) -> Route:
     return _route(np.column_stack([lon, lat]))
 
 
-def test_what_a_region_store_fetches_holds_the_line_it_was_asked_about() -> None:
+@pytest.mark.parametrize("margin", [FETCH_MARGIN_DEG, WAYS_MARGIN_DEG])
+def test_what_a_region_store_fetches_holds_the_line_it_was_asked_about(margin: float) -> None:
     """Kept as ground that was read: what is not in it would never be asked for again."""
-    line = LineString(_doubled(0.005) + [-94.6, 39.0])
-    assert _ground(line, 0.005).covers(line)
+    line = LineString(_doubled(margin) + [-94.6, 39.0])
+    assert _ground(line, margin).covers(line)
 
 
 def test_the_ground_a_detour_stays_off_holds_all_of_the_stretch() -> None:

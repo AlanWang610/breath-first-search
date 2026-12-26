@@ -333,6 +333,25 @@ def _agrees(world: World, plan: Plan, asked: set[str]) -> None:
             assert world.seen.get(name, set()) >= on, f"{result} over ground nobody saw\n{told}"
 
 
+def _shortcut_is_held_to_the_long_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`nothing_kept` spares a pass the carrying over, so `keep` has to agree whenever it does."""
+    shortcut, keep = registry.nothing_kept, registry.keep
+    spared = False
+
+    def asked(*args: Any, **about: Any) -> bool:
+        nonlocal spared
+        spared = shortcut(*args, **about)
+        return False
+
+    def checked(was: ScorerResult, old: ScorerResult, now: ScorerResult, **about: Any) -> Any:
+        alone, out = now.model_dump(), keep(was, old, now, **about)
+        assert not spared or out.model_dump() == alone, f"{now.name} was kept, and not said to be"
+        return out
+
+    monkeypatch.setattr(registry, "nothing_kept", asked)
+    monkeypatch.setattr(registry, "keep", checked)
+
+
 #: The two histories in which the resurfacing was listed twice: kept from the city on four metres
 #: at the corner of a detour, and read again from the state a block before it.
 TWICE = [
@@ -357,6 +376,7 @@ def test_a_plan_says_what_was_last_said_of_every_block_it_runs(
         registry, "load_scorer", lambda path: load.get(path, lambda *_: unavailable("x", "none"))
     )
     monkeypatch.setattr(closures_module, "route_jurisdictions", world.scan)
+    _shortcut_is_held_to_the_long_way(monkeypatch)
 
     names = {name for name, _ in CHECKS.values()}
     if world.dice.random() < 0.3:

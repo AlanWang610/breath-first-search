@@ -271,6 +271,8 @@ def _from_frames(
     The rows are what `_merged` cannot keep: one `padus:NPS` record stands for every NPS
     unit on the route, so *where* each unit is has to be carried beside it (M18).
     """
+    import shapely
+
     found: dict[str, Jurisdiction] = {}
     park_rows: list[ParkRow] = []
     counties = _county_lookup(boundaries)
@@ -296,6 +298,8 @@ def _from_frames(
     # found this: with Missouri and Kansas both in play the fallback yields nothing, and
     # four KC parks were reporting national scope.
     lookup = _state_lookup(boundaries)
+    # A county line has thousands of corners, and is held against every park on the way.
+    shapely.prepare([shape for shape, _ in lookup])
     states = sorted({j.id.rsplit(":", 1)[-1] for j in found.values() if j.level == "state"})
     only_state = states[0] if len(states) == 1 else None
 
@@ -417,7 +421,7 @@ def park_spans(route: Route, rows: Sequence[ParkRow]) -> dict[str, tuple[tuple[f
             continue
         try:
             inside = shapely.contains_xy(geometry, lons, lats)
-            runs = _runs([bool(flag) for flag in inside], cum)
+            runs = _runs(inside.tolist(), cum) if inside.any() else []
             if not runs:
                 # A tree of the route's points, not every point against every vertex: a river
                 # reserve has thousands of both, and a city has a hundred parks.

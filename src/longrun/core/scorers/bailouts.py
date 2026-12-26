@@ -201,13 +201,15 @@ def _drivable_ways(route: Route, ctx: ScorerContext, buffer_m: float) -> Any | N
         return None
     tags = frame_tags(frame, only=PICKUP_TAGS)
     # A city's 60,000 ways carry a few hundred combinations of these tags between them.
-    judged: dict[tuple[str, ...], tuple[bool, str]] = {}
+    judged: dict[tuple[Any, ...], tuple[bool, str]] = {}
     verdicts: list[tuple[bool, str]] = []
     for row in tags:
-        key = tuple(str(row.get(tag, "")) for tag in KIND_TAGS)
-        if key not in judged:
-            judged[key] = (is_drivable(row), pickup_plausibility(row) or "")
-        verdicts.append(judged[key])
+        get = row.get
+        key = (get("highway"), get("access"), get("motor_vehicle"), get("service"), get("surface"))
+        verdict = judged.get(key)
+        if verdict is None:
+            verdict = judged[key] = (is_drivable(row), pickup_plausibility(row) or "")
+        verdicts.append(verdict)
     drivable = [verdict[0] for verdict in verdicts]
     kept = frame[["geometry"]].loc[drivable].copy()
     kept["pickup"] = [pickup for keep, pickup in verdicts if keep]
@@ -517,18 +519,19 @@ class _Stops:
     """
 
     def __init__(self, frame: Any, to_local: Any) -> None:
+        import shapely
+
         rows: list[dict[str, Any]] = []
-        places: list[LatLon] = []
+        lon = lat = np.empty(0)
         if frame is not None and len(frame) > 0:
-            attributes = frame.drop(columns=frame.geometry.name).to_dict("records")
-            for row, geometry in zip(attributes, frame.geometry, strict=True):
-                if geometry is None or geometry.is_empty:
-                    continue
-                rows.append(row)
-                places.append(LatLon(lat=geometry.y, lon=geometry.x))
-        self._rows, self._places = rows, places
+            shapes = np.asarray(frame.geometry, dtype=object)
+            somewhere = ~(shapely.is_missing(shapes) | shapely.is_empty(shapes))
+            kept = frame[somewhere]
+            rows = kept.drop(columns=frame.geometry.name).to_dict("records")
+            lon, lat = shapely.get_x(shapes[somewhere]), shapely.get_y(shapes[somewhere])
+        self._rows, self._lon, self._lat = rows, lon, lat
         self._keys = [str(row.get("stop_key") or "") for row in rows]
-        self._at = np.array([to_local.transform(p.lon, p.lat) for p in places]).reshape(-1, 2)
+        self._at = np.column_stack(to_local.transform(lon, lat)).reshape(-1, 2)
         self._times: dict[str, StopTimes] = {}
         self._asked: set[str] = set()
         #: The stops nothing leaves at any hour of the run. At night that is thousands of them,
@@ -565,9 +568,8 @@ class _Stops:
                     distance = float(away[n])
                     served, why = self._served(n, reached[i], distance)
                     if served:
-                        found[i] = _Served(
-                            distance, self._places[n], self._rows[n], *unread.get(i, _READ)
-                        )
+                        at = LatLon(lat=float(self._lat[n]), lon=float(self._lon[n]))
+                        found[i] = _Served(distance, at, self._rows[n], *unread.get(i, _READ))
                         break
                     if why is not None:
                         unread.setdefault(i, (why, distance))
@@ -581,7 +583,11 @@ class _Stops:
     def _nearest(self, where: Any, size: int) -> tuple[list[int], Any]:
         """The nearest `size` stops in order, ties in the layer's, and every stop's distance."""
         away = np.hypot(self._at[:, 0] - where.x, self._at[:, 1] - where.y)
-        return np.argsort(away, kind="stable")[:size].tolist(), away
+        among = np.arange(away.size)
+        if 0 < size < away.size:
+            # Those no farther than the last of them, so a tie at the end is in it whole.
+            among = np.nonzero(away <= np.partition(away, size - 1)[size - 1])[0]
+        return among[np.argsort(away[among], kind="stable")][:size].tolist(), away
 
     def _ask(self, stops: set[int], asking: _Asking | None) -> None:
         keys = {self._keys[n] for n in stops if self._keys[n]} - self._asked

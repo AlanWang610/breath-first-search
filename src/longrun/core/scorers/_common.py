@@ -196,21 +196,30 @@ class RouteFrame:
         run of the line inside the radius; two that are less than `PASS_GAP_M` of running
         apart are one visit, or a bend beside a tap would count it twice.
         """
+        import shapely
+
         x, y = self._to_local.transform(lon, lat)
         here = np.array([x, y])
-        along = np.clip(
-            np.einsum("ij,ij->i", here - self._from, self._step) / self._step_sq, 0.0, 1.0
-        )
-        offsets = np.hypot(*(self._from + along[:, None] * self._step - here).T)
-        near = np.nonzero(offsets <= within_m)[0]
-        if near.size == 0:
+        # The index says which edges are worth measuring, a hair wider than asked: what is near
+        # is decided below, by the measure there has always been.
+        reach = within_m + 0.01
+        box = shapely.box(x - reach, y - reach, x + reach, y + reach)
+        at = np.sort(self._tree.query(box))
+        if at.size == 0:
             return []
-        marks = (self._marks[near] + along[near] * self._lengths[near]) * self._scale
+        begins, step = self._from[at], self._step[at]
+        along = np.clip(np.einsum("ij,ij->i", here - begins, step) / self._step_sq[at], 0.0, 1.0)
+        offsets = np.hypot(*(begins + along[:, None] * step - here).T)
+        close = offsets <= within_m
+        if not close.any():
+            return []
+        near, along, offsets = at[close], along[close], offsets[close]
+        marks = (self._marks[near] + along * self._lengths[near]) * self._scale
         breaks = np.nonzero(np.diff(marks) > PASS_GAP_M)[0] + 1
         found = []
         for run in np.split(np.arange(near.size), breaks):
-            best = run[np.argmin(offsets[near[run]])]
-            found.append((float(marks[best]), float(offsets[near[best]])))
+            best = run[np.argmin(offsets[run])]
+            found.append((float(marks[best]), float(offsets[best])))
         return found
 
     def meets_at_a_node(self, geometry: Any, lon: float, lat: float) -> bool | None:
