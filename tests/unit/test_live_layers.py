@@ -15,7 +15,7 @@ from typing import Any
 
 import geopandas as gpd
 import pytest
-from psycopg.errors import OperationalError, UndefinedTable
+from psycopg.errors import OperationalError, QueryCanceled, UndefinedTable
 from shapely.geometry import LineString, Point
 
 from longrun.core.data.cache import SqliteCache
@@ -118,6 +118,34 @@ def test_the_tiles_of_a_long_route_are_one_question_and_then_none() -> None:
     assert tables.fetches == [[1, 2], [3]]
     with pytest.raises(LayerNotFound):
         store.hold("canopy", boxes)
+
+
+@pytest.mark.parametrize("gone", [False, True], ids=["too much at once", "gone"])
+def test_a_read_ahead_that_fails_leaves_the_tiles_to_ask_for_themselves(gone: bool) -> None:
+    """One question for every footprint of a long route was given up on, and buildings, ways and
+    parks were lost with it (results/126)."""
+
+    class Slow(_Tables):
+        def fetch(self, layer: str, area: Any, *, held: Any = None, scattered: bool = False) -> Any:
+            if scattered or gone:
+                raise QueryCanceled("canceling statement due to statement timeout")
+            return super().fetch(layer, area, held=held)
+
+    notes: list[str] = []
+    store = RegionLayerStore(None, "kcmetro", RegionSource("kcmetro", notes.append))
+    store._db = Slow()  # type: ignore[assignment]
+    box = BBox(min_lon=-94.503, min_lat=38.99, max_lon=-94.497, max_lat=39.01)
+    tile = Corridor(route_id="tile", buffer_m=0.0, bbox=box)
+    with pytest.raises(LayerNotFound):
+        store.hold("amenities", [box])
+    assert notes == [] and store.source.lost is None
+    if gone:
+        for _ in range(2):
+            with pytest.raises(LayerNotFound):
+                store.polygons_intersecting(tile, "amenities")
+        assert len(notes) == 1 and "stopped answering" in notes[0]
+    else:
+        assert store.polygons_intersecting(tile, "amenities")["osm_id"].tolist() == [1]
 
 
 def test_the_ways_are_read_once_for_the_line_and_for_its_crew() -> None:
@@ -482,6 +510,7 @@ def test_the_server_is_told_how_long_one_statement_may_take(
     # A plan made for any place at all took the signals of 100 km from a quarter of a second to
     # past the limit, from the eleventh asking on (ADR 0125).
     assert "plan_cache_mode=force_custom_plan" in asked["options"]
+    assert "-c jit=off " in asked["options"]
 
 
 def test_the_same_question_has_its_rows_in_the_same_order() -> None:

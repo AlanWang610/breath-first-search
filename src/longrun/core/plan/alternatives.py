@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 from longrun.core.geo.gpx import normalize
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.measurement import ScorerResult, Tier
-from longrun.core.plan.arbitrate import Candidate, score_candidate
+from longrun.core.plan.arbitrate import Candidate, score_candidate, scores_better
 from longrun.core.plan.avoided import open_if_shut
 from longrun.core.plan.edits import avoid_areas, carrier, scored_at, splice
 from longrun.core.plan.refresh import rescore_plan, unreached
@@ -338,7 +338,7 @@ def score_alternatives(
                 length_delta_m=round(plan.route.length_m - as_is.route.length_m, 1),
                 tiers=_tier_deltas(baseline, candidate),
                 changes=_changes(as_is, plan, without),
-                better=not without and candidate.tier_key() < baseline.tier_key(),
+                better=not without and scores_better(candidate, baseline),
                 without=sorted(without),
             )
         )

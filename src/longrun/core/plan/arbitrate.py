@@ -29,8 +29,9 @@ from pydantic import BaseModel, Field
 from longrun.core.geo.segments import position_fraction
 from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
-from longrun.core.models.plan import TradeOff, delta_lines
+from longrun.core.models.plan import TradeOff, delta_lines, worth_saying
 from longrun.core.plan.diff import not_compared, score_deltas
+from longrun.core.plan.lengths import hard_ground, metres
 from longrun.core.plan.weighting import weighted_severity
 
 #: Within a tier, two candidates closer than this in weighted severity are a close call
@@ -38,6 +39,10 @@ from longrun.core.plan.weighting import weighted_severity
 #: (ADR 0067). It once decided when the loop stopped to ask, and no real plan ever came
 #: within it; what it decides now is only which choices the sheet calls close.
 TRADEOFF_MARGIN = 0.15
+
+
+#: Two lines with this nearly the same length of ground under hard flags are as good for it.
+ALIKE_M = 50.0
 
 
 class RankedFlag(BaseModel):
@@ -68,6 +73,8 @@ class TierScore(BaseModel):
     tier: Tier
     hard_count: int = 0
     weighted_sum: float = 0.0
+    #: Metres under its hard flags. Not in the key: it is what a count of them does not say.
+    hard_m: float = 0.0
 
 
 class Candidate(BaseModel):
@@ -93,6 +100,10 @@ class Candidate(BaseModel):
             score = self.tiers.get(int(tier), TierScore(tier=tier))
             key.extend((float(score.hard_count), score.weighted_sum))
         return tuple(key)
+
+    def hard_m(self, tier: Tier) -> float:
+        score = self.tiers.get(int(tier))
+        return 0.0 if score is None else score.hard_m
 
     def worst(self, n: int = 5) -> list[Flag]:
         return [r.flag for r in self.ranked[:n]]
@@ -164,6 +175,8 @@ def score_candidate(
         score.weighted_sum += item.weighted
         if item.flag.kind is FlagKind.HARD:
             score.hard_count += 1
+    for tier in Tier:
+        tiers[int(tier)].hard_m = metres(hard_ground(results, segments, tier))
     return Candidate(
         label=label, length_m=total_m, tiers=tiers, ranked=ranked, results=list(results)
     )
@@ -233,6 +246,56 @@ def arbitrate(
     if len(ordered) == 1:
         return _outcome(winner=ordered[0].label, ranked=ordered[0].ranked)
     return compare(ordered[0], ordered[1], segment_id, describe=describe, margin=margin)
+
+
+def scores_better(way: Candidate, line: Candidate) -> bool:
+    """Whether `way` has the lower tier key, and because of something measured on it.
+
+    A flag weighs by where it is along the run, as a share of the whole (scope 8.2). So any metres
+    added near the finish make every flag before them weigh less, and a way with the same flags as
+    the line scored a hair better for being longer: 261 m on an 82 km loop, for nothing (ADR 0128).
+    The first tier that tells the two apart decides, and has to have something for the way: a flag
+    fewer or milder, or less ground under a hard one, which a count of flags does not show.
+    """
+    if way.tier_key() >= line.tier_key():
+        return False
+    told_apart = worth_saying(score_deltas(line.results, way.results))
+    for at, tier in enumerate((Tier.SAFETY, Tier.PHYSIOLOGICAL, Tier.COMFORT)):
+        here = [each for each in told_apart if each.tier == tier]
+        spared = line.hard_m(tier) - way.hard_m(tier)
+        if here or abs(spared) > ALIKE_M:
+            key = slice(2 * at, 2 * at + 2)
+            return way.tier_key()[key] < line.tier_key()[key] and (
+                spared > ALIKE_M or any(min(d.hard, d.soft, d.severity) < 0 for d in here)
+            )
+    return False
+
+
+def same_flags(way: Candidate, line: Candidate) -> bool:
+    """Whether every scorer looked at both and flags them alike."""
+    return not (
+        not_compared(line.results, way.results)
+        or worth_saying(score_deltas(line.results, way.results))
+    )
+
+
+def spared_m(way: Candidate, line: Candidate) -> float:
+    """Metres under a hard flag that `way` takes off the run where the flags do not show it, or
+    below zero those it adds. Nought where flags decide.
+
+    By the tiers, like everything else: an hour's water a little further off, which is all a longer
+    way may change below them, does not outweigh a highway.
+    """
+    if not_compared(line.results, way.results):
+        return 0.0
+    told_apart = {each.tier for each in worth_saying(score_deltas(line.results, way.results))}
+    for tier in sorted(Tier):
+        spared = line.hard_m(tier) - way.hard_m(tier)
+        if tier in told_apart:
+            return 0.0
+        if abs(spared) > ALIKE_M:
+            return spared
+    return 0.0
 
 
 def in_numbers(kept: Candidate, other: Candidate) -> str:

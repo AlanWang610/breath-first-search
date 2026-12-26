@@ -98,8 +98,12 @@ class RegionSource:
         self._say = say
         self._connection = connection
 
-    def ask[T](self, question: Callable[[], T]) -> T:
-        """`question`'s answer. `LayerNotFound` when the database has none to give, now or since."""
+    def ask[T](self, question: Callable[[], T], *, ahead: bool = False) -> T:
+        """`question`'s answer. `LayerNotFound` when the database has none to give, now or since.
+
+        `ahead` is for one that others will ask in parts: too much at once is not a database that
+        is gone. Whether it is, the first of those finds out and says.
+        """
         from psycopg import errors
 
         if self.lost is not None:
@@ -120,6 +124,8 @@ class RegionSource:
             )
         finally:
             clock.cancel()
+        if ahead:
+            raise LayerNotFound(why)
         self.lost = why
         if self._say is not None:
             self._say(
@@ -261,7 +267,8 @@ class RegionLayerStore:
         """Read a layer over all of these boxes at once, for a caller about to ask for each.
 
         The fifty tiles of a hundred kilometres were fifty questions, and each threw away what
-        it shared with the ones before it (ADR 0125). `LayerNotFound` as any question is.
+        it shared with the ones before it (ADR 0125). `LayerNotFound` where that cannot be had,
+        and the boxes can still be asked for one by one.
         """
         import shapely
 
@@ -290,7 +297,8 @@ class RegionLayerStore:
         margin = WAYS_MARGIN_DEG if layer == "ways" else FETCH_MARGIN_DEG
         wanted = _ground(geometry, margin)
         fresh = self.source.ask(
-            lambda: self._db.fetch(layer, wanted, held=area, scattered=scattered)
+            lambda: self._db.fetch(layer, wanted, held=area, scattered=scattered),
+            ahead=scattered,
         )
         if len(fresh) or not pieces:
             # Row labels stay unique across the pieces, as they were in one frame.

@@ -44,7 +44,16 @@ from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.models.plan import LooseStretch, Observation, Plan, TradeOff
 from longrun.core.models.request import TOUCH_M
-from longrun.core.plan.arbitrate import arbitrate, in_numbers, rank_flags, score_candidate
+from longrun.core.plan.arbitrate import (
+    ALIKE_M,
+    arbitrate,
+    in_numbers,
+    rank_flags,
+    same_flags,
+    score_candidate,
+    scores_better,
+    spared_m,
+)
 from longrun.core.plan.attempts import (
     NO_TIME_SAID,
     Aside,
@@ -183,8 +192,9 @@ IMPASSABLE = frozenset({"closures", "legality", "gpx_verify"})
 #: not say cannot make a way that leaves a dangerous road the worse of the two.
 TIMETABLES = frozenset({"bailouts", "transit"})
 
-#: Two lines whose hard-flagged ground is worth this nearly the same are as good for it.
-ALIKE_M = 50.0
+#: Metres a runner would not notice on a long run. A way as good as the line and no better is taken
+#: only where it saves more, or brings the run that much nearer the distance asked for (ADR 0128).
+TRIFLE_M = 50.0
 
 #: The check that a line which jumps fails.
 GAPS_CHECK = 3
@@ -374,6 +384,7 @@ def plan_route(
         pass_s=_repeat_cost_s(ctx.budget.elapsed_s - began, manifest, ctx.budget.held_s - held_s),
         first_length_m=scored.route.length_m,
         first_hard=hard_ground(scored.results, scored.segments),
+        supplied=keep_line,
     )
 
     def settle_start() -> bool:
@@ -572,6 +583,8 @@ class _Search:
     #: What scoring one more line costs. An estimate until a round has scored one.
     pass_s: float
     first_length_m: float
+    #: Whether the first line is the runner's own, of which only what is wrong is moved (ADR 0070).
+    supplied: bool = False
     #: Ground with a hard flag on the line the search began from.
     first_hard: list[tuple[float, float]] = field(default_factory=list)
     #: Ways the last `_propose` left out because they take the run off its target distance.
@@ -1297,6 +1310,43 @@ def _costs_too_much(pad: Scratchpad, search: _Search, stretch: _Stretch, made: S
     return made.route.length_m - _total(pad) > pays_m(before, after)
 
 
+def _under_hard_flags(results: list[ScorerResult], segments: list[Segment]) -> float:
+    """Metres of a line under a hard flag, for each tier that has one there."""
+    return sum(metres(hard_ground(results, segments, tier)) for tier in Tier)
+
+
+def _nearer_target(pad: Scratchpad, way: Route) -> bool:
+    """Whether a way brings a run that is off the distance asked for nearer to it."""
+    assert pad.route is not None
+    if not _off_target(pad, pad.route, more_than_now=False):
+        return False
+    return _miss_m(pad, pad.route) - _miss_m(pad, way) > TRIFLE_M
+
+
+def _better_length(pad: Scratchpad, search: _Search, way: Route) -> bool:
+    """Whether a way no scorer tells from the line is worth taking for its length (ADR 0128).
+
+    A shorter one is, while the run stays as long as it was asked to be. The first line says how
+    long where no distance does. A runner's own line is not moved for that: nothing is wrong there.
+    """
+    assert pad.route is not None
+    if _off_target(pad, pad.route, more_than_now=False):
+        return _nearer_target(pad, way)
+    if search.supplied or pad.route.length_m - way.length_m <= TRIFLE_M:
+        return False
+    if pad.request.target_distance_km:
+        return not _off_target(pad, way)
+    least = search.first_length_m * (1.0 - pad.request.distance_tolerance_pct / 100.0)
+    return way.length_m >= least
+
+
+def _gains(pad: Scratchpad, made: ScoredRoute, way: Candidate, line: Candidate) -> bool:
+    """Whether a way that comes out ahead has something for it: what was measured on it, or the
+    distance asked for that it comes nearer to (ADR 0128)."""
+    ahead = way.tier_key() < line.tier_key()
+    return ahead and (scores_better(way, line) or _nearer_target(pad, made.route))
+
+
 def _left_out(
     pad: Scratchpad, search: _Search, stretch: _Stretch, way: Route, made: ScoredRoute | None = None
 ) -> Aside:
@@ -1434,7 +1484,7 @@ def _unwanted(pad: Scratchpad, line: Route, stretch: _Stretch, search: _Search) 
     return line.length_m > max(search.first_length_m * (1.0 + tolerance), pad.route.length_m)
 
 
-def _off_target(pad: Scratchpad, line: Route) -> bool:
+def _off_target(pad: Scratchpad, line: Route, *, more_than_now: bool = True) -> bool:
     """The asked-for length is a constraint, so a detour may not break it - or break it
     further, on a line that never met it."""
     target_km = pad.request.target_distance_km
@@ -1442,7 +1492,9 @@ def _off_target(pad: Scratchpad, line: Route) -> bool:
         return False
     assert pad.route is not None
     allowed = target_km * 1000.0 * pad.request.distance_tolerance_pct / 100.0
-    return _miss_m(pad, line) > max(allowed, _miss_m(pad, pad.route))
+    if more_than_now:
+        allowed = max(allowed, _miss_m(pad, pad.route))
+    return _miss_m(pad, line) > allowed
 
 
 def _miss_m(pad: Scratchpad, line: Route) -> float:
@@ -1527,6 +1579,8 @@ def _arbitrate(
 
     One that is better and past the length this run may be has to pay for it: what it takes
     off is worth the metres it adds (`_costs_too_much`), or it is recorded and not taken.
+
+    One that comes out ahead with nothing said for it (`_gains`) is recorded and not taken either.
     """
     from longrun.core.plan import leaning
 
@@ -1545,7 +1599,11 @@ def _arbitrate(
     unchecked: dict[str, None] = {}
     #: Ways that less is known of. They are for when there is no other as good for the ground.
     doubtful: list[tuple[Candidate, ScoredRoute, list[str]]] = []
+    #: Those with something to be said for them.
+    gaining: set[str] = set()
     overlong: list[Scored] = []
+    #: Metres under hard flags, of every way that was scored and could be taken.
+    hard_m = {"original": _under_hard_flags(pad.results, pad.segments)}
     aside: dict[str, Aside] = {}
     before = _failed_checks(scored)
     for index, candidate in enumerate(candidates):
@@ -1570,13 +1628,16 @@ def _arbitrate(
         entry = lined_up(
             label, pass_result.results, pass_result.segments, pass_result.route.length_m
         )
+        hard_m[label] = _under_hard_flags(pass_result.results, pass_result.segments)
+        better = _gains(pad, pass_result, entry, field[0])
         # And one that a scorer got no answer for only *looks* clean.
         silent, doubts = _silent(scored, pass_result, opens=opens)
         if silent:
-            if entry.tier_key() < field[0].tier_key():
+            if better:
                 unchecked.update(dict.fromkeys(silent))
             continue
-        better = entry.tier_key() < field[0].tier_key()
+        if better:
+            gaining.add(label)
         if better and _costs_too_much(pad, search, stretch, pass_result):
             overlong.append((label, pass_result.route, pass_result.results))
             aside[label] = _left_out(pad, search, stretch, pass_result.route, pass_result)
@@ -1588,7 +1649,7 @@ def _arbitrate(
         field.append(entry)
 
     doubted: dict[str, list[str]] = {}
-    known = [scoredby[e.label] for e in field[1:] if e.tier_key() < field[0].tier_key()]
+    known = [scoredby[e.label] for e in field[1:] if e.label in gaining]
     for entry, pass_result, doubts in doubtful:
         if any(not _on_better_ground(pass_result, each) for each in known):
             overlong.append((entry.label, pass_result.route, pass_result.results))
@@ -1614,18 +1675,27 @@ def _arbitrate(
                 flag=_worst_flag(pad, segment_id),
                 tier=stretch.tier,
                 aside=aside,
+                hard_m=hard_m,
             )
         )
         return None, scored
 
     # `describe=None` is the deterministic path, and `compare` already owns the fallback
     # string - so an absent call site needs no Null object reproducing it (ADR 0015).
-    decision = arbitrate(field, segment_id=segment_id, describe=sites.describe)
+    # A way ahead only because its metres moved every flag along the run is no choice at all.
+    line = field[0]
+    choice = [
+        each
+        for each in field
+        if each is line or each.label in gaining or each.tier_key() >= line.tier_key()
+    ]
+    decision = arbitrate(choice, segment_id=segment_id, describe=sites.describe)
 
-    adopted = _adopted(decision.winner, field)
+    adopted = _adopted(decision.winner, choice)
     trade_off = decision.trade_off
     best = nearer = next(each for each in field if each.label == (adopted or "original"))
-    if settled := leaning.settle(field, best.label, search.leaned):
+    settled = leaning.settle(field, best.label, search.leaned)
+    if settled:
         nearer, topics = settled
         trade_off = TradeOff(
             segment_id=segment_id,
@@ -1636,6 +1706,23 @@ def _arbitrate(
         )
         adopted = None if nearer.label == "original" else nearer.label
     search.leaned = leaning.given_up(nearer, best, field[0], search.leaned)
+    if adopted is None and settled is None:
+        sparing = [(spared_m(each, line), each) for each in field[1:]]
+        # Dangerous road that no flag fewer shows, for no more metres than it is long.
+        safer = [
+            (-spared, each.label)
+            for spared, each in sparing
+            if spared > 0 and each.length_m - line.length_m <= spared
+        ]
+        nearer_length = [
+            (-abs(each.length_m - line.length_m), each.label)
+            for spared, each in sparing
+            if spared == 0
+            and same_flags(each, line)
+            and _better_length(pad, search, scoredby[each.label].route)
+        ]
+        if found := safer or nearer_length:
+            adopted, trade_off = min(found)[1], None
     if trade_off is not None:
         pad.trade_offs.append(trade_off.model_copy(update={"chosen": adopted or "original"}))
     assert pad.route is not None
@@ -1656,6 +1743,7 @@ def _arbitrate(
         flag=_worst_flag(pad, segment_id),
         tier=stretch.tier,
         aside=aside,
+        hard_m=hard_m,
     )
     if adopted is None:
         search.refused += [each.route for each in scoredby.values()]
@@ -1876,6 +1964,7 @@ def _verify_rounds(
         line = ("original", pad.route, list(pad.results))
         passed: list[Scored] = []
         dropped, aside = _off_target_ways(pad, search, stretch, after=len(ways_round))
+        hard_m = {"original": _under_hard_flags(pad.results, pad.segments)}
         flag = _worst_flag(pad, stretch.segment_id, stretch.scorer) if stretch.runnable else None
         record = partial(
             attempt,
@@ -1886,6 +1975,7 @@ def _verify_rounds(
             why=(stretch.scorer, check.name),
             tier=stretch.tier,
             aside=aside,
+            hard_m=hard_m,
         )
         taken: tuple[str, _Proposal, ScoredRoute] | None = None
         doubts: list[str] = []
@@ -1905,6 +1995,7 @@ def _verify_rounds(
             )
             if tried is None:
                 continue
+            hard_m[label] = _under_hard_flags(tried.results, tried.segments)
             failed = _failed_checks(scored)
             # A crossing is weighed by its flags, so one of two is worth leaving. Of a line that
             # cannot be followed, something has to have been mended.
@@ -1972,7 +2063,7 @@ def _verify_rounds(
 def _scores_better(pad: Scratchpad, made: ScoredRoute) -> bool:
     now = score_candidate("original", pad.results, pad.segments, _total(pad))
     then = score_candidate("other", made.results, made.segments, made.route.length_m)
-    return then.tier_key() < now.tier_key()
+    return _gains(pad, made, then, now)
 
 
 def _among(way: Route, known: Iterable[Route]) -> bool:

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from itertools import pairwise
@@ -44,6 +45,7 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.plan import Attempt, Observation, Plan
 from longrun.core.models.request import PlanRequest
+from longrun.core.plan.attempts import attempt
 from longrun.core.plan.lengths import (
     LONGER_SAID,
     OFF_TARGET_SAID,
@@ -3295,3 +3297,347 @@ def test_a_gap_nobody_had_time_for_is_on_the_sheet(
         "**Gaps in the line with no way across looked for**, at km 8.7: the time left would not "
         "score another candidate."
     ) in sheet
+
+
+# --- a way round that nobody prefers (ADR 0128) ---
+
+
+def _same_flags_on_every_way(
+    monkeypatch: pytest.MonkeyPatch,
+    *at_m: float,
+    street_m: tuple[float, float] | None = None,
+    check: int | None = None,
+    ground_m: Callable[[Route], float] | None = None,
+    also: Callable[[Route], bool] = lambda _: False,
+) -> None:
+    """One hard flag beside each of these metres of `_route`, whichever street the line is on.
+
+    `street_m` is hard-flagged only where the line runs along the street. `check` fails where the
+    flags are, and `ground_m` is how much of the run each flag is about. `also` says which lines
+    have a soft flag more, at the start.
+    """
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    lons = [_route().points[int(m / 100)].lon for m in at_m]
+    bad = [_route().points[int(m / 100)].lon for m in street_m or ()]
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        flagged = []
+        for lon in lons:
+            flagged.append(
+                next(
+                    s
+                    for s in made.segments
+                    if route.points[s.start_idx].lon <= lon <= route.points[s.end_idx].lon
+                )
+            )
+        for s in made.segments:
+            ends = route.points[s.start_idx].lon, route.points[s.end_idx].lon
+            if bad and _on_the_street(route, s) and bad[0] <= ends[0] and ends[1] <= bad[1]:
+                flagged.append(s)
+        flags = [
+            _flag(s.id, 1.0).model_copy(
+                update={
+                    "kind": FlagKind.HARD,
+                    "tier": Tier.SAFETY,
+                    "ground_m": (
+                        []
+                        if ground_m is None
+                        else [(s.cum_start_m, s.cum_start_m + ground_m(route))]
+                    ),
+                }
+            )
+            for s in flagged
+        ]
+        if also(route):
+            flags.append(_flag(made.segments[0].id))
+        read = [SegmentMeasurement(segment_id=s.id, values=_READ) for s in made.segments]
+        results = [ScorerResult(name="segment_hostility", flags=flags, measurements=read)]
+        report = VerifyReport(
+            results=[
+                CheckResult(
+                    number=check or 1,
+                    name="check",
+                    status="failed" if check else "passed",
+                    segment_ids=[s.id for s in flagged] if check else [],
+                )
+            ]
+        )
+        return replace(made, results=results, verify=report)
+
+    monkeypatch.setattr(loop, "score_once", fake)
+
+
+def _measured(aside: float = 0.0) -> Route:
+    """`_route` with the metres a detour of it is measured in. `aside` sends it round by the next
+    street from 20.3 to 20.7 km, for 189 m more."""
+    return Route(
+        id="r",
+        points=normalize(
+            [
+                (p.lat + (aside if 203 <= i <= 207 else 0.0), p.lon, None)
+                for i, p in enumerate(_route().points)
+            ]
+        ),
+    )
+
+
+class _AlongTheStreet(StubRouter):
+    """Joins the two ends by the street `_route` is on."""
+
+    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
+        self.asked += 1
+        points = normalize([(STREET, p.lon, None) for p in gpx.points])
+        return [Route(id=f"alt-{self.asked}", points=points)]
+
+
+def _rounds(
+    tmp_path: Path,
+    router: Any,
+    *,
+    route: Route | None = None,
+    max_rounds: int = loop.MAX_ROUNDS,
+    keep_line: bool = False,
+    **asked: Any,
+) -> LoopOutcome:
+    return plan_route(
+        _request().model_copy(update=asked),
+        _ctx(tmp_path),
+        start_at=START,
+        route=route or _measured(),
+        router=router,
+        max_rounds=max_rounds,
+        keep_line=keep_line,
+    )
+
+
+def test_a_longer_way_that_no_scorer_prefers_is_not_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A flag weighs by its share of the run, so 261 m more near the end of an 82 km loop in Kansas
+    City made every flag before them weigh less, and the longer way was taken for that alone."""
+    _same_flags_on_every_way(monkeypatch, 14_500, 23_500)
+    outcome = _rounds(tmp_path, _TwoWays(far=300, near=None))
+
+    plan = outcome.plan
+    assert plan is not None and outcome.scratchpad.round == 0
+    assert plan.route.length_m == _measured().length_m
+    assert {a.outcome for a in plan.attempts} == {"kept"}
+    [option] = plan.attempts[0].options
+    assert option.length_delta_m > 250 and option.difference == "no scorer differs"
+    assert "kept the line; no alternative scored better" in render_markdown(plan)
+
+
+def test_the_round_it_would_have_used_goes_to_the_next_stretch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _same_flags_on_every_way(monkeypatch, 23_500, street_m=(13_500, 16_500))
+    outcome = _rounds(tmp_path, _TwoWays(far=300, near=None), max_rounds=1)
+    assert outcome.plan is not None and outcome.scratchpad.round == 1
+    first, second = outcome.plan.attempts
+    assert (first.outcome, second.outcome) == ("kept", "rerouted")
+    assert second.start_m is not None and second.start_m < 16_500
+
+
+def test_a_way_with_less_dangerous_ground_under_the_same_flags_is_still_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A flag is one, be it about 900 m of road or 100."""
+    _same_flags_on_every_way(
+        monkeypatch,
+        14_500,
+        23_500,
+        ground_m=lambda route: 900.0 if route.length_m < 25_200 else 100.0,
+    )
+    outcome = _rounds(tmp_path, _TwoWays(far=300, near=None))
+    assert outcome.plan is not None and outcome.scratchpad.round >= 1
+    taken = next(a for a in outcome.plan.attempts if a.outcome == "rerouted")
+    assert taken.options[0].difference == "+1600 m of hard-flagged ground", "and the sheet says why"
+
+
+@pytest.mark.parametrize(
+    ("supplied", "tolerance_pct", "worse", "taken"),
+    [
+        (False, 10.0, False, True),
+        (True, 10.0, False, False),
+        (False, 0.5, False, False),
+        (False, 10.0, True, False),
+    ],
+    ids=["a drawn line", "the runner's own", "shorter than asked for", "a soft flag more"],
+)
+def test_a_shorter_way_that_no_scorer_tells_apart_is_taken_while_the_length_holds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    supplied: bool,
+    tolerance_pct: float,
+    worse: bool,
+    taken: bool,
+) -> None:
+    whole_m = _measured(0.0015).length_m
+    _same_flags_on_every_way(
+        monkeypatch,
+        20_350,
+        ground_m=lambda _: 100.0,
+        also=lambda route: worse and route.length_m < whole_m - 1,
+    )
+    outcome = _rounds(
+        tmp_path,
+        _AlongTheStreet(),
+        route=_measured(0.0015),
+        keep_line=supplied,
+        distance_tolerance_pct=tolerance_pct,
+    )
+    assert outcome.plan is not None
+    [attempt] = outcome.plan.attempts
+    assert (attempt.outcome == "rerouted") is taken
+    assert (attempt.options[0].difference == "no scorer differs") is not worse
+    assert (outcome.plan.route.length_m < whole_m - 150) is taken
+
+
+def test_the_shortest_of_the_ways_nobody_tells_apart_is_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Both(_AlongTheStreet):
+        def alternatives(self, gpx: Route, *args: Any, **kw: Any) -> list[Route]:
+            half = [(STREET + (p.lat - STREET) / 2, p.lon, None) for p in gpx.points]
+            return [Route(id="half", points=normalize(half)), *super().alternatives(gpx)]
+
+    _same_flags_on_every_way(monkeypatch, 20_350, ground_m=lambda _: 100.0)
+    outcome = _rounds(tmp_path, Both(), route=_measured(0.0015), max_rounds=1)
+    assert outcome.plan is not None
+    [attempt] = outcome.plan.attempts
+    lengths = [option.length_delta_m for option in attempt.options]
+    assert attempt.outcome == "rerouted" and len(lengths) == 2, "the line, and the way between"
+    assert min(lengths) > 0
+
+
+def test_a_way_shorter_by_a_trifle_moves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _same_flags_on_every_way(monkeypatch, 20_350, ground_m=lambda _: 100.0)
+    monkeypatch.setattr(loop, "TRIFLE_M", 500.0)
+    outcome = _rounds(tmp_path, _AlongTheStreet(), route=_measured(0.0015))
+    assert outcome.plan is not None and outcome.scratchpad.round == 0
+
+
+@pytest.mark.parametrize(
+    ("at_m", "worse"),
+    [((14_500, 23_500), False), ((5_500,), False), ((14_500, 23_500), True)],
+    ids=["ahead", "level", "ahead, and a soft flag more"],
+)
+def test_a_longer_way_that_brings_a_run_to_its_distance_is_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at_m: tuple[float, ...], worse: bool
+) -> None:
+    """The distance asked for is a constraint, so metres towards it are something gained."""
+    _same_flags_on_every_way(
+        monkeypatch, *at_m, also=lambda route: worse and route.length_m > 25_200
+    )
+    outcome = _rounds(
+        tmp_path,
+        _TwoWays(far=300, near=None),
+        target_distance_km=25.5,
+        distance_tolerance_pct=1.0,
+    )
+    assert outcome.plan is not None and outcome.scratchpad.round == 1
+    assert 25_250 < outcome.plan.route.length_m < 25_400
+
+
+def test_a_failed_check_takes_no_longer_way_for_nothing_either(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _same_flags_on_every_way(monkeypatch, 14_500, 23_500, check=8)
+    outcome = _rounds(tmp_path, _TwoWays(far=300, near=None), max_rounds=0)
+    assert outcome.plan is not None and outcome.scratchpad.round == 0
+    assert {a.outcome for a in outcome.plan.attempts} == {"kept"}
+
+
+def test_a_failed_check_says_the_metres_it_took_off_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _same_flags_on_every_way(
+        monkeypatch,
+        14_500,
+        23_500,
+        check=8,
+        ground_m=lambda route: 900.0 if route.length_m < 25_200 else 100.0,
+    )
+    outcome = _rounds(tmp_path, _TwoWays(far=300, near=None), max_rounds=0)
+    assert outcome.plan is not None
+    taken = next(a for a in outcome.plan.attempts if a.outcome == "rerouted")
+    assert taken.options[0].difference == "+1600 m of hard-flagged ground"
+
+
+def test_a_shorter_way_along_more_of_a_dangerous_road_is_not_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The count of flags is the same, and that is not all there is to it. The way is 189 m
+    shorter: more than the 160 m it adds of such road, and that buys nothing."""
+    whole_m = _measured(0.0015).length_m
+    _same_flags_on_every_way(
+        monkeypatch,
+        20_350,
+        ground_m=lambda route: 100.0 if route.length_m > whole_m - 1 else 260.0,
+    )
+    outcome = _rounds(tmp_path, _AlongTheStreet(), route=_measured(0.0015))
+    assert outcome.plan is not None and outcome.scratchpad.round == 0
+    assert outcome.plan.attempts[0].options[0].difference == "+160 m of hard-flagged ground"
+
+
+@pytest.mark.parametrize(
+    ("spared_m", "worse", "taken"),
+    [(400.0, False, True), (100.0, False, False), (400.0, True, True)],
+    ids=["for 400 m", "for 100 m", "for 400 m, and a soft flag of comfort more"],
+)
+def test_less_dangerous_road_is_worth_its_metres_wherever_on_the_run_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spared_m: float, worse: bool, taken: bool
+) -> None:
+    """Near the start a longer way makes every flag after it weigh more, and in the Ozarks 219 m of
+    highway were kept for that, where the way round added 99."""
+    _same_flags_on_every_way(
+        monkeypatch,
+        5_500,
+        23_500,
+        ground_m=lambda route: 900.0 if route.length_m < 25_200 else 900.0 - spared_m / 2,
+        also=lambda route: worse and route.length_m > 25_200,
+    )
+    router = _TwoWays(far=300, near=None)
+    monkeypatch.setattr(loop, "scores_better", lambda *_: False)
+    outcome = _rounds(tmp_path, router, max_rounds=1)
+    assert outcome.plan is not None
+    assert (outcome.scratchpad.round == 1) is taken
+    said = outcome.plan.attempts[0].options[0].difference
+    metres = f"{spared_m if taken else -spared_m:+.0f} m of hard-flagged ground"
+    assert said.startswith(metres) and ("soft" in said) is worse
+
+
+def test_an_out_and_back_moved_one_way_says_what_it_left() -> None:
+    """The way out still runs the street the way home left, so no point of the old line is off the
+    new one, and the sheet said "rerouted" with nothing beside it."""
+    lons = [-96.0 + i * 0.001 for i in range(31)]
+    out = [(STREET, lon, None) for lon in lons]
+    home = [(STREET + (0.002 if 10 <= i <= 20 else 0.0), lon, None) for i, lon in enumerate(lons)]
+    old = Route(id="old", points=normalize([*out, *out[-2::-1]]))
+    new = Route(id="new", points=normalize([*out, *home[-2::-1]]))
+
+    record = attempt(
+        round=1,
+        segment_id="s",
+        span=(0.0, 1.0),
+        kept=("alternative 1", new, []),
+        passed_over=[("original", old, [])],
+        hard_m={"original": 900.0, "alternative 1": 400.0},
+    )
+    [option] = record.options
+    assert option.label == "original" and option.length_delta_m < 0
+    assert option.difference == "+500 m of hard-flagged ground"
+    along = [lon for _, lon in option.points]
+    assert along == sorted(along, reverse=True) and len(along) > 9, "the way home, not the way out"
+    same = attempt(
+        round=1,
+        segment_id="s",
+        span=(0.0, 1.0),
+        kept=("original", old, []),
+        passed_over=[("alternative 1", old, [])],
+    )
+    assert same.options == [] and same.outcome == "no_alternative"

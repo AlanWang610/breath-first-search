@@ -719,6 +719,23 @@ def test_nothing_is_read_across_a_day_that_did_not_come() -> None:
     assert np.isnan(along).tolist() == [False, True, False, False]
 
 
+def test_an_hour_without_a_temperature_is_not_given_the_one_beyond_a_gap() -> None:
+    """The start-time sweep reads the whole line at once, and took 20 degrees from seven hours on
+    where a reading at a time had none (results/126)."""
+    hours = [
+        HourlyPoint(time=NOON + timedelta(hours=n), temp_c=temp)
+        for n, temp in ((0, None), (7, 20.0), (8, None), (10, 22.0))
+    ]
+    site = SiteForecast(
+        site=ForecastSite(index=0, route_index=0, lat=0, lon=0, cum_dist_m=0), hours=hours
+    )
+    forecast = RouteForecast(sites=[site], utc_offset_hours=0.0)
+    etas = [NOON + timedelta(hours=n) for n in (0, 3, 7, 8, 9, 10)]
+    alone = [None if (h := forecast.at_distance(0.0, eta)) is None else h.temp_c for eta in etas]
+    together = [None if v != v else v for v in forecast.along("temp_c", [0.0] * 6, etas).tolist()]
+    assert together == alone == [None, None, 20.0, 22.0, 22.0, 22.0]
+
+
 def test_the_budget_stops_the_sweep_and_says_so(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
