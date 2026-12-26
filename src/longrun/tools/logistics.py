@@ -70,7 +70,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         ),
     )
     def start_time_optimizer(
-        gpx_path: str, date: str, window: str | None = None, start: str = "07:00"
+        gpx_path: str, date: str, window: str | None = None, start: str | None = None
     ) -> dict[str, Any]:
         """The one scorer tool whose question is a span of hours and not one."""
         from longrun.planning import BadRequest, read_window

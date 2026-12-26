@@ -496,7 +496,7 @@ def plan_route(
                     span=stretch.widest,
                     kept=("original", pad.route, pad.results),
                     passed_over=dropped,
-                    flag=_worst_flag(pad, stretch.segment_id),
+                    flag=_worst_flag(pad, stretch.segment_id, stretch.scorer),
                     tier=stretch.tier,
                     aside=aside,
                 )
@@ -802,11 +802,17 @@ def apply_each_override(
         value = overrides[key]
         axis, dot, part = key.partition(".")
         entry = getattr(profile, axis, None)
-        if dot and entry is not None and hasattr(entry.value, "model_dump"):
+        if part == "weight" and entry is not None:
+            # Of the entry and not of its value: scope 6.3 has every entry carry one.
+            value = {"value": entry.value, "weight": value}
+        elif dot and entry is not None and not hasattr(entry.value, "model_dump"):
+            refused.append(_refused(key, value, f"{axis} has no {part!r}, only weight"))
+            continue
+        elif dot and entry is not None:
             # `sun.hot` changes one part of an entry; the rest of it is the profile's.
             value = {**entry.value.model_dump(), part: value}
             if part not in type(entry.value).model_fields:
-                parts = ", ".join(type(entry.value).model_fields)
+                parts = ", ".join([*type(entry.value).model_fields, "weight"])
                 refused.append(_refused(key, value[part], f"{axis} has no {part!r}, only {parts}"))
                 continue
         try:
@@ -1165,11 +1171,15 @@ def _spans(
     return [run, alone] if shut else [alone, run]
 
 
-def _worst_flag(pad: Scratchpad, segment_id: str, scorer: str | None = None) -> Flag | None:
-    """The flag that made `_next_stretch` pick this segment, for the record of the attempt."""
+def _worst_flag(pad: Scratchpad, segment_id: str, scorer: str) -> Flag | None:
+    """The flag that made `_next_stretch` pick this segment, for the record of the attempt.
+
+    Of the scorer it was picked for: a worse one of another, a gap in the water, was written down
+    as what the planner had tried to go round, and it never goes round one.
+    """
     ranked = rank_flags(pad.results, pad.segments, _total(pad))
     of_it = (r.flag for r in ranked if r.flag.segment_id == segment_id)
-    return next((flag for flag in of_it if scorer in (None, flag.scorer)), None)
+    return next((flag for flag in of_it if flag.scorer == scorer), None)
 
 
 def _with_locks(request: PlanRequest, pad: Scratchpad) -> PlanRequest:
@@ -1723,7 +1733,7 @@ def _arbitrate(
                 span=span,
                 kept=("original", pad.route, pad.results),
                 passed_over=[*overlong, *dropped],
-                flag=_worst_flag(pad, segment_id),
+                flag=_worst_flag(pad, segment_id, stretch.scorer),
                 tier=stretch.tier,
                 aside=aside,
                 weighed=weighed,
@@ -1777,7 +1787,7 @@ def _arbitrate(
             *((label, *each) for label, each in lines.items() if label != kept),
             *dropped,
         ],
-        flag=_worst_flag(pad, segment_id),
+        flag=_worst_flag(pad, segment_id, stretch.scorer),
         tier=stretch.tier,
         aside=aside,
         weighed=weighed,

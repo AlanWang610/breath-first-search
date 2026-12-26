@@ -155,6 +155,8 @@ const SAID_FIRST = [
   CLOSED_SAID,
   "This line runs along a road said to be closed",
   "HEAT WAS NOT CHECKED",
+  "DANGEROUS TRAFFIC:",
+  "DANGEROUS HEAT:",
   "Failed check ",
 ];
 

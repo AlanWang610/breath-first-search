@@ -27,7 +27,8 @@ from longrun.core.models.plan import SnapshotPins
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
-    from longrun.core.models.geometry import LatLon, Route, RoutePoint
+    from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
+    from longrun.core.models.measurement import ScorerResult
     from longrun.core.models.request import TimeWindow
 
 #: Where a tool server looks for layers and rasters when nothing says otherwise.
@@ -85,7 +86,13 @@ def router_for(settings: ToolSettings, points: Sequence[LatLon | RoutePoint]) ->
     return GraphHopperRouter(resolve(asked, explicit=settings.router_url).url)
 
 
-def start_of(date: str, start: str = "07:00") -> datetime:
+def start_of(date: str, start: str | None = None) -> datetime:
+    """That day at `start`, or at the hour the runner usually starts, as `plan` has it."""
+    if not start:
+        from longrun.core.pacing.curves import start_or_usual
+        from longrun.planning import DEFAULT_START
+
+        start, _ = start_or_usual(None, _profile().pacing.value, DEFAULT_START)
     hour, _, minute = start.partition(":")
     return datetime.combine(
         datetime.strptime(date, "%Y-%m-%d").date(), time_type(int(hour), int(minute or 0))
@@ -127,7 +134,7 @@ def score_with(
     scorer: str,
     gpx_path: str,
     date: str,
-    start: str,
+    start: str | None,
     *,
     window: TimeWindow | None = None,
 ) -> Any:
@@ -160,8 +167,27 @@ def score_with(
     if result is None:  # pragma: no cover
         return unavailable(scorer, "the pass produced no result for this scorer")
     doubts = sentences(unverified([result], scored.segments))
-    answer: dict[str, Any] = result.model_dump(mode="json")
+    # Scope 7: "per-segment measurements plus a `worst` list". First, since the measurements of a
+    # long line are more than a client reads.
+    answer: dict[str, Any] = {
+        "name": result.name,
+        "start_at": start_at.isoformat(),
+        "worst": worst_of(result, scored.segments),
+        **result.model_dump(mode="json"),
+    }
     return {**answer, "unverified": doubts} if doubts else answer
+
+
+def worst_of(result: ScorerResult, segments: Sequence[Segment]) -> list[dict[str, Any]]:
+    """The flags to read first, each with the kilometre it is at."""
+    begins = {segment.id: segment.cum_start_m for segment in segments}
+    return [
+        {
+            "km": round(begins[flag.segment_id] / 1000.0, 2) if flag.segment_id in begins else None,
+            **flag.model_dump(mode="json"),
+        }
+        for flag in result.worst()
+    ]
 
 
 def _request(route: Route, start_at: datetime) -> Any:
@@ -183,7 +209,7 @@ def register_scorers(server: Any, settings: ToolSettings, mapping: dict[str, str
 
 def _register_one(server: Any, settings: ToolSettings, tool_name: str, scorer: str) -> None:
     @server.tool(name=tool_name, description=f"Scope 7: {scorer} over a GPX route.")
-    def run(gpx_path: str, date: str, start: str = "07:00") -> dict[str, Any]:
+    def run(gpx_path: str, date: str, start: str | None = None) -> dict[str, Any]:
         return dict(score_with(settings, scorer, gpx_path, date, start))
 
 

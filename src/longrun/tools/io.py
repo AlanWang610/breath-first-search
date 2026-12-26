@@ -66,7 +66,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         return {"wrote": str(written), "waypoints": len(placed)}
 
     @server.tool(name="gpx_verify", description="Scope 7.9: the ten checks.")
-    def gpx_verify_tool(gpx_path: str, date: str, start: str = "07:00") -> dict[str, Any]:
+    def gpx_verify_tool(gpx_path: str, date: str, start: str | None = None) -> dict[str, Any]:
         from pathlib import Path
 
         from longrun.core.geo.gpx import GpxError

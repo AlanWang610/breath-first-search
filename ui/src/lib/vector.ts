@@ -43,7 +43,7 @@ export interface PlanBody {
   start: string;
   end: string;
   date: string;
-  start_time: string;
+  start_time?: string;
   neutral: boolean;
   avoid_high_stress: boolean;
 }
@@ -96,7 +96,8 @@ export function planBody(form: PlanForm): PlanBody {
     start: form.start,
     end: form.end,
     date: form.date,
-    start_time: form.startTime,
+    // Left out, the server starts at the runner's usual hour, or 07:00.
+    ...(form.startTime ? { start_time: form.startTime } : {}),
     neutral: form.vector === "neutral",
     avoid_high_stress: form.vector === "avoid-high-stress",
   };

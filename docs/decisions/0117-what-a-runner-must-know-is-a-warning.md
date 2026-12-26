@@ -93,6 +93,13 @@ ids stay in the plan, for the planner to reroute by. A plan stored before says w
 **A finish whose departures could not be read for that day is a warning.** A plan for 4 January had it on
 line 161 of its sheet, where the times would have been. It says how far the stop is: in that plan 1.7 km.
 
+**Traffic and heat past a safety floor are warnings** (2026-12-26, first coverage round). No check of the ten
+fails for them: they may be run, and nobody should without having been told. Five kilometres at 33 C of WBGT,
+and 1.1 km of four-lane road, had a clean Summary, no warning and "7 passed, 0 failed", with the flags under
+the tenth heading. Each is one line, `DANGEROUS TRAFFIC` and `DANGEROUS HEAT`, with how far and where, after
+heat nobody read and before the failed checks, and so above the distance too. A floor the runner raised counts,
+since the flag is as hard. A hard gap in the water had its own warning already.
+
 ## What would make us revisit it
 
 A runner who is taken off a street they did not mean, because the one they did mean is not on the

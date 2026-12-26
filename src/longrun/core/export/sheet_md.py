@@ -1129,7 +1129,7 @@ def _sun_heat_section(plan: Plan) -> list[str]:
             out += [
                 "Shade is a measurement, not a verdict: "
                 + (
-                    "your profile gives sun a weight, and that is what any sun flag uses."
+                    _sun_weighed(plan)
                     if plan.profile.scores_sun
                     else "your profile gives sun no weight, so it was never held against a line."
                 ),
@@ -1137,6 +1137,27 @@ def _sun_heat_section(plan: Plan) -> list[str]:
             ]
 
     return [*out, *light, *air]
+
+
+def _sun_weighed(plan: Plan) -> str:
+    """What the runner's own weight for sun was held against: where a temperature was read, since
+    it is one weight when cool and another when hot."""
+    said = "your profile gives sun a weight, and that is what any sun flag uses."
+    result = plan.result("sun_exposure")
+    unread = [] if result is None else result.unread_m.get("cloud_cover", [])
+    missed_m = sum(end - start for start, end in unread)
+    if missed_m <= 0:
+        return said
+    if missed_m >= plan.route.length_m - 1.0:
+        return (
+            "your profile gives sun a weight, and it was applied to none of this run: it goes by "
+            "the temperature, and there is no forecast of that yet."
+        )
+    return (
+        f"{said} It was not applied to {missed_m / 1000:.1f} of the "
+        f"{plan.route.length_m / 1000:.1f} km: it goes by the temperature, and there is no "
+        "forecast of that there yet."
+    )
 
 
 def _air_quality_lines(plan: Plan) -> list[str]:

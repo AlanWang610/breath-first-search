@@ -231,7 +231,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         return {"way_ids_known": known} | _line(settings, matched, destination)
 
     @server.tool(name="elevation_profile", description="Scope 7.1: gain, loss and climbs.")
-    def elevation_profile(gpx_path: str, date: str, start: str = "07:00") -> dict[str, Any]:
+    def elevation_profile(gpx_path: str, date: str, start: str | None = None) -> dict[str, Any]:
         from longrun.core.geo.dem import elevation_profile as profile_of
         from longrun.core.geo.dem import sample_elevation
         from longrun.tools.base import scoring_context
@@ -245,7 +245,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         return profile_of(route, elevations).model_dump(mode="json")
 
     @server.tool(name="pacing_model", description="Scope 7.3: ETAs along the route.")
-    def pacing_model(gpx_path: str, date: str, start: str = "07:00") -> dict[str, Any]:
+    def pacing_model(gpx_path: str, date: str, start: str | None = None) -> dict[str, Any]:
         from longrun.core.geo.dem import sample_elevation
         from longrun.core.geo.segments import segment_route
         from longrun.core.pacing.on_route import pace_route

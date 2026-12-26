@@ -85,6 +85,7 @@ def explicit_warnings(
         *closed_to_runners(results, segments),
         *private_ends(results, segments),
         *heat_unread(results, segments),
+        *past_the_floors(results, segments),
         *_said_to_be_shut(results),
         *_dry(results),
         *_old(results),
@@ -104,6 +105,11 @@ SHUT_SAID = "This line runs along a road said to be closed"
 
 #: And how the one about heat nobody read does.
 HEAT_SAID = "HEAT WAS NOT CHECKED"
+
+#: And how those about ground past a safety floor that is not shut: it may be run, and nobody
+#: should without having been told.
+TRAFFIC_SAID = "DANGEROUS TRAFFIC:"
+HOT_SAID = "DANGEROUS HEAT:"
 
 #: How the one about a run too far from water begins.
 WATER_SAID = "A long way without open water:"
@@ -127,6 +133,9 @@ _CUT = " … (in full under Warnings, below)"
 #: Shorter than this, kilometres to one place say nothing: "km 0.0 to 0.0".
 _IN_METRES_M = 100.0
 
+#: From here on a length is said in kilometres.
+_KM_FROM_M = 1000.0
+
 
 @dataclass(frozen=True)
 class _Shut:
@@ -144,7 +153,8 @@ OFFLINE_SAID = "MADE OFFLINE:"
 
 def closed_first(warnings: Iterable[str]) -> list[str]:
     """Warnings with how old they are first, then closed ground, then a road that is said to
-    be shut, then heat that nobody read, then the checks that failed, whoever added theirs last."""
+    be shut, then heat that nobody read, then traffic and heat past a floor, then the checks
+    that failed, whoever added theirs last."""
     first = _said_first()
 
     def place(text: str) -> int:
@@ -154,7 +164,15 @@ def closed_first(warnings: Iterable[str]) -> list[str]:
 
 
 def _said_first() -> tuple[str, ...]:
-    return (OFFLINE_SAID, CLOSED_SAID, SHUT_SAID, HEAT_SAID, CHECK_SAID)
+    return (
+        OFFLINE_SAID,
+        CLOSED_SAID,
+        SHUT_SAID,
+        HEAT_SAID,
+        TRAFFIC_SAID,
+        HOT_SAID,
+        CHECK_SAID,
+    )
 
 
 def in_the_summary(plan: Plan) -> list[str]:
@@ -642,6 +660,65 @@ def heat_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) ->
         f"{HEAT_SAID} on {unread_m / 1000:.1f} of {total_m / 1000:.1f} km: no weather "
         f"was read there. {tail}"
     ]
+
+
+def past_the_floors(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
+    """Roads and heat past a safety floor (scope 6.3), which no check of the ten fails for.
+
+    A run at 33 C of WBGT and a kilometre of four-lane road both had a clean Summary, no warning
+    and "7 passed, 0 failed". Only the flags said it, under the tenth heading.
+    """
+    out = []
+    if roads := _hard_ground("segment_hostility", results, segments):
+        of = sorted({f.reason_code.removeprefix("lts_") for f in roads.flags})
+        highest = ", the highest there is" if of == ["4"] else ""
+        out.append(
+            f"{TRAFFIC_SAID} {roads.long} of this run is on roads at level {' and '.join(of)} of "
+            f"traffic stress{highest}: {roads.places}."
+        )
+    if hot := _hard_ground("heat_stress", results, segments):
+        read = [
+            float(value)
+            for result in results
+            if result.name == "heat_stress"
+            for measured in result.measurements
+            if isinstance(value := measured.values.get("wbgt_c"), int | float)
+        ]
+        most = f"up to {max(read):.1f} C " if read else ""
+        out.append(
+            f"{HOT_SAID} heat stress (WBGT) {most}on {hot.long}, past the safety limit: "
+            f"{hot.places}. Start at a cooler hour or pick another day."
+        )
+    return out
+
+
+@dataclass(frozen=True)
+class _HardGround:
+    flags: list[Flag]
+    long: str
+    places: str
+
+
+def _hard_ground(
+    name: str, results: Sequence[ScorerResult], segments: Sequence[Segment]
+) -> _HardGround | None:
+    """The ground one scorer flags hard, those pieces near each other as one place."""
+    flags = [f for r in results if r.name == name for f in r.flags if f.kind is FlagKind.HARD]
+    flagged = {f.segment_id for f in flags}
+    ground = [s for s in segments if s.id in flagged]
+    if not ground:
+        return None
+    joined: list[tuple[float, float]] = []
+    for segment in ground:
+        if joined and segment.cum_start_m - joined[-1][1] <= _ONE_STRETCH_M:
+            joined[-1] = (joined[-1][0], segment.cum_end_m)
+        else:
+            joined.append((segment.cum_start_m, segment.cum_end_m))
+    long_m = sum(s.length_m for s in ground)
+    long = f"{long_m / 1000:.1f} km" if long_m >= _KM_FROM_M else f"{max(1, round(long_m))} m"
+    if long_m >= sum(s.length_m for s in segments) - 1.0:
+        return _HardGround(flags, f"all {long}", "from the start to the finish")
+    return _HardGround(flags, long, _listed([_place(a, b, segments) for a, b in joined]))
 
 
 def no_turns(cues: CueSheet) -> list[str]:

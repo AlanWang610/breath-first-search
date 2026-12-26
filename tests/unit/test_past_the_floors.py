@@ -1,0 +1,183 @@
+"""What the first coverage round found said nowhere, or said wrongly (8, 11, 19, 22, 23, 24)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from longrun.agent.loop import _worst_flag, apply_each_override
+from longrun.core.models.geometry import Segment
+from longrun.core.models.measurement import (
+    Flag,
+    FlagKind,
+    ScorerResult,
+    SegmentMeasurement,
+    Tier,
+)
+from longrun.core.models.profile import PreferenceProfile
+from longrun.core.pacing.curves import PacingCurves, RunHabits
+from longrun.core.plan.warnings import HOT_SAID, TRAFFIC_SAID, explicit_warnings, past_the_floors
+
+KC = Path(__file__).parents[1] / "golden" / "routes" / "kc-stateline"
+SEGMENTS = [
+    Segment(
+        id=f"s{i:05d}",
+        index=i,
+        start_idx=i,
+        end_idx=i + 1,
+        cum_start_m=i * 400.0,
+        length_m=400.0,
+    )
+    for i in range(20)
+]
+
+
+def _flag(at: int, code: str, *, scorer: str, kind: FlagKind = FlagKind.HARD) -> Flag:
+    tier = Tier.SAFETY if scorer == "segment_hostility" else Tier.PHYSIOLOGICAL
+    return Flag(
+        scorer=scorer,
+        segment_id=SEGMENTS[at].id,
+        kind=kind,
+        tier=tier,
+        severity=1.0 if kind is FlagKind.HARD else 0.5,
+        reason_code=code,
+    )
+
+
+def test_a_dangerous_road_is_a_warning_with_how_far_and_where() -> None:
+    """2.5 km of four-lane road, and "7 passed, 0 failed" over a clean Summary."""
+    roads = ScorerResult(
+        name="segment_hostility",
+        flags=[_flag(i, "lts_4", scorer="segment_hostility") for i in (3, 4, 10)]
+        + [_flag(6, "lts_3", scorer="segment_hostility", kind=FlagKind.SOFT)],
+    )
+    [said] = past_the_floors([roads], SEGMENTS)
+    assert said == (
+        f"{TRAFFIC_SAID} 1.2 km of this run is on roads at level 4 of traffic stress, the highest "
+        "there is: km 1.2 to 2.0, km 4.0 to 4.4."
+    )
+    # A floor the runner raised makes level 3 hard as well, and that is not the highest.
+    [said] = past_the_floors(
+        [roads.model_copy(update={"flags": [_flag(6, "lts_3", scorer="segment_hostility")]})],
+        SEGMENTS,
+    )
+    assert "400 m of this run is on roads at level 3 of traffic stress: km 2.4 to 2.8." in said
+
+
+def test_dangerous_heat_is_a_warning_with_how_hot() -> None:
+    heat = ScorerResult(
+        name="heat_stress",
+        measurements=[
+            SegmentMeasurement(segment_id=s.id, values={"wbgt_c": 30.5 + i / 10}, confidence=1.0)
+            for i, s in enumerate(SEGMENTS)
+        ],
+        flags=[_flag(i, "wbgt_above_hard_floor", scorer="heat_stress") for i in range(20)],
+    )
+    said = [w for w in explicit_warnings([heat], SEGMENTS, _nothing_checked()) if HOT_SAID in w]
+    assert len(said) == 1
+    assert said[0] == (
+        f"{HOT_SAID} heat stress (WBGT) up to 32.4 C on all 8.0 km, past the safety limit: from "
+        "the start to the finish. Start at a cooler hour or pick another day."
+    )
+    soft = heat.model_copy(
+        update={"flags": [_flag(1, "x", scorer="heat_stress", kind=FlagKind.SOFT)]}
+    )
+    assert past_the_floors([soft], SEGMENTS) == []
+
+
+def _nothing_checked() -> Any:
+    from longrun.core.models.coverage import CoverageManifest
+
+    return CoverageManifest()
+
+
+def test_a_weight_can_be_set_for_one_run_and_is_not_taken_for_the_value() -> None:
+    """`water_gap_max_min.weight=1` made the longest gap one minute, "applied to this plan"."""
+    profile = PreferenceProfile()
+    now, notes = apply_each_override(
+        profile, {"water_gap_max_min.weight": 1, "surface.weight": 0.8, "sun.weight": 0.5}
+    )
+    assert now.water_gap_max_min.value == profile.water_gap_max_min.value
+    assert (now.water_gap_max_min.weight, now.surface.weight, now.sun.weight) == (1.0, 0.8, 0.5)
+    assert now.sun.value == profile.sun.value
+    assert len(notes) == 1
+
+    same, notes = apply_each_override(profile, {"stops_tolerance.hot": 1, "surface.weight": 9})
+    assert same == profile
+    assert any("stops_tolerance has no 'hot', only weight" in note for note in notes)
+    assert any("surface.weight = 9" in note for note in notes)
+
+
+def _sun_plan(unread: list[tuple[float, float]]) -> Any:
+    from tests.unit.test_chat import _plan
+
+    plan = _plan()
+    sun = plan.profile.sun
+    minded = sun.model_copy(update={"value": sun.value.model_copy(update={"hot": -1.0})})
+    result = ScorerResult(name="sun_exposure", unread_m={"cloud_cover": unread})
+    return plan.model_copy(
+        update={"profile": plan.profile.model_copy(update={"sun": minded}), "results": [result]}
+    )
+
+
+def test_a_sun_weight_past_the_forecast_is_not_said_to_have_been_used() -> None:
+    from longrun.core.export.sheet_md import _sun_weighed
+
+    whole = _sun_plan([])
+    assert _sun_weighed(whole).endswith("that is what any sun flag uses.")
+    length = whole.route.length_m
+    assert "applied to none of this run" in _sun_weighed(_sun_plan([(0.0, length)]))
+    assert "It was not applied to 0.5 of the" in _sun_weighed(_sun_plan([(100.0, 600.0)]))
+
+
+def test_a_try_is_put_down_to_the_flag_it_was_made_for() -> None:
+    """A try to leave a busy road was written down as one round a gap in the water."""
+
+    class Pad:
+        segments = SEGMENTS
+        route = type("Line", (), {"length_m": 8000.0})()
+        results = [
+            ScorerResult(
+                name="resupply_schedule",
+                flags=[_flag(3, "dry_gap_above_hard_floor", scorer="resupply_schedule")],
+            ),
+            ScorerResult(
+                name="segment_hostility",
+                flags=[_flag(3, "lts_3", scorer="segment_hostility", kind=FlagKind.SOFT)],
+            ),
+        ]
+
+    pad: Any = Pad()
+    flag = _worst_flag(pad, SEGMENTS[3].id, "segment_hostility")
+    assert flag is not None and flag.reason_code == "lts_3"
+    assert _worst_flag(pad, SEGMENTS[3].id, "surface_profile") is None
+
+
+def test_a_scorer_tool_answers_with_the_worst_first(tmp_path: Path) -> None:
+    """Scope 7: "per-segment measurements plus a `worst` list"."""
+    pytest.importorskip("mcp.server.mcpserver", reason="the `tools` extra is not installed")
+    from longrun.tools.base import ToolSettings, score_with
+
+    settings = ToolSettings(root=KC / "fixtures")
+    answer = score_with(settings, "crossings", str(KC / "route.gpx"), "2026-09-15", "08:00")
+    worst = answer["worst"]
+    assert 0 < len(worst) <= 5 and len(answer["flags"]) >= len(worst)
+    assert [(-f["kind"], -f["severity"]) for f in worst] == sorted(
+        (-f["kind"], -f["severity"]) for f in worst
+    )
+    assert all(isinstance(f["km"], float) for f in worst)
+    assert answer["start_at"] == "2026-09-15T08:00:00"
+
+
+def test_a_tool_with_no_start_starts_when_the_runner_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    from longrun.tools import base
+
+    assert base.start_of("2026-09-15").hour == 7
+    held = PreferenceProfile()
+    curves = PacingCurves(habits=RunHabits(typical_start="06:10"))
+    held = held.model_copy(update={"pacing": held.pacing.model_copy(update={"value": curves})})
+    monkeypatch.setattr(base, "_profile", lambda: held)
+    assert base.start_of("2026-09-15").strftime("%H:%M") == "06:10"
+    assert base.start_of("2026-09-15", "05:00").strftime("%H:%M") == "05:00"

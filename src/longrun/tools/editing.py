@@ -149,7 +149,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         description="Scope 7.8: a waypoint every N km or miles, with its ETA.",
     )
     def distance_markers(
-        path: str, interval: str = "5km", date: str | None = None, start: str = "07:00"
+        path: str, interval: str = "5km", date: str | None = None, start: str | None = None
     ) -> dict[str, Any]:
         """`path` is a stored `plan.json`, whose own ETAs are used, or a GPX file.
 

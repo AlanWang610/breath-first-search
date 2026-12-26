@@ -24,7 +24,7 @@ const first = (): Fields => ({
   avoidNames: "",
   date: today(),
   leave: "at",
-  startTime: "08:00",
+  startTime: "",
   windowFrom: "06:00",
   windowTo: "09:00",
   distance: "",
@@ -109,6 +109,7 @@ export function PlanForm({
           <label>
             Start{" "}
             <input type="time" value={fields.startTime} onChange={(e) => set("startTime", e.target.value)} />
+            <span className="muted small">Empty: when you usually start, or 07:00.</span>
           </label>
         ) : (
           <div className="pair">

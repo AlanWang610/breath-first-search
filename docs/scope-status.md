@@ -173,7 +173,7 @@ refresh the scope sets.
 | 6.2 HR against pace | test | `test_history.py` |
 | 6.2 Surface and descent sensitivity | met | HIST: descents 0.93x; surface says too few strides off pavement |
 | 6.2 Roads run twice or more | met | HIST: 200 ways, matched on Boston's router with no address given (new here) |
-| 6.2 Start times and walk breaks | met | HIST: usual start 07:30. Walk breaks: `test_run_habits.py` |
+| 6.2 Start times and walk breaks | met | HIST: usual start 07:30, used by the commands, the MCP tools and the page's form where no hour is given. Walk breaks: `test_run_habits.py` |
 | 6.2 Race, half-distance, 500 m trimmed | met | HIST names the likely race, says "longer than 23 km is extrapolation"; `test_history.py` for the trim |
 | 6.2 Minetti with drift when there is none | met | SF's warnings |
 | 6.3 Profile file: value, weight, provenance, updated | met | `profile show` |
@@ -195,7 +195,8 @@ refresh the scope sets.
 
 ## 7. Tools
 
-All are on MCP. Those marked CLI have a command of their own; the rest are in every plan.
+All are on MCP. Those marked CLI have a command of their own; the rest are in every plan. A tool for one
+scorer answers with its measurements, its flags and a `worst` list of at most five, each with its kilometre.
 
 | Clause | State | Evidence |
 |---|---|---|
@@ -295,7 +296,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | Bailout and crew points with times | met | SF, BOS |
 | Cue sheet | met | LIVE: every turn names its street or its kind of way (footpath, sidewalk along ...). 62% to 78% of those in a city have no street name of their own, being on footways |
 | Coverage, with confidence | met | SF |
-| Warnings | met | LIVE: pacing, sidewalks, who was not asked, a safer way left for its length. Those that say whether to run it at all are above the distance too (ADR 0117): `test_sheet_sections.py` |
+| Warnings | met | LIVE: pacing, sidewalks, who was not asked, a safer way left for its length. Those that say whether to run it at all are above the distance too, traffic and heat past a safety floor among them (ADR 0117): `test_sheet_sections.py` |
 | Manifest | met | SF |
 | Stored plan for later refresh and diff | met | EDIT |
 

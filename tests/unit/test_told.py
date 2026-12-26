@@ -41,11 +41,13 @@ from longrun.core.plan.warnings import (
     CHECK_SAID,
     CLOSED_SAID,
     HEAT_SAID,
+    HOT_SAID,
     NO_BOARD_SAID,
     OFFLINE_SAID,
     SHUT_SAID,
     SKIPPED_SAID,
     STOPPED_SAID,
+    TRAFFIC_SAID,
     by_ferry,
     closed_first,
     explicit_warnings,
@@ -568,7 +570,15 @@ def test_a_line_that_goes_by_boat_says_so_before_anything_else() -> None:
 
 
 def test_what_changes_whether_to_run_at_all_comes_first_on_every_surface() -> None:
-    order = [OFFLINE_SAID, CLOSED_SAID, SHUT_SAID, HEAT_SAID, CHECK_SAID]
+    order = [
+        OFFLINE_SAID,
+        CLOSED_SAID,
+        SHUT_SAID,
+        HEAT_SAID,
+        TRAFFIC_SAID,
+        HOT_SAID,
+        CHECK_SAID,
+    ]
     assert closed_first(["Sidewalk data", *reversed(order)]) == [*order, "Sidewalk data"]
     # The page picks them out by the same words.
     page = Path(__file__).parents[2] / "ui" / "src" / "components" / "Panels.tsx"
