@@ -7,7 +7,7 @@ and bailouts decide success.
 
 Full scope: [docs/long-run-planner-scope.md](docs/long-run-planner-scope.md).
 
-**Status: implemented and running locally, as of 2026-12-25.** What each clause of the scope comes
+**Status: implemented and running locally, as of 2026-12-26.** What each clause of the scope comes
 to, what was seen working, what waits for a person and what has to be renewed when are in
 [docs/scope-status.md](docs/scope-status.md). This line once said "scaffold — directories and
 package boundaries only, no implementation yet" for thirteen milestones after it stopped being

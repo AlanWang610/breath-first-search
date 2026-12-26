@@ -29,7 +29,7 @@ line, 100 km with places in between, and a loop of 100.
 | now holds | | Olathe, Gardner, Lee's Summit, Blue Springs, Independence, Liberty | | Hillsboro, Gresham, Oregon City, Vancouver, Battle Ground | | Hopkinton, Framingham, Concord, Bedford, Salem, Marblehead, Quincy, the Blue Hills |
 | ways | 159,653 | 326,756 | 56,843 | 334,913 | 72,062 | 393,051 |
 | buildings | 362,571 | 732,205 | 155,544 | 871,025 | 84,155 | 965,002 |
-| transit stops in the box | 2,059 | 2,813 | 2,213 | 7,162 | 1,711 | 7,515 |
+| transit stops in the box | 2,059 | 2,813 | 2,213 | 7,156 | 1,711 | 7,515 |
 | graph on disk | 72 MB | 143 MB | 28 MB | 142 MB | 33 MB | 166 MB |
 
 **Boston's box starts at Hopkinton and ends past Marblehead.** The Boston Marathon is the run a
@@ -86,9 +86,9 @@ The Bay Area's 117 is not for want of ground.
   | Gardner, Independence, Liberty | 102 | 168 | Hillsboro, Oregon City, Gresham, Vancouver | 99 | 125 |
   | 80 km loop | 77 | 163 | 80 km loop | 78 | 165 |
 
-  At 80 and 100 km between two places the first line is the last: scoring it takes the time that
-  rounds would need. Every one of these ten keeps a crossing of a busy road with no signal, and
-  its sheet names each.
+  At 80 and 100 km between two places the first line was the last: scoring it took the time that
+  rounds would need. (Since ADR 0125 there is time for some.) Every one of these ten keeps a
+  crossing of a busy road with no signal, and its sheet names each.
 
   Boston, on 26 December, for a run on Monday 28 December, a date all seven of its feeds hold:
 

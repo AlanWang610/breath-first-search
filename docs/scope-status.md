@@ -1,6 +1,6 @@
 # Where each clause of the scope stands
 
-Against `docs/long-run-planner-scope.md`, 25 December 2026, with every branch merged. No row waits for
+Against `docs/long-run-planner-scope.md`, 26 December 2026, with every branch merged. No row waits for
 another piece of work: what is left waits for a person, or is said to be missing.
 
 Each row was judged by reading the clause and then trying it on a surface. What was tried is named by the
@@ -19,8 +19,8 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 1. **Nothing that needs a model has been run live**: reading a sentence (`plan --say`, 8.1 step 1), the
    trade-off sentence (8.4), tier-4 extraction and search (7.10), the imagery check (8.1 step 8), free chat
    (10.2). There is no API key. Each says so and falls back.
-2. **8.2, "converges in 2-3 rounds".** Not so at length. 18 runs of 20 to 100 km made 0 to 5
-   rounds, and most were ended by the clock (ADR 0090).
+2. **8.2, "converges in 2-3 rounds".** Not so at length. Runs of 50 to 100 km make 3 to 10 tries in
+   180 s, and most are ended by the clock (ADR 0090, ADR 0125).
 3. **8.3, "hazards: hard, any".** Partly. A National Weather Service flood or red-flag Warning in force
    during the run is hard and fails check 12, and the sheet says to pick another day or place. A watch, a level
    crossing, a tunnel, a ford, a cattle grid and a windy bridge are soft by ADR 0011. That is a choice, and it
@@ -79,8 +79,8 @@ date; `longrun build-region NAME --refresh SOURCE` renews it.
 | HIST | `ingest-history --save` on a made-up Strava zip and on a folder of files: 6 runs, one named as a race |
 | MCP | every tool the server lists, called on the BOS course |
 | API | `longrun api`: every read endpoint except the labels', a plan and a start change as jobs, a message |
-| GEST | the browser tests in `ui/gestures`, against a real server: 73 of 73 on this tree |
-| SUITE | every test that needs no network, in shards; and against PostGIS 82 passed |
+| GEST | the browser tests in `ui/gestures`, against a real server: 75 of 75 on this tree |
+| SUITE | every test that needs no network, in shards; and against PostGIS 96 passed |
 
 SFSJ, SF and the runs down to API are from before the last merges. SFSJ and SF had 0 improvement rounds: scoring used up
 the 180 s, which it no longer does (ADR 0090).
@@ -92,7 +92,7 @@ the 180 s, which it no longer does (ADR 0090).
 | A sentence becomes a verified route and a sheet | person | `plan --say` with no key says why and stops. `kc-say` replays a recorded reading |
 | A supplied GPX becomes one | met | FIX |
 | The example itself | met | SFSJ kept off the street by name, but 12 of 23 scorers ran. It now takes 138 s with all of them (ADR 0090), and "South El Camino Real" and its kind are avoided too |
-| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). Since Kansas City and Portland were widened (ADR 0122), 42 to 102 km between two places and an 80 km loop in each: ten runs, 125 to 171 s. Boston since 26 December: Hopkinton to Copley Square, to Salem and round by the Blue Hills, 45 to 102 km, and loops of 20, 40, 60, 80 and 100 km that come out at 20, 42, 59, 76 and 97: nine runs, 119 to 174 s but for the 102 km, which took 185 on a busy machine and 179 by itself. At 80 and 100 km between two places no time is left to improve the first line, and each of those ten keeps a crossing of a busy road with no signal, named on its sheet. |
+| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). Since Kansas City and Portland were widened (ADR 0122), 42 to 102 km between two places and an 80 km loop in each: ten runs, 125 to 171 s. Boston since 26 December: Hopkinton to Copley Square, to Salem and round by the Blue Hills, 45 to 102 km, and loops of 20, 40, 60, 80 and 100 km that come out at 20, 42, 59, 76 and 97: nine runs, 119 to 174 s but for the 102 km, which took 185 on a busy machine and 179 by itself. At 80 and 100 km between two places there was no time then to improve the first line; since ADR 0125 there are 3 to 7 tries. Most long runs keep a crossing of a busy road with no signal, named on the sheet. |
 | Anywhere in the United States | met | the default sources are national. A place in no region is refused, and told `longrun build-region AREA.geojson` |
 
 ## 2. Non-goals
@@ -125,7 +125,7 @@ Respected: no navigation, lodging, training plan, sharing, watch app or push to 
 | 4.2 Pauses and `needs_input` | changed | ADR 0067: the planner never asks. It settles a close call and says so |
 | 4.3 Custom models, areas, matching, elevation | met | MCP `route`, `alternatives`, `map_match`; the graphs carry heights, so hills can be avoided |
 | 4.4 GraphHopper in Docker per region | partly | one router per region from the jar, all six answering; in Docker never started, item 5 above |
-| 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 5.4 million buildings |
+| 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 6.2 million buildings |
 | 4.4 Rasters as COGs, windowed | met | terrain and canopy staged for the six regions (ADR 0089). LIVE: every plan has heights and check 4 passes in all twelve |
 | 4.4 Region build as idempotent steps with a manifest | met | `build-region` from a bare polygon, run to the end on Columbia, Missouri |
 | 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went. Changes to one plan take turns: `test_api_turns.py` |
@@ -140,7 +140,7 @@ refresh the scope sets.
 | Store | State | Evidence |
 |---|---|---|
 | Graph with LTS, foot and car profiles, weekly | met | six routers answer; crew drive times use the car profile |
-| OSM ways and tags, weekly | met | 2.66 million ways in the six regions, of 24 December. pyosmium, not osm2pgsql (ADR 0010) |
+| OSM ways and tags, weekly | met | 2.66 million ways for the six regions and the ground round them, of 24 December. pyosmium, not osm2pgsql (ADR 0010) |
 | HPMS volume, class, posted speed, yearly | met | 2025, six states. LIVE: "40 mph by the state's record (HPMS), no sign in OSM". Ozarks and slip roads take no speed from it, for want of signs to check it by |
 | Overture buildings, quarterly | met | all six regions, release of 16 December |
 | Places, weekly | met | all six, 32 thousand, the same release |
@@ -257,7 +257,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 8.1 step 1 parse | person | `kc-say` replayed; form, flags and request file need no model |
 | 8.1 step 2 history, profile, notes | met | HIST, EDIT |
 | 8.1 steps 3-5 draw, pace, score | met | BOS, FIX |
-| 8.1 step 6 alternatives, locks, 5 rounds | met | BOS and FIX tried several stretches each. Longer lines get theirs too, and past the run's tolerance a way round adds no more than the hard-flagged ground it takes off is worth, a dangerous place counting at least 200 m; what is left for distance is a warning (ADR 0097). A longer way that nothing measured prefers is not taken (ADR 0128) |
+| 8.1 step 6 alternatives, locks, 5 rounds | met | BOS and FIX tried several stretches each. Longer lines get theirs too, and past the run's tolerance a way round adds no more than the hard-flagged ground it takes off is worth, a dangerous place counting at least 200 m; what is left for distance is a warning (ADR 0097). A longer way that nothing measured prefers is not taken (ADR 0128). Pieces of a dangerous road up to 500 m apart are asked about together once each has been tried alone (ADR 0127) |
 | 8.1 step 6 conflicts put to the user | changed | ADR 0067 |
 | 8.1 step 7 sweep before the last round | met | REQ |
 | 8.1 step 8 imagery | person | built, `agent/spot_check.py` (ADR 0083), and never run with a real model; the manifest says it was skipped |
