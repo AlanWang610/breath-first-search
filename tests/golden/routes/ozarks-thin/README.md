@@ -20,7 +20,7 @@ longest in the suite, and the water gap is the whole of it.
 ## What it pins, and what none of the other six could
 
 ```
-route length_m           10395.3    the second longest; kc-long-loop is 21,980
+route length_m           10395.3    the second longest; kc-long-loop is 23,460
 segments                      54    all of them matched to a way by the router
 surface unknown_m         1023.1     9.8% of the route has no surface tag at all
 surface unpaved_m         9214.1    88.6%; every other *real* golden reports 0.0 unpaved

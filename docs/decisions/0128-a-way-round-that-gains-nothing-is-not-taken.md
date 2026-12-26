@@ -1,7 +1,7 @@
 # 0128 — A way round that gains nothing is not taken
 
-Status: **accepted**, 2026-12-26. Amends
-[ADR 0070](0070-one-way-into-a-plan-and-a-loop-that-moves-only-what-is-wrong.md) (what a round takes) and
+Status: **accepted**, 2026-12-26. Amends [ADR
+0070](0070-one-way-into-a-plan-and-a-loop-that-moves-only-what-is-wrong.md) (what a round takes) and
 [ADR 0097](0097-a-way-round-costs-no-more-than-the-road-it-leaves.md) (what a way round may cost).
 
 ## Context
@@ -27,14 +27,15 @@ nobody tells them apart decides nothing. "Tells apart" is what the sheet has wor
 **Ground under hard flags counts by the metre, and is said.** A flag is one, be it about 200 m of a
 dangerous road or 34. On 80 km out of Kansas City a way 1.2 km longer took 165 m of such road off
 the run under the same number of flags. It is taken as before, and "What was tried" now says it:
-"+165 m of hard-flagged ground" for the line it left. The web map says it too, of that line: it had only the flags, and "scores the same". From 50 m, which is what the loop already
-calls the same (`ALIKE_M`).
+"+165 m of hard-flagged ground" for the line it left. The web map says it too, of that line: it had
+only the flags, and "scores the same". From 50 m, which is what the loop already calls the same
+(`ALIKE_M`).
 
-**Less dangerous road is worth as many metres as it is long.** The reverse of the drift: near the start
-a longer way makes every flag after it weigh more, and it loses. Two runs in the Ozarks kept 219 m of
-hard-flagged highway for that, where the way round added 99 m. So where the flags
-of a tier are the same, a way with less ground under its hard ones is taken when it adds no more
-metres than it takes off, whatever the tiers below it say.
+**Less dangerous road is worth as many metres as it is long.** The reverse of the drift: near the
+start a longer way makes every flag after it weigh more, and it loses. Two runs in the Ozarks kept
+219 m of hard-flagged highway for that, where the way round added 99 m. So where the flags of a tier
+are the same, a way with less ground under its hard ones is taken when it adds no more metres than
+it takes off, whatever the tiers below it say.
 
 **What nobody tells apart is chosen by its length.** A way more than 50 m shorter (`TRIFLE_M`) is
 taken, while the run stays as long as it was asked to be: the target distance and its tolerance, or
@@ -75,13 +76,14 @@ the three crossings is better. A stretch kept counts towards the six that end th
 came three tries sooner: those were for stops.
 
 Of 21 lines handed in to be repaired (`tests/bench/lines`, all but the one in Boston), three differ.
-`kcmetro-raytown-independence` comes back at 12.61 km where it was 12.94: the first way, 698 m longer
-and with a soft hazard more, is no longer taken, and the round goes to one that takes two of those
-and two stops off. The two Ozarks lines above are 99 m longer with 220 m less highway: 1414 to 1194 m, and 2885 to
-2666.
+`kcmetro-raytown-independence` comes back at 12.61 km where it was 12.94: the first way, 698 m
+longer and with a soft hazard more, is no longer taken, and the round goes to one that takes two of
+those and two stops off. The two Ozarks lines above are 99 m longer with 220 m less highway: 1414 to
+1194 m, and 2885 to 2666.
 
 The golden `kc-long-loop` had taken a way 31 m longer with no scorer telling it apart, in its second
-round. That round now looks at the next stretch, so its recorded answers want recording again.
+round. That round now looks at the next stretch. On the merged branch the same request is rerouted
+once, so the golden asks for a kilometre more, where it is rerouted in both rounds (its README).
 
 ## What was not done
 

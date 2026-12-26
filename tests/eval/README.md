@@ -66,7 +66,7 @@ does. Three wait now:
 |---|---|
 | `boston-winter` | whether the river path in the dark is a run you would do |
 | `ozarks-thin` | whether a sheet that knows this little is enough to go on |
-| `kc-long-loop` | whether a 22 km loop is a long run you would choose |
+| `kc-long-loop` | whether a 23 km loop is a long run you would choose |
 
 `longrun label show --golden <name>`, read the sheet, `longrun label verdict`, `longrun label publish`:
 the label lands beside the question, and `longrun label status` stops listing it.

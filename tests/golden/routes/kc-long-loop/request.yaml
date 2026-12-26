@@ -1,9 +1,9 @@
-# A long run, the length the planner is for (scope 1): a loop of 21 to 24 km from a point in
+# A long run, the length the planner is for (scope 1): a loop of 22 to 25 km from a point in
 # Leawood, drawn to its distance (ADR 0068) and improved for two rounds, with every scorer on.
 # Every router question it asks is in `cache.sqlite`; the README says how it was recorded.
 from: "38.9560,-94.6090"
 loop: true
-target_km: "21-24"
+target_km: "22-25"
 date: 2026-12-26
 start: "07:00"
 utc_offset_hours: -6
