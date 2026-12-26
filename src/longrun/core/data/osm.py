@@ -266,6 +266,14 @@ class LoadReport:
         return sum(self.counts.values())
 
 
+def _header_reader(path: Path) -> Any:
+    """A reader that is asked for the header and nothing else. A plain one starts on the streets
+    too, and letting go of it waits for them: 2 to 6 s for a region."""
+    import osmium
+
+    return osmium.io.Reader(str(path), osmium.osm.osm_entity_bits.NOTHING)
+
+
 def extract_vintage(path: Path) -> str:
     """The extract's own timestamp, for `meta.layer_vintage`.
 
@@ -276,9 +284,7 @@ def extract_vintage(path: Path) -> str:
     """
     from datetime import UTC, datetime
 
-    import osmium
-
-    reader = osmium.io.Reader(str(path))
+    reader = _header_reader(path)
     try:
         header = reader.header()
         for key in ("osmosis_replication_timestamp", "timestamp"):
@@ -293,9 +299,7 @@ def extract_vintage(path: Path) -> str:
 
 def extract_box(path: Path) -> tuple[float, float, float, float] | None:
     """The west, south, east, north box a clipped extract says it is whole inside."""
-    import osmium
-
-    reader = osmium.io.Reader(str(path))
+    reader = _header_reader(path)
     try:
         box = reader.header().box()
         if not box.valid():

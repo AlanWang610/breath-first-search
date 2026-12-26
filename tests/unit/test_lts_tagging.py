@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -38,6 +39,26 @@ def test_the_level_and_the_extracts_date_reach_the_tagged_file(tmp_path: Path) -
     assert (done.roads, done.missing, done.levels[4]) == (1, 0, 1)
     assert extract_vintage(out) == STAMP
     assert extract_box(out) == (0.0, 0.0, 1.0, 1.0)
+
+
+def test_an_extracts_date_is_read_without_its_streets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plain reader starts on the streets too, and freeing it waited for all of them: 6 s for
+    the Bay Area, on every look at the region panel."""
+    from longrun.core.data import osm
+
+    asked: list[Any] = []
+    real = osmium.io.Reader
+
+    def reader(path: str, *entities: Any) -> Any:
+        asked.append(entities)
+        return real(path, *entities)
+
+    monkeypatch.setattr(osmium.io, "Reader", reader)
+    osm.extract_box(_extract(tmp_path / "in.osm.pbf"))
+    osm.extract_vintage(tmp_path / "in.osm.pbf")
+    assert asked == [(osmium.osm.osm_entity_bits.NOTHING,)] * 2
 
 
 def test_a_table_from_another_extract_writes_nothing(tmp_path: Path) -> None:
