@@ -45,10 +45,13 @@ from longrun.core.plan.avoided import (
     GAVE_WAY_SAID,
     LOST_LOCK_SAID,
     OPENED_SAID,
+    THROUGH_SAID,
     along_avoided,
+    marked_against,
     on_the_line,
     readings,
     said_of_drawing,
+    through_areas,
 )
 from longrun.core.plan.buildings import through_buildings
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
@@ -552,6 +555,7 @@ def rescore_plan(
             *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
             *made_offline(ctx, scored.results),
             *along_avoided(scored.route, request.avoid_names, ctx.layers, read),
+            *through_areas(scored.route, request.avoid_polygons),
             *said_of(loose, scored.route),
             *through_buildings(scored.route, ctx.layers),
             *said,
@@ -566,9 +570,13 @@ def rescore_plan(
             "loose": loose,
             "trade_offs": list(stored.trade_offs),
             # What was tried is history: it is still true, at wherever that ground is now.
-            "attempts": carried(stored.attempts, stored.route, scored.route)
-            if edited
-            else list(stored.attempts),
+            "attempts": marked_against(
+                carried(stored.attempts, stored.route, scored.route) if edited else stored.attempts,
+                scored.route,
+                request,
+                ctx.layers,
+                read,
+            ),
             # A photo is of the ground, and its segment ids are of this line.
             "observations": [] if edited else list(stored.observations),
             "metrics": built.metrics if edited else _metrics(stored, built),
@@ -645,7 +653,10 @@ def checked_for_request(plan: Plan) -> Plan:
     (ADR 0118). Nothing is read for these, so there is no surface that has to wait for them.
     """
     said = [t for t in plan.warnings if not t.startswith(GAVE_WAY_SAID) or _gives_way(t, plan)]
-    plan = plan.model_copy(update={"warnings": said})
+    said = [t for t in said if THROUGH_SAID not in t]
+    said += through_areas(plan.route, plan.request.avoid_polygons)
+    tried = marked_against(plan.attempts, plan.route, plan.request)
+    plan = plan.model_copy(update={"warnings": closed_first(said), "attempts": tried})
     if plan.verify is None:
         return plan
     again = again_for_request(plan.verify, plan.route, plan.request, plan.etas)
@@ -693,7 +704,8 @@ def _said_of(stored: Plan, policy: RoutingPolicy, layers: LayerStore) -> Plan:
     notes = [n for n in stored.manifest.degradation if not n.startswith(AVOID_SAID)]
     manifest = stored.manifest.model_copy(update={"degradation": [*notes, *noted]})
     said = closed_first([*before, *said_of_drawing(policy), *told, *kept])
-    changed = {"warnings": said, "manifest": manifest, "avoid_read": read}
+    tried = marked_against(stored.attempts, stored.route, stored.request, layers, read)
+    changed = {"warnings": said, "manifest": manifest, "avoid_read": read, "attempts": tried}
     return stored.model_copy(update=changed)
 
 

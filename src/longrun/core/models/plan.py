@@ -276,6 +276,9 @@ class Alternative(BaseModel):
     since: Literal["taken", "earlier"] | None = Field(
         default=None, exclude_if=lambda since: since is None
     )
+    #: What the runner has asked of the run since that this way goes against: it runs through an
+    #: area to avoid, along such a street, or past a point to go by. It is not offered then.
+    against: str | None = Field(default=None, exclude_if=lambda against: against is None)
 
     @property
     def difference(self) -> str:
@@ -295,6 +298,8 @@ class Alternative(BaseModel):
         lines = lines or ["no scorer differs"]
         if self.since == "earlier":
             lines.append(EARLIER_SAID)
+        if self.against:
+            lines.append(self.against)
         return "; ".join(lines)
 
 

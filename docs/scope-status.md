@@ -186,7 +186,7 @@ refresh the scope sets.
 | 6.3 Floors: raised, never lowered | met | `profile floor` refuses 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here). A refresh applies today's floors to a stored plan by CLI, API and MCP: `test_refresh_settings.py` |
 | 6.3 Ask in context, at most 3; two at first use | changed | ADR 0067 |
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
-| 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117) |
+| 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117). A line that still runs along such a street or through a drawn area says so |
 | 6.4 Locks and pins | met | FIX, EDIT. Where a lock and a via point cannot both be kept the lock is, and a warning says how far off the point is (ADR 0118) |
 | 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114). Plans of 80 to 100 km try 4 to 13 stretches in that time, where they tried 2 to 9 (ADR 0125, ADR 0129). `--minutes`, on every surface, gives one plan 1 to 10 minutes and the calls to match, 200 for each 3 (ADR 0131) |
 | 6.4 The ray-cast coarsens before time runs out | met | `test_raycast.py`. No run of 20 to 100 km needed it: shade took 11 to 37 s (ADR 0090). An 80 km plan given 26 s and 16 s cast at reduced and minimal resolution, and the sheet said so (ADR 0125) |
@@ -314,7 +314,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 10.2 "I don't mind sun when it's cool" | met | in the chat; not through `profile say` without a model, see 6.3 above |
 | 10.2 From an MCP client | met | `read_reply`, `edit_plan`, `explain_plan`, `profile_say`. Other wordings need a model: person |
 | 10.3 Map, flags by tier, dashed alternatives, markers, overlays | met | GEST: `layers`, `choose`, `select`; `long` for a 55 km run at 1280 and 390 px |
-| 10.3 Choose, drag, lock, draw an area; only what is affected re-runs | met | GEST: `edits`, `drag`, `choose` |
+| 10.3 Choose, drag, lock, draw an area; only what is affected re-runs | met | GEST: `edits`, `drag`, `choose`. A way passed over that goes against what was asked since (an area or a street to avoid, a point to go by) is not offered, and a line put in by hand through a drawn area says how far and where |
 | 10.3 Timeline, all series, scrubbing | met | GEST: `timeline`, `layers` |
 | 10.3 Start slider | met | GEST: `drag`; API moved a start in 39 s. An hour that breaks one of the run's time limits says so before it is used |
 | 10.3 Preference panel | met | GEST: `library` |

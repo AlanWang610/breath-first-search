@@ -56,6 +56,19 @@ export function selectionOf(plan: Plan, { startM, endM }: Selection): NamedSelec
   return { startM, endM, id: first === last ? first : `${first} to ${last}` };
 }
 
+/**
+ * What stays selected when a plan comes back from an edit: the same metres, or, of a way put in,
+ * all of it. "Unlock mine" after a way that was longer let go of a part of its lock.
+ */
+export function selectionAfter(before: Plan, after: Plan, was: NamedSelection): NamedSelection {
+  const had = new Set((before.request?.locked ?? []).map((lock) => `${lock.start_m} ${lock.end_m}`));
+  const put = (after.request?.locked ?? []).filter(
+    (lock) => !had.has(`${lock.start_m} ${lock.end_m}`) && Math.abs(lock.start_m - was.startM) < 2,
+  );
+  const [first] = put;
+  return first ? selectionOf(after, { startM: first.start_m, endM: first.end_m }) : was;
+}
+
 const km = (metres: number) => (metres / 1000).toFixed(2);
 
 export function EditPanel({

@@ -157,7 +157,8 @@ function spliceEnds(
       if (earlier && joins - leaves > replaced + Math.max(2 * FITS_M, replaced / 10)) continue;
       // As `core.plan.edits.splice` builds it: the last point kept before, the option, the
       // first kept after. Its ends can be a street's width off the line, and the joins count.
-      const [startM, endM] = [Math.max(0.5, leaves), Math.min(total - 0.5, joins)];
+      const startM = Math.min(Math.max(0.5, leaves), total - 1.5);
+      const endM = Math.max(startM + 1, Math.min(total - 0.5, joins));
       const before = route[Math.max(0, route.findIndex((point) => point.cum_dist_m >= startM) - 1)];
       const after = route.find((point) => point.cum_dist_m > endM) ?? route[route.length - 1];
       const delta =
@@ -182,14 +183,15 @@ function spliceEnds(
  * An attempt with no `start_m` is about a stretch a later round moved: there is nowhere on
  * the present line to draw it from, and nothing to splice it into. The same goes for an
  * option whose own ends are off the line now, and one that the line has been moved to is no
- * longer passed over.
+ * longer passed over. Nor is one offered that goes against what was asked since: the planner
+ * marks those, and a runner who had drawn an area to avoid was one click from running through it.
  */
 export function passedOver(plan: Plan | null): Option[] {
   return (plan?.attempts ?? []).flatMap((attempt, index) => {
     if (plan === null || attempt.start_m === null || attempt.end_m === null) return [];
     const flagged = { startM: attempt.start_m, endM: attempt.end_m };
     return attempt.options.flatMap((option): Option[] => {
-      if (option.since === "taken") return [];
+      if (option.since === "taken" || option.against) return [];
       const ends = spliceEnds(plan.route.points, option.points, option.length_delta_m, flagged, option.since === "earlier");
       if (ends === null) return [];
       const tiers = Object.values(TIER).map((tier) => {

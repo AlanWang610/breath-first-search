@@ -33,6 +33,7 @@ from longrun.core.plan.diff import (
     SAME_LINE_M,
     not_compared,
     places_along,
+    places_on,
     route_diff,
     runs,
     score_deltas,
@@ -208,7 +209,6 @@ def carried(attempts: Sequence[Attempt], before: Route, after: Route) -> list[At
     than pointing somewhere else. An option says what became of it (`Alternative.since`): one the
     runner had put in was still offered, with what it had scored against the line it replaced.
     """
-    drift = after.length_m - before.length_m
     at = _places_kept(before, after)
     out = []
     for each in attempts:
@@ -223,8 +223,8 @@ def carried(attempts: Sequence[Attempt], before: Route, after: Route) -> list[At
         ground = [
             i for i, p in enumerate(before.points) if each.start_m <= p.cum_dist_m <= each.end_m
         ]
-        start = _first_place(ground, before, after, at, drift)
-        end = _first_place(ground[::-1], before, after, at, drift)
+        known = [place for i in ground if (place := at[i]) is not None]
+        start, end = (known[0], known[-1]) if known else (None, None)
         gone = start is None or end is None or start >= end
         out.append(
             each.model_copy(
@@ -289,7 +289,8 @@ def way_on(
         ):
             continue
         # As `splice` builds it: the last point kept before, the way, the first kept after.
-        begins, ends = max(0.5, leaves), min(route.length_m - 0.5, joins)
+        begins = min(max(0.5, leaves), route.length_m - 1.5)
+        ends = max(begins + 1.0, min(route.length_m - 0.5, joins))
         before = route.points[bisect_left(along, begins) - 1]
         after = route.points[bisect_right(along, ends)]
         steps_m = haversine_m(before.lat, before.lon, *points[0])
@@ -325,37 +326,45 @@ def _pairs(route: Route, points: Sequence[tuple[float, float]]) -> Iterator[tupl
                 yield (leaves + joins - 1.0) / 2, (leaves + joins + 1.0) / 2
 
 
-def _first_place(
-    ground: Sequence[int], before: Route, after: Route, at: Sequence[float | None], drift_m: float
-) -> float | None:
-    """Where `after` passes the first of these points of `before` it passes at all.
-
-    `at` is `_places_kept`. A point it has no place for is only looked for between the start and
-    the finish the lines share: on the whole of an out-and-back, one that left the way out was
-    found on the way home, and a try at 0.8-1.8 km was said to be at 0.8-9.9 km.
-    """
-    for i in ground:
-        if at[i] is not None:
-            return at[i]
-        least = next((place for place in reversed(at[:i]) if place is not None), 0.0)
-        most = next((place for place in at[i:] if place is not None), after.length_m)
-        point = before.points[i]
-        # A reroute is on one side of this point or the other, so the point is expected
-        # either where it was or shifted by everything the reroute added.
-        expected = (point.cum_dist_m, point.cum_dist_m + drift_m)
-        places = [p for p in places_along(after, point.lat, point.lon) if least <= p <= most]
-        if places:
-            return min(places, key=lambda place: min(abs(place - near) for near in expected))
-    return None
-
-
 def _places_kept(before: Route, after: Route) -> list[float | None]:
-    """Where `after` runs each point of the start and of the finish it shares with `before`."""
+    """Where `after` runs each point of `before`, for as many as it runs in their order.
+
+    Looked for one at a time, a point the way out had left was found on the way home, and a try at
+    0.8-1.8 km was said to be at 0.8-9.9 km (results/185). Most changes leave a start and a finish
+    that both lines run point by point; between those it is the most points that can be had.
+    """
     first = _shared(before, after)
     last = [after.length_m - place for place in _shared(before, after, backwards=True)]
     last = last[: len(before.points) - len(first)]
-    between = len(before.points) - len(first) - len(last)
-    return [*first, *([None] * between), *reversed(last)]
+    between = before.points[len(first) : len(before.points) - len(last)]
+    least = first[-1] if first else 0.0
+    most = last[-1] if last else after.length_m
+    places = places_on(after)
+    could = [[place for place in places(p.lat, p.lon) if least <= place <= most] for p in between]
+    return [*first, *_most_in_order(could), *reversed(last)]
+
+
+def _most_in_order(could: Sequence[Sequence[float]]) -> list[float | None]:
+    """One of the places each could have, or none, so that they never go back and are the most."""
+    ends: list[float] = []  # The least place a run of each length can end at,
+    at: list[int] = []  # the entry of `runs` that does so,
+    runs: list[tuple[int, float, int]] = []  # and which, where, and the entry before it.
+    for i, places in enumerate(could):
+        # The furthest first, so that no two of one point follow each other.
+        for place in sorted(places, reverse=True):
+            length = bisect_right(ends, place)
+            runs.append((i, place, at[length - 1] if length else -1))
+            if length == len(ends):
+                ends.append(place)
+                at.append(len(runs) - 1)
+            else:
+                ends[length], at[length] = place, len(runs) - 1
+    out: list[float | None] = [None] * len(could)
+    entry = at[-1] if at else -1
+    while entry >= 0:
+        i, place, entry = runs[entry]
+        out[i] = place
+    return out
 
 
 def _stretch(route: Route, kept: Route) -> list[tuple[float, float]]:

@@ -26,12 +26,13 @@ from shapely.geometry import shape
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.frames import frame_tags
-from longrun.core.geo.gpx import haversine_m
+from longrun.core.geo.gpx import haversine_m, normalize, off_line_m
 from longrun.core.geo.projections import local_crs, transformer_to
 from longrun.core.geo.segments import corridor, corridor_polygon
 from longrun.core.models.context import BudgetExceeded
-from longrun.core.models.geometry import LatLon
+from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.routing import RoutingPolicy
+from longrun.core.plan.attempts import way_on
 from longrun.core.routing.avoid import (
     NAME_SEARCH_M,
     READ_AS_SAID,
@@ -45,13 +46,14 @@ from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.hills import CheckedHills
 from longrun.core.routing.street_block import RUN_M, steps_beside
 from longrun.core.routing.street_match import BESIDE_M, beside_m, own_rows
+from longrun.core.verify.checks import MAX_MISS_M
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable, Mapping, Sequence
 
     from longrun.core.data.base import LayerStore
     from longrun.core.models.context import ScorerContext
-    from longrun.core.models.geometry import Route
+    from longrun.core.models.plan import Alternative, Attempt
     from longrun.core.models.request import PlanRequest
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.routing.base import CostingModel, Router
@@ -71,6 +73,10 @@ GAVE_WAY_SAID = "Not both could be kept: "
 
 #: And that a lock was lost to ground closed since, or to another way.
 LOST_LOCK_SAID = "The lock on "
+
+#: How it is said of ground in a drawn area, and how what is said of a street to avoid ends.
+THROUGH_SAID = "through an area you asked to avoid"
+NAMED_SAID = ", which you asked to avoid"
 
 #: How near a point the run has to pass a street that shuts it in is opened.
 OPENED_NEAR_M = 500.0
@@ -351,15 +357,121 @@ def along_avoided(
     out = []
     for name, runs in _runs_by_name(route, names, layers, read):
         total = sum(length for _, length in runs)
-        at = list(dict.fromkeys(f"{start / 1000:.1f}" for start, _ in runs))
-        where = ", ".join(at[:5])
-        more = f" and {len(at) - 5} more" if len(at) > 5 else ""
         out.append(
             f"{total:.0f} m of this route run along {_shown(name, read)}, which you asked to "
-            f"avoid, "
-            f"from km {where}{more}."
+            f"avoid, from km {_kilometres(runs)}."
         )
     return out
+
+
+def _kilometres(runs: Sequence[tuple[float, float]]) -> str:
+    at = list(dict.fromkeys(f"{start / 1000:.1f}" for start, _ in runs))
+    return ", ".join(at[:5]) + (f" and {len(at) - 5} more" if len(at) > 5 else "")
+
+
+def through_areas(route: Route, areas: Sequence[dict[str, Any]]) -> list[str]:
+    """That the route runs through ground the runner drew round to stay out of, and where.
+
+    A line is drawn round it, so this is one they put in by hand or chose, one not drawn again
+    since, or their own. It went by with every check passed and not a word (results/186).
+    """
+    runs = _within(route, areas)
+    if not runs:
+        return []
+    total = max(1.0, sum(length for _, length in runs))
+    return [f"{total:.0f} m of this route run {THROUGH_SAID}, from km {_kilometres(runs)}."]
+
+
+def _within(route: Route, areas: Sequence[dict[str, Any]]) -> list[tuple[float, float]]:
+    """Where the line is inside any of these areas: (from metre, metres)."""
+    if not areas or len(route.points) < 2:
+        return []
+    ground = shapely.union_all([shape(area.get("geometry") or area) for area in areas])
+    xy = np.array([(p.lon, p.lat) for p in route.points])
+    steps = shapely.linestrings(np.stack([xy[:-1], xy[1:]], axis=1))
+    shapely.prepare(ground)
+    crossed = np.flatnonzero(shapely.intersects(ground, steps))
+    runs: list[tuple[float, float]] = []
+    ended = -1
+    for i in crossed:
+        whole = shapely.length(steps[i])
+        inside = shapely.length(shapely.intersection(ground, steps[i])) / whole if whole else 0.0
+        if inside <= 0:
+            continue  # It touches the edge, as a line drawn round the area may.
+        begins = route.points[i].cum_dist_m
+        length = float(inside) * (route.points[i + 1].cum_dist_m - begins)
+        if i == ended + 1 and runs:
+            runs[-1] = (runs[-1][0], runs[-1][1] + length)
+        else:
+            runs.append((begins, length))
+        ended = int(i)
+    return runs
+
+
+def marked_against(
+    attempts: Sequence[Attempt],
+    route: Route,
+    request: PlanRequest,
+    layers: LayerStore | None = None,
+    read: Mapping[str, str] | None = None,
+) -> list[Attempt]:
+    """`attempts`, with each way that goes against what is asked of the run now saying so.
+
+    The rounds draw their ways under the request as it was. A runner who then drew an area to
+    stay out of was offered, and could put in with one click, the way that ran through it
+    (results/186). Without `layers` no street can be looked up, and what was said of one stands.
+    """
+    if not (request.avoid_polygons or request.avoid_names or request.via):
+        return [_said_against(each, [None] * len(each.options)) for each in attempts]
+    return [
+        _said_against(
+            each,
+            [_against(option, each, route, request, layers, read or {}) for option in each.options],
+        )
+        for each in attempts
+    ]
+
+
+def _said_against(tried: Attempt, said: Sequence[str | None]) -> Attempt:
+    if all(option.against == why for option, why in zip(tried.options, said, strict=True)):
+        return tried
+    options = [
+        option.model_copy(update={"against": why})
+        for option, why in zip(tried.options, said, strict=True)
+    ]
+    return tried.model_copy(update={"options": options})
+
+
+def _against(
+    option: Alternative,
+    tried: Attempt,
+    route: Route,
+    request: PlanRequest,
+    layers: LayerStore | None,
+    read: Mapping[str, str],
+) -> str | None:
+    if len(option.points) < 2 or option.since == "taken":
+        return None
+    way = Route(id=route.id, points=normalize([(*p, None) for p in option.points]))
+    if _within(way, request.avoid_polygons):
+        return f"it runs {THROUGH_SAID}"
+    if request.avoid_names and layers is None and (option.against or "").endswith(NAMED_SAID):
+        return option.against
+    for name, _ in _runs_by_name(way, request.avoid_names, layers, read):
+        return f"it runs along {_shown(name, read)}{NAMED_SAID}"
+    if tried.start_m is None or tried.end_m is None or not request.via:
+        return None
+    found = way_on(route, option, tried.start_m, tried.end_m)
+    if found is None:
+        return None
+    left = [p for p in route.points if p.cum_dist_m < found[0]]
+    right = [p for p in route.points if p.cum_dist_m > found[1]]
+    for number, via in enumerate(request.via, 1):
+        passed = off_line_m(route.points, via.lat, via.lon) <= MAX_MISS_M
+        parts = [part for part in (left, way.points, right) if part]
+        if passed and all(off_line_m(part, via.lat, via.lon) > MAX_MISS_M for part in parts):
+            return f"it goes past via point {number} ({via.lat:.5f}, {via.lon:.5f}) and not by it"
+    return None
 
 
 def metres_along(
@@ -451,6 +563,9 @@ def cost_of_avoiding(
 
 
 __all__ = [
+    "THROUGH_SAID",
+    "marked_against",
+    "through_areas",
     "AVOID_SAID",
     "BESIDE_M",
     "COST_SAID",

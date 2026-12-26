@@ -74,6 +74,7 @@ from longrun.core.plan.avoided import (
     price_avoiding,
     readings,
     said_of_drawing,
+    through_areas,
 )
 from longrun.core.plan.buildings import through_buildings
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
@@ -2410,6 +2411,7 @@ def _finish(
             *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
             *made_offline(ctx, scored.results),
             *along_avoided(scored.route, request.avoid_names, ctx.layers, readings(pad.policy)),
+            *through_areas(scored.route, request.avoid_polygons),
             *said_of_drawing(pad.policy),
             *said_of(loose, scored.route),
             *through_buildings(scored.route, ctx.layers),

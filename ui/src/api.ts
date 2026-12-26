@@ -172,6 +172,8 @@ export interface Attempt {
     aside?: "length" | "target" | null;
     /** What an edit made of it: the line runs it now, or is not the one it was scored against. */
     since?: "taken" | "earlier";
+    /** What it goes against of what was asked since, such as an area to avoid. */
+    against?: string;
   }[];
 }
 

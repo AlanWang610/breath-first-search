@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { TIER, type FoundAlternatives, type Plan, type ScorerResult } from "../api";
 import PASSED_OVER from "./fixtures/passed-over.json";
+import { selectionAfter } from "../components/EditPanel";
 import { askedOptions, compareTiers, deltaText, headline, passedOver, signed } from "./alternatives";
 import { countPlaces, hostilityColour, overlayColours, placeText, sunColour, UNKNOWN_COLOUR } from "./layers";
 import { refusalText, requestBody, today, type RequestForm } from "./request";
@@ -231,6 +232,9 @@ describe("alternatives", () => {
     const after = (since: "taken" | "earlier") =>
       passedOver(plan([], { attempts: [{ ...attempt, options: [{ ...attempt.options[0], since, score_deltas: [{ scorer: "crossings", tier: TIER.SAFETY, hard: -1, soft: 0, severity: -0.9 }] }] }] }));
     expect(after("taken")).toEqual([]);
+    // Nor is one that runs through an area drawn since to be avoided.
+    const against = "it runs through an area you asked to avoid";
+    expect(passedOver(plan([], { attempts: [{ ...attempt, options: [{ ...attempt.options[0], against }] }] }))).toEqual([]);
     const [older] = after("earlier");
     expect(older.better).toBe(false);
     expect(deltaText(older)).toMatch(/safety −1 hard, −0.90 · against the line as it was then$/);
@@ -294,6 +298,21 @@ describe("alternatives", () => {
   it("does not call a half-compared option better or worse", () => {
     const found = { options: [{ option: "B", tiers: [], without: ["closures"] }] } as unknown as FoundAlternatives;
     expect(askedOptions(found)[0].without).toEqual(["closures"]);
+  });
+});
+
+describe("what stays selected after an edit", () => {
+  const locked = (...ranges: [number, number][]) =>
+    plan([], { request: { locked: ranges.map(([start_m, end_m]) => ({ start_m, end_m, reason: "", source: "user" })) } } as unknown as Partial<Plan>);
+  const was = { startM: 1000, endM: 1400, id: "s00010" };
+
+  it("is all of a way put in, which may be longer than what it replaced", () => {
+    expect(selectionAfter(locked([200, 300]), locked([200, 300], [1000, 1760]), was)).toMatchObject({ startM: 1000, endM: 1760 });
+  });
+
+  it("is the same metres after anything else", () => {
+    expect(selectionAfter(locked([1000, 1400]), locked([1000, 1400]), was)).toBe(was);
+    expect(selectionAfter(locked(), locked([3000, 3400]), was)).toBe(was);
   });
 });
 

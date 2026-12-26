@@ -29,7 +29,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapView, type DrawMode, type Selection } from "./components/MapView";
 import { Timeline } from "./components/Timeline";
-import { EditPanel, routable, selectionOf, type NamedSelection } from "./components/EditPanel";
+import { EditPanel, routable, selectionAfter, selectionOf, type NamedSelection } from "./components/EditPanel";
 import { LayerBar } from "./components/LayerBar";
 import { PlanForm } from "./components/PlanForm";
 import { StartSlider } from "./components/StartSlider";
@@ -136,6 +136,7 @@ export default function App() {
   }, [refreshPlans]);
 
   const shownId = useRef<string | null>(null);
+  const shownPlan = useRef<Plan | null>(null);
   const openPlan = useCallback((id: string) => {
     setError(null);
     setPlanId(id);
@@ -151,6 +152,11 @@ export default function App() {
     api
       .plan(id)
       .then((loaded) => {
+        const before = shownPlan.current;
+        if (!fresh && before) {
+          setSelection((was) => was && selectionAfter(before, loaded, was));
+        }
+        shownPlan.current = loaded;
         setPlan(loaded);
         // On a phone the list of plans is a long way under the map it opens one on. After
         // the frame that draws it, since the panels it adds move everything below them.

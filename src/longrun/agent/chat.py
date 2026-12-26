@@ -475,6 +475,8 @@ class _Reader:
             listed = self._listed_here(int(tried), letter, start_m, end_m) if tried else None
             if listed is not None and listed.since == "taken":
                 raise CannotDo(f"{tried}{letter} is the way the line runs there now.")
+            if listed is not None and listed.against is not None:
+                raise CannotDo(f"{tried}{letter} is not offered: {listed.against}.")
             if listed is not None:
                 whose = "is a way from an earlier line of this plan, and "
                 raise CannotDo(
@@ -509,6 +511,10 @@ class _Reader:
         return self._use(found[0], f"Go around {where} by {found[0].option}")
 
     def _use(self, chosen: Offer, what: str) -> Proposal:
+        begins, ends = chosen.start_m / 1000, chosen.end_m / 1000
+        # A spur leaves the line and joins it at one place.
+        spur = f"{begins:.2f}" == f"{ends:.2f}"
+        where = f"goes off and back at km {begins:.2f}" if spur else None
         return Proposal(
             operation="choose",
             line=self.line,
@@ -516,8 +522,7 @@ class _Reader:
             end_m=chosen.end_m,
             points=chosen.points,
             summary=(
-                f"{what}: replaces km "
-                f"{chosen.start_m / 1000:.2f} to {chosen.end_m / 1000:.2f} "
+                f"{what}: {where or f'replaces km {begins:.2f} to {ends:.2f}'} "
                 f"({chosen.length_delta_m:+.0f} m), locks it and re-scores the plan. "
                 f"{chosen.says}."
             ),
@@ -578,7 +583,9 @@ class _Reader:
                 continue
             found = []
             for option in attempt.options:
-                place = None if option.since == "taken" else way_on(route, option, begins, ends)
+                if option.since == "taken" or option.against is not None:
+                    continue
+                place = way_on(route, option, begins, ends)
                 if place is not None:
                     leaves, joins, more_m = place
                     found.append(

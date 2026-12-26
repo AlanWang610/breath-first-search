@@ -25,7 +25,7 @@ and it needs two plans, because a GPX file carries no scores.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -200,23 +200,34 @@ def place_along(route: Route, lat: float, lon: float, near_m: float) -> float | 
 
 def places_along(route: Route, lat: float, lon: float) -> list[float]:
     """Every place along `route` where it passes a point: two of them on an out-and-back."""
-    scale = np.array([np.cos(np.radians(lat)) * _M_PER_DEGREE, _M_PER_DEGREE])
-    line = (np.array([(p.lon, p.lat) for p in route.points]) - (lon, lat)) * scale
+    return places_on(route)(lat, lon)
+
+
+def places_on(route: Route) -> Callable[[float, float], list[float]]:
+    """`places_along` one route, for asking it of many points: the line is made ready once."""
+    corners = np.array([(p.lon, p.lat) for p in route.points])
     along = np.array([p.cum_dist_m for p in route.points])
-    if len(line) < 2:
-        return [float(along[0])] if np.hypot(*line[0]) <= SAME_LINE_M else []
-    begins, runs = line[:-1], np.diff(line, axis=0)
-    lengths = (runs**2).sum(axis=1)
-    part = np.clip(-(begins * runs).sum(axis=1) / np.where(lengths > 0, lengths, 1.0), 0.0, 1.0)
-    away = np.hypot(*(begins + part[:, None] * runs).T)
-    at = along[:-1] + part * np.diff(along)
-    near = np.flatnonzero(away <= SAME_LINE_M)
-    if not len(near):
-        return []
-    # Each time the line comes by is a run of edges within reach. The closest it comes there is
-    # where the point is; past the turn of an out-and-back that is so twice.
-    passes = np.split(near, np.flatnonzero(np.diff(near) > 1) + 1)
-    return [float(at[i]) for each in passes for i in each if away[i] <= away[each].min() + 1.0]
+    runs, metres = np.diff(corners, axis=0), np.diff(along)
+
+    def places(lat: float, lon: float) -> list[float]:
+        scale = np.array([np.cos(np.radians(lat)) * _M_PER_DEGREE, _M_PER_DEGREE])
+        line = (corners - (lon, lat)) * scale
+        if len(line) < 2:
+            return [float(along[0])] if np.hypot(*line[0]) <= SAME_LINE_M else []
+        begins, steps = line[:-1], runs * scale
+        lengths = (steps**2).sum(axis=1)
+        part = np.clip(-(begins * steps).sum(axis=1) / np.where(lengths > 0, lengths, 1.0), 0, 1)
+        away = np.hypot(*(begins + part[:, None] * steps).T)
+        at = along[:-1] + part * metres
+        near = np.flatnonzero(away <= SAME_LINE_M)
+        if not len(near):
+            return []
+        # Each time the line comes by is a run of edges within reach. The closest it comes there
+        # is where the point is; past the turn of an out-and-back that is so twice.
+        passes = np.split(near, np.flatnonzero(np.diff(near) > 1) + 1)
+        return [float(at[i]) for each in passes for i in each if away[i] <= away[each].min() + 1.0]
+
+    return places
 
 
 #: How near a line runs to a way that is itself, and not the path beside it or the other kerb. The
@@ -632,6 +643,7 @@ __all__ = [
     "not_compared",
     "place_along",
     "places_along",
+    "places_on",
     "plan_diff",
     "result_diff",
     "route_diff",

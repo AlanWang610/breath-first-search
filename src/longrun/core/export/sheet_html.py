@@ -346,7 +346,7 @@ def passed_over(plan: Plan) -> list[dict[str, Any]]:
         }
         for at, each in enumerate(plan.attempts, 1)
         for option in each.options
-        if len(option.points) > 1 and option.since != "taken"
+        if len(option.points) > 1 and option.since != "taken" and option.against is None
     ]
 
 
