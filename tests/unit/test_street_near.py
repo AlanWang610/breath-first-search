@@ -235,5 +235,8 @@ def test_what_a_name_was_read_as_is_the_street_that_is_closed(tmp_path: Path) ->
     assert areas
     assert read.startswith("Avoiding 'West Maine Street' was read as Main Street: ")
     assert "within a letter or two of it, but for the direction" in read
-    assert "no street near this run is called West Main Street" in closed
-    assert closed.endswith("Main Street (1 piece)")
+    # Nobody typed "West Main Street", and what was typed is what the first note is about.
+    assert "West Main Street" not in read + closed
+    assert closed.endswith(
+        ": closed to running along it, not to crossing it: Main Street (1 piece)"
+    )
