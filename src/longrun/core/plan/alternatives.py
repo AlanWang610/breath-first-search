@@ -33,7 +33,13 @@ from pydantic import BaseModel, Field
 from longrun.core.geo.gpx import normalize
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.measurement import ScorerResult, Tier
-from longrun.core.plan.arbitrate import Candidate, gains, ground_to_say_m, score_candidate
+from longrun.core.plan.arbitrate import (
+    Candidate,
+    deltas,
+    gains,
+    ground_to_say_m,
+    score_candidate,
+)
 from longrun.core.plan.avoided import open_if_shut, past_a_via
 from longrun.core.plan.edits import avoid_areas, carrier, scored_at, splice
 from longrun.core.plan.refresh import rescore_plan, unreached
@@ -343,7 +349,8 @@ def score_alternatives(
                 )
                 + ", so what they would flag is not in its numbers"
             )
-        baseline, candidate = _candidate(as_is, without), _candidate(plan, without)
+        baseline = _candidate(as_is, without)
+        candidate = _candidate(plan, without, baseline)
         found.options.append(
             ScoredAlternative(
                 option=option,
@@ -353,7 +360,10 @@ def score_alternatives(
                 length_delta_m=round(plan.route.length_m - as_is.route.length_m, 1),
                 tiers=_tier_deltas(baseline, candidate),
                 hard_ground_delta_m=round(ground_to_say_m(candidate, baseline), 1),
-                changes=_changes(as_is, plan, without),
+                changes=[
+                    *_changes(as_is, plan, without),
+                    *(each.line() for each in deltas(candidate, baseline) if each.turns),
+                ],
                 better=not (without or line.against) and gains(candidate, baseline),
                 without=sorted(without),
                 against=line.against,
@@ -423,9 +433,9 @@ def _one_sided(as_is: Plan, option: Plan) -> set[str]:
     }
 
 
-def _candidate(plan: Plan, without: Collection[str]) -> Candidate:
+def _candidate(plan: Plan, without: Collection[str], against: Candidate | None = None) -> Candidate:
     results = [result for result in plan.results if result.name not in without]
-    return score_candidate("line", results, plan.segments, plan.route.length_m)
+    return score_candidate("line", results, plan.segments, plan.route.length_m, plan.route, against)
 
 
 def _tier_deltas(before: Candidate, after: Candidate) -> list[TierDelta]:

@@ -279,6 +279,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 8.3 Crossings | met | item 4 above; `test_crossings_by_place.py` |
 | 8.3 Hazards hard | partly | item 3 above |
 | 8.4 By tier, then a weighted sum | met | severity x w(d) x (1 + the entry's weight), for the soft flags that answer to an entry; water never counts for less, and `surface`, `sun`, `scenery` and `hills` have their strength in the severity (ADR 0132). Tried: Kansas City, 4.8 km, `profile set stops_tolerance 2 --weight -1`: no round goes to stops, and the line keeps clear of the crossing it took at 0. `test_arbitrate.py`, `test_loop.py`, `test_alternatives.py`, `test_start_choice.py` |
+| 8.4 Turns in the comfort tier | met | a way with at least three turns more than the line is worse by how many, below safety and heat, in the rounds and in `edit alternatives`, and "+7 turns" is said of it. No ground is flagged for them. On a line no router drew they cannot be counted and tell nothing apart, so a runner's own GPX is not moved for them (ADR 0136; `test_turns.py`) |
 | 8.4 Never silent, one line on the trade | met | "kept original over alternative 1", with the length and the flags it would have cost (new here: it said "within 0.15") |
 | 8.4 What is left is always listed | met | both sheets: the five worst of each scorer in full, the longest first where they are as bad as each other, and every other hard one by its kilometre. The soft ones after those are counted, and drawn on the maps |
 

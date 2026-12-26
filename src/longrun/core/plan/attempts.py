@@ -27,7 +27,7 @@ from longrun.core.models.context import (
 from longrun.core.models.geometry import Route
 from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.plan import Alternative, Attempt
-from longrun.core.plan.arbitrate import Candidate, ground_to_say_m
+from longrun.core.plan.arbitrate import Candidate, deltas, ground_to_say_m
 from longrun.core.plan.diff import (
     _M_PER_DEGREE,
     SAME_LINE_M,
@@ -77,12 +77,15 @@ def alternative(
     ours, theirs_too = ((weighed or {}).get(each) for each in (known, label))
     cut = scored and left_early(theirs)
     more_m = 0.0 if ours is None or theirs_too is None else ground_to_say_m(theirs_too, ours)
+    apart = score_deltas(results, theirs) if scored else []
+    if scored and not cut and ours is not None and theirs_too is not None:
+        apart = deltas(theirs_too, ours)
     return Alternative(
         option=option,
         label=label,
         points=points,
         length_delta_m=route.length_m - line.length_m,
-        score_deltas=score_deltas(results, theirs) if scored else [],
+        score_deltas=apart,
         hard_ground_delta_m=more_m,
         left_for=left_for if scored else None,
         not_compared=not_compared(results, theirs) if scored and not cut else [],

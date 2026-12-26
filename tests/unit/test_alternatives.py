@@ -41,7 +41,7 @@ from longrun.core.models.measurement import (
 from longrun.core.models.plan import Manifest, Plan, SnapshotPins
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.alternatives import NEVER_FLAG, propose, score_alternatives
-from longrun.core.plan.pipeline import build_plan, score_once
+from longrun.core.plan.pipeline import build_plan, router_coverage, score_once
 from longrun.core.plan.refresh import rescore_plan
 from longrun.core.plan.versions import OutOfTime, store_rescored
 from longrun.core.preferences.store import load_defaults
@@ -872,3 +872,46 @@ def test_other_ways_are_compared_by_the_weights_the_runner_gave(
     ran = CliRunner().invoke(cli, [*args, "--fixtures", str(tmp_path), "--out", str(tmp_path)])
     assert ran.exit_code == 0, ran.output
     assert says in ran.output
+
+
+class _Zigzags(_Parallels):
+    """A block north and back at every other point, and a match that says each leg is a street."""
+
+    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kwargs: Any) -> Any:
+        last = len(gpx.points) - 1
+        points = [
+            (p.lat + (0.002 if 0 < i < last and i % 4 in (1, 2) else 0.0), p.lon, None)
+            for i, p in enumerate(gpx.points)
+        ]
+        return [Route(id="alt", points=normalize(points), source="generated")]
+
+    def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+        north = [p.lat > LAT + 1e-6 for p in track.points]
+        on_street = [not a and not b for a, b in zip(north, [*north[1:], False], strict=True)]
+        return track, [1 if on else 2 + i for i, on in enumerate(on_street)]
+
+
+@pytest.mark.parametrize("drawn", [True, False])
+def test_a_way_with_many_more_turns_says_so_and_is_worse_in_comfort(
+    wired: None, stored: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drawn: bool
+) -> None:
+    """Scope 8.4 has turns in the comfort tier (ADR 0136). A line nobody drew on the map has none
+    that can be counted, and neither line is then told by them."""
+    monkeypatch.setattr("longrun.core.routing.graphhopper.GraphHopperRouter", _Zigzags)
+    plan = stored.model_copy(
+        update={
+            "drawn_on_ways": drawn,
+            "coverage": CoverageManifest(entries=[router_coverage([1] * len(stored.route.points))]),
+            "segments": [s.model_copy(update={"way_id": 1}) for s in stored.segments],
+        }
+    )
+    path = tmp_path / "plan.json"
+    path.write_text(plan.model_dump_json(), encoding="utf-8")
+    ran = CliRunner().invoke(
+        cli,
+        ["edit", "alternatives", str(path), "--from-m", "700", "--to-m", "1300"]
+        + ["--fixtures", str(tmp_path)],
+    )
+    assert ran.exit_code == 0, ran.output
+    assert ("comfort +" in ran.output) is drawn, ran.output
+    assert (" turns" in ran.output) is drawn, ran.output

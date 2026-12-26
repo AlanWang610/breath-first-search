@@ -4007,3 +4007,71 @@ def test_so_is_a_way_that_did_not_mend_it(tmp_path: Path, monkeypatch: pytest.Mo
     options = plan.attempts[0].options
     assert {each.label for each in options} == {"original", "alternative 1"}
     assert all(each.difference.startswith("it fails the check") for each in options), options
+
+
+# --- turns count in comfort (ADR 0136) -----------------------------------------
+
+
+class _Zigzag(StubRouter):
+    """A detour that goes a block north and comes back at every other point, each leg a street."""
+
+    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
+        self.asked += 1
+        last = len(gpx.points) - 1
+        points = normalize(
+            [
+                (p.lat + (0.0015 if 0 < i < last and i % 4 in (1, 2) else 0.0), p.lon, None)
+                for i, p in enumerate(gpx.points)
+            ]
+        )
+        ids = [2 + i for i in range(len(points))]
+        return [
+            Route(
+                id="zigzag",
+                points=[
+                    p.model_copy(update={"way_id": w}) for p, w in zip(points, ids, strict=True)
+                ],
+            )
+        ]
+
+
+@pytest.mark.parametrize(
+    ("scorer", "tier", "severity", "taken"),
+    [
+        ("scenery", Tier.COMFORT, 0.1, False),
+        ("segment_hostility", Tier.SAFETY, 0.1, True),
+    ],
+)
+def test_a_way_round_with_many_more_turns_is_worse_in_comfort_and_not_before_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scorer: str,
+    tier: Tier,
+    severity: float,
+    taken: bool,
+) -> None:
+    """Nothing weighed them, so a way that spared a little scenery through a dozen corners was
+    the better one."""
+
+    def fake(route: Route, *_: Any, **__: Any) -> ScoredRoute:
+        segments = segment_route(route, max_len_m=1000.0)
+        way = any(p.way_id != 1 for p in route.points[:-1])
+        flag = _flag(segments[5].id, severity).model_copy(update={"scorer": scorer, "tier": tier})
+        read = [SegmentMeasurement(segment_id=s.id, values={"seen": 1}) for s in segments]
+        result = ScorerResult(name=scorer, flags=[] if way else [flag], measurements=read)
+        return replace(_scored(route, []), segments=segments, results=[result])
+
+    monkeypatch.setattr(loop, "score_once", fake)
+    street = _route()
+    street = street.model_copy(
+        update={"points": [p.model_copy(update={"way_id": 1}) for p in street.points]}
+    )
+    outcome = plan_route(
+        _request(), _ctx(tmp_path), start_at=START, route=street, router=_Zigzag(), max_rounds=1
+    )
+    assert outcome.plan is not None
+    assert outcome.scratchpad.round == int(taken)
+    [option] = outcome.plan.attempts[0].options
+    turns = re.search(r"([+-]\d+) turns", option.difference)
+    assert turns is not None and (int(turns[1]) < 0) is taken, "against the line that was kept"
+    assert turns[0] in render_markdown(outcome.plan)
