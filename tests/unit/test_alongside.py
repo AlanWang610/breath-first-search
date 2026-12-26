@@ -243,6 +243,18 @@ def test_a_road_the_run_is_not_on_closes_nothing(
         ([STREET, _way({"highway": "footway"}, BESIDE)], BESIDE, 2),
         ([STREET, _way({"highway": "cycleway"}, BESIDE)], BESIDE, 2),
         ([(1, {"highway": "trunk"}, STREET[2]), _way({"highway": "footway"}, BESIDE)], BESIDE, 2),
+        (
+            [
+                (
+                    1,
+                    {"highway": "construction", "construction": "trunk", "access": "no"},
+                    STREET[2],
+                ),
+                _way({"highway": "footway"}, BESIDE),
+            ],
+            BESIDE,
+            2,
+        ),
         ([(1, STREET[1] | BRIDGE, STREET[2]), _way({"highway": "footway"}, BESIDE)], BESIDE, 2),
         ([STREET, _way({"highway": "footway"} | BRIDGE, BESIDE)], BESIDE, 2),
         ([RAMP], RAMP[2], 1),
@@ -258,12 +270,14 @@ def test_a_road_the_run_is_not_on_closes_nothing(
             2,
         ),
         ([_way({"highway": "footway"}, BESIDE)], BESIDE, 2),
+        ([_way({"railway": "rail"}, BESIDE)], BESIDE, 2),
         ([], BESIDE, 2),
     ],
     ids=[
         "the pavement of a street",
         "a cycleway beside a street",
         "the pavement of a trunk road people may walk along",
+        "the pavement of a trunk road that is being rebuilt",
         "a bridge's pavement that is not said to be on it",
         "a footbridge over a creek beside a street",
         "on the ramp itself",
@@ -271,6 +285,7 @@ def test_a_road_the_run_is_not_on_closes_nothing(
         "nobody knows what way the run is on",
         "a ramp and a street, and it may be either",
         "only the run's own way is on the map",
+        "only a railway is on the map",
         "no map",
     ],
 )
@@ -292,5 +307,15 @@ def test_the_mouth_of_a_ramp_is_the_ramps(tmp_path: Path) -> None:
     # The other way round: a street that is shut to where a ramp leaves it, and the ramp is not.
     street = _way({"highway": "secondary"}, ((-300, 3), (300, 3)), 3)
     ramp = (1, {"highway": "motorway_link"}, ((-300, 0), (-270, 0), (-200, -100)))
+    ways = [ramp, street, _way({"highway": "footway"}, beside)]
+    assert _along_by_the_map(tmp_path, ways, beside, 2)
+
+
+def test_between_a_closed_ramp_and_a_closed_street_it_may_be_either(tmp_path: Path) -> None:
+    """One closure over the end of a ramp and the street it runs into. Where the two lie side by
+    side nothing says which it is on. Its own line says a ramp one way and a street the other."""
+    ramp = (1, {"highway": "motorway_link"}, ((-300, 0), (40, 0)))
+    street = _way({"highway": "secondary"}, ((-40, 3), (300, 3)), 3)
+    beside: tuple[XY, ...] = ((-25, 200), (-25, 14), (25, 14), (25, 200))
     ways = [ramp, street, _way({"highway": "footway"}, beside)]
     assert _along_by_the_map(tmp_path, ways, beside, 2)

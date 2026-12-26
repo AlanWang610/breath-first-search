@@ -135,10 +135,10 @@ class Roads:
             ways = self._ctx.layers.ways_beside(np.array(drawn), reach_m / _DEGREE_M)
         except (LayerNotFound, FileNotFoundError):
             return None
-        if len(ways) == 0:
-            return None
-        tags = frame_tags(ways, only=_READ)
+        tags = frame_tags(ways, only=_READ) if len(ways) else []
         there = [i for i, each in enumerate(tags) if _road(each) not in _NOT_THERE | {""}]
+        if not there:
+            return None
         lines = self._frame.local(ways.geometry.values[there])
         return [tags[i] for i in there], lines
 
@@ -201,8 +201,12 @@ def _followed(kinds: list[set[bool]]) -> list[bool]:
 
 def _road(tags: dict[str, Any]) -> str:
     """What kind of way it is, or will be again when its works are done."""
-    kind = str(tags.get("highway") or "").strip().lower()
+    kind = _highway(tags)
     return str(tags.get("construction") or kind).strip().lower() if kind == "construction" else kind
+
+
+def _highway(tags: dict[str, Any]) -> str:
+    return str(tags.get("highway") or "").strip().lower()
 
 
 def _nobody_runs_on(tags: dict[str, Any]) -> bool:
@@ -210,7 +214,11 @@ def _nobody_runs_on(tags: dict[str, Any]) -> bool:
     road = _road(tags)
     if road in MOTORWAY_CLASSES:
         return True
-    return road in _TRUNKS and (_set(tags, "motorroad") or violation_of(tags) is not None)
+    if road not in _TRUNKS:
+        return False
+    # One that is being rebuilt is often `access=no` for as long as that takes.
+    kept = tags if _highway(tags) == road else {k: v for k, v in tags.items() if k != "access"}
+    return _set(tags, "motorroad") or violation_of(kept) is not None
 
 
 def _over_or_under(run_on: dict[str, Any], closed: dict[str, Any]) -> bool:
