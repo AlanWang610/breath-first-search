@@ -67,10 +67,14 @@ def register(server: Any, settings: ToolSettings) -> None:
         round and a later edit cannot know about - and scope 6.4 makes locks a property of the
         plan, not of the conversation.
         """
-        from longrun.core.plan.edits import lock_range
+        from longrun.core.plan.edits import NotAnEdit, lock_range, on_line
         from longrun.core.plan.scratchpad import Scratchpad
 
         if (plan := _stored_plan(scratchpad_path)) is not None:
+            try:
+                start_m, end_m = on_line(plan.route, start_m, end_m)
+            except NotAnEdit as exc:
+                return unavailable("lock_segment", str(exc))
             locked = lock_range(plan.request.locked, start_m, end_m, reason)
             _store(plan, scratchpad_path, locked=locked)
             return {"locked": [r.model_dump(mode="json") for r in locked]}

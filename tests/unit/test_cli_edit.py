@@ -435,7 +435,7 @@ def test_choosing_with_no_line_left_to_join_to_is_refused(plan_file: Path, tmp_p
         ],
     )
     assert result.exit_code == 2
-    assert "consume one of its ends" in result.output
+    assert "consume one of its ends" in result.output and "re-route" not in result.output
 
 
 def test_an_edit_does_not_move_the_date_unless_asked(plan_file: Path, tmp_path: Path) -> None:

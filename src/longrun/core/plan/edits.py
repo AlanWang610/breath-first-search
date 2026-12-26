@@ -499,7 +499,7 @@ def splice(route: Route, start_m: float, end_m: float, replacement: Route) -> Ro
     if not head or not tail:
         raise NotAnEdit(
             f"splicing {start_m:.0f}-{end_m:.0f} m of a {route.length_m:.0f} m route would "
-            f"consume one of its ends; re-route instead of splicing"
+            f"consume one of its ends; choose a stretch that starts and stops inside it"
         )
     middle = [p.model_copy(update={"ele_m": None}) for p in replacement.points]
     return Route(

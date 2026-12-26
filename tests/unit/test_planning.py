@@ -411,6 +411,8 @@ def test_a_lock_set_on_a_stored_plan_holds_when_it_is_repaired_again(
         gpx_path=str(_gpx(tmp_path)), date=DAY, out_dir=str(tmp_path / "a"), score_only=True
     )
     assert first["checked"], first
+    past = tools["lock_segment"](first["plan_path"], 100_000.0, 200_000.0)
+    assert "locked" not in past and "m long" in str(past), "a lock past the finish holds nothing"
     tools["lock_segment"](first["plan_path"], 1500.0, 3500.0, reason="my favourite street")
     tools["pin_waypoint"](first["plan_path"], 37.7749, -122.4094)
 

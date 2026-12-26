@@ -158,7 +158,9 @@ def resolve_names(
         found, each, region = lists[name], named[name], choice.region
         if region is not None and region not in each.by_region and not found.failed:
             near = within(name, geocode(name, lookups, viewbox=specs[region].shape().bounds))
-            each = near if region in near.by_region else each
+            if region in near.by_region:
+                # With what the first list had elsewhere, for the note on a tie.
+                each = Named(name, {**each.by_region, **near.by_region})
         if region is not None and (match := each.by_region.get(region)) is not None:
             return Resolved(name, match.point, match.label, doubt=choice.doubt(each, match))
         if not found.places:

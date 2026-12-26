@@ -175,6 +175,28 @@ def test_a_name_nothing_matches_has_no_point_and_a_reason(
     assert resolved.point is None and "no match" in (resolved.note or "")
 
 
+def test_two_names_that_are_each_listed_in_another_city_say_that_it_was_a_tie(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review #147: one city was picked, and the note was asked of the lookup in that city alone."""
+    cities = {"boston": (42.35, -71.05), "kcmetro": (39.05, -94.55)}
+    listed = {"Arsenal Park": "boston", "Sunset Court": "kcmetro"}
+
+    def geocode(query: str, ctx: Any, limit: int = 5, viewbox: Any = None) -> Geocoded:
+        at = next((c for c in cities.values() if viewbox and viewbox[0] < c[1] < viewbox[2]), None)
+        lat, lon = at or cities[listed[query]]
+        return Geocoded(query=query, places=[Place(name=query, lat=lat, lon=lon)])
+
+    monkeypatch.setattr(geocode_module, "geocode", geocode)
+    specs = KC | {"boston": _Region(-71.3, 42.2, -70.9, 42.5)}
+    found, choice = resolve_names(list(listed), object(), specs)
+    assert choice.region == "boston" and all(
+        each.point.lat == 42.35 for each in found if each.point
+    )
+    [said] = [each.doubt for each in found if each.doubt]
+    assert "Sunset Court" in said and "in kcmetro (39.05000,-94.55000)" in said
+
+
 def test_read_sentence_resolves_every_name_the_reading_holds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
