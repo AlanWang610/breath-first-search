@@ -590,7 +590,7 @@ class _Stops:
             self._times.update(asking(sorted(keys)))
             for n in stops:
                 times = self._times.get(self._keys[n])
-                if times is not None and not (times.times or times.unread or times.partial):
+                if times is not None and times.idle:
                     self._idle.add(n)
 
     def _served(
