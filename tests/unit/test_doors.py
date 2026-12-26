@@ -11,7 +11,8 @@ agent's tools. Each of the promises was once kept by some of these doors and not
 * a stretch that may be on a way closed to runners or on the one beside it is said, and never
   passes (ADR 0096);
 * a place looked up by name is said to have been, with what it was taken for, and the geocoder is
-  credited (ADR 0135).
+  credited (ADR 0135);
+* a line somebody brought is taken off what they ask to avoid, by name or by area (ADR 0134).
 
 A new door goes in the table here.
 """
@@ -63,6 +64,8 @@ class _Router:
 
     name = "stub"
     asked: list[list[dict[str, Any]]] = []
+    #: How far aside its other way is, in degrees.
+    aside = 0.002
 
     def __init__(self, url: str = "", *_: Any, **__: Any) -> None:
         self.url = url
@@ -80,7 +83,7 @@ class _Router:
         self.asked.append(asked.get("avoid_polygons") or [])
         last = len(gpx.points) - 1
         beside = [
-            (p.lat + (0.002 if last // 5 <= i <= last - last // 5 else 0.0), p.lon, None)
+            (p.lat + (self.aside if last // 5 <= i <= last - last // 5 else 0.0), p.lon, None)
             for i, p in enumerate(gpx.points)
         ]
         return [Route(id="beside", points=normalize(beside), source="generated")]
@@ -351,6 +354,49 @@ def test_a_plan_is_made_with_the_profile_in_use_and_off_the_streets_it_names(
         assert _kept_off(_Router.asked), _Router.asked
     assert any("avoid 'Main Street': closed" in note for note in plan.manifest.degradation)
     assert any("run along Main Street, which you asked" in w for w in plan.warnings)
+
+
+def _repaired(house: House, door: str, by: str) -> Plan:
+    """The plan of a line along Main Street that is to stay off it, or off an area across it."""
+    out, line = house.root / "new", _line(house)
+    west, east, low, high = LON + 8 * STEP, LON + 11 * STEP, LAT - 0.0003, LAT + 0.0003
+    ring = [[west, low], [east, low], [east, high], [west, high], [west, low]]
+    area = {"type": "Polygon", "coordinates": [ring]}
+    if door == "tool":
+        asked = {"avoid_names": ["Main Street"]} if by == "name" else {"avoid_polygons": [area]}
+        house.tool("repair", gpx_path=line, date=DAY, out_dir=str(out), **asked)
+    else:
+        path = house.root / "area.json"
+        path.write_text(json.dumps(area), encoding="utf-8")
+        args = ["--avoid-name", "Main Street"] if by == "name" else ["--avoid-polygon", str(path)]
+        house.shell("repair", line, "--date", DAY, "--out", str(out), *args)
+    return Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("by", ["name", "area"])
+@pytest.mark.parametrize("door", ["shell", "tool"])
+def test_a_repair_takes_the_line_off_what_it_is_to_avoid(
+    house: House, monkeypatch: pytest.MonkeyPatch, door: str, by: str
+) -> None:
+    monkeypatch.setattr(_Router, "aside", 0.0004)  # the next street, near enough to be no gap
+    before = house.plan().route
+    plan = _repaired(house, door, by)
+    first = plan.attempts[0]
+    assert (first.scorer, first.outcome) == ("avoided", "rerouted")
+    assert len(plan.request.avoid_polygons) == (by == "area")
+    assert plan.verify is not None
+    [check] = [c for c in plan.verify.results if c.name == "off_avoided_ground"]
+    if by == "area":
+        assert check.status == "passed", check
+        clear = [p.lat for p in plan.route.points if p.cum_dist_m < 500]
+        assert set(clear) == {LAT}, "what is outside it is as it was"
+        return
+    # The whole street is the run's, its ends as well, and there is no other way to those.
+    assert check.status == "failed" and "along Main Street" in check.offenders[0]
+    [still] = [w for w in plan.warnings if w.startswith("Still on ground you asked to avoid")]
+    assert "none was found" in still
+    along = float(check.offenders[0].split(" m ")[0])
+    assert along < before.length_m / 2
 
 
 @pytest.mark.parametrize("door", REDRAWS)

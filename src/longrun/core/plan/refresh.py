@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, time
 from typing import Any
 
@@ -46,6 +46,7 @@ from longrun.core.plan.avoided import (
     GAVE_WAY_SAID,
     LOST_LOCK_SAID,
     OPENED_SAID,
+    STILL_THERE_SAID,
     THROUGH_SAID,
     along_avoided,
     marked_against,
@@ -53,6 +54,7 @@ from longrun.core.plan.avoided import (
     readings,
     said_of_drawing,
     through_areas,
+    with_avoided_check,
 )
 from longrun.core.plan.buildings import through_buildings
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
@@ -77,6 +79,7 @@ from longrun.core.plan.warnings import (
 )
 from longrun.core.plan.ways import on_its_ways, ways_for, with_way_ids
 from longrun.core.routing.avoid import READ_AS_SAID, not_near
+from longrun.core.scorers.crew_points import with_shown_drives
 from longrun.core.scorers.evidence import unanswered
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
@@ -431,7 +434,7 @@ def rescore_plan(
     A caller that means to keep the plan's own preferences puts them on the context.
 
     `router` is only ever asked about an edited line: which ways it is on, and its turns, and
-    the crew's drives where a router drew the plan. Nothing is routed, and the line stays the
+    the crew's drives where the plan had a router. Nothing is routed, and the line stays the
     one it was handed.
 
     `policy` is what a redrawn line was drawn under, for what the sheet says of the streets it
@@ -441,7 +444,7 @@ def rescore_plan(
 
     What `stored.loose` says of a chosen stretch holds until the line no longer jumps there.
     """
-    if router is not None and ctx.router is None and stored.manifest.drawn_with is not None:
+    if router is not None and ctx.router is None and stored.had_router:
         ctx.router = router
     given, stored = stored.route, with_way_ids(stored)
     if route is not None and route.points == given.points:
@@ -500,9 +503,10 @@ def rescore_plan(
     read = stored.avoid_read if policy is None else readings(policy)
     if policy is not None:
         said, notes = said_of_drawing(policy), policy.notes
+        unread = [note for note in notes if runner_must_know(note)]
         told = [text for text in told if not _of_a_name(text)]
     else:
-        of_the_line = () if edited else (COST_SAID, LONGER_SAID, SHORTER_SAID, *_HELD_SAID)
+        of_the_line = () if edited else _OF_THE_LINE
         still = (OPENED_SAID, READ_AS_SAID, *of_the_line)
         said = [w for w in stored.warnings if w.startswith(still)]
         notes = [n for n in stored.manifest.degradation if n.startswith(AVOID_SAID)]
@@ -511,6 +515,7 @@ def rescore_plan(
             # "No street near this run is called that", of one the new stretch runs along.
             on = on_the_line(line, request.avoid_names, ctx.layers)
             told = [text for text in told if not any(not_near(name) in text for name in on)]
+        unread = [text for text in told if _of_a_name(text)]
     manifest.degradation.extend([*notes, *ctx.standing.unread])
 
     ways = ways_for(stored, line, ctx, router, carrying=not wanted >= set(SCORERS))
@@ -542,6 +547,12 @@ def rescore_plan(
     )
 
     loose = still_loose(stored.loose, scored.route, ctx.layers)
+    cues = _cues(stored, scored.route, router, ctx)
+    if "crew_points" in wanted:
+        crewed = with_shown_drives(scored.results, scored.route.length_m, ctx)
+        scored = replace(scored, results=crewed)
+    checked = with_avoided_check(scored.verify, scored.route, request, ctx.layers, read, unread)
+    scored = replace(scored, verify=checked)
     built = build_plan(
         scored,
         request,
@@ -554,7 +565,7 @@ def rescore_plan(
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
         avoid_read=read,
-        cues=_cues(stored, scored.route, router, ctx),
+        cues=cues,
         warnings=[
             *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
             *made_offline(ctx, scored.results),
@@ -647,6 +658,9 @@ def rescore_plan(
 #: What a drawing says of its locks, which the next drawing says again or has no need to.
 _HELD_SAID = (GAVE_WAY_SAID, LOST_LOCK_SAID)
 
+#: What holds of a line for as long as it is that line.
+_OF_THE_LINE = (COST_SAID, LONGER_SAID, SHORTER_SAID, STILL_THERE_SAID, *_HELD_SAID)
+
 
 def checked_for_request(plan: Plan) -> Plan:
     """`plan` with the checks that read its request made again, on the line and the hours it has.
@@ -664,7 +678,10 @@ def checked_for_request(plan: Plan) -> Plan:
     if plan.verify is None:
         return plan
     again = again_for_request(plan.verify, plan.route, plan.request, plan.etas)
-    return with_failed_checks(plan.model_copy(update={"verify": again}))
+    checked = with_avoided_check(again, plan.route, plan.request, None)
+    if checked is None or all(c.number != 13 for c in checked.failures):
+        plan.warnings[:] = [t for t in plan.warnings if not t.startswith(STILL_THERE_SAID)]
+    return with_failed_checks(plan.model_copy(update={"verify": checked}))
 
 
 #: How far off the end of a lock the line may pass a point that the lock keeps it from.
@@ -709,7 +726,15 @@ def _said_of(stored: Plan, policy: RoutingPolicy, layers: LayerStore) -> Plan:
     manifest = stored.manifest.model_copy(update={"degradation": [*notes, *noted]})
     said = closed_first([*before, *said_of_drawing(policy), *told, *kept])
     tried = marked_against(stored.attempts, stored.route, stored.request, layers, read)
-    changed = {"warnings": said, "manifest": manifest, "avoid_read": read, "attempts": tried}
+    unread = [note for note in policy.notes if runner_must_know(note)]
+    verify = with_avoided_check(stored.verify, stored.route, stored.request, layers, read, unread)
+    changed = {
+        "warnings": said,
+        "manifest": manifest,
+        "avoid_read": read,
+        "attempts": tried,
+        "verify": verify,
+    }
     return stored.model_copy(update=changed)
 
 

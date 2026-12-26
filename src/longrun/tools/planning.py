@@ -60,14 +60,6 @@ def register(server: Any, settings: ToolSettings) -> None:
         minutes: float | None = None,
     ) -> dict[str, Any]:
         """`overrides` are for this plan only. Nothing here changes the runner's profile."""
-        from longrun.core.routing.avoid import area_from_polygon
-
-        areas = []
-        for index, polygon in enumerate(avoid_polygons or []):
-            area, refusal = area_from_polygon(polygon, area_id=f"avoid-{index}")
-            if area is None:
-                return {"checked": False, "reason": refusal}
-            areas.append(area)
         fields = {
             "from": start,
             "to": end,
@@ -82,7 +74,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "arrive_by": arrive_by,
             "total_budget": total_budget,
             "avoid_names": avoid_names,
-            "avoid_polygons": areas,
+            "avoid_polygons": avoid_polygons,
             "overrides": overrides,
             "utc_offset_hours": utc_offset_hours,
         }
@@ -107,6 +99,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         target_km: str | None = None,
         locks: list[str] | None = None,
         avoid_names: list[str] | None = None,
+        avoid_polygons: list[dict[str, Any]] | None = None,
         overrides: dict[str, Any] | None = None,
         forget: list[str] | None = None,
         utc_offset_hours: float | None = None,
@@ -119,7 +112,9 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         `gpx_path` may be a stored plan.json: its locks, via points and limits still hold, and
         `date` is then optional. That is how a `lock_segment` takes effect. A `pin_waypoint` off
-        the line only fails check 11 here: `longrun edit reroute` draws a line through it.
+        the line only fails check 11 here: `longrun edit reroute` draws a line through it where
+        the plan has a start and an end, and `longrun edit choose` puts one into a runner's own.
+        The line is taken off `avoid_names` and `avoid_polygons` where there is a way round.
         `forget` names fields of that plan which no longer hold, such as `overrides`.
         """
         fields = {
@@ -132,6 +127,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "target_km": target_km,
             "locked": locks,
             "avoid_names": avoid_names,
+            "avoid_polygons": avoid_polygons,
             "overrides": overrides,
             "utc_offset_hours": utc_offset_hours,
         }
@@ -192,6 +188,7 @@ def _run(
     from longrun.core.data.cache import CacheMiss
     from longrun.core.models.context import BudgetExceeded
     from longrun.core.preferences.remarks import profile_in_use
+    from longrun.core.routing.avoid import area_from_polygon
     from longrun.core.routing.base import RoutingError
     from longrun.planning import (
         BadRequest,
@@ -205,6 +202,13 @@ def _run(
     )
     from longrun.runtime import runners_cache
 
+    areas = []
+    for index, polygon in enumerate(fields.get("avoid_polygons") or []):
+        area, refusal = area_from_polygon(polygon, area_id=f"avoid-{index}")
+        if area is None:
+            return {"checked": False, "reason": refusal}
+        areas.append(area)
+    fields = {**fields, "avoid_polygons": areas}
     where = Where(
         root=settings.root,
         offline=settings.offline,

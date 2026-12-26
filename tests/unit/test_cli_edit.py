@@ -208,6 +208,41 @@ def test_what_to_do_after_a_point_or_an_area_is_something_that_works_on_that_pla
         assert f"longrun edit reroute {plan_file}" in said
 
 
+def test_a_point_the_line_misses_is_told_what_will_put_it_on(
+    plan_file: Path, tmp_path: Path
+) -> None:
+    """Check 11 sent a supplied line to `edit reroute`, which refuses every one (ADR 0134)."""
+    lat = BASE_LAT + 0.002
+
+    def passes() -> Any:
+        verify = _plan(plan_file).verify
+        assert verify is not None
+        [check] = [c for c in verify.results if c.name == "passes_through"]
+        return check
+
+    _run("via", str(plan_file), "--at", f"{lat},{BASE_LON + 5 * STEP_DEG}")
+    assert passes().status == "failed"
+    assert "longrun edit choose" in passes().detail and "edit reroute" not in passes().detail
+
+    # And that does it: a line from the run, by the point and back to the run.
+    points = _plan(plan_file).route.points
+    a, b = points[3], points[7]
+    way = [(a.lat, a.lon, None), (lat, BASE_LON + 5 * STEP_DEG, None), (b.lat, b.lon, None)]
+    gpx_write(Route(id="by", points=normalize(way)), tmp_path / "by.gpx")
+    ends = ("--from-m", str(a.cum_dist_m), "--to-m", str(b.cum_dist_m))
+    _run("choose", str(plan_file), *ends, "--alternative", str(tmp_path / "by.gpx"))
+    assert passes().status == "passed"
+
+
+def test_a_drawn_line_that_misses_a_point_is_told_to_draw_it_again(plan_file: Path) -> None:
+    _with_ends(plan_file)
+    _run("via", str(plan_file), "--at", f"{BASE_LAT + 0.002},{BASE_LON + 5 * STEP_DEG}")
+    verify = _plan(plan_file).verify
+    assert verify is not None
+    [check] = [c for c in verify.results if c.name == "passes_through"]
+    assert "longrun edit reroute" in (check.detail or "")
+
+
 def test_vias_are_kept_in_route_order_however_they_arrive(plan_file: Path) -> None:
     _run("via", str(plan_file), "--at", f"{BASE_LAT},{BASE_LON + 15 * STEP_DEG}")
     _run("via", str(plan_file), "--at", f"{BASE_LAT},{BASE_LON + 5 * STEP_DEG}")

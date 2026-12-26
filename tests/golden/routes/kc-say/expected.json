@@ -1508,6 +1508,12 @@
       "number": 12,
       "offenders": 0,
       "status": "skipped"
+    },
+    {
+      "name": "off_avoided_ground",
+      "number": 13,
+      "offenders": 0,
+      "status": "passed"
     }
   ],
   "waypoints": {

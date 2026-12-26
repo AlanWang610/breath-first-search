@@ -52,8 +52,9 @@ class CheckResult(BaseModel):
 
 
 class VerifyReport(BaseModel):
-    """The outcome of scope 7.9's ten checks, of the eleventh when places were asked for, and of
-    the twelfth, on weather warnings, when hazards were scored."""
+    """The outcome of scope 7.9's ten checks, of the eleventh when places were asked for, of the
+    twelfth, on weather warnings, when hazards were scored, and of the thirteenth when there was
+    something to avoid."""
 
     results: list[CheckResult] = Field(default_factory=list)
 

@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.geo.follow import Track
 from longrun.core.geo.gpx import haversine_m, joined, off_line_m
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
-from longrun.core.models.request import LockedRange, LockSource, PlanRequest
+from longrun.core.models.request import TOUCH_M, LockedRange, LockSource, PlanRequest
 from longrun.core.plan.jumps import after_edit
 from longrun.core.routing.base import NoRouteError
 
@@ -640,6 +640,20 @@ def rejoin(
     return line, start_m, end_m
 
 
+def with_points_at(route: Route, *metres: float) -> tuple[Route, list[int]]:
+    """`route` with a point at each of these distances, and which they are. Points can be hundreds
+    of metres apart, and a line that leaves at the one before has left somewhere else."""
+    points = list(route.points)
+    for at_m in metres:
+        if all(abs(p.cum_dist_m - at_m) > TOUCH_M for p in points):
+            after = next(i for i, p in enumerate(points) if p.cum_dist_m > at_m)
+            points.insert(after, _at(points, at_m))
+    found = [
+        min(range(len(points)), key=lambda i: abs(points[i].cum_dist_m - at_m)) for at_m in metres
+    ]
+    return route.model_copy(update={"points": points}), found
+
+
 def _at(points: Sequence[RoutePoint], at_m: float) -> RoutePoint:
     """The place that far along a line, on the way the line is on there."""
     last = max((i for i, p in enumerate(points) if p.cum_dist_m <= at_m), default=0)
@@ -873,4 +887,5 @@ __all__ = [
     "splice",
     "unlock_range",
     "with_chosen",
+    "with_points_at",
 ]

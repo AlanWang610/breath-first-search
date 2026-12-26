@@ -85,8 +85,8 @@ def open_context(
 
     `standing` is read from beside the profile unless it is given.
 
-    `drawn` says a router drew this line, as a stored plan's `drawn_with` does. It is then on
-    the context again, so a refresh keeps the crew's driving times the plan was made with.
+    `drawn` says a router was asked for this plan (`Plan.had_router`). It is then on the
+    context again, so a refresh keeps the crew's driving times the plan was made with.
     """
     standing = load_standing() if standing is None else standing
     # Precedence: an explicit path, then LONGRUN_CACHE_DIR, then in-memory. A golden route

@@ -1,5 +1,5 @@
 """The ten `gpx_verify` checks (scope 7.9), one for the points a runner asked to pass, and one
-for the weather warnings that are hard (ADR 0011).
+for the weather warnings that are hard (ADR 0011), and one for what they asked to avoid (ADR 0134).
 
 Each returns structured offenders rather than a boolean, because scope 8.1 step 9 sends a
 failure back to rerouting with the failing segment — a bare False would leave the loop
@@ -513,10 +513,15 @@ def check_11_passes_through(route: Route, request: PlanRequest) -> CheckResult |
         return None
     # Said of a point added since, and not of an end: those are where the supplied line has them.
     kept = request.mode == "repair" and any("misses via" in said for said in offenders)
-    how = (
-        "a repair keeps to the line it was given, and `longrun edit reroute` draws one through "
-        "the point where a way goes there"
-    )
+    how = "a repair keeps to the line it was given, and "
+    if request.start is not None and request.end is not None:
+        how += "`longrun edit reroute` draws one through the point where a way goes there"
+    else:
+        # A runner's own GPX has no ends to route between, and a redraw refuses it.
+        how += (
+            "`longrun edit choose` puts a line you give it in place of the stretch beside the "
+            "point: `longrun plan` from the line, `--via` the point and back to the line draws one"
+        )
     return _result(11, "passes_through", offenders, how if kept else None)
 
 
@@ -532,6 +537,20 @@ def check_12_no_weather_warning(warnings: list[str], unheard: str | None) -> Che
     if unheard:
         return _skip(12, "no_weather_warning", unheard)
     return _result(12, "no_weather_warning", [])
+
+
+def check_13_off_avoided_ground(found: list[str], unread: str | None) -> CheckResult:
+    """The line is off the ways and areas it was asked to stay off (scope 6.4, ADR 0134).
+
+    Not one of scope 7.9's ten. Scope 6.4 has a place to pass and a place to avoid in one list of
+    hard constraints, and check 11 fails for the first. `unread` is why a name could not be looked
+    for, which clears nothing.
+    """
+    if found:
+        return _result(13, "off_avoided_ground", found)
+    if unread:
+        return _skip(13, "off_avoided_ground", unread)
+    return _result(13, "off_avoided_ground", [])
 
 
 def _inside_any(point: LatLon, areas: list[dict[str, Any]]) -> bool:

@@ -234,7 +234,7 @@ def refresh(
         cache_path=settings.cache_path,
         utc_offset=stored.request.utc_offset_hours,
         start_window=stored.request.start_window,
-        drawn=stored.manifest.drawn_with is not None,
+        drawn=stored.had_router,
         latency_budget_s=RESCORE_LATENCY_BUDGET_S,
     ) as ctx:
         refreshed = rescore_plan(

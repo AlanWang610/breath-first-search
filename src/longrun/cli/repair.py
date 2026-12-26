@@ -17,7 +17,7 @@ import sys
 from collections.abc import Collection
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import typer
 
@@ -32,6 +32,7 @@ from longrun.core.plan.warnings import closed_first, do_not_run, kept_line
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
+from longrun.core.routing.avoid import area_from_polygon
 from longrun.planning import (
     DEFAULT_START,
     BadRequest,
@@ -87,7 +88,15 @@ def repair(
         [], "--lock", help="Stretch never to reroute, START-END in metres. Repeatable."
     ),
     avoid_name: list[str] = typer.Option(
-        [], "--avoid-name", help="A way or place no reroute may use, by name. Repeatable."
+        [],
+        "--avoid-name",
+        help="A way or place to keep off, by name: the line is taken off it where there is a way "
+        "round. Repeatable.",
+    ),
+    avoid_polygon: list[Path] = typer.Option(
+        [],
+        "--avoid-polygon",
+        help="A GeoJSON file with an area to keep out of, as for `plan`. Repeatable.",
     ),
     overrides: list[str] = typer.Option(
         [], "--set", help="A preference for this run only, key=value, e.g. sun.hot=-1. Repeatable."
@@ -157,6 +166,7 @@ def repair(
                 "target_km": target_km,
                 "tolerance_pct": tolerance_pct,
                 "avoid_names": avoid_name,
+                "avoid_polygons": avoid_areas(avoid_polygon),
                 "overrides": parse_overrides(overrides),
                 "locked": lock,
                 "utc_offset_hours": utc_offset,
@@ -252,6 +262,35 @@ def write_outputs(outcome: LoopOutcome, out: Path | None, *, rounds: int) -> Pla
     return plan
 
 
+def avoid_areas(paths: list[Path]) -> list[dict[str, Any]]:
+    """Each `--avoid-polygon` file as an area the router will not enter (scope 6.4).
+
+    Rounded at `AREA_PRECISION` and size-checked here, before anything is routed, for the
+    reasons `avoid.area_from_polygon` gives: an unrounded coordinate poisons the routing
+    cache key (M5.13), and an over-cap area closes the parallel streets a detour was going
+    to use.
+
+    An over-cap or unreadable polygon **stops the plan** rather than being dropped with a
+    note, and that is the one place this differs from `avoid_names`. A name that will not
+    geocode is a note because the runner gave prose and prose is ambiguous; a polygon is a
+    shape they drew, there is nothing to be uncertain about, and routing through it after
+    they asked otherwise is the outcome scope 6.4 rules out.
+    """
+    out: list[dict[str, Any]] = []
+    for index, path in enumerate(paths):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            typer.echo(f"error: could not read {path}: {exc}", err=True)
+            raise typer.Exit(code=2) from exc
+        area, refusal = area_from_polygon(raw, area_id=f"avoid-{index}")
+        if area is None:
+            typer.echo(f"error: {path}: {refusal}", err=True)
+            raise typer.Exit(code=2)
+        out.append(area)
+    return out
+
+
 def load_snapshot(path: Path | None) -> SnapshotPins:
     """Read the data-snapshot pins, or return empty ones.
 
@@ -286,4 +325,4 @@ def register(app: typer.Typer) -> None:
     app.command("repair")(repair)
 
 
-__all__ = ["load_snapshot", "register", "repair", "write_outputs"]
+__all__ = ["avoid_areas", "load_snapshot", "register", "repair", "write_outputs"]

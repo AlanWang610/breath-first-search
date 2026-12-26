@@ -22,6 +22,7 @@ import pytest
 from typer.testing import CliRunner
 
 from longrun.cli.main import app
+from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import gpx_write, haversine_m, normalize
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.plan import Plan
@@ -531,11 +532,9 @@ def _drives(plan: Plan) -> tuple[list[float | None], bool]:
     return [m.get("drive_min") for m in meets][1:], asked
 
 
-@pytest.mark.parametrize("door", ["shell", "mcp", "chat", "slider", "edit"])
-def test_a_drawn_plan_keeps_its_crews_drives_through_every_re_score(
-    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, door: str
-) -> None:
-    """Only the planner's own pass had a router, so the first refresh lost every driving time."""
+def _driving(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A router that has a car's time for each leg as well: four minutes."""
+    drawn_as = Engine.paths
 
     def driving(self: Engine, body: dict[str, Any], waypoints: list[LatLon]) -> list[Any]:
         (path,) = drawn_as(self, body, waypoints)
@@ -547,8 +546,88 @@ def test_a_drawn_plan_keeps_its_crews_drives_through_every_re_score(
             }
         return [path]
 
-    drawn_as = Engine.paths
     monkeypatch.setattr(Engine, "paths", driving)
+
+
+@pytest.mark.parametrize("door", ["shell", "mcp"])
+@pytest.mark.parametrize("line", ["gpx", "plan"])
+def test_a_repair_has_its_crews_drives_from_the_router_it_reroutes_on(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line: str, door: str
+) -> None:
+    """The loop asked the region's router for its detours and told the crew there was none: a drawn
+    plan lost its Drive column to `repair plan.json` (ADR 0134)."""
+    _driving(monkeypatch)
+    monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
+    _car_parks(tmp_path / "empty")
+    plan, _ = _plan(tmp_path, "--from", FERRY, "--to", PARK, "--start", "08:00", "--rounds", "0")
+    assert plan is not None
+    given = tmp_path / "out" / ("course.gpx" if line == "gpx" else "plan.json")
+    out = tmp_path / "again"
+    if door == "shell":
+        args = ["repair", str(given), "--date", DAY, "--rounds", "1", "--out", str(out)]
+        said = runner.invoke(app, [*args, "--fixtures", str(tmp_path / "empty")])
+        assert said.exit_code == 0, said.output
+    else:
+        pytest.importorskip("mcp.server.mcpserver", reason="the `tools` extra is not installed")
+        from longrun.tools.server import build_server
+
+        tools = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}
+        made = tools["repair"](gpx_path=str(given), date=DAY, out_dir=str(out), rounds=1)
+        assert made["checked"], made
+    again = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    assert _drives(again) == ([4.0, 4.0], True)
+    assert "| Drive |" in render_markdown(again)
+
+
+def test_a_plan_with_more_meet_points_than_a_table_shows_has_its_drives(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table is thinned past twelve, and dropped the column: a drive is from the point before,
+    which it may not show (ADR 0134)."""
+    import geopandas
+    from shapely.geometry import Point
+
+    _driving(monkeypatch)
+    root = tmp_path / "empty"
+    root.mkdir(exist_ok=True)
+    at = [Point(-122.4000 + i * 0.0114, 37.7000) for i in range(18)]
+    frame = geopandas.GeoDataFrame({"kind": ["parking"] * 18}, geometry=at, crs="EPSG:4326")
+    frame.to_file(root / "amenities.gpkg", driver="GPKG")
+    ends = ["--from", "37.7000,-122.4000", "--to", "37.7000,-122.2062"]
+    plan, _ = _plan(tmp_path, *ends, "--start", "08:00", "--rounds", "0")
+    assert plan is not None and len(_drives(plan)[0]) + 1 > 12
+
+    sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    table = sheet[sheet.index("meet point(s)**") :].split("## ")[0]
+    rows = [row for row in table.splitlines() if row.startswith("| ") and "unnamed" in row]
+    assert 1 < len(rows) <= 12
+    assert all("| 4 min |" in row for row in rows[1:]), "asked for, and not a sum of the legs"
+    assert "Drive is from the row above" in table
+
+
+def test_the_crew_tool_asks_the_router_of_the_region(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.tools.base import ToolSettings, score_with
+
+    _driving(monkeypatch)
+    monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
+    _car_parks(tmp_path / "empty")
+    plan, _ = _plan(tmp_path, "--from", FERRY, "--to", PARK, "--rounds", "0")
+    line = str(tmp_path / "out" / "course.gpx")
+    settings = ToolSettings(root=tmp_path / "empty")
+    answer = score_with(settings, "crew_points", line, DAY, "08:00")
+    meets = [m["values"] for m in answer["measurements"] if m["segment_id"].startswith("meet#")]
+    assert [m.get("drive_min") for m in meets] == [None, 4.0, 4.0]
+
+
+@pytest.mark.parametrize("door", ["shell", "mcp", "chat", "slider", "edit"])
+def test_a_drawn_plan_keeps_its_crews_drives_through_every_re_score(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, door: str
+) -> None:
+    """Only the planner's own pass had a router, so the first refresh lost every driving time."""
+
+    _driving(monkeypatch)
     monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
     _car_parks(tmp_path / "empty")
     plan, _ = _plan(tmp_path, "--from", FERRY, "--to", PARK, "--start", "08:00", "--rounds", "0")

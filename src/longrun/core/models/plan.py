@@ -470,6 +470,15 @@ class Plan(BaseModel):
         return "complete" if value == "needs_input" else value
 
     @property
+    def had_router(self) -> bool:
+        """Whether a router drew this plan or was asked for its crew's drives, so that a refresh
+        may ask one again. A line that was only scored asks none, whichever happens to run."""
+        crew = self.result("crew_points")
+        return self.manifest.drawn_with is not None or (
+            crew is not None and any("drive_min" in m.values for m in crew.measurements)
+        )
+
+    @property
     def signals_to_cross_at(self) -> list[PlanWaypoint]:
         """The signals this plan counts on for the roads its line follows (ADR 0002). Every
         format a runner is handed says where they are, or the crossing is not at a signal."""

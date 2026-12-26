@@ -32,10 +32,6 @@ from longrun.core.verify.checks import gap_indices
 
 WORST_N = 5
 
-#: Meet points shown in the crew table before it is thinned by spacing. One golden route
-#: reports 201 of them, and a table of all 201 is a table nobody reads.
-MEET_ROWS = 12
-
 #: A stretch without one carrier's signal shorter than this is not named.
 PHONE_GAP_KM = 1.0
 
@@ -642,7 +638,7 @@ def _tried_head(each: Attempt) -> str:
     )
     why = f" for `{each.reason_code}` ({each.scorer})" if each.reason_code else ""
     ended = _OUTCOMES[each.outcome]
-    if each.scorer == "gpx_verify" and each.outcome == "kept":
+    if each.scorer in ("gpx_verify", "avoided") and each.outcome == "kept":
         ended = "kept the line; no alternative passed every check it has to"
     return f"{where}{why}: {ended}"
 
@@ -1390,7 +1386,12 @@ def _logistics_section(plan: Plan) -> list[str]:
     `SegmentMeasurement.values` would move `measurements_sha256` on seven routes for a value
     that is derivable right here.
     """
-    from longrun.core.scorers.crew_points import MEET_PREFIX
+    from longrun.core.scorers.crew_points import (
+        MEET_PREFIX,
+        SHOWN_DRIVE_FROM,
+        SHOWN_DRIVE_MIN,
+        shown_of,
+    )
 
     out = [
         "## Getting out, and being met",
@@ -1437,29 +1438,26 @@ def _logistics_section(plan: Plan) -> list[str]:
         out += ["No road-accessible parking was found near this route.", ""]
         return out
 
-    # Thinned rather than truncated, for the same reason the device cap is: one golden route
-    # reports 201 meet points, and a table of all 201 is a table nobody reads.
-    shown = meets
-    if len(meets) > MEET_ROWS:
-        spacing = plan.route.length_m / MEET_ROWS if plan.route.length_m else 0.0
-        shown, last = [], -spacing - 1.0
-        for meet in meets:
-            at = meet.values.get("cum_dist_m")
-            if isinstance(at, int | float) and float(at) - last >= spacing:
-                shown.append(meet)
-                last = float(at)
+    shown = shown_of(crew, plan.route.length_m)
+    thinned = len(shown) < len(meets)
+    # From the row above it, whichever that is: where some points are not shown it was asked for
+    # apart, since the drives past every one of them add up to more (ADR 0134).
+    drives: dict[str, float] = {}
+    for before, meet in zip([None, *shown], shown, strict=False):
+        minutes = meet.values.get(SHOWN_DRIVE_MIN if thinned else "drive_min")
+        after_row = before is not None and (
+            not thinned or meet.values.get(SHOWN_DRIVE_FROM) == before.segment_id
+        )
+        if after_row and isinstance(minutes, int | float):
+            drives[meet.segment_id] = float(minutes)
+    driven = bool(drives)
 
-    # Between *consecutive* meet points, so a thinned table could not add its rows up: the
-    # drive is shown only when every point is.
-    driven = len(shown) == len(meets) and any("drive_min" in m.values for m in meets)
-
-    def _drive(values: Any) -> str:
-        minutes = values.get("drive_min")
-        return " - |" if minutes is None else f" {float(minutes):.0f} min |"
+    def _drive(meet: Any) -> str:
+        minutes = drives.get(meet.segment_id)
+        return " - |" if minutes is None else f" {minutes:.0f} min |"
 
     out += [
-        f"**{len(meets)} meet point(s)**"
-        + (f", {len(shown)} shown:" if len(shown) < len(meets) else ":"),
+        f"**{len(meets)} meet point(s)**" + (f", {len(shown)} shown:" if thinned else ":"),
         "",
         f"| km | Runner ETA |{' Drive |' if driven else ''} Off route | To a road | Name |",
         f"|---|---|{'---|' if driven else ''}---|---|---|",
@@ -1474,13 +1472,14 @@ def _logistics_section(plan: Plan) -> list[str]:
         at = values.get("cum_dist_m")
         km = f"{float(at) / 1000:.1f}" if isinstance(at, int | float) else "-"
         out.append(
-            f"| {km} | {values.get('runner_eta') or '-'} |{_drive(values) if driven else ''}"
+            f"| {km} | {values.get('runner_eta') or '-'} |{_drive(meet) if driven else ''}"
             f" {_metres('offset_m')} | "
             f"{_metres('road_m')} | {values.get('name') or '-'} |"
         )
-    if len(shown) < len(meets):
+    if thinned:
         out += ["", f"The other {len(meets) - len(shown)} are in `plan.json`."]
     if driven:
-        out += ["", "Drive is from the meet point before, with no traffic."]
+        before_it = "row above" if thinned else "meet point before"
+        out += ["", f"Drive is from the {before_it}, with no traffic."]
     out.append("")
     return out

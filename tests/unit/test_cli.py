@@ -651,9 +651,9 @@ def test_plan_takes_the_same_two_must_avoids_the_api_does() -> None:
 def test_an_avoid_polygon_is_rounded_before_anything_is_routed(tmp_path: Path) -> None:
     """M5.13: an avoid area travels inside `custom_model` and `CachedRouter` hashes that
     into its key, so this happens before the router is opened rather than after."""
-    from longrun.cli.plan import _avoid_areas
+    from longrun.cli.repair import avoid_areas
 
-    areas = _avoid_areas([_square(tmp_path / "small.json", 0.002)])
+    areas = avoid_areas([_square(tmp_path / "small.json", 0.002)])
 
     assert len(areas) == 1
     ring = areas[0]["geometry"]["coordinates"][0]
@@ -663,7 +663,7 @@ def test_an_avoid_polygon_is_rounded_before_anything_is_routed(tmp_path: Path) -
 def test_an_over_cap_avoid_polygon_stops_the_plan_by_name_with_its_size(tmp_path: Path) -> None:
     """A polygon is a shape the runner drew: there is nothing to be uncertain about, so it
     stops the plan rather than becoming a note. A name that will not geocode is a note,
-    because prose is ambiguous - that asymmetry is deliberate and `_avoid_areas` says so.
+    because prose is ambiguous - that asymmetry is deliberate and `avoid_areas` says so.
 
     It also exits before the router is reached, which is what makes this testable at all
     in a suite that must not open a socket."""

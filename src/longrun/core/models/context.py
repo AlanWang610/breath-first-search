@@ -383,9 +383,9 @@ class ScorerContext:
     #: What the whole map said of a name to avoid that nothing near the run has, by the name and the
     #: run's points. It takes seconds, and a plan looks its names up each time it is drawn.
     names_asked: dict[Any, Any] = field(default_factory=dict)
-    #: The router a plan was drawn with, for `crew_points`' drive times (scope 7.7). `None` in
-    #: repair mode unless `LONGRUN_GRAPHHOPPER_URL` names one: a supplied line needs none. A
-    #: stored plan that a router drew has it back on every refresh and edit.
+    #: The router that drew a plan or improves one, for `crew_points`' drive times (scope 7.7).
+    #: `None` for a line that is only scored, unless `LONGRUN_GRAPHHOPPER_URL` names one. A
+    #: stored plan that had one has it back on every refresh and edit.
     router: Any = None
     #: Skylines kept between plans (`core.geo.skylines`). `None` in a replay, which may not
     #: depend on what this machine has worked out before, and where nothing is kept on disk.
