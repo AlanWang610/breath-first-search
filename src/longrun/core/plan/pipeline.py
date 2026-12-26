@@ -25,6 +25,7 @@ from longrun.core.data.cache import CacheMiss
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.frames import frame_tags
 from longrun.core.geo.dem import elevation_profile, sample_elevation
+from longrun.core.geo.followed import follow_a_way
 from longrun.core.geo.matching import assign_way_ids
 from longrun.core.geo.segments import corridor, segment_route
 from longrun.core.models.context import Budget, ScorerContext
@@ -50,7 +51,7 @@ from longrun.core.plan.warnings import (
     told_apart,
 )
 from longrun.core.scorers.registry import run_scorers
-from longrun.core.verify.checks import MAX_SNAP_DISTANCE_M, gap_indices
+from longrun.core.verify.checks import gap_indices
 from longrun.core.verify.runner import gpx_verify
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -494,7 +495,7 @@ def walkable_distances(route: Route, ctx: ScorerContext, match: Any) -> list[flo
     return list(allowed.distances_m)
 
 
-#: How closely a gap is looked at before its two ends are taken to be on one road.
+#: How far apart the points are that are put in a gap that is a straight road.
 FILL_EVERY_M = 25.0
 
 
@@ -504,36 +505,28 @@ def filled_along_roads(route: Route, ctx: ScorerContext) -> Route:
     A line drawn by hand, or saved by its turns, has nothing between one corner and the next.
     Check 3 counted 40 gaps in one along the streets of Kansas City, and four rounds went to
     joining what was never parted. No metre of the line moves: the new points are on it. A gap
-    whose straight line is not beside a way all along stays the gap it is. Whether a runner may
-    be on that way is for checks 2 and 5.
+    stays the gap it is unless its straight line runs along one way, or ways that meet, from end to
+    end (`follow_a_way`): 15 m from whatever way is nearest was true of lines through buildings
+    (ADR 0124). Whether a runner may be on that way is for checks 2 and 5.
     """
-    gaps = set(gap_indices(route))
+    gaps = gap_indices(route)
     if not gaps:
         return route
-    whole: list[RoutePoint] = []
-    new: dict[int, range] = {}
-    for index, point in enumerate(route.points):
-        if index in gaps:
-            before = route.points[index - 1]
-            steps = max(2, math.ceil((point.cum_dist_m - before.cum_dist_m) / FILL_EVERY_M))
-            new[index] = range(len(whole), len(whole) + steps - 1)
-            whole += [_between(before, point, step / steps) for step in range(1, steps)]
-        whole.append(point)
-    full = route.model_copy(update={"points": whole})
     try:
-        ways = ctx.layers.ways_in_corridor(corridor(full))
+        ways = ctx.layers.ways_in_corridor(corridor(route))
     except (LayerNotFound, FileNotFoundError):
         return route
-    away = assign_way_ids(full, ways).distances_m
-    drop = {
-        at
-        for between in new.values()
-        if any(away[at] > MAX_SNAP_DISTANCE_M for at in between)
-        for at in between
-    }
-    if len(drop) == len(whole) - len(route.points):
+    roads = {at for at, is_one in zip(gaps, follow_a_way(route, gaps, ways), strict=True) if is_one}
+    if not roads:
         return route
-    return full.model_copy(update={"points": [p for i, p in enumerate(whole) if i not in drop]})
+    whole: list[RoutePoint] = []
+    for index, point in enumerate(route.points):
+        if index in roads:
+            before = route.points[index - 1]
+            steps = max(2, math.ceil((point.cum_dist_m - before.cum_dist_m) / FILL_EVERY_M))
+            whole += [_between(before, point, step / steps) for step in range(1, steps)]
+        whole.append(point)
+    return route.model_copy(update={"points": whole})
 
 
 def _between(a: RoutePoint, b: RoutePoint, share: float) -> RoutePoint:

@@ -1,6 +1,7 @@
 # 0117 — What a runner must know is a warning, and a misspelled street is read as the one it can only be
 
 Status: **accepted**, 2026-12-25. Follows [ADR 0067](0067-the-first-real-plan-and-a-loop-that-never-asked.md).
+Amended by [ADR 0124](0124-a-line-follows-a-road-or-it-is-a-gap.md).
 
 ## Context
 
@@ -29,8 +30,9 @@ was not looked at.
 
 **A stretch that does not reach the line is a warning,** wherever it was chosen. Only `longrun edit
 choose` looked, so the map and a chat client could store a line with 3.5 km through houses. It says how
-far and where, and which metres to replace. It stays until the line is edited again. A gap over 100 m
-fails check 3 for as long as it is there.
+far and where, and which metres to replace. It stays while the line still has that jump, through every
+edit elsewhere (ADR 0124); it stayed only until the next edit. A gap over 100 m fails check 3 for as long
+as it is there, unless its straight line runs along a road.
 
 **A failed check is a warning,** by what the check is for and where it failed. It comes after closed
 ground and unread heat and before the rest. Closed ground is said once, by "DO NOT RUN" with the places,
@@ -41,7 +43,8 @@ of such a town nothing was said.
 
 **A name is read as another only when it can be no other.** All of these have to hold:
 
-* no street on the whole map of the region has the name, by the comparison an avoid is made with;
+* no street on the whole map of the region has the name, by the comparison an avoid is made with, nor
+  has it as another name (`alt_name`, `name_1`, `old_name`, `official_name`);
 * one name on the ground of the run is near it, and only one;
 * one word of it is wrong, of five letters or more with the first letter right, by one letter (two
   in a word of eight or more).
@@ -49,7 +52,10 @@ of such a town nothing was said.
 A number, a compass point and the kind of street are never read as another: 63rd Street is not 62nd
 Street spelled wrong. The plan is made without asking (ADR 0067), and its warnings give both the name
 that was typed and the one it was read as. For any other name the warning gives the three nearest,
-and says so where the map has a street of that name further off.
+and says so where the map has a street of that name further off, or which street has it as another name.
+Such a street is not closed: "Howard Street" was the name of South Van Ness Avenue, and is that of another.
+A name with no letter or number to search by is said to be that. It answered to every way of the region,
+which took a minute.
 
 The first version looked only near the run and allowed two letters over the whole name. Woodland Avenue,
 nine kilometres off, was read as Woodend Avenue, and a street nobody had named was closed. Pine is

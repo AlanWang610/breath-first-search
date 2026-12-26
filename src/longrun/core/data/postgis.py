@@ -36,7 +36,7 @@ import shapely
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.frames import TAGS_COLUMN
-from longrun.core.data.street_names import sql_folded
+from longrun.core.data.street_names import OTHER_NAMES, sql_folded
 from longrun.core.geo.segments import corridor_polygon
 from longrun.core.routing.lts import (
     AADT_CONFLATED_COLUMN,
@@ -188,10 +188,13 @@ class PostGISLayerStore:
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._intersecting("ways", corridor_polygon(corridor).wkt)
 
-    def ways_named(self, corridor: Corridor, words: Sequence[Sequence[str]]) -> GeoDataFrame:
+    def ways_named(
+        self, corridor: Corridor, words: Sequence[Sequence[str]], *, others: bool = False
+    ) -> GeoDataFrame:
         """The corridor's ways whose name or ref has one of each of `words` in it somewhere."""
         table = self._require_table("ways")
-        said, folds = sql_folded("concat_ws(' ', tags->>'name', tags->>'ref')")
+        keys = ("name", "ref", *(OTHER_NAMES if others else ()))
+        said, folds = sql_folded(f"concat_ws(' ', {', '.join(f"tags->>'{key}'" for key in keys)})")
         # A name is folded once however many words it is held against.
         having = " AND ".join(
             "(" + " OR ".join(["strpos(said, %s) > 0"] * len(either)) + ")" for either in words

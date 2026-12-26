@@ -55,6 +55,7 @@ from longrun.core.plan.avoided import (
     readings,
     said_of_drawing,
 )
+from longrun.core.plan.buildings import through_buildings
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.edits import distance_along, rejoin
 from longrun.core.plan.lengths import (
@@ -2183,6 +2184,7 @@ def _finish(
             *made_offline(ctx),
             *along_avoided(scored.route, request.avoid_names, ctx.layers, readings(pad.policy)),
             *said_of_drawing(pad.policy),
+            *through_buildings(scored.route, ctx.layers),
             *lengths,
         ],
     )

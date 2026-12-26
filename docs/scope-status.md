@@ -233,7 +233,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.8 `place_notes` | met | a note on a way near BOS reached the next re-score, and a refresh by any door: `test_refresh_settings.py` |
 | 7.8 `export` GPX, FIT, TCX | met | CLI, MCP, API: all written, FIT read back with `fitdecode` |
 | 7.9 `gpx_read`, `gpx_write` | met | MCP |
-| 7.9 `gpx_verify` | met | MCP; its checks follow |
+| 7.9 `gpx_verify` | met | MCP; its checks follow. Beside them it says where a line goes through buildings, which no check looks at (ADR 0124) |
 | 1 valid, 2 near a way, 3 no gaps | met | BOS passes |
 | 4 heights agree with the ground | met | LIVE: passes in all twelve |
 | 5 nothing illegal | met | BOS passes, and its bare GPX now does too. A supplied line that may be on such a way or beside it is skipped, with the places named (ADR 0096) |

@@ -13,10 +13,12 @@ from typing import Any
 
 import geopandas as gpd
 import pytest
-from shapely.geometry import LineString
+from shapely.geometry import LineString, box
 
+from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.matching import DEFAULT_TOLERANCE_M, assign_way_ids
 from longrun.core.models.geometry import Route, RoutePoint
+from longrun.core.plan.buildings import through_buildings
 from longrun.core.plan.pipeline import filled_along_roads, walkable_distances
 from longrun.core.verify.checks import check_2_on_network, check_3_no_gaps
 
@@ -220,3 +222,114 @@ def test_a_gap_across_blocks_is_still_a_gap() -> None:
     [left] = check_3_no_gaps(filled).offenders
     assert left.endswith(f"between points {len(filled.points) - 2} and {len(filled.points) - 1}")
     assert filled_along_roads(filled, ctx) is filled, "and it is looked at once"
+
+
+#: Metres north and east of the start of the lines above.
+UP, EAST = 1 / 110_990, 1 / 88_000
+
+
+def _town(*ways: list[tuple[float, float]]) -> Any:
+    """A context whose map is these ways, each its corners in metres east and north."""
+    frame = gpd.GeoDataFrame(
+        {"way_id": range(1, len(ways) + 1), "highway": ["residential"] * len(ways)},
+        geometry=[LineString([(LON + x * EAST, LAT + y * UP) for x, y in way]) for way in ways],
+        crs="EPSG:4326",
+    )
+    return SimpleNamespace(layers=_Layers(frame))
+
+
+def _metres(*at: tuple[float, float]) -> Route:
+    return _sparse(*((LAT + y * UP, LON + x * EAST) for x, y in at))
+
+
+#: Streets 28 m apart that the line below crosses, and none that goes its way.
+CROSSED = [[(float(x), -100.0), (float(x), 100.0)] for x in range(0, 401, 28)]
+
+
+def test_a_gap_that_only_crosses_streets_is_still_a_gap() -> None:
+    """Two points 511 m apart in Kansas City, 186 m of it inside buildings, passed every check:
+    each point put in was within 15 m of a street, and it was another one each time."""
+    line = _metres((0, 0), (392, 0))
+    ctx = _town(*CROSSED)
+    match = assign_way_ids(_metres(*((x, 0) for x in range(0, 393, 7))), ctx.layers.ways)
+    assert max(match.distances_m) <= 15.0, "near some way at every point of it"
+    assert filled_along_roads(line, ctx) is line
+    # Even where they are joined, by a street further off than the line can be from its own.
+    assert filled_along_roads(line, _town(*CROSSED, [(0.0, 60.0), (392.0, 60.0)])) is line
+
+
+@pytest.mark.parametrize(
+    ("road", "follows"),
+    [
+        ([[(0.0, 0.0), (400.0, 0.0)]], True),
+        # In three pieces that meet, as the map has a street between its corners.
+        ([[(0.0, 0.0), (90.0, 0.0)], [(300.0, 0.0), (90.0, 0.0)], [(300, 0), (420.0, 0.0)]], True),
+        # One with a hole in it.
+        ([[(0.0, 0.0), (190.0, 0.0)], [(215.0, 0.0), (400.0, 0.0)]], False),
+        # A map that is a little off; a divided road, drawn down the middle; the next street.
+        ([[(0.0, 5.0), (400.0, 5.0)]], True),
+        ([[(0.0, 7.0), (400.0, 7.0)], [(400.0, -7.0), (0.0, -7.0)]], True),
+        ([[(0.0, 14.0), (400.0, 14.0)]], False),
+        # A slow bend, and one that a straight line cuts off.
+        ([[(0.0, 0.0), (200.0, 6.0), (400.0, 0.0)]], True),
+        ([[(0.0, 0.0), (200.0, 40.0), (400.0, 0.0)]], False),
+        # A street that goes off at an angle from where the line begins.
+        ([[(0.0, 0.0), (400.0, 60.0)]], False),
+    ],
+)  # fmt: skip
+def test_a_gap_is_a_road_where_one_way_or_ways_that_meet_run_along_all_of_it(
+    road: list[list[tuple[float, float]]], follows: bool
+) -> None:
+    filled = filled_along_roads(_metres((0, 0), (400, 0)), _town(*road))
+    assert (check_3_no_gaps(filled).status == "passed") == follows
+
+
+# --- a line through buildings that has points all along it --------------------
+
+
+class _Built(_Layers):
+    """Ways, and one block of houses either side of the line from 100 to 300 m."""
+
+    def polygons_intersecting(self, corridor: Any, layer: str) -> gpd.GeoDataFrame:
+        assert layer == "buildings"
+        west, east = LON + 100 * EAST, LON + 300 * EAST
+        return gpd.GeoDataFrame(geometry=[box(west, LAT - 30 * UP, east, LAT + 30 * UP)], crs=4326)
+
+
+def _through(line: Route, *ways: list[tuple[float, float]]) -> list[str]:
+    return through_buildings(line, _Built(_town(*ways).layers.ways))
+
+
+@pytest.mark.parametrize("step", [10, 25, 90])
+def test_a_line_through_buildings_is_said_whatever_its_points_are(step: int) -> None:
+    """With a point every 25 m it passed checks 2 and 3, and nothing was said of it."""
+    line = _metres(*((x, 0) for x in [*range(0, 392, step), 392]))
+    assert check_3_no_gaps(line).status == "passed"
+    [said] = _through(line, *CROSSED)
+    assert "goes through buildings for 200 m where the map has no way along it, at km 0.0" in said
+
+
+def test_a_way_through_a_building_is_a_way() -> None:
+    line = _metres(*((x, 0) for x in range(0, 401, 25)))
+    assert _through(line, [(0.0, 0.0), (400.0, 0.0)], *CROSSED) == []
+    # And a watch that is 12 m off, and comes back along the same street.
+    there = [(float(x), 12.0) for x in range(0, 401, 25)]
+    assert _through(_metres(*there, *reversed(there)), [(0.0, 0.0), (400.0, 0.0)]) == []
+
+
+def test_a_line_a_router_drew_is_not_looked_at_and_a_gap_is_check_3s() -> None:
+    line = _metres(*((x, 0) for x in range(0, 392, 25)))
+    drawn = [point.model_copy(update={"way_id": 1}) for point in line.points]
+    assert _through(line.model_copy(update={"points": drawn}), *CROSSED) == []
+    assert _through(_metres((0, 0), (392, 0)), *CROSSED) == []
+
+
+def test_with_no_map_of_the_buildings_nothing_is_said() -> None:
+    line = _metres(*((x, 0) for x in range(0, 392, 25)))
+
+    class _NoBuildings(_Layers):
+        def polygons_intersecting(self, corridor: Any, layer: str) -> gpd.GeoDataFrame:
+            raise LayerNotFound(layer)
+
+    assert through_buildings(line, _NoBuildings(_town(*CROSSED).layers.ways)) == []
+    assert through_buildings(line, None) == []

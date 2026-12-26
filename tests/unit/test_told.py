@@ -6,12 +6,15 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import geopandas as gpd
 import pytest
+from shapely.geometry import LineString
 
 from longrun.core.export.render import sheet_segments
 from longrun.core.export.sheet_html import render_html
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.export.worst import worst_stretches
+from longrun.core.geo.gpx import joined
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
 from longrun.core.models.measurement import (
@@ -21,11 +24,12 @@ from longrun.core.models.measurement import (
     SegmentMeasurement,
     Tier,
 )
-from longrun.core.models.plan import Attempt, Plan
+from longrun.core.models.plan import Attempt, LooseStretch, Plan
 from longrun.core.models.request import LockedRange, PlanRequest
 from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.avoided import GAVE_WAY_SAID
-from longrun.core.plan.edits import unlock_range, with_chosen
+from longrun.core.plan.edits import _stretch_points, unlock_range, with_chosen
+from longrun.core.plan.jumps import said_of, still_loose
 from longrun.core.plan.refresh import checked_for_request
 from longrun.core.plan.warnings import (
     CHECK_SAID,
@@ -148,21 +152,82 @@ def _beside(line: Route, start_m: float, end_m: float, off_deg: float) -> Route:
 def test_a_stretch_that_joins_the_line_says_nothing_and_one_that_does_not_says_where() -> None:
     plan = _plan()
     near = _beside(plan.route, 500.0, 900.0, 0.0002)  # 18 m: the other side of the street
-    assert with_chosen(plan, 500.0, 900.0, near, "mine")[2] == []
+    assert with_chosen(plan, 500.0, 900.0, near, "mine")[0].loose == []
 
     half = _beside(plan.route, 500.0, 900.0, 0.0)
     last = half.points[-1].model_copy(update={"lon": half.points[-1].lon + 0.001})
     half = half.model_copy(update={"points": [*half.points[:-1], last]})
-    stored, line, [said] = with_chosen(plan, 500.0, 900.0, half, "mine")
+    stored, line = with_chosen(plan, 500.0, 900.0, half, "mine")
+    [said] = said_of(still_loose(stored.loose, line, None), line)
     [lock] = stored.request.locked
     assert lock.end_m == pytest.approx(900.0 + line.length_m - plan.route.length_m)
     assert said.startswith(f"The line jumps 88 m at km {lock.end_m / 1000:.2f}: ")
+    assert f"Replace 500 to {lock.end_m:.0f} m" in said
 
 
-def test_a_jump_is_said_for_as_long_as_it_is_that_line() -> None:
-    said = "The line jumps 88 m at km 0.94: the stretch that was chosen there does not end on it."
-    assert still_told([said], [], edited=False) == [said]
-    assert still_told([said], [], edited=True) == []
+def _loose() -> tuple[Any, Route, LooseStretch]:
+    """A stretch 88 m east of the line, from 500 to 900 m of it, which jumps at both ends."""
+    plan = _plan()
+    stored, line = with_chosen(plan, 500.0, 900.0, _beside(plan.route, 500.0, 900.0, 0.001), "x")
+    [loose] = stored.loose
+    assert [jump.gap_m for jump in loose.jumps] == [pytest.approx(88, abs=1)] * 2
+    return stored.model_copy(update={"route": line}), line, loose
+
+
+def test_a_jump_is_said_until_the_line_no_longer_makes_it() -> None:
+    """It was said until the next edit, wherever that was, and the jump stayed in the line."""
+    plan, line, loose = _loose()
+    [before] = said_of(still_loose([loose], line, None), line)
+
+    # Another stretch is replaced, by a longer one, before it: the jump has other metres.
+    round_it = _beside(plan.route, 90.0, 310.0, 0.0)
+    wide = [p.model_copy(update={"lon": p.lon + 0.0004}) for p in round_it.points[1:-1]]
+    round_it = round_it.model_copy(
+        update={"points": [round_it.points[0], *wide, round_it.points[-1]]}
+    )
+    after, longer = with_chosen(plan, 100.0, 300.0, round_it, "y")
+    grew = longer.length_m - line.length_m
+    assert after.loose == [loose] and grew > 10
+    [said] = said_of(still_loose(after.loose, longer, None), longer)
+    assert f"at km {(500 + grew) / 1000:.2f} and " in said and "at km 0.50 and " in before
+
+    # A redraw comes to the stretch another way and puts it back from where the lock begins.
+    [begins] = [p for p in _stretch_points(line, 500.0, 501.0) if p.cum_dist_m == 500.0]
+    kept = [p for p in line.points if p.cum_dist_m > 500.0]
+    west = [begins.model_copy(update={"lon": begins.lon - d, "cum_dist_m": 0.0}) for d in (3e-3,)]
+    redrawn = line.model_copy(update={"points": joined([*west, begins, *kept])})
+    assert len(still_loose([loose], redrawn, None)[0].jumps) == 2
+
+
+def test_a_jump_that_was_mended_is_not_said() -> None:
+    plan, line, loose = _loose()
+    # The line as it was before, and one jump of the two: what is left is said alone.
+    assert still_loose([loose], _plan().route, None) == []
+    end = loose.jumps[1]
+    half = [p for p in line.points if p.lon == line.points[0].lon or p.cum_dist_m > 700.0]
+    [left] = still_loose([loose], line.model_copy(update={"points": joined(half)}), None)
+    assert left.jumps == [end]
+
+    # Replaced by what the runner drew over the jumps: that is theirs to be told of afresh.
+    ends = loose.jumps[1].line
+    last = next(p.cum_dist_m for p in line.points if p.cum_dist_m > 900 and p.lat >= ends.lat)
+    again, _ = with_chosen(plan, 400.0, last + 100, _beside(_plan().route, 400, 1000, 0.0), "z")
+    assert loose not in again.loose
+
+
+def test_a_jump_along_a_street_is_none() -> None:
+    """Joined by a straight street, it was mended, and the line runs there as it did."""
+    _, line, loose = _loose()
+    first = loose.jumps[0]
+
+    class _Streets:
+        def ways_in_corridor(self, corridor: object) -> Any:
+            street = [(p.lon, p.lat) for p in (first.line, first.stretch)]
+            return gpd.GeoDataFrame({"way_id": [1]}, geometry=[LineString(street)], crs=4326)
+
+    streets: Any = _Streets()
+    [left] = still_loose([loose], line, streets)
+    assert left.jumps == [loose.jumps[1]]
 
 
 # --- failed checks ----------------------------------------------------------

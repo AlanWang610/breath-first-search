@@ -187,10 +187,12 @@ class RegionLayerStore:
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._clip("ways", corridor_polygon(corridor))
 
-    def ways_named(self, corridor: Corridor, words: Sequence[Sequence[str]]) -> GeoDataFrame:
+    def ways_named(
+        self, corridor: Corridor, words: Sequence[Sequence[str]], *, others: bool = False
+    ) -> GeoDataFrame:
         """Asked of the database each time and not held: a few hundred rows of a box that may
         be most of a metro area."""
-        return self._ways().ways_named(corridor, words)
+        return self._ways().ways_named(corridor, words, others=others)
 
     def street_names(self, corridor: Corridor) -> list[str]:
         return self._ways().street_names(corridor)

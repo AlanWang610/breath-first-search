@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from longrun.core.geo.dem import ElevationProfile
 from longrun.core.models.coverage import CoverageManifest
-from longrun.core.models.geometry import Route, Segment
+from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import PlanRequest
@@ -295,6 +295,26 @@ class Observation(BaseModel):
         return f"{self.question} {self.answer} (confidence {self.confidence:.1f}, {self.provider})"
 
 
+class Jump(BaseModel):
+    """A straight run from the line to an end of a chosen stretch that does not reach it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    line: LatLon
+    stretch: LatLon
+    gap_m: float
+
+
+class LooseStretch(BaseModel):
+    """A stretch the runner chose that does not start or end on the line (ADR 0124)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    begins: LatLon
+    ends: LatLon
+    jumps: list[Jump]
+
+
 class Plan(BaseModel):
     """Everything a plan sheet is rendered from, and everything a refresh needs."""
 
@@ -308,6 +328,8 @@ class Plan(BaseModel):
     #: of the nodes it shares with other ways (ADR 0090). The points say so while a plan is
     #: made and lose it in the file; `None` is a plan stored before this was kept.
     drawn_on_ways: bool | None = None
+    #: The chosen stretches the line still jumps to and from, for as long as it does.
+    loose: list[LooseStretch] = Field(default_factory=list)
     segments: list[Segment] = Field(default_factory=list)
     results: list[ScorerResult] = Field(default_factory=list)
     etas: list[datetime] = Field(default_factory=list)

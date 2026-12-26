@@ -210,12 +210,11 @@ _NAME_NOT_KEPT = (
 #: taken to be, whatever is scored again.
 SEVERAL_SAID = " is in more than one region, and nothing else asked for says which"
 
-#: How a chosen stretch that does not reach the line is said (`edits.jumps`).
+#: How a chosen stretch that does not reach the line is said (`plan.jumps`).
 JUMPS_SAID = "The line jumps "
 
 #: Notes about how the line was come by, which hold for as long as it is this line.
 _OF_THE_LINE = (
-    JUMPS_SAID,
     "the shortest line found through",
     "nothing longer than ",
     "the closest line found is ",

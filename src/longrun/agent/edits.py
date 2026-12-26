@@ -28,6 +28,7 @@ from longrun.core.plan.edits import (
     with_chosen,
 )
 from longrun.core.plan.versions import store_plan, store_rescored
+from longrun.core.plan.warnings import JUMPS_SAID
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache
@@ -116,14 +117,16 @@ def choose(
         points=normalize([(point.lat, point.lon, None) for point in points]),
         source="edited",
     )
-    stored, line, warned = with_chosen(plan, start_m, end_m, replacement, reason)
+    stored, line = with_chosen(plan, start_m, end_m, replacement, reason)
     report(
         f"spliced {start_m:.0f}-{end_m:.0f} m: {plan.route.length_m / 1000:.2f} -> "
         f"{line.length_m / 1000:.2f} km, and locked it"
     )
-    for text in warned:
-        report(text)
-    return rescore_into(path, stored, line, settings, report, only=only, warned=warned)
+    plan = rescore_into(path, stored, line, settings, report, only=only)
+    for text in plan.warnings:
+        if text.startswith(JUMPS_SAID):
+            report(text)
+    return plan
 
 
 def reroute(
@@ -257,12 +260,11 @@ def rescore_into(
     *,
     only: set[str] | None = None,
     policy: RoutingPolicy | None = None,
-    warned: Sequence[str] = (),
 ) -> Plan:
     """Score an edited line against the stored plan, write it, and say what the carry cost.
 
     `policy` is what a redraw drew the line under: what it cost to stay off a street, and
-    which had to be opened, go on the plan, and so does what `warned` says of the line.
+    which had to be opened, go on the plan.
     """
     from longrun.core.plan.refresh import rescore_plan
     from longrun.core.scorers.registry import closure
@@ -304,7 +306,6 @@ def rescore_into(
                 explicit=settings.router_url,
             ),
             policy=policy,
-            warned=warned,
         )
     store_rescored(rescored, path)
     for note in rescored.delta.lines():
