@@ -81,11 +81,19 @@ Repaired again with the old count and the new, on one day and one set of graphs:
 | `phoenix-north` | 16.47 → 16.47 | the same | 7 → 7 | 0 → 0 | 5 → 5 |
 | `phoenix-tempe-out-back` | 14.90 → 14.90 | the same | 6 → 6 | 0 → 0 | 5 → 5 |
 
-The tries that went to stops go to other flags now. That is not always for the better.
-`kcmetro-leawood-midtown` has two hard places where it had one: with the old count, a way round "too many
-stops" between 2.6 and 4.6 km also left most of a road with LTS 4. The three tries made for that road
-itself found no way round, with either count. Why the search for the hard stretch missed a way that the
-search for a soft one came upon was not looked into here.
+The tries that went to stops go to other flags now. That was not always for the better:
+`kcmetro-leawood-midtown` had two hard places where it had one. With the old count, a way round "too many
+stops" between 2.6 and 4.6 km also left most of a road with LTS 4.
+
+**Pieces of dangerous road near each other are asked about together, when none had a way round alone.**
+The LTS 4 road there is three pieces, at 2.87 to 3.03, 3.50 to 3.60 and 3.71 to 4.62 km. Each was asked about
+alone and "the router had no other", because the way round one comes back to the line where the way round the
+next has to leave it. The try for stops had asked about all of it. Closed ground was already asked about joined
+(ADR 0097); dangerous road never was. Now pieces that are up to 500 m apart are, once, after each has been
+tried and before anything that is not a hard flag about safety. 500 m is twice as far as a way round may begin
+from what it is for; at 200 m, the figure for closed ground, this one is not found. The line then has no hard
+place left, for 313 m more: 12.7 km, from two places and 1036 m. A dangerous crossing is not joined to
+another. The two are not left by one way round for being near.
 
 ## What it costs
 

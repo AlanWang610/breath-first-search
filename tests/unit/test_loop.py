@@ -51,6 +51,7 @@ from longrun.core.plan.lengths import (
     TOO_LONG_SAID,
     hard_ground,
     pays_m,
+    places,
 )
 from longrun.core.plan.pipeline import ScoredRoute
 from longrun.core.plan.scratchpad import Scratchpad
@@ -2782,6 +2783,33 @@ def test_pieces_with_one_way_round_them_all_are_asked_about_joined(
     router = _OnlyFor(900, lambda start, end: start <= 10_000 and end >= 10_900)
     outcome = run(tmp_path, router)
     assert outcome.scratchpad.round == 1 and _shut_left(outcome) == 0
+
+
+@pytest.mark.parametrize(("second_m", "left"), [(10_500.0, 0), (10_800.0, 2)])
+def test_pieces_of_dangerous_road_with_one_way_round_them_are_asked_about_joined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second_m: float, left: int
+) -> None:
+    """Three pieces of a wide road in Kansas City had no way round one by one, and one round them
+    all. It was only found when the stops there were too many (ADR 0127). Pieces so far apart that
+    the way round one is back before the other's begins are two roads."""
+    pieces = [(10_000.0, 10_100.0), (second_m, second_m + 100.0)]
+    _shut_and_bad(monkeypatch, shut=[], bad=pieces)
+    router = _OnlyFor(300, lambda start, end: start <= 10_000 and end >= second_m + 100)
+    outcome = _repaired(tmp_path, router)
+    assert outcome.plan is not None
+    assert len(places(hard_ground(outcome.plan.results, outcome.plan.segments))) == left
+    wide = [end - start > 1_000 for start, end in router.spans]
+    assert any(wide) == (left == 0) and not any(wide[:2]), "after each was asked about alone"
+
+
+def test_joined_pieces_of_dangerous_road_are_asked_about_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _shut_and_bad(monkeypatch, shut=[], bad=[(10_000, 10_100), (10_300, 10_400), (10_700, 10_800)])
+    outcome = _repaired(tmp_path, _OnlyFor(300, lambda start, end: False))
+    assert outcome.plan is not None
+    spans = [round(a.end_m - a.start_m, -2) for a in outcome.plan.attempts]
+    assert spans == [100, 100, 100, 800]
 
 
 def test_joined_pieces_are_asked_about_once_and_hide_nothing(

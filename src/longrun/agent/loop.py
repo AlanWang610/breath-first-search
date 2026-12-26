@@ -145,6 +145,11 @@ MAX_RUN_M = 3000.0
 #: end, or a bridge the map has as another way.
 SHUT_BRIDGED_M = 200.0
 
+#: The same between two pieces of dangerous road that no way was found round one by one: as far as
+#: the ways round both may reach. Nearer than that, the way round one comes back to the line where
+#: the way round the other has to leave it (ADR 0127).
+DANGER_BRIDGED_M = 2 * DETOUR_MARGIN_M
+
 #: How much of a run joined like that has to be shut. A private piece in every block is not one
 #: road to leave: joined, a kilometre of it took ten of the runner's own line.
 SHUT_SHARE = 2 / 3
@@ -532,7 +537,7 @@ class _Stretch:
     hard: bool
     tier: Tier
     spans: list[_Span]
-    #: Whether it is shut pieces joined over the open ground between them (`_joined`).
+    #: Whether it is pieces joined over the good ground between them (`_joined`).
     joined: bool = False
 
     @property
@@ -574,7 +579,7 @@ class _Search:
     refused: list[Route] = field(default_factory=list)
     timed: bool = False
     tried: list[_Tried] = field(default_factory=list)
-    #: Of those, the shut pieces that were asked about joined.
+    #: Of those, the pieces that were asked about joined.
     joined: list[_Tried] = field(default_factory=list)
     misses: Counter[str] = field(default_factory=Counter)
     tries: int = 0
@@ -939,7 +944,8 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
     severity, so the later one was tried first: in Phoenix the rounds went to slivers of a
     wide road, and the plan kept 3.4 km of motorway. After `MAX_SHUT_TRIES` that led nowhere
     it comes after everything else. Shut pieces that no way round was found for one by one are
-    asked about once more, joined: an estate may only have a way round all of it.
+    asked about once more, joined: an estate may only have a way round all of it. So are pieces of
+    dangerous road, before anything that matters less.
 
     A flag whose segment id no segment owns is a route-wide finding, which is a real
     thing several scorers emit; there is nothing to reroute around, so the loop looks
@@ -959,11 +965,15 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
     # A stable sort: within each part the order is still `rank_flags`'s.
     ranked.sort(key=turn)
     pieces: list[RankedFlag] = []
+    dangers: list[RankedFlag] = []
 
     for item in ranked:
         flag = item.flag
         if turn(item) != 0 and (wide := _joined(pad, search, pieces, ranked)) is not None:
             return wide
+        if turn(item) != 0 and not (flag.kind is FlagKind.HARD and flag.tier is Tier.SAFETY):
+            if (wide := _joined(pad, search, dangers, ranked)) is not None:
+                return wide
         at = index_of.get(flag.segment_id)
         if at is None or flag.scorer in NOT_A_DETOURS_BUSINESS:
             continue
@@ -972,6 +982,8 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
         if search.has_tried(middle, shut=_is_shut(flag)):
             if _is_shut(flag):
                 pieces.append(item)
+            elif _is_dangerous_road(flag) and search.misses[flag.scorer] < MAX_MISSES_PER_SCORER:
+                dangers.append(item)
             continue
         if search.misses[flag.scorer] >= MAX_MISSES_PER_SCORER:
             continue
@@ -987,13 +999,13 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
                 shut=_is_shut(flag),
             ),
         )
-    return _joined(pad, search, pieces, ranked)
+    return _joined(pad, search, pieces, ranked) or _joined(pad, search, dangers, ranked)
 
 
 def _joined(
     pad: Scratchpad, search: _Search, pieces: list[RankedFlag], ranked: list[RankedFlag]
 ) -> _Stretch | None:
-    """The shut pieces around one of `pieces` as one stretch, however little of it is shut,
+    """The pieces around one of `pieces` as one stretch, however little of it is shut or dangerous,
     where that is more than was asked about, has not been itself, and can be."""
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
     for item in pieces:
@@ -1002,9 +1014,15 @@ def _joined(
         middle = segment.cum_start_m + segment.length_m / 2
         if any(t.start_m <= middle <= t.end_m for t in search.joined):
             continue
-        alike = _alike(item, ranked)
-        narrow = _spans(pad.segments, at, alike, shut=True)[0]
-        wide = _spans(pad.segments, at, alike, shut=True, share=0.0)[0]
+        alike, shut = _alike(item, ranked), _is_shut(item.flag)
+        bridged = SHUT_BRIDGED_M if shut else DANGER_BRIDGED_M
+        narrow, wide = (
+            max(spans, key=lambda span: span.end_m - span.start_m)
+            for spans in (
+                _spans(pad.segments, at, alike, shut=shut),
+                _spans(pad.segments, at, alike, shut=shut, share=0.0, between=bridged),
+            )
+        )
         if wide != narrow and not search.has_asked(wide) and _pins(pad, wide) is not None:
             flag = item.flag
             return _Stretch(segment.id, flag.scorer, True, flag.tier, [wide], joined=True)
@@ -1013,6 +1031,11 @@ def _joined(
 
 def _is_shut(flag: Flag) -> bool:
     return flag.kind is FlagKind.HARD and flag.scorer in IMPASSABLE
+
+
+def _is_dangerous_road(flag: Flag) -> bool:
+    """A crossing is as dangerous and is no road: another one near it is not left with it."""
+    return flag.kind is FlagKind.HARD and flag.scorer == "segment_hostility"
 
 
 def _tries(pad: Scratchpad, stretch: _Stretch) -> list[_Tried]:
@@ -1044,14 +1067,17 @@ def _spans(
     *,
     shut: bool = False,
     share: float = SHUT_SHARE,
+    between: float | None = None,
 ) -> list[_Span]:
     """The segment alone, then the run of like neighbours when there is one.
 
     Ground nobody can run on is `shut`, and is left all at once: a cut inside it asks for a way
     from the middle of a motorway. So the run comes first there, however long it is, and over
-    the short pieces between two parts of it while that `share` of it is shut.
+    the short pieces between two parts of it while that `share` of it is shut. `between` says how
+    short, where it is not what is usual.
     """
-    most, between = (float("inf"), SHUT_BRIDGED_M) if shut else (MAX_RUN_M, 0.0)
+    most, usual = (float("inf"), SHUT_BRIDGED_M) if shut else (MAX_RUN_M, 0.0)
+    between = usual if between is None else between
 
     def reach(step: int) -> int:
         """The last segment of the run, that way."""
