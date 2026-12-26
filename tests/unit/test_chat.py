@@ -172,11 +172,11 @@ def test_a_line_passed_over_goes_by_its_try_and_its_letter_as_the_sheet_and_the_
         update={"attempts": [elsewhere, listed.model_copy(update={"options": moved})]}
     )
     said = _read("use 2B for segment 14", gone, offers=_offer).text
-    assert "from an earlier line of this plan" in said
+    assert "2B does not fit the line as it is now, so it cannot be put in" in said
 
     # Put in, and asked for again: it was to replace itself for "-432 m" (results/181).
     def since(what: str) -> Plan:
-        was = {"since": what, "length_delta_m": 500.0}
+        was = {"since": what, "length_delta_m": -300.0}
         options = [option.model_copy(update=was) for option in listed.options]
         now = listed.model_copy(update={"options": options})
         return plan.model_copy(update={"attempts": [elsewhere, now]})
@@ -184,7 +184,7 @@ def test_a_line_passed_over_goes_by_its_try_and_its_letter_as_the_sheet_and_the_
     said = _read("use 2B for segment 14", since("taken"), offers=_offer).text
     assert "2B is the way the line runs there now" in said
     (proposal,) = _read("use 2B for segment 14", since("earlier"), offers=_offer).proposals
-    assert "+56 m" in proposal.summary, "+500 m was against the line as it was"
+    assert "+56 m" in proposal.summary, "-300 m was against the line as it was"
     assert "against the line as it was then" in proposal.summary
 
 

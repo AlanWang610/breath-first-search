@@ -87,10 +87,19 @@ function offset(from: { lat: number; lon: number }, to: { lat: number; lon: numb
   return [(to.lon - from.lon) * perDegree * Math.cos((from.lat * Math.PI) / 180), (to.lat - from.lat) * perDegree];
 }
 
-/** Every distance along the line at which it passes `at`: two of them on an out-and-back. */
+/**
+ * Every distance along the line at which it passes `at`: two of them on an out-and-back. Each
+ * time the line comes by, that is where it is closest, to within a metre: `places_along` in
+ * `core.plan.diff`.
+ */
 function passes(points: RoutePoint[], at: { lat: number; lon: number }): number[] {
   const found: number[] = [];
-  let best: { gap: number; metres: number } | null = null;
+  let near: { gap: number; metres: number }[] = [];
+  const passed = () => {
+    const least = Math.min(...near.map((each) => each.gap));
+    found.push(...near.filter((each) => each.gap <= least + 1).map((each) => each.metres));
+    near = [];
+  };
   for (let index = 1; index < points.length; index += 1) {
     const [ax, ay] = offset(at, points[index - 1]);
     const [bx, by] = offset(at, points[index]);
@@ -100,13 +109,10 @@ function passes(points: RoutePoint[], at: { lat: number; lon: number }): number[
     const gap = Math.hypot(ax + share * dx, ay + share * dy);
     if (gap <= ON_THE_LINE_M) {
       const [from, to] = [points[index - 1].cum_dist_m, points[index].cum_dist_m];
-      if (best === null || gap < best.gap) best = { gap, metres: from + share * (to - from) };
-    } else if (best !== null) {
-      found.push(best.metres);
-      best = null;
-    }
+      near.push({ gap, metres: from + share * (to - from) });
+    } else if (near.length > 0) passed();
   }
-  if (best !== null) found.push(best.metres);
+  if (near.length > 0) passed();
   return found;
 }
 
@@ -119,8 +125,10 @@ function passes(points: RoutePoint[], at: { lat: number; lon: number }): number[
  * some of the route twice. Where the line passes an end more than once, the pair meant is one
  * around the flagged stretch - which lap it was - that makes the length the planner recorded.
  * With no such pair the way is not one for this line: 300 m that joined it on a later lap took
- * 34 km out of the run. Of ground that has changed since, the record says nothing, and the pair
- * is the nearest to the stretch. `way_on` in `core.plan.attempts` is this in the chat.
+ * 34 km out of the run. Of ground that has changed since, the record says only how much of it
+ * there was: the pair is the nearest to the stretch, and never one with much more of the run
+ * between. A spur leaves and joins at one place. `way_on` in `core.plan.attempts` is this in the
+ * chat.
  */
 function spliceEnds(
   route: RoutePoint[],
@@ -136,9 +144,17 @@ function spliceEnds(
   const total = route[route.length - 1].cum_dist_m;
   let best: { startM: number; endM: number; lengthDeltaM: number } | null = null;
   let least: [number, number] = [Infinity, Infinity];
-  for (const leaves of passes(route, ends[0])) {
-    for (const joins of passes(route, ends[ends.length - 1])) {
-      if (joins <= leaves) continue;
+  const spur = apart(ends[0], ends[ends.length - 1]) <= ON_THE_LINE_M;
+  const replaced = own - lengthDeltaM;
+  const back = passes(route, ends[ends.length - 1]);
+  for (const from of passes(route, ends[0])) {
+    for (const to of back) {
+      let [leaves, joins] = [from, to];
+      if (to <= from) {
+        if (!spur || from - to > ON_THE_LINE_M) continue;
+        [leaves, joins] = [(from + to - 1) / 2, (from + to + 1) / 2];
+      }
+      if (earlier && joins - leaves > replaced + Math.max(2 * FITS_M, replaced / 10)) continue;
       // As `core.plan.edits.splice` builds it: the last point kept before, the option, the
       // first kept after. Its ends can be a street's width off the line, and the joins count.
       const [startM, endM] = [Math.max(0.5, leaves), Math.min(total - 0.5, joins)];

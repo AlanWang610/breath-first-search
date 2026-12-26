@@ -285,6 +285,8 @@ describe("alternatives", () => {
     // And the card promises the length that choosing it gives.
     expect(Math.abs(total + option.lengthDeltaM - chosen)).toBeLessThan(1);
     const [flagged] = made.attempts;
+    // A spur leaves and joins at one place, within the flag.
+    if (made.name === "up a dead end and back") return;
     expect(option.startM).toBeLessThan(flagged.start_m);
     expect(option.endM).toBeGreaterThan(flagged.end_m);
   });

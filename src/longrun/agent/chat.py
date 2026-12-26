@@ -476,9 +476,10 @@ class _Reader:
             if listed is not None and listed.since == "taken":
                 raise CannotDo(f"{tried}{letter} is the way the line runs there now.")
             if listed is not None:
+                whose = "is a way from an earlier line of this plan, and "
                 raise CannotDo(
-                    f"{tried}{letter} does not fit the line as it is now, and may be a way from an "
-                    "earlier line of this plan, so it cannot be put in."
+                    f"{tried}{letter} {whose if listed.since == 'earlier' else ''}does not fit the "
+                    "line as it is now, so it cannot be put in."
                 )
             have = ", ".join(offer.option for offer in found)
             raise CannotDo(

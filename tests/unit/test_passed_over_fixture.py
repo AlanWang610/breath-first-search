@@ -19,7 +19,7 @@ import pytest
 from longrun.core.geo.gpx import normalize
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Attempt
-from longrun.core.plan.attempts import attempt, carried, way_on
+from longrun.core.plan.attempts import alternative, attempt, carried, way_on
 from longrun.core.plan.diff import runs
 from longrun.core.plan.edits import splice
 
@@ -65,11 +65,14 @@ def _cases() -> dict[str, tuple[Route, Route, tuple[float, float]]]:
     home = [*_row(99, 26, 0), *_row(26, 0, -4), (0, 0)]
     straight_out = _line([*_row(0, 100, 0), *home])
     moved_out = _line([*_row(0, 20, 0), *_row(20, 32, 4), *_row(32, 100, 0), *home])
+    # The rest stop 600 m up a dead-end street.
+    spur = _line([*_row(0, 20, 0), *((20, n) for n in (4, 8, 12, 8, 4)), *_row(20, 40, 0)])
     total = laps.length_m
     return {
         "around a block": (out, around, (900.0, 980.0)),
         "from the other kerb": (out, kerb, (900.0, 980.0)),
         "on the way home": (there_and_back, home_by_another, (2900.0, 2980.0)),
+        "up a dead end and back": (out, spur, (900.0, 1100.0)),
         "beside the way home": (moved_out, straight_out, (1300.0, 1380.0)),
         "on the second lap": (laps, second_lap, (total / 2 + 900.0, total / 2 + 980.0)),
     }
@@ -103,6 +106,8 @@ def test_the_browsers_fixture_is_what_the_loop_records() -> None:
 def test_the_fixture_shows_the_difference_it_is_for() -> None:
     """Spliced over the flagged stretch, each option goes over some of the line twice."""
     for case, (kept, other, span) in zip(_built(), _cases().values(), strict=True):
+        if case["name"] == "up a dead end and back":
+            continue  # It leaves and joins at one place, within the flag.
         (option,) = case["attempts"][0]["options"]
         replacement = Route(id="o", points=normalize([(*p, None) for p in option["points"]]))
         assert splice(kept, *span, replacement).length_m > other.length_m + 500
@@ -179,6 +184,40 @@ def test_a_change_within_its_ends_makes_what_it_scored_of_an_earlier_line() -> N
     (after,) = carried([tried], kept, splice(kept, 740.0, 860.0, below))
     assert _since([after]) == "earlier"
     assert "against the line as it was then" in after.options[0].difference
+
+
+def test_a_way_with_a_point_just_as_far_off_as_the_line_reaches_is_put_in() -> None:
+    kept = _line([*_row(0, 100, 0), *_row(99, 0, 0)])
+    side = 25.0 / 111_195.0 / NORTH
+    out = [(4, side), (4, 2 * side), *_row(5, 15, 2 * side), (16, 2 * side), (16, side)]
+    other = _line([*_row(0, 4, 0), *out, *_row(16, 100, 0), *_row(99, 0, 0)])
+    option = alternative("B", ("alt", kept, []), ("original", other, []))
+    assert option is not None
+    found = way_on(kept, option, 200.0, 800.0)
+    assert found is not None
+    assert found[2] == pytest.approx(other.length_m - kept.length_m, abs=60.0)
+
+
+def test_a_way_of_an_out_and_back_is_not_joined_on_the_way_home() -> None:
+    """San Francisco: "avoid segment 20" took 7.5 km out of an 11.7 km run, for a way beside
+    1.6 km of it, once the line had been moved between its ends (results/185)."""
+    kept = _line([*_row(0, 100, 0), *_row(99, 0, 0)])
+    passed_over = _line([*_row(0, 4, 0), *_row(4, 16, -4), *_row(16, 100, 0), *_row(99, 0, 0)])
+    tried = attempt(
+        round=1,
+        segment_id="s00001",
+        span=(300.0, 700.0),
+        kept=("original", kept, []),
+        passed_over=[("alternative 1", passed_over, [])],
+    )
+    north = [(LAT + 4 * NORTH, LON + e * EAST, None) for e in range(12, 25)]
+    moved = splice(kept, 599.0, 1201.0, Route(id="o", points=normalize(north)))
+    (after,) = carried([tried], kept, moved)
+
+    assert _since([after]) == "earlier"
+    assert after.start_m is not None and after.end_m is not None
+    assert (after.start_m, after.end_m) == pytest.approx((300.0, 550.0), abs=60.0)
+    assert way_on(moved, after.options[0], after.start_m, after.end_m) is None
 
 
 def test_a_path_beside_the_road_is_not_the_road() -> None:

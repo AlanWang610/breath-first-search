@@ -10,9 +10,12 @@ move it, so every stretch in the stored plan is measured along the line that pla
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from bisect import bisect_left, bisect_right
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from itertools import pairwise
 from typing import Literal, NamedTuple
+
+import numpy as np
 
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.context import (
@@ -21,14 +24,14 @@ from longrun.core.models.context import (
     PLAN_MINUTES_MIN,
     Budget,
 )
-from longrun.core.models.geometry import Route, RoutePoint
+from longrun.core.models.geometry import Route
 from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.plan import Alternative, Attempt
 from longrun.core.plan.arbitrate import Candidate, ground_to_say_m
 from longrun.core.plan.diff import (
+    _M_PER_DEGREE,
     SAME_LINE_M,
     not_compared,
-    place_along,
     places_along,
     route_diff,
     runs,
@@ -206,6 +209,7 @@ def carried(attempts: Sequence[Attempt], before: Route, after: Route) -> list[At
     runner had put in was still offered, with what it had scored against the line it replaced.
     """
     drift = after.length_m - before.length_m
+    at = _places_kept(before, after)
     out = []
     for each in attempts:
         options = [
@@ -216,9 +220,11 @@ def carried(attempts: Sequence[Attempt], before: Route, after: Route) -> list[At
         if each.start_m is None or each.end_m is None:
             out.append(each)
             continue
-        ground = [p for p in before.points if each.start_m <= p.cum_dist_m <= each.end_m]
-        start = _first_place(ground, after, drift)
-        end = _first_place(ground[::-1], after, drift)
+        ground = [
+            i for i, p in enumerate(before.points) if each.start_m <= p.cum_dist_m <= each.end_m
+        ]
+        start = _first_place(ground, before, after, at, drift)
+        end = _first_place(ground[::-1], before, after, at, drift)
         gone = start is None or end is None or start >= end
         out.append(
             each.model_copy(
@@ -262,50 +268,94 @@ def way_on(
 
     `start_m`-`end_m` is the stretch it was tried for. Where the line comes by an end more than
     once, the pair meant is the one that adds what was recorded. With no such pair the way is not
-    one for this line: 300 m that joined it on a later lap took 34 km out of the run. Of ground
-    that has changed since, the record says nothing, and the pair is the nearest to the stretch.
+    one for this line: 300 m that joined it on a later lap took 34 km out of the run.
+
+    Of ground that has changed since, the record says only how much of it there was. The pair is
+    then the nearest to the stretch, and never one with much more of the run between: an
+    out-and-back lost 7.5 of its 11.7 km to the way home.
 
     `spliceEnds` in `ui/src/lib/alternatives.ts` is this on the page.
     """
     points = option.points
     if len(points) < 2 or len(route.points) < 2:
         return None
-    way_m = sum(haversine_m(*a, *b) for a, b in pairwise(points))
-    total = route.length_m
+    way_m = _metres(points)
+    along = [p.cum_dist_m for p in route.points]
+    replaced_m = way_m - option.length_delta_m
     found: list[tuple[tuple[bool, float], tuple[float, float, float]]] = []
-    for leaves in places_along(route, *points[0]):
-        for joins in places_along(route, *points[-1]):
-            if joins <= leaves:
-                continue
-            # As `splice` builds it: the last point kept before, the way, the first kept after.
-            begins, ends = max(0.5, leaves), min(total - 0.5, joins)
-            before = [p for p in route.points if p.cum_dist_m < begins][-1]
-            after = next(p for p in route.points if p.cum_dist_m > ends)
-            steps_m = haversine_m(before.lat, before.lon, *points[0])
-            steps_m += haversine_m(*points[-1], after.lat, after.lon)
-            more_m = steps_m + way_m - (after.cum_dist_m - before.cum_dist_m)
-            if option.since == "earlier":
-                off_m = abs(leaves - start_m) + abs(joins - end_m)
-            elif _adds_as_recorded(more_m, way_m, option.length_delta_m):
-                off_m = abs(more_m - option.length_delta_m)
-            else:
-                continue
-            beside = not (leaves < end_m and joins > start_m)
-            found.append(((beside, off_m), (begins, ends, more_m)))
+    for leaves, joins in _pairs(route, points):
+        if option.since == "earlier" and joins - leaves > replaced_m + max(
+            2 * FITS_M, replaced_m / 10
+        ):
+            continue
+        # As `splice` builds it: the last point kept before, the way, the first kept after.
+        begins, ends = max(0.5, leaves), min(route.length_m - 0.5, joins)
+        before = route.points[bisect_left(along, begins) - 1]
+        after = route.points[bisect_right(along, ends)]
+        steps_m = haversine_m(before.lat, before.lon, *points[0])
+        steps_m += haversine_m(*points[-1], after.lat, after.lon)
+        more_m = steps_m + way_m - (after.cum_dist_m - before.cum_dist_m)
+        if option.since == "earlier":
+            off_m = abs(leaves - start_m) + abs(joins - end_m)
+        elif _adds_as_recorded(more_m, way_m, option.length_delta_m):
+            off_m = abs(more_m - option.length_delta_m)
+        else:
+            continue
+        beside = not (leaves < end_m and joins > start_m)
+        found.append(((beside, off_m), (begins, ends, more_m)))
     return min(found)[1] if found else None
 
 
-def _first_place(ground: Sequence[RoutePoint], after: Route, drift_m: float) -> float | None:
-    """Where `after` passes the first of these points it passes at all."""
-    for point in ground:
+def _metres(points: Sequence[tuple[float, float]]) -> float:
+    return sum(haversine_m(*a, *b) for a, b in pairwise(points))
+
+
+def _pairs(route: Route, points: Sequence[tuple[float, float]]) -> Iterator[tuple[float, float]]:
+    """Every place where a way could leave `route` with one where it could join it again.
+
+    A spur does both at one place, and is put in there over a metre of the line.
+    """
+    spur = haversine_m(*points[0], *points[-1]) <= SAME_LINE_M
+    ends = places_along(route, *points[-1])
+    for leaves in places_along(route, *points[0]):
+        for joins in ends:
+            if joins > leaves:
+                yield leaves, joins
+            elif spur and leaves - joins <= SAME_LINE_M:
+                yield (leaves + joins - 1.0) / 2, (leaves + joins + 1.0) / 2
+
+
+def _first_place(
+    ground: Sequence[int], before: Route, after: Route, at: Sequence[float | None], drift_m: float
+) -> float | None:
+    """Where `after` passes the first of these points of `before` it passes at all.
+
+    `at` is `_places_kept`. A point it has no place for is only looked for between the start and
+    the finish the lines share: on the whole of an out-and-back, one that left the way out was
+    found on the way home, and a try at 0.8-1.8 km was said to be at 0.8-9.9 km.
+    """
+    for i in ground:
+        if at[i] is not None:
+            return at[i]
+        least = next((place for place in reversed(at[:i]) if place is not None), 0.0)
+        most = next((place for place in at[i:] if place is not None), after.length_m)
+        point = before.points[i]
         # A reroute is on one side of this point or the other, so the point is expected
         # either where it was or shifted by everything the reroute added.
         expected = (point.cum_dist_m, point.cum_dist_m + drift_m)
-        places = [place_along(after, point.lat, point.lon, near) for near in expected]
-        known = [place for place in places if place is not None]
-        if known:
-            return min(known, key=lambda at: min(abs(at - near) for near in expected))
+        places = [p for p in places_along(after, point.lat, point.lon) if least <= p <= most]
+        if places:
+            return min(places, key=lambda place: min(abs(place - near) for near in expected))
     return None
+
+
+def _places_kept(before: Route, after: Route) -> list[float | None]:
+    """Where `after` runs each point of the start and of the finish it shares with `before`."""
+    first = _shared(before, after)
+    last = [after.length_m - place for place in _shared(before, after, backwards=True)]
+    last = last[: len(before.points) - len(first)]
+    between = len(before.points) - len(first) - len(last)
+    return [*first, *([None] * between), *reversed(last)]
 
 
 def _stretch(route: Route, kept: Route) -> list[tuple[float, float]]:
@@ -329,12 +379,11 @@ def _stretch(route: Route, kept: Route) -> list[tuple[float, float]]:
 
 def _makes(route: Route, kept: Route, points: Sequence[tuple[float, float]]) -> bool:
     """Whether these points of `route`, put into `kept`, add what `route` has over it."""
-    way_m = sum(haversine_m(*a, *b) for a, b in pairwise(points))
+    way_m = _metres(points)
     more_m = route.length_m - kept.length_m
     return any(
-        joins > leaves and _adds_as_recorded(way_m - (joins - leaves), way_m, more_m)
-        for leaves in places_along(kept, *points[0])
-        for joins in places_along(kept, *points[-1])
+        _adds_as_recorded(way_m - (joins - leaves), way_m, more_m)
+        for leaves, joins in _pairs(kept, points)
     )
 
 
@@ -344,21 +393,57 @@ def _in_order(route: Route, kept: Route) -> list[tuple[float, float]]:
     Where a line runs a street twice, a part of it that `kept` left is still beside `kept`'s other
     time there, and looks joined again before it is.
     """
-    first = _shared(route.points, kept, 0.0, 1.0)
-    last = len(route.points) - 1 - _shared(route.points[::-1], kept, kept.length_m, -1.0)
+    first = max(0, len(_shared(route, kept)) - 1)
+    last = len(route.points) - max(1, len(_shared(route, kept, backwards=True)))
     return [(p.lat, p.lon) for p in route.points[first : last + 1]] if first < last else []
 
 
-def _shared(points: Sequence[RoutePoint], kept: Route, at_m: float, way: float) -> int:
-    """The last of `points` up to which `kept` runs them all in turn, from `at_m`."""
-    for i in range(1, len(points)):
-        step_m = abs(points[i].cum_dist_m - points[i - 1].cum_dist_m)
-        expected = at_m + way * step_m
-        place = place_along(kept, points[i].lat, points[i].lon, expected)
-        if place is None or abs(place - expected) > 2 * SAME_LINE_M:
-            return i - 1
-        at_m = place
-    return len(points) - 1
+def _shared(route: Route, other: Route, *, backwards: bool = False) -> list[float]:
+    """Where `other` runs each of `route`'s points in turn, up to the first it does not.
+
+    From the start, or `backwards` from the finish, with the metres counted from there. Each is
+    looked for only near where the one before it puts it, so the other time a line comes by the
+    place is never meant.
+    """
+    lat = np.cos(np.radians(route.points[0].lat)) * _M_PER_DEGREE
+    turn = -1 if backwards else 1
+    here, there = (
+        np.array([(p.lon * lat, p.lat * _M_PER_DEGREE) for p in line.points])[::turn]
+        for line in (route, other)
+    )
+    own, along = (
+        np.abs(np.array([p.cum_dist_m for p in line.points])[::turn] - (backwards * line.length_m))
+        for line in (route, other)
+    )
+    slack_m = 2 * SAME_LINE_M
+    # A little nearer than `places_along` asks, so that it finds every point that is found here.
+    beside_m = SAME_LINE_M - 0.5
+    if len(there) < 2 or np.hypot(*(here[0] - there[0])) > beside_m:
+        return []
+    begins, edges, lengths = there[:-1], np.diff(there, axis=0), np.diff(along)
+    square = np.maximum((edges**2).sum(axis=1), 1e-9)
+    # Most often a stretch was replaced, and what is before it is the same points.
+    both = min(len(here), len(there))
+    same = (here[:both] == there[:both]).all(axis=1) & (np.abs(own[:both] - along[:both]) < 0.01)
+    places = [float(at) for at in along[: both if same.all() else int(same.argmin())]] or [0.0]
+    for i in range(len(places), len(here)):
+        near = places[-1] + own[i] - own[i - 1]
+        low = max(0, int(np.searchsorted(along, near - slack_m)) - 1)
+        high = int(np.searchsorted(along, near + slack_m)) + 1
+        a, e, m = begins[low:high], edges[low:high], np.maximum(lengths[low:high], 1e-9)
+        if not len(a):
+            break
+        # No further along each edge than is near.
+        least, most = ((near + s - along[low : low + len(a)]) / m for s in (-slack_m, slack_m))
+        part = np.clip(
+            np.clip(((here[i] - a) * e).sum(axis=1) / square[low:high], least, most), 0.0, 1.0
+        )
+        away = np.hypot(*(a + part[:, None] * e - here[i]).T)
+        if away.min() > beside_m:
+            break
+        at = (along[low : low + len(a)] + part * m)[away <= away.min() + 1.0]
+        places.append(float(at[np.abs(at - near).argmin()]))
+    return places
 
 
 __all__ = [
