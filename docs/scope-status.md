@@ -382,6 +382,9 @@ piece of open space.
   flags (ADR 0090). The sheet lists those nobody tried to go round.
 * **`edit reroute` draws the line again and tries no detours**: a hard flag the rounds had gone round can come back.
   The change report says so, the sheet says nothing was looked for, and `longrun repair plan.json` looks.
+* **A lock holds whole segments.** Where a way round joins the line a few metres inside a segment with a hard
+  flag, the lock on that way holds the segment too, and no later round asks about it. `kcmetro-leawood-midtown`
+  keeps 50 m of trunk road for 2.5 m of it (ADR 0128). The sheet lists the flag.
 * **A safer way may lengthen a run a lot** where it leaves ground that is closed (ADR 0097).
 * **At 00:30 on a feed's first day** the night before is answered "not served", and just before that day "not
   known". The web page and MCP `region_status` do not say that a calendar has yet to begin; the plan does.
