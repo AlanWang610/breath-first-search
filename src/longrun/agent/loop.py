@@ -1616,14 +1616,19 @@ def _arbitrate(
     total = _total(pad)
 
     def lined_up(
-        label: str, results: list[ScorerResult], segments: list[Segment], length_m: float
+        label: str,
+        results: list[ScorerResult],
+        segments: list[Segment],
+        route: Route | None,
+        against: Candidate | None = None,
     ) -> Candidate:
+        length_m = total if route is None else route.length_m
         leans = leaning.costs(pad.profile, results, segments, length_m, total)
-        made = score_candidate(label, results, segments, length_m)
+        made = score_candidate(label, results, segments, length_m, route, against)
         return made.model_copy(update={"leans": leans})
 
     distance = _distance(pad, search)
-    field: list[Candidate] = [lined_up("original", pad.results, pad.segments, total)]
+    field: list[Candidate] = [lined_up("original", pad.results, pad.segments, pad.route)]
     scoredby: dict[str, ScoredRoute] = {}
     unchecked: dict[str, None] = {}
     #: Ways that less is known of. They are for when there is no other as good for the ground.
@@ -1669,7 +1674,7 @@ def _arbitrate(
         if _newly_failed(pass_result, before, weighed=stretch.runnable and not opens):
             continue
         entry = lined_up(
-            label, pass_result.results, pass_result.segments, pass_result.route.length_m
+            label, pass_result.results, pass_result.segments, pass_result.route, field[0]
         ).model_copy(update={"drawn": line_digest(pass_result.route)})
         weighed[label] = entry
         if pass_result.cut:
@@ -2035,7 +2040,7 @@ def _verify_rounds(
         passed: list[Scored] = []
         dropped, aside = _off_target_ways(pad, search, stretch, after=len(ways_round))
         distance = _distance(pad, search)
-        standing = score_candidate("original", pad.results, pad.segments, _total(pad))
+        standing = score_candidate("original", pad.results, pad.segments, _total(pad), pad.route)
         compared = {"original": standing}
         flag = _worst_flag(pad, stretch.segment_id, stretch.scorer) if stretch.runnable else None
         record = partial(
@@ -2081,7 +2086,12 @@ def _verify_rounds(
             if tried is None:
                 continue
             entry = score_candidate(
-                label, tried.results, tried.segments, tried.route.length_m
+                label,
+                tried.results,
+                tried.segments,
+                tried.route.length_m,
+                tried.route,
+                standing,
             ).model_copy(update={"drawn": line_digest(tried.route)})
             compared[label] = entry
             failed = _failed_checks(scored)

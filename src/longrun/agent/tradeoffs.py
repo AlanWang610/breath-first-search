@@ -54,6 +54,9 @@ def describer(budget: Budget | None = None) -> Any:
 
 
 def _prompt(a: Candidate, b: Candidate) -> str:
+    from longrun.core.plan.arbitrate import deltas
+
+    turns = [each.line() for each in deltas(b, a) if each.turns]
     return "\n".join(
         [
             "Two routes, close enough that the scoring barely separates them.",
@@ -61,6 +64,7 @@ def _prompt(a: Candidate, b: Candidate) -> str:
             _describe_candidate(a),
             "",
             _describe_candidate(b),
+            *(f"{b.label} makes {each} against {a.label}" for each in turns),
             "",
             f"One sentence, at most {MAX_WORDS} words, comparing them for the runner.",
         ]

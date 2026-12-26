@@ -162,7 +162,7 @@ export interface Attempt {
     option: string;
     points: [number, number][];
     length_delta_m: number;
-    score_deltas: { scorer: string; tier: number; hard: number; soft: number; severity: number }[];
+    score_deltas: { scorer: string; tier: number; hard: number; soft: number; severity: number; turns?: number }[];
     /** Metres under a hard flag more (or less) than on the line kept, where no count says it. Not
      *  on older plans. */
     hard_ground_delta_m?: number;

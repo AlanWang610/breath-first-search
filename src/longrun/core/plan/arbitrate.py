@@ -30,7 +30,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from longrun.core.geo.segments import position_fraction
-from longrun.core.models.geometry import Segment
+from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import (
     TOO_SMALL_TO_SAY,
@@ -42,6 +42,7 @@ from longrun.core.models.plan import (
 )
 from longrun.core.plan.diff import not_compared, score_deltas
 from longrun.core.plan.lengths import hard_ground, metres
+from longrun.core.plan.turns import Turns, more_turns, turns_of
 from longrun.core.plan.weighting import weighted_severity
 
 #: Within a tier, two candidates closer than this in weighted severity are a close call
@@ -53,6 +54,13 @@ TRADEOFF_MARGIN = 0.15
 
 #: Two lines with this nearly the same length of ground under hard flags are as good for it.
 ALIKE_M = 50.0
+
+#: What a turn more weighs in comfort, and how many tell two lines apart (ADR 0136). They are
+#: counted from the shape of a line: of two that differ by one or two, the cue sheets had it the
+#: other way about in one of ten. Three weigh what the sheet calls close (`TRADEOFF_MARGIN`), and
+#: twenty a comfort flag at its worst.
+TURN_SEVERITY = 0.05
+TURNS_APART = 3
 
 _TIERS = (Tier.SAFETY, Tier.PHYSIOLOGICAL, Tier.COMFORT)
 
@@ -100,6 +108,8 @@ class Candidate(BaseModel):
     results: list[ScorerResult] = Field(default_factory=list, exclude=True, repr=False)
     #: What `leaning.costs` says of this line. Never in the key: it only settles a draw.
     leans: dict[str, float] = Field(default_factory=dict)
+    #: How often it turns, where that was asked.
+    turns: Turns | None = Field(default=None, exclude=True, repr=False)
     #: A fingerprint of where it runs, so that two just as good are not told by their label.
     drawn: str = ""
 
@@ -178,8 +188,14 @@ def score_candidate(
     results: Sequence[ScorerResult],
     segments: Sequence[Segment],
     total_m: float,
+    route: Route | None = None,
+    against: Candidate | None = None,
 ) -> Candidate:
-    """Reduce a scored route to its per-tier summary."""
+    """Reduce a scored route to its per-tier summary.
+
+    `route` is the line itself, for its turns. They weigh in its comfort by how many more it makes
+    than the line it is `against`: a number of its own would be one for a line nobody could count.
+    """
     ranked = rank_flags(results, segments, total_m)
     tiers: dict[int, TierScore] = {
         int(t): TierScore(tier=t) for t in (Tier.SAFETY, Tier.PHYSIOLOGICAL, Tier.COMFORT)
@@ -191,9 +207,33 @@ def score_candidate(
             score.hard_count += 1
     for tier in Tier:
         tiers[int(tier)].hard_m = metres(hard_ground(results, segments, tier))
-    return Candidate(
-        label=label, length_m=total_m, tiers=tiers, ranked=ranked, results=list(results)
+    made = Candidate(
+        label=label,
+        length_m=total_m,
+        tiers=tiers,
+        ranked=ranked,
+        results=list(results),
+        turns=None if route is None else turns_of(route),
     )
+    if against is not None:
+        tiers[int(Tier.COMFORT)].weighted_sum += sum(
+            d.severity for d in _turns_apart(made, against)
+        )
+    return made
+
+
+def _turns_apart(way: Candidate, line: Candidate) -> list[ScoreDelta]:
+    """The turns `way` makes more or fewer, where they are enough to tell the two apart."""
+    more = more_turns(way.turns, line.turns)
+    if more is None or abs(more) < TURNS_APART:
+        return []
+    severity = round(TURN_SEVERITY * more, 4)
+    return [ScoreDelta(scorer="turns", tier=Tier.COMFORT, turns=more, severity=severity)]
+
+
+def deltas(way: Candidate, line: Candidate) -> list[ScoreDelta]:
+    """Everything measured that differs: `way` less `line`, its flags and then its turns."""
+    return [*score_deltas(line.results, way.results), *_turns_apart(way, line)]
 
 
 def compare(
@@ -339,13 +379,13 @@ def _without_worse(
 
 def _flags_apart(way: Candidate, line: Candidate, tier: Tier) -> list[ScoreDelta]:
     """What a sheet would say of the flags of one tier: `way` less `line`."""
-    said = worth_saying(score_deltas(line.results, way.results))
+    said = worth_saying(deltas(way, line))
     return [each for each in said if each.tier == tier]
 
 
 def _milder(way: Candidate, line: Candidate, tier: Tier) -> bool:
     """Whether every scorer of the tier that tells them apart is for `way`."""
-    moved = [d for d in score_deltas(line.results, way.results) if d.tier == tier]
+    moved = [d for d in deltas(way, line) if d.tier == tier]
     return bool(worth_saying(moved)) and all(max(d.hard, d.soft, d.severity) <= 0 for d in moved)
 
 
@@ -357,7 +397,7 @@ def _spares_road(way: Candidate, line: Candidate, tier: Tier) -> bool:
 def _nothing_against(way: Candidate, line: Candidate) -> bool:
     if not_compared(line.results, way.results):
         return False
-    said = worth_saying(score_deltas(line.results, way.results))
+    said = worth_saying(deltas(way, line))
     return all(max(d.hard, d.soft) <= 0 and d.severity < TOO_SMALL_TO_SAY for d in said) and all(
         way.hard_m(tier) - line.hard_m(tier) <= ALIKE_M for tier in _TIERS
     )
@@ -425,7 +465,7 @@ def left_for_length(
     other: Candidate, kept: Candidate, distance: Distance
 ) -> Literal["distance", "longer"] | None:
     """Why `other` was left for `kept`, where its length is all there is against it."""
-    said = worth_saying(score_deltas(kept.results, other.results))
+    said = worth_saying(deltas(other, kept))
     if any(max(d.hard, d.soft, d.severity) > 0 for d in said) or ground_to_say_m(other, kept) > 0:
         return None
     if abs(other.length_m - kept.length_m) <= ALIKE_M:
@@ -439,7 +479,7 @@ def left_for_length(
 def in_numbers(kept: Candidate, other: Candidate) -> str:
     """The one-line comparison of scope 8.4 when no model wrote it: what the other line costs."""
     ground = ground_line(ground_to_say_m(other, kept))
-    changes = "; ".join([*ground, *delta_lines(score_deltas(kept.results, other.results))])
+    changes = "; ".join([*ground, *delta_lines(deltas(other, kept))])
     said = (
         f"{other.label} is {other.length_m - kept.length_m:+.0f} m against {kept.label}; "
         f"{changes or 'the same flags, at other places on the line'}"

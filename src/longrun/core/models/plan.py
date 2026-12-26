@@ -177,9 +177,13 @@ class ScoreDelta(BaseModel):
     hard: int = 0
     soft: int = 0
     severity: float = 0.0
+    #: Turns more or fewer, which no scorer flags: only of the delta named "turns" (ADR 0136).
+    turns: int = Field(default=0, exclude_if=lambda turns: not turns)
 
     def line(self, *, tiers: bool = False) -> str:
         """`segment_hostility -1 hard, +2 soft`, or the severity when no count moved."""
+        if self.turns:
+            return f"{self.turns:+d} turns"
         parts = []
         if self.hard:
             parts.append(f"{self.hard:+d} hard")
