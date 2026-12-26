@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
@@ -939,6 +940,92 @@ def test_offline_an_answer_that_was_renewed_is_named_though_the_line_is_the_same
         )
     _, said = _offline(tmp_path, monkeypatch, *STREET, code=5)
     assert f"answers that a later plan has renewed since ({tool})" in said
+
+
+def _layer_files(root: Path) -> dict[str, Path]:
+    """One of each kind a plan reads off a disk, and one that no plan does."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from longrun.core.data.timetable import SLICE_FILE, TimetableSlice, write_slice
+
+    root.mkdir(exist_ok=True)
+    point = {"type": "Point", "coordinates": [-122.39, 37.775]}
+    about = {"kind": "drinking_water", "name": "A", "stop_key": "muni:1", "feed": "muni"}
+    said = {"type": "Feature", "properties": about, "geometry": point}
+    for layer in ("amenities", "transit_stops", "nobody_reads"):
+        text = json.dumps({"type": "FeatureCollection", "features": [said]})
+        (root / f"{layer}.geojson").write_text(text, encoding="utf-8")
+    shape = {"height": 100, "width": 100, "count": 1, "dtype": "float32", "nodata": -9999.0}
+    at = {"crs": "EPSG:4326", "transform": from_origin(-122.43, 37.80, 0.001, 0.001)}
+    with rasterio.open(root / "dem.tif", "w", driver="GTiff", **shape, **at) as dem:
+        dem.write(np.full((100, 100), 5.0, dtype="float32"), 1)
+    write_slice(TimetableSlice(), root / SLICE_FILE)
+    return {
+        "amenities": root / "amenities.geojson",
+        "transit_stops": root / "transit_stops.geojson",
+        "dem": root / "dem.tif",
+        "transit_timetable": root / SLICE_FILE,
+        "nobody_reads": root / "nobody_reads.geojson",
+    }
+
+
+def test_offline_a_layer_loaded_again_since_is_named_and_nothing_else_is(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every other shop gone from the map gave the same line, start and turns, and six places to
+    drink fewer, with exit 0 (ADR 0116)."""
+    files = _layer_files(tmp_path / "empty")
+    _plan(tmp_path, *STREET, "--rounds", "0")
+    _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0")
+
+    def moved(path: Path, by_s: int) -> None:
+        held = path.stat()
+        os.utime(path, ns=(held.st_atime_ns, held.st_mtime_ns + by_s * 1_000_000_000))
+
+    moved(files.pop("nobody_reads"), 60)
+    _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0")
+    for layer, path in files.items():
+        moved(path, 60)
+        _, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0", code=5)
+        assert f"are not the ones on this machine now ({layer} was loaded again since)" in said
+        assert "Plan it once without --offline" in said
+        moved(path, -60)
+    _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0")
+    parks = tmp_path / "empty" / "parks.geojson"
+    parks.write_bytes(files["amenities"].read_bytes())
+    _, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0", code=5)
+    assert "(parks was not here then)" in said
+    parks.unlink()
+    files["amenities"].unlink()
+    _, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0", code=5)
+    assert "(amenities is not here now)" in said
+    # Which layer it was says more than which answer that led to is not kept.
+    _rows(tmp_path, "DELETE FROM cache WHERE tool = 'graphhopper.route'")
+    _, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0", code=5)
+    assert "(amenities is not here now)" in said and "graphhopper.route" not in said
+
+
+def test_offline_a_layer_loaded_while_the_plan_is_made_again_is_named(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It was the same when the first question was asked."""
+    from longrun import planning
+
+    layer = _layer_files(tmp_path / "empty")["amenities"]
+    _plan(tmp_path, *STREET, "--rounds", "0")
+    looked: list[int] = []
+    real = planning._check_map
+
+    def checked(*args: Any) -> None:
+        real(*args)
+        looked.append(1)
+        os.utime(layer, ns=(0, 0))
+
+    monkeypatch.setattr(planning, "_check_map", checked)
+    _, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0", code=5)
+    assert looked == [1] and "(amenities was loaded again since)" in said
 
 
 @pytest.mark.parametrize(("code", "calls"), [(4, 200), (3, 200), (6, 0)])

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta
@@ -239,6 +240,45 @@ def test_a_plan_made_again_leaves_the_shade_the_first_had_no_time_for(
     assert again.settings == first.settings
     assert np.array_equal(again.uncast, first.uncast)
     assert np.array_equal(again.horizons, first.horizons)
+
+
+def test_a_plan_made_again_counts_what_its_shade_was_cast_from_as_the_first_did(
+    tmp_path: Path, opened: Any
+) -> None:
+    """Counted by tile, and the tiles are cut anew round what is not kept yet: 836 footprints with
+    no height were 993 after another plan beside the same cache."""
+    from longrun.core.data.replay import Tape
+
+    _dem(tmp_path, bump_m=40.0, width_deg=0.5)
+    kept, tape = SkylineStore(tmp_path / "skylines.sqlite", TODAY), Tape()
+    route, part = _route(points=900), _route(points=400)
+    first = corridor_horizons(route, opened(Budget(tape=tape), SkylineStore(tmp_path / "1", TODAY)))
+    corridor_horizons(part, opened(skylines=kept))
+    another = corridor_horizons(route, opened(skylines=kept))
+    assert another.coverage != first.coverage, "or this shows nothing"
+    following = Tape(json.loads(json.dumps(tape.to_keep())))
+    again = corridor_horizons(route, opened(Budget(tape=following), kept))
+    assert again.coverage == first.coverage and following.strayed is None
+
+
+def test_shade_from_kept_skylines_stands_on_what_they_were_cast_from(
+    tmp_path: Path, opened: Any
+) -> None:
+    """Nobody reads a footprint then, and a replay where they are cast again would read them."""
+    _dem(tmp_path, bump_m=40.0)
+    (tmp_path / "canopy.tif").write_bytes((tmp_path / "dem.tif").read_bytes())
+    far = {"type": "Point", "coordinates": [0, 0]}
+    said = {"type": "Feature", "properties": {"height": 1.0}, "geometry": far}
+    held = json.dumps({"type": "FeatureCollection", "features": [said]})
+    (tmp_path / "buildings.geojson").write_text(held, encoding="utf-8")
+    store, read = SkylineStore(tmp_path / "skylines.sqlite", TODAY), []
+    for _ in range(2):
+        ctx = opened(skylines=store)
+        ctx.layers.set_vintage("buildings", "2026-12")
+        corridor_horizons(_route(), ctx)
+        read.append((ctx.layers.loads.read, ctx.rasters.loads.read))
+    assert read[0][0]["buildings"] and read[0][1]["dem"] and read[0][1]["canopy"]
+    assert read[1] == read[0]
 
 
 def test_a_plan_with_time_casts_every_tile(tmp_path: Path, opened: Any) -> None:

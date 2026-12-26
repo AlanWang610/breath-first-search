@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, args_hash, peek
+from longrun.core.data.loads import not_the_same, stands_on
 from longrun.core.data.replay import VERSION, Tape, again, described
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route
@@ -1028,6 +1029,9 @@ def _run_plan(
         if tape is not None and tape.following:
             ctx.again_at, ctx.made_at = ctx.made_at, tape.made_at
             ctx.made_on = date_type.fromisoformat(tape["made_on"])
+            # Before the first question: which layer changed says more than which answer that
+            # it led to is not kept.
+            _check_map(tape, ctx, plan_args)
         shared: dict[str, Any] = {
             "start_at": asked.start_at,
             "router": checked,
@@ -1051,7 +1055,7 @@ def _run_plan(
         except CacheMiss as miss:
             raise _not_kept(miss, cache, placed, where, replay) from miss
         if tape is not None and tape.following:
-            _check_followed(tape, outcome.plan, plan_args, cache)
+            _check_followed(tape, outcome.plan, plan_args, ctx)
         if not offline and router is not None:
             cache.put(MAP_TOOL, args_hash(_map_args(placed)), STATIC_DAY, _map_named(where))
         if outcome.error is not None:
@@ -1125,7 +1129,7 @@ def _run_plan(
                     )
                 others.append(other)
         if tape is not None and tape.following:
-            _check_followed(tape, outcome.plan, plan_args, cache)
+            _check_followed(tape, outcome.plan, plan_args, ctx)
         elif tape is not None and not offline:
             made_at = ctx.made_at or datetime.now(UTC)
             kept = tape.to_keep(
@@ -1134,6 +1138,7 @@ def _run_plan(
                 unrouted=unrouted,
                 judged_by=given.judged_by,
                 came_out=_came_out(outcome.plan),
+                stands_on=stands_on(ctx),
             )
             cache.put(PLAN_TOOL, args_hash(plan_args), STATIC_DAY, kept)
     return Ran(outcome, drawn, others)
@@ -1302,7 +1307,23 @@ def _came_out(plan: Plan) -> dict[str, Any]:
     }
 
 
-def _check_followed(tape: Tape, plan: Plan | None, plan_args: dict[str, Any], cache: Any) -> None:
+def _check_map(tape: Tape, ctx: ScorerContext, plan_args: dict[str, Any]) -> None:
+    """Whether each layer the plan was made from is the one here now, or an error that names it.
+
+    What came out is no proof of it: with half the shops of another load the line, its start and
+    its turns were the same, and six places to drink were gone from the sheet.
+    """
+    if other := not_the_same(tape["stands_on"], ctx):
+        raise _cannot_follow(
+            plan_args,
+            f"the plan of {tape.made_at:%Y-%m-%d %H:%M} UTC was made from map layers that are not "
+            f"the ones on this machine now ({'; '.join(other)})",
+        )
+
+
+def _check_followed(
+    tape: Tape, plan: Plan | None, plan_args: dict[str, Any], ctx: ScorerContext
+) -> None:
     """Whether the plan that was followed is the plan that came out, or an error that says why not.
 
     A line that is nearly the one the runner was given, with nothing to tell them apart, is worse
@@ -1321,6 +1342,7 @@ def _check_followed(tape: Tape, plan: Plan | None, plan_args: dict[str, Any], ca
             f"the plan of {tape.made_at:%Y-%m-%d %H:%M} UTC was made with answers that a later "
             f"plan has renewed since ({', '.join(sorted(named))})",
         )
+    _check_map(tape, ctx, plan_args)
     if plan is None:
         return
     now, then = _came_out(plan), tape["came_out"]
@@ -1330,8 +1352,8 @@ def _check_followed(tape: Tape, plan: Plan | None, plan_args: dict[str, Any], ca
     raise _cannot_follow(
         plan_args,
         f"what it holds no longer makes the plan of {tape.made_at:%Y-%m-%d %H:%M} UTC again "
-        f"(not the same: {', '.join(other) or 'how far it looked'}). Most likely the map, the "
-        "terrain or longrun itself has changed on this machine since",
+        f"(not the same: {', '.join(other) or 'how far it looked'}). Most likely longrun "
+        "itself has changed on this machine since",
     )
 
 

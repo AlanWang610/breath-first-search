@@ -209,10 +209,10 @@ class SqliteCache:
             f" OR stored_at >= datetime('now', '-{minutes} minutes'))"
         )
         row = self._conn.execute(
-            f"SELECT value FROM cache WHERE tool=? AND args_hash=? AND day=?{fresh}",
+            f"SELECT value, stored_at FROM cache WHERE tool=? AND args_hash=? AND day=?{fresh}",
             (tool, key, day),
         ).fetchone()
-        if row is None or (self.tape is not None and not self.tape.read((tool, key, day), row[0])):
+        if row is None or (self.tape is not None and not self.tape.read((tool, key, day), *row)):
             if self._offline:
                 raise CacheMiss(tool, key, day, own=self.own)
             return None
@@ -229,8 +229,8 @@ class SqliteCache:
             (tool, key, day, text),
         )
         self._conn.commit()
-        if self.tape is not None:
-            self.tape.read((tool, key, day), text)
+        if self.tape is not None and (given := self.stored_at(tool, key, day)) is not None:
+            self.tape.read((tool, key, day), text, given)
 
     def fetch(
         self,

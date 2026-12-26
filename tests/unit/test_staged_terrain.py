@@ -535,3 +535,27 @@ def test_lidar_is_painted_over_the_ten_metre_ground(tmp_path: Path) -> None:
     assert (tile.valid == coarse.valid).all()  # a hole in the lidar is not a hole in the ground
     # One ground, seen better: not a fourth source `DSM_CONFIDENCE` has no row for.
     assert [c.layer for c in tile.contributions] == ["dem", "canopy", "buildings"]
+
+
+def test_a_layer_read_from_files_or_a_network_is_known_by_them(tmp_path: Path) -> None:
+    """For the record of a plan, which a replay with other terrain is refused by (ADR 0116)."""
+    tiles = [Path(_degrees(tmp_path / f"{n}.tif", n)) for n in (1.0, 2.0)]
+    far = {"canopy": "https://example.org/canopy.tif"}
+
+    def store(offline: bool = False) -> FileRasterStore:
+        return FileRasterStore(tmp_path / "x", remote=far, offline=offline, staged={"dem": tiles})
+
+    here = store()
+    box = BBox(min_lon=BOX[0], min_lat=BOX[1], max_lon=BOX[2], max_lat=BOX[3])
+    assert here.has_layer("dem") and here.has_layer("canopy") and here.loads.read == {}
+    assert here.read_window("dem", box) is not None and not here.has_layer("lidar")
+    first = here.loads.read["dem"]
+    assert here.loads.read == {"dem": first, "lidar": {}} and len(first) == 2
+    # What is worked out from it and kept stands on it, though no window of it is read.
+    kept = store()
+    assert kept.fingerprint("dem") and kept.loads.read == {"dem": first}
+    _degrees(tiles[1], 3.0)
+    now = store().loads.now("dem")
+    assert now.keys() == first.keys()
+    assert [now[str(tile)] == first[str(tile)] for tile in tiles] == [True, False]
+    assert store().loads.now("canopy") and not store(offline=True).loads.now("canopy")

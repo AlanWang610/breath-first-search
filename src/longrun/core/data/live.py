@@ -32,6 +32,7 @@ from threading import Event, Timer
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.loads import Load, Loads
 from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, GRAPH_SCHEMA, PostGISLayerStore
 from longrun.core.data.timetable import (
     NIGHT_ENDS,
@@ -154,6 +155,8 @@ class RegionLayerStore:
         self._budget = budget
         self.source = source or RegionSource(region)
         self._db = PostGISLayerStore(connection, region=region)
+        #: Which load of each layer this plan read, for its record.
+        self.loads = Loads(self._load_of)
         self._pieces: dict[str, list[_Piece]] = {}
         self._areas: dict[str, Any] = {}
         self._present: dict[str, bool] = {}
@@ -171,7 +174,15 @@ class RegionLayerStore:
             self._present[layer] = self.source.ask(
                 lambda: self._db.has_layer(layer) and self._db.vintage(layer) is not None
             )
+            if not self._present[layer]:
+                self.loads.reading(layer)
         return self._present[layer]
+
+    def _load_of(self, layer: str) -> Load:
+        try:
+            return self.source.ask(lambda: self._db.load_of(layer))
+        except LayerNotFound:  # which `RegionSource.lost` says, for the plan and its record
+            return {}
 
     def vintage(self, layer: str) -> str | None:
         try:
@@ -203,6 +214,7 @@ class RegionLayerStore:
     def _ways(self) -> PostGISLayerStore:
         if not self.has_layer("ways"):
             raise LayerNotFound(f"region {self.region!r} loaded no 'ways' layer")
+        self.loads.reading("ways")
         return self._db
 
     def points_in_corridor(
@@ -251,6 +263,7 @@ class RegionLayerStore:
         """
         if not self._loaded(layer):
             raise LayerNotFound(f"region {self.region!r} loaded no {layer!r} layer")
+        self.loads.reading(layer)
         area = self._areas.get(layer)
         pieces = self._pieces.setdefault(layer, [])
         if area is not None and area.covers(geometry):

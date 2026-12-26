@@ -24,6 +24,7 @@ import geopandas as gpd
 import numpy as np
 
 from longrun.core.data.base import RasterWindow
+from longrun.core.data.loads import Load, Loads, of_files, stamp
 from longrun.core.data.street_names import OTHER_NAMES, folded
 from longrun.core.geo.segments import corridor_polygon
 from longrun.core.models.geometry import BBox, Corridor, Route
@@ -64,6 +65,11 @@ class FileLayerStore:
         self.root = Path(root)
         self._cache: dict[str, GeoDataFrame] = {}
         self._vintages: dict[str, str] = {}
+        self.loads = Loads(self._load_of)
+
+    def _load_of(self, layer: str) -> Load:
+        path = self._path(layer)
+        return {} if path is None else of_files([path])
 
     def _path(self, layer: str) -> Path | None:
         """The file backing a layer, or None when the fixture does not carry it."""
@@ -76,6 +82,7 @@ class FileLayerStore:
     def _load(self, layer: str) -> GeoDataFrame:
         if layer in self._cache:
             return self._cache[layer]
+        self.loads.reading(layer)
         path = self._path(layer)
         if path is None:
             wanted = ", ".join(f"{layer}{suffix}" for suffix in LAYER_SUFFIXES)
@@ -90,7 +97,10 @@ class FileLayerStore:
 
     def has_layer(self, layer: str) -> bool:
         """Whether this fixture carries a layer at all (scope 3.6)."""
-        return self._path(layer) is not None
+        if self._path(layer) is not None:
+            return True
+        self.loads.reading(layer)
+        return False
 
     def is_loaded(self, layer: str) -> bool:
         """A file with features in it, or an empty one cut from a source that was loaded."""
@@ -186,6 +196,20 @@ class FileRasterStore:
         self.remote = remote or {}
         self.offline = offline
         self.budget = budget
+        self.loads = Loads(self._load_of)
+
+    def _files(self, layer: str) -> list[Path]:
+        local = self.root / f"{layer}.tif"
+        return [local] if local.exists() else list(self.staged.get(layer, ()))
+
+    def _load_of(self, layer: str) -> Load:
+        """Its files; or the addresses it is read from, which offline it is not read from."""
+        if files := self._files(layer):
+            return of_files(files)
+        if self.offline or layer not in self.remote:
+            return {}
+        value = self.remote[layer]
+        return {url: stamp(url) for url in ([value] if isinstance(value, str) else value)}
 
     def _source(self, layer: str) -> str:
         return self._sources(layer)[0]
@@ -201,11 +225,9 @@ class FileRasterStore:
         and closes the two holes it leaves - offline refuses a remote read outright, and a
         remote read that does happen is metered.
         """
-        local = self.root / f"{layer}.tif"
-        if local.exists():
-            return [str(local)]
-        if self.staged.get(layer):
-            return [str(path) for path in self.staged[layer]]
+        self.loads.reading(layer)
+        if files := self._files(layer):
+            return [str(path) for path in files]
         if layer in self.remote:
             if self.offline:
                 raise LayerNotFound(
@@ -226,9 +248,10 @@ class FileRasterStore:
         raster", "the read failed" and "no coverage at this bbox". Only the first is a
         statement about the *store*, and only this method makes it.
         """
-        if (self.root / f"{layer}.tif").exists():
+        if self._files(layer) or layer in self.remote:
             return True
-        return bool(self.staged.get(layer)) or layer in self.remote
+        self.loads.reading(layer)
+        return False
 
     def read_window(self, layer: str, bbox: BBox) -> tuple[Any, Any] | None:
         """An (array, affine transform) window, or None where there is no coverage."""
@@ -267,10 +290,9 @@ class FileRasterStore:
         For whatever is worked out from a raster and kept: the file is replaced when a region
         is staged again, and a name alone would not say so.
         """
-        local = self.root / f"{layer}.tif"
-        files = [local] if local.exists() else list(self.staged.get(layer, ()))
+        self.loads.reading(layer)
         try:
-            stats = [(path, path.stat()) for path in files]
+            stats = [(path, path.stat()) for path in self._files(layer)]
         except OSError:
             return None
         return [[str(p.resolve()), s.st_size, s.st_mtime_ns] for p, s in stats] or None
