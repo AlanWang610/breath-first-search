@@ -602,6 +602,35 @@ def test_the_shell_holds_a_conversation(path: Path) -> None:
     assert len(Plan.model_validate_json(path.read_text(encoding="utf-8")).request.locked) == 1
 
 
+def test_keep_that_is_saved_from_the_page_the_shell_and_a_chat_client(
+    client: Any, tools: dict[str, Any], path: Path, profile: Path
+) -> None:
+    """It locked the stretch selected, or asked for one (scope 6.3, 10.2)."""
+    plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    given = {"sun.hot": -1, "traffic_tolerance": 3}
+    request = plan.request.model_copy(update={"overrides": given})
+    path.write_text(
+        plan.model_copy(update={"request": request}).model_dump_json(), encoding="utf-8"
+    )
+    before = profile.read_bytes()
+
+    said = {"text": "keep that", "selection": {"start_m": 100, "end_m": 150}}
+    page = client.post("/api/plans/p1/messages", json=said).json()["proposals"]
+    assert [p["operation"] for p in page] == ["preference", "preference"]
+    assert tools["read_reply"](str(path), "keep that")["proposals"] == page
+
+    run = CliRunner().invoke
+    asked = run(cli, ["chat", str(path), "keep that", "--yes"])
+    assert "run it again with --save" in asked.output, "--yes is about the plan"
+    assert profile.read_bytes() == before
+
+    sun, traffic = page
+    client.put("/api/profile/sun", json={"value": sun["value"], "weight": sun["weight"]})
+    assert (load_profile().sun.value.hot, load_profile().traffic_tolerance.value) == (-1.0, 2)
+    assert "saved traffic_tolerance" in run(cli, ["chat", str(path), "keep that", "--save"]).output
+    assert load_profile().traffic_tolerance.value == traffic["value"] == 3
+
+
 def test_versions_prints_paths_that_diff_takes(path: Path) -> None:
     run = CliRunner().invoke
     lines = run(cli, ["versions", str(path)]).output.splitlines()

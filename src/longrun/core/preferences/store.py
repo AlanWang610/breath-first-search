@@ -28,7 +28,12 @@ import yaml
 from pydantic import ValidationError
 
 from longrun.core.models.profile import PreferenceEntry, PreferenceProfile, Provenance
-from longrun.core.preferences.floors import check_traffic_tolerance, check_water_gap
+from longrun.core.preferences.floors import (
+    FloorViolation,
+    check_traffic_tolerance,
+    check_water_gap,
+)
+from longrun.core.preferences.wording import NO_WEIGHT, WEIGHT_ONLY_ADDS
 
 DEFAULTS_PATH = Path(__file__).with_name("defaults.yaml")
 
@@ -223,6 +228,19 @@ def _numbers(value: Any) -> Iterator[tuple[str, float]]:
             yield (f".{name}" if name else ""), part
 
 
+def _check_weight(key: str, weight: Any) -> None:
+    """Refuse a weight that nothing would read, or that would count a safety matter for less."""
+    if not isinstance(weight, int | float) or weight == 0:
+        return  # nothing given, or for the model to refuse
+    if key in NO_WEIGHT:
+        raise ProfileError(f"{key} takes no weight: {NO_WEIGHT[key]}")
+    if key in WEIGHT_ONLY_ADDS and weight < 0:
+        raise FloorViolation(
+            f"{key} takes a weight from 0 to 1, not {weight:g}: going without water is a safety "
+            "matter, and can be made to count for more and never for less"
+        )
+
+
 def parts_said(entry: PreferenceEntry[Any], shipped: PreferenceEntry[Any]) -> set[str]:
     """The parts of an entry somebody named. One stated before parts were recorded, or by hand,
     named the parts that are not the shipped ones, as far as anybody can tell."""
@@ -274,6 +292,7 @@ def state_entry(
         said = set(value) | parts_said(current, type(profile).model_fields[key].default)
         parts = tuple(name for name in type(current.value).model_fields if name in said)
         value = {**current.value.model_dump(), **value}
+    _check_weight(key, weight)
     if weight is None:
         weight = _surface_weight(current, value) if key == "surface" else current.weight
 
@@ -307,6 +326,45 @@ def state_entry(
     return _check_floors(stated)
 
 
+def state_overrides(
+    profile: PreferenceProfile, overrides: Mapping[str, Any], on: date | None = None
+) -> tuple[PreferenceProfile, dict[str, tuple[Any, float | None]]]:
+    """What a plan was run with for that run only, as standing preferences (scope 6.3, "keep that").
+
+    The profile with all of them stated, and for each entry the value and weight to state. Writes
+    nothing: `save_entry` does, once the runner has confirmed. One that is refused raises, so that
+    none is saved without the others. An entry that is as the runner stated it already is left out.
+    """
+    named: dict[str, tuple[Any, float | None]] = {}
+    for key in sorted(overrides):  # the order a plan applies them in
+        given = overrides[key]
+        axis, _, part = key.partition(".")
+        whole = isinstance(given, dict) and "value" in given
+        value = given["value"] if whole else given
+        before, weight = named.get(axis, ({}, None))
+        if part == "weight":
+            held = getattr(profile, axis, None)
+            if axis not in named and held is not None and not hasattr(held.value, "model_dump"):
+                before = held.value
+            named[axis] = before, given
+            continue
+        if part:
+            value = {**(before if isinstance(before, dict) else {}), part: value}
+        named[axis] = value, given.get("weight") if whole else weight
+    stated = profile
+    for axis, (value, weight) in named.items():
+        stated = state_entry(stated, axis, value, weight, on=on)
+
+    def as_said(entry: PreferenceEntry[Any]) -> dict[str, Any]:
+        return entry.model_dump(exclude={"updated", "inferred_from"})
+
+    return stated, {
+        axis: said
+        for axis, said in named.items()
+        if as_said(getattr(stated, axis)) != as_said(getattr(profile, axis))
+    }
+
+
 def describe_entry(entry: PreferenceEntry[Any]) -> str:
     """One entry on one line: its value, its strength where it has one, and who said so."""
     value = entry.value
@@ -337,6 +395,7 @@ def apply_overrides(profile: PreferenceProfile, overrides: dict[str, Any]) -> Pr
         if key not in data:
             raise ProfileError(f"unknown preference {key!r}")
         given = value if isinstance(value, dict) and "value" in value else {"value": value}
+        _check_weight(key, given.get("weight"))
         if key == "surface" and "weight" not in given:
             given = {**given, "weight": _surface_weight(profile.surface, given["value"])}
         data[key] = {**data[key], **given}

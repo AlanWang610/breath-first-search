@@ -54,7 +54,7 @@ def show(profile_path: Path | None = _PROFILE) -> None:
     from longrun.core.preferences.remarks import inferred_lines, load_remarks, profile_in_use
     from longrun.core.preferences.standing import load_standing, standing_dir
     from longrun.core.preferences.store import describe_entry
-    from longrun.core.preferences.wording import AXIS_MEANINGS
+    from longrun.core.preferences.wording import AXIS_MEANINGS, WEIGHT_MEANINGS, WEIGHT_SCALE
 
     where = standing_dir(profile_path)
     with _refusals():
@@ -73,6 +73,9 @@ def show(profile_path: Path | None = _PROFILE) -> None:
         typer.echo(f"    you usually start at {curves.habits.typical_start}")
     for line in inferred_lines(profile, only={"pacing"}, noted=True):
         typer.echo(f"    {line}")
+    typer.echo(f"weights (`profile set ... --weight`), how much each counts {WEIGHT_SCALE}:")
+    for key, counted in WEIGHT_MEANINGS.items():
+        typer.echo(f"    {key}: {counted}")
     typer.echo("safety floors (they can be raised, never lowered):")
     for key, value in standing.floors.model_dump().items():
         typer.echo(f"    {key}: {value:g}")
@@ -106,7 +109,10 @@ def set_command(
     key: str = typer.Argument(..., help="An entry, or a part of one: surface, sun.hot."),
     value: str = typer.Argument(..., help="Its value: dirt, 3, true, -0.5."),
     weight: float | None = typer.Option(
-        None, "--weight", help="How strongly, -1 to 1. Read for surface."
+        None,
+        "--weight",
+        help="How much it counts when two lines are compared, -1 to 1: 0 once, 1 double, -1 not at "
+        "all. For surface, how strongly you want it. `profile show` says which entries have one.",
     ),
     profile_path: Path | None = _PROFILE,
 ) -> None:
@@ -172,26 +178,20 @@ def keep(
     profile_path: Path | None = _PROFILE,
 ) -> None:
     """Make the overrides one plan was run with your standing preferences (scope 6.3)."""
-    from longrun.core.preferences.store import load_profile, state_entry
+    from longrun.core.preferences.store import load_profile, state_overrides
 
     plan = _read_plan(plan_path)
     if not plan.request.overrides:
         typer.echo("that plan was made with your profile as it stands; nothing to keep")
         return
     with _refusals():
-        stated = load_profile(profile_path)
-        axes: list[str] = []
-        # All of them stated before any is saved, so one that is refused leaves the file alone.
-        for key, given in plan.request.overrides.items():
-            axis, _, part = key.partition(".")
-            whole = isinstance(given, dict) and "value" in given
-            value = given["value"] if whole else given
-            weight = given.get("weight") if whole else None
-            value = {part: value} if part else value
-            stated = state_entry(stated, axis, value, weight, on=_today())
-            axes.append(axis)
-        for axis in dict.fromkeys(axes):
+        stated, kept = state_overrides(
+            load_profile(profile_path), plan.request.overrides, on=_today()
+        )
+        for axis in kept:
             _save(stated, axis, profile_path)
+    if not kept:
+        typer.echo("your profile already says what that plan was run with; nothing to keep")
 
 
 @profile_app.command("floor")

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from longrun.agent import prompts
 from longrun.agent.model import ask, build_agent
-from longrun.core.preferences.wording import AXIS_MEANINGS
+from longrun.core.preferences.wording import AXIS_MEANINGS, NO_WEIGHT
 
 if TYPE_CHECKING:  # pragma: no cover
     from pathlib import Path
@@ -34,7 +34,12 @@ class ProposedUpdate(BaseModel):
     axis: str = Field(description="The profile key this is about.")
     value: Any = Field(description="The value to set, in the shape that key takes.")
     weight: float | None = Field(
-        default=None, description="Only for surface: how strongly, from -1 to 1."
+        default=None,
+        description=(
+            "How strongly, from -1 to 1, only when they said so. For surface, traffic_tolerance, "
+            "stops_tolerance, darkness_tolerance, grade and the gaps: 1 makes going past it count "
+            "double, -1 not at all. Leave out for the rest."
+        ),
     )
     because: str = Field(description="The part of what they said that this came from.")
 
@@ -69,6 +74,8 @@ def propose(
         # a safety floor, usually - and the honest answer is no proposal rather than a
         # write the store would refuse three layers down.
         return None
+    if answer.axis in NO_WEIGHT:  # its strength is in the value, where the model put it too
+        return answer.model_copy(update={"weight": None})
     return answer
 
 

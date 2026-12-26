@@ -20,7 +20,7 @@ from longrun.core.models.measurement import (
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.pacing.curves import PacingCurves, RunHabits
 from longrun.core.plan.warnings import HOT_SAID, TRAFFIC_SAID, explicit_warnings, past_the_floors
-from longrun.core.preferences.store import STATED_SURFACE_WEIGHT
+from longrun.core.preferences.store import STATED_SURFACE_WEIGHT, state_overrides
 
 KC = Path(__file__).parents[1] / "golden" / "routes" / "kc-stateline"
 START = datetime(2027, 7, 15, 8, 0)
@@ -100,12 +100,23 @@ def test_a_weight_can_be_set_for_one_run_and_is_not_taken_for_the_value() -> Non
     """`water_gap_max_min.weight=1` made the longest gap one minute, "applied to this plan"."""
     profile = PreferenceProfile()
     now, notes = apply_each_override(
-        profile, {"water_gap_max_min.weight": 1, "surface.weight": 0.8, "sun.weight": 0.5}
+        profile, {"water_gap_max_min.weight": 1, "surface.weight": 0.8}
     )
     assert now.water_gap_max_min.value == profile.water_gap_max_min.value
-    assert (now.water_gap_max_min.weight, now.surface.weight, now.sun.weight) == (1.0, 0.8, 0.5)
-    assert now.sun.value == profile.sun.value
+    assert (now.water_gap_max_min.weight, now.surface.weight) == (1.0, 0.8)
     assert len(notes) == 1
+    # One that nothing reads is refused for a run as it is for good.
+    same, notes = apply_each_override(profile, {"sun.weight": 0.5})
+    assert same == profile and any("sun takes no weight" in note for note in notes)
+
+    kept, _ = state_overrides(
+        profile, {"stops_tolerance.weight": 1, "surface": "dirt", "surface.weight": 0.9}
+    )
+    assert (kept.stops_tolerance.value, kept.stops_tolerance.weight) == (
+        profile.stops_tolerance.value,
+        1.0,
+    )
+    assert (kept.surface.value, kept.surface.weight) == ("dirt", 0.9)
 
     same, notes = apply_each_override(profile, {"stops_tolerance.hot": 1, "surface.weight": 9})
     assert same == profile

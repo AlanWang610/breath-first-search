@@ -26,7 +26,7 @@ from longrun.core.plan.metrics import (
     shortest_legal_length,
 )
 from longrun.core.plan.versions import list_versions
-from longrun.core.routing.base import NullRouter
+from longrun.core.routing.base import NullRouter, RouterUnavailable
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
 ROUTE = Route(
@@ -257,6 +257,40 @@ def test_with_no_reason_given_an_unmeasured_ratio_says_no_router_answered() -> N
     filled = acceptance_metrics(plan.route, plan.results).as_dict()
 
     assert filled["reasons"] == ["no router answered, so the detour ratio is unmeasured"]
+
+
+def test_the_tool_answers_with_what_the_command_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("mcp.server.mcpserver", reason="the `tools` extra is not installed")
+    from longrun.tools import planning
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    def ask(path: Path, *, offline: bool = False, **given: bool) -> dict[str, object]:
+        server = build_server(ToolSettings(root=tmp_path, offline=offline))
+        found: dict[str, object] = server._tool_manager.get_tool("metrics").fn(str(path), **given)
+        return found
+
+    path = tmp_path / "plan.json"
+    path.write_text(_stored_plan().model_dump_json(), encoding="utf-8")
+    before = path.read_bytes()
+    monkeypatch.setattr(planning, "router_for", lambda *_: _Router(ROUTE.length_m / 2))
+    asked = ask(path)
+    assert (asked["fraction_lts3_plus"], asked["lts4_count"]) == (0.25, 2)
+    assert asked["detour_ratio"] == 2.0 and asked["reasons"] == []
+
+    for without in (ask(path, detour=False), ask(path, offline=True)):
+        assert without["checked"] is True and without["detour_ratio"] is None
+        assert "not asked for" in str(without["reasons"])
+
+    def nowhere(*_: object) -> None:
+        raise RouterUnavailable("no region covers the run")
+
+    monkeypatch.setattr(planning, "router_for", nowhere)
+    assert "no region covers" in str(ask(path)["reasons"])
+    assert ask(tmp_path / "none.json")["checked"] is False
+    assert path.read_bytes() == before
 
 
 def _stored_plan() -> Plan:

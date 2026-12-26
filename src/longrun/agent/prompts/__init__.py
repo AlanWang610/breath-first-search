@@ -18,7 +18,7 @@ confirmation (scope 6.3), and never claims more confidence than tier 4 allows (A
 
 from __future__ import annotations
 
-VERSION = "4"
+VERSION = "5"
 
 INTENT = """\
 You turn a runner's request into structured planning constraints.
@@ -87,6 +87,7 @@ List an operation only for something the runner's last message asked for:
 - reroute: draw the line again
 - refresh: score the same line for another day or start time
 - preference: they said what they like in general; copy their words into statement
+- keep: they want the preferences this plan alone was run with saved for every run
 
 You change nothing. Each operation is shown to the runner with a button, and nothing happens
 until they press it, so never say that something has been done. A safety limit cannot be

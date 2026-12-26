@@ -25,7 +25,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.preferences.remarks import inferred_lines, profile_in_use
         from longrun.core.preferences.standing import load_standing
         from longrun.core.preferences.store import describe_entry
-        from longrun.core.preferences.wording import AXIS_MEANINGS
+        from longrun.core.preferences.wording import AXIS_MEANINGS, WEIGHT_MEANINGS, WEIGHT_SCALE
 
         held = profile_in_use()
         standing = load_standing()
@@ -36,9 +36,11 @@ def register(server: Any, settings: ToolSettings) -> None:
                     **getattr(held, key).model_dump(mode="json"),
                     "text": describe_entry(getattr(held, key)),
                     "meaning": meaning,
+                    "weight_means": WEIGHT_MEANINGS.get(key),
                 }
                 for key, meaning in AXIS_MEANINGS.items()
             },
+            "weights": f"How much each counts {WEIGHT_SCALE}.",
             "pacing_from": held.pacing.value.provenance,
             "inferred_from_remarks": inferred_lines(held),
             "noted_from_remarks": [
@@ -56,8 +58,9 @@ def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(
         name="profile_set",
         description=(
-            "Scope 6.3: set one profile entry as stated. Answers what would change; writes "
-            "only with confirmed=true, after the runner has said yes to that change."
+            "Scope 6.3: set one profile entry as stated. `weight`, -1 to 1, is how much going past "
+            "it counts between two lines (`profile` says for which entries). Answers what would "
+            "change; writes only with confirmed=true, after the runner has said yes to that change."
         ),
     )
     def profile_set(
@@ -88,6 +91,84 @@ def register(server: Any, settings: ToolSettings) -> None:
             "now": describe_entry(getattr(stated, key)),
             "saved": confirmed,
             "floor": floor_note(key, getattr(stated, key).value),
+        }
+
+    @server.tool(
+        name="profile_keep",
+        description=(
+            'Scope 6.3, "keep that": make the preferences one stored plan was run with, for that '
+            "run only, the runner's standing ones. Answers what would change; writes only with "
+            "confirmed=true, after the runner has said yes to that change."
+        ),
+    )
+    def profile_keep(plan_path: str, confirmed: bool = False) -> dict[str, Any]:
+        from pathlib import Path
+
+        from longrun.agent.edits import load_plan
+        from longrun.core.preferences.remarks import profile_in_use
+        from longrun.core.preferences.standing import floor_note
+        from longrun.core.preferences.store import (
+            describe_entry,
+            load_profile,
+            save_entry,
+            state_overrides,
+        )
+
+        try:
+            held = profile_in_use()
+            overrides = load_plan(Path(plan_path)).request.overrides
+            stated, kept = state_overrides(load_profile(), overrides, on=date.today())
+            for key in kept if confirmed else ():
+                save_entry(key, getattr(stated, key))
+        except (OSError, ValueError) as exc:
+            return unavailable("profile_keep", str(exc))
+        return {
+            "name": "profile_keep",
+            "checked": True,
+            "changes": [
+                {
+                    "key": key,
+                    "was": describe_entry(getattr(held, key)),
+                    "now": describe_entry(getattr(stated, key)),
+                    "floor": floor_note(key, getattr(stated, key).value),
+                }
+                for key in kept
+            ],
+            "saved": confirmed and bool(kept),
+        }
+
+    @server.tool(
+        name="profile_floor",
+        description=(
+            "Scope 6.3: make one safety floor stricter on every plan: wbgt_hard_c, lts_hard, "
+            "crossing_hard_speed_kph or dry_gap_hard_min. A stricter limit is a lower number, and "
+            "one that would loosen it is refused. Answers what would change; writes only with "
+            "confirmed=true, after the runner has said yes: no tool takes it back."
+        ),
+    )
+    def profile_floor(name: str, value: float, confirmed: bool = False) -> dict[str, Any]:
+        from longrun.core.preferences.floors import past_a_floor
+        from longrun.core.preferences.standing import load_floors, raise_floor
+        from longrun.core.preferences.store import load_profile
+
+        try:
+            was = load_floors()
+            now = raise_floor(name, value, save=confirmed)
+            held = load_profile()
+        except (OSError, ValueError) as exc:
+            return unavailable("profile_floor", str(exc))
+        said = [
+            past_a_floor(key, getattr(held, key).value, now)
+            for key in ("water_gap_max_min", "traffic_tolerance")
+        ]
+        return {
+            "name": "profile_floor",
+            "checked": True,
+            "floor": name,
+            "was": getattr(was, name),
+            "now": getattr(now, name),
+            "saved": confirmed,
+            "preferences": [line for line in said if line],
         }
 
     @server.tool(

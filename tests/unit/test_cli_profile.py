@@ -116,6 +116,48 @@ def test_a_floor_can_be_raised_from_the_command_line_and_not_lowered() -> None:
     assert load_standing().floors.dry_gap_hard_min == 90.0
 
 
+def test_a_weight_nothing_would_read_is_refused_and_show_says_what_the_others_do() -> None:
+    """It was accepted for every entry and read for surface (scope 8.4, ADR 0132)."""
+    said = _longrun("profile", "set", "stops_tolerance", "2", "--weight", "1")
+    assert "2, weight +1" in said
+    for entry, value in (("sun.hot", "-1"), ("scenery_vs_directness", "1")):
+        refused = _longrun("profile", "set", entry, value, "--weight", "1", code=2)
+        assert "how strongly already" in refused
+    assert "no flag" in _longrun(
+        "profile", "set", "detour_tolerance_pct", "5", "--weight", "1", code=2
+    )
+    refused = _longrun("profile", "set", "water_gap_max_min", "60", "--weight", "-0.5", code=2)
+    assert "never for less" in refused
+    _longrun("profile", "set", "water_gap_max_min", "60", "--weight", "0.5")
+    assert _tool("profile_set")(key="sun", value={"hot": 1}, weight=1)["checked"] is False
+
+    shown = _longrun("profile", "show")
+    assert "once at 0, double at 1, not at all at -1" in shown
+    assert "stops_tolerance: stretches with more stops" in shown and "never less than" in shown
+    assert "Read for surface" not in _longrun("profile", "set", "--help")
+    told = _tool("profile")()
+    entries = told["entries"]
+    assert "double at 1" in told["weights"]
+    assert "more stops" in entries["stops_tolerance"]["weight_means"]
+    assert entries["sun"]["weight_means"] is None
+
+
+def test_a_floor_is_raised_by_a_tool_on_a_yes_and_never_loosened() -> None:
+    raise_it = _tool("profile_floor")
+    asked = raise_it("dry_gap_hard_min", 60)
+    assert (asked["was"], asked["now"], asked["saved"]) == (150.0, 60.0, False)
+    assert "plans use 60, not 90" in asked["preferences"][0]
+    assert load_standing().floors.dry_gap_hard_min == 150.0, "shown, and not written"
+
+    assert raise_it("dry_gap_hard_min", 60, confirmed=True)["saved"] is True
+    assert load_standing().floors.dry_gap_hard_min == 60.0
+    for value in (100, 200):
+        refused = raise_it("dry_gap_hard_min", value, confirmed=True)
+        assert refused["checked"] is False and "saved" not in refused
+    assert "no floor called" in raise_it("traffic_tolerance", 1, confirmed=True)["reason"]
+    assert load_standing().floors.dry_gap_hard_min == 60.0
+
+
 # --- say --------------------------------------------------------------------------
 
 
@@ -492,6 +534,29 @@ def test_keep_takes_parts_of_an_entry_and_saves_all_or_none(plan_file: Path) -> 
     held = load_profile()
     assert held.traffic_tolerance.value == 1
     assert (held.sun.value.hot, held.sun.value.cool) == (-1.0, 0.5)
+
+
+def test_keep_by_a_tool_shows_the_change_and_writes_on_a_yes(plan_file: Path) -> None:
+    keep = _tool("profile_keep")
+    nothing = keep(str(plan_file), confirmed=True)
+    assert (nothing["checked"], nothing["changes"], nothing["saved"]) == (True, [], False)
+
+    plan = Plan.model_validate_json(plan_file.read_text(encoding="utf-8"))
+    given = {"sun.hot": -1, "stops_tolerance": 6}
+    request = plan.request.model_copy(update={"overrides": given})
+    text = plan.model_copy(update={"request": request}).model_dump_json()
+    plan_file.write_text(text, encoding="utf-8")
+
+    asked = keep(str(plan_file))
+    assert asked["saved"] is False and load_profile() == load_defaults()
+    assert [change["key"] for change in asked["changes"]] == ["stops_tolerance", "sun"]
+    assert "hot -1" in asked["changes"][1]["now"] and "hot 0" in asked["changes"][1]["was"]
+
+    assert keep(str(plan_file), confirmed=True)["saved"] is True
+    held = load_profile()
+    assert (held.sun.value.hot, held.stops_tolerance.value) == (-1.0, 6.0)
+    assert "nothing to keep" in _longrun("profile", "keep", str(plan_file)), "it is kept already"
+    assert keep("no/such/plan.json")["checked"] is False
 
 
 def test_a_model_that_did_not_answer_is_not_a_sentence_with_nothing_in_it(

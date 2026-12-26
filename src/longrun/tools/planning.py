@@ -19,7 +19,7 @@ from longrun.core.models.context import PLAN_MINUTES_MAX, PLAN_MINUTES_MIN
 from longrun.core.models.measurement import FlagKind
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.versions import store_plan
-from longrun.tools.base import ToolSettings
+from longrun.tools.base import ToolSettings, ends_of, router_for, unavailable
 
 #: In the description, because that is all of a tool's own text that a client is shown.
 _MINUTES = (
@@ -145,6 +145,37 @@ def register(server: Any, settings: ToolSettings) -> None:
             minutes=minutes,
             forget=forget or (),
         )
+
+    @server.tool(
+        name="metrics",
+        description=(
+            "Scope 7.1: a stored plan's acceptance metrics: the fraction of its length at LTS 3 "
+            "or more, its LTS 4 segments, and its length over the shortest legal route. The last "
+            "asks the router; detour=false leaves it out. Changes nothing."
+        ),
+    )
+    def metrics(plan_path: str, detour: bool = True) -> dict[str, Any]:
+        from longrun.agent.edits import load_plan
+        from longrun.core.plan.metrics import acceptance_metrics, metrics_with_router
+        from longrun.core.routing.base import RoutingError
+
+        try:
+            plan = load_plan(Path(plan_path))
+        except (OSError, ValueError) as exc:
+            return unavailable("metrics", f"could not read {plan_path}: {exc}")
+        why = "the shortest legal route was not asked for"
+        if detour and settings.offline:
+            why = "offline, so the shortest legal route was not asked for"
+        elif detour:
+            try:
+                router = router_for(settings, ends_of(plan.route))
+            except (RoutingError, ValueError) as exc:
+                why = f"shortest legal route: {exc}"
+            else:
+                measured = metrics_with_router(plan.route, plan.results, router)
+                return {"name": "metrics", "checked": True, **measured.as_dict()}
+        measured = acceptance_metrics(plan.route, plan.results, reasons=[why])
+        return {"name": "metrics", "checked": True, **measured.as_dict()}
 
 
 def _run(
