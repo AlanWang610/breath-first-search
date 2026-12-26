@@ -123,6 +123,10 @@ def test_mcp_repair_of_a_stored_plan_keeps_what_is_said_of_a_jump(
     again = _plan(Path(done["plan_path"]))
     assert [text for text in again.warnings if text.startswith("The line jumps ")] == jumps
 
+    # So does the plan's own GPX, handed back into the plan's own folder (review #136).
+    again = _plan(_repaired(town, path.with_name("course.gpx"), path.parent))
+    assert [text for text in again.warnings if text.startswith("The line jumps ")] == jumps
+
 
 def test_mcp_says_so_beside_the_checks_that_pass(
     town: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

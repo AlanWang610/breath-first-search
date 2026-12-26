@@ -30,6 +30,7 @@ from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
+from longrun.core.plan.jumps import moved, now_at
 from longrun.core.plan.warnings import closed_first, next_day
 from longrun.core.routing.base import NoRouteError, RouterUnavailable, RoutingError
 from longrun.core.routing.cached import ROUTE_TOOL, stood_in
@@ -860,6 +861,9 @@ def run_plan(
         tape = None  # until it is known which plan this is
     else:
         tape = Tape()
+    if not loose and route is not None and over is not None:
+        # Its own GPX, handed back without what the plan knows of it.
+        loose = moved(over.loose, now_at(over.route, route))
     given = _Given(rounds, neutral, avoid_high_stress, alternatives, _on_disk(profile, standing))
     try:
         return _run_plan(

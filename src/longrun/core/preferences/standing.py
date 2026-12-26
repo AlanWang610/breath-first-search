@@ -88,9 +88,11 @@ class PlaceNote(BaseModel):
         if self.radius_m is not None:
             middle, reach = self.area[0], self.radius_m
             return any(haversine_m(middle.lat, middle.lon, p.lat, p.lon) <= reach for p in points)
+        from shapely import make_valid
         from shapely.geometry import LineString, Point, Polygon
 
-        ring = Polygon([(p.lon, p.lat) for p in self.area]).buffer(0)
+        # Drawn by hand, its edges may cross, and `buffer(0)` kept one side of it.
+        ring = make_valid(Polygon([(p.lon, p.lat) for p in self.area]))
         coords = [(p.lon, p.lat) for p in points]
         line = LineString(coords) if len(coords) > 1 else Point(coords[0])
         return bool(ring.intersects(line))
