@@ -22,6 +22,7 @@ a parameter that did not exist anywhere in the tree.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -55,12 +56,13 @@ TRADEOFF_MARGIN = 0.15
 #: Two lines with this nearly the same length of ground under hard flags are as good for it.
 ALIKE_M = 50.0
 
-#: What a turn more weighs in comfort, and how many tell two lines apart (ADR 0136). They are
-#: counted from the shape of a line: of two that differ by one or two, the cue sheets had it the
-#: other way about in one of ten. Three weigh what the sheet calls close (`TRADEOFF_MARGIN`), and
-#: twenty a comfort flag at its worst.
-TURN_SEVERITY = 0.05
+#: How many turns more or fewer tell two lines apart (ADR 0136). They are counted from the shape
+#: of a line. Of two that differ by one or two, the cue sheets had it the other way about in one
+#: of five; by three or more, in none of 126.
 TURNS_APART = 3
+#: What each of them weighs in comfort, past those that tell nothing. From nothing, so that a way
+#: one turn over the limit and one just under it are still as close as they are.
+TURN_SEVERITY = 0.05
 
 _TIERS = (Tier.SAFETY, Tier.PHYSIOLOGICAL, Tier.COMFORT)
 
@@ -227,7 +229,8 @@ def _turns_apart(way: Candidate, line: Candidate) -> list[ScoreDelta]:
     more = more_turns(way.turns, line.turns)
     if more is None or abs(more) < TURNS_APART:
         return []
-    severity = round(TURN_SEVERITY * more, 4)
+    beyond = abs(more) - TURNS_APART + 1
+    severity = round(math.copysign(TURN_SEVERITY * beyond, more), 4)
     return [ScoreDelta(scorer="turns", tier=Tier.COMFORT, turns=more, severity=severity)]
 
 

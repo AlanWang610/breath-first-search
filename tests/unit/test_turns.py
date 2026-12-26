@@ -139,3 +139,12 @@ def test_of_two_ways_that_gain_the_one_with_fewer_turns_is_taken() -> None:
     ]
     assert best_of(ways, Distance()).label == "b"
     assert best_of(ways[::-1], Distance()).label == "b"
+
+
+def test_two_ways_a_turn_apart_are_a_close_call_whatever_the_line_makes() -> None:
+    """One is three turns from the line and one two: a step in the weight there made them far
+    apart, and the sheet no longer said that the choice was close."""
+    line = _scored(_stairs(2))
+    three = _scored(_stairs(2 + TURNS_APART), against=line)
+    two = _scored(_stairs(2 + TURNS_APART - 1), against=line).model_copy(update={"label": "two"})
+    assert compare(three, two, "s00000", settled=True).close
