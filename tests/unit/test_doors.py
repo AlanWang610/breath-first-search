@@ -738,10 +738,11 @@ def test_a_via_and_an_avoid_named_in_a_change_are_added_to_it(house: House, geoc
 
 
 @pytest.mark.parametrize("door", ["shell: edit choose", "page: choose", "tool: edit_plan choose"])
-def test_a_way_chosen_after_the_preferences_changed_says_what_it_was_asked_for_with(
+def test_a_stretch_replaced_after_the_preferences_changed_is_not_said_to_be_drawn_as_the_rest(
     house: House, door: str
 ) -> None:
-    """The other ways favoured paths, and the sheet of the plan with one in it said "neutral"."""
+    """The other ways favoured paths, and the sheet of the plan with one in it said "neutral". Nor
+    is it said that this line, which is nobody's answer, was asked for with anything."""
     from longrun.core.preferences.store import state_entry
     from longrun.core.routing.custom_model import drawn_again, drawn_with
 
@@ -753,7 +754,9 @@ def test_a_way_chosen_after_the_preferences_changed_says_what_it_was_asked_for_w
     house.path.write_text(plan.model_dump_json(), encoding="utf-8")
     (REDRAWS | RESCORES)[door](house)
     said = house.plan().manifest.drawn_with
-    assert said is not None and said.text.startswith(f"{first.text}; other ways, one of them")
+    assert said is not None and said.text.startswith(
+        f"{first.text}; a stretch was replaced later, when"
+    )
     assert "paths and footways preferred" in said.text
     # Another choice adds nothing to it, and a line drawn anew has only its own words.
     (REDRAWS | RESCORES)[door](house)

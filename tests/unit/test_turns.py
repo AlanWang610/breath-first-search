@@ -120,8 +120,8 @@ def test_no_number_of_turns_outweighs_safety_or_heat(scorer: str, tier: Tier) ->
 
 
 def test_turns_are_summed_with_the_rest_of_comfort() -> None:
-    line = _scored(_stairs(2), _flag("stop_density", Tier.COMFORT, 0.2))
-    assert gains(_scored(_stairs(6), against=line), line), "four turns are less than the stops"
+    line = _scored(_stairs(2), _flag("stop_density", Tier.COMFORT, 0.15))
+    assert gains(_scored(_stairs(4), against=line), line), "two turns are less than the stops"
     assert not gains(_scored(_stairs(14), against=line), line)
 
 

@@ -466,8 +466,9 @@ _EVERY_COLLECTOR = (
 #: What the profile adds to the vector. No `;` in it, so that a redraw can replace it.
 _FROM_PROFILE = "; from your profile: "
 
-#: How the stretch of a later choice was asked for, where that is not how the line was drawn.
-_CHOSEN = "; other ways, one of them chosen since, were asked for with: "
+#: That the words before it are not about all of the line, and what they had become by then. True
+#: of whatever was put in: another way, one passed over when the plan was made, a line by hand.
+_CHOSEN = "; a stretch was replaced later, when your preferences asked for: "
 
 #: The head of the line where there is no vector, when nothing is sent and when something is.
 _NEUTRAL = "neutral (stock foot_priority; the six scope 7.1 parameters are unfitted)"
@@ -601,11 +602,11 @@ def drawn_again(drawn: DrawnWith | None, profile: PreferenceProfile | None) -> D
 
 
 def with_choice(drawn: DrawnWith, profile: PreferenceProfile | None) -> DrawnWith:
-    """`drawn`, for a line with one of the other ways put in it. The rest is as it was drawn, so
-    those words stay, and what the ways were asked for with (`drawn_again`) is added to them where
-    the profile on the plan has been renewed since."""
+    """`drawn`, for a line with a stretch of it replaced. The rest is as it was drawn, so those
+    words stay, and what the profile would have asked for by now (`drawn_again`) is added to them
+    where it has been renewed since."""
     asked = drawn_again(drawn, profile).text
-    if asked == drawn.text.partition(_CHOSEN)[0] or f"{_CHOSEN}{asked}" in drawn.text:
+    if asked in drawn.text.split(_CHOSEN):
         return drawn
     return drawn.model_copy(update={"text": f"{drawn.text}{_CHOSEN}{asked}"})
 

@@ -63,9 +63,9 @@ TURNS_APART = 3
 #: What each of them weighs in comfort, past those that tell nothing. From nothing, so that a way
 #: one turn over the limit and one just under it are still as close as they are.
 TURN_SEVERITY = 0.05
-#: And all of them together: less than a crossing, a dark stretch or a busy road, each 0.4 or more,
-#: so that a straighter way is never taken at the price of one.
-MOST_FOR_TURNS = 0.3
+#: And all of them together: half of the least that a bad crossing or a busy road weighs (0.4), so
+#: that of two ways, one straighter than the line and one less so, neither is taken at that price.
+MOST_FOR_TURNS = 0.2
 
 _TIERS = (Tier.SAFETY, Tier.PHYSIOLOGICAL, Tier.COMFORT)
 
