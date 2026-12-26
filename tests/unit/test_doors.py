@@ -691,6 +691,32 @@ def test_a_via_and_an_avoid_named_in_a_change_are_added_to_it(house: House, geoc
     assert _looked_up(house.plan()) == [(True, named), (False, "no match for 'Nowhere Quarry'")]
 
 
+def test_a_via_is_looked_for_round_the_route_before_anywhere_else(
+    house: House, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Washington Square in San Francisco was not one of the first five in the world, so the change
+    was refused for one 2,982 km away."""
+    here = PLACES["the middle"][0][1]
+
+    def answered(args: Any, contact: str) -> list[dict[str, Any]]:
+        name, box = args["q"], args.get("viewbox")
+        far = {"display_name": f"{name}, New York", "lat": "40.73", "lon": "-74.0"}
+        if box is None:
+            return [far]
+        assert box[0] < here.lon < box[2] and box[1] < here.lat < box[3]
+        near = {"display_name": f"{name}, here", "lat": str(here.lat), "lon": str(here.lon)}
+        return [near] if name == "washington square" else []
+
+    monkeypatch.setenv("LONGRUN_NOMINATIM_USER_AGENT", "a test")
+    monkeypatch.setattr("longrun.core.data.geocode._get", answered)
+    path = str(house.path)
+    house.tool("edit_plan", plan_path=path, operation="via", place="Washington Square")
+    assert "washington square, here" in str(_looked_up(house.plan()))
+    # One that is nowhere near is still refused with how far off it is.
+    with pytest.raises(Exception, match=r"nearest 'Times Square' that was found is [\d,]+ km"):
+        house.tool("edit_plan", plan_path=path, operation="via", place="Times Square")
+
+
 def test_the_geocode_tool_says_whose_answer_it_is(house: House, geocoder: None) -> None:
     answer = house.tool("geocode", query="The Finish")
     assert len(answer["places"]) == 2

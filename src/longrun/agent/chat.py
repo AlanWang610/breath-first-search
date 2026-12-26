@@ -30,6 +30,7 @@ from collections.abc import Callable, Sequence
 from datetime import date as date_type
 from datetime import datetime
 from datetime import time as time_type
+from math import ceil, cos, floor, radians
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -50,7 +51,7 @@ from longrun.core.plan.explain import (
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import Budget
     from longrun.core.models.coverage import CoverageEntry
-    from longrun.core.models.geometry import LatLon, Segment
+    from longrun.core.models.geometry import LatLon, RoutePoint, Segment
     from longrun.core.models.plan import Alternative, Plan
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.plan.alternatives import StretchAlternatives
@@ -1131,25 +1132,41 @@ def _place(text: str, path: Path, settings: ToolSettings) -> tuple[LatLon, list[
             self.cache = cache
             self.budget = Budget()
 
+    route = load_plan(path).route
+    reach_m = max(route.length_m, 5000.0)
+    around = _box_round(route.points, reach_m)
     with runners_cache(settings.cache_path, offline=settings.offline, root=settings.root) as cache:
-        found = geocode(text, Lookups(cache))
+        # Round the route first: of a name every city has, the first five in the world may all be
+        # somewhere else. Then anywhere, so that a refusal can say how far off it is.
+        found = geocode(text, Lookups(cache), viewbox=around)
+        if not found.places and not found.failed:
+            found = geocode(text, Lookups(cache))
     if not found.places:
         raise CannotDo(f"{text!r} could not be found: {found.reason or 'no match'}.")
     # The nearest of the matches, because there is a Union Station in every other city. A via
     # that is still far off would draw a line across the state rather than fail.
-    route = load_plan(path).route
 
     def away(at: LatLon) -> float:
         return min(haversine_m(at.lat, at.lon, p.lat, p.lon) for p in route.points)
 
     used = min(found.places, key=lambda place: away(to_latlon(place)))
     nearest = to_latlon(used)
-    if away(nearest) > max(route.length_m, 5000.0):
+    if away(nearest) > reach_m:
         raise CannotDo(
             f"The nearest {text!r} that was found is {away(nearest) / 1000:,.0f} km from "
             "this route."
         )
     return nearest, [found.coverage(used.name)]
+
+
+def _box_round(points: Sequence[RoutePoint], reach_m: float) -> tuple[float, ...]:
+    """(west, south, east, north) of the line and `reach_m` round it, outward to a tenth of a
+    degree, so that a line drawn a little otherwise asks the same."""
+    lats, lons = [p.lat for p in points], [p.lon for p in points]
+    up = reach_m / 111_000
+    across = up / max(cos(radians(max(map(abs, lats)))), 0.1)
+    low = [floor(v * 10) / 10 for v in (min(lons) - across, min(lats) - up)]
+    return (*low, *(ceil(v * 10) / 10 for v in (max(lons) + across, max(lats) + up)))
 
 
 # --- small things -------------------------------------------------------------------
