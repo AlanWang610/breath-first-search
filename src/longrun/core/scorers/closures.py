@@ -27,6 +27,7 @@ did - and it is the first use of `CoverageEntry.jurisdiction`, which has existed
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -310,6 +311,9 @@ def _is_shut_point(feature: Feature) -> bool:
     return len(vertices(feature.geometry)) == 1 and blocks_pedestrians(feature)
 
 
+#: How a note on several points ends.
+_MORE = re.compile(r"; \d+ more like it near here\)$")
+
 #: How far off a point closure is, the record, and the ground within reach of it.
 _Near = tuple[float, "Feature", "tuple[Span, ...]"]
 
@@ -325,7 +329,6 @@ def _point_flag(segment_id: str, near: list[_Near], teller: Teller) -> Flag:
     """
     near = sorted(near, key=lambda entry: entry[0])
     offset_m, feature, _ = near[0]
-    more = f"; {len(near) - 1} more like it near here" if len(near) > 1 else ""
     return Flag(
         scorer=name,
         segment_id=segment_id,
@@ -333,15 +336,24 @@ def _point_flag(segment_id: str, near: list[_Near], teller: Teller) -> Flag:
         tier=Tier.COMFORT,
         severity=round(POINT_SEVERITY * max(f.confidence for _, f, _ in near), 3),
         reason_code="closure_point_nearby",
-        detail=f"{teller.said(feature)} (given as one point, "
-        f"{offset_m:.0f} m from the route, tier {feature.tier}; how far the closure runs is "
-        f"not stated, so it may or may not reach the route{more})",
+        detail=of_several(
+            f"{teller.said(feature)} (given as one point, "
+            f"{offset_m:.0f} m from the route, tier {feature.tier}; how far the closure runs is "
+            "not stated, so it may or may not reach the route)",
+            len(near),
+        ),
         # Of several records, it stays until every feed that gave one has answered, on whatever is
         # left of the ground near any of them.
         ground_m=tuple(joined([span for *_, ground in near for span in ground])),
         sources=tuple(dict.fromkeys(name for _, f, _ in near for name in f.sources)),
         about="+".join(sorted(f.identity for _, f, _ in near)),
     )
+
+
+def of_several(detail: str, count: int) -> str:
+    """A note on the nearest of some points, saying how many there are."""
+    said = _MORE.sub(")", detail)
+    return f"{said[:-1]}; {count - 1} more like it near here)" if count > 1 else said
 
 
 def _note_jurisdiction_wide(

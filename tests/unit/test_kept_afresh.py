@@ -307,3 +307,67 @@ def test_what_is_kept_and_what_is_scored_again_say_each_thing_as_often_as_a_firs
         before, plan = plan, world.desk().again(plan, world.route())
         plan = Plan.model_validate_json(plan.model_dump_json())
         _agrees(world, before, plan)
+
+
+# --- a gate is asked place by place ----------------------------------------------------------
+
+
+def _hours(world: World, monkeypatch: pytest.MonkeyPatch, rule: Feature, hours: str) -> None:
+    """The agency whose word is kept goes quiet, and the other one has new hours."""
+    monkeypatch.setitem(SAID, "gates.two", (rule.model_copy(update={"hours": hours}),))
+    world.up = set(EVERY) - {"gates.one"}
+
+
+@pytest.mark.parametrize("seed", [0])
+@pytest.mark.parametrize(
+    ("silent", "back"),
+    [("12:00-13:00", {"gates.one", "gates.two"}), ("07:10-13:00", {"gates.two"})],
+    ids=["shut both times", "shut on the way out"],
+)
+def test_a_park_open_on_the_way_out_is_not_answered_for_by_the_way_back(
+    world: World, monkeypatch: pytest.MonkeyPatch, seed: int, silent: str, back: set[str]
+) -> None:
+    """The silent agency has it shut on the way out, and the other one only on the way back."""
+    out = [(b, False, 0.0) for b in range(BLOCKS)]
+    world.runs = [*out, *((b, True, 0.0) for b in reversed(range(BLOCKS)))]
+    monkeypatch.setitem(SAID, "gates.one", (_HOURS.model_copy(update={"hours": silent}),))
+    monkeypatch.setitem(SAID, "gates.two", SAID["gates.one"])
+    first = world.desk().first(world.route())
+    _hours(world, monkeypatch, _HOURS, "06:00-07:10")
+    again = _flags(world.desk().again(first, world.route()))["park hours"]
+    assert {f.ground_m[0][0] < 1600: set(f.sources) for f in again} == {
+        True: {"gates.one"},
+        False: back,
+    }
+    assert len(again) == 2
+
+
+@pytest.mark.parametrize("seed", [0])
+def test_what_one_agency_says_of_a_park_stays_where_the_other_opens_it(
+    world: World, monkeypatch: pytest.MonkeyPatch, seed: int
+) -> None:
+    """One stay in the park became two, and the other agency has it open for the second."""
+    world.runs = [(b, False, 0.0) for b in range(BLOCKS)]
+    first = world.desk().first(world.route())
+    assert len(_flags(first)["park hours"]) == 1
+    _hours(world, monkeypatch, _HOURS, "07:04-08:00")
+    world.runs[3] = (3, False, 90.0)
+    again = _flags(world.desk().again(first, world.route()))["park hours"]
+    assert {f.ground_m[0][0] < 700: set(f.sources) for f in again} == {
+        True: {"gates.one", "gates.two"},
+        False: {"gates.one"},
+    }
+
+
+@pytest.mark.parametrize("seed", [0])
+def test_a_shut_park_is_not_one_whose_hours_the_other_agency_cannot_say(
+    world: World, monkeypatch: pytest.MonkeyPatch, seed: int
+) -> None:
+    world.runs = [(b, False, 0.0) for b in range(BLOCKS)]
+    first = world.desk().first(world.route())
+    _hours(world, monkeypatch, _HOURS, "see the board")
+    again = _flags(world.desk().again(first, world.route()))["park hours"]
+    assert {f.reason_code: f.sources for f in again} == {
+        "gate_closed_at_eta": ("gates.one",),
+        "gate_hours_unknown": ("gates.two",),
+    }
