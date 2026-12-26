@@ -117,6 +117,12 @@ SIDES: dict[str, tuple[str, str]] = {
         "the way round km 1.0 to 2.0 was taken for the ground it leaves, and less is known of it: "
         "closures had an answer for the line before and none for this one",
     ),
+    "the way round km {} to {} was taken because you asked to avoid that ground, and it is less "
+    "safe: {}": (
+        WARNING,
+        "the way round km 0.1 to 0.8 was taken because you asked to avoid that ground, and it is "
+        "less safe: 1 more hard safety flag",
+    ),
     "what you said after earlier runs could not be read and is not counted: {} is where it was "
     "put. Mend it and name it {}, or delete it": (
         WARNING,
