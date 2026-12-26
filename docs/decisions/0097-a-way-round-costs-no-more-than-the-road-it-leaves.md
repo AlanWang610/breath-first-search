@@ -134,10 +134,16 @@ one is a road run there and back, and six are ordinary city runs drawn on foot:
 | `phoenix-north` | 11.9 → 16.5 (+39%) | 1 (11224 m) → 7 (1096 m) | 0 → 0 | 0.0 → 0.1 |
 | `phoenix-tempe-out-back` | 12.7 → 14.9 (+17%) | 4 (7672 m) → 5 (3312 m) | 0 → 0 | 5.0 → 2.0 |
 
-No line stopped on the clock. `kcmetro-leawood-midtown` used to, and kept 241 to 1086 m by the load on
-the machine; it has 50 m left since pieces of a dangerous road are asked about together (ADR 0127), and
-ADR 0128 says why those are. Where the number of places went up and the metres down, one long place
-became a few short ones.
+No line of this table stopped on the clock. `kcmetro-leawood-midtown` used to, and kept 241 to 1086
+m by the load on the machine; it has 50 m left since pieces of a dangerous road are asked about
+together (ADR 0127), and ADR 0128 says why those are. Where the number of places went up and the
+metres down, one long place became a few short ones.
+
+The clock still matters on a busy machine. At a load of 55 to 71 on 24 cores `phoenix-north` had
+time for four ways round and not five, came back at 15.5 km with 3264 m, and said that the clock cut
+the search short. `phoenix-tempe-out-back` had one way fewer to choose from in its last round, and
+came back at 14.8 km with six places. The other 20 were as in the table, and so were these two with
+no clock.
 
 Before there was any rule, `ozarks-highway-out-back` came back as 21.0 km, `ozarks-eminence-north-east`
 as 19.7 and `ozarks-foot-north` as 16.5.
