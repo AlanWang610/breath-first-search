@@ -145,7 +145,7 @@ test("an edit leaves a version, and the two are compared on the page", async ({ 
 
   await open.getByText("1 earlier version").click();
   // With the hour it was replaced and the hour it starts, and in full under a box that cuts it.
-  await expect(open.locator("details p").first()).toHaveText(
+  await expect(open.locator("details p").filter({ hasText: "until" })).toHaveText(
     /^1, until \d+ \w{3} \d\d:\d\d · run 2026-09-12 07:00 · 4\.0 km · \d+ hard, \d+ soft$/,
   );
   await open.getByRole("button", { name: "Compare" }).click();
