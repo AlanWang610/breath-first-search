@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +20,10 @@ from longrun.core.models.measurement import (
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.pacing.curves import PacingCurves, RunHabits
 from longrun.core.plan.warnings import HOT_SAID, TRAFFIC_SAID, explicit_warnings, past_the_floors
+from longrun.core.preferences.store import STATED_SURFACE_WEIGHT
 
 KC = Path(__file__).parents[1] / "golden" / "routes" / "kc-stateline"
+START = datetime(2027, 7, 15, 8, 0)
 SEGMENTS = [
     Segment(
         id=f"s{i:05d}",
@@ -181,3 +184,33 @@ def test_a_tool_with_no_start_starts_when_the_runner_does(monkeypatch: pytest.Mo
     monkeypatch.setattr(base, "_profile", lambda: held)
     assert base.start_of("2026-09-15").strftime("%H:%M") == "06:10"
     assert base.start_of("2026-09-15", "05:00").strftime("%H:%M") == "05:00"
+
+
+def test_a_surface_named_for_one_run_weighs_what_a_saved_one_does() -> None:
+    """`--set surface=dirt` kept the 0.1 that belongs to "mixed", a fifth of a saved one's."""
+    now, _ = apply_each_override(PreferenceProfile(), {"surface": "dirt"})
+    assert now.surface.weight == STATED_SURFACE_WEIGHT
+    mixed, _ = apply_each_override(PreferenceProfile(), {"surface": "mixed"})
+    assert mixed.surface.weight == PreferenceProfile().surface.weight
+    both, _ = apply_each_override(PreferenceProfile(), {"surface": "dirt", "surface.weight": 0.9})
+    assert (both.surface.value, both.surface.weight) == ("dirt", 0.9)
+
+
+def test_a_sun_weight_that_is_one_at_any_temperature_needs_no_forecast() -> None:
+    import numpy as np
+
+    from longrun.core.scorers.sun import _flag_against_preference
+
+    def flagged(**sun: float) -> tuple[int, int]:
+        profile, _ = apply_each_override(
+            PreferenceProfile(), {f"sun.{part}": weight for part, weight in sun.items()}
+        )
+        ctx: Any = type("Ctx", (), {"profile": profile})()
+        unread: Any = type("Unread", (), {"at_distance": lambda *_: None})()
+        result = ScorerResult(name="sun_exposure")
+        lit = np.ones(len(SEGMENTS) + 1, dtype=bool)
+        _flag_against_preference(result, SEGMENTS, ctx, lit, unread, [START] * (len(SEGMENTS) + 1))
+        return len(result.flags), len(result.unread_m.get("cloud_cover", []))
+
+    assert flagged(hot=-1.0, cool=-1.0) == (len(SEGMENTS), 0)
+    assert flagged(hot=-1.0) == (0, len(SEGMENTS))

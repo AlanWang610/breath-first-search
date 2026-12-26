@@ -153,7 +153,8 @@ OFFLINE_SAID = "MADE OFFLINE:"
 
 def closed_first(warnings: Iterable[str]) -> list[str]:
     """Warnings with how old they are first, then closed ground, then a road that is said to
-    be shut, then heat that nobody read, then traffic and heat past a floor, then the checks
+    be shut, then heat that nobody read, then traffic, heat and a dry stretch past a
+    floor, then the checks
     that failed, whoever added theirs last."""
     first = _said_first()
 
@@ -171,6 +172,7 @@ def _said_first() -> tuple[str, ...]:
         HEAT_SAID,
         TRAFFIC_SAID,
         HOT_SAID,
+        WATER_SAID,
         CHECK_SAID,
     )
 

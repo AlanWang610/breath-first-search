@@ -48,6 +48,7 @@ from longrun.core.plan.warnings import (
     SKIPPED_SAID,
     STOPPED_SAID,
     TRAFFIC_SAID,
+    WATER_SAID,
     by_ferry,
     closed_first,
     explicit_warnings,
@@ -577,6 +578,7 @@ def test_what_changes_whether_to_run_at_all_comes_first_on_every_surface() -> No
         HEAT_SAID,
         TRAFFIC_SAID,
         HOT_SAID,
+        WATER_SAID,
         CHECK_SAID,
     ]
     assert closed_first(["Sidewalk data", *reversed(order)]) == [*order, "Sidewalk data"]

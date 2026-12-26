@@ -364,13 +364,15 @@ def _flag_against_preference(
         centre = segment.cum_start_m + segment.length_m / 2.0
         reading = forecast.at_distance(centre, etas[lo])
         temp = None if reading is None else reading.temp_c
-        if temp is None:
+        if temp is None and preference.hot != preference.cool:
             # Past the end of the forecast: nobody has said it is cool there.
             unread = result.unread_m.setdefault("cloud_cover", [])
             unread.append((segment.cum_start_m, segment.cum_end_m))
             continue
 
-        weight = preference.hot if temp > preference.pivot_c else preference.cool
+        # The same when cool and when hot is no question for the thermometer.
+        hot = temp is not None and temp > preference.pivot_c
+        weight = preference.hot if hot else preference.cool
         if weight == 0.0:
             continue
 
@@ -381,6 +383,7 @@ def _flag_against_preference(
         if severity <= 0.0:
             continue
 
+        at = "" if temp is None else f" at {temp:.0f} C"
         result.flags.append(
             Flag(
                 scorer=name,
@@ -392,7 +395,7 @@ def _flag_against_preference(
                 if weight < 0
                 else "shaded_against_preference",
                 detail=(
-                    f"{exposed:.0%} sunlit at {temp:.0f} C, against a stated "
+                    f"{exposed:.0%} sunlit{at}, against a stated "
                     f"{'shade' if weight < 0 else 'sun'} preference"
                 ),
             )

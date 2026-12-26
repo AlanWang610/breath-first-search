@@ -157,6 +157,7 @@ const SAID_FIRST = [
   "HEAT WAS NOT CHECKED",
   "DANGEROUS TRAFFIC:",
   "DANGEROUS HEAT:",
+  "A long way without open water:",
   "Failed check ",
 ];
 

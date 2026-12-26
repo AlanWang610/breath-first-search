@@ -98,7 +98,8 @@ fails for them: they may be run, and nobody should without having been told. Fiv
 and 1.1 km of four-lane road, had a clean Summary, no warning and "7 passed, 0 failed", with the flags under
 the tenth heading. Each is one line, `DANGEROUS TRAFFIC` and `DANGEROUS HEAT`, with how far and where, after
 heat nobody read and before the failed checks, and so above the distance too. A floor the runner raised counts,
-since the flag is as hard. A hard gap in the water had its own warning already.
+since the flag is as hard. A hard gap in the water had
+its own warning already, and stands with them.
 
 ## What would make us revisit it
 

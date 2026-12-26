@@ -169,6 +169,14 @@ def save_entry(
 #: to `mixed`, which flags nothing; carried onto "I like dirt" it would weigh a tenth of it.
 STATED_SURFACE_WEIGHT = 0.5
 
+
+def _surface_weight(current: PreferenceEntry[Any], value: Any) -> float:
+    """The strength of a surface somebody names without one, for a run or for good."""
+    if current.provenance >= Provenance.STATED:
+        return current.weight
+    return 0.1 if value == "mixed" else STATED_SURFACE_WEIGHT
+
+
 #: What each number may be when somebody states it, a part of an axis under its dotted name.
 #: The model accepts any float, so a file kept by hand still loads; a value typed at a prompt
 #: is worth refusing with a reason. `describe` prints these beside each control, so what a
@@ -267,9 +275,7 @@ def state_entry(
         parts = tuple(name for name in type(current.value).model_fields if name in said)
         value = {**current.value.model_dump(), **value}
     if weight is None:
-        weight = current.weight
-        if key == "surface" and current.provenance < Provenance.STATED:
-            weight = 0.1 if value == "mixed" else STATED_SURFACE_WEIGHT
+        weight = _surface_weight(current, value) if key == "surface" else current.weight
 
     entry = {
         "value": value,
@@ -330,10 +336,10 @@ def apply_overrides(profile: PreferenceProfile, overrides: dict[str, Any]) -> Pr
     for key, value in overrides.items():
         if key not in data:
             raise ProfileError(f"unknown preference {key!r}")
-        if isinstance(value, dict) and "value" in value:
-            data[key] = {**data[key], **value}
-        else:
-            data[key] = {**data[key], "value": value}
+        given = value if isinstance(value, dict) and "value" in value else {"value": value}
+        if key == "surface" and "weight" not in given:
+            given = {**given, "weight": _surface_weight(profile.surface, given["value"])}
+        data[key] = {**data[key], **given}
 
     applied = PreferenceProfile.model_validate(data)
     for key in overrides:
