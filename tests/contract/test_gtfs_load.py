@@ -233,7 +233,7 @@ def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_p
     `FileTimetable` reads back, platform siblings included, with the feed's terms on it."""
     from datetime import datetime
 
-    from longrun.core.data.gtfs import timetable_slice
+    from longrun.core.data.gtfs import stops_beside, timetable_slice
     from longrun.core.data.timetable import SLICE_FILE, FileTimetable, read_slice, write_slice
 
     files = {
@@ -296,6 +296,17 @@ def test_a_slice_read_from_postgis_survives_the_file_and_boards(conn: Any, tmp_p
         "four:P1", datetime(2026, 9, 12, 18, 9), utc_offset_hours=-7.0
     )
     assert [f"{t:%H:%M}" for line in board.lines for t in line.next] == ["18:28", "18:32"]
+
+    # Another agency's stop at the same pole, and none of this one's own (review #145).
+    # Other tests' feeds may be at the place as well.
+    before = stops_beside(conn, "four:P1", schema=SCHEMA)
+    assert not any(key.startswith(("four:", "five:")) for key in before)
+    load_gtfs(conn, "there", {"five": path}, schema=SCHEMA)
+    assert sorted([*before, "five:P1"]) == sorted(stops_beside(conn, "four:P1", schema=SCHEMA))
+    assert "five:END" in stops_beside(conn, "four:END", schema=SCHEMA)
+    for table in ("departures", "services", "stations", "stops", "feeds"):
+        conn.execute(f"DELETE FROM {SCHEMA}.{table} WHERE feed = 'five'")
+    conn.commit()
 
     # A live plan asks the tables whether a stop is served, and is told what the file says
     # (ADR 0113): on a Saturday, on the one taken away, and outside the calendar.

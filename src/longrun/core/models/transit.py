@@ -102,6 +102,8 @@ class DepartureBoard(BaseModel):
 
     #: The stop the scorer asked about; the board covers its whole station.
     stop_key: str
+    #: The stop that was asked about, where the answer is of another agency's stop beside it.
+    asked_key: str | None = None
     station: str | None = None
     #: When the runner reaches the stop: the ETA at the route plus the walk to it.
     arrive_at: datetime

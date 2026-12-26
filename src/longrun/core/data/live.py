@@ -40,7 +40,8 @@ from longrun.core.data.timetable import (
     TimetableSlice,
     _Index,
     _why_partial,
-    board,
+    board_of_all,
+    board_of_one,
     off_clock,
     service_runs,
     stop_unread_days,
@@ -370,6 +371,7 @@ class RegionTimetable:
         self._present = present
         self._live = live
         self._held: dict[str, _Index] = {}
+        self._neighbours: dict[str, list[str]] = {}
         #: Which services run on a date, for each feed a stop has been asked about.
         self._calendars: dict[str, _Index] = {}
         #: The hours `leaving` has read, and what it read of each stop in them. More than one
@@ -410,12 +412,31 @@ class RegionTimetable:
     def board(
         self, stop_key: str, arrive_at: datetime, *, utc_offset_hours: float | None
     ) -> DepartureBoard:
-        try:
-            held = self._index(stop_key) if self._present else None
-        except LayerNotFound as exc:
-            unread = board(None, stop_key, arrive_at, utc_offset_hours=utc_offset_hours)
-            return unread.model_copy(update={"reason": str(exc)})
-        return board(held, stop_key, arrive_at, utc_offset_hours=utc_offset_hours, live=self._live)
+        def read(key: str) -> DepartureBoard:
+            try:
+                held = self._index(key) if self._present else None
+            except LayerNotFound as exc:
+                unread = board_of_one(None, key, arrive_at, utc_offset_hours=utc_offset_hours)
+                return unread.model_copy(update={"reason": str(exc)})
+            return board_of_one(
+                held, key, arrive_at, utc_offset_hours=utc_offset_hours, live=self._live
+            )
+
+        return board_of_all(stop_key, read, lambda: self._beside(stop_key))
+
+    def _beside(self, stop_key: str) -> list[str]:
+        """The stops of other agencies that board with this one, asked of the map once."""
+        if not self._present:
+            return []
+        if stop_key not in self._neighbours:
+            from longrun.core.data.gtfs import stops_beside
+
+            try:
+                found = self._source.ask(lambda: stops_beside(self._connection, stop_key))
+            except LayerNotFound:
+                return []  # The stop's own board says that nobody could read it.
+            self._neighbours[stop_key] = found
+        return self._neighbours[stop_key]
 
     def leaving(
         self,

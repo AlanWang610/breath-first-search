@@ -66,6 +66,14 @@ stored plan takes the jumps over as every edit does. One goes when the line no l
 runner replaces that stretch, and when the run is along a street: then nothing is jumped, which is also how
 a straight street mends one.
 
+**An edit that begins or ends on a jump is measured against where the jump starts or ends** (2026-12-26,
+review #145). It was measured against the straight run itself, on which the line has no ground: with the
+new stretch 90 m from the next point of the line nothing was said, and what was left of an earlier one
+was told to be replaced from past its own jump. The range a plan names now always holds every jump it
+names. Checked with 5,500 random edits on a straight line, an out and back and a loop run three times:
+of some 11,500 jumps the lines had, 993 went unsaid before and 2 do now, both on a line that turns back
+on itself on the spot; 127 were outside the range named for them, and none is.
+
 ## What would make us revisit it
 
 A map whose streets are more than 8 m off, or ways that do not meet where the street goes on. Or tracks

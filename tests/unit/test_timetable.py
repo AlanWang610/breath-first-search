@@ -82,6 +82,7 @@ def _slice(**override: object) -> TimetableSlice:
 
 
 def _timetable(tmp_path: Path, timetable: TimetableSlice | None = None) -> FileTimetable:
+    tmp_path.mkdir(exist_ok=True)
     write_slice(timetable or _slice(), tmp_path / SLICE_FILE)
     return FileTimetable(tmp_path)
 
@@ -181,6 +182,59 @@ def test_a_stop_of_a_feed_the_slice_lacks_and_a_stop_it_lacks_are_different(
     at = datetime(2026, 9, 12, 18, 9)
     assert _board(tmp_path, at, stop="other:S1").reason_code == "feed_not_in_timetable"
     assert _board(tmp_path, at, stop="t:NOPE").reason_code == "stop_not_in_timetable"
+
+
+def _shared_pole(**theirs: Any) -> dict[str, Any]:
+    """Another agency's stop at the bus stop of `_slice`, with a Monday service of its own."""
+    base = _slice()
+    feed = base.feeds["t"].model_copy(update={"feed": "city", **theirs})
+    pole = SliceStop(station="city:POLE", name="Market St (city)", lat=37.7935, lon=-122.3965)
+    return {
+        "feeds": {**base.feeds, "city": feed},
+        "stops": {**base.stops, "city:POLE": pole},
+        "services": {
+            **base.services,
+            "city:WK": SliceService(
+                days="1000000", start=feed.calendar_start, end=feed.calendar_end
+            ),
+        },
+        "departures": [*base.departures, ("city:POLE", "city:WK", 18 * 3600 + 28 * 60, 2)],
+    }
+
+
+def test_a_pole_two_agencies_share_has_the_buses_of_both(tmp_path: Path) -> None:
+    """Review #145: "nothing runs" at a stop of 153 departures, from the agency with six."""
+    monday = datetime(2026, 9, 14, 18, 20)
+    alone = _board(tmp_path / "a", monday, stop="t:BUS")
+    assert alone.checked and not alone.lines
+    board = _board(tmp_path / "b", monday, stop="t:BUS", **_shared_pole())
+    assert (board.stop_key, board.asked_key) == ("city:POLE", "t:BUS") and [
+        f"{t:%H:%M}" for t in board.lines[0].next
+    ] == ["18:28"]
+    # Too late for that bus: it ran today, so it is not "nothing runs on Monday".
+    late = _board(tmp_path / "c", datetime(2026, 9, 14, 19, 0), stop="t:BUS", **_shared_pole())
+    assert late.checked and not late.lines and late.reason_code == "nothing_within_horizon"
+
+
+def test_nothing_is_not_said_to_run_while_another_agency_there_is_not_known(
+    tmp_path: Path,
+) -> None:
+    begins = {"calendar_start": date(2026, 10, 1), "declared_start": date(2026, 10, 1)}
+    monday, shared = datetime(2026, 9, 14, 18, 20), _shared_pole(**begins)
+    board = _board(tmp_path, monday, stop="t:BUS", **shared)
+    assert not board.checked and board.reason_code == "date_outside_calendar"
+    assert "2026-10-01" in (board.reason or "")
+    # What the asked agency has is said, whatever is known of the other.
+    saturday = _board(tmp_path, datetime(2026, 9, 12, 18, 0), stop="t:BUS", **shared)
+    assert saturday.checked and saturday.stop_key == "t:BUS" and saturday.lines
+
+    from types import SimpleNamespace
+
+    from longrun.core.scorers.transit import served_at
+
+    ctx: Any = SimpleNamespace(timetable=None)
+    served, why = served_at(ctx, {"stop_key": "t:BUS"}, monday, board, 37.79, -122.39)
+    assert served is None and why == board.reason
 
 
 def test_a_date_past_the_calendar_is_unread_and_names_the_window(tmp_path: Path) -> None:

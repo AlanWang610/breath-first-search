@@ -328,6 +328,24 @@ def test_an_unlit_street_is_kept_only_while_it_is_dark(
     assert result.measurements[0].values == {"dark_fraction": dark, "lit": False}
 
 
+@pytest.mark.parametrize("over_m,kept", [(2e-13, 0), (30.0, 1)], ids=["rounding", "30 m"])
+def test_a_flag_that_only_touches_unread_ground_is_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, over_m: float, kept: int
+) -> None:
+    """Review #145: a first plan said "1 flag(s) from an earlier one", on 2e-13 m of ground."""
+    lit = [
+        SegmentMeasurement(segment_id="s00000", values={"dark_fraction": 1.0, "lit": None}),
+        SegmentMeasurement(segment_id="s00001", values={"dark_fraction": 1.0, "lit": False}),
+    ]
+    said = [_said("lit_tags", True), _said("solar_geometry", True)]
+    begins = segment_route(_route())[1].cum_start_m
+    flag = _flag("lighting", "unlit_in_darkness", ground_m=((begins - over_m, begins + 40.0),))
+    was = ScorerResult(name="lighting", flags=[flag], measurements=lit, coverage=said)
+    now = ScorerResult(name="lighting", measurements=lit, coverage=said)
+    result = _pass(tmp_path, monkeypatch, [was], {"lighting": now})["lighting"]
+    assert len(result.flags) == kept
+
+
 def test_heat_is_not_worked_out_with_the_shade_of_another_month(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

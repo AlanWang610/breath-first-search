@@ -52,7 +52,7 @@ from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.transit import BoardLine, DepartureBoard, UnreadReason, bound_for
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from longrun.core.data.realtime import LiveTransit, LiveTrips
 
@@ -590,7 +590,74 @@ def board(
     utc_offset_hours: float | None,
     live: LiveTransit | None = None,
 ) -> DepartureBoard:
-    """What leaves `stop_key`'s station after `arrive_at`, or why that could not be read.
+    """What leaves `stop_key`'s station after `arrive_at`, by any agency that calls there.
+
+    The agencies of a city share poles, and each publishes a stop of its own there. A runner takes
+    whichever bus comes, so where the asked agency has none the others' boards are asked. A stop
+    of 153 departures was said to have nothing running, by the timetable of the agency with six.
+    Where one of them cannot be read, "nothing" is not known either.
+    """
+
+    def ask(key: str) -> DepartureBoard:
+        return board_of_one(index, key, arrive_at, utc_offset_hours=utc_offset_hours, live=live)
+
+    return board_of_all(stop_key, ask, lambda: _others_at(index, stop_key))
+
+
+def board_of_all(
+    stop_key: str, ask: Callable[[str], DepartureBoard], beside: Callable[[], Iterable[str]]
+) -> DepartureBoard:
+    """`ask`'s board of a stop, or that of a stop of another agency's `beside` it (see `board`)."""
+    asked = ask(stop_key)
+    if asked.lines:
+        return asked
+    others = [ask(key).model_copy(update={"asked_key": stop_key}) for key in beside()]
+    if leaving := next((each for each in others if each.lines), None):
+        return leaving
+    if not asked.checked:
+        return asked
+    if unread := next((each for each in others if not each.checked), None):
+        return unread
+
+    def soonest(each: DepartureBoard) -> tuple[bool, datetime]:
+        return each.reason_code == "no_service_on_date", each.first_after or datetime.max
+
+    return min([asked, *others], key=soonest)
+
+
+def _others_at(index: _Index | None, stop_key: str) -> list[str]:
+    stop = None if index is None else index.slice.stops.get(stop_key)
+    if index is None or stop is None:
+        return []
+    stops = ((key, other.lat, other.lon) for key, other in index.slice.stops.items())
+    return nearest_of_each_feed(stop_key, (stop.lat, stop.lon), stops)
+
+
+def nearest_of_each_feed(
+    stop_key: str, at: tuple[float, float], stops: Iterable[tuple[str, float, float]]
+) -> list[str]:
+    """The nearest stop of each other feed that boards with this one, nearest first."""
+    mine = stop_key.partition(":")[0]
+    nearest: dict[str, tuple[float, str]] = {}
+    for key, lat, lon in stops:
+        feed = key.partition(":")[0]
+        if feed == mine or abs(lat - at[0]) >= CLUSTER_LAT_DEG:
+            continue
+        away = haversine_m(*at, lat, lon)
+        if away <= CLUSTER_M:
+            nearest[feed] = min(nearest.get(feed, (away, key)), (away, key))
+    return [key for _, key in sorted(nearest.values())]
+
+
+def board_of_one(
+    index: _Index | None,
+    stop_key: str,
+    arrive_at: datetime,
+    *,
+    utc_offset_hours: float | None,
+    live: LiveTransit | None = None,
+) -> DepartureBoard:
+    """What one agency has leaving `stop_key`'s station, or why that could not be read.
 
     `arrive_at` is local wall-clock time, as every ETA is (ADR 0045), and GTFS times are the
     agency's wall clock. The two are compared only when the agency's clock and the route's

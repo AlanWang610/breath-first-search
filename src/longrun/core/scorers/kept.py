@@ -475,7 +475,7 @@ class _Held:
         said_by = quiet if quiet and flag.about else flag.sources
         if not waits:
             unread = [*self._unread, *self._blank(flag.reason_code)]
-            ground = tuple(shared(ground, unread))
+            ground = _more_than_rounding(ground, unread)
             if not ground:
                 return None
         if flag.reason_code == "seasonal_snow" and _no_snow(self._etas):
@@ -490,6 +490,20 @@ class _Held:
     def _blank(self, code: str) -> list[Span]:
         kinds = _READ_FROM.get(code, tuple(self._read))
         return [span for kind in kinds for span in self._read.get(kind, ())]
+
+
+def _more_than_rounding(ground: Ground, unread: Sequence[Span]) -> Ground:
+    """What of `ground` is in `unread`, without what is only the rounding between the two.
+
+    A flag on ground that was read touches the unread stretch beside it, and by 2e-13 m it was in
+    it: a first plan said that a flag was kept from an earlier one (review #145).
+    """
+    return tuple(
+        (a, b)
+        for start, end in ground
+        for a, b in shared([(start, end)], unread)
+        if b - a >= min(LEFT_M, (end - start) / 2.0)
+    )
 
 
 def _read_again(

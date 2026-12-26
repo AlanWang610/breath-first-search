@@ -209,6 +209,9 @@ def served_at(
     why that is not known when it is not. The board's answer, where there is one."""
     if board is not None and board.checked:
         return bool(board.lines), None
+    if board is not None and board.asked_key is not None:
+        # This one's has nothing, and another's at the same place cannot be read.
+        return None, board.reason
     return stop_served(ctx, stop, at, at if board is None else board.arrive_at, lat, lon)
 
 

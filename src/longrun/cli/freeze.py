@@ -397,7 +397,9 @@ def asked_stops(plan_path: Path) -> list[str]:
     from longrun.core.models.plan import Plan
 
     plan = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
-    return sorted({board.stop_key for result in plan.results for board in result.departures})
+    boards = [board for result in plan.results for board in result.departures]
+    # Where another agency's bus was the answer, the stop it was asked of as well.
+    return sorted({key for b in boards for key in (b.stop_key, b.asked_key) if key})
 
 
 def _snapshot_region(snapshot: Path) -> str | None:

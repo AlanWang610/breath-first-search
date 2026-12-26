@@ -295,8 +295,65 @@ def test_a_jump_on_the_way_home_is_not_looked_for_on_the_way_out() -> None:
     begins, last = (int(m) for m in re.findall(r"Replace (\d+) to (\d+) m", said)[0])
     new_ends = 4300 + line2.length_m - line.length_m
     assert begins == pytest.approx(new_ends, abs=2) and begins < last < new_ends + 400, said
+    # One over the middle of the jump at its end: what is left of that is on the way home too.
+    last = stored.loose[0].ends_m
+    assert last is not None
+    near = [(float(x), 3640.0) for x in (0, 20)]
+    cut, line3 = with_chosen(stored, last - 1, last + 60, route([*near[::-1], (0.0, 3580.0)]), "w")
+    for each in still_loose(cut.loose, line3, None):
+        assert each.begins_m is not None and each.begins_m > 4100, cut.loose
     # And where a round of `repair` made the line longer, which no edit measured.
     assert replaces(moved(stored.loose, now_at(line, longer))) == there
+
+
+def _straight() -> Any:
+    """3 km north with 560 to 860 m of it 90 m to the west, which comes back by a street."""
+
+    def route(metres: list[tuple[float, float]]) -> Route:
+        north, east = 1 / 111_195, 1 / (111_195 * math.cos(math.radians(37.78)))
+        places = [(37.78 + y * north, -122.4 + x * east, None) for x, y in metres]
+        return Route(id="straight", points=normalize(places))
+
+    plan = _plan().model_copy(
+        update={"route": route([(0.0, float(y)) for y in range(0, 3001, 20)])}
+    )
+    west = [(-90.0, float(y)) for y in range(560, 861, 20)]
+    back = [(float(x), 860.0) for x in range(-75, 1, 15)]
+    stored, line = with_chosen(plan, 560.0, 860.0, route([*west, *back]), "x")
+    return stored.model_copy(update={"route": line}), route
+
+
+@pytest.mark.parametrize(("from_m", "to_m"), [(420.0, 610.0), (420.0, 580.0), (300.0, 555.0)])
+def test_an_edit_over_a_jump_that_changes_nothing_leaves_it_in_the_range(
+    from_m: float, to_m: float
+) -> None:
+    """Review #145, M1: "jumps 90 m at km 0.56. Replace 610 to 1022 m", which leaves the jump."""
+    stored, _ = _straight()
+    own = Route(id="own", points=_stretch_points(stored.route, from_m, to_m))
+    after, line = with_chosen(stored, from_m, to_m, own, "y")
+    assert line.length_m == pytest.approx(stored.route.length_m, abs=1)
+    [left] = still_loose(after.loose, line, None)
+    assert left.begins_m == pytest.approx(560, abs=21) and [j.gap_m for j in left.jumps] == [90.0]
+    [said] = said_of([left], line)
+    begins, ends = (int(m) for m in re.findall(r"Replace (\d+) to (\d+) m", said)[0])
+    assert begins <= 561 and ends == pytest.approx(1022, abs=25)
+
+
+@pytest.mark.parametrize(("from_m", "to_m"), [(300.0, 590.0), (420.0, 580.0), (420.0, 610.0)])
+def test_a_jump_is_said_when_an_edit_ends_beside_it(from_m: float, to_m: float) -> None:
+    """Review #145, M2: the new end was measured against the old jump, and nothing was said."""
+    stored, route = _straight()
+    street = route([(0.0, float(y)) for y in range(int(from_m), 561, 20)])
+    after, line = with_chosen(stored, from_m, to_m, street, "y")
+    jumps = [jump for each in still_loose(after.loose, line, None) for jump in each.jumps]
+    assert [jump.gap_m for jump in jumps] == [pytest.approx(90, abs=6)]
+    # And by doing what it says, it goes.
+    assert after.loose != []
+    then = after.model_copy(update={"route": line})
+    whole = route([(0.0, float(y)) for y in range(280, 861, 20)])
+    end_m = line.length_m - (3000.0 - 860.0)
+    done, mended = with_chosen(then, 280.0, end_m, whole, "z")
+    assert still_loose(done.loose, mended, None) == []
 
 
 # --- failed checks ----------------------------------------------------------

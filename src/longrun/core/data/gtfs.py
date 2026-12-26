@@ -1199,6 +1199,26 @@ def load_timetable(
     }
 
 
+def stops_beside(connection: Any, stop_key: str, *, schema: str = "gtfs") -> list[str]:
+    """The nearest stop of each other feed within a board's reach of this one, nearest first."""
+    from longrun.core.data.timetable import CLUSTER_LAT_DEG, nearest_of_each_feed
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT o.stop_key, o.lat, o.lon, s.lat, s.lon FROM {schema}.stations s "
+            f"JOIN {schema}.stations o ON o.feed <> s.feed "
+            "AND o.lat BETWEEN s.lat - %(near)s AND s.lat + %(near)s "
+            # A degree of longitude is half as long in Alaska.
+            "AND o.lon BETWEEN s.lon - 3 * %(near)s AND s.lon + 3 * %(near)s "
+            "WHERE s.stop_key = %(key)s ORDER BY o.stop_key",
+            {"near": CLUSTER_LAT_DEG, "key": stop_key},
+        )
+        rows = cursor.fetchall()
+    if not rows:
+        return []
+    return nearest_of_each_feed(stop_key, rows[0][3:], [row[:3] for row in rows])
+
+
 def timetable_slice(
     connection: Any, stop_keys: Any, *, schema: str = "gtfs", every_trip: bool = False
 ) -> TimetableSlice:

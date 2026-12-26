@@ -1293,7 +1293,8 @@ def _christmas(tmp_path: Path, *, begins: date = date(2026, 12, 21)) -> Any:
         feeds=feeds,
         stops={
             "v:NEAR": SliceStop(station="v:NEAR", name="McDowell Rd", **place),
-            "w:FAR": SliceStop(station="w:FAR", name="The Other", **place),
+            # 176 m on, as in `_near_and_far`: too far to share a board.
+            "w:FAR": SliceStop(station="w:FAR", name="The Other", lat=LAT, lon=LON + 0.002),
         },
         services={
             "v:WK": SliceService(days="1111100", start=begins, end=ends),
