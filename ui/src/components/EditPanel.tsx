@@ -291,7 +291,7 @@ export function EditPanel({
                         )
                       }
                     >
-                      Use {option.label} and lock it
+                      Use {option.label} {option.better ? "" : "anyway "}and lock it
                     </button>
                   </>
                 )}

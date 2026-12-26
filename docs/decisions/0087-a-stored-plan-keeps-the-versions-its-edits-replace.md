@@ -55,3 +55,12 @@ rather than dropped.
   MCP.
 * Deleting `plan.versions/` loses history and nothing else.
 * A plan made before this has one version until something edits it, and the panel says so.
+
+## Amendment, 2026-12-26: ages are worked out when asked
+
+The manifest also held how old each source was and whether the graph was current, on the day of
+the build, and the web panel and MCP `region_status` showed them as today's for ever after. Rows,
+vintages, resolution and adapters are still read from it. The ages, the graph and the calendars'
+warnings now come from `region_now`, which the web panel, MCP and `longrun region-status` share,
+dated with the day they were asked. The build's own age and graph lines are not shown. With no
+database the panel says the ages could not be read, and does not fall back on the build's.

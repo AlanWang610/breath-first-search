@@ -161,7 +161,7 @@ refresh the scope sets.
 | 6.1 Address, transit stop, coordinates, loop | met | "24 Beacon Street, Boston, MA"; `stop:Harvard`; SF. The names of one request are placed together, in one region, in any order; it was San Francisco's Harvard St unless a Boston point came first (ADR 0123, `test_placing.py`) |
 | 6.1 Date, start time or window | met | REQ took 15:30 from 15:00-17:00 and said why |
 | 6.1 Target distance or range | met | SF: 20-24 km asked, 21.9 km drawn |
-| 6.1 Overrides for one run | met | REQ; nothing saved until `profile keep` |
+| 6.1 Overrides for one run | met | REQ; nothing saved until `profile keep`. On the page: "Preferences for this run only" on the plan form (GEST: `vector`) |
 | 6.2 FIT files | test | `test_history_readers.py`; my made-up files were GPX |
 | 6.2 Strava zip, Garmin export | met | HIST |
 | 6.2 Strava OAuth | changed | Strava is out |
@@ -305,18 +305,18 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 10.1 `refresh plan.json` | test | the plan's own day and hour without `--date` and `--start`; `test_refresh.py`, `test_doors.py` |
 | 10.1 `export plan.json --fit` | met | EDIT; a course needs `--out` |
 | 10.1 Goldens run through the CLI | met | SUITE |
-| 10.2 "use B for segment 14" | met | `longrun chat`: "replaces km 0.44 to 0.87 (+88 m), locks it" |
+| 10.2 "use B for segment 14" | met | `longrun chat`: "replaces km 0.44 to 0.87 (+88 m), locks it", and the score differences; "2B" names a line the planner passed over, as the sheet and the page do |
 | 10.2 "avoid Foothill Expressway" | met | the same with "Longfellow Bridge" and `--yes` drew 5.8 km without it |
 | 10.2 "I don't mind sun when it's cool" | met | in the chat; not through `profile say` without a model, see 6.3 above |
 | 10.2 From an MCP client | met | `read_reply`, `edit_plan`, `explain_plan`, `profile_say`. Other wordings need a model: person |
-| 10.3 Map, flags by tier, dashed alternatives, markers, overlays | met | GEST: `layers`, `choose`, `select` |
+| 10.3 Map, flags by tier, dashed alternatives, markers, overlays | met | GEST: `layers`, `choose`, `select`; `long` for a 55 km run at 1280 and 390 px |
 | 10.3 Choose, drag, lock, draw an area; only what is affected re-runs | met | GEST: `edits`, `drag`, `choose` |
 | 10.3 Timeline, all series, scrubbing | met | GEST: `timeline`, `layers` |
-| 10.3 Start slider | met | GEST: `drag`; API moved a start in 39 s |
+| 10.3 Start slider | met | GEST: `drag`; API moved a start in 39 s. An hour that breaks one of the run's time limits says so before it is used |
 | 10.3 Preference panel | met | GEST: `library` |
 | 10.3 Chat beside the map | met | GEST: `library`; API answered "why is segment 123 flagged" |
 | 10.3 Plan list, refresh, diff, exports | met | GEST: `library` |
-| 10.3 Region status | met | GEST: `library`; API. It says "not built on this machine" where the manifest is another checkout's |
+| 10.3 Region status | met | GEST: `library`; API. Ages and the graph are worked out when asked, as `longrun region-status` does. It says "not built on this machine" where the manifest is another checkout's |
 | 10.3 The plan schema is the contract | met | GEST: `contract`. A write with a field nobody knows is refused (new here: a misspelled `arrive_by` was dropped) |
 
 ## 11. Testing
@@ -392,7 +392,8 @@ piece of open space.
   keeps 50 m of trunk road for 2.5 m of it (ADR 0128). The sheet lists the flag.
 * **A safer way may lengthen a run a lot** where it leaves ground that is closed (ADR 0097).
 * **At 00:30 on a feed's first day** the night before is answered "not served", and just before that day "not
-  known". The plan, the web page and MCP `region_status` say that a calendar has yet to begin.
+  known". The region panel, MCP `region_status`, `longrun region-status` and the plan each say when a calendar has
+  yet to begin.
 * **Oregon Health & Science University's emergency room** is missing: OpenStreetMap has it as `emergency=no`,
   and that is an edit for a person to make there.
 * **Phoenix's street closures come with codes for text** ("VAN BUREN ST - SE"), several to a corner. That is all

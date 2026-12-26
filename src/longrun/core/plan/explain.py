@@ -16,10 +16,11 @@ from typing import TYPE_CHECKING
 
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.plan.unverified import sentences, unverified, unverified_in
+from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Segment
-    from longrun.core.models.measurement import Flag
+    from longrun.core.models.measurement import Flag, ScorerResult
     from longrun.core.models.plan import Plan
 
 #: What a runner calls a scorer's subject. The keys of `SCORERS` are ours, not theirs.
@@ -136,6 +137,8 @@ def explain_topic(plan: Plan, scorer: str, worst: int = 5) -> list[str]:
         lines.extend(f"- {_flag_line(flag)}" for flag in result.worst(worst))
     elif result.measurements and not doubts:
         lines.append(f"{name}: measured, and nothing passed a threshold.")
+    if scorer == "resupply_schedule":
+        lines.extend(_resupply_lines(result))
     for entry in result.coverage:
         if not entry.checked:
             lines.append(f"Not checked: {entry.source} ({entry.reason or 'no reason recorded'}).")
@@ -145,6 +148,26 @@ def explain_topic(plan: Plan, scorer: str, worst: int = 5) -> list[str]:
         old = "" if result.kept else f" for {len(result.old_flags)} of these flag(s)"
         lines.append(f"Not measured again{old}: {result.not_renewed}.")
     return lines or [f"{name}: nothing was measured."]
+
+
+def _resupply_lines(result: ScorerResult) -> list[str]:
+    """How far apart the taps are: "how is the water" asks that whether or not it is flagged."""
+    route = next((m.values for m in result.measurements if m.segment_id == ROUTE_SUMMARY_ID), {})
+    out = []
+    for what, key in (
+        ("open water", "max_dry_gap_min"),
+        ("an open toilet", "max_toilet_gap_min"),
+        ("food", "max_food_gap_min"),
+    ):
+        if isinstance(gap := route.get(key), int | float):
+            out.append(f"Longest without {what}: {gap:.0f} min.")
+    carry, holds = route.get("suggested_carry_ml"), route.get("carry_capacity_ml")
+    if isinstance(carry, int | float):
+        out.append(
+            f"The driest stretch takes about {carry:.0f} ml"
+            + (f"; you carry {holds:.0f} ml." if isinstance(holds, int | float) else ".")
+        )
+    return out
 
 
 def explain_close_calls(plan: Plan) -> list[str]:

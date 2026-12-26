@@ -68,6 +68,33 @@ export function changeOf(
   return { value: axis.parts[0]?.part === null ? parts[""] : parts };
 }
 
+/**
+ * What was changed for one run, as `POST /api/plans` takes it: `{"sun_preference.hot": -1}`.
+ *
+ * One part at a time where a value has parts, so the rest of it stays the profile's.
+ */
+export function overridesOf(
+  axes: Axis[],
+  profile: Profile,
+  drafts: Record<string, Draft>,
+): { overrides: Record<string, unknown>; problems: string[] } {
+  const overrides: Record<string, unknown> = {};
+  const problems: string[] = [];
+  for (const axis of axes) {
+    const [entry, draft] = [profile[axis.key], drafts[axis.key]];
+    const change = entry && draft && changeOf(axis, entry, draft);
+    if (!change) continue;
+    if ("problem" in change) problems.push(change.problem);
+    else if (axis.parts[0]?.part === null) overrides[axis.key] = change.value;
+    else {
+      for (const [part, value] of Object.entries(change.value as Record<string, unknown>)) {
+        overrides[`${axis.key}.${part}`] = value;
+      }
+    }
+  }
+  return { overrides, problems };
+}
+
 /** One value in words: "when it is cool 0, when it is hot -0.5". */
 export function valueText(axis: Axis, value: unknown): string {
   return axis.parts

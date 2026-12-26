@@ -11,7 +11,7 @@
  */
 import { useEffect, useState } from "react";
 import type { Plan } from "../api";
-import { currentRow, noSweepReason, outcomes, startRows, winner } from "../lib/sweep";
+import { currentRow, limitsBroken, noSweepReason, outcomes, startRows, winner } from "../lib/sweep";
 import { clock } from "../lib/timeline";
 
 export function StartSlider({
@@ -41,6 +41,7 @@ export function StartSlider({
   const now = plan.etas.length > 0 ? clock(plan.etas[0]) : null;
   const row = rows[Math.min(picked, rows.length - 1)];
   const was = outcomes(rows[current]);
+  const broken = limitsBroken(plan, row);
   const marks = [
     { label: "Coolest", at: winner(plan, "coolest_start") },
     { label: "Shadiest", at: winner(plan, "shadiest_start") },
@@ -63,9 +64,10 @@ export function StartSlider({
           step={1}
           value={Math.min(picked, rows.length - 1)}
           aria-label="Start time"
-          aria-valuetext={`${row.start}. ${outcomes(row)
-            .map(({ label, value }) => `${label} ${value}`)
-            .join(", ")}`}
+          aria-valuetext={`${row.start}. ${[
+            ...broken,
+            ...outcomes(row).map(({ label, value }) => `${label} ${value}`),
+          ].join(", ")}`}
           onChange={(event) => setPicked(Number(event.target.value))}
         />
         {/* Not an <output>: that is a live region, and the slider already says its own value. */}
@@ -85,6 +87,11 @@ export function StartSlider({
           );
         })}
       </div>
+      {broken.map((text) => (
+        <p key={text} className="bad small">
+          {text}
+        </p>
+      ))}
       <dl className="readout">
         {[{ label: "Finish", value: row.finish || "not measured" }, ...outcomes(row)].map(
           ({ label, value }) => {
@@ -120,7 +127,10 @@ export function StartSlider({
               {rows.map((each) => (
                 <tr key={each.start}>
                   <td>{each.start}</td>
-                  <td>{each.finish}</td>
+                  <td>
+                    {each.finish}
+                    {limitsBroken(plan, each).length > 0 && <span className="bad"> breaks a limit</span>}
+                  </td>
                   {outcomes(each).map(({ label, value }) => (
                     <td key={label}>{value}</td>
                   ))}

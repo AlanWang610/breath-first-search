@@ -160,14 +160,15 @@ def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(
         name="region_status",
         description=(
-            "Scope 10.3: which layers each region loaded, at what resolution, and how many of "
-            "its jurisdictions have an adapter."
+            "Scope 10.3: which layers each region loaded, at what resolution, how many of its "
+            "jurisdictions have an adapter, and under `now` how old each source is today and "
+            "whether the routing graph is of them. `now_unknown` says why nobody could tell."
         ),
     )
     def region_status(region: str | None = None) -> dict[str, Any]:
-        from longrun.regions.status import region_statuses, router_answers
+        from longrun.regions.status import region_statuses_now
 
-        found = [s for s in region_statuses(probe=router_answers) if region in (None, s.name)]
+        found = region_statuses_now(region=region)
         if not found:
             return unavailable("region_status", f"no region {region!r} in this checkout")
         return {

@@ -9,7 +9,7 @@ import PASSED_OVER from "./fixtures/passed-over.json";
 import { askedOptions, compareTiers, deltaText, headline, passedOver, signed } from "./alternatives";
 import { countPlaces, hostilityColour, overlayColours, placeText, sunColour, UNKNOWN_COLOUR } from "./layers";
 import { refusalText, requestBody, today, type RequestForm } from "./request";
-import { currentRow, noSweepReason, outcomes, startRows, winner } from "./sweep";
+import { currentRow, limitsBroken, noSweepReason, outcomes, startRows, winner } from "./sweep";
 import {
   distanceTicks,
   etaAt,
@@ -186,11 +186,14 @@ describe("alternatives", () => {
   };
 
   it("labels an option with its length and each tier that moved", () => {
-    expect(deltaText(askedOptions(found)[0])).toBe("+0.42 km · safety −1 hard, −0.80 · comfort +0.25");
+    expect(deltaText(askedOptions(found)[0])).toBe("+0.42 km · safety −1 hard, −0.80 · comfort worse (+0.25)");
     // The map's own label stops at the tier that decides.
     expect(headline(askedOptions(found)[0])).toBe("+0.42 km · safety −1 hard");
     expect(headline({ lengthDeltaM: 90, tiers: [{ tier: 2, hard: 0, severity: -1.26 }] })).toBe(
-      "+0.09 km · comfort −1.3",
+      "+0.09 km · comfort better",
+    );
+    expect(deltaText({ lengthDeltaM: 300, tiers: [{ tier: 2, hard: 0, severity: -21.98 }] })).toBe(
+      "+0.30 km · comfort better (−21.98)",
     );
     expect(headline({ lengthDeltaM: 90, tiers: [] })).toBe("+0.09 km · same score");
     expect(deltaText({ lengthDeltaM: -3, tiers: [] })).toBe("±0.00 km · scores the same");
@@ -219,6 +222,8 @@ describe("alternatives", () => {
     };
     const options = passedOver(plan([], { attempts: [attempt, { ...attempt, start_m: null }] }));
     expect(options).toHaveLength(1);
+    // Not a bare "C", which is a line somebody asked for: the sheet's name, by try and letter.
+    expect(options[0].label).toBe("1C");
     expect(options[0].changes).toEqual(["crossings: +1 hard, ±0 soft"]);
     expect(options[0].better).toBe(false);
     expect(passedOver(plan([]))).toEqual([]);
@@ -323,6 +328,32 @@ describe("the start-time slider", () => {
     expect(currentRow(night, startRows(night))).toBe(2);
   });
 
+  it("says which limit an hour would break, before anybody uses it", () => {
+    const request = {
+      date: "2026-09-15",
+      time_constraints: { arrive_by: "2026-09-15T08:20:00", earliest_start: "2026-09-15T07:45:00" },
+    };
+    const of = (over: Partial<Plan>, start: string, finish: string) =>
+      limitsBroken({ ...swept, ...over }, { ...startRows(swept)[0], start, finish });
+    // The plan takes 40 minutes.
+    expect(of({ request }, "07:45", "08:20")).toEqual([]);
+    expect(of({ request }, "08:00", "08:40")).toEqual(["Finishes 20 min after 08:20, when you have to be done."]);
+    expect(of({ request }, "07:30", "08:10")).toEqual([
+      "Starts 15 min before the earliest start you gave, 07:45.",
+    ]);
+    expect(of({}, "23:00", "23:40")).toEqual([]);
+
+    // 00:30 in a window that opens in the evening is the day after the plan's own.
+    const night = {
+      date: "2026-09-15",
+      start_window: { earliest: "22:00:00", latest: "02:00:00" },
+      time_constraints: { arrive_by: "2026-09-16T01:00:00" },
+    };
+    expect(of({ request: night }, "22:00", "22:40")).toEqual([]);
+    expect(of({ request: night }, "23:50", "00:30")).toEqual([]);
+    expect(of({ request: night }, "00:30", "01:10")).toEqual(["Finishes 10 min after 01:00, when you have to be done."]);
+  });
+
   it("says an outcome was not measured rather than printing a zero", () => {
     const said = outcomes(startRows(swept)[0]);
     expect(said.find((each) => each.label === "Water and food open")?.value).toBe("not measured");
@@ -342,8 +373,14 @@ describe("the plan form's request", () => {
   const blank: RequestForm = {
     start: "a", end: "b", loop: false, via: "", avoidNames: "", date: "2026-09-15",
     leave: "at", startTime: "08:00", windowFrom: "06:00", windowTo: "09:00", distance: "",
-    tolerance: "", arriveBy: "", earliestStart: "", totalTime: "", vector: "neutral",
+    tolerance: "", arriveBy: "", earliestStart: "", totalTime: "", overrides: {}, vector: "neutral",
   };
+
+  it("sends the preferences changed for this run, and leaves them out when there are none", () => {
+    expect(requestBody(blank)).not.toHaveProperty("overrides");
+    const overrides = { "sun.hot": -1 };
+    expect(requestBody({ ...blank, overrides }).overrides).toEqual(overrides);
+  });
 
   it("opens on the runner's own date", () => {
     expect(today(new Date(2026, 0, 5, 23, 30))).toBe("2026-01-05");

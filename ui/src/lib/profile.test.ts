@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Axis, Profile } from "../api";
-import { changeOf, differsFromPlan, draftOf, rebase, valueText } from "./profile";
+import { changeOf, differsFromPlan, draftOf, overridesOf, rebase, valueText } from "./profile";
 
 const number = { control: "number" as const, unit: null, low: null, high: null, step: null, choices: [] };
 const SUN: Axis = {
@@ -37,6 +37,34 @@ describe("rebase", () => {
   it("follows the stored value where nobody typed", () => {
     const typed = { ...draftOf(SUN, was), hot: "-0.7" };
     expect(rebase(SUN, was, entry({ cool: 1, hot: 0 }), typed)).toEqual({ cool: "1", hot: "-0.7" });
+  });
+});
+
+describe("overridesOf", () => {
+  const axes = [SUN, WATER, DARK];
+  const saved = {
+    sun: entry({ cool: 0, hot: -0.5 }),
+    water_gap_max_min: entry(90),
+    darkness_tolerance: entry(false),
+  } as Profile;
+
+  it("sends one part of a value that has parts, and nothing that was put back", () => {
+    const drafts = {
+      sun: { cool: "0", hot: "-1" },
+      water_gap_max_min: { "": "90" },
+      darkness_tolerance: { "": true },
+    };
+    expect(overridesOf(axes, saved, drafts)).toEqual({
+      overrides: { "sun.hot": -1, darkness_tolerance: true },
+      problems: [],
+    });
+    expect(overridesOf(axes, saved, {})).toEqual({ overrides: {}, problems: [] });
+  });
+
+  it("says what is not a number", () => {
+    const { overrides, problems } = overridesOf(axes, saved, { water_gap_max_min: { "": "lots" } });
+    expect(overrides).toEqual({});
+    expect(problems).toEqual(['Water: "lots" is not a number.']);
   });
 });
 

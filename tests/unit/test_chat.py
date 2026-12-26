@@ -95,6 +95,7 @@ def test_use_b_for_segment_14_shows_the_line_it_would_take() -> None:
     assert proposal.start_m == pytest.approx(segment.cum_start_m - 10)
     assert proposal.points == [(39.001, -94.586), (39.001, -94.585)]
     assert "s00014" in proposal.summary and "+120 m" in proposal.summary
+    assert "Nobody has scored it yet" in proposal.summary, "the length alone is not the choice"
 
 
 def test_avoid_foothill_expressway() -> None:
@@ -149,6 +150,18 @@ def test_b_is_the_line_the_sheet_printed_as_b_and_joins_where_it_does() -> None:
     assert proposal.end_m == pytest.approx(plan.route.points[17].cum_dist_m)
     assert "+90 m" in proposal.summary
     assert "lines there are B" in _read("use C for segment 14", plan).text, "C joins nothing now"
+    assert "passed it over: no scorer differs" in proposal.summary
+
+
+def test_a_line_passed_over_goes_by_its_try_and_its_letter_as_the_sheet_and_the_map_say_it() -> (
+    None
+):
+    plan = _attempted(_plan())
+    elsewhere = plan.attempts[0].model_copy(update={"start_m": None, "end_m": None})
+    plan = plan.model_copy(update={"attempts": [elsewhere, *plan.attempts]})
+    (proposal,) = _read("use 2B for segment 14", plan, offers=_offer).proposals
+    assert "Use 2B" in proposal.summary and "+90 m" in proposal.summary
+    assert "There is no 1B" in _read("use 1B for segment 14", plan, offers=_offer).text
 
 
 def test_b_on_the_map_wins_over_b_on_the_sheet_while_the_line_is_the_same() -> None:
@@ -167,12 +180,18 @@ def test_b_on_the_map_wins_over_b_on_the_sheet_while_the_line_is_the_same() -> N
         end_m=end,
         options=[
             ScoredAlternative(
-                option="B", start_m=start, end_m=end, points=[(1, 2), (3, 4)], length_delta_m=7
+                option="B",
+                start_m=start,
+                end_m=end,
+                points=[(1, 2), (3, 4)],
+                length_delta_m=7,
+                changes=["crossings: +1 hard"],
             )
         ],
     )
     (proposal,) = _read("use B for segment 14", plan, shown=shown).proposals
     assert "+7 m" in proposal.summary
+    assert "It scores no better; crossings: +1 hard." in proposal.summary
     stale = shown.model_copy(update={"line": "another"})
     (proposal,) = _read("use B for segment 14", plan, shown=stale).proposals
     assert "+90 m" in proposal.summary
@@ -637,3 +656,23 @@ def test_a_lock_past_the_finish_is_refused_and_one_across_it_is_cut(tmp_path: Pa
     across = past.model_copy(update={"start_m": 100.0})
     plan = chat.apply(across, path, ToolSettings(), print)
     assert plan.request.locked[0].end_m == plan.route.length_m
+
+
+def test_how_is_the_water_is_answered_in_minutes() -> None:
+    """ "Measured, and nothing passed a threshold" was all it said of a line with no flag."""
+    from longrun.core.models.measurement import SegmentMeasurement
+
+    values = {
+        "max_dry_gap_min": 47.4,
+        "max_toilet_gap_min": 30.0,
+        "max_food_gap_min": None,
+        "suggested_carry_ml": 474.0,
+        "carry_capacity_ml": 500.0,
+    }
+    dry = ScorerResult(
+        name="resupply_schedule",
+        measurements=[SegmentMeasurement(segment_id="route", values=values)],
+    )
+    said = _read("how is the water", _plan().model_copy(update={"results": [dry]})).text
+    assert "Longest without open water: 47 min." in said and "food" not in said
+    assert "about 474 ml; you carry 500 ml." in said

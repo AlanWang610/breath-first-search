@@ -235,6 +235,9 @@ export interface Plan {
     start?: { lat: number; lon: number } | null;
     end?: { lat: number; lon: number } | null;
     loop?: boolean;
+    start_window?: { earliest: string; latest: string } | null;
+    /** Local times with no zone, on the day they are about. */
+    time_constraints?: { arrive_by?: string | null; earliest_start?: string | null };
     /** What the person asked for on the map, drawn back on it until a re-route obeys it. */
     via?: { lat: number; lon: number }[];
     avoid_polygons?: { type: "Feature"; geometry: unknown }[];
@@ -314,6 +317,18 @@ export interface Region {
   router: string | null;
   router_answers: boolean | null;
   notes: string[];
+  /** Asked when the page was opened, and not what the build found on its day. */
+  now: {
+    asked_on: string;
+    sources: { source: string; state: string; text: string }[];
+    graph: string;
+    graph_detail: string;
+    warnings: string[];
+    behind: boolean;
+    renew: string | null;
+  } | null;
+  /** Why nobody could say, when `now` is null. */
+  now_unknown: string | null;
 }
 
 /** One preference as a form: `core.preferences.describe`, which is where the words live. */
@@ -389,6 +404,8 @@ export interface PlanVersion {
   current: boolean;
   written_at: string;
   date: string | null;
+  /** The clock at the start line, "HH:MM". */
+  start: string | null;
   length_m: number | null;
   hard: number;
   soft: number;

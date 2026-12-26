@@ -321,6 +321,13 @@ export function seedAttempt(planId: string): void {
   });
 }
 
+/** Somebody who has to be done by an hour of the plan's own day, "09:00". */
+export function seedArriveBy(planId: string, clock: string): void {
+  rewrite(planId, (plan) => {
+    plan.request.time_constraints.arrive_by = `${plan.request.date}T${clock}:00`;
+  });
+}
+
 /** A run that starts before dawn: all four kinds of dark and light along one line. */
 export function seedNight(planId: string): void {
   const kinds = [
@@ -364,6 +371,56 @@ export function seedKept(planId: string): void {
       segment_id: "route",
       reason_code: "flood_warning",
       detail: "Flood Warning: the creek",
+    });
+  });
+}
+
+/** The segment `seedLong` makes a dangerous crossing of a few metres. */
+export const SHORT_CROSSING = 10;
+
+/**
+ * The seeded run stretched to 55 km and turned north, with a few hundred places along it, which
+ * is what a long run through cities has. The flags are the seed's own; what is different is how
+ * much the map has to show at once, in a box that is wider than it is tall.
+ */
+export function seedLong(planId: string, times = 14, places = 400): void {
+  rewrite(planId, (plan) => {
+    const { points } = plan.route;
+    const west = points[0].lon;
+    const narrow = Math.cos((points[0].lat * Math.PI) / 180);
+    const base = points[0].lat;
+    for (const point of points) {
+      point.lat = base + (point.lon - west) * narrow * times;
+      point.lon = west;
+      point.cum_dist_m *= times;
+    }
+    for (const segment of plan.segments) {
+      segment.cum_start_m *= times;
+      segment.length_m *= times;
+    }
+    const { id, start_idx, end_idx } = plan.segments[SHORT_CROSSING];
+    for (let index = start_idx + 1; index <= end_idx; index += 1) {
+      points[index].lat = points[start_idx].lat + ((index - start_idx) * 0.00005) / (end_idx - start_idx);
+    }
+    for (const result of plan.results) {
+      result.flags = result.flags.filter((flag: any) => flag.segment_id !== id);
+    }
+    plan.results
+      .find((result: any) => result.name === "crossings")
+      .flags.push({ scorer: "crossings", segment_id: id, kind: 1, tier: 0, severity: 1, reason_code: "seeded" });
+    const kinds = ["water", "bailout", "crew", "hazard", "toilet"];
+    plan.waypoints = Array.from({ length: places }, (_, index) => {
+      const at = points[Math.floor((index * points.length) / places)];
+      return {
+        kind: kinds[index % kinds.length],
+        label: `place ${index}`,
+        scorer: "services_along",
+        position: { lat: at.lat, lon: at.lon },
+        cum_dist_m: at.cum_dist_m,
+        offset_m: 0,
+        eta: null,
+        detail: null,
+      };
     });
   });
 }

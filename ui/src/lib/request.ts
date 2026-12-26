@@ -26,6 +26,8 @@ export interface RequestForm {
   earliestStart: string;
   /** "H:MM". */
   totalTime: string;
+  /** Preferences for this run and no other, by axis or by `axis.part` (scope 6.1). */
+  overrides: Record<string, unknown>;
   vector: VectorChoice;
 }
 
@@ -39,6 +41,7 @@ export interface RequestBody extends Partial<PlanBody> {
   arrive_by?: string;
   earliest_start?: string;
   total_budget?: string;
+  overrides?: Record<string, unknown>;
 }
 
 /** The runner's own date, which in the evening is not the date in UTC. */
@@ -79,6 +82,7 @@ export function requestBody(form: RequestForm): RequestBody {
   if (form.arriveBy) body.arrive_by = form.arriveBy;
   if (form.earliestStart) body.earliest_start = form.earliestStart;
   if (form.totalTime.trim()) body.total_budget = form.totalTime.trim();
+  if (Object.keys(form.overrides).length > 0) body.overrides = form.overrides;
   return body;
 }
 

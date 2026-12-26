@@ -8,7 +8,7 @@ how they are kept from drifting apart.
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -223,6 +223,13 @@ def test_versions_are_listed_and_compared(client: Any) -> None:
     assert client.get("/api/plans/p1/diff?a=9").status_code == 404
 
 
+def test_a_version_says_the_hour_it_starts(client: Any, path: Path) -> None:
+    """Five versions of an evening's edits had one length and one count of flags between them."""
+    assert client.get("/api/plans/p1/versions").json()[-1]["start"] is None, "it has no times"
+    store_plan(_plan().model_copy(update={"etas": [datetime(2026, 12, 28, 6, 30)] * 21}), path)
+    assert client.get("/api/plans/p1/versions").json()[-1]["start"] == "06:30"
+
+
 def test_two_plans_are_compared_by_id(client: Any, path: Path) -> None:
     store_plan(_plan(hard=0), path.parents[1] / "p2" / "plan.json")
     found = client.get("/api/plans/p1/diff?other=p2").json()
@@ -372,7 +379,12 @@ def regions(tmp_path: Path) -> Path:
         "amenities: 13,008 row(s), vintage 2026-12-18; "
         "cell_coverage: ABSENT (fcc_bdc.cell_coverage does not exist); "
         "parks: 0 rows IN THIS REGION, vintage padus-4.1; "
-        "gtfs feed x: version 1, calendar 2026-01-01 to 2027-01-01, clock UTC"
+        "gtfs feed x: version 1, calendar 2026-01-01 to 2027-01-01, clock UTC; "
+        "  warning: x its declared window ends 2026-12-20, before its own calendar does "
+        "(2027-01-01); departures are read from the calendar; "
+        "age of osm: current, as of 2026-12-17 (1 day(s) old, refresh every 7), 2026-12-17; "
+        "routing graph: unknown, a graph is of 2026-12-17, and osmium, which reads the "
+        "extract, is not installed: uv sync --extra ingest"
     )
     counts = {"county": 2, "place": 3, "state": 1, "park": 0, "with_adapter": 4, "tier_1": 4}
     steps = {
@@ -402,7 +414,13 @@ def test_a_built_region_says_what_loaded_at_what_resolution_and_who_answers(
     assert "does not exist" in (layers["cell_coverage"].note or "")
     assert not layers["parks"].loaded and "nothing in this region" in (layers["parks"].note or "")
     assert "10 m" in (layers["dem"].resolution or "")
-    assert built.notes == ["gtfs feed x: version 1, calendar 2026-01-01 to 2027-01-01, clock UTC"]
+    # What was written of the day of the build is left out, and a sentence with a "; " in it is
+    # one line still. What is wrong comes first.
+    assert built.notes == [
+        "warning: x its declared window ends 2026-12-20, before its own calendar does "
+        "(2027-01-01); departures are read from the calendar",
+        "gtfs feed x: version 1, calendar 2026-01-01 to 2027-01-01, clock UTC",
+    ]
     (closures,) = built.adapters
     assert (closures.covered, closures.of, closures.by_tier, closures.key_missing) == (
         4,
@@ -418,35 +436,122 @@ def test_a_built_region_says_what_loaded_at_what_resolution_and_who_answers(
     assert "could not be read" in found["broken"].notes[0]
 
 
+@pytest.fixture
+def month_later(regions: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The three regions a month after the build, and a database that says so."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    import psycopg
+
+    from longrun.core.data import gtfs
+    from longrun.regions import build, freshness, state, status
+
+    age = freshness.Age("osm", date(2026, 12, 17), 32, 7, ("2026-12-17",))
+    monkeypatch.delenv("LONGRUN_POSTGIS_DSN", raising=False)
+    monkeypatch.setattr(status, "SPECS_DIR", regions)
+    monkeypatch.setattr(status, "router_answers", lambda url: False)
+    monkeypatch.setattr(
+        build.RegionSpec, "load", classmethod(lambda cls, path: SimpleNamespace(name=path.stem))
+    )
+    monkeypatch.setattr(freshness, "ages", lambda connection, spec: [age])
+    monkeypatch.setattr(state, "graph_state", lambda spec, connection: (state.STALE, "behind"))
+    monkeypatch.setattr(gtfs, "feed_gaps", lambda connection, region: ["gtfs x has no stop"])
+    monkeypatch.setattr(
+        psycopg, "connect", lambda *_, **__: nullcontext(SimpleNamespace(closed=False))
+    )
+
+
+def test_the_page_and_a_chat_client_are_told_todays_ages_and_not_the_builds(
+    month_later: None, tools: dict[str, Any]
+) -> None:
+    """Both read the ages back out of the build's manifest, so a month on they still said
+    "1 day(s) old, current", and that osmium was not installed where it was."""
+    from longrun.api.app import _regions
+
+    page = {r["name"]: r for r in _regions()}
+    chat = tools["region_status"]("built")["regions"]
+    assert chat == [page["built"]]
+
+    now = page["built"]["now"]
+    assert now["asked_on"] > "2026-12-18" and now["behind"]
+    (osm,) = now["sources"]
+    assert (osm["state"], osm["days"]) == ("STALE", 32) and "32 day(s) old" in osm["text"]
+    assert (now["graph"], now["warnings"]) == ("STALE", ["warning: gtfs x has no stop"])
+    assert now["renew"].endswith("built.yaml --refresh stale")
+    said = json.dumps(page["built"]["notes"])
+    assert "day(s) old" not in said and "osmium" not in said
+    # One that nobody built from here may still be in the database, and plans.
+    assert page["bare"]["now"]["sources"] and not page["bare"]["built"]
+
+
+def test_a_region_nobody_can_ask_about_today_says_why(
+    month_later: None, tools: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import psycopg
+
+    from longrun.regions import freshness
+
+    def one_table_gone(connection: Any, spec: Any) -> list[Any]:
+        if spec.name == "built":
+            raise psycopg.errors.UndefinedTable("no such table\nLINE 1: SELECT")
+        return []
+
+    monkeypatch.setattr(freshness, "ages", one_table_gone)
+    found = {r["name"]: r for r in tools["region_status"]()["regions"]}
+    assert found["built"]["now_unknown"] == "no such table" and found["bare"]["now"]
+
+    def refused(*_: Any, **__: Any) -> Any:
+        raise psycopg.OperationalError("connection refused\nIs the server running?")
+
+    monkeypatch.setattr(psycopg, "connect", refused)
+    (status,) = tools["region_status"]("built")["regions"]
+    assert status["layers"] and status["now"] is None
+    assert status["now_unknown"] == "the database did not answer: connection refused"
+
+    monkeypatch.setenv("LONGRUN_POSTGIS_DSN", "none")
+    (status,) = tools["region_status"]("built")["regions"]
+    assert status["now_unknown"] == "no database is configured"
+    assert tools["region_status"]("nowhere")["checked"] is False
+
+
 def test_the_command_says_what_loaded_and_then_how_old_it_is(
     regions: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two questions about a region and one command: the build's record, then the database's."""
     from contextlib import nullcontext
+    from types import SimpleNamespace
 
     import typer
     from typer.testing import CliRunner
 
     from longrun.cli import region
     from longrun.cli.main import app
-    from longrun.regions import build, freshness, status
+    from longrun.core.data import gtfs
+    from longrun.regions import build, freshness, state, status
 
-    class _Age:
-        source, stale = "osm", True
-
-        def line(self) -> str:
-            return "osm: 200 days old, renew every 90"
-
+    age = freshness.Age("osm", date(2026, 6, 1), 200, 7, ("2026-06-01",))
+    graph = (state.UNKNOWN, "a graph, and osmium is not installed: uv sync --extra ingest")
     real = status.region_statuses
     monkeypatch.setattr(status, "region_statuses", lambda probe: real(regions, probe=probe))
     monkeypatch.setattr(status, "router_answers", lambda url: False)
-    monkeypatch.setattr(build.RegionSpec, "load", classmethod(lambda cls, path: path))
-    monkeypatch.setattr(freshness, "ages", lambda connection, spec: [_Age()])
+    monkeypatch.setattr(
+        build.RegionSpec, "load", classmethod(lambda cls, path: SimpleNamespace(name=path.stem))
+    )
+    monkeypatch.setattr(freshness, "ages", lambda connection, spec: [age])
+    monkeypatch.setattr(state, "graph_state", lambda spec, connection: graph)
+    monkeypatch.setattr(gtfs, "feed_gaps", lambda connection, region: [])
     monkeypatch.setattr(region, "_connect", lambda dsn: nullcontext())
 
     run = CliRunner().invoke(app, ["region-status", "built"])
     assert run.exit_code == 1, run.output
-    assert run.output.index("amenities: 13,008 row(s)") < run.output.index("osm: 200 days old")
+    assert run.output.index("amenities: 13,008 row(s)") < run.output.index("200 day(s) old")
+    assert "1 day(s) old, refresh" not in run.output.replace("200 day", ""), "the build's own age"
+    assert "--refresh stale" in run.output
+    # A package this machine lacks is not something a build renews.
+    monkeypatch.setattr(freshness, "ages", lambda connection, spec: [])
+    run = CliRunner().invoke(app, ["region-status", "built"])
+    assert run.exit_code == 1 and "graph: unknown" in run.output and "renew" not in run.output
 
     def no_database(dsn: str | None) -> None:
         raise typer.Exit(code=2)

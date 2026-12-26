@@ -65,3 +65,21 @@ hour is a separate button and an ordinary job (ADR 0084).
 - The form sends a loop, a window, a distance, vias, streets and time limits as fields of
   `POST /api/plans`. A validation refusal arrives as a list, and the page now shows the
   sentences in it rather than "422 Unprocessable Entity".
+
+## Amendment, 2026-12-26: a long run
+
+At the zoom that fits 55 km in the window, the place icons covered the route and every flag on
+it. The map now follows the sheet's rule (`core/export/assets/sheet.js`):
+
+* **Below zoom 13 a place is a small dot under the line**; from 13 it is its letter in a disc.
+  The runner's own vias are icons at every zoom.
+* **The worst flag is drawn last**, so a comfort flag never covers a safety one.
+* **A short hard flag is also a dot.** MapLibre simplifies a line for the zoom, and a 48 m
+  crossing at that zoom is less than a pixel, so it was dropped. The route's source is not
+  simplified, and each hard flag has a dot that does not shrink with the scale.
+* **The frame follows the window** until the person moves the map. The first plan was fitted
+  before the page gave the map its final height.
+
+Two lines on one screen could both be "B". A line the planner passed over is now "1B", "2B", as
+the sheet letters it. A way round that scores no better is still offered, and its button says
+"anyway". The slider names any time limit of the run that an hour would break.

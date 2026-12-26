@@ -9,8 +9,12 @@ absent, with the build's own reason; or the region was not built here, which say
 about whether it could be. A plan in a region with no `cell_coverage` reads differently once
 somebody can see that the layer was never there.
 
-Nothing here opens a database. The manifest records what the build found, with its date, and a
-panel that quietly counted rows would take seconds and then disagree with it.
+The rows are not counted again: the manifest records what the build found, with its date, and a
+panel that quietly counted would take seconds and then disagree with it.
+
+**How old a source is, is asked and never read back.** The coverage report ends with each age on
+the day of the build, which a month later would still say "2 days old, current". Those lines are
+left out here, and `region_now` asks the database and the disk instead, for all three doors.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +64,16 @@ _LAYER = re.compile(
 )
 
 
+#: What begins a line of the coverage report. A line is a sentence and may hold the "; " that
+#: joins them, so a piece that does not begin like one belongs to the line before it.
+_LINE = re.compile(r"\s*[\w][\w .()-]*: ")
+
+#: Lines of the report that were true of the day it was written: `region_now` has today's.
+_OF_THAT_DAY = ("age of ", "routing graph: ")
+#: How a feed that loaded half of what a plan reads is written down, by a build and here.
+_FEED_GAP = "warning: gtfs "
+
+
 class LayerStatus(BaseModel):
     name: str
     loaded: bool
@@ -88,6 +103,40 @@ class StepStatus(BaseModel):
     at: str | None = None
 
 
+class SourceAge(BaseModel):
+    """One source against scope 5's cadence today: `freshness.Age`, as data."""
+
+    source: str
+    #: current, STALE, missing or unknown (ADR 0088).
+    state: str
+    as_of: date | None = None
+    days: int = 0
+    cadence_days: int
+    text: str
+
+
+class RegionNow(BaseModel):
+    """What is true of a region today, asked of the database and of the graph on the disk."""
+
+    asked_on: date
+    sources: list[SourceAge] = Field(default_factory=list)
+    graph: str
+    graph_detail: str
+    warnings: list[str] = Field(default_factory=list)
+    #: Whether anything was not found, not known, or past its cadence.
+    behind: bool = False
+    #: The command that renews what is behind, where one does.
+    renew: str | None = None
+
+    def lines(self) -> list[str]:
+        return [
+            *(age.text for age in self.sources),
+            *self.warnings,
+            f"graph: {self.graph}, {self.graph_detail}",
+            *([f"renew: {self.renew}"] if self.renew else []),
+        ]
+
+
 class RegionStatus(BaseModel):
     name: str
     built: bool
@@ -101,6 +150,9 @@ class RegionStatus(BaseModel):
     #: `None` when nobody asked it.
     router_answers: bool | None = None
     notes: list[str] = Field(default_factory=list)
+    #: `None` when nobody asked, or when nothing answered: `now_unknown` then says why.
+    now: RegionNow | None = None
+    now_unknown: str | None = None
 
     def lines(self) -> list[str]:
         """For a terminal and for a chat client."""
@@ -124,6 +176,11 @@ class RegionStatus(BaseModel):
                 f"adapter{f' ({tiers})' if tiers else ''}{waiting}"
             )
         return [*out, *(f"  {note}" for note in self.notes), *self._router_lines()]
+
+    def at(self, now: RegionNow) -> RegionStatus:
+        """This, with what is true today in place of what the build found of the same things."""
+        notes = [note for note in self.notes if not note.startswith(_FEED_GAP)]
+        return self.model_copy(update={"now": now, "notes": notes})
 
     def _router_lines(self) -> list[str]:
         if self.router is None:
@@ -150,6 +207,84 @@ def region_statuses(
             status.router_answers = probe(entry.url) if probe else None
         out.append(status)
     return out
+
+
+def region_now(connection: Any, spec_path: Path) -> RegionNow:
+    """How old one region's sources are today, whether its graph is of them, and what renews it."""
+    from longrun.core.data.gtfs import feed_gaps
+    from longrun.regions.build import RegionSpec
+    from longrun.regions.freshness import ages
+    from longrun.regions.state import CURRENT, NO_INGEST, UNKNOWN, graph_state
+
+    spec = RegionSpec.load(spec_path)
+    known = ages(connection, spec)
+    graph, why = graph_state(spec, connection)
+    late = any(age.state != CURRENT for age in known)
+    # A build leaves a graph alone that does not say what it is of (ADR 0088).
+    only = " --only graph --force" if graph == UNKNOWN else ""
+    behind = late or graph != CURRENT
+    renewable = behind and (late or not why.endswith(NO_INGEST))
+    return RegionNow(
+        asked_on=datetime.now(UTC).date(),
+        sources=[
+            SourceAge(
+                source=age.source,
+                state=age.state,
+                as_of=age.as_of,
+                days=age.days,
+                cadence_days=age.cadence_days,
+                text=age.line(),
+            )
+            for age in known
+        ],
+        graph=graph,
+        graph_detail=why,
+        warnings=[f"warning: {gap}" for gap in feed_gaps(connection, spec.name)],
+        behind=behind,
+        renew=(
+            f"uv run longrun build-region {spec_path}{' --refresh stale' if late else only}"
+            if renewable
+            else None
+        ),
+    )
+
+
+def region_statuses_now(
+    specs: Path | None = None, *, region: str | None = None, dsn: str | None = None
+) -> list[RegionStatus]:
+    """What `longrun region-status` prints, for a page and a chat client: what each build
+    recorded, whether its router answers, and how old its sources are today. With no database
+    the first two are still worth reading, and the third says why it is not there."""
+    import psycopg
+
+    from longrun.core.data.postgis import dsn_from_env
+    from longrun.runtime import NO_DATABASE
+
+    where = SPECS_DIR if specs is None else specs
+    found = [s for s in region_statuses(where, probe=router_answers) if region in (None, s.name)]
+    target = dsn or dsn_from_env()
+    if target == NO_DATABASE:
+        return [s.model_copy(update={"now_unknown": "no database is configured"}) for s in found]
+    out = []
+    try:
+        with psycopg.connect(target, connect_timeout=3, autocommit=True) as connection:
+            for status in found:
+                try:
+                    now = region_now(connection, where / f"{status.name}.yaml")
+                except (psycopg.Error, OSError, ValueError) as exc:
+                    if connection.closed:
+                        raise
+                    out.append(status.model_copy(update={"now_unknown": _first_line(exc)}))
+                else:
+                    out.append(status.at(now))
+    except psycopg.Error as exc:
+        why = f"the database did not answer: {_first_line(exc)}"
+        out += [s.model_copy(update={"now_unknown": why}) for s in found[len(out) :]]
+    return out
+
+
+def _first_line(exc: Exception) -> str:
+    return (str(exc).strip().splitlines() or [type(exc).__name__])[0]
 
 
 def router_answers(url: str) -> bool:
@@ -194,8 +329,14 @@ def _read(spec: Path) -> RegionStatus:
         ],
         layers=layers,
         adapters=_adapters((steps.get("jurisdictions") or {}).get("counts") or {}),
-        notes=notes
-        + [f"warning: {text}" for step in steps.values() for text in step.get("warnings") or []],
+        # What is wrong first: the rest describes each feed and raster, and is long.
+        notes=sorted(
+            [
+                *notes,
+                *(f"warning: {t}" for step in steps.values() for t in step.get("warnings") or []),
+            ],
+            key=lambda note: not note.startswith("warning"),
+        ),
     )
 
 
@@ -204,10 +345,11 @@ def _layers(report: str) -> tuple[list[LayerStatus], list[str]]:
     if not report:
         return [], ["this build wrote no coverage report"]
     layers, notes = [], []
-    for text in report.split("; "):
-        match = _LAYER.fullmatch(text.strip())
+    for text in _lines(report):
+        match = _LAYER.fullmatch(text)
         if match is None:
-            notes.append(text.strip())
+            if not text.startswith(_OF_THAT_DAY):
+                notes.append(text)
             continue
         name = match["name"]
         empty = match["none"] is not None
@@ -226,6 +368,17 @@ def _layers(report: str) -> tuple[list[LayerStatus], list[str]]:
         for name, (resolution, note) in RASTERS.items()
     ]
     return layers, notes
+
+
+def _lines(report: str) -> list[str]:
+    """The lines `coverage_report` wrote, which its step joined with "; "."""
+    lines: list[str] = []
+    for piece in report.split("; "):
+        if lines and not _LINE.match(piece):
+            lines[-1] += f"; {piece}"
+        else:
+            lines.append(piece.strip())
+    return lines
 
 
 def _adapters(counts: Mapping[str, Any]) -> list[AdapterStatus]:
@@ -253,8 +406,12 @@ def _adapters(counts: Mapping[str, Any]) -> list[AdapterStatus]:
 __all__ = [
     "AdapterStatus",
     "LayerStatus",
+    "RegionNow",
     "RegionStatus",
+    "SourceAge",
     "StepStatus",
+    "region_now",
     "region_statuses",
+    "region_statuses_now",
     "router_answers",
 ]

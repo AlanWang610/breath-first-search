@@ -89,7 +89,7 @@ test("other ways past a stretch are dashed lines with their deltas, and one can 
   const card = app.page.locator(".options li.active");
   await expect(card).toContainText("Scores better than the line it replaces.");
   // Picking it selects the stretch it replaces.
-  await expect(app.page.locator("section.panel p.small").first()).toContainText("km");
+  await expect(app.page.locator("section.edit-panel p.small").first()).toContainText("km");
 
   const before = await app.stored();
   await app.write(() => app.page.getByRole("button", { name: "Use B and lock it" }).click());
@@ -108,6 +108,8 @@ test("a line the planner passed over is on the map, and can be switched off", as
   const row = app.page.locator(".options > li");
   await expect(row).toHaveCount(1);
   await expect(row).toContainText("passed over");
+  // By its try and its letter, as the sheet names it: a bare C is a line somebody asked for.
+  await expect(row.getByRole("button").first()).toHaveText(/^1C ·/);
   // Its length is what the splice will add, from where it leaves the line to where it rejoins.
   await expect(row).toContainText(/\+0\.\d\d km · safety \+1 hard, \+0\.90/);
 
@@ -129,7 +131,7 @@ test("using a passed-over line gives the length its card says", async ({ app }) 
 
   const length = async () => (await app.stored()).route.points.slice(-1)[0].cum_dist_m;
   const before = await length();
-  await app.write(() => app.page.getByRole("button", { name: "Use C and lock it" }).click());
+  await app.write(() => app.page.getByRole("button", { name: "Use 1C anyway and lock it" }).click());
   expect(Math.abs((await length()) - before - said * 1000)).toBeLessThan(10);
 });
 
@@ -230,7 +232,7 @@ test("dragging along the strip selects that stretch", async ({ app }) => {
 
   const total = (await app.stored()).route.points.slice(-1)[0].cum_dist_m;
   const km = (share: number) => ((total * share) / 1000).toFixed(2);
-  await expect(app.page.locator("section.panel p.small").first()).toContainText(`${km(0.25)}–${km(0.5)} km`);
+  await expect(app.page.locator("section.edit-panel p.small").first()).toContainText(`${km(0.25)}–${km(0.5)} km`);
 });
 
 test("a stretch with no heights is a break in the profile, and is named in both places", async ({ app }) => {

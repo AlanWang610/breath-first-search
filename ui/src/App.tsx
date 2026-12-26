@@ -331,7 +331,7 @@ export default function App() {
       ) : (
         <div className="layout">
           <aside className="side">
-            <PlanForm savedFit={savedFit} busy={busy} onPlan={(form) => void submit(form)} />
+            <PlanForm profile={profile} savedFit={savedFit} busy={busy} onPlan={(form) => void submit(form)} />
 
             {plan && planId && (
               <EditPanel

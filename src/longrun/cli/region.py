@@ -357,17 +357,13 @@ def region_status(
     """Say what each region loaded, who can be asked there, and how old its sources are.
 
     What loaded, at what resolution and under which adapters is read from what `build-region`
-    recorded, which is what the map's region panel shows. The ages are asked of the database,
-    against scope 5's refresh cadence. Changes nothing.
+    recorded. The ages are asked of the database, against scope 5's refresh cadence. The map's
+    region panel shows both. Changes nothing.
 
     Exits 1 unless everything was looked for, found, and is within its cadence, so a scheduled
     job can act on it. What is missing, or cannot be told, is not current.
     """
-    from longrun.core.data.gtfs import feed_gaps
-    from longrun.regions.build import RegionSpec
-    from longrun.regions.freshness import ages
-    from longrun.regions.state import CURRENT, NO_INGEST, UNKNOWN, graph_state
-    from longrun.regions.status import SPECS_DIR, region_statuses, router_answers
+    from longrun.regions.status import SPECS_DIR, region_now, region_statuses, router_answers
 
     found = [s for s in region_statuses(probe=router_answers) if region in (None, s.name)]
     if not found:
@@ -387,27 +383,13 @@ def region_status(
     # After what the build recorded, which is worth reading on a machine with no database.
     with _connect(dsn) as connection:
         for status in found:
-            path = SPECS_DIR / f"{status.name}.yaml"
-            spec = RegionSpec.load(path)
-            known = ages(connection, spec)
-            graph, why = graph_state(spec, connection)
+            now = region_now(connection, SPECS_DIR / f"{status.name}.yaml")
             typer.echo(f"{status.name}, by source:")
-            for age in known:
-                typer.echo(f"  {age.line()}")
-            for gap in feed_gaps(connection, status.name):
-                # Asked of the database, because the feed may have been loaded since the report.
-                if f"warning: {gap}" not in status.notes:
-                    typer.echo(f"  warning: {gap}")
-            typer.echo(f"  graph: {graph}, {why}")
-            late = [age.source for age in known if age.state != CURRENT]
-            if late or graph != CURRENT:
-                behind = True
-                # A build leaves a graph alone that does not say what it is of (ADR 0088).
-                only = " --only graph --force" if graph == UNKNOWN else ""
-                renew = " --refresh stale" if late else only
-                if why.endswith(NO_INGEST) and not late:
-                    continue
-                typer.echo(f"  renew: uv run longrun build-region {path}{renew}")
+            for line in now.lines():
+                # A feed's gap the build found too is in the lines above.
+                if line not in status.notes:
+                    typer.echo(f"  {line}")
+            behind = behind or now.behind
     if behind:
         raise typer.Exit(code=1)
 
