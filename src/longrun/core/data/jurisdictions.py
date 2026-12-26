@@ -39,6 +39,7 @@ from longrun.core.models.jurisdiction import (
     is_unknown_agency,
     manager_name,
     padus_id,
+    park_name,
     tiger_id,
 )
 
@@ -355,7 +356,7 @@ def parks_met(route: Route, rows: Sequence[ParkRow]) -> dict[str, ParksMet]:
     for geometry, jurisdiction, park in rows:
         if geometry is None or geometry.is_empty:
             continue
-        park = park or "a park with no name"
+        park = park_name(park)
         try:
             inside = line.intersection(geometry)
             if inside.is_empty:

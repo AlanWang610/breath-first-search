@@ -78,6 +78,15 @@ says that the whole of it is under Warnings, where all of them stay. `DO NOT RUN
 none of them has the Summary it had. The HTML sheet has its Warnings right under the distance, so only `DO NOT
 RUN` stands above it there, as before.
 
+**A place is said by its kilometre** (2026-12-26). A crossing that failed check 8 at 12.13 km was said to
+be at km 12.0, where its street begins, and the checklist called it `s00228`. The check now keeps where each
+thing it found is (`CheckResult.at_m`), and the warning, both sheets and `gpx_verify` say that. The segments'
+ids stay in the plan, for the planner to reroute by. A plan stored before says where the segment begins.
+
+**A finish with a stop near it, whose departures could not be read for that day, is a warning.** A plan for
+4 January had it on line 161 of its sheet, where the times would have been. The stop has to be near enough
+to walk to (`ENDPOINT_REACH_M`), since a further one is a flag already.
+
 ## What would make us revisit it
 
 A runner who is taken off a street they did not mean, because the one they did mean is not on the

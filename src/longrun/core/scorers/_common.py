@@ -374,6 +374,15 @@ class RouteFrame:
         """`ground_at`, for a place in the route's own metres."""
         return self._beside(Point(x, y), within_m)
 
+    def stretch(self, from_m: float, to_m: float) -> LineString:
+        """The line between two distances along it, in the route's own metres."""
+        low, high = max(from_m, 0.0), min(to_m, float(self._cum_m[-1]))
+        between = self.xy[(self._cum_m > low) & (self._cum_m < high)]
+        ends = [
+            [float(np.interp(at, self._cum_m, self.xy[:, i])) for i in (0, 1)] for at in (low, high)
+        ]
+        return LineString([ends[0], *between.tolist(), ends[1]])
+
     def local(self, geometry: Any) -> Any:
         """A WGS84 shape in the route's own metres, flat."""
         import shapely

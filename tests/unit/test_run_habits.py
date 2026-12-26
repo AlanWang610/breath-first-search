@@ -270,14 +270,11 @@ def test_one_activitys_export_original_zip_is_read(tmp_path: Path) -> None:
 # --- ETAs on the ground --------------------------------------------------------------
 
 
-def test_signal_heads_at_one_junction_are_one_wait() -> None:
-    assert stop_waits([(510.0, "signal"), (500.0, "signal"), (900.0, "gate")]) == [
+def test_a_signal_is_waited_at_for_longer_than_a_gate() -> None:
+    assert stop_waits([(500.0, "signal"), (900.0, "gate")]) == [
         (500.0, SIGNAL_WAIT_S),
         (900.0, GATE_WAIT_S),
     ]
-    # One wide junction in phoenix-heat, 49 m from its first head to its last.
-    wide = [(211.0, "signal"), (241.0, "signal"), (260.0, "signal")]
-    assert stop_waits(wide) == [(211.0, SIGNAL_WAIT_S)]
 
 
 def test_a_stop_delays_what_comes_after_it_and_nothing_before(tmp_path: Path) -> None:
@@ -319,7 +316,9 @@ def test_a_signal_is_waited_at_each_time_it_is_passed(tmp_path: Path) -> None:
 
     vector = pace_route(back, _segments(back, [1] * 61), ctx, START, None)
     assert vector.stopped_time_s == pytest.approx(2 * SIGNAL_WAIT_S)
-    met = [at_m for at_m, _ in stops_on_route(back, ctx, RouteFrame(back))]
+    met = [
+        at_m for at_m, _ in stops_on_route(back, _segments(back, [1] * 61), ctx, RouteFrame(back))
+    ]
     assert met == pytest.approx([at.cum_dist_m, back.length_m - at.cum_dist_m], abs=0.5)
     # Turning round beside it is one visit.
     end = out.points[-1]

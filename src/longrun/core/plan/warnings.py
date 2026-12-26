@@ -37,7 +37,7 @@ from longrun.core.scorers.closures import closed_on_line
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.plan import Plan
-    from longrun.core.models.verification import VerifyReport
+    from longrun.core.models.verification import CheckResult, VerifyReport
 
 #: What each jurisdiction-scoped source would have told the runner, in a reader's words.
 _ASKED: dict[str, str] = {
@@ -89,6 +89,7 @@ def explicit_warnings(
         *sentences(unverified(results, segments)),
         *_sidewalks(results, segments),
         *_lighting(results),
+        *_no_board(results),
         *_jurisdictions(coverage, results),
     ]
 
@@ -357,18 +358,33 @@ def failed_checks(verify: VerifyReport | None, segments: Sequence[Segment]) -> l
     """
     if verify is None:
         return []
-    at = {segment.id: segment.cum_start_m / 1000.0 for segment in segments}
     out = []
     for check in verify.failures:
-        ids = set(check.offenders) & at.keys()
-        places = list(dict.fromkeys(f"{km:.1f}" for km in sorted(at[each] for each in ids)))
+        at_m, others = found_at(check, segments)
+        places = list(dict.fromkeys(f"{at / 1000.0:.1f}" for at in at_m))
         said = [f"at km {_listed(places)}"] if places else []
-        said += _first([each for each in check.offenders if each not in at])
+        said += _first(others)
         said += [check.detail] if check.detail else []
         what = "; ".join(each.rstrip(".") for each in said)
         name = _CHECKED.get(check.number, check.name.replace("_", " "))
         out.append(f"{CHECK_SAID}{check.number}, {name}" + (f": {what}." if what else "."))
     return out
+
+
+def found_at(check: CheckResult, segments: Sequence[Segment]) -> tuple[list[float], list[str]]:
+    """Where on the line a check failed, in metres, and what it names that is not a segment.
+
+    A segment's id is for the planner to reroute. Nobody can find `s00228` on a road.
+    """
+    begins = {segment.id: segment.cum_start_m for segment in segments}
+    named = {begins[each] for each in check.offenders if each in begins}
+    return check.at_m or sorted(named), [each for each in check.offenders if each not in begins]
+
+
+def offenders_said(check: CheckResult, segments: Sequence[Segment]) -> list[str]:
+    """What a check found, a line each, for the checklist."""
+    at_m, others = found_at(check, segments)
+    return [*dict.fromkeys(f"at km {at / 1000.0:.2f}" for at in at_m), *others]
 
 
 def _listed(items: Sequence[str]) -> str:
@@ -661,6 +677,34 @@ def _lighting(results: Sequence[ScorerResult]) -> list[str]:
     ]
 
 
+#: How the warning about a finish nobody has the times of begins.
+NO_BOARD_SAID = "Departures at the finish could not be read"
+
+
+def _no_board(results: Sequence[ScorerResult]) -> list[str]:
+    """That nobody knows when the last train or bus leaves the finish, where one stops near it.
+
+    The sheet had it in one line two hundred lines down, where the times would have been.
+    """
+    from longrun.core.scorers.transit import ENDPOINT_REACH_M
+
+    return [
+        f"{NO_BOARD_SAID} for that day, from {board.station or 'the nearest stop'}: "
+        f"{(board.reason or 'no reason given').rstrip('.')}. Look them up if you mean to go home "
+        "by bus or train."
+        for result in results
+        if result.name == "transit"
+        for board in result.departures[:1]
+        if not board.checked and _walk_m(result) <= ENDPOINT_REACH_M
+    ]
+
+
+def _walk_m(result: ScorerResult) -> float:
+    """How far from the finish the stop is that its board is of."""
+    found = (m.values.get("finish_stop_m") for m in result.measurements)
+    return next((float(each) for each in found if isinstance(each, (int, float))), 0.0)
+
+
 def _said_to_be_shut(results: Sequence[ScorerResult]) -> list[str]:
     """What to say of a road shut along the line by a record that may not fail it (ADR 0013, gates
     4 and 5). Among a hundred soft flags it is one, and it is the way that is shut."""
@@ -775,6 +819,8 @@ __all__ = [
     "closed_first",
     "closed_to_runners",
     "explicit_warnings",
+    "found_at",
+    "offenders_said",
     "failed_checks",
     "heat_unread",
     "in_the_summary",

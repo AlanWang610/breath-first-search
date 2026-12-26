@@ -236,6 +236,33 @@ def manager_name(said: str | None) -> str | None:
     return text
 
 
+#: What PAD-US has for a park's name where nobody named it: the class of its owner with a number,
+#: or a word for there being none. "Unnamed Site - Fremont, City of" is one of them.
+_NO_PARK_NAME = re.compile(
+    r"(local government|unknown|unnamed|unknown or unnamed|unnamed (site|property|trail)"
+    r"|(unknown|unnamed) park)( ?#?\d+)?( ?[-,] .*)?",
+    re.IGNORECASE,
+)
+
+#: And where it was made up of who owns the ground and what sort of ground it is.
+_PRIVATE_GROUND = re.compile(
+    r".* Privately-owned (open space or common|natural) area", re.IGNORECASE
+)
+
+
+def park_name(said: str | None) -> str:
+    """What to call a PAD-US unit to somebody running through it.
+
+    2,706 units of the six regions have a name no sign has: `Local Government 6`, or `Public
+    Privately-owned open space or common area`. Such ground is said to be what it is. Whose it is
+    is in the coverage section, beside it.
+    """
+    text = " ".join((said or "").split())
+    if _PRIVATE_GROUND.fullmatch(text):
+        return "a private open space"
+    return "a park with no name" if not text or _NO_PARK_NAME.fullmatch(text) else text
+
+
 def _slug(name: str) -> str:
     """A name as the last part of an id: lower case ASCII words, with a letter among them."""
     plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
@@ -299,6 +326,7 @@ __all__ = [
     "is_federal",
     "is_unknown_agency",
     "manager_name",
+    "park_name",
     "padus_id",
     "tiger_id",
 ]

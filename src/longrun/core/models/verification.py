@@ -31,6 +31,9 @@ class CheckResult(BaseModel):
     #: The segments a failure is about, for scope 8.1 step 9 to reroute. Empty for a failure
     #: that is about the whole route - its length, its clock.
     segment_ids: list[str] = Field(default_factory=list)
+    #: Where on the line a scorer found what failed it, in metres: the crossing itself, and not
+    #: where its segment begins. Empty in a plan stored before a failure said.
+    at_m: list[float] = Field(default_factory=list)
     #: The route points a failure is about, where it is about points. An edit that leaves one of
     #: them where it was has not answered for it (ADR 0092).
     points: list[int] = Field(default_factory=list)

@@ -21,7 +21,7 @@ from longrun.adapters.extraction.pages import default_book
 from longrun.adapters.extraction.seam import ExtractionRequest
 from longrun.adapters.registry import AdapterRegistry
 from longrun.core.data.cache import SqliteCache
-from longrun.core.data.jurisdictions import _from_frames, from_padus_row, parks_met
+from longrun.core.data.jurisdictions import ParkRow, _from_frames, from_padus_row, parks_met
 from longrun.core.models.context import Budget
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
@@ -279,6 +279,28 @@ def test_the_park_a_run_ends_in_is_named_first_and_one_beside_the_line_is_kept_a
     shawnee, merriam = (met[f"padus:CITY:20:city-of-{city}"] for city in ("shawnee", "merriam"))
     assert (shawnee.entered, shawnee.beside) == (("Finish", "Early", "Middle"), ("Beside",))
     assert (merriam.entered, merriam.beside) == ((), ("Elsewhere",))
+
+
+@pytest.mark.parametrize(
+    ("named", "said"),
+    [
+        ("Shawnee Mission Park", "Shawnee Mission Park"),
+        ("Local Government 6", "a park with no name"),
+        ("Unknown Park", "a park with no name"),
+        ("Unnamed Site - Fremont, City of", "a park with no name"),
+        ("unnamed", "a park with no name"),
+        ("Public Privately-owned open space or common area", "a private open space"),
+        ("King City Condo Owners Privately-owned natural area", "a private open space"),
+        # A number does not make a name nobody's, nor does a word that is in one of those.
+        ("Pocket Park No. 15", "Pocket Park No. 15"),
+        ("Local Government Plaza", "Local Government Plaza"),
+        ("Unknown Soldier Park", "Unknown Soldier Park"),
+    ],
+)
+def test_a_park_nobody_named_is_not_called_by_its_row_in_the_table(named: str, said: str) -> None:
+    met = parks_met(_line(), [ParkRow(box(-94.71, 38.99, -94.69, 39.01), "padus:CITY:20", named)])
+    [parks] = met.values()
+    assert (parks.entered or parks.beside) == (said,)
 
 
 def test_parks_in_no_known_state_are_one_class_and_carry_no_managers_name() -> None:

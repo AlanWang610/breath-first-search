@@ -268,6 +268,7 @@ def _report(checks: list[CheckResult]) -> dict[str, Any]:
                 "name": c.name,
                 "status": c.status,
                 "offenders": c.offenders,
+                "at_km": [round(at / 1000.0, 2) for at in c.at_m],
                 "detail": c.detail,
             }
             for c in checks

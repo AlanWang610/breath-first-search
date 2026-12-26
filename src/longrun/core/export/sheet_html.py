@@ -44,10 +44,12 @@ from longrun.core.export.sheet_md import WORST_N, old_mark, sections, title_of
 from longrun.core.export.worst import worst_stretches
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.plan.unverified import Unverified, unverified_in
+from longrun.core.plan.warnings import offenders_said
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.coverage import CoverageEntry
+    from longrun.core.models.geometry import Segment
     from longrun.core.models.measurement import Flag, ScorerResult
     from longrun.core.models.plan import Plan
     from longrun.core.models.verification import CheckResult
@@ -643,9 +645,9 @@ def _coverage_table(plan: Plan) -> str:
     )
 
 
-def _offenders(check: CheckResult) -> str:
+def _offenders(check: CheckResult, segments: Sequence[Segment]) -> str:
     """Every one: the page has room to fold what a markdown sheet has to cut."""
-    rows = [f"<li>{_e(offender)}</li>" for offender in check.offenders]
+    rows = [f"<li>{_e(offender)}</li>" for offender in offenders_said(check, segments)]
     if not rows:
         return ""
     more = (
@@ -662,7 +664,8 @@ def _verify_table(plan: Plan) -> str:
         return "<p>Verification did not run.</p>"
     rows = "".join(
         f"<tr><td class='num'>{check.number}</td><td><code>{_e(check.name)}</code></td>"
-        f"<td>{_e(check.status)}</td><td>{_e(check.detail or '')}{_offenders(check)}</td></tr>"
+        f"<td>{_e(check.status)}</td>"
+        f"<td>{_e(check.detail or '')}{_offenders(check, plan.segments)}</td></tr>"
         for check in plan.verify.results
     )
     return (

@@ -28,24 +28,10 @@ SIGNAL_WAIT_S = 20.0
 #: Opening and closing a gate, or looking both ways at a level crossing. Assumed; no source.
 GATE_WAIT_S = 10.0
 
-#: A signal node this close to the one before it is the same junction. OSM maps a head per
-#: approach, and charging each would make one light four. Node to node rather than from the
-#: first: the heads of one wide arterial junction in Phoenix span 49 m.
-ONE_JUNCTION_M = 40.0
-
 
 def stop_waits(stops: Sequence[tuple[float, str]]) -> list[tuple[float, float]]:
-    """`(distance, seconds)` per junction or gate, from `(distance, kind)` per mapped node."""
-    waits: list[tuple[float, float]] = []
-    previous_m = 0.0
-    for at_m, kind in sorted(stops):
-        seconds = SIGNAL_WAIT_S if kind == "signal" else GATE_WAIT_S
-        if waits and at_m - previous_m < ONE_JUNCTION_M:
-            waits[-1] = (waits[-1][0], max(waits[-1][1], seconds))
-        else:
-            waits.append((at_m, seconds))
-        previous_m = at_m
-    return waits
+    """`(distance, seconds)` for each stop of `stop_density.stops_on_route`."""
+    return [(at_m, SIGNAL_WAIT_S if kind == "signal" else GATE_WAIT_S) for at_m, kind in stops]
 
 
 def pace_route(
@@ -66,7 +52,7 @@ def pace_route(
 
     curves = ctx.profile.pacing.value
     try:
-        waits = stop_waits(stops_on_route(route, ctx, RouteFrame(route)))
+        waits = stop_waits(stops_on_route(route, segments, ctx, RouteFrame(route)))
         mapped = True
     except (LayerNotFound, FileNotFoundError):
         waits, mapped = [], False
@@ -126,4 +112,4 @@ def _unpaved_points(
     return flags
 
 
-__all__ = ["GATE_WAIT_S", "ONE_JUNCTION_M", "SIGNAL_WAIT_S", "pace_route", "stop_waits"]
+__all__ = ["GATE_WAIT_S", "SIGNAL_WAIT_S", "pace_route", "stop_waits"]

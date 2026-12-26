@@ -115,7 +115,7 @@ _AXES: dict[str, tuple[str, str, list[AxisPart]]] = {
     ),
     "stops_tolerance": (
         "Stops",
-        "Signals and stop signs you accept.",
+        "Junctions with a signal, and gates, you accept.",
         [AxisPart(label="up to", unit="per km", step=0.5)],
     ),
     "darkness_tolerance": (

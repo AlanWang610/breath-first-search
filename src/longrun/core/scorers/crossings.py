@@ -395,7 +395,7 @@ def _tags_there(
     return [None if way is None else by_way.get(way)]
 
 
-def _keys(frame: Any) -> list[int]:
+def way_keys(frame: Any) -> list[int]:
     """The id of each row's way. A layer that does not number its ways still has them, and each
     is known by its row."""
     if WAY_ID_COLUMN not in frame.columns:
@@ -502,7 +502,7 @@ def crossings(
     route_frame = RouteFrame(route)
     near = _near(frame, route)
     lines = route_frame.local(near.geometry.values)
-    keys = _keys(near)
+    keys = way_keys(near)
     on_way = _ways_run_along(route, segments, route_frame, lines, keys)
     run_along = set(on_way)
     by_way = frame_tags_by_way(near[[key in run_along for key in keys]])

@@ -206,7 +206,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.1 Acceptance metrics | met | on every sheet; `longrun metrics --router` adds the detour ratio (CLI) |
 | 7.2 `segment_hostility` | met | MCP; volume, class, speed surveys (2,034 ways), notes, known roads and posted speeds. On a supplied line a hard flag is checked against the router's match, as `legality` is |
 | 7.2 `crossings` | test | `test_crossings_by_place`: by which side of the road the route is on, so one it also runs along counts. At a signal on a followed stretch only if the sheet, the cue sheet and the course files say which, and it is on that road (ADR 0111) |
-| 7.2 `stop_density` | met | MCP |
+| 7.2 `stop_density` | met | MCP. One stop per junction the runner goes through (ADR 0126) |
 | 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person |
 | 7.2 `cue_sheet` | met | MCP: 47 turns, 41 ambiguous, on the BOS course. A plan with no turns has a warning (ADR 0114) |
 | 7.3 `pacing_model` | met | MCP |

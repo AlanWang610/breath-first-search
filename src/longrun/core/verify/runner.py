@@ -292,7 +292,7 @@ def gpx_verify(
     weather = _weather(scorer_results)
     if weather is not None:
         report.results.append(checks.check_12_no_weather_warning(*weather))
-    return _located(report, route, segments or [], snapped_distances_m)
+    return _located(report, route, segments or [], snapped_distances_m, scorer_results)
 
 
 def again_for_request(
@@ -319,7 +319,29 @@ def again_for_request(
 
 
 #: Checks whose offenders are already segment ids, because a scorer's hard flags are.
-_NAMES_SEGMENTS = frozenset({5, 6, 8})
+_NAMES_SEGMENTS = {5: "legality", 6: "closures", 8: "crossings"}
+
+#: Ground no longer than this is one place, said by its middle: a crossing is drawn with a few
+#: metres either side. Longer is a stretch, said by where it begins.
+_ONE_PLACE_M = 50.0
+
+
+def _where_flagged(
+    results: list[ScorerResult], scorer: str, segments: list[Segment]
+) -> list[float]:
+    """Where a scorer's hard flags are, in metres along the line."""
+    begins = {segment.id: segment.cum_start_m for segment in segments}
+    found: set[float] = set()
+    for flag in (f for r in results if r.name == scorer for f in r.flags):
+        if flag.kind is not FlagKind.HARD:
+            continue
+        found |= {
+            (start + end) / 2.0 if end - start <= _ONE_PLACE_M else start
+            for start, end in flag.ground_m
+        }
+        if not flag.ground_m and flag.segment_id in begins:
+            found.add(begins[flag.segment_id])
+    return sorted(found)
 
 
 def _located(
@@ -327,6 +349,7 @@ def _located(
     route: Route,
     segments: list[Segment],
     snapped_distances_m: list[float] | None,
+    results: list[ScorerResult],
 ) -> VerifyReport:
     """`report` with each failure's segments named, so step 9 has something to reroute."""
     known = {segment.id for segment in segments}
@@ -337,8 +360,10 @@ def _located(
     out = []
     for check in report.results:
         ids: list[str] = []
+        at_m: list[float] = []
         if check.status == "failed" and check.number in _NAMES_SEGMENTS:
             ids = [offender for offender in check.offenders if offender in known]
+            at_m = _where_flagged(results, _NAMES_SEGMENTS[check.number], segments)
         elif check.status == "failed" and check.number in points:
             wanted = points[check.number]
             # A gap is the step that ends at its point, and the segment that begins there has
@@ -347,5 +372,6 @@ def _located(
             ids = [
                 s.id for s in segments if any(s.start_idx + first <= i <= s.end_idx for i in wanted)
             ]
-        out.append(check.model_copy(update={"segment_ids": ids}) if ids else check)
+        found = {"segment_ids": ids, "at_m": at_m}
+        out.append(check.model_copy(update=found) if ids or at_m else check)
     return VerifyReport(results=out)

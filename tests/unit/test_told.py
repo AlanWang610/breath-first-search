@@ -15,7 +15,7 @@ from longrun.core.export.sheet_html import render_html
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.export.worst import worst_stretches
 from longrun.core.geo.gpx import joined
-from longrun.core.models.coverage import CoverageManifest
+from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
 from longrun.core.models.measurement import (
     Flag,
@@ -26,6 +26,7 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.plan import Attempt, LooseStretch, Plan
 from longrun.core.models.request import LockedRange, PlanRequest
+from longrun.core.models.transit import DepartureBoard
 from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.avoided import GAVE_WAY_SAID
 from longrun.core.plan.edits import _stretch_points, unlock_range, with_chosen
@@ -35,6 +36,7 @@ from longrun.core.plan.warnings import (
     CHECK_SAID,
     CLOSED_SAID,
     HEAT_SAID,
+    NO_BOARD_SAID,
     OFFLINE_SAID,
     SHUT_SAID,
     SKIPPED_SAID,
@@ -49,6 +51,7 @@ from longrun.core.plan.warnings import (
     with_failed_checks,
 )
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+from longrun.core.verify.runner import gpx_verify
 from longrun.regions.placing import Choice, Match, Named
 
 START = datetime(2026, 3, 15, 5, 30)
@@ -515,3 +518,61 @@ def test_the_carry_with_water_bought_on_the_way_is_said_where_it_is_much_less() 
     said = "With water bought at the places selling food on the way: about **30 ml**"
     assert said in render_markdown(_plan(results=[resupply(3.0)]))
     assert "With water bought" not in render_markdown(_plan(results=[resupply(None)]))
+
+
+def test_a_crossing_that_failed_is_said_where_it_is_and_not_where_its_segment_begins() -> None:
+    """A crossing at 12.13 km of San Francisco was said to be at 12.0, where its street began, and
+    the checklist called it `s00228`."""
+    flags = [
+        Flag(
+            scorer="crossings",
+            segment_id=segment.id,
+            kind=FlagKind.HARD,
+            tier=Tier.SAFETY,
+            severity=1.0,
+            reason_code="unsignalized_primary_crossing",
+            ground_m=ground,
+        )
+        for segment, ground in ((SEGMENTS[1], ((818.0, 828.0),)), (SEGMENTS[2], ()))
+    ]
+    crossings = ScorerResult(name="crossings", flags=flags)
+    crossings.coverage.append(CoverageEntry(source="nodes", kind="traffic_signals", checked=True))
+    plan = _plan()
+    report = gpx_verify(plan.route, plan.request, SEGMENTS, [crossings])
+    [check] = [each for each in report.results if each.number == 8]
+
+    # The planner reroutes by the id, and a flag stored before flags said has only its segment.
+    assert check.segment_ids == [SEGMENTS[1].id, SEGMENTS[2].id]
+    assert check.at_m == [823.0, SEGMENTS[2].cum_start_m]
+    assert failed_checks(_report(check), SEGMENTS) == [
+        f"Failed check 8, no dangerous crossing: at km 0.8, {SEGMENTS[2].cum_start_m / 1000:.1f}."
+    ]
+    failed = plan.model_copy(update={"verify": _report(check)})
+    for sheet in (render_markdown(failed), render_html(failed)):
+        assert "at km 0.82" in sheet
+        assert SEGMENTS[1].id not in sheet.partition("Verification")[2].partition("##")[0]
+
+
+def test_a_finish_whose_departures_nobody_could_read_is_a_warning() -> None:
+    board = DepartureBoard(
+        stop_key="kcata:1",
+        station="Main at 45th",
+        arrive_at=datetime(2027, 1, 4, 11, 0),
+        checked=False,
+        reason="its services at this stop ended 2026-12-31, before 2027-01-04",
+    )
+
+    def said(board: DepartureBoard, metres: float) -> list[str]:
+        walk = SegmentMeasurement(segment_id=ROUTE_SUMMARY_ID, values={"finish_stop_m": metres})
+        found = ScorerResult(name="transit", departures=[board], measurements=[walk])
+        warnings = explicit_warnings([found], SEGMENTS, CoverageManifest())
+        return [each for each in warnings if each.startswith(NO_BOARD_SAID)]
+
+    assert said(board, 300.0) == [
+        "Departures at the finish could not be read for that day, from Main at 45th: its services "
+        "at this stop ended 2026-12-31, before 2027-01-04. Look them up if you mean to go home by "
+        "bus or train."
+    ]
+    # Nothing near enough to walk to is a flag of its own, and a board that was read needs none.
+    assert said(board, 3000.0) == []
+    assert said(board.model_copy(update={"checked": True}), 300.0) == []

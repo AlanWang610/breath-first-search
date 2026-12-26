@@ -26,7 +26,7 @@ from longrun.core.models.plan import Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.unverified import unverified_in
-from longrun.core.plan.warnings import closed_first, in_the_summary, kept_line
+from longrun.core.plan.warnings import closed_first, in_the_summary, kept_line, offenders_said
 from longrun.core.verify.checks import gap_indices
 
 WORST_N = 5
@@ -202,7 +202,7 @@ def sections(
         "logistics": _logistics_section(plan),
         "cues": _cue_section(plan),
         "watch": _watch_section(plan),
-        "verify": _verify_section(verify),
+        "verify": _verify_section(verify, plan.segments),
         "warnings": _warnings_section(plan, pacing_caveats),
         "coverage": _coverage_section(plan),
         "manifest": _manifest_section(plan),
@@ -685,7 +685,7 @@ def _trade_offs_section(plan: Plan) -> list[str]:
     return out
 
 
-def _verify_section(verify: VerifyReport | None) -> list[str]:
+def _verify_section(verify: VerifyReport | None, segments: Sequence[Segment]) -> list[str]:
     if verify is None:
         return []
     out = ["## Verification", "", f"{verify.summary()}.", ""]
@@ -695,7 +695,10 @@ def _verify_section(verify: VerifyReport | None) -> list[str]:
         label = "FAILED" if check.status == "failed" else "skipped"
         detail = f" — {check.detail}" if check.detail else ""
         out.append(f"- [{label}] {check.number}. {check.name}{detail}")
-        out.extend(f"  - {offender}" for offender in check.offenders[:WORST_N])
+        found = offenders_said(check, segments)
+        out.extend(f"  - {each}" for each in found[:WORST_N])
+        if len(found) > WORST_N:
+            out.append(f"  - {len(found) - WORST_N} more")
     out.append("")
     return out
 
