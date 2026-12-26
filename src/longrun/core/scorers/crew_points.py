@@ -130,11 +130,11 @@ def crew_points(
     road_from = _drivable(route, ctx, positions, [place for _, place in beside])
     found: list[dict[str, Any]] = []
 
-    for at, (tags, geometry) in enumerate(beside):
-        if not is_parking(tags):
-            continue
-        visits = positions.passes(geometry.x, geometry.y, MEET_REACH_M)
-        if not visits:
+    each = positions.all_passes(
+        [place.x for _, place in beside], [place.y for _, place in beside], MEET_REACH_M
+    )
+    for at, ((tags, geometry), visits) in enumerate(zip(beside, each, strict=True)):
+        if not visits or not is_parking(tags):
             continue
 
         road_m: float | None = None

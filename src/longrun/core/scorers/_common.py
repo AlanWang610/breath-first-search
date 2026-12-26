@@ -221,31 +221,40 @@ class RouteFrame:
         run of the line inside the radius; two that are less than `PASS_GAP_M` of running
         apart are one visit, or a bend beside a tap would count it twice.
         """
+        return self.all_passes([lon], [lat], within_m)[0]
+
+    def all_passes(
+        self, lons: Sequence[float], lats: Sequence[float], within_m: float
+    ) -> list[list[tuple[float, float]]]:
+        """`passes` of many points at once: a city has thousands of places beside a long line."""
         import shapely
 
-        x, y = self._to_local.transform(lon, lat)
-        here = np.array([x, y])
+        out: list[list[tuple[float, float]]] = [[] for _ in lons]
+        if not out:
+            return out
+        x, y = self._to_local.transform(np.asarray(lons, float), np.asarray(lats, float))
+        here = np.column_stack([x, y])
         # The index says which edges are worth measuring, a hair wider than asked: what is near
         # is decided below, by the measure there has always been.
         reach = within_m + 0.01
-        box = shapely.box(x - reach, y - reach, x + reach, y + reach)
-        at = np.sort(self._tree.query(box))
-        if at.size == 0:
-            return []
+        which, at = self._tree.query(shapely.box(x - reach, y - reach, x + reach, y + reach))
+        in_order = np.lexsort((at, which))
+        which, at = which[in_order], at[in_order]
         begins, step = self._from[at], self._step[at]
-        along = np.clip(np.einsum("ij,ij->i", here - begins, step) / self._step_sq[at], 0.0, 1.0)
-        offsets = np.hypot(*(begins + along[:, None] * step - here).T)
+        off = here[which] - begins
+        along = np.clip(np.einsum("ij,ij->i", off, step) / self._step_sq[at], 0.0, 1.0)
+        offsets = np.hypot(*(begins + along[:, None] * step - here[which]).T)
         close = offsets <= within_m
         if not close.any():
-            return []
-        near, along, offsets = at[close], along[close], offsets[close]
+            return out
+        which, near, along, offsets = which[close], at[close], along[close], offsets[close]
         marks = (self._marks[near] + along * self._lengths[near]) * self._scale
-        breaks = np.nonzero(np.diff(marks) > PASS_GAP_M)[0] + 1
-        found = []
-        for run in np.split(np.arange(near.size), breaks):
-            best = run[np.argmin(offsets[run])]
-            found.append((float(marks[best]), float(offsets[best])))
-        return found
+        breaks = np.nonzero((np.diff(which) != 0) | (np.diff(marks) > PASS_GAP_M))[0] + 1
+        starts = np.concatenate([[0], breaks])
+        for start, end in zip(starts.tolist(), [*breaks.tolist(), near.size], strict=True):
+            best = start + int(np.argmin(offsets[start:end]))
+            out[int(which[start])].append((float(marks[best]), float(offsets[best])))
+        return out
 
     def meets_at_a_node(self, geometry: Any, lon: float, lat: float) -> bool | None:
         """Whether a way that crosses the line there joins it, or passes over or under it.
@@ -284,6 +293,10 @@ class RouteFrame:
         edges = self._edges[at]
         cums = self._cum_on(at, shapely.line_locate_point(edges, point, normalized=True))
         near = list(zip(shapely.distance(edges, point).tolist(), cums.tolist(), strict=True))
+        turns = self.xy[at[1:]] - [point.x, point.y]
+        if (np.diff(at) == 1).all() and (np.hypot(*turns.T) <= within_m).all():
+            # In reach from the first of these edges to the last, with no corner outside: once.
+            return [min(near)[1]]
         # The circle `_beside` draws has corners, and a line just within reach can miss it.
         passes = self._beside(point, within_m * 1.02)
         each = ([one for one in near if a - 0.1 <= one[1] <= b + 0.1] for a, b in passes)

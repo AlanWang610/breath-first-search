@@ -319,8 +319,11 @@ class _Road:
         import shapely
 
         away = shapely.distance(walk.points[near], self.line)
-        along = shapely.line_locate_point(self.line, walk.points[near])
         matched = np.isin(walk.way[near], self.ids)
+        if away.min() > (ROAD_M if matched.any() else TOUCH_M):
+            # Never on it, so neither across it nor past its end. Most of them, in a city.
+            return []
+        along = shapely.line_locate_point(self.line, walk.points[near])
         side = self._side(walk, near, away, along, matched)
 
         crossed: list[tuple[int, int]] = []

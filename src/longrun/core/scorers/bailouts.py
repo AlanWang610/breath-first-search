@@ -81,8 +81,9 @@ SEARCH_BUFFER_M = 8000.0
 
 #: How far out the roads are read, nearest first. In a city every segment has a street a few
 #: metres off, and reading 8 km either side of an 85 km line was 138,000 ways and half of this
-#: scorer's time to find it (ADR 0090). A wider strip is read only while some segment has no
-#: likely pickup in the one before, which is when what lies outside it could be the answer.
+#: scorer's time to find it (ADR 0090). A wider strip is read only beside those segments that have
+#: no likely pickup in the one before, which is when what lies outside it could be the answer: for
+#: one place in a wood the whole of Boston was read, in every pass (ADR 0129).
 ROAD_STRIPS_M = (DEFAULT_CORRIDOR_BUFFER_M, BAILOUT_REACH_M, SEARCH_BUFFER_M)
 
 #: OSM highway classes a car can reach you on. `track` is excluded deliberately: it is
@@ -226,13 +227,18 @@ def bailouts(
     """Distance from each segment to the nearest usable exit (scope 7.7)."""
     stops = _served_stops(route, ctx)
 
+    from shapely.geometry import Point
+
     from longrun.core.geo.projections import local_crs, transformer_to
 
     crs = local_crs(route)
     to_local = transformer_to(crs)
-    midpoints = [_midpoint(route, segment, to_local) for segment in segments]
-    ways, road_tree, pickups = _roads(route, ctx, crs, midpoints)
-    if stops is None and ways is None:
+    places = [_middle(route, segment) for segment in segments]
+    midpoints = [
+        Point(*to_local.transform(at.lon, at.lat)) for at in (route.points[i] for i in places)
+    ]
+    ways_read, by_road = _ways_out(route, ctx, crs, places, midpoints)
+    if stops is None and not ways_read:
         return unavailable(name, "no transit stops and no ways layer: bailouts not established")
     result = ScorerResult(name=name)
 
@@ -260,13 +266,11 @@ def bailouts(
         )
 
     for index, segment in enumerate(segments):
-        midpoint, eta = midpoints[index], reached[index]
+        eta = reached[index]
         stop_m, stop_at, stop_row, unread, unread_m = served[index]
         if unread is not None:
             unknown_service.append(unread)
-        road_m = _nearest_road(road_tree, midpoint)
-
-        pickup = _best_pickup(pickups, midpoint)
+        road_m, pickup = by_road[index]
         pickup_m = None if pickup is None else pickup.distance_m
 
         # An exit nobody can vouch for is not one, and it is not the lack of one either.
@@ -278,7 +282,7 @@ def bailouts(
 
         candidates = [d for d in (stop_m, pickup_m) if d is not None]
         nearest = min(candidates) if candidates else None
-        sources = sum(1 for source in (stops, ways) if source is not None)
+        sources = (stops is not None) + ways_read
 
         if nearest is not None:
             worst_m = max(worst_m, nearest)
@@ -385,13 +389,13 @@ def bailouts(
                 "segments_pickup_doubtful": doubtful,
                 "worst_exit_m": round(worst_m, 1),
                 "transit_checked": stops is not None,
-                "roads_checked": ways is not None,
+                "roads_checked": ways_read,
             },
             confidence=1.0,
         )
     )
 
-    _record(result, ctx, stops, ways, unknown_service)
+    _record(result, ctx, stops, ways_read, unknown_service)
     record_departures(result, "bailout_departures")
     return result
 
@@ -400,7 +404,7 @@ def _record(
     result: ScorerResult,
     ctx: ScorerContext,
     stops: Any,
-    ways: Any,
+    ways_read: bool,
     unknown_service: list[str],
 ) -> None:
     """Two sources, two coverage entries, and neither absence hidden by the other."""
@@ -433,7 +437,7 @@ def _record(
             vintage=ctx.layers.vintage(STOPS_LAYER),
         )
 
-    if ways is None:
+    if not ways_read:
         result.coverage.append(
             CoverageEntry(
                 source=WAYS_LAYER,
@@ -451,14 +455,10 @@ def _record(
         )
 
 
-def _midpoint(route: Route, segment: Segment, to_local: Any) -> Any:
-    """The segment's middle point, projected. Middle rather than start: a 250 m segment's
-    start can be 250 m nearer an exit than the place you actually stop."""
-    from shapely.geometry import Point
-
-    index = (segment.start_idx + segment.end_idx) // 2
-    point = route.points[min(index, len(route.points) - 1)]
-    return Point(*to_local.transform(point.lon, point.lat))
+def _middle(route: Route, segment: Segment) -> int:
+    """The segment's middle point. Middle rather than start: a 250 m segment's start can be 250 m
+    nearer an exit than the place you actually stop."""
+    return min((segment.start_idx + segment.end_idx) // 2, len(route.points) - 1)
 
 
 def _eta_for(
@@ -626,35 +626,86 @@ class _Pickups(NamedTuple):
     names: list[Any]
 
 
-def _roads(
-    route: Route, ctx: ScorerContext, crs: Any, midpoints: list[Any]
-) -> tuple[Any | None, Any | None, list[_Pickups]]:
-    """The ways a car can use, all of them indexed, and indexed by how good a pickup they are."""
+class _WayOut(NamedTuple):
+    """The nearest road a car can use at all, and the best place on one to be fetched from."""
+
+    road_m: float | None = None
+    pickup: _Pickup | None = None
+
+
+def _ways_out(
+    route: Route, ctx: ScorerContext, crs: Any, places: list[int], midpoints: list[Any]
+) -> tuple[bool, list[_WayOut]]:
+    """The way out by road from each of these places on the line, and whether the ways were read.
+
+    A strip has everything within its width of the places it was read for, so a road found
+    nearer than that is the nearest there is, and only the others are asked about again.
+    """
+    found = [_WayOut()] * len(places)
+    left = list(range(len(places)))
+    for buffer_m in ROAD_STRIPS_M:
+        whole = len(left) == len(places)
+        for some in [left] if whole else _stretches(route, places, left, buffer_m):
+            line = route
+            if not whole:
+                first, last = places[some[0]], places[some[-1]]
+                # Of two points at least, or it is no line.
+                points = route.points[max(min(first, len(route.points) - 2), 0) : last + 2]
+                line = route.model_copy(update={"points": points})
+            if not _look(line, ctx, crs, buffer_m, some, midpoints, found):
+                return False, found
+        left = [i for i in left if not _is_the_nearest(found[i].pickup, buffer_m)]
+        if not left:
+            return True, found
+    # Nothing in eight kilometres: the nearest of what lies beside the rest of the line.
+    return _look(route, ctx, crs, SEARCH_BUFFER_M, left, midpoints, found), found
+
+
+def _is_the_nearest(pickup: _Pickup | None, read_m: float) -> bool:
+    """Whether no road farther out than was read could be a better pickup than this one."""
+    if pickup is None or pickup.distance_m > read_m:
+        return False
+    return pickup.plausibility == "likely" or read_m >= SEARCH_BUFFER_M
+
+
+def _stretches(route: Route, places: list[int], left: list[int], gap_m: float) -> list[list[int]]:
+    """Those of the places that are `left`, those together whose strips would run into another."""
+    out: list[list[int]] = []
+    for i in left:
+        at = route.points[places[i]].cum_dist_m
+        if out and at - route.points[places[out[-1][-1]]].cum_dist_m <= 2 * gap_m:
+            out[-1].append(i)
+        else:
+            out.append([i])
+    return out
+
+
+def _look(
+    line: Route,
+    ctx: ScorerContext,
+    crs: Any,
+    buffer_m: float,
+    some: list[int],
+    midpoints: list[Any],
+    found: list[_WayOut],
+) -> bool:
+    """Put what the strip along a line has for `some` of the midpoints into `found`."""
     from shapely.strtree import STRtree
 
-    ways: Any | None = None
-    tree: STRtree | None = None
-    pickups: list[_Pickups] = []
-    for buffer_m in ROAD_STRIPS_M:
-        ways = _drivable_ways(route, ctx, buffer_m)
-        if ways is None:
-            break
-        local = ways.to_crs(crs.to_epsg())
-        tree = STRtree(list(local.geometry)) if len(local) else None
-        pickups = []
-        for plausibility in ("likely", "possible"):
-            rows = local[local["pickup"] == plausibility]
-            if len(rows) > 0:
-                pickups.append(
-                    _Pickups(plausibility, STRtree(list(rows.geometry)), list(rows["name"]))
-                )
-        likely = next((group.tree for group in pickups if group.plausibility == "likely"), None)
-        if likely is not None and all(
-            float(likely.geometries[int(likely.nearest(at))].distance(at)) <= buffer_m
-            for at in midpoints
-        ):
-            break
-    return ways, tree, pickups
+    ways = _drivable_ways(line, ctx, buffer_m)
+    if ways is None:
+        return False
+    local = ways.to_crs(crs.to_epsg())
+    tree = STRtree(list(local.geometry)) if len(local) else None
+    pickups = []
+    for plausibility in ("likely", "possible"):
+        rows = local[local["pickup"] == plausibility]
+        if len(rows) > 0:
+            pickups.append(_Pickups(plausibility, STRtree(list(rows.geometry)), list(rows["name"])))
+    for i in some:
+        where = midpoints[i]
+        found[i] = _WayOut(_nearest_road(tree, where), _best_pickup(pickups, where))
+    return True
 
 
 class _Pickup(NamedTuple):
@@ -710,7 +761,7 @@ def _mark_pickup(
 
     if markers:
         _, last = markers[-1]
-        if last.way is pickup.way or (last.label == pickup.label and "unnamed" not in last.label):
+        if last.way == pickup.way or (last.label == pickup.label and "unnamed" not in last.label):
             if last.distance_m <= pickup.distance_m:
                 return
             markers.pop()

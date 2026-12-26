@@ -315,7 +315,7 @@ def _facilities(
     buffer_m: float,
     categories: Collection[WaypointKind],
 ) -> list[Service]:
-    out: list[Service] = []
+    out: list[tuple[WaypointKind, float, float, dict[str, Any]]] = []
     for feature in listed.found.features if listed is not None else ():
         if feature.geometry.get("type") != "Point":
             continue
@@ -328,30 +328,31 @@ def _facilities(
         if category is None or category not in categories:
             continue
         lon, lat = (float(v) for v in feature.geometry["coordinates"][:2])
-        out.extend(_passed(category, lon, lat, frame, buffer_m, tags, FACILITY_KIND))
-    return out
+        out.append((category, lon, lat, tags))
+    return _passed(out, frame, buffer_m, FACILITY_KIND)
 
 
 def _passed(
-    category: WaypointKind,
-    lon: float,
-    lat: float,
+    asked: Sequence[tuple[WaypointKind, float, float, dict[str, Any]]],
     frame: RouteFrame,
     buffer_m: float,
-    tags: dict[str, Any],
     layer: str,
 ) -> list[Service]:
-    """One place, once for each time the route comes by it.
+    """Each place, once for each time the route comes by it.
 
     Every pass, because a shop shut at kilometre 10 may be open at kilometre 70 and a tap
     beside an out-and-back is met twice (ADR 0090). Urgent care is asked how near it is and
     not when it is met, so a clinic is one clinic.
     """
-    if category in RESUPPLY_CATEGORIES:
-        near = frame.passes(lon, lat, buffer_m)
-    else:
-        near = [at for at in (frame.locate(lon, lat),) if at[1] <= buffer_m]
-    return [Service(category, lat, lon, cum_m, offset_m, tags, layer) for cum_m, offset_m in near]
+    lons, lats = [lon for _, lon, _, _ in asked], [lat for _, _, lat, _ in asked]
+    out: list[Service] = []
+    for (category, lon, lat, tags), near in zip(
+        asked, frame.all_passes(lons, lats, buffer_m), strict=True
+    ):
+        if category not in RESUPPLY_CATEGORIES:
+            near = [at for at in (frame.locate(lon, lat),) if at[1] <= buffer_m]
+        out += [Service(category, lat, lon, cum_m, off_m, tags, layer) for cum_m, off_m in near]
+    return out
 
 
 def _located(
@@ -361,16 +362,16 @@ def _located(
     categories: Collection[WaypointKind],
     layer: str,
 ) -> list[Service]:
-    out: list[Service] = []
     if len(points) == 0:
-        return out
+        return []
+    out: list[tuple[WaypointKind, float, float, dict[str, Any]]] = []
     for tags, geometry in tagged_rows(points[frame.goes_near(points.geometry, buffer_m)]):
         category = category_of(tags)
         if category is None or category not in categories:
             continue
         # `geometry.y` is the latitude and `.x` the longitude: the layers are WGS84.
-        out.extend(_passed(category, geometry.x, geometry.y, frame, buffer_m, tags, layer))
-    return out
+        out.append((category, geometry.x, geometry.y, tags))
+    return _passed(out, frame, buffer_m, layer)
 
 
 #: No two places this far apart in latitude alone are one, whatever they are called.
