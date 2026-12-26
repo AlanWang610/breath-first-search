@@ -344,6 +344,9 @@ class ScorerContext:
     #: ADR 0065). `None` rather than an empty timetable, for the reason `features` gives:
     #: "nothing was configured" and "a timetable that runs nothing here" are different claims.
     timetable: Timetable | None = None
+    #: What the whole map said of a name to avoid that nothing near the run has, by the name and the
+    #: run's points. It takes seconds, and a plan looks its names up each time it is drawn.
+    names_asked: dict[Any, Any] = field(default_factory=dict)
     #: The router a plan was drawn with, for `crew_points`' drive times (scope 7.7). `None` in
     #: repair mode unless `LONGRUN_GRAPHHOPPER_URL` names one: a supplied line needs none. A
     #: stored plan that a router drew has it back on every refresh and edit.

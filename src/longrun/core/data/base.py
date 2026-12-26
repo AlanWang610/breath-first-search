@@ -36,8 +36,11 @@ class LayerStore(Protocol):
         """OSM ways with tags intersecting the corridor."""
         ...
 
-    def ways_named(self, corridor: Corridor, words: Sequence[Sequence[str]]) -> GeoDataFrame:
-        """OSM ways in the corridor whose name or ref has one of each of `words` in it.
+    def ways_named(
+        self, corridor: Corridor, words: Sequence[Sequence[str]], *, others: bool = False
+    ) -> GeoDataFrame:
+        """OSM ways in the corridor whose name or ref has one of each of `words` in it. With
+        `others`, or whose other names have (`street_names.OTHER_NAMES`).
 
         Each of `words` is the ways one word may be written (`street_names.telling`), and the
         text is folded first (`street_names.folded`). At least those ways: a store may give more,
