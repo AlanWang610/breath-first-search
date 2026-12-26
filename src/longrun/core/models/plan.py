@@ -303,6 +303,8 @@ class Jump(BaseModel):
     line: LatLon
     stretch: LatLon
     gap_m: float
+    #: How far along the line `line` was when last looked at. A line can come by it again.
+    at_m: float | None = None
 
 
 class LooseStretch(BaseModel):
@@ -313,6 +315,8 @@ class LooseStretch(BaseModel):
     begins: LatLon
     ends: LatLon
     jumps: list[Jump]
+    begins_m: float | None = None
+    ends_m: float | None = None
 
 
 class Plan(BaseModel):

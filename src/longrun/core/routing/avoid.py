@@ -224,7 +224,9 @@ def _read_as(
     here = ctx.layers.street_names(ground(near, min(reach_m, NAMES_READ_M)))
     known = _on_the_map(name, ctx, home or near)
     if known is None and (one := meant(name, here)) is not None:
-        found = street_area(one.name, ctx, near, area_id=area_id, reach_m=reach_m, home=home)
+        found = street_area(
+            one.name, ctx, near, area_id=area_id, reach_m=reach_m, home=home, read_as=True
+        )
         if found.areas:
             areas = [
                 {**area, "properties": {**area["properties"], "asked": name, "read_as": one.name}}
@@ -441,6 +443,7 @@ def street_area(
     area_id: str = "avoid",
     reach_m: float = NAME_SEARCH_M,
     home: Sequence[LatLon] = (),
+    read_as: bool = False,
 ) -> Looked:
     """The street called `name` near the run, closed to running along it - or why it cannot be.
 
@@ -528,7 +531,8 @@ def street_area(
     for level, (cost, area) in enumerate(sorted(found.partly.items())):
         areas.append(feature(area, f"-partly-{level}", {"multiply_by": round(1 / cost, 4)}))
     said = f"closed to running along it, not to crossing it: {took}"
-    if match.directionless:
+    # Of a name that was read as another, the sentence on that says it, by what was typed.
+    if match.directionless and not read_as:
         said = (
             f"no street near this run is called {name}. The one whose name differs only by the "
             f"direction is {said}"

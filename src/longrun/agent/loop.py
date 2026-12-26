@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -42,7 +42,7 @@ from longrun.core.geo.segments import locked_segment_ids
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import FlagKind, Tier
-from longrun.core.models.plan import Observation, Plan, TradeOff
+from longrun.core.models.plan import LooseStretch, Observation, Plan, TradeOff
 from longrun.core.models.request import TOUCH_M
 from longrun.core.plan.arbitrate import arbitrate, in_numbers, rank_flags, score_candidate
 from longrun.core.plan.attempts import Aside, Scored, attempt, carried, stopped_improving
@@ -58,6 +58,7 @@ from longrun.core.plan.avoided import (
 from longrun.core.plan.buildings import through_buildings
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.edits import distance_along, rejoin
+from longrun.core.plan.jumps import said_of, still_loose
 from longrun.core.plan.lengths import (
     NOT_A_DETOURS_BUSINESS,
     goes_round,
@@ -295,6 +296,7 @@ def plan_route(
     drawn_with: DrawnWith | None = None,
     keep_line: bool = False,
     over: Plan | None = None,
+    loose: Sequence[LooseStretch] = (),
 ) -> LoopOutcome:
     """Run scope 8.1 from a structured request to a plan.
 
@@ -310,6 +312,8 @@ def plan_route(
     nobody could check again, is kept (ADR 0092). Each later pass stands on the one before it
     by the same rule, so a feed that went quiet between two rounds does not make a detour, or
     another hour, look clear of what it said.
+
+    `loose` is where `route` jumps to a stretch the runner chose, if it was a stored plan's.
     """
     pad = _fresh(
         request,
@@ -490,7 +494,7 @@ def plan_route(
     # Last, because only now is this the line the runner gets.
     cues = cues_for(scored.route, router, ctx.layers, ctx.budget)
     record_spend(manifest, ctx.budget)
-    plan = _finish(pad, search, request, scored, manifest, cues, ctx)
+    plan = _finish(pad, search, request, scored, manifest, cues, ctx, loose)
     plan = plan.model_copy(
         update={"start_choice": search.start_choice, "observations": observations}
     )
@@ -2161,7 +2165,9 @@ def _finish(
     manifest: Manifest,
     cues: CueSheet,
     ctx: ScorerContext,
+    loose: Sequence[LooseStretch],
 ) -> Plan:
+    loose = still_loose(loose, scored.route, ctx.layers)
     now_m, first_m = scored.route.length_m, search.first_length_m
     lengths = not_taken(scored.route, scored.results, scored.segments, pad.attempts)
     if now_m > _most_m(request, search):
@@ -2184,12 +2190,14 @@ def _finish(
             *made_offline(ctx, scored.results),
             *along_avoided(scored.route, request.avoid_names, ctx.layers, readings(pad.policy)),
             *said_of_drawing(pad.policy),
+            *said_of(loose, scored.route),
             *through_buildings(scored.route, ctx.layers),
             *lengths,
         ],
     )
     return plan.model_copy(
         update={
+            "loose": loose,
             "trade_offs": list(pad.trade_offs),
             "attempts": list(pad.attempts),
             "status": "complete",

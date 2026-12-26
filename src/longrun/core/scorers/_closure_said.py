@@ -62,6 +62,8 @@ class Teller:
         """The street a closure is on by the map, or `None` where its own words name one."""
         import shapely
 
+        from longrun.core.geo.around import around
+
         lines, names = self._ways()
         if not names:
             return None
@@ -74,10 +76,10 @@ class Teller:
         if any(_named_in(told, names[i]) for i in near):
             return None
         # Along the works and not only met by them: a cross-street touches them as well.
-        around = works.buffer(_ON_THE_WAY_M)
+        beside = around(works, _ON_THE_WAY_M)
         along: dict[str, float] = {}
         for i in near:
-            along[names[i]] = along.get(names[i], 0.0) + lines[i].intersection(around).length
+            along[names[i]] = along.get(names[i], 0.0) + lines[i].intersection(beside).length
         return max(sorted(along), key=lambda name: along[name], default=None)
 
     def said(self, feature: Feature) -> str:

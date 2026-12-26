@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import shapely
 
 from longrun.core.data.file_store import LayerNotFound
@@ -33,6 +34,10 @@ JUMP_M = 50.0
 _STILL_SHARE = 0.5
 _ON_IT_M = 2.0
 
+#: Passes of the line that come this near a place are all by it, and which is meant is told by how
+#: far along the line it was.
+_SAME_PLACE_M = 2.0
+
 
 def loose_stretch(
     before: Route, line: Route, start_m: float, end_m: float, replacement: Route, ends_at_m: float
@@ -45,11 +50,16 @@ def loose_stretch(
     begins, ends = at_metres(line, start_m), at_metres(line, ends_at_m)
     first, last = replacement.points[0], replacement.points[-1]
     jumps = []
-    for was_m, here, end in ((start_m, begins, first), (end_m, ends, last)):
+    for was_m, at_m, here, end in (
+        (start_m, start_m, begins, first),
+        (end_m, ends_at_m, ends, last),
+    ):
         gap_m = _apart(at_metres(before, was_m), end)
         if gap_m > JUMP_M:
-            jumps.append(Jump(line=here, stretch=_place(end), gap_m=round(gap_m, 1)))
-    return LooseStretch(begins=begins, ends=ends, jumps=jumps) if jumps else None
+            jumps.append(Jump(line=here, stretch=_place(end), gap_m=round(gap_m, 1), at_m=at_m))
+    if not jumps:
+        return None
+    return LooseStretch(begins=begins, ends=ends, jumps=jumps, begins_m=start_m, ends_m=ends_at_m)
 
 
 def outside(
@@ -58,7 +68,8 @@ def outside(
     """`loose` without the jumps in `start_m` to `end_m` of `line`, which is being replaced."""
 
     def replaced(jump: Jump) -> bool:
-        return all(start_m - 1 <= _metre(line, p) <= end_m + 1 for p in (jump.line, jump.stretch))
+        ends = (_metre(line, p, jump.at_m) for p in (jump.line, jump.stretch))
+        return all(start_m - 1 <= at <= end_m + 1 for at in ends)
 
     return _with_jumps(loose, lambda jump: not replaced(jump))
 
@@ -81,16 +92,30 @@ def still_loose(
         share = float(shapely.length(on_it)) / max(float(run.length), 1.0)
         return share >= _STILL_SHARE and not _on_a_street(jump, layers)
 
-    return _with_jumps(loose, there)
+    return [
+        each.model_copy(
+            update={
+                "begins_m": _metre(line, each.begins, each.begins_m),
+                "ends_m": _metre(line, each.ends, each.ends_m),
+                "jumps": [
+                    jump.model_copy(update={"at_m": _metre(line, jump.line, jump.at_m)})
+                    for jump in each.jumps
+                ],
+            }
+        )
+        for each in _with_jumps(loose, there)
+    ]
 
 
 def said_of(loose: Sequence[LooseStretch], line: Route) -> list[str]:
     """What to say of each, by the metres of the line as it now is."""
     out = []
     for each in loose:
-        places = sorted((_metre(line, jump.line), jump.gap_m) for jump in each.jumps)
+        places = sorted((_metre(line, jump.line, jump.at_m), jump.gap_m) for jump in each.jumps)
         found = " and ".join(f"{gap_m:.0f} m at km {at / 1000:.2f}" for at, gap_m in places)
-        begins, ends = sorted((_metre(line, each.begins), _metre(line, each.ends)))
+        begins, ends = sorted(
+            (_metre(line, each.begins, each.begins_m), _metre(line, each.ends, each.ends_m))
+        )
         out.append(
             f"{JUMPS_SAID}{found}: the stretch that was chosen there does not start and end on it. "
             f"Replace {begins:.0f} to {ends:.0f} m with a line that does."
@@ -136,13 +161,23 @@ def _on_a_street(jump: Jump, layers: LayerStore | None) -> bool:
         return False
 
 
-def _metre(line: Route, point: LatLon) -> float:
-    """How far along the line the place on it is that is nearest to `point`."""
+def _metre(line: Route, point: LatLon, was_m: float | None = None) -> float:
+    """How far along the line the place on it is that is nearest to `point`.
+
+    Where the line passes it more than once, the pass that is nearest to `was_m` along the line.
+    """
     to = transformer_to(local_crs(line)).transform
     xy = _xy(line.points, to)
     steps = shapely.linestrings([[a, b] for a, b in zip(xy[:-1], xy[1:], strict=True)])
     here = shapely.points(_xy((point,), to)[0])
-    at = int(shapely.distance(steps, here).argmin())
+    away = shapely.distance(steps, here)
+    if was_m is None:
+        return _along(line, steps, int(away.argmin()), here)
+    by = np.flatnonzero(away <= away.min() + _SAME_PLACE_M)
+    return min((_along(line, steps, int(i), here) for i in by), key=lambda at: abs(at - was_m))
+
+
+def _along(line: Route, steps: Any, at: int, here: Any) -> float:
     a, b = line.points[at], line.points[at + 1]
     share = float(shapely.line_locate_point(steps[at], here, normalized=True)) if b != a else 0.0
     return a.cum_dist_m + (b.cum_dist_m - a.cum_dist_m) * share

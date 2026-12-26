@@ -328,11 +328,13 @@ class RouteFrame:
     def _beside(self, shape: Any, within_m: float) -> tuple[Span, ...]:
         import shapely
 
+        from longrun.core.geo.around import around
+
         if shape is None or shape.is_empty:
             return ()
         at = self._edges_within(shape, within_m)
         parts, which = shapely.get_parts(
-            shapely.intersection(self._edges[at], shape.buffer(within_m)), return_index=True
+            shapely.intersection(self._edges[at], around(shape, within_m)), return_index=True
         )
         some = ~shapely.is_empty(parts)
         parts, edges = parts[some], at[which[some]]

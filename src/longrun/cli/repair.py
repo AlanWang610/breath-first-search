@@ -138,7 +138,7 @@ def repair(
     rounds = 0 if score_only else rounds
     budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
     try:
-        route, stored = read_line(gpx_path)
+        route, stored, loose = read_line(gpx_path)
         profile = (load_profile if no_standing else profile_in_use)(profile_path)
         asked = build_request(
             {
@@ -182,6 +182,7 @@ def repair(
                 profile=profile,
                 route=route,
                 over=None if out is None else already_there(out / "plan.json", route),
+                loose=loose,
                 rounds=rounds,
                 neutral=neutral,
                 standing=standing_for(profile_path, leave_out=no_standing),

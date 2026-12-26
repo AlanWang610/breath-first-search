@@ -102,6 +102,28 @@ def test_a_chosen_stretch_says_so_and_two_points_of_it_are_a_gap(
     assert 3 in _failed(choose(path, _line(tmp_path / "two.gpx", (112, 60), (700, 60))))
 
 
+def test_mcp_repair_of_a_stored_plan_keeps_what_is_said_of_a_jump(
+    town: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("mcp.server.mcpserver", reason="the `tools` extra is not installed")
+    from longrun.tools.server import build_server
+
+    given = _line(tmp_path / "street.gpx", *((x, 0) for x in range(0, 801, 20)))
+    path = _repaired(town, given, tmp_path / "out")
+    aside = _line(tmp_path / "aside.gpx", *((x, 80) for x in range(110, 700, 20)))
+    cut = ("--from-m", "100", "--to-m", "700", "--alternative", str(aside))
+    _run("edit", "choose", str(path), *cut, "--fixtures", str(town))
+    jumps = [text for text in _plan(path).warnings if text.startswith("The line jumps ")]
+    assert jumps
+
+    monkeypatch.setenv("LONGRUN_FIXTURES", str(town))
+    tools: dict[str, Any] = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}
+    done = tools["repair"](gpx_path=str(path), out_dir=str(tmp_path / "again"), score_only=True)
+    assert done["checked"], done
+    again = _plan(Path(done["plan_path"]))
+    assert [text for text in again.warnings if text.startswith("The line jumps ")] == jumps
+
+
 def test_mcp_says_so_beside_the_checks_that_pass(
     town: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
