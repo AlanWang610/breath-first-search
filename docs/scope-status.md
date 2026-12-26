@@ -92,7 +92,7 @@ the 180 s, which it no longer does (ADR 0090).
 | A sentence becomes a verified route and a sheet | person | `plan --say` with no key says why and stops. `kc-say` replays a recorded reading |
 | A supplied GPX becomes one | met | FIX |
 | The example itself | met | SFSJ kept off the street by name, but 12 of 23 scorers ran. It now takes 138 s with all of them (ADR 0090), and "South El Camino Real" and its kind are avoided too |
-| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). Since Kansas City and Portland were widened (ADR 0122), 42 to 102 km between two places and an 80 km loop in each: ten runs, 125 to 171 s. At 80 and 100 km between two places no time is left to improve the first line, and each of the ten keeps a crossing of a busy road with no signal, named on its sheet. Boston is too small: a 40 km loop there comes out at 37 and one of 80 at 52 |
+| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). Since Kansas City and Portland were widened (ADR 0122), 42 to 102 km between two places and an 80 km loop in each: ten runs, 125 to 171 s. Boston since 26 December: Hopkinton to Copley Square, to Salem and round by the Blue Hills, 45 to 102 km, and loops of 20, 40, 60, 80 and 100 km that come out at 20, 42, 59, 76 and 97: nine runs, 119 to 174 s but for the 102 km, which took 185 on a busy machine and 179 by itself. At 80 and 100 km between two places no time is left to improve the first line, and each of those ten keeps a crossing of a busy road with no signal, named on its sheet. |
 | Anywhere in the United States | met | the default sources are national. A place in no region is refused, and told `longrun build-region AREA.geojson` |
 
 ## 2. Non-goals
@@ -140,11 +140,11 @@ refresh the scope sets.
 | Store | State | Evidence |
 |---|---|---|
 | Graph with LTS, foot and car profiles, weekly | met | six routers answer; crew drive times use the car profile |
-| OSM ways and tags, weekly | met | 2.1 million ways in the six regions, of 24 December. pyosmium, not osm2pgsql (ADR 0010) |
+| OSM ways and tags, weekly | met | 2.66 million ways in the six regions, of 24 December. pyosmium, not osm2pgsql (ADR 0010) |
 | HPMS volume, class, posted speed, yearly | met | 2025, six states. LIVE: "40 mph by the state's record (HPMS), no sign in OSM". Ozarks and slip roads take no speed from it, for want of signs to check it by |
 | Overture buildings, quarterly | met | all six regions, release of 16 December |
-| Places, weekly | met | all six, 23 thousand, the same release |
-| PAD-US, NHD, TIGER, yearly | met | 42 thousand, 113 thousand and 395 rows in the six regions |
+| Places, weekly | met | all six, 32 thousand, the same release |
+| PAD-US, NHD, TIGER, yearly | met | 61 thousand, 131 thousand and 452 rows in the six regions |
 | GTFS, weekly | met | the Ozarks have none to load. Every feed of the Mobility Database whose box meets a region was looked at on 25 December; each spec lists what it leaves out, and why (ADR 0122). Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
 | DEM, canopy | met | staged by region (ADR 0089); LIVE: gain on every sheet, canopy checked |
 | Sky view factor tiles | changed | ADR 0005; kept as skylines per point |
@@ -347,16 +347,19 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 **Whose closures can be asked about.** Every state, county, town and manager of a park that a region meets,
 as step 4 of `build-region` counts them. A feed that waits on a key nobody has set is a source, and answers
 nothing. A state's feed covers every town in it and holds the state's roads, so check 6 needs the last
-column (ADR 0120). Counted 25 December, before the managers of city parks were loaded.
+column (ADR 0120). Counted 26 December, with Boston wide and the managers of city parks loaded.
 
 | Region | They number | With a closure source | Of those, wait on a key | With one for their own roads |
 |---|---|---|---|---|
-| Bay Area | 187 | 187 | 165 | 1 |
-| Boston | 23 | 23 | 23 | 0 |
-| Phoenix | 54 | 54 | 0 | 8 |
+| Bay Area | 445 | 445 | 165 | 1 |
+| Boston | 658 | 658 | 658 | 0 |
+| Phoenix | 88 | 88 | 0 | 8 |
 | Ozarks | 9 | 9 | 0 | 1 |
-| Kansas City | 98 | 98 | 0 | 4 |
-| Portland | 108 | 108 | 75 | 1 |
+| Kansas City | 157 | 157 | 0 | 4 |
+| Portland | 1,808 | 1,808 | 1,752 | 1 |
+
+Most of each number are managers of parks: 1,727 of Portland's, of which most are owners' associations with a
+piece of open space.
 
 ## 14. Licensing
 

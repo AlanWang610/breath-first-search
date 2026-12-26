@@ -46,7 +46,7 @@ MDB_CATALOG = "https://files.mobilitydatabase.org/feeds_v2.csv"
 NATIONAL_RATIO = 25.0
 
 #: And it must also be this big, in square degrees. The ratio alone calls every city's own
-#: system intercity when the region is a small part of the city: over Boston's 0.012 square
+#: system intercity when the region is a small part of the city: over Boston's first 0.012 square
 #: degrees it left out the MBTA, whose box is 1.9. The smallest true intercity box in the
 #: catalog's Oregon rows is 2.4 and a state's is ten, so a few bus lines get in and no city's
 #: transit is left out.
@@ -57,8 +57,8 @@ INTERCITY_AREA = 4.0
 MOST_PARTS = 3
 
 #: Heap by the clipped extract's size in MB. Not by area, which was tried and does not
-#: predict it: the Ozarks' box is 0.14 square degrees and serves on 1g, Boston's is 0.012 and
-#: needs 2g, because what costs memory is ways, and Boston has 45 times the Ozarks' ways in a
+#: predict it: the Ozarks' box is 0.14 square degrees and serves on 1g, Boston's first was 0.012 and
+#: needed 2g, because what costs memory is ways, and it had 45 times the Ozarks' ways in a
 #: twelfth of the area. The Bay Area's 233 MB extract is the one known large point (6g).
 _HEAPS = ((10.0, "1g"), (100.0, "2g"), (200.0, "4g"))
 _LARGEST_HEAP = "6g"
