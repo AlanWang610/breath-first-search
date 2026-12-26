@@ -39,20 +39,22 @@ version, and it stays small: **every control calls a tool that already works fro
   markers, each kind with a switch; sun exposure and traffic hostility as switchable bands
   *beside* the line, because the line's own colour is a safety reading; other ways past a
   stretch as dashed lines labelled with their length and score deltas; the vias and avoid
-  areas the request holds.
+  areas the request holds. Zoomed out, the markers are dots under the line, the worst flags are
+  drawn last, and a hard flag too short to see has a dot of its own.
 - **Timeline**: elevation and flags, air temperature and WBGT, shade, minutes to the next
   open water and toilet, daylight, and distance and clock along the bottom — one lane each,
   because metres and degrees share no axis. The cursor reads all of them out, a drag selects
   a stretch, the arrow keys do both, and there is a table. A series the plan does not carry
   is named as not drawn.
 - **When to start**: the hours `start_time_optimizer` swept, on a slider, with what each
-  would mean against the hour planned. It ranks nothing; **Start at** is the write.
+  would mean against the hour planned, and any time limit it would break. It ranks nothing;
+  **Start at** is the write.
 - **Panels**: acceptance metrics, the close calls the planner settled (which route it kept,
   which it passed over, and how they differ), warnings, coverage, and the data the plan was
   made from with its credits (scope 14).
 - **Regions**: each region's layers with rows, vintage and resolution, how many of its
-  jurisdictions have an adapter, and whether its router answers. One nobody built on this
-  machine is listed as that. `longrun region-status` prints the same.
+  jurisdictions have an adapter, whether its router answers, and how old each source and the
+  routing graph are today. One nobody built on this machine is listed as that. `longrun region-status` prints the same.
 - **Jobs**: submit a plan and watch its events until it is complete or failed. A job never
   waits on you (ADR 0067): a close call is settled by the tier order and shown in the panel
   above, and disagreeing with one is an edit - **Replace this stretch** on that segment.
@@ -111,6 +113,7 @@ plan recorded, and the segment ids in an answer select themselves on the map. `u
 **proposals**, each saying what it would do, and nothing happens until its button is pressed.
 
 - **"This" is the selected stretch**, and "B" is the B on the map, else the B on the sheet.
+  "2B" is a line the planner passed over, as the map and the sheet both letter it.
 - **A preference has its own Save.** It is written to your profile as `stated`, never as a side
   effect of changing the plan.
 - **With no `ANTHROPIC_API_KEY` the pane says so** and reads the exact forms it lists. With one,
@@ -250,6 +253,8 @@ scores for itself from `tests/golden/routes/` (ADR 0041 — nothing is committed
 | **after a run** | "fewer hills" is noted from one run and inferred from two, the entry keeps its value, no label is written, and one press on the profile undoes it |
 | **the start slider** | an hour's outcomes against the sweep's row, and using it moves the plan's start, carrying what does not read the clock |
 | **the form** | a loop, a window, a range of distances, vias, streets and limits in the body as the server spells them; a validation refusal shown as its sentence |
+| **preferences for one run** | a change on the form goes out as an override and the saved profile is untouched |
+| **a long run** | a 55 km line at 1280 and 390 px: unbroken, red above the rest, a 48 m hard crossing visible, places as dots; the frame follows the map's size until the map is moved |
 | **a phone** | 390 px wide: map first, nothing off the side, a tap selects |
 | **re-route** | on a repaired plan the button is off and the reason is on the page; the redraw itself is the API tests' (stubbed router) and the contract tier's (a live one) |
 | **chat** | a message changes nothing until its button is pressed; a preference is saved only by its own button; "this" is the selection; the no-key notice |
