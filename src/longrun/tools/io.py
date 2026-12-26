@@ -71,6 +71,7 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         from longrun.core.geo.gpx import GpxError
         from longrun.core.models.verification import CheckResult
+        from longrun.core.plan.buildings import through_buildings
         from longrun.core.plan.pipeline import score_once
         from longrun.core.plan.unverified import sentences, unverified
         from longrun.core.verify.checks import CHECK_NAMES, check_1_gpx_file
@@ -100,13 +101,15 @@ def register(server: Any, settings: ToolSettings) -> None:
         request = _request(start_at)
         with scoring_context(settings, route, start_at) as ctx:
             scored = score_once(route, request, ctx, start_at=start_at)
+            between = through_buildings(scored.route, ctx.layers)
         report = scored.verify
         if report is None:  # pragma: no cover - a pass always verifies
             return unavailable("gpx_verify", "the pass produced no verification report")
         # Check 1 is about the file that was handed over, and not about what it was read into.
         return _report([valid, *report.results[1:]]) | {
             # What no check covers either: a road past the runner's floor that the line may be on.
-            "unverified": sentences(unverified(scored.results, scored.segments)),
+            # Nor do they look at the line between its points.
+            "unverified": [*between, *sentences(unverified(scored.results, scored.segments))],
         }
 
     @server.tool(
@@ -125,9 +128,9 @@ def register(server: Any, settings: ToolSettings) -> None:
         """
         import base64
 
-        from longrun.core.data.cache import SqliteCache
         from longrun.core.data.tiles import TileConfigError, fetch_tile, provider_from_env
         from longrun.core.models.context import Budget
+        from longrun.runtime import runners_cache
 
         try:
             provider = provider_from_env()
@@ -148,7 +151,9 @@ def register(server: Any, settings: ToolSettings) -> None:
                 blocked_on="decision",
             )
 
-        with SqliteCache(settings.cache_path or ":memory:", offline=settings.offline) as cache:
+        with runners_cache(
+            settings.cache_path or ":memory:", offline=settings.offline, root=settings.root
+        ) as cache:
             try:
                 tile = fetch_tile(provider, lat, lon, zoom, cache=cache, budget=Budget())
             except Exception as exc:  # noqa: BLE001 - a tile that will not come is a reason
@@ -199,10 +204,10 @@ def register(server: Any, settings: ToolSettings) -> None:
         import base64
         from pathlib import Path
 
-        from longrun.core.data.cache import SqliteCache
         from longrun.core.export.render import DEFAULT_LAYERS, TILES_PER_IMAGE, render_route
         from longrun.core.models.context import Budget
         from longrun.core.models.plan import Plan
+        from longrun.runtime import runners_cache
 
         plan = None
         if path.lower().endswith(".json"):
@@ -217,7 +222,9 @@ def register(server: Any, settings: ToolSettings) -> None:
         elif start_m is not None or end_m is not None:
             span = (start_m or 0.0, route.length_m if end_m is None else end_m)
 
-        with SqliteCache(settings.cache_path or ":memory:", offline=settings.offline) as cache:
+        with runners_cache(
+            settings.cache_path or ":memory:", offline=settings.offline, root=settings.root
+        ) as cache:
             try:
                 drawn = render_route(
                     route,
@@ -261,6 +268,7 @@ def _report(checks: list[CheckResult]) -> dict[str, Any]:
                 "name": c.name,
                 "status": c.status,
                 "offenders": c.offenders,
+                "at_km": [round(at / 1000.0, 2) for at in c.at_m],
                 "detail": c.detail,
             }
             for c in checks

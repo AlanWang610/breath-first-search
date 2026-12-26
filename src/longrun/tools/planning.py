@@ -145,7 +145,7 @@ def _run(
     neutral: bool = False,
     forget: Sequence[str] = (),
 ) -> dict[str, Any]:
-    from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env
+    from longrun.core.data.cache import CacheMiss
     from longrun.core.models.context import Budget, BudgetExceeded
     from longrun.core.preferences.remarks import profile_in_use
     from longrun.core.routing.base import RoutingError
@@ -158,7 +158,7 @@ def _run(
         read_line,
         run_plan,
     )
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S
+    from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
 
     where = Where(
         root=settings.root,
@@ -170,9 +170,9 @@ def _run(
     said: list[str] = []
     try:
         profile = profile_in_use()
-        route, stored = read_line(Path(gpx)) if gpx is not None else (None, None)
-        with SqliteCache(
-            settings.cache_path or cache_path_from_env(), offline=settings.offline
+        route, stored, loose = read_line(Path(gpx)) if gpx is not None else (None, None, [])
+        with runners_cache(
+            settings.cache_path, offline=settings.offline, root=settings.root
         ) as cache:
             asked = build_request(
                 fields,
@@ -190,6 +190,7 @@ def _run(
                 profile=profile,
                 route=route,
                 over=already_there(Path(out_dir) / "plan.json", route),
+                loose=loose,
                 rounds=rounds,
                 neutral=neutral,
                 report=said.append,

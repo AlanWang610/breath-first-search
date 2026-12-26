@@ -58,6 +58,10 @@ WAYS: list[dict[str, Any]] = [
             "maxspeed": "25 mph",
             "sidewalk": "both",
             "name": "Pier St.",
+            "alt_name": "Wharf Street",
+            "name_1": "Quayside",
+            "old_name": "Landing Road",
+            "official_name": "Jetty Street",
         },
     },
     {
@@ -266,6 +270,17 @@ def test_the_same_ways_are_found_by_name(
     assert found("pier", "avenue") == [set(), set()], "every word, not any"
     everything = _ids(file_store.ways_in_corridor(window), "way_id")
     assert found() == [everything, everything]
+
+
+def test_the_same_ways_are_found_by_another_name(
+    postgis_store: PostGISLayerStore, file_store: FileLayerStore, route: Route
+) -> None:
+    """What else a street is called is looked at only when it is asked for."""
+    window = corridor(route)
+    for word in ("wharf", "quayside", "landing", "jetty"):
+        for store in (postgis_store, file_store):
+            assert _ids(store.ways_named(window, [[word]]), "way_id") == set()
+            assert _ids(store.ways_named(window, [[word]], others=True), "way_id") == {1}
 
 
 def test_a_name_is_folded_alike_by_the_database_and_here(postgis_store: PostGISLayerStore) -> None:

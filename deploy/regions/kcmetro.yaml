@@ -10,7 +10,9 @@
 #   uv run longrun build-region deploy/regions/kcmetro.yaml
 #
 # The polygon straddles State Line Road (about -94.608), so the region crosses Missouri and
-# Kansas, Jackson and Wyandotte and Johnson counties, and both Kansas Citys. That there is
+# Kansas, and both Kansas Citys. It was the core alone (-94.80..-94.40 by 38.94..39.22) until
+# 2026-12-25, 47 km corner to corner with Olathe and Lee's Summit outside it. It is now 87 km
+# corner to corner, from Gardner and Olathe to Liberty and Blue Springs, with the airport (ADR 0122). That there is
 # a Kansas City in each state, sharing a border, is why `JurisdictionAnswer.label()` renders
 # a name *and* an id - neither alone identifies one here.
 
@@ -19,12 +21,12 @@ polygon: kcmetro.geojson
 
 # Clipped from Geofabrik's Kansas and Missouri extracts (119 + 202 MB), each clipped and the
 # parts merged (M30.2) - first built from us-midwest (2.56 GB), which holds both states but
-# is eight times the download for a box forty kilometres wide. A way over State Line Road is
+# is eight times the download for a box sixty kilometres wide. A way over State Line Road is
 # in both states' extracts, whole, so the merge keeps one copy of it.
 #
 #   uv run python deploy/graphhopper/scripts/clip_pbf.py \
 #       data/osm/kansas-latest.osm.pbf data/osm/missouri-latest.osm.pbf \
-#       data/osm/kcmetro.osm.pbf --bbox -94.80,38.94,-94.40,39.22
+#       data/osm/kcmetro.osm.pbf --bbox -94.96,38.78,-94.25,39.34
 osm_extract: ../../data/osm/kcmetro.osm.pbf
 osm_sources:
   - https://download.geofabrik.de/north-america/us/kansas-latest.osm.pbf
@@ -32,10 +34,14 @@ osm_sources:
 
 # 1030 Lower Missouri (the Blue River through Kansas City is HUC8 10300101), 1027 Kansas -
 # the Kansas River joins the Missouri at the state line, which is the confluence the region
-# is built around. Step 5's coverage report is where a wrong guess here shows up.
+# is built around. 1024 Missouri-Nishnabotna is the Platte and the Missouri above the city, 1029
+# Gasconade-Osage the creeks south of Olathe. Every basin the box meets, from the Watershed
+# Boundary Dataset (2026-12-25).
 huc4:
-  - "1030"
+  - "1024"
   - "1027"
+  - "1029"
+  - "1030"
 
 # RideKC, both sides of the state line. The zip is the *next* schedule when one has been
 # posted: read on 2026-12-24 its calendar began 2027-01-03, and a plan for an earlier date
@@ -51,6 +57,28 @@ gtfs:
     # by name (ADR 0066).
     licence: RideKC open data, free for anyone to use
     licence_url: https://ridekc.org/open-data/
+  # Johnson County's own buses, which KCATA's file does not carry: the Mobility Database's
+  # mdb-2303, no key. Until 2026-12-25 it was missing, and a sheet that finished in Shawnee
+  # Mission Park said the nearest transit was 16.7 km away with a stop 1.7 km off.
+  #
+  # **Eight of its nine routes end on 2026-12-31** and the ninth (510, K-10 Connector) on
+  # 2027-01-15; nothing newer was published on 2026-12-25. Fetch it again in the first days of
+  # January: until then a plan after New Year has no times from those eight, and says so.
+  #
+  # No licence is stated: not in the feed, nor on its page in the Mobility Database.
+  johnson-county-transit:
+    path: ../../data/gtfs/kcmetro/johnson-county-transit.zip
+    url: https://data.trilliumtransit.com/gtfs/johnsoncounty-ks-us/johnsoncounty-ks-us.zip
+
+# Left out, from the Mobility Database catalog of 2026-12-25:
+#   - Amtrak (mdb-11), Megabus (mdb-2321), Coach USA (tld-5741), Mountain Rides (mdb-2282, whose
+#     box in the catalog spans the country): their boxes are thousands of times the region's
+#   - Groome Transportation (mdb-319), Flixbus (mdb-593) and Jefferson Lines (tld-5878): inactive,
+#     and intercity too
+#   - KCATA (mdb-3519), status future: the same file as `kcata` above
+#   - City of Independence (ntd-70046) and City of Excelsior Springs (ntd-70162): inactive, and
+#     nothing else publishes them. Independence's buses are missing from a plan for that reason
+#   - The KC Streetcar has no feed in the catalog and is not among KCATA's routes
 
 # Endpoint pairs for `verify_lts_routing.py --region kcmetro`. The third crosses State Line
 # Road, which is what region 4 exists for: one graph has to answer for both states, and a

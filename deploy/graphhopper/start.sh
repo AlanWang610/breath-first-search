@@ -25,7 +25,7 @@ done <<L
 bayarea 8989 6g
 phoenix 8991 4g
 kcmetro 8993 2g
-boston 8995 2g
+boston 8995 4g
 ozarks 8997 1g
 pdxvan 8999 2g
 L

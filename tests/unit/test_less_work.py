@@ -43,6 +43,7 @@ from longrun.core.scorers import _common, bailouts, closures, registry, services
 from longrun.core.scorers._common import PASS_GAP_M, RouteFrame
 from longrun.core.scorers.base import unavailable
 from longrun.core.scorers.heat import segment_means
+from longrun.core.scorers.kept import keep, nothing_kept
 
 LAT, LON = 39.0, -94.5
 
@@ -106,12 +107,6 @@ def test_a_place_is_measured_against_the_edges_near_it_alone(
     assert np.mean(edges) < len(route.points) / 4
 
 
-def test_many_places_are_measured_as_each_would_be() -> None:
-    frame = RouteFrame(_winding())
-    places = [(LON + i * 0.0007, LAT - i * 0.0003) for i in range(40)]
-    assert frame.offsets(places).tolist() == [frame.locate(*at)[1] for at in places]
-
-
 def test_a_closure_out_of_reach_is_not_measured_corner_by_corner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -128,15 +123,13 @@ def test_a_closure_out_of_reach_is_not_measured_corner_by_corner(
             confidence=0.9,
         )
 
-    measured: list[int] = []
-    offsets = RouteFrame.offsets
-    monkeypatch.setattr(
-        RouteFrame, "offsets", lambda self, c: (measured.append(len(c)), offsets(self, c))[1]
-    )
-    assert closures.runs_along(shut(0.4), frame, route)[0] is False
-    assert measured == []
-    closures.runs_along(shut(0.0), frame, route)
-    assert measured == [5]
+    measured: list[Any] = []
+    along = closures.along
+    monkeypatch.setattr(closures, "along", lambda *a: (measured.append(a), along(*a))[1])
+    assert closures.runs_along(shut(0.4), frame)[0] == ()
+    assert not measured
+    closures.runs_along(shut(0.0), frame)
+    assert len(measured) == 1
 
 
 def test_a_segments_mean_is_numpys_own() -> None:
@@ -616,7 +609,23 @@ AGAIN = {
         True,
     ),
     "nobody answered": (WAS, unavailable("closures", "no network"), True),
+    "both answered, and not of the ground it is on": (
+        WAS,
+        _result([], CITY, COUNTY).model_copy(update={"unread_m": {"closures": [(250.0, 400.0)]}}),
+        True,
+    ),
 }
+
+
+def test_a_flag_from_somebody_not_heard_now_is_still_waited_for() -> None:
+    """On a line that has moved, where a source nobody names is no silence of its own."""
+    now = _result([_flag("county")], CITY)
+    about: dict[str, Any] = {"segments": [], "etas": [AS_OF], "unmoved": False}
+    assert not nothing_kept(CITY_ALONE, [], now, **about)
+    old = CITY_ALONE.model_copy(update={"flags": []})
+    route: Any = None
+    out = keep(CITY_ALONE, old, now, as_of=AS_OF, route=route, **about)
+    assert [entry.heard for entry in out.unrenewed] == [("county",)]
 
 
 @pytest.mark.parametrize("case", AGAIN)

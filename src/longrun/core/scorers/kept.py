@@ -28,7 +28,7 @@ from longrun.core.geo.segments import home
 from longrun.core.geo.unmoved import LEFT_M, Ground, Span, joined, shared, without
 from longrun.core.models.coverage import CoverageEntry, whole
 from longrun.core.models.features import filed_before
-from longrun.core.models.measurement import Flag, ScorerResult, SegmentMeasurement
+from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement
 from longrun.core.pacing.model import eta_at_distance
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -101,6 +101,9 @@ _GROUND: dict[str, tuple[str, ...]] = {
 #: Read from the runner's own files on every pass, and named only when there is something in
 #: them. One that is not named was taken back, which is an answer and not a silence.
 _ALWAYS_HEARD = frozenset({"place_notes"})
+
+#: A note on the closures that are given as points near one stretch, which can be several.
+_POINTS = "closure_point_nearby"
 
 #: Arrivals this close are one arrival: two scorers read one to different points of the line.
 _SAME_ARRIVAL = timedelta(minutes=5)
@@ -304,6 +307,12 @@ def keep(
         if left is None:
             continue
         said_by, ground = left
+        flag = _less_the_given(flag, said_by, flags)
+        rest = _read_again(flag, said_by, ground, flags, since)
+        if rest is not None:
+            if not rest:
+                continue
+            ground = rest
         # The same thing said again by somebody else is one flag, and it is theirs and the
         # silent one's: it goes when both have taken it back.
         for index, other in enumerate(flags):
@@ -316,7 +325,7 @@ def keep(
             if other.about and held.waits_unnamed(flag):
                 ground = tuple(joined([*ground, *other.ground_m]))
                 continue
-            sources = tuple(dict.fromkeys((*other.sources, *said_by)))
+            sources = _with(other, said_by)
             whole_of_it = joined([*other.ground_m, *ground]) if flag.about else other.ground_m
             flags[index] = other.model_copy(
                 update={"sources": sources, "ground_m": tuple(whole_of_it)}
@@ -483,17 +492,135 @@ class _Held:
         return [span for kind in kinds for span in self._read.get(kind, ())]
 
 
+def _read_again(
+    flag: Flag, said_by: tuple[str, ...], ground: Ground, flags: list[Flag], since: datetime
+) -> Ground | None:
+    """What is left to say of a published thing that somebody else has given again in this pass.
+
+    `None` when it was not given again, and then all of it is. What was read now was read for the
+    whole of this line and at these hours, which is what the silent source's own copy would have
+    said. So the flag just raised stands, wherever on the line it is, and only waits for the
+    silent one too. Kept beside it, one closure was two: the city's on one side of a detour and
+    the state's on the other (ADR 0092).
+
+    How many flags one thing is, is up to its scorer. A closure and a warning are one, by their
+    whole content. A trail notice is one, and its pieces may be drawn by several. A gate's rules
+    are one at each place the line comes to them, and another agency's rule can open it at one
+    and not at the next, so there it is asked place by place.
+    """
+    from longrun.core.scorers.closures import CLOSED_ON_LINE
+
+    if not flag.about:
+        return None
+    things = _things(flag)
+    gate = flag.scorer == "access_hours"
+    same = [
+        i
+        for i, each in enumerate(flags)
+        if each.scorer == flag.scorer
+        and each.about
+        and not things.isdisjoint(_things(each))
+        and (not gate or (each.reason_code == flag.reason_code and shared(ground, each.ground_m)))
+    ]
+    if more := things - {thing for i in same for thing in _things(flags[i])}:
+        note = next((i for i in same if flags[i].reason_code == _POINTS), None)
+        if note is None:
+            return None
+        flags[note] = _one_note(flag, flags[note], more, ground, said_by, since)
+        return ()
+    rest: Ground = ()
+    if gate or flag.scorer == "trail_status":
+        now = [span for i in same for span in flags[i].ground_m]
+        rest = tuple(span for span in without(ground, now) if span[1] - span[0] >= LEFT_M)
+    for i in same:
+        again = flags[i].model_copy(update={"sources": _with(flags[i], said_by)})
+        if flag.kind is FlagKind.HARD and again.reason_code == CLOSED_ON_LINE:
+            # Shut there on both words, and only the silent one's may fail a route.
+            here = {key: getattr(again, key) for key in ("segment_id", "ground_m", "sources")}
+            again = flag.model_copy(update={**here, "measured_for": flag.measured_for or since})
+        flags[i] = again
+    if rest and not gate:
+        whole_of_it = tuple(joined([*flags[same[0]].ground_m, *rest]))
+        flags[same[0]] = flags[same[0]].model_copy(update={"ground_m": whole_of_it})
+        return ()
+    return rest
+
+
+def _less_the_given(flag: Flag, said_by: tuple[str, ...], flags: list[Flag]) -> Flag:
+    """A kept note on several points, without those that have a flag of their own now.
+
+    A detour can bring one of them near enough for that. The note goes on about the others, and the
+    new flag waits for the silent source as well, which may have been one that gave this point.
+    """
+    if flag.reason_code != _POINTS:
+        return flag
+    from longrun.core.scorers.closures import ONE_POINT, of_several
+
+    things = _things(flag)
+    given = [
+        i
+        for i, each in enumerate(flags)
+        if each.scorer == flag.scorer and each.reason_code != _POINTS and each.about in things
+    ]
+    left = things - {flags[i].about or "" for i in given}
+    if not given or not left:
+        return flag
+    detail = flag.detail or ""
+    if any((flags[i].detail or "").startswith(detail.partition(ONE_POINT)[0]) for i in given):
+        # A note names the nearest of its points only, and that is the one given now.
+        detail = f"another closure{ONE_POINT}; an earlier reading had it, and not by name)"
+    for i in given:
+        flags[i] = flags[i].model_copy(update={"sources": _with(flags[i], said_by)})
+    left_of_it = {"about": "+".join(sorted(left)), "detail": of_several(detail, len(left))}
+    return flag.model_copy(update=left_of_it)
+
+
+def _things(flag: Flag) -> set[str]:
+    """The records a flag is about: one, but for a note on several points near a street."""
+    if flag.reason_code == _POINTS:
+        return set((flag.about or "").split("+"))
+    return {flag.about or ""}
+
+
+def _one_note(
+    was: Flag, now: Flag, more: set[str], ground: Ground, said_by: tuple[str, ...], since: datetime
+) -> Flag:
+    """A note on some points, some of them given again, and the note they were given in.
+
+    A stretch has one note on all the points near it, whoever gave them. `more` is what only the
+    old one is about. It is the old one's words when that has all of them, and the new one's with
+    the others counted when it does not.
+    """
+    from longrun.core.scorers.closures import of_several
+
+    things = _things(now) | more
+    whole = things == _things(was)
+    return now.model_copy(
+        update={
+            "detail": was.detail if whole else of_several(now.detail or "", len(things)),
+            "measured_for": (was.measured_for or since) if whole else now.measured_for,
+            "severity": max(was.severity, now.severity),
+            "ground_m": tuple(joined([*now.ground_m, *ground])),
+            "sources": _with(now, said_by),
+            "about": "+".join(sorted(things)),
+        }
+    )
+
+
+def _with(flag: Flag, said_by: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((*flag.sources, *said_by)))
+
+
 def _one_thing(flag: Flag, ground: Ground, other: Flag) -> bool:
     """Whether a flag still standing and one just raised are about the same thing.
 
-    A published record is that record, by its own identity and at the same place: a park's
-    hours are one rule, tested at each of its gates. What is read from a map has no name, and
-    two of one kind on one piece of ground are the one thing.
+    A published record that says which it is has been asked about already (`_read_again`). What
+    is read from a map has no name, and two of one kind on one piece of ground are the one thing.
     """
     if flag.scorer != other.scorer or flag.reason_code != other.reason_code:
         return False
     if flag.about and other.about:
-        return flag.about == other.about and _meet(ground, other.ground_m)
+        return False
     if flag.about or other.about or flag.scorer in _RECORDS or not ground:
         # Stored before a record said which it was: the same only when it reads the same.
         return flag.detail == other.detail and _meet(ground, other.ground_m)

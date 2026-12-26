@@ -411,7 +411,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "transit_departures",
-      "reason": "outside the window gtfs-bart@72 declares, 2026-01-12 to 2026-08-30; read from its calendar",
+      "reason": "outside the window gtfs-bart declares, 2026-01-12 to 2026-08-30; read from its calendar",
       "source": "transit_timetable",
       "tier": null,
       "vintage": "gtfs-bart@72"
@@ -438,7 +438,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "bailout_departures",
-      "reason": "outside the window gtfs-bart@72 declares, 2026-01-12 to 2026-08-30; read from its calendar",
+      "reason": "outside the window gtfs-bart declares, 2026-01-12 to 2026-08-30; read from its calendar",
       "source": "transit_timetable",
       "tier": null,
       "vintage": "gtfs-bart@72"
@@ -553,7 +553,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "297dd7a54f268d8b64ae460c413cca445c730aa718654b38ca3d4abd6d4a319b",
+  "measurements_sha256": "ff14fe1cd91720bea68ab20bd25af87e5ccd850e6d3841b723d804ea4d867dc3",
   "pacing": {
     "duration_s": 795.6,
     "finish": "2026-09-12T17:43:15"
@@ -598,214 +598,6 @@
       "segment_id": "s00043",
       "severity": 1.0,
       "tier": "safety"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00045",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00044",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00043",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00042",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00041",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00040",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00039",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00038",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00037",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00036",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00035",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00034",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00033",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00032",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00031",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00030",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00029",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00028",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00027",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00026",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00025",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00024",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00023",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00022",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00021",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00020",
-      "severity": 1.0,
-      "tier": "comfort"
     },
     {
       "kind": "soft",
@@ -1240,55 +1032,19 @@
     "stop_density": {
       "flags": {
         "hard": 0,
-        "soft": 26
+        "soft": 0
       },
       "mean_confidence": 1.0,
       "measured_segments": 47,
       "summary": {
-        "gates": 5,
-        "signals": 7,
-        "stops": 12,
-        "stops_per_km": 5.921,
+        "gates": 1,
+        "signals": 1,
+        "stops": 2,
+        "stops_per_km": 0.987,
         "stops_tolerance": 3.0
       },
       "waypoints": {},
-      "worst": [
-        {
-          "kind": "soft",
-          "reason_code": "stops_per_km_above_tolerance",
-          "segment_id": "s00020",
-          "severity": 1.0,
-          "tier": "comfort"
-        },
-        {
-          "kind": "soft",
-          "reason_code": "stops_per_km_above_tolerance",
-          "segment_id": "s00021",
-          "severity": 1.0,
-          "tier": "comfort"
-        },
-        {
-          "kind": "soft",
-          "reason_code": "stops_per_km_above_tolerance",
-          "segment_id": "s00022",
-          "severity": 1.0,
-          "tier": "comfort"
-        },
-        {
-          "kind": "soft",
-          "reason_code": "stops_per_km_above_tolerance",
-          "segment_id": "s00023",
-          "severity": 1.0,
-          "tier": "comfort"
-        },
-        {
-          "kind": "soft",
-          "reason_code": "stops_per_km_above_tolerance",
-          "segment_id": "s00024",
-          "severity": 1.0,
-          "tier": "comfort"
-        }
-      ]
+      "worst": []
     },
     "sun_exposure": {
       "flags": {

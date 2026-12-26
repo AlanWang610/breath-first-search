@@ -74,6 +74,9 @@ WALK_TO_STOP_M_PER_S = TIMETABLE_WALK_M_PER_S
 #: Where a departure board's coverage line comes from: the timetable, not the stop layer.
 TIMETABLE_SOURCE = "transit_timetable"
 
+#: What the agencies' live feeds are called there, when nobody asked them.
+LIVE_SOURCE, LIVE_KIND = "transit_live", "service_alerts"
+
 SEVERITY_BY_CODE: dict[str, float] = {
     "finish_unserved": 0.7,
     "finish_after_last_departure": 0.8,
@@ -240,9 +243,16 @@ def record_departures(result: ScorerResult, kind: str) -> None:
     keeps one. Otherwise unchecked, saying how many stops and why the first could not be read:
     a board nobody could read is a source that did not answer, and the sheet has to say so.
     """
+    from longrun.core.data.realtime import NOT_ASKED
+
     boards = result.departures
     if not boards:
         return
+    if any(b.live_reason == NOT_ASKED for b in boards):
+        # Of its own: the timetable was read, and says nothing of what is happening on it.
+        result.coverage.append(
+            CoverageEntry(source=LIVE_SOURCE, kind=LIVE_KIND, checked=False, reason=NOT_ASKED)
+        )
     vintage = "+".join(sorted({b.vintage for b in boards if b.vintage})) or None
     unread = [b for b in boards if not b.checked]
     if unread:
@@ -256,9 +266,8 @@ def record_departures(result: ScorerResult, kind: str) -> None:
             )
         )
         return
-    caveats = sorted(
-        {b.caveat for b in boards if b.caveat} | {b.live_reason for b in boards if b.live_reason}
-    )
+    said = [b.caveat for b in boards] + [b.live_reason for b in boards]
+    caveats = sorted({why for why in said if why and why != NOT_ASKED})
     result.coverage.append(
         CoverageEntry(
             source=TIMETABLE_SOURCE,

@@ -8,7 +8,8 @@ ADR 0043 named four obstacles and ADR 0065 answered one. The other three are ans
 * **A day-keyed cache.** A prediction is good for about a minute. The cache key carries the
   minute it was asked in, so the second board of a plan reuses the first's answer and nothing
   later than that can. Offline is never asked at all: a recorded prediction replayed on a
-  later day would be a train that left months ago, presented as the next one.
+  later day would be a train that left months ago, presented as the next one. The one exception
+  is a plan made again from its own record, which has that plan's minute (ADR 0116).
 * **Cassettes.** None is ever recorded, for the same reason, so no agency's feed is committed.
 
 **A live feed is asked only when it can answer.** Trip updates describe roughly the next two
@@ -71,6 +72,9 @@ EFFECTS: dict[int, str] = {
     10: "no effect",
     11: "accessibility",
 }
+
+#: Why a board has nothing live on it, in a plan made offline that follows no other.
+NOT_ASKED = "live departures and service alerts were not asked for, offline"
 
 #: Effects that change nothing about whether a runner can get on: a lift out of order, and an
 #: alert that says itself it has none.
@@ -314,15 +318,30 @@ class LiveTransit:
     def now(self) -> datetime:
         return self._now()
 
+    @property
+    def _silent(self) -> bool:
+        """Offline, but for a plan that is followed: it has the answers the first one had."""
+        tape = getattr(self._cache, "tape", None)
+        return self._offline and not (tape is not None and tape.following)
+
     def predicts(self, when: datetime) -> bool:
         """Whether a trip update could describe a departure at this instant."""
         ahead = when - self.now()
-        return not self._offline and -LIVE_HORIZON / 4 <= ahead <= LIVE_HORIZON
+        return not self._silent and -LIVE_HORIZON / 4 <= ahead <= LIVE_HORIZON
 
     def announces(self, when: datetime) -> bool:
         """Whether an alert could already describe a run at this instant."""
-        ahead = when - self.now()
-        return not self._offline and -LIVE_HORIZON <= ahead <= timedelta(days=ALERT_LEAD_DAYS)
+        return not self._silent and self._in_reach(when)
+
+    def unasked(self, when: datetime) -> str | None:
+        """Why a runner is told nothing live of an instant that a feed could have spoken of. Not
+        said of a recording, which never has any."""
+        if not (self._silent and getattr(self._cache, "own", False) and self._in_reach(when)):
+            return None
+        return NOT_ASKED
+
+    def _in_reach(self, when: datetime) -> bool:
+        return -LIVE_HORIZON <= when - self.now() <= timedelta(days=ALERT_LEAD_DAYS)
 
     def trips(self, url: str, stops: Iterable[str]) -> LiveTrips:
         keys = sorted(set(stops))
@@ -464,6 +483,7 @@ __all__ = [
     "ALERT_LEAD_DAYS",
     "EFFECTS",
     "LIVE_HORIZON",
+    "NOT_ASKED",
     "TRIPS_TOOL",
     "UNDATED_REACH",
     "LiveTransit",

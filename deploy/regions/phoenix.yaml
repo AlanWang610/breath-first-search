@@ -33,6 +33,16 @@ gtfs:
     licence_url: http://www.opendefinition.org/licenses/odc-by
     attribution: Schedule data from Valley Metro and the City of Phoenix, ODC-BY
 
+# Left out, from the Mobility Database catalog of 2026-12-25, each file read (ADR 0122). Valley
+# Metro's is the only city network with a running file in the box:
+#   - Gila River Transit (ntd-99436): inactive, ended in December 2024. 19 stops in the box
+#   - the University of Arizona's Cat Tran (mdb-2206): Tucson's, inactive, ended in May 2025
+#   - intercity: Amtrak (mdb-11, 3 stops in the box); Flixbus (mdb-593) and Groome's Arizona Shuttle
+#     (mdb-156), both inactive
+#   - Megabus (mdb-2321), Coach USA (tld-5741), Groome (mdb-319): their boxes in the catalog span the
+#     country and no stop is in this one. Mountain Rides (mdb-2282) and Jefferson Lines (tld-5878)
+#     are the same and give no file
+
 # Endpoint pairs for `verify_lts_routing.py --region phoenix`. Region 2's arterials are wide,
 # fast and gridded at a mile spacing, so the parallel residential street the LTS term wants is
 # often half a mile away - the case between the Bay Area's dense grid and the Ozarks' single

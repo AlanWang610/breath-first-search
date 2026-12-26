@@ -41,7 +41,6 @@ def alternatives_for(
     an outage into the same empty list a stretch with no detour gives, which is right inside
     the loop and wrong here: "there is no other way" is a claim about the city.
     """
-    from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon
     from longrun.core.plan.alternatives import score_alternatives
@@ -49,11 +48,11 @@ def alternatives_for(
     from longrun.core.routing.cached import CachedRouter
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.regions.routers import resolve
-    from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
+    from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context, runners_cache
 
     ends = [LatLon(lat=p.lat, lon=p.lon) for p in (stored.route.points[0], stored.route.points[-1])]
     chosen = resolve(ends, region=region, explicit=router_url)
-    with SqliteCache(cache_path or cache_path_from_env(), offline=offline) as cache:
+    with runners_cache(cache_path, offline=offline, root=root) as cache:
         budget = Budget(latency_budget_s=RESCORE_LATENCY_BUDGET_S)
         router = CachedRouter(
             GraphHopperRouter(chosen.url),

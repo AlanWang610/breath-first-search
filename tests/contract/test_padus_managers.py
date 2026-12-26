@@ -169,7 +169,8 @@ def test_who_runs_a_park_is_asked_of_its_own_state_and_box(conn: Any) -> None:
 
     shawnee, merriam = "padus:CITY:20:city-of-shawnee", "padus:CITY:20:city-of-merriam"
     assert found(HERE_BOX, "shawnee mission") == [shawnee], "Missouri has one of that name"
-    assert found((0.0, 0.0, 0.4, 1.0), "Not A Park") == [shawnee], "whoever is in the box"
+    assert found((0.0, 0.0, 0.4, 1.0), "Not A Park") == [], "not whoever is in the box"
+    assert found((0.0, 0.0, 0.4, 1.0)) == [shawnee]
     assert found((0.0, 0.0, 0.65, 1.0)) == [merriam, shawnee]
     assert found((0.65, 0.0, 0.95, 1.0)) == ["padus:CITY:20"], "a department is not named"
     assert found((0.85, 0.0, 0.95, 1.0)) == []

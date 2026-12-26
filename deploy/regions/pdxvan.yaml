@@ -1,4 +1,8 @@
-# pdxvan: written by `longrun region-init` on 2026-12-18 (M30).
+# pdxvan: written by `longrun region-init` on 2026-12-18 (M30), widened on 2026-12-25 (ADR 0122).
+#
+# It was -122.76..-122.60 by 45.48..45.66, 12 by 20 km, which could not hold a point-to-point run
+# of 40 km. The box now goes from Hillsboro to Camas and Gresham and from Oregon City to Battle
+# Ground, 55 by 56 km.
 #
 # Every value below was derived from the polygon. Edit freely - a hand edit is how a
 # person overrules a derivation, and the build reads only this file.
@@ -9,7 +13,7 @@ polygon: pdxvan.geojson
 # Clipped from Geofabrik's `us/oregon` + `us/washington`, the least-area cover of the polygon, each clipped and then merged:
 #   https://download.geofabrik.de/north-america/us/oregon/oregon-latest.osm.pbf
 #   https://download.geofabrik.de/north-america/us/washington/washington-latest.osm.pbf
-#   bbox -122.76,45.48,-122.6,45.66
+#   bbox -123.05,45.3,-122.35,45.8
 osm_extract: ../../data/osm/pdxvan.osm.pbf
 osm_sources:
   - https://download.geofabrik.de/north-america/us/oregon-latest.osm.pbf
@@ -19,6 +23,7 @@ osm_sources:
 huc4:
   - "1708"  # Lower Columbia
   - "1709"  # Willamette
+  - "1710"  # Oregon-Washington Coastal
 
 # From the Mobility Database catalog: active feeds whose box meets the region's.
 # `redistribution` is absent on purpose - committing a slice is a grant a person
@@ -46,33 +51,58 @@ gtfs:
   skamania-county-transit:  # Skamania County Transit, mdb-mdb-262
     path: ../../data/gtfs/pdxvan/skamania-county-transit.zip
     url: https://data.trilliumtransit.com/gtfs/skamaniacounty-wa-us/skamaniacounty-wa-us.zip
-  columbia-county-rider:  # Columbia County Rider, mdb-mdb-3037
+  columbia-county-rider:  # Columbia County Rider, mdb-3037
     path: ../../data/gtfs/pdxvan/columbia-county-rider.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/columbiacounty-or-us/columbiacounty-or-us--flex-v2.zip
-  columbia-county-rider-tld-4210:  # Columbia County Rider, mdb-tld-4210
-    path: ../../data/gtfs/pdxvan/columbia-county-rider-tld-4210.zip
-    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/columbiacounty-or-us/columbiacounty-or-us.zip
+  # Joined when the region was widened: each had a trip at a stop in the box on 2026-12-28.
+  smart-wilsonville:  # South Metro Area Regional Transit, Wilsonville, mdb-2706
+    path: ../../data/gtfs/pdxvan/smart-wilsonville.zip
+    url: https://mysmartbus.com/gtfs
+  clackamas-county:  # ClackCo Connects, mdb-312
+    path: ../../data/gtfs/pdxvan/clackamas-county.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/clackamascounty-or-us/clackamascounty-or-us.zip
+  sandy-area-metro:  # Sandy Area Metro and Mt. Hood Express, mdb-261
+    path: ../../data/gtfs/pdxvan/sandy-area-metro.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/sandy-or-us/sandy-or-us.zip
+  canby-area-transit:  # Canby Area Transit, mdb-252
+    path: ../../data/gtfs/pdxvan/canby-area-transit.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/canbytransit-or-us/canbytransit-or-us.zip
+  canby-ferry:  # Canby Ferry, across the Willamette, mdb-605
+    path: ../../data/gtfs/pdxvan/canby-ferry.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/canbyferry-or-us/canbyferry-or-us.zip
+  south-clackamas:  # South Clackamas Transportation District, mdb-883
+    path: ../../data/gtfs/pdxvan/south-clackamas.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/sctd-or-us/sctd-or-us.zip
+  yamhill-county-transit:  # Yamhill County Transit Area, mdb-250
+    path: ../../data/gtfs/pdxvan/yamhill-county-transit.zip
+    url: https://ycta.connexionz.net/rtt/public/resource/gtfs.zip
+  tillamook-county:  # Tillamook County Transportation District, mdb-246
+    path: ../../data/gtfs/pdxvan/tillamook-county.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/tillamookcounty-or-us/tillamookcounty-or-us.zip
+  columbia-area-transit:  # Columbia Area Transit, Hood River, mdb-260
+    path: ../../data/gtfs/pdxvan/columbia-area-transit.zip
+    url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/hoodriver-or-us/hoodriver-or-us.zip
+  rivercities-transit:  # RiverCities Transit, Longview, mdb-259
+    path: ../../data/gtfs/pdxvan/rivercities-transit.zip
+    url: https://data.trilliumtransit.com/gtfs/rivercitiestransit-wa-us/rivercitiestransit-wa-us.zip
 
-# Left out, and why:
-#   - gtfs: Amtrak (mdb-mdb-11): its box is 54,438x the region's - an intercity operator, not loaded
-#   - gtfs: Caravan Airport Transportation (mdb-mdb-127): status inactive
-#   - gtfs: City 2 City Shuttle (mdb-mdb-129): status inactive
-#   - gtfs: Pacific Crest Bus Lines (mdb-mdb-133): its box is 335x the region's - an intercity operator, not loaded
-#   - gtfs: Central Oregon Breeze (mdb-mdb-139): its box is 82x the region's - an intercity operator, not loaded
-#   - gtfs: Sunset Empire Transportation District (SETD), Tillamook County Transportation District, Columbia County Rider (mdb-mdb-246): its box is 45x the region's - an intercity operator, not loaded
-#   - gtfs: Blue Star Bus (mdb-mdb-256): status deprecated
-#   - gtfs: Groome Transportation (mdb-mdb-319): status inactive
-#   - gtfs: Chatham Area Transit (CAT) (mdb-mdb-351): status deprecated
-#   - gtfs: Mount Adams Transportation Service (mdb-mdb-580): its box is 131x the region's - an intercity operator, not loaded
-#   - gtfs: Valley Retriever Busline (mdb-mdb-633): status inactive
-#   - gtfs: NorthWest POINT (mdb-mdb-638): status inactive
-#   - gtfs: Cascade POINT (mdb-mdb-639): status inactive
-#   - gtfs: VIA Rail Canada (mdb-mdb-735): its box is 41,963x the region's - an intercity operator, not loaded
-#   - gtfs: Oregon Department of Transportation (mdb-mdb-800): its box is 1,163x the region's - an intercity operator, not loaded
-#   - gtfs: Water Avenue Shuttle (mdb-mdb-831): status inactive
-#   - gtfs: Shuttle Oregon (mdb-mdb-1284): status inactive
-#   - gtfs: Rider Express (mdb-mdb-1871): status inactive
-#   - gtfs: Sunset Empire Transportation District (mdb-tld-4211): its box is 30x the region's - an intercity operator, not loaded
+# Left out, and why (the Mobility Database catalog of 2026-12-25):
+#   - gtfs: active, and with no trip at a stop in the box: Lower Columbia CAP (mdb-568, a file with
+#     no calendar and no times), Mount Adams Transportation Service (mdb-580), Sunset Empire
+#     Transportation District (tld-4211, two stops no trip calls at)
+#   - gtfs: the second publication of a system loaded above, which would list each bus twice:
+#     ClackCo Connects (mdb-2740 and mdb-2741), Sandy Area Metro (mdb-2739), Columbia County Rider
+#     (tld-4210: the same 24 departures as mdb-3037, which has the dial-a-ride besides)
+#   - gtfs: C-TRAN's on-demand vans (mdb-3129), which have no stops; its address refuses a program
+#   - gtfs: intercity coaches: Central Oregon Breeze (mdb-139, one coach a day each way), Pacific
+#     Crest Bus Lines (mdb-133), Amtrak (mdb-11), VIA Rail Canada (mdb-735)
+#   - gtfs: Oregon Department of Transportation (mdb-800): the state's intercity routes, a box 96x
+#     the region's
+#   - gtfs: inactive or deprecated: Caravan Airport Transportation (mdb-127), Cherriots (mdb-128),
+#     City 2 City Shuttle (mdb-129), SMART (mdb-248, replaced by mdb-2706), Blue Star Bus (mdb-256),
+#     CCC Xpress (mdb-257, now in ClackCo Connects), Groome Transportation (mdb-319), Chatham Area
+#     Transit (mdb-351), Valley Retriever (mdb-633), NorthWest POINT (mdb-638), Cascade POINT
+#     (mdb-639), Water Avenue Shuttle (mdb-831), Shuttle Oregon (mdb-1284), Rider Express (mdb-1871)
 
 # Cell coverage is the FCC's 2021 LTE map unless `cell_coverage` names a newer file
 # (deploy/README.md, ADR 0076).

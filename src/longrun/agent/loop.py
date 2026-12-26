@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -42,7 +42,7 @@ from longrun.core.geo.segments import locked_segment_ids
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import FlagKind, Tier
-from longrun.core.models.plan import Observation, Plan, TradeOff
+from longrun.core.models.plan import LooseStretch, Observation, Plan, TradeOff
 from longrun.core.models.request import TOUCH_M
 from longrun.core.plan.arbitrate import (
     ALIKE_M,
@@ -54,7 +54,14 @@ from longrun.core.plan.arbitrate import (
     scores_better,
     spared_m,
 )
-from longrun.core.plan.attempts import Aside, Scored, attempt, carried, stopped_improving
+from longrun.core.plan.attempts import (
+    NO_TIME_SAID,
+    Aside,
+    Scored,
+    attempt,
+    carried,
+    stopped_improving,
+)
 from longrun.core.plan.avoided import (
     along_avoided,
     draw_staying_off,
@@ -64,8 +71,10 @@ from longrun.core.plan.avoided import (
     readings,
     said_of_drawing,
 )
+from longrun.core.plan.buildings import through_buildings
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.edits import distance_along, rejoin
+from longrun.core.plan.jumps import moved, now_at, said_of, still_loose
 from longrun.core.plan.lengths import (
     NOT_A_DETOURS_BUSINESS,
     goes_round,
@@ -145,6 +154,11 @@ MAX_RUN_M = 3000.0
 #: end, or a bridge the map has as another way.
 SHUT_BRIDGED_M = 200.0
 
+#: The same between two pieces of dangerous road that no way was found round one by one: as far as
+#: the ways round both may reach. Nearer than that, the way round one comes back to the line where
+#: the way round the other has to leave it (ADR 0127).
+DANGER_BRIDGED_M = 2 * DETOUR_MARGIN_M
+
 #: How much of a run joined like that has to be shut. A private piece in every block is not one
 #: road to leave: joined, a kilometre of it took ten of the runner's own line.
 SHUT_SHARE = 2 / 3
@@ -195,9 +209,6 @@ SHUT_CHECKS = (5, 6)
 #: supplied line can jump more than one gap; the clock stops them sooner on a long run. As many as
 #: there are checks that fail on a place (2, 3, 5, 6 and 8), so that each can have one.
 MAX_VERIFY_ROUNDS = 5
-
-#: Why the rounds ended when the clock ended them, whichever rounds those were.
-NO_TIME_SAID = "the time left would not score another candidate"
 
 
 class IntentUnavailable(RuntimeError):
@@ -304,6 +315,7 @@ def plan_route(
     drawn_with: DrawnWith | None = None,
     keep_line: bool = False,
     over: Plan | None = None,
+    loose: Sequence[LooseStretch] = (),
 ) -> LoopOutcome:
     """Run scope 8.1 from a structured request to a plan.
 
@@ -319,6 +331,8 @@ def plan_route(
     nobody could check again, is kept (ADR 0092). Each later pass stands on the one before it
     by the same rule, so a feed that went quiet between two rounds does not make a detour, or
     another hour, look clear of what it said.
+
+    `loose` is where `route` jumps to a stretch the runner chose, if it was a stored plan's.
     """
     pad = _fresh(
         request,
@@ -500,7 +514,9 @@ def plan_route(
     # Last, because only now is this the line the runner gets.
     cues = cues_for(scored.route, router, ctx.layers, ctx.budget)
     record_spend(manifest, ctx.budget)
-    plan = _finish(pad, search, request, scored, manifest, cues, ctx)
+    if loose and route is not None:
+        loose = moved(loose, now_at(route, scored.route))
+    plan = _finish(pad, search, request, scored, manifest, cues, ctx, loose)
     plan = plan.model_copy(
         update={"start_choice": search.start_choice, "observations": observations}
     )
@@ -534,7 +550,7 @@ class _Stretch:
     hard: bool
     tier: Tier
     spans: list[_Span]
-    #: Whether it is shut pieces joined over the open ground between them (`_joined`).
+    #: Whether it is pieces joined over the good ground between them (`_joined`).
     joined: bool = False
 
     @property
@@ -578,7 +594,7 @@ class _Search:
     refused: list[Route] = field(default_factory=list)
     timed: bool = False
     tried: list[_Tried] = field(default_factory=list)
-    #: Of those, the shut pieces that were asked about joined.
+    #: Of those, the pieces that were asked about joined.
     joined: list[_Tried] = field(default_factory=list)
     misses: Counter[str] = field(default_factory=Counter)
     tries: int = 0
@@ -943,7 +959,8 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
     severity, so the later one was tried first: in Phoenix the rounds went to slivers of a
     wide road, and the plan kept 3.4 km of motorway. After `MAX_SHUT_TRIES` that led nowhere
     it comes after everything else. Shut pieces that no way round was found for one by one are
-    asked about once more, joined: an estate may only have a way round all of it.
+    asked about once more, joined: an estate may only have a way round all of it. So are pieces of
+    dangerous road, before anything that matters less.
 
     A flag whose segment id no segment owns is a route-wide finding, which is a real
     thing several scorers emit; there is nothing to reroute around, so the loop looks
@@ -963,11 +980,15 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
     # A stable sort: within each part the order is still `rank_flags`'s.
     ranked.sort(key=turn)
     pieces: list[RankedFlag] = []
+    dangers: list[RankedFlag] = []
 
     for item in ranked:
         flag = item.flag
         if turn(item) != 0 and (wide := _joined(pad, search, pieces, ranked)) is not None:
             return wide
+        if turn(item) != 0 and not (flag.kind is FlagKind.HARD and flag.tier is Tier.SAFETY):
+            if (wide := _joined(pad, search, dangers, ranked)) is not None:
+                return wide
         at = index_of.get(flag.segment_id)
         if at is None or flag.scorer in NOT_A_DETOURS_BUSINESS:
             continue
@@ -976,6 +997,8 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
         if search.has_tried(middle, shut=_is_shut(flag)):
             if _is_shut(flag):
                 pieces.append(item)
+            elif _is_dangerous_road(flag) and search.misses[flag.scorer] < MAX_MISSES_PER_SCORER:
+                dangers.append(item)
             continue
         if search.misses[flag.scorer] >= MAX_MISSES_PER_SCORER:
             continue
@@ -991,13 +1014,13 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
                 shut=_is_shut(flag),
             ),
         )
-    return _joined(pad, search, pieces, ranked)
+    return _joined(pad, search, pieces, ranked) or _joined(pad, search, dangers, ranked)
 
 
 def _joined(
     pad: Scratchpad, search: _Search, pieces: list[RankedFlag], ranked: list[RankedFlag]
 ) -> _Stretch | None:
-    """The shut pieces around one of `pieces` as one stretch, however little of it is shut,
+    """The pieces around one of `pieces` as one stretch, however little of it is shut or dangerous,
     where that is more than was asked about, has not been itself, and can be."""
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
     for item in pieces:
@@ -1006,9 +1029,15 @@ def _joined(
         middle = segment.cum_start_m + segment.length_m / 2
         if any(t.start_m <= middle <= t.end_m for t in search.joined):
             continue
-        alike = _alike(item, ranked)
-        narrow = _spans(pad.segments, at, alike, shut=True)[0]
-        wide = _spans(pad.segments, at, alike, shut=True, share=0.0)[0]
+        alike, shut = _alike(item, ranked), _is_shut(item.flag)
+        bridged = SHUT_BRIDGED_M if shut else DANGER_BRIDGED_M
+        narrow, wide = (
+            max(spans, key=lambda span: span.end_m - span.start_m)
+            for spans in (
+                _spans(pad.segments, at, alike, shut=shut),
+                _spans(pad.segments, at, alike, shut=shut, share=0.0, between=bridged),
+            )
+        )
         if wide != narrow and not search.has_asked(wide) and _pins(pad, wide) is not None:
             flag = item.flag
             return _Stretch(segment.id, flag.scorer, True, flag.tier, [wide], joined=True)
@@ -1017,6 +1046,11 @@ def _joined(
 
 def _is_shut(flag: Flag) -> bool:
     return flag.kind is FlagKind.HARD and flag.scorer in IMPASSABLE
+
+
+def _is_dangerous_road(flag: Flag) -> bool:
+    """A crossing is as dangerous and is no road: another one near it is not left with it."""
+    return flag.kind is FlagKind.HARD and flag.scorer == "segment_hostility"
 
 
 def _tries(pad: Scratchpad, stretch: _Stretch) -> list[_Tried]:
@@ -1048,14 +1082,17 @@ def _spans(
     *,
     shut: bool = False,
     share: float = SHUT_SHARE,
+    between: float | None = None,
 ) -> list[_Span]:
     """The segment alone, then the run of like neighbours when there is one.
 
     Ground nobody can run on is `shut`, and is left all at once: a cut inside it asks for a way
     from the middle of a motorway. So the run comes first there, however long it is, and over
-    the short pieces between two parts of it while that `share` of it is shut.
+    the short pieces between two parts of it while that `share` of it is shut. `between` says how
+    short, where it is not what is usual.
     """
-    most, between = (float("inf"), SHUT_BRIDGED_M) if shut else (MAX_RUN_M, 0.0)
+    most, usual = (float("inf"), SHUT_BRIDGED_M) if shut else (MAX_RUN_M, 0.0)
+    between = usual if between is None else between
 
     def reach(step: int) -> int:
         """The last segment of the run, that way."""
@@ -1968,9 +2005,10 @@ def _verify_rounds(
             if _newly_failed(tried, failed, weighed=weighed) or not mended:
                 passed.append((label, tried.route, tried.results))
                 continue
-            # A line nobody can follow is mended whatever a timetable has to say of the way, as
-            # one off closed ground is taken: a gap was left open for one stop's calendar.
-            silent, unknown = _silent(scored, tried, opens=opens or not stretch.runnable)
+            # Nobody can follow a line across a gap, so it is closed whatever a timetable has to
+            # say of the way, as one off closed ground is taken: a gap was left open for one
+            # stop's calendar.
+            silent, unknown = _silent(scored, tried, opens=opens or number == GAPS_CHECK)
             if silent:
                 passed.append((label, tried.route, tried.results))
                 ctx.budget.note(_unchecked(stretch.widest, silent))
@@ -2101,12 +2139,12 @@ def _failing(scored: ScoredRoute, number: int) -> tuple[int, float]:
     """How many separate places fail a check, and how many metres of the line they are."""
     if scored.verify is None:
         return 0, 0.0
-    ids = {
-        sid
-        for check in scored.verify.results
-        if check.number == number and check.status == "failed"
-        for sid in check.segment_ids
-    }
+    failed = [c for c in scored.verify.results if c.number == number and c.status == "failed"]
+    ids = {sid for check in failed for sid in check.segment_ids}
+    if number == GAPS_CHECK and any(check.offenders for check in failed):
+        # Two in one segment are two: closing one leaves the segment failing for the other.
+        points, gaps = scored.route.points, gap_indices(scored.route)
+        return len(gaps), sum(points[i].cum_dist_m - points[i - 1].cum_dist_m for i in gaps)
     bad = [segment.id in ids for segment in scored.segments]
     places = sum(now and not before for before, now in zip([False, *bad], bad, strict=False))
     return places, sum(s.length_m for s, is_bad in zip(scored.segments, bad, strict=True) if is_bad)
@@ -2250,7 +2288,9 @@ def _finish(
     manifest: Manifest,
     cues: CueSheet,
     ctx: ScorerContext,
+    loose: Sequence[LooseStretch],
 ) -> Plan:
+    loose = still_loose(loose, scored.route, ctx.layers)
     now_m, first_m = scored.route.length_m, search.first_length_m
     lengths = not_taken(scored.route, scored.results, scored.segments, pad.attempts)
     if now_m > _most_m(request, search):
@@ -2270,14 +2310,17 @@ def _finish(
         avoid_read=readings(pad.policy),
         warnings=[
             *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
-            *made_offline(ctx),
+            *made_offline(ctx, scored.results),
             *along_avoided(scored.route, request.avoid_names, ctx.layers, readings(pad.policy)),
             *said_of_drawing(pad.policy),
+            *said_of(loose, scored.route),
+            *through_buildings(scored.route, ctx.layers),
             *lengths,
         ],
     )
     return plan.model_copy(
         update={
+            "loose": loose,
             "trade_offs": list(pad.trade_offs),
             "attempts": list(pad.attempts),
             "status": "complete",

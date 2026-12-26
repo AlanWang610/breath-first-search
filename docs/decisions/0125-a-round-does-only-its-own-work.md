@@ -27,9 +27,10 @@ Where a shortcut could only be close, it was not taken.
 
 * **The database is asked for the ground not held.** Where less than a twentieth of an area is
   new, only that is asked for, piece by piece, against the index. Fifty tiles' footprints are one
-  question. What is asked for is first shown to be all that is missing; where it cannot be, the whole
-  area is asked for, because ground lost there would count as read. The ways are read 1.2 km wide at once, because the scorer that looks for a crew's car
-  park wants that and asked again.
+  question. What is asked for is first shown to be all that is missing; where it cannot be, the
+  whole area is asked for, because ground lost there would count as read (ADR 0126). The ways are
+  read 1.2 km wide at once, because the scorer that looks for a crew's car park wants that and asked
+  again.
 * **Every query is planned for its own place** (`plan_cache_mode=force_custom_plan`). From the
   eleventh asking on, PostgreSQL may use one plan for any place at all. The signals along 100 km then
   went from a quarter of a second to past the 20 s limit, and the plan lost its map in the middle.

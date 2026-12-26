@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from datetime import date
 from itertools import permutations
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -82,9 +81,10 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(geocode_module, "geocode", geocode)
     monkeypatch.setattr("longrun.regions.routers.region_specs", lambda *a: SPECS)
     monkeypatch.setattr(
-        Places, "_stops_near", lambda self, area: STOPS[lows[round(area[0].bounds[1], 3)]]
+        Places, "_stops_near", lambda self, area: told["stops"][lows[round(area[0].bounds[1], 3)]]
     )
-    return {"known": known, "boxed": boxed, "calls": calls}
+    told: dict[str, Any] = {"known": known, "boxed": boxed, "calls": calls, "stops": STOPS}
+    return told
 
 
 def _place(*texts: str, region: str | None = None) -> tuple[list[tuple[float, float]], Places]:
@@ -130,6 +130,34 @@ def test_a_name_that_is_whole_in_two_regions_is_settled_and_said(asked: dict[str
 
     _, places = _place("stop:Union Square", COMMON)
     assert places.doubts == [], "nothing is in doubt where the rest of the run says"
+
+
+def test_the_doubt_names_the_very_stop_the_run_is_at(asked: dict[str, Any]) -> None:
+    """The sheet said "this run is at" a stop 55 km from the one the run was at: the first of the
+    name in the region, where the run takes the nearest to its other points."""
+    STOPS_TWICE = {
+        "bayarea": [
+            ("Main St", LatLon(lat=37.3300, lon=-121.9000)),
+            ("Main St", LatLon(lat=37.7800, lon=-122.4000)),
+            ("Main St", LatLon(lat=37.6000, lon=-122.1000)),
+            ("Embarcadero", LatLon(lat=37.7930, lon=-122.3970)),
+        ],
+        "boston": [
+            ("Main St", LatLon(lat=42.3600, lon=-71.0900)),
+            ("Embarcadero", LatLon(lat=42.3610, lon=-71.0500)),
+        ],
+        "pdxvan": [],
+    }
+    asked["stops"] = STOPS_TWICE
+    for order in permutations(["stop:Main St", "stop:Embarcadero"]):
+        found, places = _place(*order)
+        at = dict(zip(order, found, strict=True))
+        assert at["stop:Main St"] == (37.78, -122.4)
+        assert len(places.doubts) == 2
+        for text, (lat, lon) in at.items():
+            [doubt] = [d for d in places.doubts if d.startswith(repr(text.partition(":")[2]))]
+            assert f"This run is at {text[5:]} in bayarea ({lat:.5f},{lon:.5f})" in doubt
+            assert f"There is also {text[5:]} in boston (42.36" in doubt
 
 
 def test_the_doubt_is_on_the_request_for_the_sheet(asked: dict[str, Any]) -> None:
@@ -196,7 +224,7 @@ def test_a_sentence_places_its_names_together(
         Place(name="City Hall, Boston", lat=42.360, lon=-71.058),
     ]
 
-    def read(*names: str) -> tuple[dict[str, Any], list[str]]:
+    def read(*names: str, region: str | None = None) -> tuple[dict[str, Any], list[str]]:
         intent = Intent(start_name=names[0], end_name=names[-1])
         monkeypatch.setattr(sentence, "read_intent", lambda *a, **k: (intent, None, True))
         settled: list[str] = []
@@ -208,6 +236,7 @@ def test_a_sentence_places_its_names_together(
                 budget=Budget(),
                 report=lambda line: None,
                 settled=settled,
+                region=region,
             )
         return out, settled
 
@@ -216,6 +245,9 @@ def test_a_sentence_places_its_names_together(
     assert read(beacon, "City Hall")[0]["to"] == "42.360000,-71.058000"
     _, settled = read("City Hall")
     assert settled and "more than one region" in settled[0], "said once for a sheet to carry"
+    # One that was asked for by name is the one, as it is for `--from`.
+    for region, at in (("boston", "42.360000,-71.058000"), ("bayarea", "37.779000,-122.419000")):
+        assert read("City Hall", region=region) == ({"from": at, "to": at}, [])
 
 
 def test_the_same_regions_in_any_order_give_the_same_one() -> None:
@@ -232,9 +264,7 @@ def test_the_same_regions_in_any_order_give_the_same_one() -> None:
     assert choose([], [], []).region is None
 
 
-def test_the_shell_carries_what_a_sentence_settled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_shell_carries_what_a_sentence_settled(monkeypatch: pytest.MonkeyPatch) -> None:
     from typer.testing import CliRunner
 
     from longrun.cli import plan as plan_module
@@ -242,6 +272,7 @@ def test_the_shell_carries_what_a_sentence_settled(
 
     def heard(*args: Any, settled: list[str], **kwargs: Any) -> dict[str, Any]:
         settled.append("said")
+        regions.append(kwargs["region"])
         return {"from": COMMON, "to": COMMON, "via": [SAN_JOSE], "date": "2027-03-06"}
 
     def drawn(asked: Any, *args: Any, **kwargs: Any) -> Any:
@@ -249,8 +280,10 @@ def test_the_shell_carries_what_a_sentence_settled(
         raise BadRequest("far enough")
 
     notes: list[Any] = []
+    regions: list[Any] = []
     monkeypatch.setattr(plan_module, "read_say", heard)
     monkeypatch.setattr(plan_module, "run_plan", drawn)
-    done = CliRunner().invoke(app, ["plan", "--say", "a run", "--out", str(tmp_path)])
+    done = CliRunner().invoke(app, ["plan", "--say", "a run", "--region", "boston"])
     [(read_as, on_sheet)] = notes or [(done.output, "")]
     assert read_as == ["said"] and "said" in on_sheet
+    assert regions == ["boston"]

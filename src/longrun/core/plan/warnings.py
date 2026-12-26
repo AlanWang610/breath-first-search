@@ -26,10 +26,11 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from longrun.core.models.coverage import CoverageEntry, CoverageManifest
+from longrun.core.models.coverage import CoverageEntry, CoverageManifest, name_and_id
 from longrun.core.models.geometry import Route, RoutePoint, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.models.routing import CueSheet
+from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short
 from longrun.core.plan.lengths import SHUT_SCORERS
 from longrun.core.plan.unverified import sentences, unverified
 from longrun.core.scorers.closures import closed_on_line
@@ -37,7 +38,7 @@ from longrun.core.scorers.closures import closed_on_line
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.plan import Plan
-    from longrun.core.models.verification import VerifyReport
+    from longrun.core.models.verification import CheckResult, VerifyReport
 
 #: What each jurisdiction-scoped source would have told the runner, in a reader's words.
 _ASKED: dict[str, str] = {
@@ -84,11 +85,12 @@ def explicit_warnings(
         *closed_to_runners(results, segments),
         *private_ends(results, segments),
         *heat_unread(results, segments),
-        *_shut_by_the_city(results, segments),
+        *_said_to_be_shut(results),
         *_old(results),
         *sentences(unverified(results, segments)),
         *_sidewalks(results, segments),
         *_lighting(results),
+        *_no_board(results),
         *_jurisdictions(coverage, results),
     ]
 
@@ -96,7 +98,7 @@ def explicit_warnings(
 #: How the line that comes before every other begins. The web page looks for it too.
 CLOSED_SAID = "DO NOT RUN THIS LINE AS IT IS."
 
-#: How the one after it begins: a road shut by the word of a source that may not fail a plan.
+#: How the one after it begins: a road shut by a record that may not fail a plan.
 SHUT_SAID = "This line runs along a road said to be closed"
 
 #: And how the one about heat nobody read does.
@@ -113,6 +115,10 @@ _OWN_DRIVE_M = 200.0
 _DRIVE_WITHIN_M = 400.0
 _AT_THE_END_M = 25.0
 _PRIVATE = frozenset({"access_private", "foot_private"})
+
+#: How long one of the lines above the distance may be, and how one that was cut ends.
+_ONE_LINE = 200
+_CUT = " … (in full under Warnings, below)"
 
 #: Shorter than this, kilometres to one place say nothing: "km 0.0 to 0.0".
 _IN_METRES_M = 100.0
@@ -133,9 +139,9 @@ OFFLINE_SAID = "MADE OFFLINE:"
 
 
 def closed_first(warnings: Iterable[str]) -> list[str]:
-    """Warnings with how old they are first, then closed ground, then a road that a city says is
-    shut, then heat that nobody read, then the checks that failed, whoever added theirs last."""
-    first = (OFFLINE_SAID, CLOSED_SAID, SHUT_SAID, HEAT_SAID, CHECK_SAID)
+    """Warnings with how old they are first, then closed ground, then a road that is said to
+    be shut, then heat that nobody read, then the checks that failed, whoever added theirs last."""
+    first = _said_first()
 
     def place(text: str) -> int:
         return next((at for at, said in enumerate(first) if text.startswith(said)), len(first))
@@ -143,26 +149,67 @@ def closed_first(warnings: Iterable[str]) -> list[str]:
     return sorted(warnings, key=place)
 
 
-def made_offline(ctx: ScorerContext) -> list[str]:
+def _said_first() -> tuple[str, ...]:
+    return (OFFLINE_SAID, CLOSED_SAID, SHUT_SAID, HEAT_SAID, CHECK_SAID)
+
+
+def in_the_summary(plan: Plan) -> list[str]:
+    """What the markdown sheet has above the distance: whatever comes before other warnings.
+
+    The Warnings are the fifteenth heading of the markdown sheet, five hundred lines down. Closed
+    ground is said here in full, as read from the results. The others are cut to a line, and the
+    whole of each is under Warnings.
+    """
+    said = [text for text in plan.warnings if text.startswith(_said_first())]
+    rest = [_in_a_line(text) for text in said if not text.startswith(CLOSED_SAID)]
+    return closed_first([*closed_to_runners(plan.results, plan.segments), *dict.fromkeys(rest)])
+
+
+def _in_a_line(text: str) -> str:
+    line = " ".join(text.split())
+    if len(line) <= _ONE_LINE:
+        return line
+    cut = line[: _ONE_LINE - len(_CUT)].rpartition(" ")[0]
+    return f"{cut.rstrip(' ,;:.(')}{_CUT}"
+
+
+def made_offline(ctx: ScorerContext, results: Sequence[ScorerResult] = ()) -> list[str]:
     """What to say, before anything else, of a plan nobody was asked anything for.
 
     Its sheet read like one made that hour: closures "checked", no alert in force, and nothing to
     say that the answers were a day old (ADR 0116). A replay of a recording says nothing.
-    """
-    from longrun.core.data.offline import answers_span, given_when
 
+    `results` are the plan's. Those brought from an earlier plan are as old as they were there, and
+    a refresh of two scorers out of twenty-three does not make the others new.
+    """
+    from longrun.core.data.offline import answers_span, given_when, is_an_answer, spanning
+
+    brought = [r for r in results if r.carried_from is not None or r.not_renewed is not None]
+    old = {r.name: [e.given for e in r.coverage if e.given is not None] for r in brought}
     if not ctx.from_own_cache:
-        return []
-    span = answers_span(given_when(ctx))
-    return [
-        f"{OFFLINE_SAID} from what this machine was told before. "
-        + (
-            "It has no answer about closures, weather or alerts for this day."
-            if span is None
-            else f"What it says of closures, weather and alerts was fetched {span}, and what has "
+        span = spanning(when for each in old.values() for when in each)
+        if span is None:
+            return []
+        of = ", ".join(name.replace("_", " ") for name, each in old.items() if each)
+        return [
+            f"{OFFLINE_SAID} in part, from what this machine was told before. What it says of {of} "
+            f"was fetched {span} and not asked for again."
+        ]
+    now = answers_span(given_when(ctx))
+    span = spanning([*([now] if now else []), *(when for each in old.values() for when in each)])
+    if span is not None:
+        said = (
+            f"What it says of closures, weather and alerts was fetched {span}, and what has "
             "changed since is not in it."
         )
-    ]
+    elif any(is_an_answer(entry) for result in brought for entry in result.coverage):
+        said = (
+            "What it says of closures, weather and alerts is from the plan before it, and was not "
+            "asked for again."
+        )
+    else:
+        said = "It has no answer about closures, weather or alerts for this day."
+    return [f"{OFFLINE_SAID} from what this machine was told before. {said}"]
 
 
 #: How a refused `--set` begins. It is still refused when the plan is scored again.
@@ -182,12 +229,11 @@ _NAME_NOT_KEPT = (
 #: taken to be, whatever is scored again.
 SEVERAL_SAID = " is in more than one region, and nothing else asked for says which"
 
-#: How a chosen stretch that does not reach the line is said (`edits.jumps`).
+#: How a chosen stretch that does not reach the line is said (`plan.jumps`).
 JUMPS_SAID = "The line jumps "
 
 #: Notes about how the line was come by, which hold for as long as it is this line.
 _OF_THE_LINE = (
-    JUMPS_SAID,
     "the shortest line found through",
     "nothing longer than ",
     "the closest line found is ",
@@ -305,26 +351,53 @@ _CHECKED = {
 }
 
 
-def failed_checks(verify: VerifyReport | None, segments: Sequence[Segment]) -> list[str]:
-    """A sentence for each check that failed, by place where it is about places.
+#: The checks that fail on a stretch of the line, for which the rounds look for a way round.
+_ON_A_STRETCH = (5, 6, 8)
+
+
+def failed_checks(
+    verify: VerifyReport | None, segments: Sequence[Segment], notes: Sequence[str] = ()
+) -> list[str]:
+    """A sentence for each check that failed, by place where it is about places. `notes` are the
+    plan's, which say whether its time ran out before a way round had been looked for enough.
 
     A plan that failed two of them was "complete" on the terminal, and on the web page nothing
     said that there are checks.
     """
     if verify is None:
         return []
-    at = {segment.id: segment.cum_start_m / 1000.0 for segment in segments}
     out = []
     for check in verify.failures:
-        ids = set(check.offenders) & at.keys()
-        places = list(dict.fromkeys(f"{km:.1f}" for km in sorted(at[each] for each in ids)))
+        at_m, others = found_at(check, segments)
+        places = list(dict.fromkeys(f"{at / 1000.0:.1f}" for at in at_m))
         said = [f"at km {_listed(places)}"] if places else []
-        said += _first([each for each in check.offenders if each not in at])
+        said += _first(others)
         said += [check.detail] if check.detail else []
         what = "; ".join(each.rstrip(".") for each in said)
         name = _CHECKED.get(check.number, check.name.replace("_", " "))
-        out.append(f"{CHECK_SAID}{check.number}, {name}" + (f": {what}." if what else "."))
+        said_of_it = f"{CHECK_SAID}{check.number}, {name}" + (f": {what}." if what else ".")
+        if check.number in _ON_A_STRETCH and cut_short(notes):
+            said_of_it += f" {CUT_SHORT_SAID[:1].upper()}{CUT_SHORT_SAID[1:]}."
+        out.append(said_of_it)
     return out
+
+
+def found_at(check: CheckResult, segments: Sequence[Segment]) -> tuple[list[float], list[str]]:
+    """Where on the line a check failed, in metres, and what it names that is not a segment.
+
+    A segment's id is for the planner to reroute. Nobody can find `s00228` on a road.
+    """
+    if check.at_m:
+        return check.at_m, []
+    begins = {segment.id: segment.cum_start_m for segment in segments}
+    named = {begins[each] for each in check.offenders if each in begins}
+    return sorted(named), [each for each in check.offenders if each not in begins]
+
+
+def offenders_said(check: CheckResult, segments: Sequence[Segment]) -> list[str]:
+    """What a check found, a line each, for the checklist."""
+    at_m, others = found_at(check, segments)
+    return [*dict.fromkeys(f"at km {at / 1000.0:.2f}" for at in at_m), *others]
 
 
 def _listed(items: Sequence[str]) -> str:
@@ -338,7 +411,10 @@ def _first(items: Sequence[str]) -> list[str]:
 
 
 def of_the_checks(
-    verify: VerifyReport | None, segments: Sequence[Segment], beside: Sequence[str]
+    verify: VerifyReport | None,
+    segments: Sequence[Segment],
+    beside: Sequence[str],
+    notes: Sequence[str] = (),
 ) -> list[str]:
     """What to say of a report's checks that the warnings `beside` it have not said."""
     if verify is None:
@@ -361,13 +437,14 @@ def of_the_checks(
         and not check.undecided  # by place, in `unverified.sentences`
     ]
     unmade = [f"{SKIPPED_SAID}{'; '.join(skipped)}. The checklist says why."] if skipped else []
-    return [*failed_checks(verify, segments), *unmade]
+    return [*failed_checks(verify, segments, notes), *unmade]
 
 
 def with_failed_checks(plan: Plan) -> Plan:
     """`plan` with its warnings naming the checks its report says failed, and no others."""
     rest = [text for text in plan.warnings if not text.startswith((CHECK_SAID, SKIPPED_SAID))]
-    said = closed_first([*of_the_checks(plan.verify, plan.segments, rest), *rest])
+    notes = plan.manifest.degradation
+    said = closed_first([*of_the_checks(plan.verify, plan.segments, rest, notes), *rest])
     return plan if said == plan.warnings else plan.model_copy(update={"warnings": said})
 
 
@@ -617,34 +694,67 @@ def _lighting(results: Sequence[ScorerResult]) -> list[str]:
     ]
 
 
-def _shut_by_the_city(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
-    """What to say of a road shut along the line where only a source that may not fail it says so
-    (ADR 0013, gate 5). Among a hundred soft flags it is one, and it is the way that is shut."""
-    at = {segment.id: segment.cum_start_m for segment in segments}
-    found = [
-        (flag.ground_m[0][0] if flag.ground_m else at.get(flag.segment_id, 0.0), said)
-        for flag, said in closed_on_line(results)
+#: How the warning about a finish nobody has the times of begins.
+NO_BOARD_SAID = "Departures at the finish could not be read"
+
+
+def _no_board(results: Sequence[ScorerResult]) -> list[str]:
+    """That nobody knows when the last train or bus leaves the finish.
+
+    The sheet had it in one line two hundred lines down, where the times would have been.
+    """
+    return [
+        f"{NO_BOARD_SAID} for that day, from {board.station or 'the nearest stop'}"
+        f"{_walk(result)}: {(board.reason or 'no reason given').rstrip('.')}. Look them up if you "
+        "mean to go home by bus or train."
+        for result in results
+        if result.name == "transit"
+        for board in result.departures[:1]
+        if not board.checked
     ]
+
+
+def _walk(result: ScorerResult) -> str:
+    """How far from the finish the stop is that its board is of."""
+    found = (m.values.get("finish_stop_m") for m in result.measurements)
+    metres = next((float(each) for each in found if isinstance(each, (int, float))), None)
+    if metres is None:
+        return ""
+    return f", {metres:.0f} m away" if metres < 1000.0 else f", {metres / 1000.0:.1f} km away"
+
+
+def _said_to_be_shut(results: Sequence[ScorerResult]) -> list[str]:
+    """What to say of a road shut along the line by a record that may not fail it (ADR 0013, gates
+    4 and 5). Among a hundred soft flags it is one, and it is the way that is shut."""
+    found = closed_on_line(results)
     if not found:
         return []
-    named = [f"km {start / 1000:.1f}, {said}" for start, said in sorted(found)]
-    more = f"; and {len(named) - _NAMED} more" if len(named) > _NAMED else ""
+    more = f"; and {len(found) - _NAMED} more" if len(found) > _NAMED else ""
     return [
         f"{SHUT_SAID} while you are on it: "
-        f"{'; '.join(named[:_NAMED])}{more}. That source's word does not fail a plan. Look "
+        f"{'; '.join(found[:_NAMED])}{more}. A record of this sort does not fail a plan. Look "
         "before you go."
     ]
 
 
-def _where(missing: Sequence[CoverageEntry]) -> str:
+#: A place nobody answered for: parks the line goes into, then towns, then parks beside it.
+_PARK, _TOWN, _BESIDE = 0, 1, 2
+
+
+def _places(entry: CoverageEntry) -> list[tuple[int, str]]:
+    # Those beside are counted, so two towns' "City Park" are two.
+    beside = [(_BESIDE, f"{park}, {entry.jurisdiction}") for park in entry.beside]
+    parks = [(_PARK, park) for park in entry.parks] + beside
+    # The id in brackets is for the coverage section; a warning names the place.
+    return parks or [(_TOWN, name_and_id(entry.jurisdiction or "")[0])]
+
+
+def _where(places: Sequence[tuple[int, str]]) -> str:
     """The ground nobody answered for, by name: every park the line goes into, the one it ends in
     first, then the towns, then how many parks it goes past. Who runs them is in the coverage."""
-    parks = list(dict.fromkeys(park for e in missing for park in e.parks))
-    towns = sorted(
-        {(e.jurisdiction or "").partition(" (")[0] for e in missing if not (e.parks or e.beside)}
-    )
-    beside = sum(len(e.beside) for e in missing)
-    named = [*parks, *towns[:_NAMED]]
+    towns = sorted(name for kind, name in places if kind == _TOWN)
+    beside = sum(kind == _BESIDE for kind, _ in places)
+    named = [name for kind, name in places if kind == _PARK] + towns[:_NAMED]
     if len(towns) > _NAMED:
         named.append(f"{len(towns) - _NAMED} more")
     if beside:
@@ -654,9 +764,10 @@ def _where(missing: Sequence[CoverageEntry]) -> str:
 
 def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) -> list[str]:
     out = []
-    # What was not checked, by where: trail conditions and opening hours are asked of one lot of
-    # managers, and most often the same ones are silent about both.
-    nobody: dict[str, list[str]] = {}
+    # What was not checked, by place and then the places by what: a city's closures are asked of
+    # its state, and trail conditions of its park agency, and a list of parks silent about all of
+    # it was read out twice with four towns more in one of them.
+    silent: dict[tuple[int, str, str], list[str]] = {}
     # "Nobody checked" is about this pass; what an earlier one found is still on the sheet.
     kept = {r.name for r in results if r.kept}
     for source, asked in _ASKED.items():
@@ -666,16 +777,24 @@ def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) 
         if not missing:
             continue
         again = " for this start" if source in kept else ""
-        # The id in brackets is for the coverage section; a warning names the place.
-        if placed := [e for e in missing if e.jurisdiction]:
-            nobody.setdefault(f"{_where(placed)}{again}", []).append(asked)
+        placed = [e for e in missing if e.jurisdiction]
+        if placed:
+            for kind, name in dict.fromkeys(place for e in placed for place in _places(e)):
+                silent.setdefault((kind, name, again), []).append(asked)
         elif not answered:
             out.append(f"{_NOBODY}{asked} anywhere on this route{again}: {missing[0].reason}.")
+    alike: dict[tuple[str, ...], list[tuple[int, str]]] = {}
+    for (kind, name, again), what in silent.items():
+        alike.setdefault((again, *what), []).append((kind, name))
     said = [
-        f"{_NOBODY}{' or '.join(asked)} in {where}. Coverage says why."
-        for where, asked in nobody.items()
+        f"{_NOBODY}{_either(what)} in {_where(places)}{again}. Coverage says why."
+        for (again, *what), places in alike.items()
     ]
     return said + out
+
+
+def _either(things: Sequence[str]) -> str:
+    return " or ".join([*([", ".join(things[:-1])] if things[:-1] else []), things[-1]])
 
 
 def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
@@ -718,8 +837,11 @@ __all__ = [
     "closed_first",
     "closed_to_runners",
     "explicit_warnings",
+    "found_at",
+    "offenders_said",
     "failed_checks",
     "heat_unread",
+    "in_the_summary",
     "kept_line",
     "less_checked",
     "made_offline",

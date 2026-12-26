@@ -70,15 +70,17 @@ class CacheMiss(LookupError):
     """An offline cache was asked for something it does not hold.
 
     Carries the key so the failure names what was missing and, for a test, exactly which
-    cassette needs recording. `why` says it for a runner instead, whose own cache it is, and
-    `own` says that it is one.
+    cassette needs recording. A runner, whose own cache it is, is told `why`, or with `own` what
+    was asked for and is not there: a cassette is nothing they have.
     """
 
     def __init__(
         self, tool: str, args_hash: str, day: str, why: str | None = None, *, own: bool = False
     ) -> None:
+        of = "" if day == STATIC_DAY else f" for {day}"
         super().__init__(
             why
+            or (own and f"offline, and this cache has no answer from {tool}{of}")
             or f"offline cache miss: {tool}(args={args_hash[:12]}) for {day}. "
             f"Record this cassette, or mark the test `network`."
         )
@@ -159,7 +161,7 @@ class SqliteCache:
         self.calls: list[ToolCall] = []
         #: What the plan being made decides and is refused, or the plan being followed did.
         self.tape: Tape | None = None
-        #: Whether this is the runner's own and not a recording (`runtime.from_own_answers`).
+        #: Whether this is the runner's own and not a recording (`runtime.runners_cache`).
         self.own = False
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.executescript(_SCHEMA)
@@ -207,10 +209,10 @@ class SqliteCache:
             f" OR stored_at >= datetime('now', '-{minutes} minutes'))"
         )
         row = self._conn.execute(
-            f"SELECT value FROM cache WHERE tool=? AND args_hash=? AND day=?{fresh}",
+            f"SELECT value, stored_at FROM cache WHERE tool=? AND args_hash=? AND day=?{fresh}",
             (tool, key, day),
         ).fetchone()
-        if row is None:
+        if row is None or (self.tape is not None and not self.tape.read((tool, key, day), *row)):
             if self._offline:
                 raise CacheMiss(tool, key, day, own=self.own)
             return None
@@ -220,12 +222,15 @@ class SqliteCache:
         """Store a value. A no-op in offline mode, so a cassette is never mutated."""
         if self._offline:
             return
+        text = json.dumps(value, default=str)
         self._conn.execute(
             "INSERT OR REPLACE INTO cache (tool, args_hash, day, value, stored_at) "
             "VALUES (?, ?, ?, ?, datetime('now'))",
-            (tool, key, day, json.dumps(value, default=str)),
+            (tool, key, day, text),
         )
         self._conn.commit()
+        if self.tape is not None and (given := self.stored_at(tool, key, day)) is not None:
+            self.tape.read((tool, key, day), text, given)
 
     def fetch(
         self,

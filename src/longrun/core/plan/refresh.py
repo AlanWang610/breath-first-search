@@ -50,9 +50,11 @@ from longrun.core.plan.avoided import (
     readings,
     said_of_drawing,
 )
+from longrun.core.plan.buildings import through_buildings
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.edits import distance_along, point_said
+from longrun.core.plan.jumps import said_of, still_loose
 from longrun.core.plan.lengths import LONGER_SAID, SHORTER_SAID, not_taken
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON
 from longrun.core.plan.pipeline import ScoredRoute, build_plan, filled_along_roads, score_once
@@ -390,7 +392,6 @@ def rescore_plan(
     resample_elevation: bool = False,
     router: object | None = None,
     policy: RoutingPolicy | None = None,
-    warned: Sequence[str] = (),
 ) -> Refreshed:
     """Re-score the scorers that need it; carry the rest, and say which was which.
 
@@ -434,7 +435,7 @@ def rescore_plan(
     what the stored plan said still holds - except what avoiding them cost, which was of one
     line.
 
-    `warned` is what whoever drew `route` has to say of it to the runner.
+    What `stored.loose` says of a chosen stretch holds until the line no longer jumps there.
     """
     if router is not None and ctx.router is None and stored.manifest.drawn_with is not None:
         ctx.router = router
@@ -530,6 +531,7 @@ def rescore_plan(
         ways=ways_for(stored, line, ctx, router, carrying=not wanted >= set(SCORERS)),
     )
 
+    loose = still_loose(stored.loose, scored.route, ctx.layers)
     built = build_plan(
         scored,
         request,
@@ -542,9 +544,10 @@ def rescore_plan(
         cues=_cues(stored, scored.route, router, ctx),
         warnings=[
             *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
-            *made_offline(ctx),
+            *made_offline(ctx, scored.results),
             *along_avoided(scored.route, request.avoid_names, ctx.layers, read),
-            *warned,
+            *said_of(loose, scored.route),
+            *through_buildings(scored.route, ctx.layers),
             *said,
             *told,
         ],
@@ -554,6 +557,7 @@ def rescore_plan(
         # back. Nothing patched them here, so a refresh discarded the close calls the loop had
         # recorded and rewrote the stored status.
         update={
+            "loose": loose,
             "trade_offs": list(stored.trade_offs),
             # What was tried is history: it is still true, at wherever that ground is now.
             "attempts": carried(stored.attempts, stored.route, scored.route)

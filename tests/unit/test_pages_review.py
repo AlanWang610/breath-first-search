@@ -95,7 +95,8 @@ def test_a_candidate_is_adopted_as_a_row_and_the_comments_survive(
         (["padus:NGO:29:nature-conservancy"], "padus:NGO:29:nature-conservancy", ""),
         (["padus:NGO:29:a", "padus:NGO:29:b"], None, "has 2 managers there"),
         (["padus:NGO:29", "padus:NGO:29:a"], None, "has 2 managers there"),
-        (["padus:NGO:29"], None, "PAD-US names no manager there"),
+        (["padus:NGO:29"], None, "PAD-US names no manager for it"),
+        ([], None, "PAD-US has no park called Neighborhood 407 there"),
         (None, None, "PAD-US could not be asked (OperationalError)"),
     ],
 )

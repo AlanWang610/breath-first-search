@@ -24,7 +24,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -342,6 +342,7 @@ class ModelExtractor:
         read: Reader | None = None,
         search: PageSearcher | None = None,
         unavailable: str = NO_READER_REASON,
+        searched_then: bool = False,
         today: Callable[[], date] = date.today,
     ) -> None:
         from longrun.adapters.extraction.pages import PageBook
@@ -352,6 +353,8 @@ class ModelExtractor:
         self.read = read
         self.search = search
         self.unavailable = unavailable
+        #: Whether the plan that is followed offline searched (`Budget.decided`).
+        self.searched_then = searched_then
         #: When a reading happened, for its record - not the plan's day, which it is keyed by.
         self.today = today
 
@@ -365,7 +368,12 @@ class ModelExtractor:
         """
         return request.kind in TIER_FOUR_KINDS and bool(self.book.select(request))
 
-    def _searches(self, request: ExtractionRequest) -> bool:
+    def _follows(self, ctx: AdapterContext) -> bool:
+        """Whether this is a plan made again offline, of one that searched."""
+        tape = ctx.budget.tape
+        return self.searched_then and tape is not None and tape.following
+
+    def _searches(self, request: ExtractionRequest, ctx: AdapterContext) -> bool:
         """Whether a search may answer: one is wired, and no person has decided this place.
 
         A refusal in `pages.yaml` is a decision. "The city posts no closures" stays true when
@@ -373,7 +381,9 @@ class ModelExtractor:
         """
         from longrun.adapters.extraction.pages import _qualified
 
-        if self.search is None or self.read is None or self.book.decided(request):
+        if self.book.decided(request):
+            return False
+        if (self.search is None or self.read is None) and not self._follows(ctx):
             return False
         try:
             _qualified(request.jurisdiction.id)
@@ -394,7 +404,8 @@ class ModelExtractor:
         rows = self.book.select(request)
         if rows:
             return _merged([self._one(row, request, ctx) for row in rows])
-        if not self._searches(request) or ctx.offline or ctx.cache.offline:
+        offline = (ctx.offline or ctx.cache.offline) and not self._follows(ctx)
+        if offline or not self._searches(request, ctx):
             return AdapterResult(reason=self.book.reason(request))
         return self._searched(request, ctx)
 
@@ -412,8 +423,7 @@ class ModelExtractor:
 
         from longrun.adapters.base import AdapterResult
 
-        assert self.search is not None
-        found = self.search(request, ctx)
+        found = self._found(request, ctx)
         page = next((p for p in found.pages if not p.kinds or request.kind in p.kinds), None)
         if page is None:
             why = found.reason or f"the page a search found does not state {request.kind}"
@@ -435,6 +445,19 @@ class ModelExtractor:
             vintage=f"{UNVERIFIED}; {result.vintage}",
         )
 
+    def _found(self, request: ExtractionRequest, ctx: AdapterContext) -> SearchedPages:
+        """What the search came to, or came to when the plan that is followed was made."""
+        what = f"searched {request.jurisdiction.id} {request.kind}"
+        now = None
+        if not self._follows(ctx):
+            assert self.search is not None
+            now = asdict(self.search(request, ctx))
+        then = ctx.budget.decided(what, now)
+        if then is None:  # a request the first plan never made, which is on the tape as strayed
+            return SearchedPages(reason="not searched for, offline", tried=False)
+        pages = tuple(SearchedPage(**{**p, "kinds": tuple(p["kinds"])}) for p in then["pages"])
+        return SearchedPages(pages=pages, reason=then["reason"], tried=then["tried"])
+
     def _one(
         self, row: PageRow | SearchedPage, request: ExtractionRequest, ctx: AdapterContext
     ) -> AdapterResult:
@@ -446,13 +469,48 @@ class ModelExtractor:
         day costs nothing. Only a miss goes on to fetch and read, and a fresh reading is
         recorded for the next one.
         """
-        from longrun.adapters.base import AdapterResult, describe
-        from longrun.core.data.cache import args_hash, peek
+        from longrun.adapters.base import AdapterResult
+        from longrun.core.data.cache import CacheMiss, args_hash, peek
 
         args = reading_args(row, request)
         recorded = peek(ctx.cache, READ_TOOL, args, request.day)
         if recorded is not None:
             return self._from_record(recorded, row, request)
+        # A page nobody could read leaves no reading, and why not is the plan's own to say.
+        what, tape = f"not read {row.url} {request.kind}", ctx.budget.tape
+        if tape is not None and tape.following:
+            why = ctx.budget.decided(what, None)
+            if why is None:
+                day = request.day.isoformat()
+                miss = CacheMiss(READ_TOOL, args_hash(args), day, own=True)
+                tape.lacks(miss)
+                return AdapterResult(reason=str(miss))
+            self._note_ceiling(why["reason"], ctx)
+            return AdapterResult(**why)
+        result = self._read(row, request, ctx, args)
+        if not result.answered:
+            kept = {"reason": result.reason, "key_missing": result.key_missing}
+            ctx.budget.decided(what, kept)
+        return result
+
+    def _note_ceiling(self, reason: str | None, ctx: AdapterContext) -> None:
+        budget = self.budget or ctx.budget
+        if reason == EXTRACTION_CEILING_REASON:
+            budget.note(
+                f"tier-4 extraction ceiling ({budget.extraction_calls_max} readings) reached"
+            )
+
+    def _read(
+        self,
+        row: PageRow | SearchedPage,
+        request: ExtractionRequest,
+        ctx: AdapterContext,
+        args: dict[str, str],
+    ) -> AdapterResult:
+        """One page fetched and read by the model, or why it was not."""
+        from longrun.adapters.base import AdapterResult, describe
+        from longrun.core.data.cache import args_hash
+
         if self.read is None:
             # Nothing was tried, so it is a skip rather than a failure (ADR 0047 §4), the
             # way a keyed adapter with no key is: the attempt says so and spends nothing -
@@ -471,9 +529,7 @@ class ModelExtractor:
                 f"{budget.searched_readings_max} searched pages it may"
             )
         if not searched and budget.extraction_exhausted:
-            note = f"tier-4 extraction ceiling ({budget.extraction_calls_max} readings) reached"
-            if note not in budget.degradation:
-                budget.degradation.append(note)
+            self._note_ceiling(EXTRACTION_CEILING_REASON, ctx)
             return AdapterResult(reason=EXTRACTION_CEILING_REASON)
         try:
             text = self.fetch(row, request, ctx)

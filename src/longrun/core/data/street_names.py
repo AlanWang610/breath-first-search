@@ -68,6 +68,11 @@ def sql_folded(expression: str) -> tuple[str, list[str]]:
     return said, ["".join(text) for t in (plain, order) for text in (t, [FOLDS[c] for c in t])]
 
 
+#: Where the map keeps what else a street is called, or was, several with ";" between. A name only
+#: found here is a street's, and no misspelling of another's (ADR 0117).
+OTHER_NAMES = ("alt_name", "name_1", "old_name", "official_name")
+
+
 # --- the words ----------------------------------------------------------------
 
 #: What a town puts before or after a street's name to say which part of it this is.
@@ -418,6 +423,7 @@ __all__ = [
     "DIRECTIONS",
     "FOLDS",
     "KINDS",
+    "OTHER_NAMES",
     "PLACES",
     "STREET_WORDS",
     "NumberedRoad",

@@ -134,13 +134,14 @@ def _finished(client: Any, response: Any) -> dict[str, Any]:
 def test_an_edit_is_saved_as_stated_and_leaves_the_rest_of_the_file(
     client: Any, profile: Path
 ) -> None:
+    before = date.today()
     body = client.put("/api/profile/water_gap_max_min", json={"value": 60}).json()
 
     assert body["water_gap_max_min"]["value"] == 60
     assert body["water_gap_max_min"]["provenance"] == "stated"
     assert body["carry_capacity_ml"]["value"] == 700
     assert profile.read_text(encoding="utf-8").startswith("# mine\n")
-    assert load_profile(profile).water_gap_max_min.updated == date.today()
+    assert before <= load_profile(profile).water_gap_max_min.updated <= date.today()
 
 
 @pytest.mark.parametrize(

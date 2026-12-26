@@ -63,6 +63,9 @@ BATCH_ROWS = 50_000
 #: `load_buildings` tallies.
 BUILDINGS_LICENCES = frozenset({"ODbL-1.0", "CC-BY-4.0"})
 
+#: What asks for no credit: the public domain, and the two licences that give a work to it.
+UNCREDITED_LICENCES = frozenset({"LicenseRef-Public-Domain-US", "CC0-1.0", "PDDL-1.0"})
+
 
 @dataclass
 class BuildingsLoad:
@@ -75,7 +78,7 @@ class BuildingsLoad:
     def licence_line(self) -> str:
         """The licences found, and a warning when the plan sheet's credit does not cover one."""
         found = ", ".join(f"{name} {n:,}" for name, n in self.licences.most_common())
-        other = sorted(set(self.licences) - BUILDINGS_LICENCES)
+        other = sorted(set(self.licences) - BUILDINGS_LICENCES - UNCREDITED_LICENCES)
         warning = f"; NOT COVERED by the sheet's credit: {', '.join(other)}" if other else ""
         return f"overture buildings licence: {found or 'none stated'}{warning}"
 
@@ -263,6 +266,7 @@ __all__ = [
     "DEFAULT_RELEASE",
     "LISTING_URL",
     "S3_ROOT",
+    "UNCREDITED_LICENCES",
     "BuildingsLoad",
     "available_releases",
     "buildings_query",

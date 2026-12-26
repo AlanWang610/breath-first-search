@@ -186,13 +186,6 @@ class RouteFrame:
         point = Point(x, y)
         return self.line.project(point) * self._scale, self.line.distance(point)
 
-    def offsets(self, coords: Sequence[tuple[float, float]]) -> Any:
-        """How far each of these (lon, lat) places is from the line, as `locate` measures it."""
-        import shapely
-
-        xs, ys = self._to_local.transform([c[0] for c in coords], [c[1] for c in coords])
-        return shapely.distance(self.line, shapely.points(xs, ys))
-
     def passes(self, lon: float, lat: float, within_m: float) -> list[tuple[float, float]]:
         """Every time the route comes within `within_m` of a point, as `locate` pairs.
 
@@ -326,7 +319,7 @@ class RouteFrame:
         an intersection, and both ways are run. Inside an area is within it. Distances are the
         route's own `cum_dist_m`, point by point.
         """
-        return self._beside(self._local_shape(geometry), within_m)
+        return self._beside(self.local_shape(geometry), within_m)
 
     def _edges_within(self, shape: Any, within_m: float) -> Any:
         """The route's edges that come so near a shape, in the order they are run.
@@ -344,11 +337,13 @@ class RouteFrame:
     def _beside(self, shape: Any, within_m: float) -> tuple[Span, ...]:
         import shapely
 
+        from longrun.core.geo.around import around
+
         if shape is None or shape.is_empty:
             return ()
         at = self._edges_within(shape, within_m)
         parts, which = shapely.get_parts(
-            shapely.intersection(self._edges[at], shape.buffer(within_m)), return_index=True
+            shapely.intersection(self._edges[at], around(shape, within_m)), return_index=True
         )
         some = ~shapely.is_empty(parts)
         parts, edges = parts[some], at[which[some]]
@@ -390,6 +385,15 @@ class RouteFrame:
         """`ground_at`, for a place in the route's own metres."""
         return self._beside(Point(x, y), within_m)
 
+    def stretch(self, from_m: float, to_m: float) -> LineString:
+        """The line between two distances along it, in the route's own metres."""
+        low, high = max(from_m, 0.0), min(to_m, float(self._cum_m[-1]))
+        between = self.xy[(self._cum_m > low) & (self._cum_m < high)]
+        ends = [
+            [float(np.interp(at, self._cum_m, self.xy[:, i])) for i in (0, 1)] for at in (low, high)
+        ]
+        return LineString([ends[0], *between.tolist(), ends[1]])
+
     def local(self, geometry: Any) -> Any:
         """A WGS84 shape in the route's own metres, flat."""
         import shapely
@@ -399,7 +403,7 @@ class RouteFrame:
             lambda points: np.column_stack(self._to_local.transform(points[:, 0], points[:, 1])),
         )
 
-    def _local_shape(self, geometry: dict[str, Any]) -> Any:
+    def local_shape(self, geometry: dict[str, Any]) -> Any:
         import shapely
 
         try:

@@ -120,6 +120,34 @@ gtfs:
     url: https://gtfs.mvcommunityshuttle.com/gtfs.zip
     licence_url: https://opendatacommons.org/licenses/by/summary/
 
+# Left out, from the Mobility Database catalog of 2026-12-25, each file read (ADR 0122). "The box"
+# is the polygon's:
+#   - AC Transit (mdb-2455), ACE (mdb-2684), SamTrans (mdb-2708) and SMART (mdb-3222): active, and
+#     behind a key
+#   - city networks nobody publishes a running file for, so **their buses are missing from a plan**:
+#     Livermore, Dublin and Pleasanton (LAVTA, mdb-64: its server does not answer), Union City
+#     (mdb-628, ended September 2023), Fairfield and Suisun (FAST, mdb-76, ended June 2026), Sonoma
+#     County Transit (mdb-70, ended October 2026; 2 stops in the box). Smaller ones the same way:
+#     Rio Vista Delta Breeze (mdb-81), Berkeley's Bear Transit (mdb-226), San Leandro Links
+#     (mdb-810), the West Berkeley Shuttle (mdb-2238: a web page where the file was)
+#   - buses and trains that reach the box's edge for a stop or a few, on their way elsewhere: RTD
+#     San Joaquin (mdb-886, 1 stop in the box), StaRT (mdb-2273, 1), Amtrak's Gold Runner (mdb-2295,
+#     9), Amtrak (mdb-11, 16)
+#   - MOVE Stanislaus (mdb-2174): 3 stops in the box and no trip at any
+#   - the Alcatraz ferry (mdb-3208): 2 stops, and no way home
+#   - boats that have ended: Tideline (mdb-52), Blue & Gold (mdb-1178), the Angel Island ferry
+#     (mdb-595)
+#
+# Not in the box, and in the margin of streets round it (`osm_bbox`), where a line may stray and
+# nothing else of the region is loaded. Trips at a stop there on 28 December:
+#   - Sacramento RT (mdb-3621): 93 stops in its south, 302 trips. Its file ends on 2 January
+#   - Monterey-Salinas Transit (mdb-56): 14 stops at Watsonville and Gilroy, 35 trips
+#   - San Benito County Express (mdb-58): 2 stops at Gilroy, 34 trips
+#   - Mendocino Transit (mdb-69): 18 stops from Santa Rosa to the coast, 6 trips
+#   - South County Transit Link (mdb-3622): 5 stops, 4 trips
+#   - Petaluma Transit (mdb-2947) and Santa Rosa CityBus (mdb-2948): city networks, and behind
+#     511.org's key like the four above
+
 # Endpoint pairs for `verify_lts_routing.py`, which defaults to this region: the four ADR 0001
 # measured, so its numbers can be asked for again.
 verify_pairs:

@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import math
+import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import geopandas as gpd
 import pytest
+from shapely.geometry import LineString
 
 from longrun.core.export.render import sheet_segments
 from longrun.core.export.sheet_html import render_html
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.export.worst import worst_stretches
-from longrun.core.models.coverage import CoverageManifest
+from longrun.core.geo.gpx import joined, normalize
+from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
 from longrun.core.models.measurement import (
     Flag,
@@ -21,16 +26,19 @@ from longrun.core.models.measurement import (
     SegmentMeasurement,
     Tier,
 )
-from longrun.core.models.plan import Attempt, Plan
+from longrun.core.models.plan import Attempt, LooseStretch, Plan
 from longrun.core.models.request import LockedRange, PlanRequest
+from longrun.core.models.transit import DepartureBoard
 from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.avoided import GAVE_WAY_SAID
-from longrun.core.plan.edits import unlock_range, with_chosen
+from longrun.core.plan.edits import _stretch_points, unlock_range, with_chosen
+from longrun.core.plan.jumps import moved, now_at, said_of, still_loose
 from longrun.core.plan.refresh import checked_for_request
 from longrun.core.plan.warnings import (
     CHECK_SAID,
     CLOSED_SAID,
     HEAT_SAID,
+    NO_BOARD_SAID,
     OFFLINE_SAID,
     SHUT_SAID,
     SKIPPED_SAID,
@@ -45,6 +53,7 @@ from longrun.core.plan.warnings import (
     with_failed_checks,
 )
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+from longrun.core.verify.runner import gpx_verify
 from longrun.regions.placing import Choice, Match, Named
 
 START = datetime(2026, 3, 15, 5, 30)
@@ -128,7 +137,7 @@ def test_a_name_several_regions_have_is_said_after_a_refresh_and_an_edit() -> No
     """The run stays where the name was taken to be, so what was settled is still so."""
     here, there = LatLon(lat=42.37, lon=-71.12), LatLon(lat=37.73, lon=-122.43)
     named = Named("stop:Civic", {"boston": Match("A", here, 0), "bayarea": Match("B", there, 0)})
-    doubt = Choice("boston", ["bayarea"]).doubt(named)
+    doubt = Choice("boston", ["bayarea"]).doubt(named, named.by_region["boston"])
     assert doubt is not None and "There is also B in bayarea" in doubt
     assert still_told([doubt], [], edited=False) == [doubt]
     assert still_told([doubt], [], edited=True) == [doubt]
@@ -148,21 +157,139 @@ def _beside(line: Route, start_m: float, end_m: float, off_deg: float) -> Route:
 def test_a_stretch_that_joins_the_line_says_nothing_and_one_that_does_not_says_where() -> None:
     plan = _plan()
     near = _beside(plan.route, 500.0, 900.0, 0.0002)  # 18 m: the other side of the street
-    assert with_chosen(plan, 500.0, 900.0, near, "mine")[2] == []
+    assert with_chosen(plan, 500.0, 900.0, near, "mine")[0].loose == []
 
     half = _beside(plan.route, 500.0, 900.0, 0.0)
     last = half.points[-1].model_copy(update={"lon": half.points[-1].lon + 0.001})
     half = half.model_copy(update={"points": [*half.points[:-1], last]})
-    stored, line, [said] = with_chosen(plan, 500.0, 900.0, half, "mine")
+    stored, line = with_chosen(plan, 500.0, 900.0, half, "mine")
+    [said] = said_of(still_loose(stored.loose, line, None), line)
     [lock] = stored.request.locked
     assert lock.end_m == pytest.approx(900.0 + line.length_m - plan.route.length_m)
     assert said.startswith(f"The line jumps 88 m at km {lock.end_m / 1000:.2f}: ")
+    assert f"Replace 500 to {lock.end_m:.0f} m" in said
 
 
-def test_a_jump_is_said_for_as_long_as_it_is_that_line() -> None:
-    said = "The line jumps 88 m at km 0.94: the stretch that was chosen there does not end on it."
-    assert still_told([said], [], edited=False) == [said]
-    assert still_told([said], [], edited=True) == []
+def _loose() -> tuple[Any, Route, LooseStretch]:
+    """A stretch 88 m east of the line, from 500 to 900 m of it, which jumps at both ends."""
+    plan = _plan()
+    stored, line = with_chosen(plan, 500.0, 900.0, _beside(plan.route, 500.0, 900.0, 0.001), "x")
+    [loose] = stored.loose
+    assert [jump.gap_m for jump in loose.jumps] == [pytest.approx(88, abs=1)] * 2
+    return stored.model_copy(update={"route": line}), line, loose
+
+
+def test_a_jump_is_said_until_the_line_no_longer_makes_it() -> None:
+    """It was said until the next edit, wherever that was, and the jump stayed in the line."""
+    plan, line, loose = _loose()
+    [before] = said_of(still_loose([loose], line, None), line)
+
+    # Another stretch is replaced, by a longer one, before it: the jump has other metres.
+    round_it = _beside(plan.route, 90.0, 310.0, 0.0)
+    wide = [p.model_copy(update={"lon": p.lon + 0.0004}) for p in round_it.points[1:-1]]
+    round_it = round_it.model_copy(
+        update={"points": [round_it.points[0], *wide, round_it.points[-1]]}
+    )
+    after, longer = with_chosen(plan, 100.0, 300.0, round_it, "y")
+    grew = longer.length_m - line.length_m
+    assert after.loose == moved([loose], lambda at_m: at_m + grew) and grew > 10
+    [said] = said_of(still_loose(after.loose, longer, None), longer)
+    assert f"at km {(500 + grew) / 1000:.2f} and " in said and "at km 0.50 and " in before
+
+    # A redraw comes to the stretch another way and puts it back from where the lock begins.
+    [begins] = [p for p in _stretch_points(line, 500.0, 501.0) if p.cum_dist_m == 500.0]
+    kept = [p for p in line.points if p.cum_dist_m > 500.0]
+    west = [begins.model_copy(update={"lon": begins.lon - d, "cum_dist_m": 0.0}) for d in (3e-3,)]
+    redrawn = line.model_copy(update={"points": joined([*west, begins, *kept])})
+    assert len(still_loose([loose], redrawn, None)[0].jumps) == 2
+
+
+def test_a_jump_that_was_mended_is_not_said() -> None:
+    plan, line, loose = _loose()
+    # The line as it was before, and one jump of the two: what is left is said alone.
+    assert still_loose([loose], _plan().route, None) == []
+    end = loose.jumps[1]
+    half = [p for p in line.points if p.lon == line.points[0].lon or p.cum_dist_m > 700.0]
+    [left] = still_loose([loose], line.model_copy(update={"points": joined(half)}), None)
+    assert [jump.line for jump in left.jumps] == [end.line]
+
+    # Replaced by what the runner drew over the jumps: that is theirs to be told of afresh.
+    ends = loose.jumps[1].line
+    last = next(p.cum_dist_m for p in line.points if p.cum_dist_m > 900 and p.lat >= ends.lat)
+    again, _ = with_chosen(plan, 400.0, last + 100, _beside(_plan().route, 400, 1000, 0.0), "z")
+    assert loose not in again.loose
+
+
+def test_a_jump_along_a_street_is_none() -> None:
+    """Joined by a straight street, it was mended, and the line runs there as it did."""
+    _, line, loose = _loose()
+    first = loose.jumps[0]
+
+    class _Streets:
+        def ways_in_corridor(self, corridor: object) -> Any:
+            street = [(p.lon, p.lat) for p in (first.line, first.stretch)]
+            return gpd.GeoDataFrame({"way_id": [1]}, geometry=[LineString(street)], crs=4326)
+
+    streets: Any = _Streets()
+    [left] = still_loose([loose], line, streets)
+    assert [jump.line for jump in left.jumps] == [loose.jumps[1].line]
+
+
+def test_a_jump_where_the_line_comes_by_again_keeps_its_own_metres() -> None:
+    """The runner was told to replace 443 to 2136 m of a 2 km loop, for a stretch of 5 to 443 m."""
+    side, off = 500.0, 90.0
+    around = [(0.0, 0.0), (0.0, side), (side, side), (side, 0.0), (0.0, 0.0)]
+    square = [(a, b) for a, b in zip(around[:-1], around[1:], strict=True)]
+    north, east = 1 / 111_195, 1 / (111_195 * math.cos(math.radians(37.78)))
+
+    def route(metres: list[tuple[float, float]]) -> Route:
+        places = [(37.78 + y * north, -122.4 + x * east, None) for x, y in metres]
+        return Route(id="square", points=normalize(places))
+
+    steps = [i / 25 for i in range(25)]
+    loop = [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for a, b in square for t in steps]
+    plan = _plan().model_copy(update={"route": route([*loop, (0.0, 0.0)])})
+    # Its way in lies on the last side, which the line comes home along.
+    inside = route([(off, y) for y in range(0, 301, 20)])
+    stored, line = with_chosen(plan, 5.0, 300.0, inside, "x")
+    for _ in range(2):  # As each pass leaves it for the next.
+        stored = stored.model_copy(update={"loose": still_loose(stored.loose, line, None)})
+    [said] = said_of(stored.loose, line)
+    assert "The line jumps 90 m at km 0.00 and 90 m at km 0.4" in said
+    begins, ends = (int(m) for m in re.findall(r"Replace (\d+) to (\d+) m", said)[0])
+    assert (begins, ends) == (5, pytest.approx(485, abs=15))
+
+
+def test_a_jump_on_the_way_home_is_not_looked_for_on_the_way_out() -> None:
+    """Review #136: told to replace 4240 to 4800 m, across the turn, with the jump at 5122."""
+    north, east = 1 / 111_195, 1 / (111_195 * math.cos(math.radians(37.78)))
+
+    def route(metres: list[tuple[float, float]]) -> Route:
+        places = [(37.78 + y * north, -122.4 + x * east, None) for x, y in metres]
+        return Route(id="back", points=normalize(places))
+
+    out = [(0.0, float(y)) for y in range(0, 4001, 20)]
+    plan = _plan().model_copy(update={"route": route([*out, *out[-2::-1]])})
+    # 90 m beside the way home, just past the turn, and then a longer way at the start.
+    beside = route([(90.0, float(y)) for y in range(3800, 3639, -20)])
+    stored, line = with_chosen(plan, 4200.0, 4360.0, beside, "x")
+    stored = stored.model_copy(
+        update={"route": line, "loose": still_loose(stored.loose, line, None)}
+    )
+    round_it = route([(0.0, 500.0), (300.0, 500.0), (300.0, 700.0), (0.0, 700.0)])
+    after, longer = with_chosen(stored, 500.0, 700.0, round_it, "y")
+    grew = longer.length_m - line.length_m
+    ends = 4360.0 + line.length_m - plan.route.length_m
+    assert grew == pytest.approx(600, abs=5)
+
+    def replaces(loose: list[LooseStretch]) -> list[int]:
+        [said] = said_of(still_loose(loose, longer, None), longer)
+        return [int(m) for m in re.findall(r"Replace (\d+) to (\d+) m", said)[0]]
+
+    there = [pytest.approx(4200 + grew, abs=2), pytest.approx(ends + grew, abs=2)]
+    assert replaces(after.loose) == there
+    # And where a round of `repair` made the line longer, which no edit measured.
+    assert replaces(moved(stored.loose, now_at(line, longer))) == there
 
 
 # --- failed checks ----------------------------------------------------------
@@ -170,6 +297,30 @@ def test_a_jump_is_said_for_as_long_as_it_is_that_line() -> None:
 
 def _report(*failed: CheckResult) -> VerifyReport:
     return VerifyReport(results=list(failed))
+
+
+def test_the_terminal_says_that_a_road_of_the_line_is_shut(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`plan` and `repair` printed how long a line was and what they wrote, and nothing of a street
+    on it that is shut (results/121). They write by one function, and the others that leave a plan
+    print its warnings by the same one."""
+    from longrun.agent.loop import LoopOutcome, Scratchpad
+    from longrun.cli.repair import write_outputs
+
+    said = [
+        "This run got longer: 2.0 km.",
+        f"{HEAT_SAID}: no weather was read.",
+        f"{SHUT_SAID} while you are on it: km 0.4, Construction: North 12th Street, by a portal.",
+        f"{CLOSED_SAID} Part of it is closed to people on foot: km 0.0 to 0.3. Why: x.",
+    ]
+    plan = _plan(warnings=said)
+    pad = Scratchpad(plan_id=plan.id, request=plan.request)
+    outcome = LoopOutcome(plan=plan, scratchpad=pad)
+    for out in (tmp_path / "out", None):
+        write_outputs(outcome, out, rounds=0)
+        lines = [x for x in capsys.readouterr().err.splitlines() if x.startswith("warning: ")]
+        assert lines == [f"warning: {said[i]}" for i in (3, 2, 1, 0)]
 
 
 def test_a_failed_check_is_a_warning_by_what_it_is_for_and_where() -> None:
@@ -426,3 +577,61 @@ def test_the_carry_with_water_bought_on_the_way_is_said_where_it_is_much_less() 
     said = "With water bought at the places selling food on the way: about **30 ml**"
     assert said in render_markdown(_plan(results=[resupply(3.0)]))
     assert "With water bought" not in render_markdown(_plan(results=[resupply(None)]))
+
+
+def test_a_crossing_that_failed_is_said_where_it_is_and_not_where_its_segment_begins() -> None:
+    """A crossing at 12.13 km of San Francisco was said to be at 12.0, where its street began, and
+    the checklist called it `s00228`."""
+    flags = [
+        Flag(
+            scorer="crossings",
+            segment_id=segment.id,
+            kind=FlagKind.HARD,
+            tier=Tier.SAFETY,
+            severity=1.0,
+            reason_code="unsignalized_primary_crossing",
+            ground_m=ground,
+        )
+        for segment, ground in ((SEGMENTS[1], ((818.0, 828.0),)), (SEGMENTS[2], ()))
+    ]
+    crossings = ScorerResult(name="crossings", flags=flags)
+    crossings.coverage.append(CoverageEntry(source="nodes", kind="traffic_signals", checked=True))
+    plan = _plan()
+    report = gpx_verify(plan.route, plan.request, SEGMENTS, [crossings])
+    [check] = [each for each in report.results if each.number == 8]
+
+    # The planner reroutes by the id, and a flag stored before flags said has only its segment.
+    assert check.segment_ids == [SEGMENTS[1].id, SEGMENTS[2].id]
+    assert check.at_m == [823.0, SEGMENTS[2].cum_start_m]
+    assert failed_checks(_report(check), SEGMENTS) == [
+        f"Failed check 8, no dangerous crossing: at km 0.8, {SEGMENTS[2].cum_start_m / 1000:.1f}."
+    ]
+    failed = plan.model_copy(update={"verify": _report(check)})
+    for sheet in (render_markdown(failed), render_html(failed)):
+        assert "at km 0.82" in sheet
+        assert SEGMENTS[1].id not in sheet.partition("Verification")[2].partition("##")[0]
+
+
+def test_a_finish_whose_departures_nobody_could_read_is_a_warning() -> None:
+    board = DepartureBoard(
+        stop_key="kcata:1",
+        station="Main at 45th",
+        arrive_at=datetime(2027, 1, 4, 11, 0),
+        checked=False,
+        reason="its services at this stop ended 2026-12-31, before 2027-01-04",
+    )
+
+    def said(board: DepartureBoard, metres: float) -> list[str]:
+        walk = SegmentMeasurement(segment_id=ROUTE_SUMMARY_ID, values={"finish_stop_m": metres})
+        found = ScorerResult(name="transit", departures=[board], measurements=[walk])
+        warnings = explicit_warnings([found], SEGMENTS, CoverageManifest())
+        return [each for each in warnings if each.startswith(NO_BOARD_SAID)]
+
+    assert said(board, 300.0) == [
+        "Departures at the finish could not be read for that day, from Main at 45th, 300 m away: "
+        "its services at this stop ended 2026-12-31, before 2027-01-04. Look them up if you mean "
+        "to go home by bus or train."
+    ]
+    # The sheet has the board of the nearest stop however far it is, and so has this.
+    assert "from Main at 45th, 1.7 km away: " in said(board, 1685.6)[0]
+    assert said(board.model_copy(update={"checked": True}), 300.0) == []

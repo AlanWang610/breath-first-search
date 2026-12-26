@@ -77,6 +77,10 @@ _KC = {
     "northkc": "39.1430,-94.5730",
     "parkville": "39.1899,-94.6822",
     "westwood": "39.0405,-94.6169",
+    # Outside the region until it was widened (ADR 0122).
+    "gardner": "38.8108,-94.9272",
+    "olathe": "38.8839,-94.8189",
+    "liberty": "39.2461,-94.4191",
 }
 _PDX = {
     "psq": "45.5189,-122.6793",
@@ -86,6 +90,21 @@ _PDX = {
     "forest": "45.5400,-122.7300",
     "airport": "45.5870,-122.6060",
     "mttabor": "45.5120,-122.6060",
+    # Outside the region until it was widened (ADR 0122).
+    "hillsboro": "45.5221,-122.9898",
+    "gresham": "45.4979,-122.4330",
+    "oregoncity": "45.3573,-122.6068",
+    "battleground": "45.7810,-122.5330",
+}
+_BOS = {
+    "copley": "42.3499,-71.0790",
+    # Outside the region until it was widened (ADR 0122). Hopkinton is where the marathon starts.
+    "hopkinton": "42.2297,-71.5178",
+    "waltham": "42.3736,-71.2356",
+    "bedford": "42.4849,-71.2770",
+    "concord": "42.4604,-71.3489",
+    "bluehills": "42.2085,-71.0965",
+    "salem": "42.5224,-70.8955",
 }
 
 
@@ -95,6 +114,10 @@ def _kc(*names: str) -> tuple[str, ...]:
 
 def _pdx(*names: str) -> tuple[str, ...]:
     return _at(*(_PDX[name] for name in names))
+
+
+def _bos(*names: str) -> tuple[str, ...]:
+    return _at(*(_BOS[name] for name in names))
 
 
 RUNS: dict[str, Run] = {
@@ -107,6 +130,10 @@ RUNS: dict[str, Run] = {
         100,
         _kc("shawnee", "leawood", "raytown", "indep", "claycomo", "gladstone", "parkville"),
     ),
+    "kc-40-far": Run("kcmetro", 40, _kc("olathe", "northkc")),
+    "kc-60-far": Run("kcmetro", 60, _kc("olathe", "liberty")),
+    "kc-80-far": Run("kcmetro", 80, _kc("gardner", "liberty")),
+    "kc-100-far": Run("kcmetro", 100, _kc("gardner", "indep", "liberty")),
     "kc-20-loop": Run("kcmetro", 20, _loop(_KC["leawood"], 20)),
     "kc-32-loop": Run("kcmetro", 32, _loop(_KC["westwood"], 32)),
     "kc-50-loop": Run("kcmetro", 50, _loop(_KC["westwood"], 50)),
@@ -117,10 +144,23 @@ RUNS: dict[str, Run] = {
     "pdx-50-p2p": Run(
         "pdxvan", 50, _pdx("sellwood", "forest", "stjohns", "vanc", "airport", "mttabor")
     ),
+    "pdx-50-far": Run("pdxvan", 50, _pdx("hillsboro", "gresham")),
+    "pdx-60-far": Run("pdxvan", 60, _pdx("oregoncity", "battleground")),
+    "pdx-80-far": Run("pdxvan", 80, _pdx("hillsboro", "gresham", "vanc")),
+    "pdx-100-far": Run("pdxvan", 100, _pdx("hillsboro", "oregoncity", "gresham", "vanc")),
     "pdx-20-loop": Run("pdxvan", 20, _loop(_PDX["psq"], 20)),
     "pdx-32-loop": Run("pdxvan", 32, _loop(_PDX["psq"], 32)),
     "pdx-50-loop": Run("pdxvan", 50, _loop(_PDX["psq"], 50)),
     "pdx-80-loop": Run("pdxvan", 80, _loop(_PDX["psq"], 80)),
+    "bos-42-p2p": Run("boston", 42, _bos("hopkinton", "copley")),
+    "bos-50-far": Run("boston", 50, _bos("hopkinton", "waltham", "bedford")),
+    "bos-80-far": Run("boston", 80, _bos("hopkinton", "salem")),
+    "bos-100-far": Run("boston", 100, _bos("hopkinton", "bluehills", "copley", "salem")),
+    "bos-20-loop": Run("boston", 20, _loop(_BOS["copley"], 20)),
+    "bos-40-loop": Run("boston", 40, _loop(_BOS["concord"], 40)),
+    "bos-60-loop": Run("boston", 60, _loop(_BOS["waltham"], 60)),
+    "bos-80-loop": Run("boston", 80, _loop(_BOS["waltham"], 80)),
+    "bos-100-loop": Run("boston", 100, _loop(_BOS["copley"], 100)),
     # Scope section 1's own example.
     "bay-80-p2p": Run(
         "bayarea",

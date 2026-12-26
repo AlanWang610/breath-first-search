@@ -465,7 +465,7 @@ def load_frame(
 
     `as_of` is when the frame's file was fetched, if it was read from one (`record_vintage`). A
     source of several files dated by its first would be current with the rest never loaded, so a
-    loader of one says `record=False` and dates the whole when it has it.
+    loader of one says `record=False`, and dates and commits the whole when it has it.
     """
     names = [spec.key, *spec.columns, "geom"]
     types = ["text", *spec.columns.values(), "text"]
@@ -531,7 +531,8 @@ def load_frame(
                 source_url,
                 as_of=as_of,
             )
-    connection.commit()
+    if record:
+        connection.commit()
     return written
 
 
@@ -681,7 +682,9 @@ def load_tiger(
     names one deliberately — passes both. A build finds out from the state boundaries, so it
     gives a function, called when those are loaded.
 
-    The levels are one source and are dated together, when the last of them is in.
+    The levels are one source and are dated together, when the last of them is in. They are
+    committed together too: rows of a load that failed on its last download, or that is not over,
+    would be another map under the old one's name (ADR 0116).
     """
     from pathlib import Path as _Path
 

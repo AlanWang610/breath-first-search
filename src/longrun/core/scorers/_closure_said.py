@@ -7,7 +7,8 @@ so both are said here, of every feed (ADR 0119).
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import re
+from datetime import datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
@@ -29,6 +30,9 @@ _BY_THE_HOUR = timedelta(hours=48)
 
 #: Records from here down are prose somebody read, with its dates in the words.
 _PROSE_TIER = 4
+
+#: A day as Arizona's feed writes it: `9/28/2026 12:00 AM to 5/10/2027 12:00 PM`.
+_DAY = re.compile(r"\b\d{1,2}/\d{1,2}/\d{4}\b")
 
 
 class Teller:
@@ -58,6 +62,8 @@ class Teller:
         """The street a closure is on by the map, or `None` where its own words name one."""
         import shapely
 
+        from longrun.core.geo.around import around
+
         lines, names = self._ways()
         if not names:
             return None
@@ -70,10 +76,10 @@ class Teller:
         if any(_named_in(told, names[i]) for i in near):
             return None
         # Along the works and not only met by them: a cross-street touches them as well.
-        around = works.buffer(_ON_THE_WAY_M)
+        beside = around(works, _ON_THE_WAY_M)
         along: dict[str, float] = {}
         for i in near:
-            along[names[i]] = along.get(names[i], 0.0) + lines[i].intersection(around).length
+            along[names[i]] = along.get(names[i], 0.0) + lines[i].intersection(beside).length
         return max(sorted(along), key=lambda name: along[name], default=None)
 
     def said(self, feature: Feature) -> str:
@@ -83,9 +89,28 @@ class Teller:
             parts.append(f"on {feature.name}")
         elif not feature.name and (road := self._road(feature)):
             parts.append(f"on {road} by the map")
-        if when := self.dates(feature):
+        if (when := self.dates(feature)) and not self._dated(parts[0], feature):
             parts.append(when)
         return ", ".join(parts)
+
+    def _dated(self, told: str, feature: Feature) -> bool:
+        """Whether a feed's own words end with the days it is shut from and to, as Arizona's do."""
+        if feature.start is None or feature.end is None:
+            return False
+        days = {self._local(feature.start), self._local(feature.end)}
+        return {f"{day.month}/{day.day}/{day.year}" for day in days} <= set(_DAY.findall(told))
+
+    def whole_day(self, feature: Feature) -> Feature:
+        """A record as it was meant: one from a midnight to the same midnight is for that day.
+
+        Phoenix's feeds write a closure of one day so. Read as it stands it is over as it begins,
+        and a run on the very day was told nothing.
+        """
+        if feature.start is None or feature.start != feature.end:
+            return feature
+        if self._local(feature.start).time() != time():
+            return feature
+        return feature.model_copy(update={"end": feature.start + timedelta(days=1)})
 
     def dates(self, feature: Feature) -> str:
         """From when to when, on the clock of the place."""
@@ -93,6 +118,8 @@ class Teller:
             return "" if feature.tier >= _PROSE_TIER else "with no dates given"
         start = self._local(feature.start) if feature.start else None
         end = self._local(feature.end) if feature.end else None
+        if start is not None and start.time() == time() and end == start + timedelta(days=1):
+            return f"on {start:%Y-%m-%d}"
         if start is not None and end is not None and end - start < _BY_THE_HOUR:
             return f"{start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M}"
         if end is None:

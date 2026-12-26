@@ -123,6 +123,8 @@ class Looked(NamedTuple):
     said: str | None = None
     #: Whether there was a map of streets to look in, and somewhere on it to look.
     searched: bool = False
+    #: What the map calls it, where that has not the compass point that was asked for.
+    pointless: str | None = None
 
 
 def polygons_for_names(
@@ -147,6 +149,7 @@ def polygons_for_names(
     avoid is worse than one that says it could not honour it.
     """
     from longrun.core.data.geocode import MAX_LOOKUPS_PER_PLAN
+    from longrun.core.data.street_names import folded
 
     areas: list[dict[str, Any]] = []
     notes: list[str] = []
@@ -159,9 +162,12 @@ def polygons_for_names(
 
     for index, name in enumerate(asked):
         id_ = f"avoid-{index}"
-        found, said, searched = street_area(
-            name, ctx, near, area_id=id_, reach_m=reach_m, home=home
-        )
+        if folded(name).strip():
+            found, said, searched, _ = street_area(
+                name, ctx, near, area_id=id_, reach_m=reach_m, home=home
+            )
+        else:
+            found, said, searched = None, "there is no name in it to look up", False
         if found is None and said is not None and reach_m > NAME_SEARCH_M:
             # Too much of it over all that ground. What is nearest the run is worth closing.
             close = street_area(name, ctx, near, area_id=id_, home=home)
@@ -207,13 +213,20 @@ def _read_as(
     what that was read as. So the request is as it was typed, and is looked up afresh for the
     next line (ADR 0117).
     """
+    from longrun.core.data.street_names import telling
     from longrun.core.routing.street_near import meant, nearest
 
+    if not telling(name):
+        return None, (
+            ". The streets could not be searched for it: it has no letter or number that this "
+            "map can be searched by"
+        )
     here = ctx.layers.street_names(ground(near, min(reach_m, NAMES_READ_M)))
-    if (away_m := _off_the_run_m(name, ctx, home or near)) is None and (
-        one := meant(name, here)
-    ) is not None:
-        found = street_area(one.name, ctx, near, area_id=area_id, reach_m=reach_m, home=home)
+    known = _on_the_map(name, ctx, home or near)
+    if known is None and (one := meant(name, here)) is not None:
+        found = street_area(
+            one.name, ctx, near, area_id=area_id, reach_m=reach_m, home=home, read_as=True
+        )
         if found.areas:
             areas = [
                 {**area, "properties": {**area["properties"], "asked": name, "read_as": one.name}}
@@ -224,14 +237,26 @@ def _read_as(
                 if one.letters == 0
                 else "and that is the only name near this run within a letter or two of it"
             )
+            if found.pointless is not None:
+                how += ", but for the direction"
             return _ReadAs(areas, str(found.said)), (
-                f"{READ_AS_SAID}{name!r} was read as {one.name}: no street on this map has the "
-                f"name you gave, {how}."
+                f"{READ_AS_SAID}{name!r} was read as {found.pointless or one.name}: no street on "
+                f"this map has the name you gave, {how}."
             )
+    if known is not None and known.really:
+        where = (
+            "near this run"
+            if known.away_m <= NAME_SEARCH_M
+            else f"{known.away_m / 1000:.0f} km from this run"
+        )
+        return None, (
+            f". The map has it as another name of {known.really}, {where}: a street is avoided by "
+            "the name it has on the map"
+        )
     there = (
-        f". The map has a street of that name {away_m / 1000:.0f} km from this run, and it is "
-        "avoided once the line is drawn again near it"
-        if away_m is not None
+        f". The map has a street of that name {known.away_m / 1000:.0f} km from this run, and it "
+        "is avoided once the line is drawn again near it"
+        if known is not None
         else ""
     )
     like = nearest(name, here)
@@ -240,27 +265,68 @@ def _read_as(
     return None, f"{there}. The nearest names here are {', '.join(like)}"
 
 
-def _off_the_run_m(name: str, ctx: ScorerContext, run: Sequence[LatLon]) -> float | None:
-    """How far from the run's own points the nearest street called `name` is, wherever on the
-    whole map; `None` where no street has the name. By the comparison that closes one."""
+class _OnTheMap(NamedTuple):
+    """A street called what the runner typed, somewhere on the whole map."""
+
+    #: From the run's own points to the nearest of it.
+    away_m: float
+    #: What the map calls it, where what was typed is only another name of it.
+    really: str | None = None
+
+
+def _on_the_map(name: str, ctx: ScorerContext, run: Sequence[LatLon]) -> _OnTheMap | None:
+    """The nearest street called `name` wherever on the whole map it is, by the comparison that
+    closes one; `None` where no street has the name, or had it. Asked once for a plan.
+
+    A street that has the name now comes before one that has it as another: Panos Place is also what
+    Corbin Place is called, and was read as Palos Place.
+    """
+    asked = (name, tuple((p.lat, p.lon) for p in run))
+    if asked not in ctx.names_asked:
+        ctx.names_asked[asked] = _look_on_the_map(name, ctx, run)
+    found: _OnTheMap | None = ctx.names_asked[asked]
+    return found
+
+
+def _look_on_the_map(name: str, ctx: ScorerContext, run: Sequence[LatLon]) -> _OnTheMap | None:
+    import numpy as np
     import shapely
+    from pyproj import CRS
     from shapely.geometry import MultiPoint
 
-    from longrun.core.data.street_names import telling
+    from longrun.core.data.street_names import OTHER_NAMES, telling
     from longrun.core.geo.projections import transformer_to, utm_epsg
-    from longrun.core.routing.street_match import own_rows
+    from longrun.core.routing.street_match import own_rows, shown
 
-    ways = ctx.layers.ways_named(ground(run, MAP_M), telling(name))
+    ways = ctx.layers.ways_named(ground(run, MAP_M), telling(name), others=True)
     shapes = ways.geometry.to_numpy()
-    own = own_rows(name, frame_tags(ways, only=("name", "ref")), shapes).rows
-    if not own.any():
-        return None
-    from pyproj import CRS
-
     to = transformer_to(CRS.from_epsg(utm_epsg(run[0].lat, run[0].lon))).transform
     points = shapely.transform(MultiPoint([(p.lon, p.lat) for p in run]), to, interleaved=False)
-    street = shapely.transform(shapes[own], to, interleaved=False)
-    return float(shapely.distance(street, points).min())
+
+    def away(lines: Any) -> Any:
+        return shapely.distance(shapely.transform(lines, to, interleaved=False), points)
+
+    tags = frame_tags(ways, only=("name", "ref", *OTHER_NAMES))
+    own = own_rows(name, tags, shapes).rows
+    if own.any():
+        return _OnTheMap(float(away(shapes[own]).min()))
+    others = [
+        (row, piece)
+        for row, each in enumerate(tags)
+        for key in OTHER_NAMES
+        for piece in str(each.get(key) or "").split(";")
+    ]
+    rows = np.array([row for row, _ in others], dtype=int)
+    if not len(rows):
+        return None
+    own = own_rows(name, [{"name": piece} for _, piece in others], shapes[rows]).rows
+    if not own.any():
+        return None
+    metres = away(shapes[rows[own]])
+    nearest = int(metres.argmin())
+    called = tags[int(rows[own][nearest])].get("name")
+    really = shown(called) if isinstance(called, str) else "a street with no name of its own"
+    return _OnTheMap(float(metres[nearest]), really)
 
 
 def not_honoured(name: str, policy: RoutingPolicy) -> str | None:
@@ -377,6 +443,7 @@ def street_area(
     area_id: str = "avoid",
     reach_m: float = NAME_SEARCH_M,
     home: Sequence[LatLon] = (),
+    read_as: bool = False,
 ) -> Looked:
     """The street called `name` near the run, closed to running along it - or why it cannot be.
 
@@ -405,10 +472,12 @@ def street_area(
     from longrun.core.geo.projections import transformer_from, transformer_to, utm_epsg
     from longrun.core.geo.segments import corridor_polygon
     from longrun.core.routing.street_block import CORNER_COST, NOT_WALKED, block
-    from longrun.core.routing.street_match import STREET_PAD_M, own_rows, what_it_took
+    from longrun.core.routing.street_match import STREET_PAD_M, own_rows, shown, what_it_took
 
+    if not (words := telling(name)):
+        return Looked(searched=True)  # Nothing to search by, and with that every way answers.
     try:
-        ways = ctx.layers.ways_named(ground(near, reach_m), telling(name))
+        ways = ctx.layers.ways_named(ground(near, reach_m), words)
     except (LayerNotFound, FileNotFoundError, KeyError):
         return Looked()
 
@@ -462,7 +531,8 @@ def street_area(
     for level, (cost, area) in enumerate(sorted(found.partly.items())):
         areas.append(feature(area, f"-partly-{level}", {"multiply_by": round(1 / cost, 4)}))
     said = f"closed to running along it, not to crossing it: {took}"
-    if match.directionless:
+    # Of a name that was read as another, the sentence on that says it, by what was typed.
+    if match.directionless and not read_as:
         said = (
             f"no street near this run is called {name}. The one whose name differs only by the "
             f"direction is {said}"
@@ -474,7 +544,9 @@ def street_area(
             f"no street of that name is within {NAME_SEARCH_M / 1000:g} km of the run's own "
             f"points. The nearest is {away:.0f} km from them, and is {said}"
         )
-    return Looked(areas, said, searched=True)
+    longest = str(match.labels[int(shapely.length(street).argmax())])
+    pointless = shown(longest) if match.directionless else None
+    return Looked(areas, said, searched=True, pointless=pointless)
 
 
 #: On an area that would have been closed and is not: nothing keeps a line off that street.

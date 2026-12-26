@@ -152,13 +152,54 @@ def test_a_city_that_stopped_sending_to_a_shared_feed_is_not_covered_by_it() -> 
     assert county.own_roads and county.reason is None
     assert city.checked and not city.own_roads
     assert city.reason == (
-        "county roads only: its own streets are out of date, last sent to this feed on 2024-09-18"
+        "county roads only: its own streets are not known to be current: last sent to this feed on "
+        "2024-09-18"
     )
     assert _short_of([county, city]) == ["county roads only for Kansas City"]
     # A feed of the city's own beside it still answers for it.
     own = Feed("portal.arcgis.kck", KCK.id, _covers("local"), tier=3)
     (city,) = _ask(Shared({KCK.id: "last sent to this feed on 2024-09-18"}), own, about=(KCK,))
     assert city.own_roads
+
+
+class Old(Feed):
+    def fetch(self, *_: Any) -> AdapterResult:
+        return AdapterResult(stopped="it was last updated on 2026-09-11")
+
+
+def test_a_feed_that_stands_still_clears_nothing_of_anywhere() -> None:
+    state = Old("wzdx.kdot", "tiger:state:20", _covers("state"))
+    kansas, kck = _ask(state)
+    assert kansas.checked and not kansas.own_roads
+    assert kansas.reason == (
+        "only a feed not known to be current: it was last updated on 2026-09-11"
+    )
+    assert _short_of([kansas, kck]) == [
+        "only a feed not known to be current for Kansas and Kansas City"
+    ]
+    # Beside a live one it adds nothing, and the live one's answer stands.
+    city = Feed("portal.arcgis.kck", KCK.id, _covers("local"), tier=3)
+    kansas, kck = _ask(state, city)
+    assert kck.own_roads and not kansas.own_roads
+
+
+def test_a_citys_feed_that_stands_still_does_not_clear_it_beside_a_live_one_of_the_states() -> None:
+    """The live feed answers for the city too, and with state roads only."""
+    city = Old("portal.arcgis.kck", KCK.id, _covers("local"), tier=3)
+    kansas, kck = _ask(STATE, city)
+    assert kansas.own_roads and not kck.own_roads
+    assert kck.reason == (
+        "state roads only: its own streets are not known to be current: it was last updated on "
+        "2026-09-11"
+    )
+    assert _short_of([kansas, kck]) == ["state roads only for Kansas City"]
+
+
+def test_a_feed_that_says_what_it_leaves_out_is_held_to_that_and_not_to_its_envelope() -> None:
+    """The National Park Service's is dated January 2024, and its records are of this month."""
+    parks = Old("wzdx.nps", KCK.id, _covers("local", without="parks that send it nothing"))
+    (answer,) = _ask(parks, about=(KCK,))
+    assert answer.reason == "only some closures (parks that send it nothing)"
 
 
 def test_no_source_here_claims_a_place_its_publisher_does_not_report_on() -> None:
@@ -223,6 +264,27 @@ def test_a_reason_names_bodies_and_tells_two_of_one_name_apart() -> None:
     assert _short_of(_ask(STATE, modot, about=asked)) == [
         "state roads only for Kansas City (Kansas) and Kansas City (Missouri), and the county of "
         "Johnson, and the parks of A park"
+    ]
+
+
+def test_a_park_nobody_names_the_manager_of_is_not_called_by_that() -> None:
+    from longrun.core.models.jurisdiction import UNNAMED_MANAGER
+
+    unnamed = PARK.model_copy(update={"id": "padus:CITY:20", "name": UNNAMED_MANAGER})
+    assert _short_of(_ask(STATE, about=(KANSAS, unnamed))) == [
+        "state roads only for parks in Kansas whose manager is not named"
+    ]
+
+
+def test_a_manager_with_brackets_in_its_name_is_still_a_manager() -> None:
+    department = PARK.model_copy(
+        update={
+            "id": "padus:CNTY:20:department-of-parks-and-recreation-dpr",
+            "name": "Department of Parks and Recreation (DPR)",
+        }
+    )
+    assert _short_of(_ask(STATE, about=(department,))) == [
+        "state roads only for the parks of Department of Parks and Recreation (DPR)"
     ]
 
 

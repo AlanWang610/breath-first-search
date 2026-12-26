@@ -161,14 +161,13 @@ It is filed under the pinned date, because a cache key is the plan's day. So:
 - Both lines answer, `checked: true` at tier 2, and no closure is hard. Check 6 is `skipped`
   all the same: 511 SF Bay has no key here and the city's portal is not recorded, and Caltrans'
   answer is not theirs (ADR 0013, addendum of 2026-12-25; it was `passed` before).
-- **Ten soft `closure_nearby` flags**, nine on `s00008` and one on `s00010`. Every one is
-  an I-80 lane closure on the Bay Bridge, placed as a chord from its San Francisco end to
-  Yerba Buena Island. The route's latitude, 37.7955, crosses those chords at 1.67-2.23
-  km.
-  - The chords cross the route rather than running along it, and a chord is held below
-    the hard-flag line anyway, so none can be hard.
-  - Their windows are 28-31 October 2026, weeks after the pinned 12 September. They flag
-    because `closure_nearby` reports any closure within 60 m whatever its window, and
-    only the hard gate reads the clock.
+- **Not one is flagged**, though ten of its records are within 60 m of the line: I-80 lane
+  closures on the Bay Bridge, each placed as a chord from its San Francisco end to Yerba
+  Buena Island, which the route's latitude crosses at 1.67-2.23 km.
+  - Their windows are 28-31 October 2026, weeks after the pinned 12 September. Works that
+    ended an hour before a run or begin two hours after it are not told of (ADR 0013,
+    addendum of 2026-12-26). Ten of them were soft flags here until then.
+  - A run on one of those days would have them as `closure_nearby` and nothing harder: the
+    chords cross the route rather than running along it.
 
-Re-recording moves these flags. A file read on another day has other closures in it.
+Re-recording can bring flags. A file read on another day has other closures in it.

@@ -36,15 +36,26 @@ three days, over Christmas. Peoria's date was 2025-12-23 and Tempe's 2024-09-18,
 force, and both had been declared covered here because their names were in the list. So `sources` says
 which of a feed's sources is each place's own, and a place counts while that one's date is **at most 14
 days** before the feed was read. After that, or when the source is gone from the list, the line says
-`county roads only: its own streets are out of date, last sent to this feed on 2024-09-18`. The
+`county roads only: its own streets are not known to be current: they were last sent on 2024-09-18`. The
 records are still read, and one in force still counts against the route.
+
+**A date that is missing, that nobody can read, or that is more than a day ahead is not a recent one.** A
+publisher that stops dating a dead source would else be believed for ever.
+
+**A whole feed is held to the same 14 days, by its own `update_date`.** One that stands still answered for
+its state for as long as it was served. It is still read and shown, and its silence clears nowhere: `only a
+feed not known to be current: it was last updated on 2026-09-11`. All 19 feeds that need no key were dated
+that day or the one before.
 
 Fourteen days is several times the longest quiet spell of a publisher that is alive, and a city with
 street works and none begun, changed or ended in a fortnight is rare. The two mistakes are not alike:
-too short skips a check, too long passes one over streets nobody reports on. So it errs short. A feed
-with no date for a source is taken at its word, since the standard makes the date optional. The rule is
-for a town's own streets in a shared feed. A state's feed with one publisher is not held to it, though
-Illinois's gives dates that are months old.
+too short skips a check, too long passes one over streets nobody reports on. So it errs short.
+
+**The dates a state's feed gives its own sources are not looked at.** Washington's two are of 2022 and
+2025, over records changed this month, and Illinois's five are of midnight on a day in January or February.
+They are metadata nobody keeps, and the rule would have dropped two working feeds. Nor is the National Park
+Service's envelope, dated January 2024 over records of the same month they are read: that feed says what it
+leaves out, so it clears nowhere already, and that is the reason given.
 
 **What the payload shows is not enough where it shows something else.** Arizona's feed names Tucson as
 a source, and it was declared for Tucson's streets. It had 14 records under that name, 8 of them begin

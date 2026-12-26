@@ -390,6 +390,21 @@ def test_a_staged_region_answers_for_a_route_wholly_inside_it(tmp_path: Path) ->
     assert staged_terrain(_route((LAT, LON), (10.0, 10.0), (11.0, 10.0)), tmp_path) is None
 
 
+def test_a_folder_not_named_after_its_region_is_passed_over(tmp_path: Path) -> None:
+    """`kcmetro.old105` lay beside `kcmetro` for 13 minutes of a swap, and its box was the
+    smaller, so Kansas City was planned on terrain that had been replaced."""
+    wide = (BOX[0] - 1, BOX[1] - 1, BOX[2] + 1, BOX[3] + 1)
+    _stage(tmp_path, "city", BOX, dem=_degrees(tmp_path / "city" / "dem.tif", 5.0))
+    (tmp_path / "city").rename(tmp_path / "city.old")
+    route = _route((LAT, LON), (LAT + 0.001, LON))
+    assert staged_terrain(route, tmp_path) is None
+
+    _stage(tmp_path, "city", wide, dem=_degrees(tmp_path / "city" / "dem.tif", 6.0))
+    found = staged_terrain(route, tmp_path)
+    assert found is not None and found.bounds == wide
+    assert found.files["dem"] == (tmp_path / "city" / "dem.tif",)
+
+
 def test_a_route_that_slips_past_the_edge_keeps_the_region_it_is_in(tmp_path: Path) -> None:
     """110 km through Kansas City went 700 m past the staged box at its north end, and the
     whole plan had no elevation, no shade and flat pacing (ADR 0090)."""
@@ -520,3 +535,27 @@ def test_lidar_is_painted_over_the_ten_metre_ground(tmp_path: Path) -> None:
     assert (tile.valid == coarse.valid).all()  # a hole in the lidar is not a hole in the ground
     # One ground, seen better: not a fourth source `DSM_CONFIDENCE` has no row for.
     assert [c.layer for c in tile.contributions] == ["dem", "canopy", "buildings"]
+
+
+def test_a_layer_read_from_files_or_a_network_is_known_by_them(tmp_path: Path) -> None:
+    """For the record of a plan, which a replay with other terrain is refused by (ADR 0116)."""
+    tiles = [Path(_degrees(tmp_path / f"{n}.tif", n)) for n in (1.0, 2.0)]
+    far = {"canopy": "https://example.org/canopy.tif"}
+
+    def store(offline: bool = False) -> FileRasterStore:
+        return FileRasterStore(tmp_path / "x", remote=far, offline=offline, staged={"dem": tiles})
+
+    here = store()
+    box = BBox(min_lon=BOX[0], min_lat=BOX[1], max_lon=BOX[2], max_lat=BOX[3])
+    assert here.has_layer("dem") and here.has_layer("canopy") and here.loads.read == {}
+    assert here.read_window("dem", box) is not None and not here.has_layer("lidar")
+    first = here.loads.read["dem"]
+    assert here.loads.read == {"dem": first, "lidar": {}} and len(first) == 2
+    # What is worked out from it and kept stands on it, though no window of it is read.
+    kept = store()
+    assert kept.fingerprint("dem") and kept.loads.read == {"dem": first}
+    _degrees(tiles[1], 3.0)
+    now = store().loads.now("dem")
+    assert now.keys() == first.keys()
+    assert [now[str(tile)] == first[str(tile)] for tile in tiles] == [True, False]
+    assert store().loads.now("canopy") and not store(offline=True).loads.now("canopy")

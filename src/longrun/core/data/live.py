@@ -27,20 +27,23 @@ from __future__ import annotations
 import math
 import socket
 from contextlib import suppress
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from threading import Event, Timer
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.loads import Load, Loads
 from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, GRAPH_SCHEMA, PostGISLayerStore
 from longrun.core.data.timetable import (
+    NIGHT_ENDS,
     StopTimes,
     TimetableSlice,
     _Index,
     _why_partial,
     board,
+    off_clock,
     service_runs,
-    unread_days,
+    stop_unread_days,
 )
 from longrun.core.geo.segments import corridor_polygon
 
@@ -156,6 +159,8 @@ class RegionLayerStore:
         self._budget = budget
         self.source = source or RegionSource(region)
         self._db = PostGISLayerStore(connection, region=region)
+        #: Which load of each layer this plan read, for its record.
+        self.loads = Loads(self._load_of)
         self._pieces: dict[str, list[_Piece]] = {}
         self._areas: dict[str, Any] = {}
         self._present: dict[str, bool] = {}
@@ -173,7 +178,15 @@ class RegionLayerStore:
             self._present[layer] = self.source.ask(
                 lambda: self._db.has_layer(layer) and self._db.vintage(layer) is not None
             )
+            if not self._present[layer]:
+                self.loads.reading(layer)
         return self._present[layer]
+
+    def _load_of(self, layer: str) -> Load:
+        try:
+            return self.source.ask(lambda: self._db.load_of(layer))
+        except LayerNotFound:  # which `RegionSource.lost` says, for the plan and its record
+            return {}
 
     def vintage(self, layer: str) -> str | None:
         try:
@@ -189,10 +202,12 @@ class RegionLayerStore:
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._clip("ways", corridor_polygon(corridor))
 
-    def ways_named(self, corridor: Corridor, words: Sequence[Sequence[str]]) -> GeoDataFrame:
+    def ways_named(
+        self, corridor: Corridor, words: Sequence[Sequence[str]], *, others: bool = False
+    ) -> GeoDataFrame:
         """Asked of the database each time and not held: a few hundred rows of a box that may
         be most of a metro area."""
-        return self._ways().ways_named(corridor, words)
+        return self._ways().ways_named(corridor, words, others=others)
 
     def street_names(self, corridor: Corridor) -> list[str]:
         return self._ways().street_names(corridor)
@@ -203,6 +218,7 @@ class RegionLayerStore:
     def _ways(self) -> PostGISLayerStore:
         if not self.has_layer("ways"):
             raise LayerNotFound(f"region {self.region!r} loaded no 'ways' layer")
+        self.loads.reading("ways")
         return self._db
 
     def points_in_corridor(
@@ -262,6 +278,7 @@ class RegionLayerStore:
         """
         if not self._loaded(layer):
             raise LayerNotFound(f"region {self.region!r} loaded no {layer!r} layer")
+        self.loads.reading(layer)
         area = self._areas.get(layer)
         pieces = self._pieces.setdefault(layer, [])
         if area is not None and area.covers(geometry):
@@ -271,7 +288,7 @@ class RegionLayerStore:
 
         began = 0.0 if self._budget is None else self._budget.elapsed_s
         margin = WAYS_MARGIN_DEG if layer == "ways" else FETCH_MARGIN_DEG
-        wanted = geometry.buffer(margin, quad_segs=2).simplify(AREA_TOLERANCE_DEG)
+        wanted = _ground(geometry, margin)
         fresh = self.source.ask(
             lambda: self._db.fetch(layer, wanted, held=area, scattered=scattered)
         )
@@ -286,6 +303,22 @@ class RegionLayerStore:
         return pieces
 
 
+def _ground(geometry: Any, margin_deg: float) -> Any:
+    """What to fetch for a question: what it asks about, with a margin, drawn coarsely.
+
+    Held to have all of the question in it, because it is then kept as ground that was read: what
+    a buffer left out of a line that doubles back would never have been asked for (ADR 0126).
+    """
+    import shapely
+
+    from longrun.core.geo.around import around
+
+    wanted = around(geometry, margin_deg, quad_segs=2).simplify(AREA_TOLERANCE_DEG)
+    if wanted.covers(geometry):
+        return wanted
+    return shapely.box(*geometry.bounds).buffer(margin_deg)
+
+
 #: The rows of one fetch, and the box they lie in.
 _Piece = tuple["GeoDataFrame", tuple[float, float, float, float]]
 
@@ -297,6 +330,10 @@ def _bounds(frame: GeoDataFrame) -> tuple[float, float, float, float]:
     min_x, min_y, max_x, max_y = (float(v) for v in frame.total_bounds)
     return (min_x, min_y, max_x, max_y)
 
+
+#: By when the last departure of the day before has gone, in every feed read so far: Muni's owls run
+#: to 06:52 of the next morning.
+NIGHT_IS_OVER = time(8)
 
 #: How much more than it was asked `RegionTimetable.leaving` reads, before and after.
 HOURS_SPARE = timedelta(hours=1)
@@ -408,7 +445,7 @@ class RegionTimetable:
     def _read_times(
         self, keys: list[str], start: datetime, end: datetime, utc_offset_hours: float | None
     ) -> dict[str, StopTimes | None]:
-        from longrun.core.data.gtfs import departure_times, feed_calendars
+        from longrun.core.data.gtfs import departure_times, feed_calendars, stop_services
 
         feeds = {key.partition(":")[0] for key in keys}
         if unknown := feeds - set(self._calendars):
@@ -422,11 +459,24 @@ class RegionTimetable:
             for run in service_runs(self._calendars[name], name, start, end)
         ]
         times = departure_times(self._connection, keys, runs)
-        unread = {
-            name: unread_days(feed, start, end, utc_offset_hours)
+        clocks = {
+            name: off_clock(feed, start, end, utc_offset_hours)
             for name, feed in terms.items()
             if feed is not None
         }
+        # A stop with a time by day on each of the dates has a service that reaches them, which is
+        # most stops of a plan by day: what calls at the others is asked. A time before then may be
+        # the last of a service that ended the day before, and an arrival in the small hours asks
+        # after that day too.
+        dates = {start.date() + timedelta(n) for n in range((end.date() - start.date()).days + 1)}
+        if start.time() < NIGHT_ENDS:
+            dates.add(start.date() - timedelta(days=1))
+        quiet = [
+            key
+            for key, leaves in times.items()
+            if dates - {at.date() for at in leaves if at.time() >= NIGHT_IS_OVER}
+        ]
+        calling = stop_services(self._connection, quiet)
         found: dict[str, StopTimes | None] = {}
         for key in keys:
             name = key.partition(":")[0]
@@ -435,8 +485,12 @@ class RegionTimetable:
                 found[key] = None
                 continue
             partial = _why_partial(feed)
+            services = calling.get(key, ())
             found[key] = StopTimes(
-                times[key], unread[name], None if partial is None else partial[1]
+                times[key],
+                stop_unread_days(self._calendars[name], feed, services, start, end),
+                None if partial is None else partial[1],
+                clocks[name],
             )
         return found
 

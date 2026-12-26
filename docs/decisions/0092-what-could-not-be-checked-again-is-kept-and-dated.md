@@ -57,6 +57,24 @@ things, and every rule here is asked of those.
   match, so a second flood warning for another zone is a second warning. What is read off a map
   has no name, and is known by its code and its ground.
 
+**What is kept, joined with what was read again, is what scoring the line afresh would say.** The
+city's closure was kept on 4 m at the corner of a detour while its feed was silent, and the state
+gave the same record for a street before it: two flags, because only flags on one piece of ground
+were joined. A scorer reads a record for the whole line and at the hours of this run, so a second
+publisher's copy answers for the silent one's on all of it. The new flag stands as it is, wherever
+on the line it is, and waits for both.
+
+* A closure and a weather warning are one flag each for the whole line, so
+  one that is met again kilometres later is still one, with two stretches.
+* A trail notice is one by its words, however many pieces of it are met and whoever drew them.
+* The closures given as points near one stretch are one note, by whichever sources. When one of them is quiet
+  and the other gives some of the same points again, the two notes are one with all of the points counted.
+  A point that a detour has come near enough to for a flag of its own is not on the note as well.
+* A gate's rules are one flag at each place the line comes to them. They are joined place by place.
+* Where the copy read now may not fail a route and the silent one's could, the flag stays hard,
+  and says since when. Of two copies in one pass the better placed one is used, not the first.
+* Nothing is dropped for being short. What nobody has read again keeps its last few metres.
+
 **A line may run one street many times.** The new line is paired with the old so that both go
 forward: with a block taken out of the first lap, the rest of it is still the first lap. Matched
 to the nearest pass, it was taken for the last one and what was on it went. Where the new line
@@ -146,4 +164,5 @@ being open is marked with the start it was true for.
 `tests/unit/test_kept_sources.py` tries every combination of silent sources over one edit.
 `tests/unit/test_kept_sequences.py` draws whole histories - feeds going quiet by turns, closures
 opened and lifted, blocks and laps rerouted, added and dropped - and keeps beside each plan, by
-other means, what every source last said of every block.
+other means, what every source last said of every block. `tests/unit/test_kept_afresh.py` scores
+the same line from nothing beside each plan, and asks for each thing as often and where that has it.

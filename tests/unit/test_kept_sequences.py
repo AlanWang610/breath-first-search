@@ -86,8 +86,12 @@ class Run:
 
     block: int
     back: bool
-    ground: int
     off_m: float = 0.0
+
+    @property
+    def ground(self) -> tuple[int, bool, float]:
+        """Where this is. Two laps that change places in one turn leave the line where it was."""
+        return self.block, self.back, self.off_m
 
 
 @dataclass
@@ -102,24 +106,23 @@ class World:
     #: last word. Of the street and not of a time along it: what is on it is there every lap.
     word: dict[tuple[str, str], set[tuple[int, bool]]] = field(default_factory=dict)
     #: Scorer -> the ground its sources have all answered about since it came on the line.
-    seen: dict[str, set[int]] = field(default_factory=dict)
+    seen: dict[str, set[tuple[int, bool, float]]] = field(default_factory=dict)
     story: list[str] = field(default_factory=list)
+    #: The scorers in the order the dice are thrown for them: a set's own changes with every run.
+    order: tuple[str, ...] = ("closures", "crossings", "legality")
     #: How many points a block is drawn with. Another number is the same street.
     points: int = 5
-    _grounds: int = 0
+    #: How many days after the first plan this pass is for.
+    later: int = 0
 
     def __post_init__(self) -> None:
         out = [(b, False) for b in range(BLOCKS)]
         there = [*out, *((b, True) for b in reversed(range(BLOCKS))), *out]
         there = there[: BLOCKS * self.dice.choice((1, 2, 2, 3))]
-        self.runs = [Run(b, back, self._new()) for b, back in there]
+        self.runs = [Run(b, back) for b, back in there]
         for hazard, (_, by) in SHUT.items():
             self.said |= {(source, hazard): self.dice.random() < 0.8 for source in by}
         self.said |= {("map", code): self.dice.random() < 0.8 for _, code in MAPPED}
-
-    def _new(self) -> int:
-        self._grounds += 1
-        return self._grounds
 
     def route(self) -> Route:
         places: list[tuple[float, float]] = []
@@ -140,12 +143,16 @@ class World:
         needs = next(needs for scorer, needs in CHECKS.values() if scorer == name)
         return all(map(self.live, needs))
 
+    @property
+    def over(self) -> bool:
+        """The works are over by then, and a feed that answers says nothing of them to this run."""
+        return self.later == 30
+
     def turn(self) -> set[str]:
         """Something happens. The scorers that are asked about it."""
         dice = self.dice
         for run in dice.sample(self.runs, dice.choice((0, 0, 1, 1, 2, 4))):
             run.off_m = 0.0 if run.off_m else dice.choice((90.0, 150.0)) * (-1 if run.back else 1)
-            run.ground = self._new()
         if dice.random() < 0.2:
             self.lap()
         if dice.random() < 0.15:
@@ -154,8 +161,11 @@ class World:
             if dice.random() < 0.3:
                 self.said[key] = not self.said[key]
         self.up = {source for source in EVERY if dice.random() < 0.6}
-        names = {name for name, _ in CHECKS.values()}
-        asked = names if dice.random() < 0.7 else {n for n in names if dice.random() < 0.5}
+        everyone = dice.random() < 0.7
+        asked = {name for name in self.order if everyone or dice.random() < 0.5}
+        # Another day as often as not, and one after the works are over among them. Thrown last:
+        # `TWICE` are histories, and a throw put before others makes them others.
+        self.later = dice.choice((0, 0, 1, 7, 30))
         self.hear(asked)
         return asked
 
@@ -167,7 +177,7 @@ class World:
         elif len(self.runs) < 4 * BLOCKS:
             back = not self.runs[end].back
             blocks = reversed(range(BLOCKS)) if back else range(BLOCKS)
-            more = [Run(b, back, self._new()) for b in blocks]
+            more = [Run(b, back) for b in blocks]
             self.runs = more + self.runs if end == 0 else self.runs + more
 
     def hear(self, asked: set[str]) -> None:
@@ -183,7 +193,7 @@ class World:
         if "closures" in asked:
             for hazard, (blocks, by) in SHUT.items():
                 for source in filter(self.live, by):
-                    now = self.said[source, hazard]
+                    now = self.said[source, hazard] and not self.over
                     self.word[source, hazard] = where(*blocks) if now else set()
         for (name, code), (block, needs) in MAPPED.items():
             if name in asked and all(self.live(n) for n in needs):
@@ -285,7 +295,11 @@ def _agrees(world: World, plan: Plan, asked: set[str]) -> None:
             there = there or {f.reason_code for f in flags} == {"closure_point_nearby"}
             assert there, f"{hazard} is flagged and the line has left it\n{told}"
             says = {s for f in flags for s in f.sources}
-            taken_back = {s for s in FEEDS if world.live(s) and not world.said.get((s, hazard))}
+            taken_back = {
+                s
+                for s in FEEDS
+                if world.live(s) and (world.over or not world.said.get((s, hazard)))
+            }
             assert says and not (says <= taken_back and "closures" in asked), (
                 f"{hazard} stays up after its own source took it back\n{told}"
             )
@@ -294,10 +308,7 @@ def _agrees(world: World, plan: Plan, asked: set[str]) -> None:
     assert closures is not None
     for hazard, (blocks, by) in SHUT.items():
         flags = [f for f in closures.flags if (f.detail or "").startswith(hazard)]
-        assert len(flags) <= 1 or {f.reason_code for f in flags} == {
-            "closed_to_pedestrians",
-            "closure_nearby",
-        }, f"{hazard} is listed twice\n{told}"
+        assert len(flags) <= 1, f"{hazard} is listed twice\n{told}"
         check(hazard, flags, by, blocks)
     for (name, code), (block, _) in MAPPED.items():
         result = plan.result(name)
@@ -322,11 +333,40 @@ def _agrees(world: World, plan: Plan, asked: set[str]) -> None:
             assert world.seen.get(name, set()) >= on, f"{result} over ground nobody saw\n{told}"
 
 
-@pytest.mark.parametrize("seed", range(60))
+def _shortcut_is_held_to_the_long_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`nothing_kept` spares a pass the carrying over, so `keep` has to agree whenever it does."""
+    shortcut, keep = registry.nothing_kept, registry.keep
+    spared = False
+
+    def asked(*args: Any, **about: Any) -> bool:
+        nonlocal spared
+        spared = shortcut(*args, **about)
+        return False
+
+    def checked(was: ScorerResult, old: ScorerResult, now: ScorerResult, **about: Any) -> Any:
+        alone, out = now.model_dump(), keep(was, old, now, **about)
+        assert not spared or out.model_dump() == alone, f"{now.name} was kept, and not said to be"
+        return out
+
+    monkeypatch.setattr(registry, "nothing_kept", asked)
+    monkeypatch.setattr(registry, "keep", checked)
+
+
+#: The two histories in which the resurfacing was listed twice: kept from the city on four metres
+#: at the corner of a detour, and read again from the state a block before it.
+TWICE = [
+    (55, ("crossings", "legality", "closures")),
+    (55, ("legality", "crossings", "closures")),
+]
+
+
+@pytest.mark.parametrize(
+    ("seed", "order"), [*((seed, World.order) for seed in range(60)), *TWICE], ids=str
+)
 def test_a_plan_says_what_was_last_said_of_every_block_it_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: int, order: tuple[str, ...]
 ) -> None:
-    world = World(random.Random(seed))
+    world = World(random.Random(seed), order=order)
     load = {
         SCORERS["closures"]: real_closures,
         SCORERS["legality"]: world.mapped("legality"),
@@ -336,6 +376,7 @@ def test_a_plan_says_what_was_last_said_of_every_block_it_runs(
         registry, "load_scorer", lambda path: load.get(path, lambda *_: unavailable("x", "none"))
     )
     monkeypatch.setattr(closures_module, "route_jurisdictions", world.scan)
+    _shortcut_is_held_to_the_long_way(monkeypatch)
 
     names = {name for name, _ in CHECKS.values()}
     if world.dice.random() < 0.3:
@@ -345,9 +386,8 @@ def test_a_plan_says_what_was_last_said_of_every_block_it_runs(
     _agrees(world, plan, names)
     for _ in range(5):
         asked = world.turn()
+        day = START + timedelta(days=world.later)
         desk = Desk(tmp_path, *world.feeds())
-        # Another day as often as not, and one after the works are over among them.
-        day = START + timedelta(days=world.dice.choice((0, 0, 1, 7, 30)))
         only = asked or {"surface_profile"}
         plan = desk.again(plan, world.route(), only=only, start_at=day)
         plan = Plan.model_validate_json(plan.model_dump_json())

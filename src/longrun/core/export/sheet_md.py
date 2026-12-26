@@ -24,9 +24,10 @@ from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
-from longrun.core.plan.attempts import tries
+from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short, tries, why_stopped
+from longrun.core.plan.lengths import NOT_A_DETOURS_BUSINESS
 from longrun.core.plan.unverified import unverified_in
-from longrun.core.plan.warnings import closed_first, kept_line
+from longrun.core.plan.warnings import closed_first, in_the_summary, kept_line, offenders_said
 from longrun.core.verify.checks import gap_indices
 
 WORST_N = 5
@@ -69,7 +70,23 @@ def _flag_line(plan: Plan, stretch: Stretch) -> str:
     )
     tried = [each for segment in on for each in attempts_for(plan, segment, flag)]
     tries = [str(at) for at, each in enumerate(plan.attempts, 1) if each in tried]
-    return line + (f" (try {', '.join(tries)}, below)" if tries else "")
+    said = [f"try {', '.join(tries)}, below"] if tries else []
+    said += [CUT_SHORT_SAID] if clock_ended(plan, flag) else []
+    return line + (f" ({'; '.join(said)})" if said else "")
+
+
+def clock_ended(plan: Plan, flag: Flag) -> bool:
+    """Whether a hard flag still stands when the plan's time ran out, and not the ways round it.
+
+    Said beside the flag. The note at the end of the sheet says it of the plan, far below a
+    dangerous crossing (ADR 0117). Of an edited line nothing was tried, so no clock ended that.
+    """
+    return (
+        flag.kind is FlagKind.HARD
+        and flag.scorer not in NOT_A_DETOURS_BUSINESS
+        and plan.route.source != "edited"
+        and cut_short(plan.manifest.degradation)
+    )
 
 
 def old_mark(plan: Plan, flag: Flag) -> str:
@@ -202,7 +219,7 @@ def sections(
         "logistics": _logistics_section(plan),
         "cues": _cue_section(plan),
         "watch": _watch_section(plan),
-        "verify": _verify_section(verify),
+        "verify": _verify_section(verify, plan.segments),
         "warnings": _warnings_section(plan, pacing_caveats),
         "coverage": _coverage_section(plan),
         "manifest": _manifest_section(plan),
@@ -211,10 +228,8 @@ def sections(
 
 
 def _summary_section(plan: Plan, elevation: ElevationProfile | None) -> list[str]:
-    from longrun.core.plan.warnings import closed_to_runners
-
     out = ["## Summary", ""]
-    out += [f"**{line}**\n" for line in closed_to_runners(plan.results, plan.segments)]
+    out += [f"**{line}**\n" for line in in_the_summary(plan)]
     out.append(f"- Distance: {plan.route.length_m / 1000:.1f} km")
     if elevation and elevation.has_elevation:
         out.append(f"- Gain / loss: {elevation.gain_m:.0f} m / {elevation.loss_m:.0f} m")
@@ -328,14 +343,17 @@ def _metrics_section(plan: Plan) -> list[str]:
         "- Length at LTS 3 or worse: " + ("not measured" if fraction is None else f"{fraction:.1%}")
     )
     out.append("- LTS 4 segments: " + ("not measured" if count is None else str(count)))
+    reasons = list(plan.metrics.get("reasons") or [])
     if ratio is None or shortest is None:
-        out.append("- Detour vs shortest legal route: not measured")
+        # A reason that says so itself is the line, rather than a second one under it.
+        if not any(str(reason).startswith("detour ratio not measured") for reason in reasons):
+            out.append("- Detour vs shortest legal route: not measured")
     else:
         out.append(
             f"- Detour vs shortest legal route: {float(ratio):.3f}x "
             f"({float(shortest) / 1000:.2f} km shortest legal)"
         )
-    for reason in plan.metrics.get("reasons") or []:
+    for reason in reasons:
         out.append(f"- {reason}")
     out.append("")
     return out
@@ -588,10 +606,6 @@ def _tried_head(each: Attempt) -> str:
     return f"{where}{why}: {ended}"
 
 
-#: How the loop begins the note it leaves when it stops with stretches still to try.
-_STOPPED = "stopped improving after "
-
-
 def _untried(plan: Plan) -> list[str]:
     """The hard flags no way round was looked for, the gaps no way across was, and what ended
     the looking.
@@ -613,8 +627,8 @@ def _untried(plan: Plan) -> list[str]:
         ("Hard flags with no way round looked for", left),
         ("Gaps in the line with no way across looked for", _untried_gaps(plan)),
     ]
-    ended = next((n for n in plan.manifest.degradation if n.startswith(_STOPPED)), None)
-    why = f": {ended.partition(': ')[2]}" if ended else ""
+    ended = why_stopped(plan.manifest.degradation)
+    why = f": {ended}" if ended else ""
     done = sum(a.outcome == "rerouted" for a in plan.attempts)
     if plan.route.source == "edited":
         # An edit scores the line it is given and tries nothing, so the rounds are not the reason.
@@ -684,7 +698,7 @@ def _trade_offs_section(plan: Plan) -> list[str]:
     return out
 
 
-def _verify_section(verify: VerifyReport | None) -> list[str]:
+def _verify_section(verify: VerifyReport | None, segments: Sequence[Segment]) -> list[str]:
     if verify is None:
         return []
     out = ["## Verification", "", f"{verify.summary()}.", ""]
@@ -694,7 +708,10 @@ def _verify_section(verify: VerifyReport | None) -> list[str]:
         label = "FAILED" if check.status == "failed" else "skipped"
         detail = f" — {check.detail}" if check.detail else ""
         out.append(f"- [{label}] {check.number}. {check.name}{detail}")
-        out.extend(f"  - {offender}" for offender in check.offenders[:WORST_N])
+        found = offenders_said(check, segments)
+        out.extend(f"  - {each}" for each in found[:WORST_N])
+        if len(found) > WORST_N:
+            out.append(f"  - {len(found) - WORST_N} more")
     out.append("")
     return out
 
@@ -1201,7 +1218,7 @@ def _departures_lines(plan: Plan) -> list[str]:
     never the exits themselves; a runner deciding at 32 km wants the station and the train.
     """
     from longrun.core.export.departures import bailout_rows, finish_board, unread
-    from longrun.core.models.transit import line_times
+    from longrun.core.models.transit import bound_for, line_times
 
     out: list[str] = []
     board = finish_board(plan)
@@ -1214,7 +1231,7 @@ def _departures_lines(plan: Plan) -> list[str]:
             for line in board.lines:
                 times = ", ".join(line_times(line))
                 last = f"; last tonight {line.last:%H:%M}" if line.last else ""
-                out.append(f"- {line.route} to {line.headsign}: {times}{last}")
+                out.append(f"- {bound_for(line.route, line.headsign)}: {times}{last}")
         else:
             out.append(f"- {board.summary()}")
         out += [f"- ({note})" for note in board.notes()]
@@ -1253,8 +1270,9 @@ def _urgent_care_line(plan: Plan) -> list[str]:
         return [f"No urgent care was found {within}."]
     others = int(read["medical_count"] or 0) - 1
     more = f"; {others} more {within}" if others > 0 else ""
+    called = "one with no name on the map" if near.label == near.kind else near.label
     return [
-        f"**Nearest urgent care:** {near.label}, {near.offset_m:.0f} m from the route "
+        f"**Nearest urgent care:** {called}, {near.offset_m:.0f} m from the route "
         f"at {near.cum_dist_m / 1000:.1f} km{more}."
     ]
 

@@ -12,6 +12,7 @@ round an area is the contract tier's, and what is under test here is what the co
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,10 +23,10 @@ from typer.testing import CliRunner
 from longrun.cli.main import app
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
-from longrun.core.geo.gpx import densify, gpx_write, normalize
+from longrun.core.geo.gpx import densify, gpx_string, gpx_write, normalize
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import Manifest, Plan, SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest
@@ -545,3 +546,51 @@ def test_a_reroute_offline_with_no_line_kept_is_an_error_in_words(
     assert result.exit_code == 5, said
     assert "error: offline, and this cache has no line drawn for this plan" in said
     assert "Traceback" not in said and "graphhopper.route(" not in said
+
+
+def test_a_jump_is_said_through_every_edit_until_it_is_mended(
+    plan_file: Path, tmp_path: Path
+) -> None:
+    """An edit at the other end of the line took the warning off, and the line still jumped."""
+    fixtures = ("--fixtures", str(tmp_path))
+    stored = str(plan_file)
+    line = _plan(plan_file).route
+
+    def choose(start_m: float, end_m: float, points: list[RoutePoint]) -> None:
+        gpx = tmp_path / "chosen.gpx"
+        gpx.write_text(gpx_string(line.model_copy(update={"points": points})), encoding="utf-8")
+        span = ("--from-m", str(start_m), "--to-m", str(end_m))
+        _run("choose", stored, *span, "--alternative", str(gpx), *fixtures)
+
+    def jumps() -> list[str]:
+        return [text for text in _plan(plan_file).warnings if text.startswith("The line jumps ")]
+
+    alternative = str(_alternative(tmp_path / "alt.gpx"))
+    span = ("--from-m", "800", "--to-m", "1300")
+    _run("choose", stored, *span, "--alternative", alternative, *fixtures)
+    [first] = jumps()
+    on = [p for p in line.points if 200 <= p.cum_dist_m <= 500]
+    choose(on[0].cum_dist_m, on[-1].cum_dist_m, on)
+    assert jumps() == [first]
+    _run("lock", stored, "--from-m", "100", "--to-m", "150")
+    _run("unlock", stored, "--from-m", "0", "--to-m", "5000", "--mine")
+    assert jumps() == [first]
+    refreshed = runner.invoke(app, ["refresh", stored, *fixtures])
+    assert refreshed.exit_code == 0, refreshed.output
+    assert jumps() == [first], "and once"
+
+    # `repair` reads the plan and writes another, whose line is this one with the locks on it.
+    for rounds in (["--score-only"], []):
+        out = tmp_path / f"repaired{len(rounds)}"
+        done = runner.invoke(app, ["repair", stored, "--out", str(out), *rounds, *fixtures])
+        assert done.exit_code == 0, done.output
+        again = _plan(out / "plan.json")
+        assert [text for text in again.warnings if text.startswith("The line jumps ")] == [first]
+        assert len(again.loose) == 1, "for the next pass to look at"
+
+    [loose] = _plan(plan_file).loose
+    ends = re.search(r"Replace (\d+) to (\d+) m", first)
+    assert ends and len(loose.jumps) == 2
+    back = [p for p in line.points if 690 <= p.cum_dist_m <= 1410]
+    choose(700, float(ends[2]) + 100, back)
+    assert jumps() == [] and _plan(plan_file).loose == []

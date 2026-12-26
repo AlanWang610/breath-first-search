@@ -23,15 +23,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, args_hash, peek
-from longrun.core.data.replay import VERSION, Tape
+from longrun.core.data.loads import not_the_same, stands_on
+from longrun.core.data.replay import VERSION, Tape, again, described
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
+from longrun.core.plan.jumps import moved, now_at
 from longrun.core.plan.warnings import closed_first, next_day
-from longrun.core.routing.base import NoRouteError, RouterUnavailable
-from longrun.core.routing.cached import stood_in
+from longrun.core.routing.base import NoRouteError, RouterUnavailable, RoutingError
+from longrun.core.routing.cached import ROUTE_TOOL, stood_in
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.scorers.evidence import unanswered
 from longrun.regions.placing import PART, Match, Named, fit
@@ -40,7 +42,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
     from longrun.core.data.base import Cache
     from longrun.core.models.context import Budget, ScorerContext
-    from longrun.core.models.plan import Plan
+    from longrun.core.models.plan import LooseStretch, Plan
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.preferences.standing import Standing
@@ -308,8 +310,9 @@ def _standing(
     return {k: v for k, v in out.items() if v not in ([], {})}
 
 
-def read_line(path: Path) -> tuple[Route, PlanRequest | None]:
-    """A line to improve: a GPX, or a stored `plan.json` with the request behind it.
+def read_line(path: Path) -> tuple[Route, PlanRequest | None, list[LooseStretch]]:
+    """A line to improve: a GPX, or a stored `plan.json` with the request behind it and where a
+    chosen stretch jumps to its line.
 
     A lock set on a stored plan (`edit lock`, `lock_segment`) had nothing to protect it from:
     no command ever ran the loop on that plan again. `repair plan.json` is that command.
@@ -323,14 +326,14 @@ def read_line(path: Path) -> tuple[Route, PlanRequest | None]:
 
     if path.suffix.lower() != ".json":
         try:
-            return gpx_read(path, route_id=path.stem), None
+            return gpx_read(path, route_id=path.stem), None, []
         except GpxError as exc:
             raise BadRequest(str(exc)) from exc
     try:
         plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise BadRequest(f"{path} is not a stored plan: {exc}") from exc
-    return with_way_ids(plan).route, plan.request
+    return with_way_ids(plan).route, plan.request, plan.loose
 
 
 def read_point(text: str) -> LatLon:
@@ -670,7 +673,10 @@ class Places:
             full, placed[text] = match
             at = f"{placed[text].lat:.5f},{placed[text].lon:.5f}"
             self.report(f"stop {stops[text]!r} -> {full} ({at})")
-            if doubt := choice.doubt(named[text]):
+            used = replace(
+                named[text].by_region[str(choice.region)], label=full, point=placed[text]
+            )
+            if doubt := choice.doubt(named[text], used):
                 self.doubts.append(doubt)
         return [placed[text] for text in texts]
 
@@ -829,6 +835,7 @@ def run_plan(
     alternatives: int = 0,
     sites: CallSites | None = None,
     report: Report = lambda line: None,
+    loose: Sequence[LooseStretch] = (),
 ) -> Ran:
     """Draw (or take) a line, run scope 8.1 on it, and return what came of it.
 
@@ -836,11 +843,13 @@ def run_plan(
     pair, `BudgetExceeded` before the first line was drawn, or `CacheMiss`. Anything short of that
     is a plan with a note on it.
 
-    `over` is the stored plan `route` is scored again in place of (`already_there`).
+    `over` is the stored plan `route` is scored again in place of (`already_there`). `loose` is
+    where `route` jumps to a stretch the runner chose, said for as long as the line still does.
 
     Offline, from a runner's own cache, this is the plan the same request made online: what its
     clock and its refusals decided is followed (`data.replay`). Where that cannot be done the plan
-    fails with a `CacheMiss` that says why, and never comes out as another line (ADR 0116).
+    fails with a `CacheMiss` that says why, and never comes out as another line (ADR 0116). One
+    that failed online fails with what stopped it then.
     """
     from longrun.runtime import is_dated, is_replay
 
@@ -852,6 +861,9 @@ def run_plan(
         tape = None  # until it is known which plan this is
     else:
         tape = Tape()
+    if not loose and route is not None and over is not None:
+        # Its own GPX, handed back without what the plan knows of it.
+        loose = moved(over.loose, now_at(over.route, route))
     given = _Given(rounds, neutral, avoid_high_stress, alternatives, _on_disk(profile, standing))
     try:
         return _run_plan(
@@ -867,7 +879,12 @@ def run_plan(
             sites=sites,
             report=report,
             tape=tape,
+            loose=loose,
         )
+    except (RoutingError, BudgetExceeded) as exc:
+        if tape is not None:
+            _keep_failure(cache, tape, exc, given)
+        raise
     finally:
         cache.tape = budget.tape = None
 
@@ -905,6 +922,7 @@ def _run_plan(
     sites: CallSites | None,
     report: Report,
     tape: Tape | None,
+    loose: Sequence[LooseStretch],
 ) -> Ran:
     from longrun.agent.loop import (
         MAX_ROUNDS,
@@ -941,14 +959,19 @@ def _run_plan(
     own = is_dated(cache, where.root, offline)
     if offline and own:
         tape, why = _plan_to_follow(cache, plan_args, placed, where, given)
+        if tape is not None and (failed := tape["failed"]) is not None:
+            report(f"offline: at {tape.made_at:%Y-%m-%d %H:%M} UTC this plan could not be made")
+            raise again(failed)
         if tape is not None:
             unrouted = tape["unrouted"]
             chosen = None if unrouted is not None else chosen
-        elif route is None:
+        elif route is None or (chosen is not None and _was_drawn(cache, placed)):
             raise _cannot_follow(plan_args, why)
         elif chosen is not None:
-            # The runner's own line is here, and scoring it needs no plan to have been made.
+            # The runner's own line is here, and nobody ever saw a better one made of it.
             chosen, unrouted = None, f"offline, and {why}"
+    elif tape is not None:
+        tape.of = plan_args
     cache.tape = budget.tape = tape
     if unrouted is not None:
         # On the sheet and not only on the terminal: a line nobody tried to improve and one
@@ -1010,6 +1033,9 @@ def _run_plan(
         if tape is not None and tape.following:
             ctx.again_at, ctx.made_at = ctx.made_at, tape.made_at
             ctx.made_on = date_type.fromisoformat(tape["made_on"])
+            # Before the first question: which layer changed says more than which answer that
+            # it led to is not kept.
+            _check_map(tape, ctx, plan_args)
         shared: dict[str, Any] = {
             "start_at": asked.start_at,
             "router": checked,
@@ -1027,12 +1053,13 @@ def _run_plan(
                 max_rounds=rounds,
                 keep_line=route is not None,
                 over=over,
+                loose=loose,
                 **shared,
             )
         except CacheMiss as miss:
             raise _not_kept(miss, cache, placed, where, replay) from miss
         if tape is not None and tape.following:
-            _check_followed(tape, outcome.plan, plan_args, cache)
+            _check_followed(tape, outcome.plan, plan_args, ctx)
         if not offline and router is not None:
             cache.put(MAP_TOOL, args_hash(_map_args(placed)), STATIC_DAY, _map_named(where))
         if outcome.error is not None:
@@ -1106,7 +1133,7 @@ def _run_plan(
                     )
                 others.append(other)
         if tape is not None and tape.following:
-            _check_followed(tape, outcome.plan, plan_args, cache)
+            _check_followed(tape, outcome.plan, plan_args, ctx)
         elif tape is not None and not offline:
             made_at = ctx.made_at or datetime.now(UTC)
             kept = tape.to_keep(
@@ -1115,6 +1142,7 @@ def _run_plan(
                 unrouted=unrouted,
                 judged_by=given.judged_by,
                 came_out=_came_out(outcome.plan),
+                stands_on=stands_on(ctx),
             )
             cache.put(PLAN_TOOL, args_hash(plan_args), STATIC_DAY, kept)
     return Ran(outcome, drawn, others)
@@ -1283,7 +1311,23 @@ def _came_out(plan: Plan) -> dict[str, Any]:
     }
 
 
-def _check_followed(tape: Tape, plan: Plan | None, plan_args: dict[str, Any], cache: Any) -> None:
+def _check_map(tape: Tape, ctx: ScorerContext, plan_args: dict[str, Any]) -> None:
+    """Whether each layer the plan was made from is the one here now, or an error that names it.
+
+    What came out is no proof of it: with half the shops of another load the line, its start and
+    its turns were the same, and six places to drink were gone from the sheet.
+    """
+    if other := not_the_same(tape["stands_on"], ctx):
+        raise _cannot_follow(
+            plan_args,
+            f"the plan of {tape.made_at:%Y-%m-%d %H:%M} UTC was made from map layers that are not "
+            f"the ones on this machine now ({'; '.join(other)})",
+        )
+
+
+def _check_followed(
+    tape: Tape, plan: Plan | None, plan_args: dict[str, Any], ctx: ScorerContext
+) -> None:
     """Whether the plan that was followed is the plan that came out, or an error that says why not.
 
     A line that is nearly the one the runner was given, with nothing to tell them apart, is worse
@@ -1291,36 +1335,57 @@ def _check_followed(tape: Tape, plan: Plan | None, plan_args: dict[str, Any], ca
     """
     if (miss := tape.missing) is not None:
         raise _gone(miss) from miss
+    if tape.renewed:
+        # Whatever came of it: the heat, the closures and the air on the sheet are of the new one.
+        days: dict[str, set[str]] = {}
+        for tool, _, day in tape.renewed:
+            days.setdefault(tool, set()).update({day} - {STATIC_DAY})
+        named = [t + (f" for {' and '.join(sorted(d))}" if d else "") for t, d in days.items()]
+        raise _cannot_follow(
+            plan_args,
+            f"the plan of {tape.made_at:%Y-%m-%d %H:%M} UTC was made with answers that a later "
+            f"plan has renewed since ({', '.join(sorted(named))})",
+        )
+    _check_map(tape, ctx, plan_args)
     if plan is None:
         return
     now, then = _came_out(plan), tape["came_out"]
     other = [name for name, value in now.items() if value != then.get(name)]
     if tape.strayed is None and not other:
         return
-    made_at = tape.made_at
-    newer = sorted(
-        {
-            call.tool
-            for call in cache.calls
-            if call.given is not None
-            and made_at is not None
-            and datetime.fromisoformat(call.given).replace(tzinfo=UTC) > made_at + RENEWED_AFTER
-        }
-    )
-    cause = (
-        f"a later plan has renewed answers it was made with ({', '.join(newer)})"
-        if newer
-        else "the map, the terrain or longrun itself has changed on this machine since"
-    )
     raise _cannot_follow(
         plan_args,
-        f"what it holds no longer makes the plan of {made_at:%Y-%m-%d %H:%M} UTC again "
-        f"(not the same: {', '.join(other) or 'how far it looked'}). Most likely {cause}",
+        f"what it holds no longer makes the plan of {tape.made_at:%Y-%m-%d %H:%M} UTC again "
+        f"(not the same: {', '.join(other) or 'how far it looked'}). Most likely longrun "
+        "itself has changed on this machine since",
     )
 
 
-#: An answer given this long after a plan began was not one of its own: a plan is three minutes.
-RENEWED_AFTER = timedelta(minutes=15)
+def _was_drawn(cache: Any, points: Sequence[LatLon]) -> bool:
+    """Whether a router drew anything for a line through these points with this cache, or may have.
+
+    A plan leaves a note of it (`MAP_TOOL`). A cache with a router's lines in it and no note at all
+    is of a longrun that kept none, or of a plan that was cut off, and cannot say.
+    """
+    if peek(cache, MAP_TOOL, _map_args(points), STATIC_DAY) is not None:
+        return True
+    tools = {tool for tool, _, _ in cache.keys()}
+    return MAP_TOOL not in tools and ROUTE_TOOL in tools
+
+
+def _keep_failure(cache: Any, tape: Tape, exc: Exception, given: _Given) -> None:
+    """What stopped a plan, for the same request offline. A plan it once came to is worth more to
+    a runner than the router being down the next time, and stays."""
+    if tape.following or tape.of is None:
+        return
+    before = peek(cache, PLAN_TOOL, tape.of, STATIC_DAY)
+    if before is not None and before.get("version") == VERSION and "came_out" in before:
+        return
+    now = datetime.now(UTC)
+    kept = tape.to_keep(
+        made_at=now.isoformat(), failed=described(exc), judged_by=given.judged_by, unrouted=None
+    )
+    cache.put(PLAN_TOOL, args_hash(tape.of), STATIC_DAY, kept)
 
 
 def _gone(miss: CacheMiss) -> CacheMiss:
@@ -1407,17 +1472,19 @@ def read_say(
     budget: Budget,
     report: Report,
     settled: list[str] | None = None,
+    region: str | None = None,
 ) -> dict[str, Any]:
     """Scope 8.1 step 1: a sentence becomes `build_request`'s fields.
 
     Everything understood is reported before anything is routed, because a misread sentence
     produces a confident plan for the wrong run, and the runner is the only one who can see
     that it was misread. Anything the sentence said that no field holds is reported as not
-    acted on, never dropped silently. `settled` takes what the sheet should say of the places.
+    acted on, never dropped silently. `settled` takes what the sheet should say of the places,
+    which are looked for in `region` where one was asked for.
     """
     from longrun.agent.sentence import read_sentence
 
-    reading = read_sentence(text, today=today, cache=cache, budget=budget)
+    reading = read_sentence(text, today=today, cache=cache, budget=budget, region=region)
     if reading.intent is None:
         raise BadRequest(f"could not read the sentence: {reading.reason}")
     intent = reading.intent

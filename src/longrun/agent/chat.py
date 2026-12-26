@@ -984,11 +984,11 @@ def _length(points: Sequence[tuple[float, float]]) -> float:
 def _place(text: str, path: Path, settings: ToolSettings) -> LatLon:
     """A via as `lat,lon`, or a name looked up the way a sentence's places are."""
     from longrun.agent.edits import load_plan
-    from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.data.geocode import geocode, to_latlon
     from longrun.core.geo.gpx import haversine_m
     from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon
+    from longrun.runtime import runners_cache
 
     if match := re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*", text):
         return LatLon(lat=float(match.group(1)), lon=float(match.group(2)))
@@ -998,9 +998,7 @@ def _place(text: str, path: Path, settings: ToolSettings) -> LatLon:
             self.cache = cache
             self.budget = Budget()
 
-    with SqliteCache(
-        settings.cache_path or cache_path_from_env(), offline=settings.offline
-    ) as cache:
+    with runners_cache(settings.cache_path, offline=settings.offline, root=settings.root) as cache:
         found = geocode(text, Lookups(cache))
     if not found.places:
         raise CannotDo(f"{text!r} could not be found: {found.reason or 'no match'}.")

@@ -30,13 +30,16 @@ fixture reads them, for the region its route is in (ADR 0090).
 from __future__ import annotations
 
 import os
+from itertools import groupby
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 
 import shapely
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.frames import TAGS_COLUMN
-from longrun.core.data.street_names import sql_folded
+from longrun.core.data.loads import Load, stamp
+from longrun.core.data.street_names import OTHER_NAMES, sql_folded
 from longrun.core.geo.segments import corridor_polygon
 from longrun.core.routing.lts import (
     AADT_CONFLATED_COLUMN,
@@ -113,6 +116,13 @@ _A_LITTLE = 0.05
 #: Layers that share a schema with another source's layer, and the source that is theirs. A
 #: vintage is recorded per schema and source, and buildings are not as old as places.
 LAYER_SOURCES = {"buildings": "overture_buildings", "places": "overture_places"}
+
+#: Schemas whose rows are joined to a layer's own as it is read (`_with_way_inputs`).
+JOINED_SCHEMAS = {"ways": ("hpms", "speed_survey")}
+
+#: Layers loaded by the whole state. Two regions in one state read the same rows, so a load by
+#: either is a load for both: Kansas City and the Ozarks share Missouri's places.
+WHOLE_STATE_LAYERS = frozenset({"boundaries", "cell_coverage"})
 
 #: Column holding OSM tags as `jsonb`, expanded into flat columns on read. Absent on
 #: layers that have no tags (PAD-US units, TIGER boundaries), which is not an error.
@@ -207,10 +217,13 @@ class PostGISLayerStore:
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._intersecting("ways", corridor_polygon(corridor).wkt)
 
-    def ways_named(self, corridor: Corridor, words: Sequence[Sequence[str]]) -> GeoDataFrame:
+    def ways_named(
+        self, corridor: Corridor, words: Sequence[Sequence[str]], *, others: bool = False
+    ) -> GeoDataFrame:
         """The corridor's ways whose name or ref has one of each of `words` in it somewhere."""
         table = self._require_table("ways")
-        said, folds = sql_folded("concat_ws(' ', tags->>'name', tags->>'ref')")
+        keys = ("name", "ref", *(OTHER_NAMES if others else ()))
+        said, folds = sql_folded(f"concat_ws(' ', {', '.join(f"tags->>'{key}'" for key in keys)})")
         # A name is folded once however many words it is held against.
         having = " AND ".join(
             "(" + " OR ".join(["strpos(said, %s) > 0"] * len(either)) + ")" for either in words
@@ -354,7 +367,8 @@ class PostGISLayerStore:
             cur.execute(sql, params)
             rows = cur.fetchall()
 
-        return _to_geodataframe(rows, [*selected, "wkb", *joined], spread=spread)
+        names = [*selected, "wkb", *joined]
+        return _to_geodataframe(_in_one_order(rows, names), names, spread=spread)
 
     def _with_way_inputs(self, sql: str) -> tuple[str, list[str]]:
         """The `ways` query, with the LTS inputs a region build merged beside OSM (M18).
@@ -444,6 +458,48 @@ class PostGISLayerStore:
         national = [str(vintage) for region, _source, vintage in rows if region == ""]
         return national[0] if national else None
 
+    def load_of(self, layer: str) -> Load:
+        """Which load of each of a layer's sources this region reads, or none where it has none.
+
+        A vintage does not say: the same release loaded twice has one, and `loaded_at` is the day
+        a kept file was fetched. The row itself does. Every loader writes it again in the
+        commit that ends the load, and its `xmin` is the number of that transaction. Every
+        database has it, whichever version of longrun loaded it.
+        """
+        table = self._tables.get(layer)
+        if table is None or not self._exists(table):
+            return {}
+        schema, only = table.partition(".")[0], LAYER_SOURCES.get(layer)
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT source, region, vintage, extract(epoch FROM loaded_at), xmin::text "
+                "FROM meta.layer_vintage WHERE (region IN (%s, '') OR %s) AND "
+                "((layer_schema = %s AND (%s::text IS NULL OR source = %s)) "
+                "OR layer_schema = ANY(%s)) ORDER BY source, region",
+                (
+                    self._region or "",
+                    layer in WHOLE_STATE_LAYERS,
+                    schema,
+                    only,
+                    only,
+                    list(JOINED_SCHEMAS.get(layer, ())),
+                ),
+            )
+            found: dict[str, list[Any]] = {}
+            for source, *load in cur.fetchall():
+                found.setdefault(str(source), []).extend(load)
+            if layer == "transit_stops" and self._exists(f"{schema}.feeds"):
+                # A feed two regions share is loaded for both by either.
+                cur.execute(
+                    "SELECT 'gtfs_' || feed, extract(epoch FROM loaded_at) "
+                    f"FROM {schema}.feeds "
+                    "WHERE 'gtfs_' || feed = ANY(%s)",
+                    (list(found),),
+                )
+                for source, loaded_at in cur.fetchall():
+                    found[source].append(loaded_at)
+        return {source: stamp(*load) for source, load in found.items()}
+
     def source_vintage(self, layer: str, source: str) -> str | None:
         """One source's vintage within a layer's schema, whichever region loaded it.
 
@@ -465,6 +521,22 @@ class PostGISLayerStore:
 
     def set_vintage(self, layer: str, vintage: str) -> None:
         self._vintages[layer] = vintage
+
+
+def _in_one_order(rows: list[Any], names: Sequence[str]) -> list[Any]:
+    """The rows by their way, or else by their shape, whichever order the server found them in.
+
+    It has none of its own: four times the same question of Portland's ways came back in four
+    orders. Whatever a scorer settles by the first of two that are equal, as what to call a road
+    with two carriageways of two names, was another thing on the next run of the same plan.
+    """
+    key = itemgetter(names.index("way_id" if "way_id" in names else "wkb"))
+    out: list[Any] = []
+    for _, same in groupby(sorted(rows, key=key), key):
+        # Two buildings on one outline, or two nodes in one place: by all they say.
+        alike = list(same)
+        out += alike if len(alike) == 1 else sorted(alike, key=repr)
+    return out
 
 
 def _to_geodataframe(rows: list[Any], columns: list[str], *, spread: bool = True) -> GeoDataFrame:

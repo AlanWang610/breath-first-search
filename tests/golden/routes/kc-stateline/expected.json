@@ -495,17 +495,17 @@
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
       "No recorded effort to compare against 3 km; projected times are a guess.",
-      "ETAs include 40 s standing, from 3 signal(s) and gate(s) on the line, at an assumed 20 s a signal (a 90 s cycle) and 10 s a gate."
+      "ETAs include 30 s standing, from 2 signal(s) and gate(s) on the line, at an assumed 20 s a signal (a 90 s cycle) and 10 s a gate."
     ],
     "pacing_provenance": "population",
     "rounds": null,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "8df76197b72190d619a1c6e25336675be31db79dc963cba081b90d242185c568",
+  "measurements_sha256": "45306cfe451fe7b1bae15774b5432dded404b51c16128627cb1e651bc7052cbf",
   "pacing": {
-    "duration_s": 1170.3,
-    "finish": "2026-09-15T08:19:30"
+    "duration_s": 1160.3,
+    "finish": "2026-09-15T08:19:20"
   },
   "residual_flags": [
     {
@@ -759,7 +759,7 @@
       "summary": {
         "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 23.006,
+        "max_wbgt_c": 23.005,
         "mean_wbgt_c": 22.854,
         "segments_above_soft": 0,
         "soft_threshold_c": 26.0
@@ -843,7 +843,7 @@
         "carry_capacity_ml": 500.0,
         "max_dry_gap_min": 10.502,
         "max_food_gap_min": 5.88,
-        "max_toilet_gap_min": 19.505,
+        "max_toilet_gap_min": 19.339,
         "refills_needed": 0,
         "services_with_unreadable_hours": 0,
         "suggested_carry_ml": 105.022,
@@ -946,10 +946,10 @@
       "mean_confidence": 1.0,
       "measured_segments": 55,
       "summary": {
-        "gates": 2,
-        "signals": 2,
-        "stops": 4,
-        "stops_per_km": 1.252,
+        "gates": 1,
+        "signals": 1,
+        "stops": 2,
+        "stops_per_km": 0.626,
         "stops_tolerance": 3.0
       },
       "waypoints": {},
@@ -963,9 +963,9 @@
       "mean_confidence": 0.5,
       "measured_segments": 55,
       "summary": {
-        "energy_j_m2": 38247.48,
+        "energy_j_m2": 37842.885,
         "mean_sky_view_factor": 0.996,
-        "peak_irradiance_w_m2": 40.59,
+        "peak_irradiance_w_m2": 40.454,
         "raycast_rung": "full",
         "shaded_fraction": 0.0,
         "surface": "shade measured from dem; buildings and canopy unavailable",

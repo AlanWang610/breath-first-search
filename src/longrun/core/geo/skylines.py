@@ -94,6 +94,9 @@ def source_key(
             if vintage is None:
                 return None
             parts[layer] = vintage
+            # Kept skylines stand on the buildings, though nobody reads them again.
+            if (loads := getattr(ctx.layers, "loads", None)) is not None:
+                loads.reading(layer)
         elif ctx.rasters.has_layer(layer):
             named = fingerprint(layer)
             if named is None:

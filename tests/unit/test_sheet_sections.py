@@ -14,7 +14,7 @@ import pytest
 from longrun.core.export.sheet_html import render_html
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.dem import ElevationProfile
-from longrun.core.models.context import Budget
+from longrun.core.models.context import DEADLINE_REASON, Budget
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
 from longrun.core.models.measurement import (
@@ -34,12 +34,18 @@ from longrun.core.models.plan import (
     delta_lines,
 )
 from longrun.core.models.request import PlanRequest
+from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.pipeline import record_spend
 from longrun.core.plan.warnings import (
+    CHECK_SAID,
     CLOSED_SAID,
+    HEAT_SAID,
+    OFFLINE_SAID,
+    SHUT_SAID,
     closed_first,
     closed_to_runners,
     explicit_warnings,
+    with_failed_checks,
 )
 
 START = datetime(2026, 3, 15, 7, 30)
@@ -166,12 +172,13 @@ def test_heat_nobody_read_is_said_before_the_flags_and_among_the_warnings(
         [heat, _surface("no", "no", "no", "no")], SEGMENTS, CoverageManifest()
     )
     plan = _plan(results=[heat], warnings=warnings)
-    for sheet in (render_markdown(plan), render_html(plan)):
+    for sheet, times in ((render_markdown(plan), 3), (render_html(plan), 2)):
         flags = sheet.partition("Flagged segments")[2]
         if said is None:
             assert "HEAT WAS NOT CHECKED" not in sheet
         else:
-            assert said in flags[:200] and sheet.count("HEAT WAS NOT CHECKED") == 2
+            # Before the flags, under Warnings, and on the printed sheet above the distance.
+            assert said in flags[:200] and sheet.count("HEAT WAS NOT CHECKED") == times
             assert "unknown, not cool" in flags and "no hours then" in flags
             assert "some hours calm" not in " ".join(warnings), "a reading is made without wind"
     assert len(warnings) == (0 if said is None else 1)
@@ -212,6 +219,63 @@ def test_a_line_on_ground_nobody_may_run_on_says_so_before_anything_else() -> No
     assert with_more.warnings[0] == first
     listed = render_markdown(with_more, pacing_caveats=[caveat]).partition("## Warnings")[2]
     assert listed.index(first) < listed.index(caveat) < listed.index("This run got longer")
+
+
+def _summary(plan: Plan) -> str:
+    return render_markdown(plan).partition("## Summary")[2].partition("\n## ")[0]
+
+
+def test_what_comes_before_other_warnings_is_above_the_distance_too() -> None:
+    """MADE OFFLINE was on line 492 of the sheet, below the turns."""
+    motorway = Flag(
+        scorer="legality",
+        segment_id="s00001",
+        kind=FlagKind.HARD,
+        tier=Tier.SAFETY,
+        severity=1.0,
+        reason_code="motorway",
+        detail="motorway",
+    )
+    results = [ScorerResult(name="legality", flags=[motorway])]
+    [closed] = closed_to_runners(results, SEGMENTS)
+    long = f"{SHUT_SAID} while you are on it: km 1.0, {'Construction of a bridge, ' * 20}shut."
+    whole = [
+        f"{OFFLINE_SAID} from before.",
+        closed,
+        long,
+        f"{HEAT_SAID}: no weather was read.",
+        f"{CHECK_SAID}7, the distance asked for: 2 km short.",
+        f"{CHECK_SAID}8, no dangerous crossing: at km 1.2.",
+    ]
+    # Whatever order a stored plan has them in, and beside whatever else.
+    mixed = ["Sidewalk data is missing.", *whole[3:], *whole[:3]]
+    plan = _plan(results=results, warnings=mixed)
+    above = _summary(plan)
+    at = [above.index(line[:60]) for line in whole]
+    assert at == sorted(at) and at[-1] < above.index("- Distance:")
+    assert all(line in above for line in whole if line != long)
+    assert "Sidewalk" not in above and long not in above
+    bold = [line for line in above.splitlines() if line.startswith("**")]
+    assert len(bold) == len(whole) and all(line.endswith("**") for line in bold)
+    cut = bold[2].strip("*")
+    assert cut.endswith(" … (in full under Warnings, below)") and len(cut) <= 200
+    assert long in render_markdown(plan).partition("## Warnings")[2]
+
+    # The page has its Warnings right under the distance: only closed ground is above it.
+    page = render_html(plan)
+    top = page.partition("<h1>")[2].partition("<h2>")[0]
+    assert closed in top and not any(line[:60] in top for line in whole if line != closed)
+    assert page.partition("</h2>")[0].endswith("<h2>Warnings")
+    listed = page.partition("<h2>Warnings</h2>")[2].partition("<h2>")[0]
+    assert [listed.index(line[:60]) for line in whole] == sorted(
+        listed.index(line[:60]) for line in whole
+    )
+
+
+def test_a_plan_with_nothing_of_that_sort_has_the_summary_it_had() -> None:
+    plain, warned = _plan(), _plan(warnings=["Sidewalk data is missing.", "Checks not made: 2."])
+    assert _summary(plain) == _summary(warned)
+    assert _summary(plain).startswith("\n\n- Distance: 2.0 km\n")
 
 
 _CLOSED = f"{CLOSED_SAID} Part of it is closed to people on foot: "
@@ -374,6 +438,43 @@ def test_a_hard_flag_nothing_was_tried_for_is_named_with_what_ended_the_looking(
     assert "no way round" not in near
     unstopped = plan.model_copy(update={"manifest": Manifest()})
     assert f"{said}." in render_markdown(unstopped)
+    # Beside the flag as well, and not of a soft one, nor where something else ended it.
+    hard, soft = FlagKind.HARD, FlagKind.SOFT
+    flags = [flag("s00001", hard), flag("s00002", soft), flag("s00003", hard)]
+    asked = plan.model_copy(
+        update={
+            "results": [ScorerResult(name="crossings", flags=flags)],
+            "verify": VerifyReport(
+                results=[
+                    CheckResult(
+                        number=8, name="crossings", status="failed", offenders=["s00001", "s00003"]
+                    )
+                ]
+            ),
+        }
+    )
+    cut = "the search for a way round was cut short by the clock"
+    lines = [x for x in render_markdown(asked).splitlines() if "unsignalized" in x]
+    assert not any("cut short" in x for x in lines if "[soft" in x)
+    assert [x.partition("severity 1.00")[2] for x in lines if "[HARD" in x] == [
+        f" (try 1, below; {cut})",
+        f" ({cut})",
+    ]
+    assert render_html(asked).count(f"({cut})") == 2
+    (check,) = with_failed_checks(asked).warnings
+    assert check == f"Failed check 8, no dangerous crossing: at km 0.5, 1.5. T{cut[1:]}."
+    calls = stopped.replace("the time left would not score another candidate", "200 calls used")
+    for other in (Manifest(), Manifest(degradation=[calls])):
+        uncut = asked.model_copy(update={"manifest": other})
+        sheets = (render_markdown(uncut), render_html(uncut), *with_failed_checks(uncut).warnings)
+        assert not any("cut short" in each for each in sheets)
+    ended = stopped.replace(
+        "the time left would not score another candidate", f"{DEADLINE_REASON} (180 s)"
+    )
+    late = asked.model_copy(update={"manifest": Manifest(degradation=[ended])})
+    assert render_markdown(late).count(cut) == 2
+    edited = asked.route.model_copy(update={"source": "edited"})
+    assert cut not in render_markdown(asked.model_copy(update={"route": edited}))
     scored_only = plan.model_copy(
         update={"attempts": [], "request": PlanRequest(mode="repair", date=date(2026, 3, 15))}
     )

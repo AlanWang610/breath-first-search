@@ -474,8 +474,14 @@ def run_scorers(
     # Every answer of the plan so far, and not one scorer's: adapters are asked once for all.
     given = given_when(ctx)
     for result in results:
-        for entry in said.get(result.name, result.coverage):
-            ctx.coverage.record(dated(entry, given) if result.name in said else entry)
+        mine = said.get(result.name)
+        if mine is not None and given:
+            # On the result as well, which a later refresh may bring along as it is. What was kept
+            # of an earlier pass is not in `mine`, and has that pass's date or none.
+            result.coverage = [dated(e, given) if e in mine else e for e in result.coverage]
+            mine = [dated(entry, given) for entry in mine]
+        for entry in result.coverage if mine is None else mine:
+            ctx.coverage.record(entry)
     return results
 
 

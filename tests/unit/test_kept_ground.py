@@ -247,6 +247,132 @@ def test_a_record_two_feeds_publish_waits_for_each_of_them(tmp_path: Path, quiet
     assert _six(desk.again(plan)) == "passed"
 
 
+def _one_side_each(desk: Desk, city: Feed, state: Feed) -> Plan:
+    """The street is shut from 100 to 1300 m. The city was quiet while the line went round all of
+    it but the last 100 m, and still is; the state answers for a line back on the first 400 m."""
+    plan = desk.first(_route(_along(0, 1600)))
+    city.up = state.up = False
+    plan = desk.again(plan, _round(plan, 50, 1200))
+    state.up = True
+    return desk.again(plan, _route(_along(0, 500) + _along(500, 1280, 150.0) + _along(1280, 1600)))
+
+
+def test_a_record_kept_on_one_side_of_a_detour_and_read_again_on_the_other_is_one(
+    tmp_path: Path,
+) -> None:
+    shut = _shut((100, 0), (1300, 0))
+    city, state = Feed("city.sf", SF, [shut]), Feed("wzdx.state", CA, [shut])
+    desk = Desk(tmp_path, city, state)
+    plan = _one_side_each(desk, city, state)
+    (flag,) = _flags(plan)
+    assert set(flag.sources) == {"city.sf", "wzdx.state"} and flag.measured_for is None
+    city.up = True
+    (afresh,) = _flags(desk.first(plan.route))
+    assert flag.ground_m == afresh.ground_m and flag.reason_code == afresh.reason_code
+    # It is the city's word still when the state takes its own back.
+    city.up, state.records = False, []
+    (flag,) = _flags(desk.again(plan))
+    assert flag.sources == ("city.sf",) and _six(desk.again(plan)) == "failed"
+    city.up, city.records = True, []
+    assert _flags(desk.again(plan)) == []
+
+
+def test_a_closure_only_the_silent_city_may_fail_a_route_with_still_does(tmp_path: Path) -> None:
+    """An aggregator says the same with less behind it. Its answer is not a reason to run there."""
+    shut = _shut((100, 0), (1300, 0))
+    city = Feed("city.sf", SF, [shut])
+    state = Feed("wzdx.state", CA, [shut.model_copy(update={"tier": 3, "confidence": 0.6})])
+    plan = Desk(tmp_path, city, state).first(_route(_along(0, 1600)))
+    (flag,) = _flags(plan)
+    assert flag.reason_code == "closed_to_pedestrians", "whichever of them was asked first"
+    city.up = False
+    after = Desk(tmp_path, city, state).again(plan)
+    (flag,) = _flags(after)
+    assert flag.reason_code == "closed_to_pedestrians" and flag.measured_for == START
+    assert _six(after) == "failed"
+
+
+def test_points_near_one_stretch_are_one_note_whoever_gave_them(tmp_path: Path) -> None:
+    """The city's sewer was on its own note and on the one kept from when the state gave a culvert
+    beside it. A first scoring has one note for them all."""
+    sewer, culvert, gas, paving = (
+        _shut(at, detail=detail)
+        for at, detail in (
+            ((500, 100), "sewer"),
+            ((520, 90), "culvert"),
+            ((540, 110), "gas main"),
+            ((560, 120), "paving"),
+        )
+    )
+    city = Feed("city.sf", SF, [sewer, gas])
+    state = Feed("wzdx.state", CA, [sewer, culvert])
+    desk = Desk(tmp_path, city, state)
+    (first,) = _flags(plan := desk.first(_route(_along(0, 1600))))
+    for quiet in (city, state):
+        quiet.up = False
+        (flag,) = _flags(desk.again(plan))
+        assert (flag.detail, flag.about, flag.ground_m) == (
+            first.detail,
+            first.about,
+            first.ground_m,
+        )
+        assert set(flag.sources) == {"city.sf", "wzdx.state"} and flag.measured_for == START
+        quiet.up = True
+    # Another since then: neither note has all four.
+    city.up, state.records = False, [sewer, culvert, paving]
+    (flag,) = _flags(plan := desk.again(plan))
+    assert "culvert" in (flag.detail or "") and "; 3 more like it" in (flag.detail or "")
+    # The state has taken all of its own back, and the city is still not heard.
+    state.records = []
+    (flag,) = _flags(plan := desk.again(plan))
+    assert flag.sources == ("city.sf",)
+    city.up = True
+    (flag,) = _flags(desk.again(plan))
+    assert "sewer" in (flag.detail or "") and "; 1 more like it" in (flag.detail or "")
+
+
+def test_a_point_a_detour_comes_close_to_is_not_told_of_twice(tmp_path: Path) -> None:
+    """It has a flag of its own then. The note kept for the silent city went on naming it, as the
+    city's, and the city's own point was named nowhere."""
+    culvert = _shut((440, 110), detail="culvert")
+    past_it = _route(_along(0, 400) + _along(400, 700, 150.0) + _along(700, 1600))
+    for off, named in ((-90, "sewer"), (-130, "culvert")):
+        sewer = _shut((390, off), detail="sewer")
+        city, state = Feed("city.sf", SF, [sewer]), Feed("wzdx.state", CA, [culvert])
+        desk = Desk(tmp_path, city, state)
+        (note,) = _flags(plan := desk.first(_route(_along(0, 1600))))
+        assert (note.detail or "").startswith(named) and "; 1 more like it" in (note.detail or "")
+        # The detour is near enough to the state's point for a flag of its own.
+        city.up = False
+        own, kept = sorted(_flags(desk.again(plan, past_it)), key=lambda f: f.reason_code)
+        assert (own.about, own.reason_code) == (culvert.identity, "closure_nearby")
+        assert (kept.about, kept.reason_code) == (sewer.identity, "closure_point_nearby")
+        assert kept.sources == ("city.sf",) and "more like it" not in (kept.detail or "")
+        told = "sewer" if named == "sewer" else "another closure"
+        assert (kept.detail or "").startswith(told)
+
+
+def test_points_the_new_answer_has_all_of_are_the_new_note(tmp_path: Path) -> None:
+    sewer, culvert = _shut((500, 100), detail="sewer"), _shut((520, 90), detail="culvert")
+    city, state = Feed("city.sf", SF, [sewer]), Feed("wzdx.state", CA, [])
+    desk = Desk(tmp_path, city, state)
+    plan = desk.first(_route(_along(0, 1600)))
+    city.up, state.records = False, [sewer, culvert]
+    (flag,) = _flags(desk.again(plan))
+    assert "culvert" in (flag.detail or "") and "; 1 more like it" in (flag.detail or "")
+    assert set(flag.sources) == {"city.sf", "wzdx.state"} and flag.measured_for is None
+
+
+def test_two_closures_on_one_street_are_two_however_alike(tmp_path: Path) -> None:
+    """The city's is kept and the state's is another record, a kilometre on."""
+    city = Feed("city.sf", SF, [_shut((100, 0), (300, 0))])
+    state = Feed("wzdx.state", CA, [_shut((1100, 0), (1300, 0))])
+    desk = Desk(tmp_path, city, state)
+    plan = desk.first(_route(_along(0, 1600)))
+    city.up = False
+    assert len(_flags(desk.again(plan))) == 2
+
+
 def test_a_route_wholly_inside_a_closed_area_is_flagged_for_all_of_it(tmp_path: Path) -> None:
     ring = [(-900, -900), (2500, -900), (2500, 900), (-900, 900), (-900, -900)]
     area = {"type": "Polygon", "coordinates": [[_lonlat(*p) for p in ring]]}

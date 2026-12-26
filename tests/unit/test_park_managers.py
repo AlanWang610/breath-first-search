@@ -21,7 +21,7 @@ from longrun.adapters.extraction.pages import default_book
 from longrun.adapters.extraction.seam import ExtractionRequest
 from longrun.adapters.registry import AdapterRegistry
 from longrun.core.data.cache import SqliteCache
-from longrun.core.data.jurisdictions import _from_frames, from_padus_row, parks_met
+from longrun.core.data.jurisdictions import ParkRow, _from_frames, from_padus_row, parks_met
 from longrun.core.models.context import Budget
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
@@ -281,6 +281,28 @@ def test_the_park_a_run_ends_in_is_named_first_and_one_beside_the_line_is_kept_a
     assert (merriam.entered, merriam.beside) == ((), ("Elsewhere",))
 
 
+@pytest.mark.parametrize(
+    ("named", "said"),
+    [
+        ("Shawnee Mission Park", "Shawnee Mission Park"),
+        ("Local Government 6", "a park with no name"),
+        ("Unknown Park", "a park with no name"),
+        ("Unnamed Site - Fremont, City of", "a park with no name"),
+        ("unnamed", "a park with no name"),
+        ("Public Privately-owned open space or common area", "a private open space"),
+        ("King City Condo Owners Privately-owned natural area", "a private open space"),
+        # A number does not make a name nobody's, nor does a word that is in one of those.
+        ("Pocket Park No. 15", "Pocket Park No. 15"),
+        ("Local Government Plaza", "Local Government Plaza"),
+        ("Unknown Soldier Park", "Unknown Soldier Park"),
+    ],
+)
+def test_a_park_nobody_named_is_not_called_by_its_row_in_the_table(named: str, said: str) -> None:
+    met = parks_met(_line(), [ParkRow(box(-94.71, 38.99, -94.69, 39.01), "padus:CITY:20", named)])
+    [parks] = met.values()
+    assert (parks.entered or parks.beside) == (said,)
+
+
 def test_parks_in_no_known_state_are_one_class_and_carry_no_managers_name() -> None:
     """One id for the whole country's, so a name would be one manager's said of them all."""
     parks = _parks(
@@ -397,6 +419,15 @@ def test_one_warning_says_what_nobody_checked_of_the_same_ground() -> None:
     assert said == [
         "Nobody checked trail conditions or opening hours in Shawnee Park and Lenexa Park. "
         "Coverage says why."
+    ]
+    # A state is asked about closures and not about trails: its towns are said apart, and the
+    # parks silent about all three are read out once.
+    shut = [e.model_copy(update={"source": "closures", "kind": "closures"}) for e in asked]
+    town = shut[0].model_copy(update={"jurisdiction": "Gresham (4131250)", "parks": ()})
+    assert _jurisdictions(CoverageManifest(entries=[*shut, town, *asked, *hours]), []) == [
+        "Nobody checked road and path closures, trail conditions or opening hours in Shawnee "
+        "Park and Lenexa Park. Coverage says why.",
+        "Nobody checked road and path closures in Gresham. Coverage says why.",
     ]
     # Where they differ, each is said of its own ground.
     assert len(_jurisdictions(CoverageManifest(entries=[*asked, hours[0]]), [])) == 2

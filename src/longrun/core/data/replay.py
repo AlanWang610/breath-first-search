@@ -7,23 +7,27 @@ answers alone, a plan had all the time there is and drew another line, with noth
 
 So a plan made online keeps a `Tape` beside its answers. The same request offline follows it: each
 decision is the one that was made, each refusal is raised again where it was met, and an answer
-that is no longer there is `missing` and stops the plan.
+that is no longer there is `missing` and stops the plan. So does one that is `renewed`: another
+plan asked the same question since, and what is kept is no longer what this one was told.
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+import json
+import re
 import threading
 from collections import defaultdict
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.cache import CacheMiss
 
 #: Changed when what a tape means does. One of another version is not followed.
-VERSION = 1
+VERSION = 3
 
 #: The key an answer is kept under: the tool, the hash of what was asked, and the day.
 Key = tuple[str, str, str]
@@ -33,21 +37,77 @@ Key = tuple[str, str, str]
 _OURS = ("longrun.", "httpx")
 
 
+def _short(text: str) -> str:
+    """Enough of a hash to tell a few hundred answers apart, and little to keep of each."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+#: What a service writes on an answer about the writing of it: how long it took, and the moment it
+#: was sent. A real time of issue is not among them (`updateTime` of an NWS grid, `data_time_stamp`
+#: of the sensors), nor is a record's own date.
+_OF_THE_SENDING = {
+    "open_meteo.forecast": "generationtime_ms",
+    "open_meteo.air_quality": "generationtime_ms",
+    "purpleair.sensors": "time_stamp",
+}
+
+#: Where a work zone feed has its own date and those of its publishers. Arizona's, Maricopa's and
+#: Missouri's are of the second they were asked, over records that are the same.
+_ENVELOPE = re.compile(r'"(?:road_event_)?feed_info": (?=\{)')
+
+#: How old such a date may be and say only that the feed is alive, and how far ahead of the clock
+#: here: past either the closures are not checked (`adapters.wzdx.client`), and that is news.
+ALIVE_WITHIN = timedelta(days=14)
+AHEAD_AT_MOST = timedelta(days=1)
+
+
+def _meant(tool: str, text: str, given: datetime) -> str:
+    """An answer as it is stored, less what the service says of its own sending."""
+    if (name := _OF_THE_SENDING.get(tool)) is not None:
+        payload = json.loads(text)
+        if not isinstance(payload, dict):
+            return text
+        return json.dumps({key: value for key, value in payload.items() if key != name})
+    if not tool.startswith("adapter.") or (found := _ENVELOPE.search(text)) is None:
+        return text
+    envelope, end = json.JSONDecoder().raw_decode(text, found.end())
+    listed = envelope.get("data_sources")
+    for each in (envelope, *(listed if isinstance(listed, list) else ())):
+        if isinstance(each, dict) and _alive(each.get("update_date"), given):
+            each["update_date"] = "alive"  # and not absent, which leaves the closures unchecked
+    return f"{text[: found.end()]}{json.dumps(envelope)}{text[end:]}"
+
+
+def _alive(said: Any, given: datetime) -> bool:
+    try:
+        when = datetime.fromisoformat(said)
+    except (TypeError, ValueError):
+        return False
+    when = when if when.tzinfo is not None else when.replace(tzinfo=UTC)
+    return -AHEAD_AT_MOST <= given - when <= ALIVE_WITHIN
+
+
 class Tape:
     """One plan's decisions and refusals: written as it is made, or followed when it is again."""
 
     def __init__(self, kept: Mapping[str, Any] | None = None) -> None:
         self.following = kept is not None
         self._kept = dict(kept or {})
+        #: The request it is a plan of, once that is settled: a plan can fail before it is.
+        self.of: dict[str, Any] | None = None
         self._decided: dict[str, list[Any]] = defaultdict(list)
         self._met: dict[str, list[dict[str, Any]]] = {}
         if kept is not None:
             self._decided.update({name: list(each) for name, each in kept["decided"].items()})
             self._met = {name: list(each) for name, each in kept["met"].items()}
+        #: Each answer that was read: its key's hash, and its own.
+        self._read: dict[str, str] = dict(self._kept.get("read") or {})
         #: The first decision this plan had to take that the one it follows never did.
         self.strayed: str | None = None
         #: The first answer it wanted that is not kept, and that was not refused then either.
         self.missing: CacheMiss | None = None
+        #: The answers it read that are not what they were.
+        self.renewed: dict[Key, None] = {}
         # Adapters are asked side by side.
         self._lock = threading.Lock()
 
@@ -65,6 +125,23 @@ class Tape:
                 return now
             then: T = self._decided[what].pop(0)
             return then
+
+    def read(self, key: Key, text: str, given: str) -> bool:
+        """Keep which answer this was, as it is stored, and stored when (UTC). Followed, whether
+        there was one then: what another plan was told since is nothing this one knew of.
+        """
+        which = _short("|".join(key))
+        when = datetime.fromisoformat(given).replace(tzinfo=UTC)
+        this = _short(_meant(key[0], text, when))
+        with self._lock:
+            if not self.following:
+                self._read[which] = this
+                return True
+            if (then := self._read.get(which)) is None:
+                return False
+            if then != this:
+                self.renewed[key] = None
+            return True
 
     # -- what `cache.fetch` met -------------------------------------------------
 
@@ -105,6 +182,7 @@ class Tape:
             "version": VERSION,
             "decided": dict(self._decided),
             "met": self._met,
+            "read": self._read,
             **about,
         }
 

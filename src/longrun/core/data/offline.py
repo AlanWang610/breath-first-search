@@ -6,7 +6,7 @@ whatever was kept, and read exactly like it: "road closures: checked", of a day 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
 from longrun.core.models.coverage import CoverageEntry
@@ -27,6 +27,10 @@ _ASKED: dict[tuple[str, str], tuple[str, ...]] = {
     ("purpleair", "pm2_5_observed"): ("purpleair.sensors",),
     ("noaa_coops", "tides"): ("noaa_coops.predictions",),
 }
+
+#: The live half of a timetable. The timetable itself is a file with a date of its own.
+_LIVE = ("gtfs_rt.alerts", "gtfs_rt.trips")
+_LIVE_ON = "transit_timetable"
 
 #: What a line read off a page by a model stands on.
 _READ = ("extraction.read", "extraction.page")
@@ -49,9 +53,19 @@ def given_when(ctx: ScorerContext) -> Given:
 
 
 def dated(entry: CoverageEntry, given: Given) -> CoverageEntry:
-    """The entry with when its answer was given, where it is one that has a date."""
-    if not entry.checked or not given:
+    """The entry with when its answer was given, where it is one that has a date.
+
+    One that has it already was answered for an earlier plan, and brought here from it.
+    """
+    if not entry.checked or not given or entry.given is not None:
         return entry
+    if entry.source == _LIVE_ON:
+        if not (live := [given[tool] for tool in _LIVE if tool in given]):
+            return entry
+        # `given` is printed beside it: the words are only whose date that is.
+        said = "the date is that of its live departures and service alerts"
+        reason = f"{entry.reason}; {said}" if entry.reason else said
+        return entry.model_copy(update={"reason": reason, "given": _span(live)})
     tools = [*_ASKED.get((entry.source, entry.kind), ())]
     tools += [f"adapter.{name}" for name in entry.answered]
     tools += _READ if entry.tier == 4 else ()
@@ -66,9 +80,21 @@ def answers_span(given: Given) -> str | None:
     return _span(list(given.values())) if given else None
 
 
+def is_an_answer(entry: CoverageEntry) -> bool:
+    """Whether somebody outside this machine was asked for it, and told us."""
+    asked = (entry.source, entry.kind) in _ASKED or bool(entry.answered) or entry.tier == 4
+    return entry.checked and asked
+
+
+def spanning(said: Iterable[str]) -> str | None:
+    """Several of `CoverageEntry.given` as one: from the oldest to the newest."""
+    times = [each.removesuffix(" UTC").split(" to ") for each in said]
+    return _span([(each[0], each[-1]) for each in times]) if times else None
+
+
 def _span(when: list[tuple[str, str]]) -> str:
     first, last = min(each[0] for each in when), max(each[1] for each in when)
     return f"{first} UTC" if first == last else f"{first} to {last} UTC"
 
 
-__all__ = ["Given", "answers_span", "dated", "given_when"]
+__all__ = ["Given", "answers_span", "dated", "given_when", "is_an_answer", "spanning"]

@@ -29,7 +29,8 @@ UnreadReason = Literal[
     "feed_not_in_timetable",
     # The feed is there and this stop is not.
     "stop_not_in_timetable",
-    # The date is outside the window the feed's calendar covers: expired or not yet valid.
+    # The date is outside the window the feed's calendar covers, or the one this stop's own
+    # services do: expired or not yet valid.
     "date_outside_calendar",
     # The agency's clock is not the route's on that date. Refused, not converted (ADR 0065).
     "timezone_mismatch",
@@ -64,6 +65,15 @@ class ServiceAlert(BaseModel):
     since: datetime | None = None
     until: datetime | None = None
     url: str | None = None
+
+
+def bound_for(route: str, headsign: str) -> str:
+    """A line and where it goes. Kansas City's headsigns begin with the route's own number, and
+    "27 to 27 - 27th Street" is one number too many."""
+    rest = headsign.removeprefix(route).lstrip()
+    if route and rest != headsign and rest.startswith("-") and rest.strip("- "):
+        headsign = rest.lstrip("- ")
+    return f"{route} to {headsign}"
 
 
 class BoardLine(BaseModel):
@@ -133,7 +143,7 @@ class DepartureBoard(BaseModel):
             return f"no departures read: {self.reason}{self._notices()}"
         if self.lines:
             parts = [
-                f"{line.route} to {line.headsign} {', '.join(line_times(line))}"
+                f"{bound_for(line.route, line.headsign)} {', '.join(line_times(line))}"
                 for line in self.lines[:3]
             ]
             text = "; ".join(parts)

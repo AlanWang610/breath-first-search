@@ -84,7 +84,8 @@ class TimeConstraints(BaseModel):
 
 #: Two places along a line this near each other are one place, in metres. Distances are summed
 #: from the start and rounded at the last bit, so a lock that ends where a stretch begins can say
-#: that it ends 5e-12 m into it; and one read off a sheet is given to a tenth.
+#: that it ends 5e-12 m into it; and a way round joins the line where its coordinates are
+#: rounded, which is centimetres.
 TOUCH_M = 0.1
 
 

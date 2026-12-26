@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
@@ -900,39 +901,185 @@ def test_offline_an_answer_that_is_gone_fails_the_command_and_is_named(
     assert "the answer from graphhopper.route that this plan was made with is not in it" in said
 
 
+def _record(tmp_path: Path) -> dict[str, Any]:
+    [(value,)] = _rows(tmp_path, "SELECT value FROM cache WHERE tool = 'longrun.plan'")
+    kept: dict[str, Any] = json.loads(value)
+    return kept
+
+
 def test_offline_a_plan_that_comes_out_another_is_not_given(
     engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """With every answer what it was: the scorers, or a layer in the database, are not."""
+    _plan(tmp_path, *STREET)
+    kept = _record(tmp_path)
+    assert kept["came_out"]["hard flags"] == 0
+    kept["came_out"]["hard flags"] = 1
+    _rows(tmp_path, "UPDATE cache SET value = ? WHERE tool = 'longrun.plan'", json.dumps(kept))
+    _, said = _offline(tmp_path, monkeypatch, *STREET, code=5)
+    assert f"no longer makes the plan of {kept['made_at'][:16].replace('T', ' ')} UTC again" in said
+    assert "(not the same: hard flags)" in said and "longrun itself has changed" in said
+
+
+@pytest.mark.parametrize("tool", ["graphhopper.map_match", "graphhopper.route"])
+def test_offline_an_answer_that_was_renewed_is_named_though_the_line_is_the_same(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    """A forecast 8 C warmer left the line, the start and the counts as they were, and its heat
+    was on the sheet of the plan made with the other (ADR 0116)."""
     _with_turns(monkeypatch)
     _plan(tmp_path, *STREET)
-    [(value,)] = _rows(tmp_path, "SELECT value FROM cache WHERE instr(value, 'Market Street')")
-    fewer = json.loads(value)
-    del fewer["instructions"][0]
-    _rows(tmp_path, "UPDATE cache SET value = ? WHERE value = ?", json.dumps(fewer), value)
+    for args_hash, value in _rows(
+        tmp_path, "SELECT args_hash, value FROM cache WHERE tool = ?", tool
+    ):
+        other = json.dumps({**json.loads(value), "nobody_reads": 1})
+        _rows(
+            tmp_path,
+            "UPDATE cache SET value = ? WHERE tool = ? AND args_hash = ?",
+            *(other, tool, args_hash),
+        )
     _, said = _offline(tmp_path, monkeypatch, *STREET, code=5)
-    assert "no longer makes the plan of" in said and "not the same: turns" in said
+    assert f"answers that a later plan has renewed since ({tool})" in said
 
 
-@pytest.mark.parametrize(("given", "says"), [("23:00", "renewed"), ("20:01", "has changed on")])
-def test_offline_another_plan_is_laid_to_what_changed(
-    monkeypatch: pytest.MonkeyPatch, given: str, says: str
+def _layer_files(root: Path) -> dict[str, Path]:
+    """One of each kind a plan reads off a disk, and one that no plan does."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from longrun.core.data.timetable import SLICE_FILE, TimetableSlice, write_slice
+
+    root.mkdir(exist_ok=True)
+    point = {"type": "Point", "coordinates": [-122.39, 37.775]}
+    about = {"kind": "drinking_water", "name": "A", "stop_key": "muni:1", "feed": "muni"}
+    said = {"type": "Feature", "properties": about, "geometry": point}
+    for layer in ("amenities", "transit_stops", "nobody_reads"):
+        text = json.dumps({"type": "FeatureCollection", "features": [said]})
+        (root / f"{layer}.geojson").write_text(text, encoding="utf-8")
+    shape = {"height": 100, "width": 100, "count": 1, "dtype": "float32", "nodata": -9999.0}
+    at = {"crs": "EPSG:4326", "transform": from_origin(-122.43, 37.80, 0.001, 0.001)}
+    with rasterio.open(root / "dem.tif", "w", driver="GTiff", **shape, **at) as dem:
+        dem.write(np.full((100, 100), 5.0, dtype="float32"), 1)
+    write_slice(TimetableSlice(), root / SLICE_FILE)
+    return {
+        "amenities": root / "amenities.geojson",
+        "transit_stops": root / "transit_stops.geojson",
+        "dem": root / "dem.tif",
+        "transit_timetable": root / SLICE_FILE,
+        "nobody_reads": root / "nobody_reads.geojson",
+    }
+
+
+def test_offline_a_layer_loaded_again_since_is_named_and_nothing_else_is(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from types import SimpleNamespace
+    """Every other shop gone from the map gave the same line, start and turns, and six places to
+    drink fewer, with exit 0 (ADR 0116)."""
+    files = _layer_files(tmp_path / "empty")
+    _plan(tmp_path, *STREET, "--rounds", "0")
+    _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0")
 
+    def moved(path: Path, by_s: int) -> None:
+        held = path.stat()
+        os.utime(path, ns=(held.st_atime_ns, held.st_mtime_ns + by_s * 1_000_000_000))
+
+    moved(files.pop("nobody_reads"), 60)
+    _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0")
+    for layer, path in files.items():
+        moved(path, 60)
+        _, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0", code=5)
+        assert f"are not the ones on this machine now ({layer} was loaded again since)" in said
+        assert "Plan it once without --offline" in said
+        moved(path, -60)
+    _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0")
+    parks = tmp_path / "empty" / "parks.geojson"
+    parks.write_bytes(files["amenities"].read_bytes())
+    _, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0", code=5)
+    assert "(parks was not here then)" in said
+    parks.unlink()
+    files["amenities"].unlink()
+    _, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0", code=5)
+    assert "(amenities is not here now)" in said
+    # Which layer it was says more than which answer that led to is not kept.
+    _rows(tmp_path, "DELETE FROM cache WHERE tool = 'graphhopper.route'")
+    _, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0", code=5)
+    assert "(amenities is not here now)" in said and "graphhopper.route" not in said
+
+
+def test_offline_a_layer_loaded_while_the_plan_is_made_again_is_named(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It was the same when the first question was asked."""
     from longrun import planning
-    from longrun.core.data.cache import CacheMiss
-    from longrun.core.data.replay import Tape
-    from longrun.core.models.plan import ToolCall
 
-    monkeypatch.setattr(planning, "_came_out", lambda plan: {"line": plan, "start": "08:00"})
-    kept = {"decided": {}, "met": {}, "made_at": "2026-12-25T20:00:00+00:00"}
-    tape = Tape({**kept, "came_out": {"line": "a", "start": "08:00"}})
-    call = ToolCall(tool="nws.gridpoints", elapsed_s=0, given=f"2026-12-25 {given}:00")
-    cache: Any = SimpleNamespace(calls=[call])
-    planning._check_followed(tape, "a", {}, cache)  # type: ignore[arg-type]
-    with pytest.raises(CacheMiss, match=says) as failed:
-        planning._check_followed(tape, "b", {}, cache)  # type: ignore[arg-type]
-    assert "the plan of 2026-12-25 20:00 UTC again (not the same: line)" in str(failed.value)
+    layer = _layer_files(tmp_path / "empty")["amenities"]
+    _plan(tmp_path, *STREET, "--rounds", "0")
+    looked: list[int] = []
+    real = planning._check_map
+
+    def checked(*args: Any) -> None:
+        real(*args)
+        looked.append(1)
+        os.utime(layer, ns=(0, 0))
+
+    monkeypatch.setattr(planning, "_check_map", checked)
+    _, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0", code=5)
+    assert looked == [1] and "(amenities was loaded again since)" in said
+
+
+@pytest.mark.parametrize(("code", "calls"), [(4, 200), (3, 200), (6, 0)])
+def test_offline_what_stopped_the_plan_stops_it_again(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, calls: int
+) -> None:
+    """No way across the river was exit 4 online, and offline "plan it once without --offline"."""
+    from longrun.core.routing.base import RouterUnavailable
+
+    def down(*_: Any) -> Any:
+        raise RouterUnavailable("no answer in 30 s")
+
+    if code == 4:
+        Engine.longest_hop_m = 100.0
+    if code == 3:
+        monkeypatch.setattr(Engine, "paths", down)
+    _capped(monkeypatch, calls)
+
+    def error(said: str) -> list[str]:
+        return [line for line in said.splitlines() if line.startswith("error")]
+
+    _, said = _plan(tmp_path, *STREET, code=code)
+    _capped(monkeypatch, 200)
+    _, again = _offline(tmp_path, monkeypatch, *STREET, code=code)
+    assert error(said) and error(again) == error(said)
+    # Another request is another matter.
+    _offline(tmp_path, monkeypatch, *STREET, "--date", "2026-03-16", code=5)
+
+
+def test_a_failure_is_not_kept_over_a_plan_and_a_plan_is_over_a_failure(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _capped(monkeypatch, 0)
+    _plan(tmp_path, *STREET, code=6)
+    assert "failed" in _record(tmp_path)
+    _capped(monkeypatch, 200)
+    _plan(tmp_path, *STREET)
+    kept = _record(tmp_path)
+    assert "came_out" in kept and "failed" not in kept
+    _rows(tmp_path, "DELETE FROM cache WHERE tool = 'graphhopper.route'")
+    _capped(monkeypatch, 0)
+    _plan(tmp_path, *STREET, code=6)
+    assert _record(tmp_path) == kept
+
+
+def test_offline_a_place_nobody_looked_up_is_said_in_a_runners_words(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LONGRUN_NOMINATIM_USER_AGENT", "a test")
+    asked = ("--from", "Laurelhurst Park, Portland", "--loop", "--target-km", "8")
+    result = runner.invoke(app, ["plan", *asked, "--date", DAY, "--offline"])
+    assert result.exit_code != 0
+    assert "cassette" not in result.output
+    assert "no earlier plan on this machine was given an answer" in result.output
 
 
 def test_offline_what_a_later_version_would_have_kept_is_said_to_be_missing(
@@ -1008,6 +1155,34 @@ def test_offline_a_line_nobody_planned_here_is_scored_as_given(
     assert runner.invoke(app, [*repair, "--offline"]).exit_code == 0
     again = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
     assert again.route.points == first.route.points
+
+
+@pytest.mark.parametrize("lost", ["another request", "no record", "no note either", "profile"])
+def test_offline_a_line_that_was_improved_here_is_not_given_back_as_it_came(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost: str
+) -> None:
+    """The runner has the better one on their watch, and was told of this one that nobody had
+    improved it (ADR 0116)."""
+    _flag_the_middle(monkeypatch)
+    line, out = _gpx(tmp_path), tmp_path / "fixed"
+    at = ("--date", DAY, "--fixtures", str(tmp_path / "empty"), "--out", str(out))
+    repair = ["repair", str(line), *at, "--utc-offset", "-7"]
+    assert runner.invoke(app, repair).exit_code == 0
+    first = (out / "plan.json").read_text(encoding="utf-8")
+    if lost == "another request":
+        repair += ["--set", "sun.hot=1"]
+    if lost.startswith("no "):
+        _rows(tmp_path, "DELETE FROM cache WHERE tool = 'longrun.plan'")
+    if lost == "no note either":
+        _rows(tmp_path, "DELETE FROM cache WHERE tool = 'longrun.drawn_on'")
+    if lost == "profile":
+        other = tmp_path / "other.yaml"
+        other.write_text("traffic_tolerance:\n  value: 3\n", encoding="utf-8")
+        monkeypatch.setenv("LONGRUN_PROFILE_PATH", str(other))
+    result = runner.invoke(app, [*repair, "--offline"])
+    assert result.exit_code == 5, result.output
+    assert "this cache cannot make this plan" in result.output
+    assert (out / "plan.json").read_text(encoding="utf-8") == first
 
 
 def test_a_cap_reached_before_the_first_line_is_named_as_the_reason(
@@ -1278,9 +1453,9 @@ def test_a_place_just_outside_a_region_is_told_that_and_not_another_citys_bounds
 ) -> None:
     """The point is a kilometre past Boston's polygon, and the refusal gave the Bay Area's."""
     monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
-    _, said = _plan(tmp_path, "--from", "42.36,-71.06", "--to", "42.41,-71.06", code=4)
+    _, said = _plan(tmp_path, "--from", "42.36,-71.06", "--to", "42.63,-71.06", code=4)
 
-    assert "42.4100,-71.0600 is outside boston" in said
+    assert "42.6300,-71.0600 is outside boston" in said
     assert "build-region" not in said
     assert Engine.asked == [], "no router here has that ground, so none was asked"
 

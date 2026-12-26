@@ -197,22 +197,128 @@ coverage skips, whether the part is a jurisdiction, a feed, or whose roads were 
 Merriam`. [ADR 0120](0120-a-closure-source-says-whose-roads-it-covers.md) has how
 a source says what it covers.
 
-## Addendum, 2026-12-25: a road shut along the line, by a source that may not fail it
+## Addendum, 2026-12-25: a road shut along the line, by a record that may not fail it
 
-Gate 5 says whose word may fail a route, and a city's portal is not among them. It stays. But check 6
-passed as well. On 28 December, North 12th Street in Kansas City, Kansas is shut from 30 November to 11
-January, by the Unified Government's own layer. A line along it had that as one soft flag among others,
-and `no closure on this line` beside it.
+Gates 4 and 5 say what may fail a route, and a city's portal and a closure of more than half a year may
+not. They stay. But check 6 passed as well. On 28 December, North 12th Street in Kansas City, Kansas is
+shut from 30 November to 11 January, by the Unified Government's own layer. A line along it had that as
+one soft flag among others, and `no closure on this line` beside it. Three of the layer's seven full
+closures in force that day run for longer than 180 days.
 
-**Where a closure clears the first four gates and not the fifth, check 6 is `skipped` and names it**:
-what is closed, from when to when, and by whose word. It is neither a failure, which gate 5 forbids, nor
-a pass, which would be false. The check was made and could not be settled, so a plan with it has not
-passed. A hard closure still fails first.
+**Where a closure clears the first three gates and not the last two, check 6 is `skipped` and names it**:
+where on the line, what is closed, from when to when, how long it will have been shut when the runner
+gets there, and by whose word. An open-ended one and one with no dates are among them. It is neither a
+failure, which gates 4 and 5 forbid, nor a pass, which would be false. The check was made and could not
+be settled, so a plan with it has not passed. A hard closure still fails first.
 
-**The runner is told in a warning**, with where along the line it is. The flag is soft and its code is
-`closed_on_the_line`, so that it is not lost among closures near the route. A cross-street, a lane, a
-standing condition and a window the run misses fail an earlier gate and are as they were.
+**The runner is told in a warning**, in the same words. How old it is lets them judge: a street shut for a
+year may be open, or gone. The flag is soft and its code is `closed_on_the_line`, so that it is not lost
+among closures near the route. One closure that two sources give in the same words is said once.
 
 **And a park beside the line does not count.** A place that no source answers for skips the check when
 the line is in it. The managers of parks within 500 m are asked too, and one whose parks the line only
 goes past is a coverage line and no more.
+
+## Addendum, 2026-12-25: gate 2 is judged piece by piece
+
+Gate 2 compared one bearing of the route with one of the closure, at the one place where they came
+nearest. A run 138 m up that same North 12th Street that then turned off it crossed the closure's line at
+the corner, and it was the next street's bearing that was compared: a cross-street, and check 6 passed. So
+did a state's tier-1 feed, on a run 880 m along a shut street, and an L-shaped closure exactly under an
+L-shaped run. Missouri has 270 m of Benton Boulevard shut for a bridge, and a run from one end of that to
+the other was read as crossing it: where the two come nearest, the line crosses the street for 12 m.
+
+**The two are compared every 2 m, wherever they are within 20 m of each other** (`_alongside.py`): the way
+the line goes there against the way the nearest piece of the closure does, within the same 30°. Either may
+turn at the place, so the way to it and the way from it are both tried.
+
+* **Less than 30 m of that is a crossing.** A run over a staggered crossroads is on the shut street for as
+  long as the stagger, and gets across. A closure shorter than that is on the line when half of it is.
+  (Changed: see the next addendum.)
+* **Past the end of a closure is not along it.** One that begins where the run ends, or where it turns off,
+  was "along" it, and a tier-1 feed would have failed a line that is on none of it.
+* **An area is run along inside it**, except for a strip crossed from side to side, which is how a city draws
+  a carriageway. Beside a closed park is not in it.
+* **When it is met is where the runner first goes along it**, and the second time, where it is shut only
+  then. It was wherever the two came nearest, which could be the far end.
+
+A closure given as one point is as it was: placed, and never along the line.
+
+## Addendum, 2026-12-26: a crossing is not a closed street, and neither is a freeway's ramp
+
+The rule of the addendum before this finds the runs along closed streets: 175 of 249 router lines drawn end
+to end over live full closures, where the old one found 97. It also closed streets that a runner only crosses.
+Over the same closures, 155 of 2,545 router lines across one were called along when run there and back, and
+not when run once. In Phoenix one of them, under a closed freeway's bridge, was sent over a motorway link
+posted at 45 mph.
+
+**Each stretch is judged by itself.** The 30 m were added up over the whole run, so two crossings of 20 m were
+"along". Stretches up to 6 m apart are one, because a trace shakes. At 8 m the two halves of a street corner
+were joined, and two lines over it were called along. Of the 155, 24 are left on the lines alone: most end on
+the closed street and turn round there, and the rest are 30 m or just over it on the way back. All 175 stay.
+
+**A closure shorter than 38 m is on the line when four fifths of it is run**, and not half. Half of a 40 m block
+is what a crossing with a 12 m stagger does.
+
+**A closed motorway or ramp closes nothing to a runner on another way**, nor does a trunk road that is a
+`motorroad`. Nobody runs on those, so their closure is no news of a bridge over them, a street under them or a
+footway beside a ramp's mouth. It stays `closure_nearby`, with its dates. The same holds for any road where the
+way run on goes over or under it: one of the two is on a bridge or in a tunnel, the other is not at its level,
+and their lines cross on the map.
+
+* **The map says which road it is, not the record's words** (`_closed_road.py`): of the ways that go the
+  closure's way within 20 m of its line, the nearest, and any within 5 m of being as near. The run has to be
+  apart from all of them.
+* **At a ramp's mouth the street goes the same way for some tens of metres**, and it could be either. There the
+  closure is on what it is plainly on nearest along its own line, up to 100 m each way, if the two sides agree.
+* **`foot=no` does not make a street a freeway.** For a day a trunk road with that tag was let go as well. On a
+  street it often says to use the pavement that is mapped beside it: with Armour Road (MO 210) in North Kansas City
+  shut, a run along its pavement passed check 6 (results/130). It released none of the lines measured here.
+* **A path on the same bridge or in the same tunnel as the closed road is on it**, whatever kind of road that is,
+  unless their lines cross. The sidewalks of the Golden Gate Bridge are ways of their own beside a motorway, and
+  the map does not tell them from a footbridge next to it, so both stay closed. Of 136 pairs of a motorway's or
+  ramp's bridge and a path's within some 20 m on the maps loaded here, 127 stay closed whole, where 4 did; the paths
+  that still go free cross the road that is shut.
+* **A divided street drawn down its middle is one of the roads it may be**, whatever stands on the median: two
+  one-way ways of one name, one each side of the line and as far from it to within 5 m.
+* **What cannot be told counts, as before**: no map, a way run on that is not known, no way under the line, a
+  street and a ramp side by side all along. So does a run on the motorway or a ramp itself, and a closure drawn
+  as an area.
+* **A path or sidewalk beside a closed ordinary street is still closed.** So is a bridge's own sidewalk where the
+  map does not say that it is on the bridge, and a footbridge over a creek beside the street. A record that says
+  the footway is shut is taken at its word, whatever road it is beside.
+
+With the map, 148 of the 249 lines are along a closure. The other 27 are on streets and paths beside closed ramps
+or a freeway: North McDonnell Road beside a ramp of US 101, the frontage road of the 202 in Phoenix. No line
+along an ordinary street was lost.
+
+**The place that is named is where the run is on the street while it is shut.** The first way along it can be
+before it shuts, and that was the kilometre given. A closure that begins and ends while the runner is on one
+long stretch is found as well: only the two ends of a stretch were looked at.
+
+### A closure given as one point stays as it is
+
+A road said to be shut and given as one coordinate is `closure_nearby` and check 6 passes over it. The street's
+name was looked at as a way to do better, and it would not. In force inside the six regions there were 7 such
+records of 36 full closures on 25 December, and 1 of 31 for 28 December, all of them California's. No full closure
+given as a point has a name in the snapshot (103 of Caltrans, 37 of Arizona, 17 of Kansas), and Caltrans's text names
+the route: the one on a street that can be run is called `I-80 ... Surface Street`, 1 m from Appian Way, and a match
+by name would miss it. Six of the seven are on a motorway, a ramp or a footway. Worth another look if the work-zone
+adapters fill in `name` from the feed's `road_names`. One given as its two ends is measured along the straight line
+between them; of twelve or thirteen in force, one is longer than 200 m.
+
+## Addendum, 2026-12-26: works that are over, or not begun, are not told of
+
+Only gate 3 read the clock, so a record that did not pass it became `closure_nearby`: "any closure
+within 60 m whatever its window". Two Phoenix feeds still publish works of September 2024, a closed
+sidewalk on Mill Avenue among them, and the sheet of a run in December 2026 had six lines of them
+among what is wrong with the line. In San Francisco a run at nine in the morning was told of lane
+closures on the next four nights.
+
+**A closure that ended more than an hour before the run starts, or begins more than two hours after the
+projected finish, is no flag.** Runners are late and works overrun, so inside that margin it is told of:
+soft, never hard, with how close it is and the time ("begins 40 min after the finish, at 20:01"). Records
+about a whole jurisdiction, which had this rule with no margin, have the same one. One that is shut for
+any part of the run is told of as before, wherever the runner is by then, and so is one with no dates, or
+a run with no clock to read them by. A refresh for another day asks the feeds again, so what is over on
+Monday and not on Sunday comes back with the date.

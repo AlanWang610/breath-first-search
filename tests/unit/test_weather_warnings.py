@@ -18,6 +18,7 @@ from longrun.core.data.alerts import RouteAlerts, covers_day, parse_alerts
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.geo.segments import segment_route
+from longrun.core.geo.solar import local_day
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
@@ -621,27 +622,32 @@ def test_a_replay_is_read_as_of_the_day_it_was_recorded(tmp_path: Path, nws: Nws
 def test_offline_with_ones_own_cache_an_old_answer_is_an_old_answer(
     tmp_path: Path, nws: Nws
 ) -> None:
-    path = tmp_path / "c.sqlite"
+    path, now = tmp_path / "c.sqlite", datetime.now(UTC)
+    today = _day_there(now)
     with SqliteCache(path) as cache:
-        _find(tmp_path, day=TODAY, cache=cache)
+        _find(tmp_path, day=today, cache=cache)
     with SqliteCache(path, offline=True) as cache:
-        assert _scored(tmp_path, cache, TODAY, made_at=datetime.now(UTC))[1].status == "passed"
-    _stored(path, f"{datetime.now(UTC) - timedelta(hours=2):%Y-%m-%d %H:%M:%S}")
+        assert _scored(tmp_path, cache, today, made_at=now)[1].status == "passed"
+    _stored(path, f"{now - timedelta(hours=2):%Y-%m-%d %H:%M:%S}")
     with SqliteCache(path, offline=True) as cache:
-        _, check = _scored(tmp_path, cache, TODAY, made_at=datetime.now(UTC))
-    assert check.status == "skipped" and "its last word is from" in str(check.detail)
+        _, check = _scored(tmp_path, cache, today, made_at=now)
+    # Nobody asked it, and it was said not to have answered.
+    assert check.status == "skipped" and "did not answer" not in str(check.detail)
+    told = f"nobody was asked again: the answer from {now - timedelta(hours=2):%Y-%m-%d %H:%M} UTC"
+    assert f"{told} is too old to be an all-clear" in str(check.detail)
 
 
 def test_a_plan_made_again_is_cleared_by_no_older_an_answer(tmp_path: Path, nws: Nws) -> None:
     """When it was first made the answer was a minute old. Now it is two hours old (ADR 0110)."""
     path, now = tmp_path / "c.sqlite", datetime.now(UTC)
+    today = _day_there(now)
     with SqliteCache(path) as cache:
-        _find(tmp_path, day=TODAY, cache=cache)
+        _find(tmp_path, day=today, cache=cache)
     _stored(path, f"{now - timedelta(hours=2):%Y-%m-%d %H:%M:%S}")
     for again_at, status in ((None, "passed"), (now, "skipped")):
         with SqliteCache(path, offline=True) as cache:
             made = {"made_at": now - timedelta(hours=2), "again_at": again_at}
-            assert _scored(tmp_path, cache, TODAY, **made)[1].status == status
+            assert _scored(tmp_path, cache, today, **made)[1].status == status
 
 
 def _stored(path: Path, when: str) -> None:
@@ -650,7 +656,19 @@ def _stored(path: Path, when: str) -> None:
         cache._conn.commit()
 
 
-TODAY = datetime.now().date()
+def _day_there(moment: datetime) -> date:
+    """The day it is on the line, which is not the machine's. Asked once for a test: one that
+    read the day here and the time again later was a day out at midnight."""
+    return local_day(moment, ROUTE.points[0].lat, ROUTE.points[0].lon)
+
+
+class _LastMinute(datetime):
+    """The last minute of a year on a machine in San Francisco, and it stays that."""
+
+    @classmethod
+    def now(cls, tz: Any = None) -> datetime:
+        moment = datetime(2027, 1, 1, 7, 59, 30, tzinfo=UTC)
+        return moment.astimezone(tz) if tz else datetime(2026, 12, 31, 23, 59, 30)
 
 
 def _about(day: date, event: str = "Flood Warning") -> dict[str, Any]:
@@ -665,15 +683,16 @@ def _aged(cache: SqliteCache, minutes: int) -> None:
 @pytest.mark.parametrize("ahead", [0, 1])
 def test_no_warning_is_believed_for_half_an_hour(tmp_path: Path, nws: Nws, ahead: int) -> None:
     """NWS can issue one at any minute, and what it said this morning is not this evening's."""
-    day = TODAY + timedelta(days=ahead)
+    today = datetime.now(UTC).date()
+    day = today + timedelta(days=ahead)
     cache = SqliteCache(tmp_path / "c.sqlite")
-    assert not _events(_find(tmp_path, day=day, cache=cache, made_on=TODAY))
+    assert not _events(_find(tmp_path, day=day, cache=cache, made_on=today))
 
     nws.say(_about(day), shape=_box(WEST - 1, EAST + 1))
     _aged(cache, 20)
-    assert not _events(_find(tmp_path, day=day, cache=cache, made_on=TODAY))
+    assert not _events(_find(tmp_path, day=day, cache=cache, made_on=today))
     _aged(cache, 31)
-    found = _find(tmp_path, day=day, cache=cache, made_on=TODAY)
+    found = _find(tmp_path, day=day, cache=cache, made_on=today)
     assert _events(found) == ["Flood Warning"] and found.answered
     assert len(nws.of("/alerts/active")) == 2
 
@@ -683,13 +702,13 @@ def test_an_old_answer_nobody_will_renew_is_no_all_clear(
     tmp_path: Path, nws: Nws, warned: bool
 ) -> None:
     """What it warned of still stands. That there was nothing to warn of does not."""
-    cache = SqliteCache(tmp_path / "c.sqlite")
+    cache, today = SqliteCache(tmp_path / "c.sqlite"), datetime.now(UTC).date()
     if warned:
-        nws.say(_about(TODAY), shape=_box(WEST - 1, EAST + 1))
-    _find(tmp_path, day=TODAY, cache=cache)
+        nws.say(_about(today), shape=_box(WEST - 1, EAST + 1))
+    _find(tmp_path, day=today, cache=cache)
     _aged(cache, 31)
     nws.down = ("/alerts",)
-    result, check = _scored(tmp_path, cache, TODAY)
+    result, check = _scored(tmp_path, cache, today)
     [entry] = [e for e in result.coverage if e.source == "nws_alerts"]
     assert not entry.checked
     assert "NWS did not answer again; its last word is from" in str(entry.reason)
@@ -699,10 +718,13 @@ def test_an_old_answer_nobody_will_renew_is_no_all_clear(
         assert check.status == "skipped" and "did not answer again" in str(check.detail)
 
 
-def test_only_a_recording_does_not_know_what_day_it_is_made(tmp_path: Path) -> None:
+def test_only_a_recording_does_not_know_what_day_it_is_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from longrun.core.models.plan import SnapshotPins
     from longrun.runtime import open_context
 
+    monkeypatch.setattr("longrun.runtime.datetime", _LastMinute)
     for offline, frozen in ((False, False), (True, False), (True, True)):
         if frozen:
             (tmp_path / "ways.gpkg").touch()
@@ -715,8 +737,8 @@ def test_only_a_recording_does_not_know_what_day_it_is_made(tmp_path: Path) -> N
             offline=offline,
             cache_path=tmp_path / "c.sqlite",
         ) as ctx:
-            assert ctx.made_on == (None if frozen else TODAY)
-            assert (ctx.made_at is None) == frozen
+            assert ctx.made_on == (None if frozen else date(2026, 12, 31))
+            assert ctx.made_at == (None if frozen else _LastMinute.now(UTC))
 
 
 @pytest.mark.parametrize("named", [False, True])
@@ -727,6 +749,7 @@ def test_a_plan_made_offline_from_ones_own_cache_is_made_today(
     from longrun.core.models.plan import SnapshotPins
     from longrun.runtime import open_context
 
+    monkeypatch.setattr("longrun.runtime.datetime", _LastMinute)
     monkeypatch.setenv("LONGRUN_CACHE_DIR", str(tmp_path))
     (tmp_path / "x").mkdir()
     # The same file, named by hand and spelled another way, is the same file.
@@ -740,7 +763,7 @@ def test_a_plan_made_offline_from_ones_own_cache_is_made_today(
             offline=True,
             cache_path=named,
         ) as ctx:
-            assert ctx.made_on == TODAY and ctx.made_at is not None
+            assert ctx.made_on == date(2026, 12, 31) and ctx.made_at == _LastMinute.now(UTC)
 
 
 def test_a_warning_at_another_hour_of_the_window_is_told_of(tmp_path: Path, nws: Nws) -> None:

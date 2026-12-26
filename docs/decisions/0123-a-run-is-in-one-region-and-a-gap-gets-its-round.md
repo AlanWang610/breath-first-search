@@ -28,7 +28,8 @@ a point in San Jose is refused, and told that there is one in Boston.
 **What is left is settled, and said.** Where whole names are left in several regions, the one with
 the most stops of that name is taken; for a place name, the one the geocoder puts first; and then the
 first by the region's name. The sheet says which was taken, and where the others are, with
-coordinates to give instead. It is never a question (ADR 0067).
+coordinates to give instead. Of several stops of one name in the region the run takes the nearest to its
+other points, and that is the one the sheet names. `--region` counts for the places in a sentence too. It is never a question (ADR 0067).
 
 **A place name is asked for once more where the run is.** The geocoder lists five places for the whole
 world. "Union Station" with a stop in Portland listed none in Portland. A name with nothing in the
@@ -38,19 +39,26 @@ region is looked up again inside that region's box.
 their last bit. A way round that is joined where its coordinates are rounded differs by more: 3 cm in the
 `kc-say` golden, whose second detour now leaves from the point its first one ends at. `LockedRange.holds` and `covers` are what compare a lock with a stretch or a point,
 wherever locks are made, moved, released or read. A stretch that only touches a lock is not in it. The
-figure is what a sheet prints, far below any point spacing and far above any rounding.
+figure is far below any point spacing and above any rounding. Messages give a lock in whole metres, so
+an unlock that leaves less than 1 m of one leaves nothing.
 
 **A gap is one step of the line, and is judged as one.** Check 3 names the segment with that step and
 not the one after it. A gap is locked if a lock is on the gap, not if one is on the start of its
-segment. It is remembered as a step one way, and forgotten once it is closed: the two points of a gap
+segment, and closing one of two in a segment counts as mending. It is remembered as a step one way, and forgotten once it is closed: the two points of a gap
 are at another gap on the way home, and on the next lap. The runner's own lock on a gap is respected: no round is spent on it, and check 3 gives the
 lock and says that unlocking it lets the gap be closed.
 
 **A way across a gap is not turned down for a timetable.** ADR 0090 lets a way off closed ground pass
 with no answer from a timetable. A line that nobody can follow is worse than one with a stop whose
-calendar has not begun.
+calendar has not begun. This is for a gap (check 3) and not for a line off the network, which can be
+followed: there a silent timetable still needs better ground, as in ADR 0090.
 
-**Each kind of failure has a round.** Closed ground still goes first. When as many rounds are left as
+**A way across that only joins the way out to the way home is a turn.** With a gap at the far end of an
+out-and-back, the router goes from one side to the other along the street the line is on, and the line went
+on to the far pin and back for nothing. It now turns where it was left.
+
+**Each kind of failure has a round**, inside the clock: a round is still not begun that could not be
+scored in time, and the sheet says which gaps that left. Closed ground still goes first. When as many rounds are left as
 there are kinds that have had none, the next of those has its turn. The rounds go from four to five,
 which is how many checks fail on a place (2, 3, 5, 6 and 8). A gap that no round came to is listed
 under "What was tried", with why.

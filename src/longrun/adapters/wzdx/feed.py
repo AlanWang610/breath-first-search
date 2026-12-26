@@ -153,8 +153,14 @@ def _describe(properties: dict[str, Any], roads_of: dict[str, str]) -> str | Non
         parts.insert(0, f"Detour round the works on {works}" if works else "Detour round works")
     description = _detail(properties, "description")
     if isinstance(description, str) and description.strip():
-        parts.append(description.strip())
+        parts.append(_without(roads, description.strip()))
     return " - ".join(parts) if parts else None
+
+
+def _without(roads: str, description: str) -> str:
+    """A description that opens with the roads, as Arizona's do, without them."""
+    rest = description.removeprefix(f"{roads} - ")
+    return rest.strip() or description
 
 
 #: Where the envelope lives, newest name first. 4.1 renamed `road_event_feed_info` to

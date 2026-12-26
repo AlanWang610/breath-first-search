@@ -125,8 +125,8 @@ def open_context(
         from longrun.adapters.registry import build_registry
 
         dated = is_dated(cache, root, offline)
-        if offline and dated and hasattr(cache, "own"):
-            cache.own = True
+        if hasattr(cache, "own"):
+            cache.own = offline and dated
         ctx = ScorerContext(
             layers=layers,
             rasters=FileRasterStore(
@@ -145,7 +145,10 @@ def open_context(
             budget=budget,
             snapshot=snapshot.layer_vintages,
             features=build_registry(
-                cache, budget, offline=offline, extractor=plan_extractor(search=not offline)
+                cache,
+                budget,
+                offline=offline,
+                extractor=plan_extractor(search=not offline, budget=budget),
             ),
             utc_offset_hours=utc_offset,
             start_window=start_window,
@@ -167,6 +170,19 @@ def is_dated(cache: Any, root: Path, offline: bool) -> bool:
     """Whether a plan is made today: any but the replay of a recording. Offline it is then made from
     what a runner's own cache was told, and says so."""
     return not is_replay(root, offline) or _is_own_cache(cache)
+
+
+def runners_cache(
+    path: Path | str | None = None, *, offline: bool = False, root: Path = Path("data")
+) -> SqliteCache:
+    """The cache a command answers from, which knows from the first question whose it is.
+
+    A name is looked up before there is a plan, and said "not in the cassette" to somebody who
+    has none. `root` is where the layers are: only frozen ones make a cache a recording.
+    """
+    cache = SqliteCache(path or cache_path_from_env(), offline=offline)
+    cache.own = offline and is_dated(cache, root, offline)
+    return cache
 
 
 def _is_own_cache(cache: Cache) -> bool:
@@ -363,13 +379,26 @@ def live_transit(cache: Any, budget: Budget | None = None, *, offline: bool = Fa
 
     The one clock here that is not the plan's: whether an agency's feed can say anything about
     a run depends on when the plan is made. `core/` reads no clock, so it is handed one.
+
+    It is read once, at the first question. The feeds' answers are kept by the minute, so a plan
+    of three minutes asked each of them up to four times and had to be made again in the same
+    four; and its boards were of different moments.
     """
     from longrun.core.data.realtime import LiveTransit
 
-    return LiveTransit(cache, budget, offline=offline, now=lambda: datetime.now(UTC))
+    read: list[datetime] = []
+
+    def moment() -> datetime:
+        if not read:
+            now = datetime.now(UTC).isoformat()
+            said = now if budget is None else budget.decided("live now", now)
+            read.append(datetime.fromisoformat(said))
+        return read[0]
+
+    return LiveTransit(cache, budget, offline=offline, now=moment)
 
 
-def plan_extractor(*, search: bool = False) -> Any:
+def plan_extractor(*, search: bool = False, budget: Budget | None = None) -> Any:
     """The tier-4 extractor a plan asks, and a cassette recording asks the same one (M22.11).
 
     Built here because this is the one layer that may see both halves: the page book, the
@@ -383,6 +412,9 @@ def plan_extractor(*, search: bool = False) -> Any:
 
     `search` lets it look for a page where nobody has decided one (scope 7.10, ADR 0080). Off
     for a recording: what a search found, nobody reviewed, and a cassette is committed.
+
+    `budget` is the plan's, which knows whether it follows another: that plan's pages and readings
+    are then had again, with no model and whether or not there is a key for one here.
     """
     from longrun.adapters.extraction.model import ModelExtractor
     from longrun.adapters.extraction.pages import default_book
@@ -406,6 +438,8 @@ def plan_extractor(*, search: bool = False) -> Any:
         read=read,
         search=searcher,
         unavailable=unavailable,
+        searched_then=budget is not None
+        and budget.decided("tier 4 searches", searcher is not None and read is not None),
     )
 
 
@@ -487,6 +521,7 @@ __all__ = [
     "pin_snapshot",
     "pin_terrain",
     "plan_extractor",
+    "runners_cache",
     "region_database",
     "remote_raster_map",
     "today_at",

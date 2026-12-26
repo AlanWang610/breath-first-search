@@ -267,22 +267,55 @@ class _Notes:
         """Every text this module puts on a plan's or a budget's list of notes."""
         for node in ast.walk(self.tree):
             match node:
-                case ast.Call(func=ast.Attribute(attr="append" | "extend", value=to), args=[one]):
-                    if self.is_the_list(to):
-                        yield from self.said(one)
-                case ast.Call(func=ast.Attribute(attr="note", value=to), args=[one]):
-                    if ast.unparse(to).endswith("budget"):
-                        yield from self.said(one)
-                case ast.Call(func=ast.Name(id=given), args=args):
-                    if any(ast.unparse(a).endswith("degradation.append") for a in args):
-                        yield f"<{given}>"
+                case ast.AugAssign(target=to, value=one) if self.is_the_list(to):
+                    yield from self.said(one)
+                case ast.Attribute(attr=how, value=to) if how in _PUTS and self.is_the_list(to):
+                    yield from self.put(node)
+                case ast.Attribute(attr="note", value=to) if self.is_a(to, "budget"):
+                    yield from self.put(node)
+                case ast.Assign(targets=targets, value=one) if any(map(self.is_whole, targets)):
+                    yield from self.said(one)
+                case ast.Call(func=func, args=args, keywords=keywords) if any(
+                    self.is_the_list(each) for each in [*args, *(k.value for k in keywords)]
+                ):
+                    if ast.unparse(func) not in _ONLY_READ:
+                        yield f"<{ast.unparse(func)}>"
+
+    def put(self, method: ast.Attribute) -> Iterator[str]:
+        """What a list's own method is called with, or whoever is handed the method to call."""
+        match self.within[method]:
+            case ast.Call(func=func, args=[*_, one]) if func is method:
+                yield from self.said(one)
+            case ast.Call(func=func):
+                yield f"<{ast.unparse(func)}>"
+            case other:
+                yield f"<{ast.unparse(other)}>"
 
     def is_the_list(self, node: ast.expr) -> bool:
-        if ast.unparse(node).endswith("degradation"):
-            return True
-        return isinstance(node, ast.Name) and any(
-            ast.unparse(each).endswith(".degradation") for each in self.values_of(node)
-        )
+        return self.is_a(node, "degradation")
+
+    def is_whole(self, target: ast.expr) -> bool:
+        """Whether this is written over: the list on a plan, or a slice of it by any name."""
+        if isinstance(target, ast.Subscript):
+            return self.is_the_list(target.value)
+        return isinstance(target, ast.Attribute) and self.is_the_list(target)
+
+    def is_a(self, node: ast.expr, what: str, seen: frozenset[str] = frozenset()) -> bool:
+        """Whether this is a plan's `what`, or a name that is given one: at once, by either end of
+        an `if`, or as one of those a `for` goes through."""
+        match node:
+            case ast.Attribute(attr=name):
+                return name == what
+            case ast.IfExp(body=one, orelse=other):
+                return self.is_a(one, what, seen) or self.is_a(other, what, seen)
+            case ast.Name(id=name) if name not in seen:
+                given = [
+                    each
+                    for value in self.values_of(node)
+                    for each in (value.elts if isinstance(value, ast.Tuple) else [value])
+                ]
+                return name == what or any(self.is_a(g, what, seen | {name}) for g in given)
+        return False
 
     def values_of(self, name: ast.Name) -> list[ast.expr]:
         """Whatever a name is given in the innermost function that gives it anything."""
@@ -311,6 +344,11 @@ class _Notes:
 
     def said(self, node: ast.expr, seen: frozenset[str] = frozenset()) -> Iterator[str]:
         match node:
+            case ast.BinOp(op=ast.Add(), left=one, right=other) if any(
+                isinstance(each, ast.List) for each in (one, other)
+            ):
+                yield from self.said(one, seen)
+                yield from self.said(other, seen)
             case ast.Constant(value=str()) | ast.JoinedStr() | ast.BinOp(op=ast.Add()):
                 yield _template(node)
             case ast.Constant():
@@ -360,11 +398,52 @@ class _Notes:
                 case ast.Call(func=ast.Name(id="Shaped"), args=args, keywords=keywords):
                     for one in [*args[2:], *(k.value for k in keywords if k.arg == "note")]:
                         yield from self.said(one)
-                case ast.Call(func=func, args=args) if ast.unparse(func) in _HANDS_BACK:
+                case ast.Call(func=ast.Attribute(attr="_say"), args=args):
                     yield from self.said(args[-1])
+                case ast.AugAssign(target=ast.Name(id=to), value=one) if to in _HANDED_BACK:
+                    yield from self.said(one)
+                case ast.Return(value=one) | ast.Assign(targets=[ast.Name()], value=one) if (
+                    added := _added_to(one)
+                ):
+                    for each in added:
+                        yield from self.said(each)
+                case ast.Expr(value=ast.Call(func=ast.Name(id=by), args=args)) if any(
+                    map(_handed_back, args)
+                ):
+                    yield f"<{by}>"
+                case ast.Attribute(attr=how, value=ast.Name(id=to)) if (
+                    how in _PUTS and to in _HANDED_BACK
+                ):
+                    yield from self.put(node)
 
 
-_HANDS_BACK = {"notes.append", "out.append", "refused.append", "refused.insert", "self._say"}
+def _handed_back(node: ast.expr) -> bool:
+    return isinstance(node, ast.Name) and node.id in _HANDED_BACK
+
+
+def _added_to(value: ast.expr | None) -> list[ast.expr]:
+    """What a new list has beside one that is handed back: `[*notes, "x"]` or `notes + ["x"]`."""
+    match value:
+        case ast.List(elts=parts):
+            left = [p for p in parts if not (isinstance(p, ast.Starred) and _handed_back(p.value))]
+            return left if len(left) < len(parts) else []
+        case ast.BinOp(op=ast.Add(), left=one, right=other):
+            if _handed_back(one) or _handed_back(other):
+                return [other if _handed_back(one) else one]
+    return []
+
+
+#: What is given the list to read, and puts nothing on it.
+_ONLY_READ = {
+    *("told_apart", "still_told", "why_stopped", "cut_short", "of_the_checks"),
+    *("list", "len", "'; '.join"),
+}
+
+#: How something is put on a list, but for `+=`.
+_PUTS = {"append", "extend", "insert"}
+
+#: What the functions of `WRITTEN_IN` call the list they hand back.
+_HANDED_BACK = {"notes", "out", "refused"}
 
 
 def _in_the_source() -> dict[str, str]:
@@ -392,6 +471,78 @@ def test_every_note_the_code_can_write_is_on_a_side() -> None:
         f"somewhere else, that place in WRITTEN_IN: {new}"
     )
     assert not (gone := {*SIDES, AVOIDED} - found.keys()), f"no longer written: {gone}"
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        'manifest.degradation.append("new")',
+        'manifest.degradation += ["new"]',
+        'manifest.degradation.insert(0, "new")',
+        'manifest.degradation.extend(["new"])',
+        'said = manifest.degradation\n    said += ["new"]',
+        'budget.note("new")',
+        'b = x.budget\n    b.note("new")',
+        'manifest.degradation = [*manifest.degradation, "new"]',
+        'manifest.degradation = manifest.degradation + ["new"]',
+        'manifest.degradation[:0] = ["new"]',
+        'said = manifest.degradation if x else []\n    said.append("new")',
+        'for said in (manifest.degradation, x.other):\n        said.append("new")',
+    ],
+)
+def test_a_new_note_is_found_however_it_is_written(
+    written: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "new.py").write_text(f"def f(manifest, budget, x):\n    {written}\n", "utf-8")
+    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
+    assert list(_Notes("new.py").on_a_plan()) == ["new"]
+
+
+@pytest.mark.parametrize(
+    ("written", "by"),
+    [
+        ("x.say(manifest.degradation.append)", "<x.say>"),
+        ("say(manifest.degradation.extend)", "<say>"),
+        ("say(manifest.degradation)", "<say>"),
+        ("x.say(1, on=manifest.degradation)", "<x.say>"),
+        ("x.say(ctx.budget.note)", "<x.say>"),
+        ("say = manifest.degradation.append", "<say = manifest.degradation.append>"),
+    ],
+)
+def test_whoever_is_handed_the_list_to_write_on_is_looked_at(
+    written: str, by: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "new.py").write_text(f"def f(manifest, ctx, x, say):\n    {written}\n", "utf-8")
+    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
+    assert list(_Notes("new.py").on_a_plan()) == [by]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        'notes.append("new")',
+        'notes += ["new"]',
+        'notes.insert(0, "new")',
+        'notes.extend(["new"])',
+        'notes = [*notes, "new"]',
+        'return notes + ["new"]',
+        'return [*notes, "new"]',
+    ],
+)
+def test_a_new_note_that_is_handed_back_is_found(
+    written: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "new.py").write_text(f"def f(notes):\n    {written}\n    return notes\n", "utf-8")
+    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
+    assert list(_Notes("new.py").written_in("f")) == ["new"]
+
+
+def test_whoever_is_handed_a_list_that_is_handed_back_is_looked_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "new.py").write_text("def f(notes):\n    more(notes)\n    return notes\n", "utf-8")
+    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
+    assert list(_Notes("new.py").written_in("f")) == ["<more>"]
 
 
 def test_nothing_else_writes_the_list() -> None:

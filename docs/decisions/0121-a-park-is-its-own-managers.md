@@ -67,10 +67,16 @@ The warning names the parks and not their managers, and is said once where trail
 hours are missing for the same ground. Who manages what is in the coverage list, on the sheet and on
 the page.
 
+**A park with a name that is none is said to have none** (added 2026-12-26). 2,706 units of the six
+regions are called `Local Government 6`, `Unknown Park`, or `Public Privately-owned open space or common
+area`, and a warning listed them between Penn Valley Park and Mill Creek Park. They are "a park with no
+name" and "a private open space" now (`park_name`). The coverage line has the manager beside it, where
+there is one.
+
 **A candidate found before this** waits for a person under its class, and no page may be adopted for
 one. `pages show`, `adopt` and `refuse` look up who runs the park, by its name and box, and file it under
 that manager where PAD-US has exactly one. The file is not written and nothing is decided. Where there
-are several, or none is named, the id stays and the command says why. It needs the region to be loaded
+are several, none is named, or no park there has that name, the id stays and the command says why. It needs the region to be loaded
 with its managers' names.
 
 **Loading.** The column is added to the table by the next load of any region, and each region's names
