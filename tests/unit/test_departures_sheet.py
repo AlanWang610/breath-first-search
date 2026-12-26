@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from longrun.cli.main import app
@@ -21,8 +22,9 @@ from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
 from longrun.core.models.plan import Plan
 from longrun.core.models.request import PlanRequest
-from longrun.core.models.transit import BoardLine, DepartureBoard
+from longrun.core.models.transit import BoardLine, DepartureBoard, bound_for
 from longrun.core.models.waypoint import PlanWaypoint
+from longrun.core.plan.metrics import PLAN_DETOUR_REASON
 
 ARRIVE = datetime(2026, 9, 12, 18, 9)
 
@@ -137,6 +139,8 @@ def test_the_sheet_names_the_nearest_urgent_care_with_its_distance() -> None:
         "**Nearest urgent care:** Mass General, 412 m from the route at 0.9 km; "
         "17 more within 2 km of the route." in said
     )
+    # OSM has clinics nobody has named, and the kind of place is not what one is called.
+    assert "urgent care:** one with no name on the map, 26 m" in sheet(1, ("medical", 26.0))
     assert "No urgent care was found within 2 km of the route." in sheet(0)
     assert "Urgent care: not established." in sheet(None)
 
@@ -144,6 +148,43 @@ def test_the_sheet_names_the_nearest_urgent_care_with_its_distance() -> None:
 def test_a_board_nobody_could_read_is_said_rather_than_left_out() -> None:
     sheet = render_markdown(_plan(unread=True))
     assert "Departures at the finish were not read: 1 of 1 stop(s): no timetable" in sheet
+
+
+def test_the_sheet_says_once_that_no_detour_was_measured() -> None:
+    plan = _plan()
+    unmeasured = {"detour_ratio": None, "shortest_legal_m": None}
+    plan.metrics = {**unmeasured, "reasons": [PLAN_DETOUR_REASON]}
+    sheet = render_markdown(plan)
+    assert PLAN_DETOUR_REASON in sheet and "legal route: not measured" not in sheet
+    plan.metrics = unmeasured
+    assert "legal route: not measured" in render_markdown(plan)
+
+
+def test_why_the_finish_was_not_read_is_said_once() -> None:
+    """Lenexa's sheet gave the end of one timetable three times in twenty lines."""
+    why = "gtfs-t's services at this stop ended 2026-12-31, before 2027-01-04"
+    plan = _plan(unread=True)
+    board = _board(checked=False, lines=[], caveat=None, reason=why)
+    board = board.model_copy(update={"reason_code": "date_outside_calendar"})
+    plan.results[0] = ScorerResult(name="transit", departures=[board])
+    entry = plan.coverage.entries[0].model_copy(update={"reason": f"1 of 1 stop(s): {why}"})
+    plan.coverage.entries[0] = entry
+    out = render_markdown(plan).split("## Getting out")[1].split("\n## ")[0]
+    assert out.count(why) == 1 and f"- no departures read: {why}" in out
+
+
+@pytest.mark.parametrize(
+    ("route", "headsign", "said"),
+    [
+        ("27", "27 - 27th Street/ TO VAN BRUNT", "27 to 27th Street/ TO VAN BRUNT"),
+        ("11", "11-NORTHEAST-WESTSIDE/TO MCC", "11 to NORTHEAST-WESTSIDE/TO MCC"),
+        ("27", "27th Street", "27 to 27th Street"),
+        ("1", "1", "1 to 1"),
+        ("Red Line", "Alewife", "Red Line to Alewife"),
+    ],
+)
+def test_a_line_says_its_number_once(route: str, headsign: str, said: str) -> None:
+    assert bound_for(route, headsign) == said
 
 
 def test_the_feeds_credit_and_terms_are_printed_from_the_board() -> None:

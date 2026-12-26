@@ -981,24 +981,19 @@ def _open_meteo_answer() -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("at_once", [1, AHEAD_AT_ONCE])
 @pytest.mark.parametrize("failure", ["timeout", 503])
 def test_an_nws_that_hangs_or_breaks_is_asked_once_a_plan(
-    tmp_path: Any, monkeypatch: pytest.MonkeyPatch, failure: str | int, at_once: int
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch, failure: str | int
 ) -> None:
-    """Ten seconds a question, over every site and five scorers, was the plan's whole clock.
-
-    Several sites are asked at once, and those in flight when the first fails fail with it: one
-    wait. How many got off before that is the machine's to say, so here it is one or all of them.
-    """
-    from threading import Barrier
-
+    """Ten seconds a question, over every site and five scorers, was the plan's whole clock."""
     import httpx
 
+    from longrun.core.data import cache as asking
     from longrun.core.data.alerts import route_alerts
 
-    monkeypatch.setattr("longrun.core.data.cache.AHEAD_AT_ONCE", at_once)
-    in_flight = Barrier(at_once, timeout=30.0)
+    # One at a time: those already in flight when the first fails are asked as well, and how many
+    # that is depends on the machine. `test_outage.py` bounds them.
+    monkeypatch.setattr(asking, "AHEAD_AT_ONCE", 1)
     asked: list[str] = []
 
     def get(url: str, **_: Any) -> httpx.Response:
@@ -1006,8 +1001,6 @@ def test_an_nws_that_hangs_or_breaks_is_asked_once_a_plan(
         if request.url.host != "api.weather.gov":
             return httpx.Response(200, json=_open_meteo_answer(), request=request)
         asked.append(url)
-        if "/points/" in url:
-            in_flight.wait()
         if failure == "timeout":
             raise httpx.ReadTimeout("The read operation timed out", request=request)
         return httpx.Response(int(failure), request=request)
@@ -1021,15 +1014,15 @@ def test_an_nws_that_hangs_or_breaks_is_asked_once_a_plan(
         alerts = route_alerts(route, ctx, DAY)
 
         # Once for the forecast and once for the alerts, which are a service of their own.
-        assert len(asked) == at_once + 1 and asked[-1].endswith("/alerts/active")
-        assert len(forecasts[0].sites) > at_once
+        assert len(asked) == 2 and asked[1].endswith("/alerts/active")
+        assert len(forecasts[0].sites) > 2
         for forecast in forecasts:
             assert forecast.providers == {"open-meteo": len(forecast.sites)}
         assert not alerts.answered and len(alerts.reasons) == 1
 
         # The next plan has a budget of its own and asks for itself.
         route_forecast(route, _ctx(tmp_path, cache), DAY)
-        assert len(asked) == 2 * at_once + 1
+        assert len(asked) == 3
 
 
 def test_a_broken_gridpoint_does_not_silence_the_alerts(

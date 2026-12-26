@@ -18,9 +18,11 @@
 # DOTs, two adapter sets) a second time, and `kc-stateline` already answers it. Boston keeps
 # region 1 about density.
 #
-# The polygon is the Charles basin: Cambridge and MIT on the north bank, Back Bay, the
-# Common and the Esplanade on the south, out to Southie. Dense street grid, heavy MBTA
-# coverage, and the river paths that make it a running city.
+# The box is 62 by 56 km, from where people here run (ADR 0122): the marathon's start in Hopkinton
+# at the west, the Charles through Waltham, the Minuteman to Bedford and on to Concord, the Blue
+# Hills at the south, the Middlesex Fells, and the North Shore to Salem, Marblehead and Beverly. It
+# stays in Massachusetts, so it asks one state's questions. Until 2026-12-25 it was the Charles
+# basin alone, 11 by 10 km, where a loop of 80 km came out at 52 and one of 100 was refused.
 
 name: boston
 polygon: boston.geojson
@@ -31,10 +33,10 @@ osm_extract: ../../data/osm/boston.osm.pbf
 osm_sources:
   - https://download.geofabrik.de/north-america/us/massachusetts-latest.osm.pbf
 
-# 0109 Massachusetts-Rhode Island Coastal: the Charles, the Mystic and the harbour. The
-# Watershed Boundary Dataset puts the whole box in it; 0107 Merrimack, named here until
-# 2026-12-24, does not meet it.
+# 0109 Massachusetts-Rhode Island Coastal: the Charles, the Mystic and the harbour. 0107 Merrimack:
+# the Sudbury, the Assabet and the Concord. The Watershed Boundary Dataset puts the box in these two.
 huc4:
+  - "0107"
   - "0109"
 
 # MBTA, which is the point of region 1. This is the first region with transit worth the
@@ -61,12 +63,38 @@ gtfs:
     path: ../../data/gtfs/boston/massport.zip
     url: https://data.trilliumtransit.com/gtfs/massport-ma-us/massport-ma-us.zip
     licence_url: http://www.massport.com/media/1651/massportdatalicenseagreement.pdf
+  # The four regional authorities and the shuttle whose buses the wider box holds. None states a
+  # licence, in its feed or in the Mobility Database.
+  metrowest-rta:  # Framingham, Natick, Ashland, Hopkinton, Marlborough
+    path: ../../data/gtfs/boston/metrowest-rta.zip
+    url: https://vc.mwrta.com/gtfs/google_transit.zip
+  brockton-area:  # Stoughton, Avon, Rockland and to Ashmont
+    path: ../../data/gtfs/boston/brockton-area.zip
+    url: https://data.trilliumtransit.com/gtfs/brockton-ma-us/brockton-ma-us.zip
+  cape-ann:  # Beverly, and on Saturdays the malls at Danvers and Peabody
+    path: ../../data/gtfs/boston/cape-ann.zip
+    url: https://data.trilliumtransit.com/gtfs/capeann-ma-us/capeann-ma-us.zip
+  montachusett:  # shuttles to Littleton, Concord and Boston
+    path: ../../data/gtfs/boston/montachusett.zip
+    url: https://data.trilliumtransit.com/gtfs/montachusett-ma-us/montachusett-ma-us.zip
+  middlesex3:  # one commuter shuttle, four trips a day
+    path: ../../data/gtfs/boston/middlesex3.zip
+    url: https://data.trilliumtransit.com/gtfs/middlesex-ma-us/middlesex-ma-us.zip
 
-# Left out, from the Mobility Database catalog of 2026-12-25, each file read (ADR 0122): coaches
-# whose one or two stops in the box are for leaving it. Middlesex 3 TMA, Yankee Line, Plymouth &
-# Brockton, Blue Apple and Boston Express. No other city network has a stop here.
+# Left out, from the Mobility Database catalog of 2026-12-25, each file read (ADR 0122):
+#   - Lowell RTA (mdb-444), 632 stops in the box: its file ended on 2026-11-14 and the catalog calls
+#     it inactive. **Its buses are missing from a plan** in Chelmsford, Billerica, Tewksbury and
+#     Wilmington, and at the Burlington Mall
+#   - Lexpress (tld-4728), Lexington's own buses: inactive, and its address answers with an error
+#   - 128 Business Council (mdb-440), Waltham's shuttles: inactive, ended in 2019
+#   - Harvard's shuttles (tld-4462): inactive, and no trip in them
+#   - GATRA (mdb-418): inactive, ended in April 2025. 8 stops in the box
+#   - Brockton's second publication (ntd-10004): the same buses, and the file does not open
+#   - Bay State Cruise (mdb-435): no sailing before May
+#   - intercity coaches and trains, whose few stops in the box are for leaving it: Amtrak, Plymouth &
+#     Brockton, Yankee Line, Blue Apple and Boston Express
 
-# What the build found, 2026-09-13:
+# What the build found of the Charles basin alone, 2026-09-13:
 #
 #   uv run longrun build-region deploy/regions/boston.yaml                104s
 #   3 county, 10 park, 9 place, 1 state crossed; 23 of 23 have a closure adapter

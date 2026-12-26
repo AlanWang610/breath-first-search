@@ -1278,9 +1278,9 @@ def test_a_place_just_outside_a_region_is_told_that_and_not_another_citys_bounds
 ) -> None:
     """The point is a kilometre past Boston's polygon, and the refusal gave the Bay Area's."""
     monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
-    _, said = _plan(tmp_path, "--from", "42.36,-71.06", "--to", "42.41,-71.06", code=4)
+    _, said = _plan(tmp_path, "--from", "42.36,-71.06", "--to", "42.63,-71.06", code=4)
 
-    assert "42.4100,-71.0600 is outside boston" in said
+    assert "42.6300,-71.0600 is outside boston" in said
     assert "build-region" not in said
     assert Engine.asked == [], "no router here has that ground, so none was asked"
 

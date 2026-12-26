@@ -34,12 +34,14 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, GRAPH_SCHEMA, PostGISLayerStore
 from longrun.core.data.timetable import (
+    NIGHT_ENDS,
     StopTimes,
     TimetableSlice,
     _Index,
     _why_partial,
     board,
     service_runs,
+    stop_unread_days,
     unread_days,
 )
 from longrun.core.geo.segments import corridor_polygon
@@ -385,7 +387,7 @@ class RegionTimetable:
     def _read_times(
         self, keys: list[str], start: datetime, end: datetime, utc_offset_hours: float | None
     ) -> dict[str, StopTimes | None]:
-        from longrun.core.data.gtfs import departure_times, feed_calendars
+        from longrun.core.data.gtfs import departure_times, feed_calendars, stop_services
 
         feeds = {key.partition(":")[0] for key in keys}
         if unknown := feeds - set(self._calendars):
@@ -404,6 +406,16 @@ class RegionTimetable:
             for name, feed in terms.items()
             if feed is not None
         }
+        # A stop with a time by day on each of the dates has a service that reaches them, which is
+        # most stops of a plan by day: what calls at the others is asked. A time in the small
+        # hours may be the last of a service that ended the day before.
+        dates = {start.date() + timedelta(n) for n in range((end.date() - start.date()).days + 1)}
+        quiet = [
+            key
+            for key, leaves in times.items()
+            if dates - {at.date() for at in leaves if at.time() >= NIGHT_ENDS}
+        ]
+        calling = stop_services(self._connection, quiet)
         found: dict[str, StopTimes | None] = {}
         for key in keys:
             name = key.partition(":")[0]
@@ -412,8 +424,10 @@ class RegionTimetable:
                 found[key] = None
                 continue
             partial = _why_partial(feed)
+            services = calling.get(key, ())
+            out = stop_unread_days(self._calendars[name], feed, services, start, end)
             found[key] = StopTimes(
-                times[key], unread[name], None if partial is None else partial[1]
+                times[key], out | unread[name], None if partial is None else partial[1]
             )
         return found
 

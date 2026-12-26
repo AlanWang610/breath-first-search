@@ -411,7 +411,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "transit_departures",
-      "reason": "outside the window gtfs-bart@72 declares, 2026-01-12 to 2026-08-30; read from its calendar",
+      "reason": "outside the window gtfs-bart declares, 2026-01-12 to 2026-08-30; read from its calendar",
       "source": "transit_timetable",
       "tier": null,
       "vintage": "gtfs-bart@72"
@@ -438,7 +438,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "bailout_departures",
-      "reason": "outside the window gtfs-bart@72 declares, 2026-01-12 to 2026-08-30; read from its calendar",
+      "reason": "outside the window gtfs-bart declares, 2026-01-12 to 2026-08-30; read from its calendar",
       "source": "transit_timetable",
       "tier": null,
       "vintage": "gtfs-bart@72"

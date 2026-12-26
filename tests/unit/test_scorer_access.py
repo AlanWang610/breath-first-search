@@ -379,6 +379,33 @@ def test_a_closure_is_read_at_the_runners_arrival_there_not_at_an_earlier_point(
     assert [f.kind for f in result.flags] == [FlagKind.HARD]
 
 
+def test_works_that_are_over_or_begin_after_the_finish_are_not_told_of(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Phoenix still publishes a sidewalk closed on Mill Avenue in September 2024, in two feeds,
+    and the sheet of a run in December 2026 listed it twice among what is wrong with the line."""
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    etas = [START + timedelta(minutes=10 * i) for i in range(len(route.points))]
+    along = _along(-122.3825, -122.3815)
+    began, done = START + timedelta(hours=7), START + timedelta(hours=7, minutes=390)
+
+    def flagged(start: datetime | None, end: datetime | None) -> int:
+        ctx = ctx_factory([_feature(geometry=along, start=start, end=end)])
+        return len(cl.closures(route, segments, ctx, etas).flags)
+
+    hour = timedelta(hours=1)
+    assert flagged(began - 90 * 24 * hour, began - 60 * 24 * hour) == 0
+    assert flagged(done + hour, done + 9 * hour) == 0
+    # Shut for a part of the run is something to know, wherever the runner is by then.
+    assert flagged(began - 9 * hour, began + hour / 2) == 1
+    assert flagged(None, None) == 1
+    # And with no clock to read it by, it cannot be left out.
+    ctx = ctx_factory([_feature(geometry=along, start=began - 9 * hour, end=began - hour)])
+    assert len(cl.closures(route, segments, ctx).flags) == 1
+
+
 def test_a_closure_about_a_whole_jurisdiction_is_a_note_never_a_failure(
     ctx_factory: Any, tmp_path: Any
 ) -> None:
@@ -1275,15 +1302,14 @@ def test_a_street_that_shuts_and_opens_while_the_runner_is_on_it_is_shut(
     minute = route.length_m / (len(route.points) - 1)
     assert (a, b) == (pytest.approx(15 * minute, abs=3), pytest.approx(25 * minute, abs=3))
     assert _check6(result).status == "failed"
-    # Shut before the runner is on it and after, which is not the same.
+    # Over before the run is, or shut after it, is no news of it.
     for minutes in (-60, 60):
         moved = {
             "start": shuts + timedelta(minutes=minutes),
             "end": shuts + timedelta(minutes=minutes + 10),
         }
         later = shut.model_copy(update=moved)
-        (flag,) = cl.closures(route, segments, ctx_factory([later]), etas).flags
-        assert flag.reason_code == "closure_nearby"
+        assert not cl.closures(route, segments, ctx_factory([later]), etas).flags
 
 
 def test_a_ramp_closed_beside_the_line_is_near_it_with_its_dates(

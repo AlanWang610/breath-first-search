@@ -28,6 +28,7 @@ from longrun.adapters.base import AdapterContext
 from longrun.adapters.wzdx import kdot, maricopa, modot
 from longrun.adapters.wzdx.client import fetch_feed, lapsed, wzdx_args
 from longrun.adapters.wzdx.feed import (
+    _without,
     feed_publisher,
     feed_version,
     parse_timestamp,
@@ -70,6 +71,12 @@ def test_each_feed_parses_at_its_own_spec_version(short: str, version: str, adap
     assert features, f"{short} parsed to nothing"
     assert all(f.tier == 1 for f in features)
     assert all(f.kind == "closures" for f in features)
+
+
+def test_a_description_that_begins_with_the_roads_does_not_say_them_twice() -> None:
+    """Arizona's do: "MILL AVE and UNIVERSITY DR - MILL AVE and UNIVERSITY DR - road work"."""
+    assert _without("MILL AVE and 7TH ST", "MILL AVE and 7TH ST - road work") == "road work"
+    assert _without("MILL AVE", "MILL AVE is restricted") == "MILL AVE is restricted"
 
 
 def test_the_four_zero_feed_uses_the_old_envelope_key() -> None:

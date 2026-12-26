@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -189,6 +190,92 @@ def test_a_date_past_the_calendar_is_unread_and_names_the_window(tmp_path: Path)
 
     assert (board.checked, board.reason_code) == (False, "date_outside_calendar")
     assert "runs 2026-08-10 to 2027-01-10, and 2026-01-15 is outside it" in (board.reason or "")
+
+
+def _new_year(ends: date = date(2026, 12, 31), begins: date = date(2026, 8, 10)) -> dict[str, Any]:
+    """Johnson County's buses in Kansas City's feed: route 510 has dates to 15 January and the rest
+    end with the year, so the feed's calendar covers a 4 January that only 510 is published for."""
+    feed = (
+        _slice()
+        .feeds["t"]
+        .model_copy(
+            update={"declared_start": None, "declared_end": None, "calendar_end": date(2027, 1, 15)}
+        )
+    )
+    return {
+        "feeds": {"t": feed},
+        "services": {
+            "t:LOCAL": SliceService(days="1111100", start=begins, end=ends),
+            "t:LONG": SliceService(days="1111100", start=date(2026, 8, 10), end=date(2027, 1, 15)),
+        },
+        "exceptions": [("t:LONG", date(2027, 1, 1), False)],
+        "patterns": [("401", "bus", "Lenexa"), ("510", "bus", "Downtown")],
+        "departures": [
+            ("t:P1", "t:LOCAL", 18 * 3600, 0),
+            ("t:FAR", "t:LOCAL", 18 * 3600, 0),
+            ("t:FAR", "t:LONG", 18 * 3600 + 1800, 1),
+        ],
+    }
+
+
+NEW_YEAR = datetime(2027, 1, 4, 17, 30)
+
+
+def test_a_stop_whose_every_service_has_ended_is_not_known(tmp_path: Path) -> None:
+    """Lenexa City Center on 4 January said "nothing runs", of a timetable nobody has published."""
+    values = _new_year()
+    board = _board(tmp_path, NEW_YEAR, offset=-8.0, **values)
+    assert (board.checked, board.reason_code) == (False, "date_outside_calendar")
+    assert board.station == "Embarcadero" and board.vintage == "gtfs-t@72"
+    assert "services at this stop ended 2026-12-31, before 2027-01-04" in (board.reason or "")
+
+    times = _leaving(tmp_path, NEW_YEAR, offset=-8.0, **values)
+    assert times is not None and times.served(NEW_YEAR) is None
+    assert times.why(NEW_YEAR) == board.reason
+
+    # In the year it is published for, a Sunday is still a day nothing runs.
+    sunday = datetime(2026, 12, 27, 17, 30)
+    assert _board(tmp_path, sunday, offset=-8.0, **values).reason_code == "no_service_on_date"
+
+
+def test_a_stop_with_one_route_ended_gives_the_others_times_and_says_so(tmp_path: Path) -> None:
+    values = _new_year()
+    board = _board(tmp_path, NEW_YEAR, stop="t:FAR", offset=-8.0, **values)
+    assert board.checked and [line.route for line in board.lines] == ["510"]
+    assert board.caveat == "no times after 2026-12-31 for 401"
+    before = _board(tmp_path, datetime(2026, 12, 28, 17, 30), stop="t:FAR", offset=-8.0, **values)
+    assert before.caveat is None and len(before.lines) == 2
+
+    # New Year's Day is taken from the 510, which is published on both sides of it.
+    holiday = datetime(2027, 1, 1, 17, 30)
+    none = _board(tmp_path, holiday, stop="t:FAR", offset=-8.0, **values)
+    assert (none.checked, none.reason_code) == (True, "no_service_on_date")
+    times = _leaving(tmp_path, holiday, "t:FAR", offset=-8.0, **values)
+    assert times is not None and times.served(holiday) is False
+
+
+def test_a_stop_whose_services_have_not_begun_is_not_known(tmp_path: Path) -> None:
+    values = _new_year(ends=date(2027, 4, 30), begins=date(2027, 1, 11))
+    board = _board(tmp_path, NEW_YEAR, offset=-8.0, **values)
+    assert (board.checked, board.reason_code) == (False, "date_outside_calendar")
+    assert "services at this stop begin 2027-01-11, after 2027-01-04" in (board.reason or "")
+    times = _leaving(tmp_path, NEW_YEAR, offset=-8.0, **values)
+    assert times is not None and times.served(NEW_YEAR) is None
+
+
+def test_a_day_between_two_services_is_a_day_nothing_runs(tmp_path: Path) -> None:
+    """A timetable that ends on one Friday and its successor from the Monday after next: both are
+    published, so the week between has none."""
+    values = _new_year() | {
+        "services": {
+            "t:LOCAL": SliceService(days="1111100", start=date(2026, 8, 10), end=date(2027, 1, 1)),
+            "t:LONG": SliceService(days="0000000"),
+        },
+        "exceptions": [("t:LONG", date(2027, 1, 11), True)],
+        "departures": [("t:P1", "t:LOCAL", 18 * 3600, 0), ("t:P1", "t:LONG", 18 * 3600, 0)],
+    }
+    board = _board(tmp_path, NEW_YEAR, offset=-8.0, **values)
+    assert (board.checked, board.reason_code) == (True, "no_service_on_date")
 
 
 def test_an_agency_on_another_clock_is_refused_rather_than_converted(tmp_path: Path) -> None:

@@ -50,8 +50,8 @@ def stored(tmp_path_factory: pytest.TempPathFactory) -> Plan:
     assert ran.exit_code == 0, ran.output
     plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
     codes = {f.reason_code for r in plan.results for f in r.flags}
-    assert {"motorway", "closure_nearby", "rail_at_grade"} <= codes
-    assert sum(len(r.flags) for r in plan.results) == 28
+    assert {"motorway", "rail_at_grade"} <= codes
+    assert sum(len(r.flags) for r in plan.results) == 18
     return plan
 
 
@@ -88,7 +88,7 @@ def _failed(plan: Plan) -> set[int]:
 def test_a_refresh_with_no_map_loses_no_flag_no_place_and_no_failure(
     stored: Plan, tmp_path: Path, only: set[str] | None
 ) -> None:
-    """28 flags became 15, or none with `--all`, and three failed checks became none."""
+    """18 flags became 15, or none with `--all`, and three failed checks became none."""
     out = _again(stored, tmp_path, only=only)
     assert _found(out.plan) == _found(stored)
     assert len(out.plan.residual_flags) == len(stored.residual_flags)
@@ -140,10 +140,10 @@ def test_the_sheet_names_what_was_not_checked_again(
     before, after = render(stored), render(_again(stored, tmp_path).plan)
     assert "Not checked again" not in before and "not checked again" not in before
     assert "Not checked again" in after
-    assert "measured for 2026-09-12 07:00 with 10 flag(s), not checked again" in after
+    assert "measured for 2026-09-12 07:00, not checked again" in after
     assert "1 rail_at_grade from 2026-09-12 07:00" in after
-    assert after.count("(from 2026-09-12 07:00, not checked again)") >= 7
-    assert "with 12 flag(s) that may or may not still hold" in after
+    assert after.count("(from 2026-09-12 07:00, not checked again)") == 2
+    assert "with 2 flag(s) that may or may not still hold" in after
     # Sections whose figures are for the old morning say so where the figures are.
     assert "not checked again:</strong> microclimate" in after or (
         "not checked again:** microclimate" in after

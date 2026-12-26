@@ -666,6 +666,10 @@ class FeedRecord:
     #: for interpolated stops and which a timetable read here does not interpolate. Counted
     #: when the departures are loaded (M26.5); `None` before that.
     untimed_rows: int | None = None
+    #: The day by which most of its routes have run for the last time. The calendar above is the
+    #: longest route's, and one with dates into January held it open over a feed whose others
+    #: ended with the year (ADR 0122). `None` for a feed loaded before this was read.
+    routes_end: date | None = None
 
     @property
     def vintage(self) -> str:
@@ -701,7 +705,20 @@ class FeedRecord:
         ):
             verb = "ended" if self.calendar_end < today else "ends"
             found.append(f"its calendar {verb} {self.calendar_end}; download a newer feed")
+        if (ending := self.routes_ending(today)) is not None:
+            found.append(f"{ending}; a plan after that has no times from them")
         return found
+
+    def routes_ending(self, today: date) -> str | None:
+        """That most of its routes end soon, or have, while its calendar goes on."""
+        ends = self.routes_end
+        if ends is None or self.calendar_end is None:
+            return None
+        if self.calendar_end - ends < timedelta(days=7):
+            return None  # The Friday before the calendar's Sunday, which the calendar says.
+        if self.calendar_end < today or ends >= today + timedelta(days=EXPIRY_WARNING_DAYS):
+            return None
+        return f"most of its routes {'ended' if ends < today else 'end'} {ends}"
 
     def not_running(self, today: date) -> str | None:
         """That today is outside the feed's own calendar, however new its file is.
@@ -756,6 +773,7 @@ def describe_feed(path: Path, feed: str, source: FeedSource | None = None) -> Fe
         uses_frequencies = any(
             _window(row) is None for row in _read_csv(archive, "frequencies.txt")
         )
+        routes_end = _routes_end(archive)
 
     version = (info.get("feed_version") or "").strip() or sha[:12]
     return FeedRecord(
@@ -776,7 +794,23 @@ def describe_feed(path: Path, feed: str, source: FeedSource | None = None) -> Fe
         attribution=None if source is None else source.attribution,
         realtime_trips=None if source is None else source.realtime_trips,
         realtime_alerts=None if source is None else source.realtime_alerts,
+        routes_end=routes_end,
     )
+
+
+def _routes_end(archive: zipfile.ZipFile) -> date | None:
+    """The first day by which more than half of the routes with a trip have had their last."""
+    services, exceptions = read_calendar(archive)
+    last = {s: end for s, (days, _start, end) in services.items() if end and "1" in days}
+    for (service, day), added in exceptions.items():
+        if added:
+            last[service] = max(last.get(service, day), day)
+    routes: dict[str, date] = {}
+    for row in _read_csv(archive, "trips.txt"):
+        route, end = row.get("route_id") or "", last.get(row.get("service_id") or "")
+        if end is not None:
+            routes[route] = max(routes.get(route, end), end)
+    return sorted(routes.values())[len(routes) // 2] if routes else None
 
 
 #: `gtfs.feeds`: one row per feed, written beside its stops. Not a `NationalSource` because it
@@ -800,6 +834,7 @@ FEEDS_COLUMNS: dict[str, str] = {
     "untimed_rows": "integer",
     "realtime_trips": "text",
     "realtime_alerts": "text",
+    "routes_end": "date",
 }
 
 
@@ -1371,6 +1406,24 @@ def departure_times(
     return found
 
 
+def stop_services(
+    connection: Any, stop_keys: Collection[str], *, schema: str = "gtfs"
+) -> dict[str, set[str]]:
+    """The services that call at each stop, on whatever date, as "feed:service_id"."""
+    found: dict[str, set[str]] = {}
+    if not stop_keys:
+        return found
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT DISTINCT stop_key, feed || ':' || service_id FROM {schema}.departures "
+            "WHERE stop_key = ANY(%s)",
+            (sorted(set(stop_keys)),),
+        )
+        for key, service in cursor.fetchall():
+            found.setdefault(key, set()).add(service)
+    return found
+
+
 def _slice_feeds(
     cursor: Any, feeds: list[str], schema: str, there: set[tuple[str, str]]
 ) -> dict[str, SliceFeed]:
@@ -1482,6 +1535,27 @@ def drop_feeds(
     return gone
 
 
+def drop_withdrawn_stops(
+    connection: Any, feed: str, kept: Collection[str], *, schema: str = "gtfs"
+) -> int:
+    """Remove a feed's stops that its new version does not have. The caller commits.
+
+    The timetable is replaced whole and the stops are upserted, so a stop an agency had closed
+    stayed, still claiming the buses it had: five of TriMet's did, with no departure at any. Only
+    this feed's rows are looked at. A stop another feed serves is that feed's own row.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass(%s)", (f"{schema}.stops",))
+        found = cursor.fetchone()
+        if not found or found[0] is None:
+            return 0
+        cursor.execute(
+            f"DELETE FROM {schema}.stops WHERE feed = %s AND NOT stop_key = ANY(%s)",
+            (feed, list(kept)),
+        )
+        return int(cursor.rowcount)
+
+
 #: What `load_timetable` replaces for a feed.
 TIMETABLE_TABLES = ("services", "service_dates", "stations", "departures", "routes")
 
@@ -1526,6 +1600,7 @@ def load_gtfs(
         timetable = load_timetable(connection, feed, path, schema=schema)
         record = replace(record, untimed_rows=timetable["untimed"])
         record_feed(connection, region, record, schema=schema)
+        withdrawn = drop_withdrawn_stops(connection, feed, list(frame["stop_key"]), schema=schema)
         counts[feed] = load_frame(
             connection,
             frame,
@@ -1541,6 +1616,7 @@ def load_gtfs(
                 f"  gtfs {feed}: {timetable['departures']:,} departure(s) from "
                 f"{timetable['trips']:,} trip(s), {timetable['services']} service(s), "
                 f"{timetable['untimed']} untimed, {timetable['scattered_trips']} scattered"
+                + (f", {withdrawn} stop(s) withdrawn" if withdrawn else "")
             )
     if counts:
         with connection.cursor() as cursor:
@@ -1568,6 +1644,7 @@ __all__ = [
     "added_service_days",
     "check_feed",
     "drop_feeds",
+    "drop_withdrawn_stops",
     "day_types_for",
     "Departure",
     "FeedTimetable",

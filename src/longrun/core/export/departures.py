@@ -75,7 +75,8 @@ def unread(plan: Plan) -> list[str]:
     """Why a board could not be read, one line per kind that could not, for the sheet.
 
     A stop passed over because nobody knows whether anything leaves it that day has no board to
-    say so, and the runner standing beside it should be told.
+    say so, and the runner standing beside it should be told. The finish's own reason stands
+    where its times would have, and is not given again here.
     """
     from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
@@ -84,10 +85,13 @@ def unread(plan: Plan) -> list[str]:
         m.segment_id == ROUTE_SUMMARY_ID and m.values.get("transit_checked")
         for m in bailouts.measurements
     )
+    finish = finish_board(plan)
+    said = finish.reason if finish is not None and not finish.checked else None
     return [
         f"{_BOARDS.get(entry.kind, entry.kind.replace('_', ' '))} were not read: {entry.reason}"
         for entry in plan.coverage.entries
         if not entry.checked
+        and not (entry.kind == "transit_departures" and said and said in (entry.reason or ""))
         and (entry.source == "transit_timetable" or (looked and entry.kind == "bailout_transit"))
     ]
 

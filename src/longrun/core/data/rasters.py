@@ -188,7 +188,9 @@ def staged_terrain(
     lost its elevation, its shade and its pace on every hill for the whole way. Past the edge
     there is no value, and everything that reads one says how much it was missing. The smaller
     box wins where two regions hold as much. An index that will not parse, or names a file that
-    is gone, is passed over, because a build may be rewriting it.
+    is gone, is passed over, because a build may be rewriting it. So is a folder not named after
+    the region its index names: it is a copy somebody set aside, and `kcmetro.old105`, whose box
+    was the smaller, was read in place of the region that had replaced it.
     """
     folder = terrain_root() if root is None else root
     if not route.points or not folder.is_dir():
@@ -197,6 +199,7 @@ def staged_terrain(
     for path in sorted(folder.glob(f"*/{STAGED_INDEX}")):
         try:
             index = json.loads(path.read_text(encoding="utf-8"))
+            region = str(index.get("region") or path.parent.name)
             w, s, e, n = (float(v) for v in index["bounds"])
             entries = {name: entry for name, entry in index["layers"].items() if entry["files"]}
             files = {
@@ -204,6 +207,8 @@ def staged_terrain(
                 for name, entry in entries.items()
             }
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if region != path.parent.name:
             continue
         held = sum(w <= p.lon <= e and s <= p.lat <= n for p in route.points)
         share = held / len(route.points)
@@ -214,7 +219,7 @@ def staged_terrain(
             (
                 (-share, (e - w) * (n - s)),
                 StagedTerrain(
-                    region=str(index.get("region") or path.parent.name),
+                    region=region,
                     bounds=(w, s, e, n),
                     files=files,
                     vintages={

@@ -598,7 +598,7 @@ def test_repairing_a_line_into_its_own_folder_keeps_what_cannot_be_seen_again(
     _repair(out, GOLDEN / "fixtures", GOLDEN / "cache.sqlite")
     said = _repair(out, empty, tmp_path / "none.sqlite")
     plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
-    assert len(_flags(plan)) == len(_flags(hazards)) == 28
+    assert len(_flags(plan)) == len(_flags(hazards)) == 18
     assert {c.number for c in plan.verify.failures} == {2, 5, 8}  # type: ignore[union-attr]
     assert "kept from the plan that was here: closures" in said
     assert "Not checked again" in (out / "sheet.md").read_text(encoding="utf-8")

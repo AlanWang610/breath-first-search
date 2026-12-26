@@ -65,11 +65,12 @@ one that fails a check, as `repair`, `refresh` and `edit` do. A script that want
 failed check reads `verify` in `plan.json`. The other codes are in the README.
 
 **What comes before the other warnings stands above the distance too** (added when the branches were merged).
-On a printed sheet the Warnings come after the turns: `MADE OFFLINE` was on line 492 of 605. So the Summary
-of both sheets begins with whatever `closed_first` puts before other warnings, in that order: made offline,
-closed ground, a road said to be closed, heat nobody read, each check that failed. A line over 200 characters
-is cut there and says that the whole of it is under Warnings, where all of them stay. `DO NOT RUN` is never
-cut. A plan with none of them has the Summary it had.
+On the markdown sheet the Warnings come after the turns: `MADE OFFLINE` was on line 492 of 605. So its Summary
+begins with whatever `closed_first` puts before other warnings, in that order: made offline, closed ground, a
+road said to be closed, heat nobody read, each check that failed. A line over 200 characters is cut there and
+says that the whole of it is under Warnings, where all of them stay. `DO NOT RUN` is never cut. A plan with
+none of them has the Summary it had. The HTML sheet has its Warnings right under the distance, so only `DO NOT
+RUN` stands above it there, as before.
 
 ## What would make us revisit it
 
