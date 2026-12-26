@@ -71,7 +71,7 @@ from longrun.core.plan.warnings import (
     told_apart,
     with_failed_checks,
 )
-from longrun.core.plan.ways import ways_for, with_way_ids
+from longrun.core.plan.ways import on_its_ways, ways_for, with_way_ids
 from longrun.core.routing.avoid import READ_AS_SAID, not_near
 from longrun.core.scorers.evidence import unanswered
 from longrun.core.scorers.freshness import rescore_set
@@ -509,7 +509,9 @@ def rescore_plan(
             told = [text for text in told if not any(not_near(name) in text for name in on)]
     manifest.degradation.extend([*notes, *ctx.standing.unread])
 
+    ways = ways_for(stored, line, ctx, router, carrying=not wanted >= set(SCORERS))
     if edited:
+        line = on_its_ways(stored, line, ways)
         keep_calls_for_turns(ctx.budget, router)
     scored = score_once(
         line,
@@ -532,7 +534,7 @@ def rescore_plan(
         # So an edit preserves the profile of the untouched two-thirds of a route, and the
         # stretch it replaced is read from the terrain model here (`_heights`).
         elevations=None if resample_elevation else _heights(line, ctx, fill=edited),
-        ways=ways_for(stored, line, ctx, router, carrying=not wanted >= set(SCORERS)),
+        ways=ways,
     )
 
     loose = still_loose(stored.loose, scored.route, ctx.layers)

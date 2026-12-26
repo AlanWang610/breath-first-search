@@ -374,6 +374,9 @@ class Plan(BaseModel):
     #: of the nodes it shares with other ways (ADR 0090). The points say so while a plan is
     #: made and lose it in the file; `None` is a plan stored before this was kept.
     drawn_on_ways: bool | None = None
+    #: Where only parts of it were, the first and last point of each: a stretch put in by hand
+    #: takes nothing from what is known of the rest.
+    drawn_parts: list[tuple[int, int]] = Field(default_factory=list)
     #: The chosen stretches the line still jumps to and from, for as long as it does.
     loose: list[LooseStretch] = Field(default_factory=list)
     segments: list[Segment] = Field(default_factory=list)

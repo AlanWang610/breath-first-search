@@ -48,6 +48,12 @@ distance and kept through a splice. A road is crossed at a node both ways share;
 shares no node with it, one is over the other. A line nobody drew on the map is still matched
 by geometry.
 
+(26 December) That was asked of the whole line, and one stretch put in by an edit took it from all of
+it: choosing another way at km 49 made the freeway a 57 km run passes under at km 18 a hard crossing.
+It is asked of the place now. An edited line keeps the ways of the ground that did not move, a
+stretch the router offered has them from its match, one drawn by hand has none, and the plan stores
+which parts were drawn (`drawn_parts`).
+
 **A place counts each time it is passed**, for water, toilets and food. Urgent care is asked how
 near it is, and counts once.
 

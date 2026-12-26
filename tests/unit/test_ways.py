@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -24,6 +25,7 @@ from longrun.core.models.request import PlanRequest
 from longrun.core.plan.edits import splice
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.refresh import Refreshed, rescore_plan
+from longrun.core.plan.ways import with_way_ids
 from longrun.core.preferences.store import load_defaults
 from longrun.core.scorers.registry import SCORERS
 
@@ -367,3 +369,54 @@ def test_a_match_that_leaves_ground_the_edit_did_not_touch_fails_nothing_there(
     out = _edit(stored, tmp_path, Strays()).plan
     # But for the last point, which nothing leaves.
     assert [i for i in _on_network(out)[1] if i < len(out.route.points) - 1] == []
+
+
+def _freeway(at_step: float) -> Any:
+    """A road straight across the line that shares no point with it, as one overhead does."""
+    from shapely.geometry import LineString
+
+    lon = LON + at_step * STEP
+    return LineString([(lon, LAT - 0.002), (lon, LAT + 0.002)])
+
+
+def test_a_stretch_put_in_takes_nothing_from_what_is_known_of_the_rest(
+    stored: Plan, tmp_path: Path
+) -> None:
+    """Choosing another way at km 49 made a freeway overhead at km 18 one to walk across: no
+    point of the line knew its way any more, so none of it could be asked (results/175)."""
+    from longrun.core.scorers._common import RouteFrame
+
+    drawn = stored.model_copy(update={"drawn_on_ways": True})
+    road, lon = _freeway(3.5), LON + 3.5 * STEP
+    for router, chosen_is_known in ((Matcher(), True), (None, False)):
+        plan = _edit(drawn, tmp_path, router).plan
+        assert plan.drawn_on_ways is chosen_is_known
+        assert bool(plan.drawn_parts) is not chosen_is_known
+
+        read = with_way_ids(Plan.model_validate_json(plan.model_dump_json()))
+        frame = RouteFrame(read.route)
+        assert frame.meets_at_a_node(road, lon, LAT) is False, "it passes overhead"
+        put_in = next(p for p in read.route.points if p.lat > LAT + 0.0005)
+        there = frame.meets_at_a_node(road, put_in.lon, put_in.lat)
+        assert there is (False if chosen_is_known else None), "nobody drew that part"
+
+
+def test_a_line_drawn_by_hand_beside_the_street_is_not_one_the_router_drew(
+    stored: Plan, tmp_path: Path
+) -> None:
+    class Street(Matcher):
+        """Puts what is drawn 200 m north on the street it is 5 m off."""
+
+        def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+            matched, ids = super().map_match(track)
+            points = [
+                p.model_copy(update={"lat": p.lat - 0.000045}) if p.lat > LAT + 0.0005 else p
+                for p in matched.points
+            ]
+            return matched.model_copy(update={"points": points}), ids
+
+    plan = _edit(stored.model_copy(update={"drawn_on_ways": True}), tmp_path, Street()).plan
+    assert plan.drawn_on_ways is False
+    parts = {i for first, last in plan.drawn_parts for i in range(first, last + 1)}
+    by_hand = {i for i, p in enumerate(plan.route.points) if p.lat > LAT + 0.0005}
+    assert parts and by_hand and not parts & by_hand

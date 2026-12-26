@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
@@ -58,6 +58,9 @@ _REACH_M = 250.0
 #: How near two drawings of one street are when it is the same ground and not the next one.
 _SAME_GROUND_M = 2.0
 
+#: How near a line is to the graph's own when it was drawn on it: two roundings of one point.
+_SAME_LINE_M = 0.5
+
 
 @dataclass(frozen=True)
 class RouteWays:
@@ -67,6 +70,8 @@ class RouteWays:
     #: Metres from each point to the way it is on, for scope 7.9's check 2.
     snapped_m: list[float] | None
     coverage: CoverageEntry
+    #: The way each point's next step was drawn along, where the router's match is that very line.
+    drawn: list[int | None] | None = None
 
 
 def ways_for(
@@ -109,7 +114,8 @@ def ways_for(
             held = _held_ids(stored, line)
             found, away = _laid(line, matched, ids, tolerance_m=DEFAULT_TOLERANCE_M)
             _look_again(line, found, away, held, _failed_points(stored), ctx)
-            return _cut(line, found, away)
+            on_it = _kept_to(line, matched, ids, _SAME_LINE_M)
+            return replace(_cut(line, found, away), drawn=on_it)
 
     if _has_ways_layer(line, ctx):
         return None
@@ -205,9 +211,16 @@ def _look_again(
 
 def _held_ids(stored: Plan, line: Route) -> list[int | None]:
     """The stored id at each point of `line` whose next step is one the stored line took too."""
-    ids, points = _point_ids(stored), line.points
-    cum = [p.cum_dist_m for p in stored.route.points]
-    marks = Track(stored.route).follow(points, 0.0, _SAME_GROUND_M, _REACH_M)
+    return _kept_to(line, stored.route, _point_ids(stored), _SAME_GROUND_M)
+
+
+def _kept_to(
+    line: Route, onto: Route, ids: Sequence[int | None], tolerance_m: float
+) -> list[int | None]:
+    """The id of `onto` at each point of `line` whose next step is one `onto` takes too."""
+    points = line.points
+    cum = [p.cum_dist_m for p in onto.points]
+    marks = Track(onto).follow(points, 0.0, tolerance_m, _REACH_M)
     out: list[int | None] = [None] * len(points)
     for index, (here, there) in enumerate(pairwise(marks)):
         if here.at_m is None or there.at_m is None:
@@ -218,13 +231,36 @@ def _held_ids(stored: Plan, line: Route) -> list[int | None]:
     return out
 
 
+def on_its_ways(stored: Plan, line: Route, ways: RouteWays | None) -> Route:
+    """An edited line, knowing again the ways it was drawn on wherever a router drew it.
+
+    A line put together from a file and a list of points knows none, and was read as one nobody
+    drew on the map: choosing another way at km 49 of a run made the freeway it passes under at
+    km 18 one to walk across, a hard flag on ground that had not moved (results/175). What did
+    not move is on the ways `stored` was drawn on. The rest is where the router's match of it is
+    that same line, which a way the router offered is and one drawn by hand is not.
+    """
+    drawn = [point.way_id for point in stored.route.points]
+    if not any(way_id is not None for way_id in drawn):
+        return line
+    held = _kept_to(line, stored.route, drawn, _SAME_GROUND_M)
+    matched = ways.drawn if ways is not None and ways.drawn is not None else held
+    ids = [
+        next((each for each in (point.way_id, *known) if each is not None), None)
+        for point, *known in zip(line.points, held, matched, strict=True)
+    ]
+    ids[-1] = ids[-2] if ids[-1] is None else ids[-1]
+    return _with_ids(line, ids)
+
+
 def with_way_ids(stored: Plan) -> Plan:
     """A plan read from a file, with the way ids its line's points were drawn with.
 
     They are left out of the file, and a line without them is one "nobody drew on the map":
     its crossings were judged by tags alone, and a refresh of an unchanged plan found railways
-    the plan itself had known it passes over. Only a line that was wholly drawn gets them back,
-    which a plan stored before `drawn_on_ways` says by where its line came from.
+    the plan itself had known it passes over. Only what was drawn gets them back: the whole of a
+    line, which a plan stored before `drawn_on_ways` says by where its line came from, or the
+    parts of it that `drawn_parts` names.
     """
     drawn = stored.drawn_on_ways
     if drawn is None:
@@ -232,14 +268,22 @@ def with_way_ids(stored: Plan) -> Plan:
             _by_router(entry) for entry in stored.coverage.entries
         )
     ids = _point_ids(stored)
-    if not drawn or None in ids:
+    if not drawn:
+        parts = {i for first, last in stored.drawn_parts for i in range(first, last + 1)}
+        if not parts:
+            return stored
+        ids = [way_id if index in parts else None for index, way_id in enumerate(ids)]
+    elif None in ids:
         return stored
+    return stored.model_copy(update={"route": _with_ids(stored.route, ids)})
+
+
+def _with_ids(route: Route, ids: Sequence[int | None]) -> Route:
     points = [
         point.model_copy(update={"way_id": way_id})
-        for point, way_id in zip(stored.route.points, ids, strict=True)
+        for point, way_id in zip(route.points, ids, strict=True)
     ]
-    route = stored.route.model_copy(update={"points": points})
-    return stored.model_copy(update={"route": route})
+    return route.model_copy(update={"points": points})
 
 
 def _point_ids(plan: Plan) -> list[int | None]:
@@ -268,4 +312,4 @@ def _has_ways_layer(line: Route, ctx: ScorerContext) -> bool:
     return True
 
 
-__all__ = ["RouteWays", "ways_for", "with_way_ids"]
+__all__ = ["RouteWays", "on_its_ways", "ways_for", "with_way_ids"]

@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from longrun.core.models.measurement import FlagKind, Tier
+from longrun.core.models.profile import Provenance
 from longrun.core.plan.unverified import sentences, unverified, unverified_in
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
@@ -22,6 +23,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Segment
     from longrun.core.models.measurement import Flag, ScorerResult
     from longrun.core.models.plan import Plan
+    from longrun.core.models.profile import PreferenceProfile
 
 #: What a runner calls a scorer's subject. The keys of `SCORERS` are ours, not theirs.
 TOPICS: dict[str, tuple[str, ...]] = {
@@ -138,7 +140,7 @@ def explain_topic(plan: Plan, scorer: str, worst: int = 5) -> list[str]:
     elif result.measurements and not doubts:
         lines.append(f"{name}: measured, and nothing passed a threshold.")
     if scorer == "resupply_schedule":
-        lines.extend(_resupply_lines(result))
+        lines.extend(_resupply_lines(result, plan.profile))
     for entry in result.coverage:
         if not entry.checked:
             lines.append(f"Not checked: {entry.source} ({entry.reason or 'no reason recorded'}).")
@@ -150,7 +152,7 @@ def explain_topic(plan: Plan, scorer: str, worst: int = 5) -> list[str]:
     return lines or [f"{name}: nothing was measured."]
 
 
-def _resupply_lines(result: ScorerResult) -> list[str]:
+def _resupply_lines(result: ScorerResult, profile: PreferenceProfile) -> list[str]:
     """How far apart the taps are: "how is the water" asks that whether or not it is flagged."""
     route = next((m.values for m in result.measurements if m.segment_id == ROUTE_SUMMARY_ID), {})
     out = []
@@ -164,9 +166,12 @@ def _resupply_lines(result: ScorerResult) -> list[str]:
     carry, holds = route.get("suggested_carry_ml"), route.get("carry_capacity_ml")
     if isinstance(carry, int | float):
         held = isinstance(holds, int | float)
+        # A default is nobody's own figure, and nothing is flagged on it.
+        own = profile.carry_capacity_ml.provenance != Provenance.DEFAULT
+        whose = "you carry" if own else "you have not said what you carry, and the default is"
         out.append(
             f"The driest stretch takes about {carry:.0f} ml"
-            + (f"; the profile has you carrying {holds:.0f} ml." if held else ".")
+            + (f"; {whose} {holds:.0f} ml." if held else ".")
         )
     return out
 

@@ -19,6 +19,7 @@ import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from itertools import groupby
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import CacheMiss
@@ -476,6 +477,7 @@ def build_plan(
         route=scored.route,
         avoid_read=dict(avoid_read or {}),
         drawn_on_ways=all(point.way_id is not None for point in scored.route.points),
+        drawn_parts=_drawn_parts(scored.route),
         segments=scored.segments,
         results=scored.results,
         etas=scored.etas,
@@ -550,6 +552,17 @@ def walkable_distances(route: Route, ctx: ScorerContext, match: Any) -> list[flo
 
 #: How far apart the points are that are put in a gap that is a straight road.
 FILL_EVERY_M = 25.0
+
+
+def _drawn_parts(route: Route) -> list[tuple[int, int]]:
+    """The runs of points a router drew, of a line it drew some of and not all."""
+    runs = [
+        [index for index, _ in run]
+        for drawn, run in groupby(enumerate(route.points), lambda each: each[1].way_id is not None)
+        if drawn
+    ]
+    parts = [(run[0], run[-1]) for run in runs]
+    return [] if parts == [(0, len(route.points) - 1)] else parts
 
 
 def filled_along_roads(route: Route, ctx: ScorerContext) -> Route:

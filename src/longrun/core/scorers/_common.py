@@ -173,7 +173,9 @@ class RouteFrame:
         self._to_local = to_local
         self.line = LineString(list(zip(xs, ys, strict=True)))
         self.length_m = route.length_m
-        self._drawn = all(point.way_id is not None for point in route.points)
+        #: The edges a router drew. A way id belongs to the edge that leaves its point.
+        self._drawn = np.array([point.way_id is not None for point in route.points[:-1]])
+        self._all_drawn, self._any_drawn = bool(self._drawn.all()), bool(self._drawn.any())
         self._scale = self.length_m / self.line.length if self.line.length > 0 else 1.0
         #: Each point of the route in metres east and north, and how far along it is.
         self.xy = np.column_stack([xs, ys])
@@ -264,23 +266,29 @@ class RouteFrame:
         crossings can be asked exactly. Of 135 crossings on a drawn 88 km loop every real one
         was within 0.32 m of a node and every underpass was metres from one; seven of those
         carried no bridge, tunnel or layer tag and were reported as walking across an
-        interstate (ADR 0090). None for a line nobody drew on the map: a GPS trace crosses a
-        road wherever it was standing, and only the tags can say.
+        interstate (ADR 0090). None where nobody drew the line on the map: a GPS trace crosses
+        a road wherever it was standing, and only the tags can say. That is asked of the place and
+        not of the line: a stretch put in at km 49 made an underpass at km 18 a motorway to walk
+        across.
         """
-        if not self._drawn:
-            return None
         return self.node_at(self.local(geometry), *self._to_local.transform(lon, lat))
 
     def node_at(self, line: Any, x: float, y: float) -> bool | None:
         """`meets_at_a_node`, for a line and a place in the route's own metres."""
         import shapely
 
-        if not self._drawn:
+        if not self._any_drawn or not (self._all_drawn or self._drawn_at(x, y)):
             return None
         return bool(
             np.min(np.hypot(*(shapely.get_coordinates(line) - [x, y]).T), initial=np.inf)
             <= SAME_NODE_M
         )
+
+    def _drawn_at(self, x: float, y: float) -> bool:
+        """Whether every edge of the line at this place is one a router drew."""
+        here = Point(x, y)
+        at = self._tree.query(here, predicate="dwithin", distance=SAME_NODE_M)
+        return bool(self._drawn[at if at.size else self._tree.nearest(here)].all())
 
     def going_by(self, lon: float, lat: float, within_m: float) -> list[float]:
         """`locate`, once for each time the route comes within `within_m` of the place."""

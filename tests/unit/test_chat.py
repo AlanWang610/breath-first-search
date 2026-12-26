@@ -20,7 +20,7 @@ from longrun.core.geo.gpx import normalize
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import Plan, TradeOff
-from longrun.core.models.profile import PreferenceProfile
+from longrun.core.models.profile import PreferenceProfile, Provenance
 from longrun.core.models.request import LockedRange, PlanRequest
 from longrun.core.preferences.store import load_defaults, load_profile
 
@@ -686,4 +686,10 @@ def test_how_is_the_water_is_answered_in_minutes() -> None:
     )
     said = _read("how is the water", _plan().model_copy(update={"results": [dry]})).text
     assert "Longest without open water: 47 min." in said and "food" not in said
-    assert "about 474 ml; the profile has you carrying 500 ml." in said
+    assert "about 474 ml; you have not said what you carry, and the default is 500 ml." in said
+
+    plan = _plan()
+    entry = plan.profile.carry_capacity_ml.model_copy(update={"provenance": Provenance.STATED})
+    own = plan.profile.model_copy(update={"carry_capacity_ml": entry})
+    said = _read("how is the water", plan.model_copy(update={"results": [dry], "profile": own}))
+    assert "about 474 ml; you carry 500 ml." in said.text

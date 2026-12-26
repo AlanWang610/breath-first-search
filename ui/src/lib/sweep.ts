@@ -48,6 +48,8 @@ export function currentRow(plan: Plan, rows: StartRow[]): number {
 }
 
 const MINUTE = 60_000;
+/** Check 9 counts the seconds, so a limit missed by a few of them is missed. */
+const minutes = (ms: number) => (ms < MINUTE / 2 ? "less than a minute" : `${Math.round(ms / MINUTE)} min`);
 /** A local time with no zone, as a number to take away from another one. */
 const moment = (local: string) => Date.parse(`${local.slice(0, 19)}Z`);
 
@@ -55,8 +57,8 @@ const moment = (local: string) => Date.parse(`${local.slice(0, 19)}Z`);
 function minutesIn(duration: string): number | null {
   const parts = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(duration);
   if (!parts) return null;
-  const [days, hours, minutes, seconds] = parts.slice(1).map((each) => Number(each ?? 0));
-  return days! * 1440 + hours! * 60 + minutes! + seconds! / 60;
+  const [d, h, m, s] = parts.slice(1).map((each) => Number(each ?? 0));
+  return d! * 1440 + h! * 60 + m! + s! / 60;
 }
 
 /**
@@ -84,16 +86,18 @@ export function limitsBroken(plan: Plan, row: StartRow): string[] {
   if (by && row.finish) {
     const ends = start + takes;
     const onDay = moment(`${new Date(ends).toISOString().slice(0, 10)}T${row.finish}:00`);
-    const finish = [-1440, 0, 1440]
-      .map((minutes) => onDay + minutes * MINUTE)
+    const shown = [-1440, 0, 1440]
+      .map((shift) => onDay + shift * MINUTE)
       .reduce((a, b) => (Math.abs(a - ends) <= Math.abs(b - ends) ? a : b));
-    const late = Math.round((finish - moment(by)) / MINUTE);
-    if (late > 0) said.push(`Finishes ${late} min after ${clock(by)}, when you have to be done.`);
+    // The row's time is cut to the minute, so it says only whether the clocks changed on the way.
+    const HOUR = 60 * MINUTE;
+    const late = ends + Math.round((shown - ends) / HOUR) * HOUR - moment(by);
+    if (late > 0) said.push(`Finishes ${minutes(late)} after ${clock(by)}, when you have to be done.`);
   }
   const allowed = budget ? minutesIn(budget) : null;
   if (allowed !== null) {
-    const over = Math.round(takes / MINUTE - allowed);
-    if (over > 0) said.push(`Takes ${over} min more than the total time you gave.`);
+    const over = takes - allowed * MINUTE;
+    if (over > 0) said.push(`Takes ${minutes(over)} more than the total time you gave.`);
   }
   return said;
 }

@@ -331,13 +331,13 @@ describe("the start-time slider", () => {
   it("says which limit an hour would break, before anybody uses it", () => {
     const request = {
       date: "2026-09-15",
-      time_constraints: { arrive_by: "2026-09-15T08:20:00", earliest_start: "2026-09-15T07:45:00" },
+      time_constraints: { arrive_by: "2026-09-15T08:30:00", earliest_start: "2026-09-15T07:45:00" },
     };
     const of = (over: Partial<Plan>, start: string, finish: string) =>
       limitsBroken({ ...swept, ...over }, { ...startRows(swept)[0], start, finish });
     // The plan takes 40 minutes.
-    expect(of({ request }, "07:45", "08:20")).toEqual([]);
-    expect(of({ request }, "08:00", "08:40")).toEqual(["Finishes 20 min after 08:20, when you have to be done."]);
+    expect(of({ request }, "07:45", "08:25")).toEqual([]);
+    expect(of({ request }, "08:00", "08:40")).toEqual(["Finishes 10 min after 08:30, when you have to be done."]);
     expect(of({ request }, "07:30", "08:10")).toEqual([
       "Starts 15 min before the earliest start you gave, 07:45.",
     ]);
@@ -350,6 +350,16 @@ describe("the start-time slider", () => {
       expect(of(within("PT25M"), start, finish)).toEqual(["Takes 15 min more than the total time you gave."]);
     }
     expect(of(within("P1DT2H"), "07:00", "07:40")).toEqual([]);
+
+    // The seconds count: a finish shown as 08:40 is 08:40:40, and the check fails on them.
+    const etas = ["2026-09-15T08:00:00", "2026-09-15T08:40:40"];
+    const by = (arrive_by: string) => ({ etas, request: { date: "2026-09-15", time_constraints: { arrive_by } } });
+    expect(of(by("2026-09-15T08:40:00"), "08:00", "08:40")).toEqual(["Finishes 1 min after 08:40, when you have to be done."]);
+    expect(of(by("2026-09-15T08:32:00"), "08:00", "08:40")).toEqual(["Finishes 9 min after 08:32, when you have to be done."]);
+    expect(of(by("2026-09-15T08:41:00"), "08:00", "08:40")).toEqual([]);
+    expect(of({ etas, ...within("PT40M30S") }, "08:00", "08:40")).toEqual([
+      "Takes less than a minute more than the total time you gave.",
+    ]);
 
     // 00:30 in a window that opens in the evening is the day after the plan's own.
     const night = {
