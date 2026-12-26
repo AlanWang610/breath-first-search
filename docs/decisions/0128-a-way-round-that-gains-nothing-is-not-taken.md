@@ -31,7 +31,8 @@ things (`gains`, in `arbitrate.py`):
    the flags of the deciding tier are the same, the metres under its hard ones decide, whatever the
    tiers below it say.
 3. *Its length is better, and nothing is against it.* With a distance asked for, the better length is
-   the nearer to it; without one, the shorter, down to the first line drawn less the tolerance.
+   the nearer to it, but a run already within the tolerance of it is only made shorter, never longer;
+   without one, the shorter, down to the first line drawn less the tolerance.
    Against it is a flag more or a worse one in any tier, more ground under hard flags, or a scorer
    that answered for one line alone. A runner's own line is not moved for its length, unless it is
    off the distance they asked for.
@@ -127,19 +128,20 @@ of the six plans and 17 of the 21 lines are the same line.
 | | length, km, old / new | what else moved |
 |---|---|---|
 | Kansas City point to point | 41.57 / 41.42 | nothing |
-| Kansas City loop | 81.61 / 81.92 | 1 soft crossing and 1 hostile road less, 2 hazards more |
+| Kansas City loop | 81.61 / 81.66 | 1 soft crossing and 1 hostile road less, 2 hazards more |
 | Portland, 100 km | 101.41 / 101.41 | 7 stops less |
 | `kcmetro-leawood-midtown` | 12.66 / 12.45 | 15 stops less, 50 m of dangerous road more |
 | `kcmetro-north-out-back` | 18.75 / 18.21 | 2 soft crossings and 3 hazards less, 6 soft hostile roads more; 8.6 km run back where it was 3.7 |
 | `phoenix-camelback` | 11.46 / 11.48 | 15 stops less, 9 soft closures more |
 | `phoenix-tempe-out-back` | 14.90 / 14.90 | 124 m less dangerous road |
 
-Two of these are not better.
+*Within the tolerance no metres are added for metres.* The Kansas City loop was asked to be 76 to 84
+km, which is kept as 80 and 5%. Its first line is 76.25, so with "the nearer to 80" alone it took the
+261 m of the first paragraph again, for a round, and ended at 81.92 with the same roads and
+crossings. Of eight loops of 20 to 80 km in five regions, drawn with and without this condition, the
+other seven are the same line.
 
-*The Kansas City loop takes the 261 m of the first paragraph again.* It was asked to be 76 to 84 km,
-which is kept as 80 and 5%. The first line is 76.25, so the way is nearer to 80 with nothing against
-it. A round goes to it, and later rounds add 5.4 km for dangerous road and take the run past 80.
-What is mended is the same.
+One of these is not better.
 
 *Leawood keeps 50 m of a trunk road.* Of two ways with the same dangerous road the first round used
 to take the longer, which has 6 stops more. The one it takes now joins the line 2.5 m inside that

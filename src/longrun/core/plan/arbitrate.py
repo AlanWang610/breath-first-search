@@ -284,8 +284,11 @@ class Distance:
     def better(self, way: Candidate, line: Candidate) -> bool:
         if self.miss_m(line.length_m) - self.miss_m(way.length_m) <= ALIKE_M:
             return False
+        if self.target_m and self.miss_m(line.length_m) > self.allowed_m:
+            return True
         if self.target_m:
-            return not self.own or self.miss_m(line.length_m) > self.allowed_m
+            # As long as was asked for already: no metres are added for nothing but metres.
+            return not self.own and way.length_m < line.length_m
         return not self.own and way.length_m >= self.least_m
 
 
@@ -426,7 +429,8 @@ def left_for_length(
     if any(max(d.hard, d.soft, d.severity) > 0 for d in said) or ground_to_say_m(other, kept) > 0:
         return None
     if distance.miss_m(other.length_m) - distance.miss_m(kept.length_m) <= 0:
-        return None
+        # Nearer to the distance asked for, which the line kept is near enough to.
+        return "longer" if distance.target_m and other.length_m > kept.length_m else None
     return "distance" if distance.target_m else "longer"
 
 

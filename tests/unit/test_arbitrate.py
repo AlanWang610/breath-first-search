@@ -616,7 +616,10 @@ def test_the_length_a_run_is_to_have() -> None:
     assert not Distance(least_m=TOTAL_M - 200).better(shorter, line)
     assert not Distance(own=True).better(shorter, line)
     asked = Distance(target_m=TOTAL_M, allowed_m=1000.0)
-    assert not asked.better(shorter, line) and asked.better(line, shorter), "within the tolerance"
+    assert not asked.better(shorter, line), "it is not moved away from what was asked"
+    assert not asked.better(line, shorter), "nor made longer, when it is long enough"
+    assert asked.better(line, _line(TOTAL_M + 300)), "though what is over may go"
+    assert replace(asked, allowed_m=100.0).better(line, shorter), "it was off the distance"
     own = Distance(target_m=TOTAL_M, allowed_m=100.0, own=True)
     assert own.better(line, shorter), "a runner's own line is off the distance they asked for"
     assert not replace(own, allowed_m=1000.0).better(line, shorter)
@@ -644,7 +647,8 @@ def test_a_way_left_for_its_length_is_said_to_be_where_nothing_else_is() -> None
     longer = _line(TOTAL_M + 400, _road(300.0))
     assert left_for_length(longer, kept, Distance()) == "longer"
     assert left_for_length(longer, kept, Distance(target_m=TOTAL_M)) == "distance"
-    assert left_for_length(longer, kept, Distance(target_m=TOTAL_M + 400)) is None
+    assert left_for_length(longer, kept, Distance(target_m=TOTAL_M + 400)) == "longer"
+    assert left_for_length(kept, longer, Distance(target_m=TOTAL_M)) is None
     assert left_for_length(_line(TOTAL_M + 400, _road(300.0), stop), kept, Distance()) is None
     assert left_for_length(_line(TOTAL_M + 400, _road(500.0)), kept, Distance()) is None
     dear = _line(TOTAL_M + 400, _road(200.0))

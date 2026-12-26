@@ -3823,7 +3823,7 @@ def test_of_two_ways_towards_the_distance_asked_for_the_nearer_is_taken(
     """The one that changed the length most went 377 m past it, where the other was 73 m short."""
     _spots(monkeypatch, (5_500, Tier.SAFETY, FlagKind.HARD, lambda _: 200.0))
     outcome = _rounds(
-        tmp_path, _Ways(*ways), max_rounds=1, target_distance_km=25.5, distance_tolerance_pct=2.0
+        tmp_path, _Ways(*ways), max_rounds=1, target_distance_km=25.5, distance_tolerance_pct=1.7
     )
     assert _more(outcome) == 400
     assert outcome.plan is not None
