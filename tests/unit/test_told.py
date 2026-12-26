@@ -31,7 +31,7 @@ from longrun.core.models.request import LockedRange, PlanRequest
 from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.avoided import GAVE_WAY_SAID
 from longrun.core.plan.edits import _stretch_points, unlock_range, with_chosen
-from longrun.core.plan.jumps import said_of, still_loose
+from longrun.core.plan.jumps import moved, now_at, said_of, still_loose
 from longrun.core.plan.refresh import checked_for_request
 from longrun.core.plan.warnings import (
     CHECK_SAID,
@@ -189,7 +189,7 @@ def test_a_jump_is_said_until_the_line_no_longer_makes_it() -> None:
     )
     after, longer = with_chosen(plan, 100.0, 300.0, round_it, "y")
     grew = longer.length_m - line.length_m
-    assert after.loose == [loose] and grew > 10
+    assert after.loose == moved([loose], lambda at_m: at_m + grew) and grew > 10
     [said] = said_of(still_loose(after.loose, longer, None), longer)
     assert f"at km {(500 + grew) / 1000:.2f} and " in said and "at km 0.50 and " in before
 
@@ -255,6 +255,38 @@ def test_a_jump_where_the_line_comes_by_again_keeps_its_own_metres() -> None:
     assert "The line jumps 90 m at km 0.00 and 90 m at km 0.4" in said
     begins, ends = (int(m) for m in re.findall(r"Replace (\d+) to (\d+) m", said)[0])
     assert (begins, ends) == (5, pytest.approx(485, abs=15))
+
+
+def test_a_jump_on_the_way_home_is_not_looked_for_on_the_way_out() -> None:
+    """Review #136: told to replace 4240 to 4800 m, across the turn, with the jump at 5122."""
+    north, east = 1 / 111_195, 1 / (111_195 * math.cos(math.radians(37.78)))
+
+    def route(metres: list[tuple[float, float]]) -> Route:
+        places = [(37.78 + y * north, -122.4 + x * east, None) for x, y in metres]
+        return Route(id="back", points=normalize(places))
+
+    out = [(0.0, float(y)) for y in range(0, 4001, 20)]
+    plan = _plan().model_copy(update={"route": route([*out, *out[-2::-1]])})
+    # 90 m beside the way home, just past the turn, and then a longer way at the start.
+    beside = route([(90.0, float(y)) for y in range(3800, 3639, -20)])
+    stored, line = with_chosen(plan, 4200.0, 4360.0, beside, "x")
+    stored = stored.model_copy(
+        update={"route": line, "loose": still_loose(stored.loose, line, None)}
+    )
+    round_it = route([(0.0, 500.0), (300.0, 500.0), (300.0, 700.0), (0.0, 700.0)])
+    after, longer = with_chosen(stored, 500.0, 700.0, round_it, "y")
+    grew = longer.length_m - line.length_m
+    ends = 4360.0 + line.length_m - plan.route.length_m
+    assert grew == pytest.approx(600, abs=5)
+
+    def replaces(loose: list[LooseStretch]) -> list[int]:
+        [said] = said_of(still_loose(loose, longer, None), longer)
+        return [int(m) for m in re.findall(r"Replace (\d+) to (\d+) m", said)[0]]
+
+    there = [pytest.approx(4200 + grew, abs=2), pytest.approx(ends + grew, abs=2)]
+    assert replaces(after.loose) == there
+    # And where a round of `repair` made the line longer, which no edit measured.
+    assert replaces(moved(stored.loose, now_at(line, longer))) == there
 
 
 # --- failed checks ----------------------------------------------------------

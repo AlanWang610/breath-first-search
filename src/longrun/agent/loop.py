@@ -58,7 +58,7 @@ from longrun.core.plan.avoided import (
 from longrun.core.plan.buildings import through_buildings
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.edits import distance_along, rejoin
-from longrun.core.plan.jumps import said_of, still_loose
+from longrun.core.plan.jumps import moved, now_at, said_of, still_loose
 from longrun.core.plan.lengths import (
     NOT_A_DETOURS_BUSINESS,
     goes_round,
@@ -494,6 +494,8 @@ def plan_route(
     # Last, because only now is this the line the runner gets.
     cues = cues_for(scored.route, router, ctx.layers, ctx.budget)
     record_spend(manifest, ctx.budget)
+    if loose and route is not None:
+        loose = moved(loose, now_at(route, scored.route))
     plan = _finish(pad, search, request, scored, manifest, cues, ctx, loose)
     plan = plan.model_copy(
         update={"start_choice": search.start_choice, "observations": observations}

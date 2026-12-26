@@ -8,7 +8,8 @@ keeps where the jumps are (`Plan.loose`) and every pass looks whether the line s
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -72,6 +73,41 @@ def outside(
         return all(start_m - 1 <= at <= end_m + 1 for at in ends)
 
     return _with_jumps(loose, lambda jump: not replaced(jump))
+
+
+def moved(loose: Sequence[LooseStretch], to: Callable[[float], float]) -> list[LooseStretch]:
+    """`loose` by the metres of a new line, of which `to` says where a metre of the old one is.
+
+    Without it a jump on the way home was looked for where the way out now is, once an earlier
+    stretch had become longer, and the runner was told to replace good line.
+    """
+
+    def at(metre: float | None) -> float | None:
+        return None if metre is None else to(metre)
+
+    return [
+        each.model_copy(
+            update={
+                "begins_m": at(each.begins_m),
+                "ends_m": at(each.ends_m),
+                "jumps": [jump.model_copy(update={"at_m": at(jump.at_m)}) for jump in each.jumps],
+            }
+        )
+        for each in loose
+    ]
+
+
+def now_at(before: Route, after: Route) -> Callable[[float], float]:
+    """Where a metre of `before` is on `after`, by the points that both have, in their order."""
+    # To a metre, since a GPX file rounds what the plan has whole.
+    old, new = (
+        [(round(p.lat, 5), round(p.lon, 5)) for p in line.points] for line in (before, after)
+    )
+    same = SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()
+    pairs = [(b.a + i, b.b + i) for b in same for i in range(b.size)]
+    then = [0.0, *(before.points[i].cum_dist_m for i, _ in pairs), before.length_m]
+    now = [0.0, *(after.points[i].cum_dist_m for _, i in pairs), after.length_m]
+    return lambda metre: float(np.interp(metre, then, now))
 
 
 def still_loose(
@@ -195,4 +231,13 @@ def _place(point: RoutePoint) -> LatLon:
     return LatLon(lat=point.lat, lon=point.lon)
 
 
-__all__ = ["JUMP_M", "at_metres", "loose_stretch", "outside", "said_of", "still_loose"]
+__all__ = [
+    "JUMP_M",
+    "at_metres",
+    "loose_stretch",
+    "moved",
+    "now_at",
+    "outside",
+    "said_of",
+    "still_loose",
+]

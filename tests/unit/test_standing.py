@@ -141,6 +141,11 @@ def test_a_note_covers_a_way_a_circle_or_a_polygon() -> None:
         assert note.covers(None, route.points[1:4])
         assert not note.covers(None, route.points[:2])
 
+    # Its corners in an order whose edges cross: all it encloses, and not one side of it.
+    crossed = PlaceNote(id="n4", note="x", area=[ring[i] for i in (0, 1, 3, 2)])
+    for off in (-0.8e-4, 0.8e-4):
+        assert crossed.covers(None, [mid.model_copy(update={"lat": mid.lat + off})]), off
+
 
 # --- the hostility priors ---------------------------------------------------------
 
