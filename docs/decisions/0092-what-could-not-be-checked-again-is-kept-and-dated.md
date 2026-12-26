@@ -64,9 +64,11 @@ were joined. A scorer reads a record for the whole line and at the hours of this
 publisher's copy answers for the silent one's on all of it. The new flag stands as it is, wherever
 on the line it is, and waits for both.
 
-* A closure, a point near a street and a weather warning are one flag each for the whole line, so
+* A closure and a weather warning are one flag each for the whole line, so
   one that is met again kilometres later is still one, with two stretches.
 * A trail notice is one by its words, however many pieces of it are met and whoever drew them.
+* The closures given as points near one stretch are one note, by whichever sources. When one of them is quiet
+  and the other gives some of the same points again, the two notes are one with all of the points counted.
 * A gate's rules are one flag at each place the line comes to them. They are joined place by place.
 * Where the copy read now may not fail a route and the silent one's could, the flag stays hard,
   and says since when. Of two copies in one pass the better placed one is used, not the first.

@@ -102,6 +102,9 @@ _GROUND: dict[str, tuple[str, ...]] = {
 #: them. One that is not named was taken back, which is an answer and not a silence.
 _ALWAYS_HEARD = frozenset({"place_notes"})
 
+#: A note on the closures that are given as points near one stretch, which can be several.
+_POINTS = "closure_point_nearby"
+
 #: Arrivals this close are one arrival: two scorers read one to different points of the line.
 _SAME_ARRIVAL = timedelta(minutes=5)
 
@@ -491,8 +494,12 @@ def _read_again(
         and not things.isdisjoint(_things(each))
         and (not gate or (each.reason_code == flag.reason_code and shared(ground, each.ground_m)))
     ]
-    if not things <= {thing for i in same for thing in _things(flags[i])}:
-        return None
+    if more := things - {thing for i in same for thing in _things(flags[i])}:
+        note = next((i for i in same if flags[i].reason_code == _POINTS), None)
+        if note is None:
+            return None
+        flags[note] = _one_note(flag, flags[note], more, ground, said_by, since)
+        return ()
     rest: Ground = ()
     if gate or flag.scorer == "trail_status":
         now = [span for i in same for span in flags[i].ground_m]
@@ -513,9 +520,34 @@ def _read_again(
 
 def _things(flag: Flag) -> set[str]:
     """The records a flag is about: one, but for a note on several points near a street."""
-    if flag.reason_code == "closure_point_nearby":
+    if flag.reason_code == _POINTS:
         return set((flag.about or "").split("+"))
     return {flag.about or ""}
+
+
+def _one_note(
+    was: Flag, now: Flag, more: set[str], ground: Ground, said_by: tuple[str, ...], since: datetime
+) -> Flag:
+    """A note on some points, some of them given again, and the note they were given in.
+
+    A stretch has one note on all the points near it, whoever gave them. `more` is what only the
+    old one is about. It is the old one's words when that has all of them, and the new one's with
+    the others counted when it does not.
+    """
+    from longrun.core.scorers.closures import of_several
+
+    things = _things(now) | more
+    whole = things == _things(was)
+    return now.model_copy(
+        update={
+            "detail": was.detail if whole else of_several(now.detail or "", len(things)),
+            "measured_for": (was.measured_for or since) if whole else now.measured_for,
+            "severity": max(was.severity, now.severity),
+            "ground_m": tuple(joined([*now.ground_m, *ground])),
+            "sources": _with(now, said_by),
+            "about": "+".join(sorted(things)),
+        }
+    )
 
 
 def _with(flag: Flag, said_by: tuple[str, ...]) -> tuple[str, ...]:

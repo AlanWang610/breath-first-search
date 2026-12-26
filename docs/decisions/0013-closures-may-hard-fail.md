@@ -260,8 +260,8 @@ the closed street and turn round there, and the rest are 30 m or just over it on
 **A closure shorter than 38 m is on the line when four fifths of it is run**, and not half. Half of a 40 m block
 is what a crossing with a 12 m stagger does.
 
-**A closed motorway or ramp closes nothing to a runner on another way**, nor does a trunk road that people may
-not walk on. Nobody runs on those, so their closure is no news of a bridge over them, a street under them or a
+**A closed motorway or ramp closes nothing to a runner on another way**, nor does a trunk road that is a
+`motorroad`. Nobody runs on those, so their closure is no news of a bridge over them, a street under them or a
 footway beside a ramp's mouth. It stays `closure_nearby`, with its dates. The same holds for any road where the
 way run on goes over or under it: one of the two is on a bridge or in a tunnel, the other is not at its level,
 and their lines cross on the map.
@@ -271,6 +271,16 @@ and their lines cross on the map.
   apart from all of them.
 * **At a ramp's mouth the street goes the same way for some tens of metres**, and it could be either. There the
   closure is on what it is plainly on nearest along its own line, up to 100 m each way, if the two sides agree.
+* **`foot=no` does not make a street a freeway.** For a day a trunk road with that tag was let go as well. On a
+  street it often says to use the pavement that is mapped beside it: with Armour Road (MO 210) in North Kansas City
+  shut, a run along its pavement passed check 6 (results/130). It released none of the lines measured here.
+* **A path on the same bridge or in the same tunnel as the closed road is on it**, whatever kind of road that is,
+  unless their lines cross. The sidewalks of the Golden Gate Bridge are ways of their own beside a motorway, and
+  the map does not tell them from a footbridge next to it, so both stay closed. Of 136 pairs of a motorway's or
+  ramp's bridge and a path's within some 20 m on the maps loaded here, 127 stay closed whole, where 4 did; the paths
+  that still go free cross the road that is shut.
+* **A divided street drawn down its middle is one of the roads it may be**, whatever stands on the median: two
+  one-way ways of one name, one each side of the line and as far from it to within 5 m.
 * **What cannot be told counts, as before**: no map, a way run on that is not known, no way under the line, a
   street and a ramp side by side all along. So does a run on the motorway or a ramp itself, and a closure drawn
   as an area.

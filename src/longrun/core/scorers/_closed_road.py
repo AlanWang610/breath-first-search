@@ -18,7 +18,7 @@ from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.frames import frame_tags
 from longrun.core.scorers._alongside import Nearest
 from longrun.core.scorers._common import WAY_ID_COLUMN
-from longrun.core.scorers.legality import MOTORWAY_CLASSES, violation_of
+from longrun.core.scorers.legality import MOTORWAY_CLASSES
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -50,7 +50,7 @@ _ON_FOOT = frozenset({"footway", "path", "cycleway", "steps", "pedestrian", "bri
 _FALSE = frozenset({"no", "false", "0", ""})
 _READ = (
     WAY_ID_COLUMN,
-    *("highway", "construction", "motorroad", "foot", "access", "bridge", "tunnel", "layer"),
+    *("highway", "construction", "motorroad", "bridge", "tunnel", "layer", "oneway", "name"),
 )
 
 
@@ -81,15 +81,18 @@ class Roads:
         by_id = {each.get(WAY_ID_COLUMN): i for i, each in enumerate(tags)}
         own = [by_id.get(way) for way in self._run_on(at)]
         barred = [_nobody_runs_on(each) for each in tags]
-        near = _Beside(lines, angle_deg)
+        halves = [None if no else _half_of(each) for no, each in zip(barred, tags, strict=True)]
+        near = _Beside(lines, angle_deg, halves)
 
         apart: dict[tuple[int, int], bool] = {}
 
         def past(run_on: int, way: int) -> bool:
             if (run_on, way) not in apart:
-                freed = barred[way] and not barred[run_on]
                 # A footbridge over a creek is beside the street it goes with, and not over it.
                 over = lines[run_on].crosses(lines[way])
+                freed = barred[way] and not barred[run_on]
+                if freed and not over:
+                    freed = not _may_be_its_walkway(tags[run_on], tags[way])
                 apart[run_on, way] = run_on != way and bool(
                     freed or (over and _over_or_under(tags[run_on], tags[way]))
                 )
@@ -103,15 +106,14 @@ class Roads:
             marks = np.linspace(first, last, max(2, math.ceil((last - first) / _EVERY_M) + 1))
             may_be = near.ways(line, marks)
             freeway = _followed([{barred[way] for way in each} for each in may_be])
-            for i, mark in zip(
-                here.tolist(), np.abs(marks[:, None] - met).argmin(axis=0).tolist(), strict=True
-            ):
+            nearest = np.rint((met - first) / (marks[1] - marks[0])).astype(int)
+            for i, mark in zip(here.tolist(), nearest.tolist(), strict=True):
                 run_on, on = own[i], may_be[mark]
                 if run_on is None or not on:
                     continue
-                found[i] = (freeway[mark] and not barred[run_on]) or all(
-                    past(run_on, way) for way in on
-                )
+                if freeway[mark] and not barred[run_on]:
+                    on = {way for way in on if barred[way]}
+                found[i] = all(past(run_on, way) for way in on)
         return found
 
     def _run_on(self, at: Any) -> list[int | None]:
@@ -146,20 +148,25 @@ class Roads:
 class _Beside:
     """The ways beside a closure's line that it may be drawn along."""
 
-    def __init__(self, lines: Any, angle_deg: float) -> None:
+    def __init__(self, lines: Any, angle_deg: float, halves: list[Any]) -> None:
+        """`halves` is the divided road that each way is one side of, or None."""
         import shapely
 
+        self._halves = halves
         corners, of = shapely.get_coordinates(lines, return_index=True)
         joins = of[1:] == of[:-1]
-        starts, self._step = corners[:-1][joins], np.diff(corners, axis=0)[joins]
+        self._starts, self._step = corners[:-1][joins], np.diff(corners, axis=0)[joins]
         self._of = of[1:][joins]
-        self._edges = shapely.linestrings(np.stack([starts, starts + self._step], axis=1))
+        self._edges = shapely.linestrings(
+            np.stack([self._starts, self._starts + self._step], axis=1)
+        )
         self._tree = shapely.STRtree(self._edges)
         self._cos = math.cos(math.radians(angle_deg))
 
     def ways(self, line: Any, marks: Any) -> list[set[int]]:
         """At each of these places along it, the way nearest to it of those that go its way, and
-        whatever is nearly as near."""
+        whatever is nearly as near. So may a divided road be that has the line down its middle,
+        whatever stands between its two sides."""
         import shapely
 
         here, *goes = Nearest(np.full(marks.size, line, dtype=object), marks).ways()
@@ -178,6 +185,20 @@ class _Beside:
         out: list[set[int]] = [set() for _ in range(marks.size)]
         for i, way in zip(place[maybe].tolist(), self._of[edge[maybe]].tolist(), strict=True):
             out[i].add(way)
+
+        off = self._starts[edge] - here[place]
+        east, north = (goes[0][place] + goes[1][place]).T
+        left = east * off[:, 1] > north * off[:, 0]
+        sides: dict[tuple[int, Any], dict[bool, tuple[float, int]]] = {}
+        for i, way, side, m in zip(
+            place.tolist(), self._of[edge].tolist(), left.tolist(), far.tolist(), strict=True
+        ):
+            if self._halves[way] is not None:
+                of = sides.setdefault((i, self._halves[way]), {})
+                of[side] = min(of.get(side, (m, way)), (m, way))
+        for (i, _), of in sides.items():
+            if len(of) == 2 and abs(of[True][0] - of[False][0]) <= UNSURE_M:
+                out[i] |= {of[True][1], of[False][1]}
         return out
 
 
@@ -210,15 +231,26 @@ def _highway(tags: dict[str, Any]) -> str:
 
 
 def _nobody_runs_on(tags: dict[str, Any]) -> bool:
-    """A motorway, a ramp, or a trunk road that people may not walk along."""
+    """A motorway, a ramp, or a trunk road built as one.
+
+    `foot=no` alone does not say it: on a street it is often there to send people to the pavement
+    that is mapped beside it, as along Armour Road in North Kansas City.
+    """
     road = _road(tags)
-    if road in MOTORWAY_CLASSES:
-        return True
-    if road not in _TRUNKS:
-        return False
-    # One that is being rebuilt is often `access=no` for as long as that takes.
-    kept = tags if _highway(tags) == road else {k: v for k, v in tags.items() if k != "access"}
-    return _set(tags, "motorroad") or violation_of(kept) is not None
+    return road in MOTORWAY_CLASSES or (road in _TRUNKS and _set(tags, "motorroad"))
+
+
+def _half_of(tags: dict[str, Any]) -> tuple[str, str] | None:
+    """The divided road that a way is one side of, as far as its tags can say."""
+    name = str(tags.get("name") or "").strip()
+    return (name, _road(tags)) if name and _set(tags, "oneway") else None
+
+
+def _may_be_its_walkway(run_on: dict[str, Any], closed: dict[str, Any]) -> bool:
+    """Whether a path beside a closed road may be on the same bridge or in the same tunnel. The map
+    does not tell a bridge's own walkway from a footbridge next to it."""
+    structure = _structure(run_on)
+    return structure is not None and structure == _structure(closed) and _road(run_on) in _ON_FOOT
 
 
 def _over_or_under(run_on: dict[str, Any], closed: dict[str, Any]) -> bool:
