@@ -106,3 +106,46 @@ too. "It has no answer about closures, weather or alerts" is said only where non
 **Two runs of one plan could differ with nothing changed.** The database returns rows in no fixed order,
 and a crossing between carriageways of two names was called by whichever came first. Rows are now
 sorted by their way or their shape as they are read, live too.
+
+## Third addendum, 2026-12-26: which map it was made from
+
+The record named the answers of the services and not the map. With every other shop of the region
+gone, a replay in Portland had the same line, start and turns, and six places to drink fewer on
+its sheet, with exit 0.
+
+**The record names each layer the plan read, and which load of it.** A replay compares them before its
+first question and again at its end. One that is not the same ends it with exit 5 and is named:
+`parks was loaded again since`, `transit_stops (gtfs_c-tran) was loaded again since`. So is one that
+was not here then, or is not here now. A load of another region, or of a layer the plan never
+read, changes nothing. A record from before this is refused as one of another version.
+
+**The load, and not a vintage or a hash of what was read.**
+
+| | why not, or why |
+|---|---|
+| vintage | a second load of PAD-US is `padus-4.1` again |
+| `loaded_at` | it is the day a kept file was fetched, so loading that file again can leave it as it was |
+| hash of each query's rows | 1.6 s on a 48 km plan (469 queries, 398,000 rows), over the second it was allowed. An honest replay also asks fewer queries: skylines kept from the first plan answer some |
+| **the vintage row's own version (`xmin`)** | every loader writes the row again in the commit that ends the load, with whatever it says. Every database has it, so none has to be loaded again |
+
+What is joined to a layer as it is read counts as part of it: traffic counts and surveyed speeds for the
+ways. A timetable is the feeds of the region's stops, each with its own load. A terrain, canopy or
+layer file is known by its size and the time it was written, since terrain is too large to read.
+
+What this refuses and need not: the same data loaded twice, and a database restored from a dump.
+What it does not see: a load of another region whose ground overlaps this one. None of the six do.
+A database that went away during one of the two plans, and not the other, is refused too.
+
+**What a service says of its own sending is no part of its answer**: how long Open-Meteo took, the
+moment PurpleAir answered, and the date a work zone feed puts on itself. Arizona's, Maricopa's and
+Missouri's are of the second of the request, so every one of them asked again had been "renewed".
+A real time of issue counts, and so does a feed's date once it is a fortnight old, which is when its
+closures are no longer checked.
+
+**One check of a replay differs from the first plan's by design.** An answer of NWS clears a run for half
+an hour (ADR 0110). In a replay made later the check for flood and fire-weather warnings is `skipped`
+where it had passed: a warning issued since would not be in it. The sheet said that NWS had not answered
+again, when nobody had asked. It now says that nobody was asked, and when the answer is from.
+
+**The shade is said to be cast from what it was cast from then.** Footprints with no height are
+counted by tile, and the tiles depend on which skylines the machine had already kept.

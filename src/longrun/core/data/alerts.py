@@ -569,20 +569,25 @@ def _given_at(ctx: ScorerContext, args: dict[str, Any], day: date) -> datetime |
 
 
 def _old(ctx: ScorerContext, args: dict[str, Any], day: date) -> str | None:
-    """When the answer in hand was given, where that is too long ago to be an all-clear.
+    """Why the answer in hand is no all-clear, where it was given too long ago to be one.
 
     Offline nobody is asked again, so nothing says it is old but the hour on it. A replay has no
     now to be old by: `made_on` is `None` there.
     """
     said = past_its_age(ctx.cache, ALERTS_TOOL, args, day)
-    if said is not None or ctx.made_on is None or not ctx.cache.offline:
-        return said
+    if said is not None:
+        return f"NWS did not answer again; its last word is from {said[:16]} UTC"
+    if ctx.made_on is None or not ctx.cache.offline:
+        return None
     given = _given_at(ctx, args, day)
     fresh = timedelta(minutes=FRESH_MINUTES[ALERTS_TOOL])
     now = ctx.again_at or ctx.made_at
     if given is None or (now is not None and now - given <= fresh):
         return None
-    return f"{given:%Y-%m-%d %H:%M}"
+    return (
+        "made offline, so nobody was asked again: the answer from "
+        f"{given:%Y-%m-%d %H:%M} UTC is too old to be an all-clear"
+    )
 
 
 def _today(route: Route, ctx: ScorerContext, given: datetime | None = None) -> date | None:
@@ -655,7 +660,7 @@ def route_alerts(
         alerts=sorted(on_line, key=lambda a: _severity_rank(a.severity)),
         zones=tuple(zones),
         unread=unread,
-        unknown=f"NWS did not answer again; its last word is from {old[:16]} UTC"
+        unknown=old
         if old is not None
         else f"NWS does not say where it is in force: {', '.join(lost)}"
         if lost

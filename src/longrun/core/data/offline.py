@@ -62,7 +62,8 @@ def dated(entry: CoverageEntry, given: Given) -> CoverageEntry:
     if entry.source == _LIVE_ON:
         if not (live := [given[tool] for tool in _LIVE if tool in given]):
             return entry
-        said = f"live departures and service alerts as of {_span(live)}"
+        # `given` is printed beside it: the words are only whose date that is.
+        said = "the date is that of its live departures and service alerts"
         reason = f"{entry.reason}; {said}" if entry.reason else said
         return entry.model_copy(update={"reason": reason, "given": _span(live)})
     tools = [*_ASKED.get((entry.source, entry.kind), ())]

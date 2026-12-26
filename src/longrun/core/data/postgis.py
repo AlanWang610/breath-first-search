@@ -38,6 +38,7 @@ import shapely
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.frames import TAGS_COLUMN
+from longrun.core.data.loads import Load, stamp
 from longrun.core.data.street_names import OTHER_NAMES, sql_folded
 from longrun.core.geo.segments import corridor_polygon
 from longrun.core.routing.lts import (
@@ -115,6 +116,9 @@ _A_LITTLE = 0.05
 #: Layers that share a schema with another source's layer, and the source that is theirs. A
 #: vintage is recorded per schema and source, and buildings are not as old as places.
 LAYER_SOURCES = {"buildings": "overture_buildings", "places": "overture_places"}
+
+#: Schemas whose rows are joined to a layer's own as it is read (`_with_way_inputs`).
+JOINED_SCHEMAS = {"ways": ("hpms", "speed_survey")}
 
 #: Column holding OSM tags as `jsonb`, expanded into flat columns on read. Absent on
 #: layers that have no tags (PAD-US units, TIGER boundaries), which is not an error.
@@ -449,6 +453,41 @@ class PostGISLayerStore:
             return "+".join(own)
         national = [str(vintage) for region, _source, vintage in rows if region == ""]
         return national[0] if national else None
+
+    def load_of(self, layer: str) -> Load:
+        """Which load of each of a layer's sources this region reads, or none where it has none.
+
+        A vintage does not say: the same release loaded twice has one, and `loaded_at` is the day
+        a kept file was fetched. The row itself does. Every loader writes it again in the
+        commit that ends the load, and its `xmin` is the number of that transaction. Every
+        database has it, whichever version of longrun loaded it.
+        """
+        table = self._tables.get(layer)
+        if table is None or not self._exists(table):
+            return {}
+        schema, only = table.partition(".")[0], LAYER_SOURCES.get(layer)
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT source, region, vintage, extract(epoch FROM loaded_at), xmin::text "
+                "FROM meta.layer_vintage WHERE region IN (%s, '') AND "
+                "((layer_schema = %s AND (%s::text IS NULL OR source = %s)) "
+                "OR layer_schema = ANY(%s)) ORDER BY source, region",
+                (self._region or "", schema, only, only, list(JOINED_SCHEMAS.get(layer, ()))),
+            )
+            found: dict[str, list[Any]] = {}
+            for source, *load in cur.fetchall():
+                found.setdefault(str(source), []).extend(load)
+            if layer == "transit_stops" and self._exists(f"{schema}.feeds"):
+                # A feed two regions share is loaded for both by either.
+                cur.execute(
+                    "SELECT 'gtfs_' || feed, extract(epoch FROM loaded_at) "
+                    f"FROM {schema}.feeds "
+                    "WHERE 'gtfs_' || feed = ANY(%s)",
+                    (list(found),),
+                )
+                for source, loaded_at in cur.fetchall():
+                    found[source].append(loaded_at)
+        return {source: stamp(*load) for source, load in found.items()}
 
     def source_vintage(self, layer: str, source: str) -> str | None:
         """One source's vintage within a layer's schema, whichever region loaded it.

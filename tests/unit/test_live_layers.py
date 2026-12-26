@@ -60,6 +60,9 @@ class _Tables:
     def vintage(self, layer: str) -> str | None:
         return self._vintage
 
+    def load_of(self, layer: str) -> dict[str, str]:
+        return {"osm": "1"} if self.has_layer(layer) else {}
+
     def fetch(self, layer: str, area: Any, *, held: Any = None, scattered: bool = False) -> Any:
         self.areas.append((area, scattered))
         keep = self.rows.intersects(area)
@@ -125,6 +128,57 @@ def test_the_ways_are_read_once_for_the_line_and_for_its_crew() -> None:
     store.ways_in_corridor(corridor(route, buffer_m=400.0))
     store.ways_in_corridor(corridor(route, buffer_m=1200.0))
     assert len(tables.areas) == 1
+
+
+def test_a_layer_is_marked_before_it_is_read_and_only_when_it_is() -> None:
+    """One loaded while it was read is then not the load the record names (ADR 0116)."""
+    here, log = corridor(_route(-94.505, -94.475)), []
+
+    class _Loaded(_Tables):
+        def load_of(self, layer: str) -> dict[str, str]:
+            log.append(layer)
+            return {"osm": str(len(self.fetches))} if self.has_layer(layer) else {}
+
+    store = _store(_Loaded())
+    assert store.has_layer("amenities") and store.loads.read == {}, "being there is no reading"
+    store.points_in_corridor(here, [])
+    store.points_in_corridor(corridor(_route(-94.505, -94.395)), [])
+    assert not store.has_layer("parks") and not store.has_layer("parks")
+    assert store.loads.read == {"amenities": {"osm": "0"}, "parks": {}}
+    assert log == ["amenities", "parks"], "once for each, whatever is asked"
+    assert store.loads.now("amenities") == {"osm": "2"}
+
+
+def test_a_layer_file_is_known_by_its_size_and_time_and_a_missing_one_is_said(
+    tmp_path: Path,
+) -> None:
+    held = tmp_path / "parks.geojson"
+    held.write_text('{"type": "FeatureCollection", "features": []}', encoding="utf-8")
+    store = FileLayerStore(tmp_path)
+    assert store.has_layer("parks") and not store.has_layer("ways")
+    assert store.loads.read == {"ways": {}}, "being there is no reading, and not being there is one"
+    store.polygons_intersecting(corridor(_route(-94.505, -94.475)), "parks")
+    held.write_text('{"type":  "FeatureCollection", "features": []}', encoding="utf-8")
+    assert store.loads.now("parks").keys() == store.loads.read["parks"].keys()
+    assert store.loads.now("parks") != store.loads.read["parks"]
+
+
+@pytest.mark.parametrize("ask", ["ways_named", "street_names", "ways_beside"])
+def test_what_is_asked_of_the_database_each_time_is_marked_too(ask: str) -> None:
+    class _Ways(_Tables):
+        def has_layer(self, layer: str) -> bool:
+            return layer == "ways"
+
+        def load_of(self, layer: str) -> dict[str, str]:
+            return {"osm": "1"}
+
+        def __getattr__(self, name: str) -> Any:
+            return lambda *_, **__: None
+
+    store = _store(_Ways())
+    more = {"ways_named": ([],), "ways_beside": (0.1,)}.get(ask, ())
+    getattr(store, ask)(corridor(_route(-94.505, -94.475)), *more)
+    assert store.loads.read == {"ways": {"osm": "1"}}
 
 
 def test_reading_the_map_is_work_the_plan_holds() -> None:

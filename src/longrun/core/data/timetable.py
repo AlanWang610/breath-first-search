@@ -47,6 +47,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from longrun.core.data.loads import Loads, of_files
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.transit import BoardLine, DepartureBoard, UnreadReason, bound_for
 
@@ -1033,10 +1034,12 @@ class FileTimetable:
         self._live = live
         self._index: _Index | None = None
         self._loaded = False
+        self.loads = Loads(lambda _: of_files([self._path]))
 
     def _load(self) -> _Index | None:
         if not self._loaded:
             self._loaded = True
+            self.loads.reading("transit_timetable")
             if self._path.exists():
                 self._index = _Index(read_slice(self._path))
         return self._index

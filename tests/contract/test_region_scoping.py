@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -256,3 +257,65 @@ def test_a_plan_is_pinned_to_the_traffic_counts_its_ways_carry(conn: Any) -> Non
         (HERE,),
     )
     assert pin_region(SnapshotPins(), conn, HERE).hpms_vintage == "KS2025.MO2025"
+
+
+# --- which load a plan read (ADR 0116) --------------------------------------------------
+
+
+def _loads(conn: Any, layer: str, table: str, region: str = HERE) -> dict[str, str]:
+    from longrun.core.data.postgis import PostGISLayerStore
+
+    return PostGISLayerStore(conn, {layer: f"{SCHEMA}.{table}"}, region=region).load_of(layer)
+
+
+def test_a_second_load_of_the_same_release_is_another_load(conn: Any) -> None:
+    """PAD-US is `padus-4.1` both times, and a kept file is dated the day it was fetched."""
+    spec, then = replace(PADUS, schema=SCHEMA), datetime(2026, 12, 1, tzinfo=UTC)
+    mine: dict[str, Any] = {"region": HERE, "replaces": HERE_BOX, "vintage": "padus-4.1"}
+    load_frame(conn, _parks(("kept", 0.2)), spec, **mine, as_of=then)
+    first, dated = _loads(conn, "parks", "units"), _loaded_at(conn)
+    assert first and _loads(conn, "parks", "units") == first
+    load_frame(conn, _parks(("there", 10.2)), spec, region=THERE, replaces=THERE_BOX)
+    assert _loads(conn, "parks", "units") == first, "another region's load is not this one's"
+    load_frame(conn, _parks(("new", 0.4)), spec, **mine, as_of=then)
+    second = _loads(conn, "parks", "units")
+    assert _loaded_at(conn) == dated, "neither its date nor its vintage says so"
+    assert second.keys() == first.keys() and second != first
+    assert _loads(conn, "parks", "nowhere") == {}
+
+
+def _recorded(conn: Any, source: str, region: str = HERE, schema: str = SCHEMA) -> None:
+    conn.execute(
+        "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage) "
+        "VALUES (%s, %s, %s, 'v') ON CONFLICT (layer_schema, source, region) "
+        "DO UPDATE SET vintage = excluded.vintage",
+        (schema, source, region),
+    )
+    conn.commit()
+
+
+def test_a_layer_is_of_its_own_sources_and_of_what_is_read_beside_it(conn: Any) -> None:
+    conn.execute(f"CREATE SCHEMA {SCHEMA}")
+    for table in ("buildings", "ways", "stops"):
+        conn.execute(f"CREATE TABLE {SCHEMA}.{table} (id int)")
+    conn.execute(f"CREATE TABLE {SCHEMA}.feeds (feed text, loaded_at timestamptz DEFAULT now())")
+    conn.execute(f"INSERT INTO {SCHEMA}.feeds VALUES ('bus'), ('ferry')")
+    for source in ("overture_buildings", "overture_places", "gtfs_bus"):
+        _recorded(conn, source)
+    buildings = _loads(conn, "buildings", "buildings")
+    _recorded(conn, "overture_places")
+    assert set(buildings) == {"overture_buildings"}
+    assert _loads(conn, "buildings", "buildings") == buildings
+
+    streets = _loads(conn, "ways", "ways")
+    _recorded(conn, "hpms", schema="hpms")
+    assert set(_loads(conn, "ways", "ways")) - set(streets) == {"hpms"}, "its counts are joined on"
+
+    stops = _loads(conn, "transit_stops", "stops")
+    conn.execute(f"UPDATE {SCHEMA}.feeds SET loaded_at = now() WHERE feed = 'ferry'")
+    conn.commit()
+    assert _loads(conn, "transit_stops", "stops") == stops, "a feed this region does not have"
+    conn.execute(f"UPDATE {SCHEMA}.feeds SET loaded_at = now() WHERE feed = 'bus'")
+    conn.commit()
+    moved = _loads(conn, "transit_stops", "stops")
+    assert {name for name in stops if stops[name] != moved[name]} == {"gtfs_bus"}

@@ -631,7 +631,10 @@ def test_offline_with_ones_own_cache_an_old_answer_is_an_old_answer(
     _stored(path, f"{now - timedelta(hours=2):%Y-%m-%d %H:%M:%S}")
     with SqliteCache(path, offline=True) as cache:
         _, check = _scored(tmp_path, cache, today, made_at=now)
-    assert check.status == "skipped" and "its last word is from" in str(check.detail)
+    # Nobody asked it, and it was said not to have answered.
+    assert check.status == "skipped" and "did not answer" not in str(check.detail)
+    told = f"nobody was asked again: the answer from {now - timedelta(hours=2):%Y-%m-%d %H:%M} UTC"
+    assert f"{told} is too old to be an all-clear" in str(check.detail)
 
 
 def test_a_plan_made_again_is_cleared_by_no_older_an_answer(tmp_path: Path, nws: Nws) -> None:

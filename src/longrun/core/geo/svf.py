@@ -34,6 +34,7 @@ from longrun.core.geo.dsm import (
     BUILDINGS_LAYER,
     CANOPY_LAYER,
     DEM_LAYER,
+    DsmCoverage,
     accumulate_coverage,
     build_tile,
     cell_for,
@@ -47,7 +48,7 @@ from longrun.core.geo.skylines import Skyline, source_key
 if TYPE_CHECKING:  # pragma: no cover
     from numpy.typing import NDArray
 
-    from longrun.core.geo.dsm import DsmCoverage, LayerContribution, TileSpec
+    from longrun.core.geo.dsm import LayerContribution, TileSpec
     from longrun.core.geo.raycast import RaycastSettings
     from longrun.core.models.context import Budget, ScorerContext
     from longrun.core.models.geometry import Route
@@ -220,11 +221,16 @@ def corridor_horizons(
             "fail a route still ran"
         )
 
+    coverage = accumulate_coverage(len(tiles), contributions, cell_m)
+    if tape is not None:
+        # Counted by tile, and which tiles there are goes by which skylines were kept already.
+        surface = tape.decided("surface", coverage.model_dump(mode="json"))
+        coverage = DsmCoverage.model_validate(surface)
     return CorridorHorizons(
         horizons=horizons,
         svf=sky_view_factor(horizons),
         support=support,
-        coverage=accumulate_coverage(len(tiles), contributions, cell_m),
+        coverage=coverage,
         settings=config,
         uncast=uncast,
     )
