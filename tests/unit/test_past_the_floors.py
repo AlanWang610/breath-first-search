@@ -136,14 +136,22 @@ def _sun_plan(unread: list[tuple[float, float]]) -> Any:
     )
 
 
-def test_a_sun_weight_past_the_forecast_is_not_said_to_have_been_used() -> None:
+def test_a_sun_weight_nobody_could_apply_is_a_warning_and_is_said_by_the_shade() -> None:
+    """The sheet said it was "what any sun flag uses", and no warning said that none could be."""
     from longrun.core.export.sheet_md import _sun_weighed
 
-    whole = _sun_plan([])
-    assert _sun_weighed(whole).endswith("that is what any sun flag uses.")
-    length = whole.route.length_m
-    assert "applied to none of this run" in _sun_weighed(_sun_plan([(0.0, length)]))
-    assert "It was not applied to 0.5 of the" in _sun_weighed(_sun_plan([(100.0, 600.0)]))
+    def said(unread: list[tuple[float, float]]) -> list[str]:
+        plan = _sun_plan(unread)
+        told = explicit_warnings(plan.results, plan.segments, _nothing_checked())
+        ours = [text for text in told if "sun or shade" in text]
+        assert _sun_weighed(plan).endswith(" ".join(["that is what any sun flag uses.", *ours]))
+        return ours
+
+    assert said([]) == []
+    [whole] = said([(0.0, _sun_plan([]).route.length_m)])
+    assert "was not applied to any of this run: it goes by the temperature" in whole
+    [part] = said([(100.0, 600.0)])
+    assert "was not applied to 0.5 of the" in part
 
 
 def test_a_try_is_put_down_to_the_flag_it_was_made_for() -> None:

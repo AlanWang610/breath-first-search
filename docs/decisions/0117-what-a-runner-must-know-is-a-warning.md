@@ -101,6 +101,10 @@ heat nobody read and before the failed checks, and so above the distance too. A 
 since the flag is as hard. A hard gap in the water had
 its own warning already, and stands with them.
 
+**A sun preference nobody could apply is a warning** (the same round). It goes by the temperature, and a run
+past the forecast had no sun flag and nothing to say why. It says how much of the run, and stands with the
+others: it is a comfort.
+
 ## What would make us revisit it
 
 A runner who is taken off a street they did not mean, because the one they did mean is not on the
