@@ -18,6 +18,7 @@ from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.plan import Alternative, Attempt
 from longrun.core.plan.arbitrate import Candidate, ground_to_say_m
 from longrun.core.plan.diff import not_compared, place_along, route_diff, score_deltas
+from longrun.core.scorers.base import left_early
 
 #: `A` is always the line that was kept.
 _LETTERS = "BCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -54,6 +55,7 @@ def alternative(
         return None
     scored = aside is None or aside.why != "target"
     ours, theirs_too = ((weighed or {}).get(each) for each in (known, label))
+    cut = scored and left_early(theirs)
     more_m = 0.0 if ours is None or theirs_too is None else ground_to_say_m(theirs_too, ours)
     return Alternative(
         option=option,
@@ -63,7 +65,8 @@ def alternative(
         score_deltas=score_deltas(results, theirs) if scored else [],
         hard_ground_delta_m=more_m,
         left_for=left_for if scored else None,
-        not_compared=not_compared(results, theirs) if scored else [],
+        not_compared=not_compared(results, theirs) if scored and not cut else [],
+        safety_only=cut,
         aside=None if aside is None else aside.why,
         goes_round=[] if aside is None else aside.goes_round,
     )

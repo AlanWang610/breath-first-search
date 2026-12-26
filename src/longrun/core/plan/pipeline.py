@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -82,6 +82,8 @@ class ScoredRoute:
     verify: VerifyReport | None = None
     caveats: list[str] = field(default_factory=list)
     coverage: CoverageManifest = field(default_factory=CoverageManifest)
+    #: Only the safety scorers were asked, because `enough` was known then (ADR 0129).
+    cut: bool = False
 
 
 def score_once(
@@ -100,6 +102,7 @@ def score_once(
     carried_segments: Sequence[Segment] | None = None,
     elevations: list[float | None] | None = None,
     ways: RouteWays | None = None,
+    enough: Callable[[ScoredRoute], bool] | None = None,
 ) -> ScoredRoute:
     """Score a route once against an open context.
 
@@ -137,6 +140,10 @@ def score_once(
     stored plan's own answer on a refresh, and the router's laid on the edited line on an edit
     (`core.plan.ways`). It takes the place of both ways of finding out, and unlike `router` it
     leaves the geometry alone.
+
+    `enough` is handed the line as the safety scorers and the checks have it. Every check reads
+    those scorers and the line itself, so they are what they would be at the end. Where it says
+    that this settles the line, nothing more is scored and the result is marked `cut`.
     """
     outer = ctx.coverage
     ctx.coverage = CoverageManifest()
@@ -159,6 +166,7 @@ def score_once(
             carried_segments=carried_segments,
             elevations=elevations,
             ways=ways,
+            enough=enough,
         )
         if manifest is not None:
             # The cache logs every external call; the manifest wants the ones this pass
@@ -187,6 +195,7 @@ def _score_pass(
     carried_segments: Sequence[Segment] | None = None,
     elevations: list[float | None] | None = None,
     ways: RouteWays | None = None,
+    enough: Callable[[ScoredRoute], bool] | None = None,
 ) -> ScoredRoute:
     """The pass itself, with `ctx.coverage` already scoped to it by `score_once`."""
     # Repair mode has no router by design (scope 6.1), so it snaps geometrically instead;
@@ -249,6 +258,40 @@ def _score_pass(
 
     # The runner's curve, the unpaved stretches and the stops on the line (scope 7.3).
     eta_vector = pace_route(route, segments, ctx, start_at, elevations)
+
+    def as_scored(results: list[ScorerResult], *, cut: bool = False) -> ScoredRoute:
+        # Verification runs before the plan is assembled so the plan can carry its own report:
+        # `plan.json` is the golden-test artifact and the scope 10.3 API contract, and a
+        # verification the plan cannot report is one every later consumer has to recompute from
+        # inputs it may no longer have.
+        report = gpx_verify(
+            route,
+            request,
+            segments=segments,
+            results=results,
+            etas=eta_vector.etas,
+            elevations=elevations,
+            snapped_distances_m=snapped,
+            original=original,
+        )
+        return ScoredRoute(
+            route=route,
+            segments=segments,
+            results=results,
+            etas=eta_vector.etas,
+            elevation=elevation,
+            verify=report,
+            caveats=list(eta_vector.caveats),
+            cut=cut,
+        )
+
+    cut = False
+
+    def settled(results: list[ScorerResult]) -> bool:
+        nonlocal cut
+        cut = enough is not None and enough(as_scored(results))
+        return cut
+
     results = run_scorers(
         route,
         segments,
@@ -260,38 +303,17 @@ def _score_pass(
         carried_as_of=carried_as_of,
         carried_route=carried_route,
         carried_segments=carried_segments,
+        enough=None if enough is None else settled,
     )
 
     limits = time_constraint_result(request.time_constraints, eta_vector.etas, start_of(route))
     if limits is not None:
         results.append(limits)
 
-    # Verification runs before the plan is assembled so the plan can carry its own report:
-    # `plan.json` is the golden-test artifact and the scope 10.3 API contract, and a
-    # verification the plan cannot report is one every later consumer has to recompute from
-    # inputs it may no longer have.
-    report = gpx_verify(
-        route,
-        request,
-        segments=segments,
-        results=results,
-        etas=eta_vector.etas,
-        elevations=elevations,
-        snapped_distances_m=snapped,
-        original=original,
-    )
+    scored = as_scored(results, cut=cut)
     if manifest is not None:
         record_spend(manifest, ctx.budget)
-
-    return ScoredRoute(
-        route=route,
-        segments=segments,
-        results=results,
-        etas=eta_vector.etas,
-        elevation=elevation,
-        verify=report,
-        caveats=list(eta_vector.caveats),
-    )
+    return scored
 
 
 #: Which scorer's copy of a duplicated waypoint to keep. `services_along` and

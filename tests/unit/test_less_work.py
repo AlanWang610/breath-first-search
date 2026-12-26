@@ -173,6 +173,50 @@ def test_the_nearest_stops_are_the_sorted_ones_and_a_tie_keeps_the_layers_order(
     assert found == sorted(range(60), key=lambda n: (away[n], n))[:size]
 
 
+def test_stops_a_timetable_cannot_speak_for_are_passed_over_once() -> None:
+    """A run before the city's calendar begins comes past every stop of it at every segment."""
+    line = RouteFrame(_winding(40))
+    n = 300
+    rng = random.Random(6)
+    frame = gpd.GeoDataFrame(
+        {"stop_key": [f"k{i}" for i in range(n)]},
+        geometry=[
+            shapely.Point(LON + rng.uniform(-0.05, 0.05), LAT + rng.uniform(-0.05, 0.05))
+            for _ in range(n)
+        ],
+        crs="EPSG:4326",
+    )
+    at = datetime(2026, 8, 1, 9)
+    # One stop in a hundred has a departure; of the others nothing is known, or nothing leaves.
+    boards = {
+        f"k{i}": timetable.StopTimes([at + timedelta(hours=1)])
+        if i % 100 == 7
+        else timetable.StopTimes([], unread={} if i % 9 == 0 else {at.date(): f"why {i}"})
+        for i in range(n)
+    }
+
+    class Counted(bailouts._Stops):
+        asked = 0
+
+        def _served(self, *a: Any) -> Any:
+            self.asked += 1
+            return super()._served(*a)
+
+    class LongWay(Counted):
+        def _ask(self, *a: Any) -> None:
+            super()._ask(*a)
+            self._mute.clear()
+
+    wheres, reached = list(line.xy[::2]), [at] * len(line.xy[::2])
+    wheres = [shapely.Point(*each) if not hasattr(each, "x") else each for each in wheres]
+    asking = lambda keys: {key: boards[key] for key in keys}  # noqa: E731
+    short, long = (kind(frame, line._to_local) for kind in (Counted, LongWay))
+    assert short.nearest_served(wheres, reached, asking) == long.nearest_served(
+        wheres, reached, asking
+    )
+    assert short.asked * 10 < long.asked
+
+
 def _timetable() -> TimetableSlice:
     feed = SliceFeed(
         feed="t",

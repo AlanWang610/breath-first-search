@@ -16,7 +16,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import time
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import datetime
 from typing import Any, cast
 
@@ -27,7 +27,7 @@ from longrun.core.models.context import BudgetExceeded, ScorerContext
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, Regrounded, ScorerResult
 from longrun.core.models.plan import Manifest, ToolCall
-from longrun.core.scorers.base import unavailable
+from longrun.core.scorers.base import NOT_NEEDED, unavailable
 from longrun.core.scorers.kept import attributed, keep, marks, nothing_kept
 from longrun.core.scorers.rests_on import judged_by
 
@@ -344,6 +344,7 @@ def run_scorers(
     carried_as_of: datetime | None = None,
     carried_route: Any = None,
     carried_segments: Sequence[Any] | None = None,
+    enough: Callable[[list[ScorerResult]], bool] | None = None,
 ) -> list[ScorerResult]:
     """Run every scorer that exists; report every one that does not.
 
@@ -375,6 +376,9 @@ def run_scorers(
     drain at the bottom of this function iterates `results`, so carried results seeded here
     drain with no new code; merging outside means either losing their coverage entries or
     draining in two places, and the second is a double-count waiting for its first refactor.
+
+    `enough` is asked once, of the safety scorers' results when all of them are in. Where it says
+    that no more need be known of this line, the rest are not run and say so (ADR 0129).
     """
     if only is not None:
         _check_only(only)
@@ -422,7 +426,14 @@ def run_scorers(
     exhausted: str | None = None
 
     run_order = sorted(SCORERS, key=lambda name: name not in SAFETY_FIRST)
-    for name in run_order:
+    needed = True
+    for at, name in enumerate(run_order):
+        if at == len(SAFETY_FIRST) and enough is not None and exhausted is None:
+            needed = not enough(results)
+        if not needed:
+            # Nothing of an earlier pass is kept in its place either: nobody looked.
+            results.append(unavailable(name, NOT_NEEDED))
+            continue
         # Above the deadline check, deliberately: a carried scorer costs no latency, so an
         # exhausted budget must not convert it into "not scored". That would take a result
         # the pass already had and throw it away for want of time it never spent.

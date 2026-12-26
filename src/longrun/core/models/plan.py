@@ -254,6 +254,8 @@ class Alternative(BaseModel):
     left_for: Literal["check", "remarks", "distance", "longer"] | None = None
     #: Scorers that did not measure both lines, so `score_deltas` says nothing about them.
     not_compared: list[str] = Field(default_factory=list)
+    #: Its safety ruled it out, and nothing else was scored (ADR 0129).
+    safety_only: bool = False
     #: Why it was left although it may be the safer line. `length`: it scored better, and adds
     #: more to a run already as long as it may be than what it takes off is worth. `target`: it
     #: takes the run off the distance asked for, and was never scored.
@@ -273,6 +275,8 @@ class Alternative(BaseModel):
         elif self.left_for is not None:
             why = LEFT_FOR_SAID[self.left_for]
             lines = [*lines, why] if lines else [f"the same flags, and {why}"]
+        if self.safety_only:
+            lines.append("ruled out for its safety, so nothing else was scored")
         said = "; ".join(lines)
         if not self.not_compared:
             return said or "no scorer differs"
