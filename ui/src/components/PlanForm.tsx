@@ -32,6 +32,7 @@ const first = (): Fields => ({
   arriveBy: "",
   earliestStart: "",
   totalTime: "",
+  minutes: "",
 });
 
 export function PlanForm({
@@ -163,6 +164,19 @@ export function PlanForm({
             Total time, H:MM{" "}
             <input value={fields.totalTime} placeholder="5:30" onChange={(e) => set("totalTime", e.target.value)} />
           </label>
+          <label>
+            Minutes to search{" "}
+            <input
+              inputMode="decimal"
+              value={fields.minutes}
+              placeholder="3"
+              aria-describedby="minutes-help"
+              onChange={(e) => set("minutes", e.target.value)}
+            />
+          </label>
+          <p id="minutes-help" className="muted small">
+            How long to look for a better route, 1 to 10. A run of 80 km or more often needs 6.
+          </p>
         </details>
         {profile && (
           <RunPreferences

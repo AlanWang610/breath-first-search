@@ -49,8 +49,12 @@ def register(server: Any, settings: ToolSettings) -> None:
         utc_offset_hours: float | None = None,
         neutral: bool = False,
         rounds: int = 5,
+        minutes: float | None = None,
     ) -> dict[str, Any]:
-        """`overrides` are for this plan only. Nothing here changes the runner's profile."""
+        """`overrides` are for this plan only. Nothing here changes the runner's profile.
+
+        `minutes` is how long the search for a better line may take, 1 to 10. Left out it is 3,
+        and a run of 80 km or more often needs 6."""
         from longrun.core.routing.avoid import area_from_polygon
 
         areas = []
@@ -77,7 +81,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "overrides": overrides,
             "utc_offset_hours": utc_offset_hours,
         }
-        return _run(settings, fields, out_dir, rounds=rounds, neutral=neutral)
+        return _run(settings, fields, out_dir, rounds=rounds, neutral=neutral, minutes=minutes)
 
     @server.tool(
         name="repair",
@@ -104,6 +108,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         neutral: bool = False,
         score_only: bool = False,
         rounds: int = 5,
+        minutes: float | None = None,
     ) -> dict[str, Any]:
         """`locks` are stretches never to reroute, each 'START-END' in metres.
 
@@ -111,6 +116,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         `date` is then optional. That is how a `lock_segment` takes effect. A `pin_waypoint` off
         the line only fails check 11 here: `longrun edit reroute` draws a line through it.
         `forget` names fields of that plan which no longer hold, such as `overrides`.
+        `minutes` is how long the search may take, 1 to 10; left out it is 3.
         """
         fields = {
             "date": date,
@@ -132,6 +138,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             rounds=0 if score_only else rounds,
             gpx=gpx_path,
             neutral=neutral,
+            minutes=minutes,
             forget=forget or (),
         )
 
@@ -144,10 +151,11 @@ def _run(
     rounds: int,
     gpx: str | None = None,
     neutral: bool = False,
+    minutes: float | None = None,
     forget: Sequence[str] = (),
 ) -> dict[str, Any]:
     from longrun.core.data.cache import CacheMiss
-    from longrun.core.models.context import Budget, BudgetExceeded
+    from longrun.core.models.context import BudgetExceeded
     from longrun.core.preferences.remarks import profile_in_use
     from longrun.core.routing.base import RoutingError
     from longrun.planning import (
@@ -155,11 +163,12 @@ def _run(
         Places,
         Where,
         already_there,
+        budget_for,
         build_request,
         read_line,
         run_plan,
     )
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
+    from longrun.runtime import runners_cache
 
     where = Where(
         root=settings.root,
@@ -167,9 +176,9 @@ def _run(
         router_url=settings.router_url,
         snapshot=settings.snapshot,
     )
-    budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
     said: list[str] = []
     try:
+        budget = budget_for(minutes)
         profile = profile_in_use()
         route, stored, loose = read_line(Path(gpx)) if gpx is not None else (None, None, [])
         with runners_cache(

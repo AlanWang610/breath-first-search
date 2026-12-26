@@ -42,6 +42,10 @@ sun.hot=-1` changes a preference for one plan. The MCP tools `plan` and `repair`
 fields. A target distance shapes the line (ADR 0068), and a start window is settled on one hour
 with the reason on the sheet (ADR 0069).
 
+A plan takes about three minutes at most. A run of 80 km or more is often still getting better when
+that is over, and its sheet then says so: `--minutes 6`, up to 10, gives the search longer (`minutes`
+in a request file, the API and the MCP tools; "Minutes to search" under More on the page; ADR 0131).
+
 What the runner must know before they trust a plan is under Warnings on every surface: closed ground,
 a check that failed, a street or a preference that was not honoured (ADR 0117). The command
 exits 0 when it made a plan, also one that fails a check: a script reads `verify` in `plan.json`.

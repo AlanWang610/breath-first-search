@@ -25,7 +25,6 @@ from longrun.agent.loop import MAX_ROUNDS
 from longrun.core.data.cache import CacheMiss, offline_from_env
 from longrun.core.export.formats import export_plan
 from longrun.core.export.sheet_md import render_markdown
-from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan, SnapshotPins
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.versions import store_plan
@@ -38,12 +37,13 @@ from longrun.planning import (
     BadRequest,
     Where,
     already_there,
+    budget_for,
     build_request,
     parse_overrides,
     read_line,
     run_plan,
 )
-from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
+from longrun.runtime import runners_cache
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import LoopOutcome
@@ -77,6 +77,12 @@ def repair(
         False, "--score-only", help="Score the line exactly as given and reroute nothing."
     ),
     rounds: int = typer.Option(MAX_ROUNDS, "--rounds", help="Most stretches to reroute."),
+    minutes: float | None = typer.Option(
+        None,
+        "--minutes",
+        help="How long the search for a better line may take, 1 to 10. A run of 80 km or more "
+        "often needs 6. Default: 3.",
+    ),
     lock: list[str] = typer.Option(
         [], "--lock", help="Stretch never to reroute, START-END in metres. Repeatable."
     ),
@@ -136,8 +142,8 @@ def repair(
     # caller who went to the trouble of exporting it.
     offline = offline or offline_from_env()
     rounds = 0 if score_only else rounds
-    budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
     try:
+        budget = budget_for(minutes)
         route, stored, loose = read_line(gpx_path)
         profile = (load_profile if no_standing else profile_in_use)(profile_path)
         asked = build_request(

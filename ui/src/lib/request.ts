@@ -26,6 +26,8 @@ export interface RequestForm {
   earliestStart: string;
   /** "H:MM". */
   totalTime: string;
+  /** How long the search for a better line may take. */
+  minutes: string;
   /** Preferences for this run and no other, by axis or by `axis.part` (scope 6.1). */
   overrides: Record<string, unknown>;
   vector: VectorChoice;
@@ -41,6 +43,7 @@ export interface RequestBody extends Partial<PlanBody> {
   arrive_by?: string;
   earliest_start?: string;
   total_budget?: string;
+  minutes?: number | string;
   overrides?: Record<string, unknown>;
 }
 
@@ -82,6 +85,9 @@ export function requestBody(form: RequestForm): RequestBody {
   if (form.arriveBy) body.arrive_by = form.arriveBy;
   if (form.earliestStart) body.earliest_start = form.earliestStart;
   if (form.totalTime.trim()) body.total_budget = form.totalTime.trim();
+  const minutes = form.minutes.trim();
+  // What is not a number goes as typed, for the server to refuse by name.
+  if (minutes !== "") body.minutes = Number.isFinite(Number(minutes)) ? Number(minutes) : minutes;
   if (Object.keys(form.overrides).length > 0) body.overrides = form.overrides;
   return body;
 }

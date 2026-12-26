@@ -20,7 +20,7 @@ import typer
 from longrun.agent.loop import MAX_ROUNDS
 from longrun.cli.repair import load_snapshot, write_outputs
 from longrun.core.data.cache import CacheMiss, offline_from_env
-from longrun.core.models.context import Budget, BudgetExceeded
+from longrun.core.models.context import BudgetExceeded
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
@@ -32,16 +32,17 @@ from longrun.planning import (
     BadRequest,
     Places,
     Where,
+    budget_for,
     build_request,
     parse_overrides,
     read_say,
     run_plan,
 )
-from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
+from longrun.runtime import runners_cache
 
 #: Request-file keys that are not `build_request`'s: how to read the file, and how to run it.
 #: `fixtures_from` belongs to the golden suite, whose requests are also run by hand.
-FILE_ONLY = frozenset({"say", "today", "rounds", "fixtures_from"})
+FILE_ONLY = frozenset({"say", "today", "rounds", "minutes", "fixtures_from"})
 
 
 def plan(
@@ -107,6 +108,12 @@ def plan(
         "--rounds",
         min=0,
         help=f"Most stretches to reroute. 0 scores the route once. Default: {MAX_ROUNDS}.",
+    ),
+    minutes: float | None = typer.Option(
+        None,
+        "--minutes",
+        help="How long the search for a better line may take, 1 to 10. A run of 80 km or more "
+        "often needs 6. Default: 3.",
     ),
     router_url: str | None = typer.Option(None, "--router", help="GraphHopper base URL."),
     region: str | None = typer.Option(
@@ -178,7 +185,10 @@ def plan(
     # Made here rather than beside the router, because reading a sentence and placing a name
     # are part of the plan: their calls are charged to the plan's budget and their time to
     # the plan's ~180 s (scope 6.4).
-    budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
+    try:
+        budget = budget_for(filed.get("minutes") if minutes is None else minutes)
+    except BadRequest as exc:
+        _refuse(str(exc))
 
     with runners_cache(cache_path, offline=offline, root=fixtures or Path("data")) as cache:
         try:

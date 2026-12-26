@@ -80,6 +80,8 @@ class PlanSubmission(Body):
     #: Preferences for this plan only, as `longrun plan --set` takes them.
     overrides: dict[str, Any] = Field(default_factory=dict)
     rounds: int = Field(default=5, ge=0)
+    #: `longrun plan --minutes`: how long the search may take. The usual three when left out.
+    minutes: float | None = None
     avoid_high_stress: bool = False
     #: `longrun plan --neutral` (M24): stock `foot_priority` for this plan, over the vector
     #: the runner's profile holds. Here because the CLI has it, which is this model's rule.
@@ -104,8 +106,9 @@ class PlanSubmission(Body):
         may take a network call, which belongs to the job, and nothing else in it does.
         """
         from longrun.core.models.geometry import LatLon
-        from longrun.planning import build_request
+        from longrun.planning import budget_for, build_request
 
+        budget_for(self.minutes)
         if self.neutral and self.avoid_high_stress:
             raise ValueError("neutral and avoid_high_stress ask for two vectors; give one")
         if self.total_budget and self.total_budget_min:
@@ -795,15 +798,14 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
     behind it: every plan asked one router whatever region it was in, and none could take a
     start window.
     """
-    from longrun.core.models.context import Budget
     from longrun.core.preferences.remarks import profile_in_use
-    from longrun.planning import Places, Where, build_request, run_plan
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
+    from longrun.planning import Places, Where, budget_for, build_request, run_plan
+    from longrun.runtime import runners_cache
     from longrun.tools.base import ToolSettings
 
     settings = ToolSettings.from_env()
     where = Where(root=settings.root, offline=settings.offline)
-    budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
+    budget = budget_for(submission.minutes)
     with runners_cache(settings.cache_path, offline=settings.offline, root=settings.root) as cache:
         profile = profile_in_use()
         asked = build_request(

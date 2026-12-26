@@ -30,6 +30,7 @@ than fails.
 
 from __future__ import annotations
 
+import itertools
 import re
 import time
 from bisect import bisect_right
@@ -62,7 +63,7 @@ from longrun.core.routing.detour import detour_area, detour_waypoints
 from longrun.core.routing.tuning import RouteSummary, WayClass
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 #: Where a local GraphHopper listens, and the environment variable that moves it.
@@ -75,6 +76,16 @@ TIMEOUT_S = 30.0
 
 #: How much longer than its limit the server has to send what it found.
 ANSWER_GRACE_S = 2.0
+
+#: How far a match looks for the way from one point of a line to the next, in junctions, and how
+#: near each other a line's points are for that to be plenty (ADR 0131). The server tries every
+#: street near a point against every one near the next, and where two of those hardly connect it
+#: walks the whole city to find that out: a stored 104 km plan that left Boston by ferry took it
+#: 36 s of the 30 it is given. No plan drawn now goes by boat, and a runner's own GPX still may.
+#: With points 200 m apart 500 junctions were enough on every line measured; a line this project
+#: draws has one at least every 50 m.
+MATCH_NODES = 1000
+MATCH_GAP_M = 100.0
 
 #: GraphHopper's own profile names, as `deploy/graphhopper/config-bayarea-lts.yml` defines
 #: them. `car` exists for `crew_points`' drive times (scope 7.7), not for runners.
@@ -397,6 +408,9 @@ class GraphHopperRouter:
 
     name = "graphhopper"
 
+    #: Told before a second request is made for one question, by whoever counts them.
+    spend_again: Callable[[], None] | None = None
+
     def __init__(self, url: str | None = None, timeout_s: float = TIMEOUT_S) -> None:
         self.url = (url or url_from_env()).rstrip("/")
         self.timeout_s = timeout_s
@@ -620,7 +634,28 @@ class GraphHopperRouter:
         return self._matched(track, instructions="true")
 
     def _matched(self, track: Route, **asked: Any) -> dict[str, Any]:
-        """One `POST /match`, raising whatever kept it from being an answer.
+        """What `/match` says of a line, raising whatever kept it from being an answer.
+
+        A line whose points are close together is asked about with a limit on how far the server
+        looks between two of them. That limit never changed an answer, only refused one: a line
+        that leaves the streets, or a noisy recording, may need a long way round to be matched
+        at all. So a refusal is asked again without it, in the time the first one left.
+        """
+        if not _is_close_set(track):
+            return self._match_once(track, self.timeout_s, asked)
+        until = time.perf_counter() + self.timeout_s
+        try:
+            limited = {**asked, "max_visited_nodes": MATCH_NODES}
+            return self._match_once(track, self.timeout_s, limited)
+        except NoRouteError as exc:
+            if exc.elsewhere(track.points):
+                raise
+        if self.spend_again is not None:
+            self.spend_again()
+        return self._match_once(track, max(until - time.perf_counter(), 1.0), asked)
+
+    def _match_once(self, track: Route, wait_s: float, asked: dict[str, Any]) -> dict[str, Any]:
+        """One `POST /match`.
 
         One request however long the line is. Cut into pieces and joined, a line that comes back
         over its own ground is told another turn there: the server splits a street wherever a
@@ -646,7 +681,7 @@ class GraphHopperRouter:
                     "ch.disable": "true",
                     **asked,
                 },
-                timeout=self.timeout_s,
+                timeout=wait_s,
             )
         except httpx.HTTPError as exc:
             raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
@@ -760,6 +795,12 @@ class DriveLeg:
 
 #: GraphHopper's per-leg path details: one interval per pair of consecutive points.
 LEG_DETAILS = ("leg_time", "leg_distance")
+
+
+def _is_close_set(track: Route) -> bool:
+    """Whether every point of a line is near enough the next for `MATCH_NODES` to be plenty."""
+    marks = [p.cum_dist_m for p in track.points]
+    return all(b - a <= MATCH_GAP_M for a, b in itertools.pairwise(marks))
 
 
 def drive_body(waypoints: Sequence[LatLon]) -> dict[str, Any]:

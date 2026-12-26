@@ -9,10 +9,16 @@ move it, so every stretch in the stored plan is measured along the line that pla
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Literal, NamedTuple
 
-from longrun.core.models.context import DEADLINE_REASON
+from longrun.core.models.context import (
+    DEADLINE_REASON,
+    PLAN_MINUTES_MAX,
+    PLAN_MINUTES_MIN,
+    Budget,
+)
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.plan import Alternative, Attempt
@@ -154,6 +160,21 @@ def stopped_improving(attempts: Sequence[Attempt], why: str) -> str:
     return f"stopped improving after {tries(attempts)}: {why}"
 
 
+def longer(budget: Budget, *, by_page: bool) -> str:
+    """How a runner who would wait gives the search longer, for the end of the note above.
+
+    More time brings more outside calls with it, so it is the same answer where those ran out.
+    `by_page` for a plan the page's form could have asked for: a line of the runner's own cannot be
+    given there.
+    """
+    given_min = (budget.latency_budget_s or 0.0) / 60.0
+    if not 0 < given_min < PLAN_MINUTES_MAX:
+        return ""
+    ask = min(PLAN_MINUTES_MAX, max(2.0 * PLAN_MINUTES_MIN, math.ceil(2.0 * given_min)))
+    page = ', or "Minutes to search" under More on the page' if by_page else ""
+    return f" (`--minutes {ask:g}` gives it longer{page})"
+
+
 def why_stopped(notes: Iterable[str]) -> str | None:
     """What ended the tries, from the note above, or `None` when nothing was left to try."""
     begins = "stopped improving after "
@@ -225,6 +246,7 @@ __all__ = [
     "attempt",
     "carried",
     "cut_short",
+    "longer",
     "stopped_improving",
     "tries",
     "why_stopped",

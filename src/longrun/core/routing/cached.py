@@ -141,6 +141,10 @@ def _rounded(waypoints: list[LatLon]) -> list[list[float]]:
 #: What a request is given to answer when the plan's time is all but gone.
 LEAST_WAIT_S = 5.0
 
+#: The same for the turns, which come last and are what the runner steers by. 100 km of them took
+#: 3 to 9 s on a busy machine (ADR 0131), so five would lose the list of a plan its clock ended.
+LEAST_TURNS_WAIT_S = 15.0
+
 #: How long the line itself is waited for, and the most of what is left it may use. Every other
 #: request improves a plan and this one is the plan: the same 80 km search over a 9-county graph
 #: answered in 3 s and in 42 s on one afternoon, and giving up at thirty lost the plan.
@@ -352,7 +356,7 @@ class CachedRouter:
         }
 
         def producer() -> Any:
-            self._charge()
+            self._charge(least_s=LEAST_TURNS_WAIT_S)
             path = self.inner.match_path(track)
             return {key: path[key] for key in ("points", "instructions") if key in path}
 
@@ -370,7 +374,7 @@ class CachedRouter:
 
     # -- the one door ----------------------------------------------------------
 
-    def _charge(self, wait_s: float = TIMEOUT_S) -> None:
+    def _charge(self, wait_s: float = TIMEOUT_S, *, least_s: float = LEAST_WAIT_S) -> None:
         """One request spent, and given no longer to answer than the plan has left.
 
         A line that leaves the network can keep a match busy past any limit, and the turns are
@@ -379,7 +383,9 @@ class CachedRouter:
         """
         self.budget.spend_api_call()
         if hasattr(self.inner, "timeout_s"):
-            self.inner.timeout_s = min(wait_s, max(LEAST_WAIT_S, self.budget.time_left_s))
+            self.inner.timeout_s = min(wait_s, max(least_s, self.budget.time_left_s))
+        if hasattr(self.inner, "spend_again"):
+            self.inner.spend_again = self.budget.spend_api_call
 
     def inner_paths(
         self, body: dict[str, Any], waypoints: list[LatLon], wait_s: float = TIMEOUT_S

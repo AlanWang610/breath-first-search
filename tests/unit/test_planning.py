@@ -706,7 +706,7 @@ def _capped(monkeypatch: pytest.MonkeyPatch, calls: int) -> None:
     from longrun.core.models.context import Budget
 
     monkeypatch.setattr(
-        "longrun.cli.plan.Budget", lambda **kw: Budget(**{**kw, "api_calls_max": calls})
+        "longrun.planning.Budget", lambda **kw: Budget(**{**kw, "api_calls_max": calls})
     )
 
 
@@ -722,6 +722,106 @@ def test_a_spent_call_cap_stops_the_improving_and_keeps_the_plan(
     sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
     stopped = "stopped improving after 0 stretch(es) tried, 0 rerouted: external API budget"
     assert f"{stopped} exhausted (1 calls)" in sheet
+
+
+def _caps(plan: Plan | None) -> tuple[float, float]:
+    assert plan is not None
+    return plan.manifest.caps["seconds"], plan.manifest.caps["api_calls"]
+
+
+def test_a_runner_who_will_wait_gets_a_longer_search_by_every_door(
+    engine: Any, tmp_path: Path
+) -> None:
+    """Scope 6.4's three minutes end most searches of 80 km and more before they are through."""
+    from longrun.api.app import PlanSubmission, _run_plan
+    from longrun.tools.server import build_server
+
+    asked = ("--from", FERRY, "--to", PARK, "--rounds", "0")
+    assert _caps(_plan(tmp_path, *asked)[0]) == (180.0, 200)
+    assert _caps(_plan(tmp_path, *asked, "--minutes", "6")[0]) == (360.0, 400)
+    assert _caps(_plan(tmp_path, *asked, "--minutes", "1")[0]) == (60.0, 200)
+    filed = tmp_path / "run.yaml"
+    filed.write_text(f"from: '{FERRY}'\nto: '{PARK}'\nrounds: 0\nminutes: 4.5\n", encoding="utf-8")
+    assert _caps(_plan(tmp_path, str(filed))[0]) == (270.0, 300)
+    assert _caps(_plan(tmp_path, str(filed), "--minutes", "3")[0]) == (180.0, 200)
+
+    out = tmp_path / "repaired"
+    line = ["repair", str(_gpx(tmp_path)), "--date", DAY, "--fixtures", str(tmp_path / "empty")]
+    done = runner.invoke(app, [*line, "--score-only", "--minutes", "5", "--out", str(out)])
+    assert done.exit_code == 0, done.output
+    assert _caps(Plan.model_validate_json((out / "plan.json").read_text("utf-8")))[0] == 300.0
+
+    tools = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}
+    for name, fields in {
+        "plan": {"start": FERRY, "end": PARK, "rounds": 0},
+        "repair": {"gpx_path": str(_gpx(tmp_path)), "score_only": True},
+    }.items():
+        made = tools[name](**fields, date=DAY, out_dir=str(tmp_path / name), minutes=10)
+        kept = Path(made["plan_path"]).read_text(encoding="utf-8")
+        assert _caps(Plan.model_validate_json(kept)) == (600.0, 667)
+
+    submission = PlanSubmission(start=FERRY, end=PARK, date=date(2026, 3, 15), rounds=0, minutes=6)
+    _run_plan(submission, tmp_path / "plans", lambda *message: None)
+    (stored,) = (tmp_path / "plans").glob("*/plan.json")
+    assert _caps(Plan.model_validate_json(stored.read_text(encoding="utf-8"))) == (360.0, 400)
+
+
+@pytest.mark.parametrize("minutes", ["0.5", "0", "-3", "11", "nan", "inf"])
+def test_a_search_too_short_or_too_long_is_refused_by_every_door(
+    engine: Any, tmp_path: Path, minutes: str
+) -> None:
+    from pydantic import ValidationError
+
+    from longrun.api.app import PlanSubmission
+    from longrun.tools.server import build_server
+
+    why = "a plan may search for 1 to 10 minutes, not "
+    _, said = _plan(tmp_path, "--from", FERRY, "--to", PARK, "--minutes", minutes, code=2)
+    assert why in " ".join(said.split())
+    line = ["repair", str(_gpx(tmp_path)), "--date", DAY, "--minutes", minutes]
+    done = runner.invoke(app, line)
+    assert done.exit_code == 2 and why in " ".join(done.output.split())
+    tools = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}
+    fields = {"start": FERRY, "end": PARK, "date": DAY, "out_dir": str(tmp_path / "p")}
+    assert why in tools["plan"](**fields, minutes=float(minutes))["reason"]
+    with pytest.raises(ValidationError, match=why):
+        PlanSubmission(start=FERRY, end=PARK, date=date(2026, 3, 15), minutes=float(minutes))
+
+
+@pytest.mark.parametrize("minutes", ["'long'", "true", "[6]"])
+def test_a_request_files_minutes_are_a_number(engine: Any, tmp_path: Path, minutes: str) -> None:
+    filed = tmp_path / "run.yaml"
+    filed.write_text(f"from: '{FERRY}'\nto: '{PARK}'\nminutes: {minutes}\n", encoding="utf-8")
+    _, said = _plan(tmp_path, str(filed), code=2)
+    assert "a plan may search for 1 to 10 minutes" in " ".join(said.split())
+
+
+@pytest.mark.parametrize(
+    ("minutes", "says"),
+    [
+        (None, '(`--minutes 6` gives it longer, or "Minutes to search" under More on the page)'),
+        ("8", '(`--minutes 10` gives it longer, or "Minutes to search" under More on the page)'),
+        ("10", None),
+    ],
+)
+def test_a_search_that_was_cut_short_says_how_to_give_it_longer(
+    engine: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    minutes: str | None,
+    says: str | None,
+) -> None:
+    from longrun.agent import loop
+
+    _flag_the_middle(monkeypatch)
+    monkeypatch.setattr(loop._Search, "passes_left", lambda self, budget: 0)
+    plan, _ = _plan(tmp_path, *STREET, *(("--minutes", minutes) if minutes else ()))
+    assert plan is not None
+    [note] = [n for n in plan.manifest.degradation if n.startswith("stopped improving")]
+    begins, _, longer = note.partition("the time left would not score another candidate")
+    assert begins and longer.strip() == (says or "")
+    if says:
+        assert says in (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
 
 
 def _with_turns(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1135,6 +1235,18 @@ def test_offline_the_first_warning_is_that_it_was_made_offline(
     listed = sheet.partition("## Warnings")[2].strip().splitlines()
     assert listed[0] == f"- {again.warnings[0]}"
     assert "MADE OFFLINE" in render_html(again)
+
+
+def test_offline_a_plan_given_longer_is_found_by_its_minutes(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    longer = (*STREET, "--rounds", "0", "--minutes", "6")
+    made, _ = _plan(tmp_path, *longer)
+    again, _ = _offline(tmp_path, monkeypatch, *longer)
+    assert made is not None and again is not None
+    assert again.route.points == made.route.points and _caps(again) == (360.0, 400)
+    _, said = _offline(tmp_path, monkeypatch, *STREET, "--rounds", "0", code=5)
+    assert "how long it may search all have to match" in " ".join(said.split())
 
 
 def test_offline_a_line_nobody_planned_here_is_scored_as_given(

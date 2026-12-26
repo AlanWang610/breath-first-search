@@ -25,7 +25,12 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, args_hash, peek
 from longrun.core.data.loads import not_the_same, stands_on
 from longrun.core.data.replay import VERSION, Tape, again, described
-from longrun.core.models.context import BudgetExceeded
+from longrun.core.models.context import (
+    PLAN_MINUTES_MAX,
+    PLAN_MINUTES_MIN,
+    Budget,
+    BudgetExceeded,
+)
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
@@ -41,7 +46,7 @@ from longrun.regions.placing import PART, Match, Named, fit
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
     from longrun.core.data.base import Cache
-    from longrun.core.models.context import Budget, ScorerContext
+    from longrun.core.models.context import ScorerContext
     from longrun.core.models.plan import LooseStretch, Plan
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.plan.scratchpad import Scratchpad
@@ -104,6 +109,34 @@ FORGETTABLE = frozenset(
 
 class BadRequest(ValueError):
     """Something asked for cannot be read or cannot be true. Exit 2, or a 422."""
+
+
+def budget_for(minutes: Any = None) -> Budget:
+    """What one plan may spend: scope 6.4's three minutes, or as long as a runner will wait.
+
+    The one place `--minutes`, the page's field, the API's and the MCP tools' are read. The outside
+    calls grow with the time, because a plan of 100 km from an empty cache used all 200 of them
+    before it was through; they stay a hard cap, and the plan's manifest says both. A shorter plan
+    keeps the 200: what it draws and scores first costs the same however long it may go on.
+    """
+    from longrun.runtime import PLAN_LATENCY_BUDGET_S
+
+    if minutes is None:
+        return Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
+    try:
+        asked = float("nan") if isinstance(minutes, bool) else float(minutes)
+    except (TypeError, ValueError):
+        asked = float("nan")
+    given = f"{minutes:g}" if isinstance(minutes, float) else minutes
+    if not PLAN_MINUTES_MIN <= asked <= PLAN_MINUTES_MAX:
+        raise BadRequest(
+            f"a plan may search for {PLAN_MINUTES_MIN:g} to {PLAN_MINUTES_MAX:g} minutes, "
+            f"not {given}"
+        )
+    budget = Budget(latency_budget_s=asked * 60.0)
+    share = max(1.0, asked * 60.0 / PLAN_LATENCY_BUDGET_S)
+    budget.api_calls_max = round(budget.api_calls_max * share)
+    return budget
 
 
 @dataclass(frozen=True)
@@ -851,7 +884,7 @@ def run_plan(
     fails with a `CacheMiss` that says why, and never comes out as another line (ADR 0116). One
     that failed online fails with what stopped it then.
     """
-    from longrun.runtime import is_dated, is_replay
+    from longrun.runtime import PLAN_LATENCY_BUDGET_S, is_dated, is_replay
 
     if is_replay(where.root, True) and not is_dated(cache, where.root, True):
         # A recording, or the making of one. It is followed by its answers alone, and is loud.
@@ -864,7 +897,14 @@ def run_plan(
     if not loose and route is not None and over is not None and over.loose:
         # Its own GPX, handed back without what the plan knows of it.
         loose = moved(over.loose, now_at(over.route, route))
-    given = _Given(rounds, neutral, avoid_high_stress, alternatives, _on_disk(profile, standing))
+    given = _Given(
+        rounds,
+        neutral,
+        avoid_high_stress,
+        alternatives,
+        _on_disk(profile, standing),
+        None if budget.latency_budget_s == PLAN_LATENCY_BUDGET_S else budget.latency_budget_s,
+    )
     try:
         return _run_plan(
             asked,
@@ -899,6 +939,8 @@ class _Given:
     alternatives: int
     #: The profile and what stands beside it, as one hash.
     judged_by: str
+    #: How long it was given, where that is not the usual time.
+    seconds: float | None = None
 
 
 def _on_disk(profile: PreferenceProfile, standing: Standing | None) -> str:
@@ -1274,6 +1316,8 @@ def _plan_args(
         "avoid_high_stress": given.avoid_high_stress,
         "alternatives": given.alternatives,
         "graph": where.snapshot.graph_identity,
+        # Left out at the usual time, so that every plan kept before there was another is found.
+        **({"seconds": given.seconds} if given.seconds else {}),
     }
 
 
@@ -1448,7 +1492,8 @@ def _why_not_kept(cache: Any, points: Sequence[LatLon], where: Where) -> str:
         )
     return (
         "a plan between these points was kept, and this request is not the same one: the date, "
-        "the hours, the distance, the points, what to avoid and the preferences all have to match"
+        "the hours, the distance, the points, what to avoid, the preferences and how long it may "
+        "search all have to match"
     )
 
 

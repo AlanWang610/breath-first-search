@@ -61,6 +61,13 @@ class BudgetExceeded(RuntimeError):
 DEADLINE_REASON = "plan latency budget exhausted"
 
 
+#: How long a runner may let one plan search, in minutes, where they ask for other than the usual
+#: three (scope 6.4, ADR 0131). Under one there is hardly a line to score, and the longest plan
+#: measured, 100 km from an empty cache on a busy machine, was through in under seven.
+PLAN_MINUTES_MIN = 1.0
+PLAN_MINUTES_MAX = 10.0
+
+
 class DeadlineExceeded(BudgetExceeded):
     """The plan's time ran out, as opposed to its calls (M18).
 

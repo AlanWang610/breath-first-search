@@ -391,7 +391,7 @@ describe("the plan form's request", () => {
   const blank: RequestForm = {
     start: "a", end: "b", loop: false, via: "", avoidNames: "", date: "2026-09-15",
     leave: "at", startTime: "08:00", windowFrom: "06:00", windowTo: "09:00", distance: "",
-    tolerance: "", arriveBy: "", earliestStart: "", totalTime: "", overrides: {}, vector: "neutral",
+    tolerance: "", arriveBy: "", earliestStart: "", totalTime: "", minutes: "", overrides: {}, vector: "neutral",
   };
 
   it("sends the preferences changed for this run, and leaves them out when there are none", () => {
@@ -424,6 +424,11 @@ describe("the plan form's request", () => {
     expect(body.target_km).toBe("28-32");
     expect(body.tolerance_pct).toBe(5);
     expect(requestBody({ ...blank, distance: "30" }).target_km).toBe(30);
+  });
+
+  it("sends how long to search as a number, and what is not one as it was typed", () => {
+    expect(requestBody({ ...blank, minutes: " 6 " }).minutes).toBe(6);
+    expect(requestBody({ ...blank, minutes: "six" }).minutes).toBe("six");
   });
 
   it("shows a validation refusal as the sentence in it", () => {
