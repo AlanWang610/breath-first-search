@@ -502,6 +502,16 @@ def test_a_tier_nobody_tells_apart_decides_nothing() -> None:
     assert not scores_better(_line(TOTAL_M + 300, hostile, *noisy), line), "for three crossings"
 
 
+def test_metres_that_tell_a_higher_tier_apart_do_not_hide_what_a_lower_one_gains() -> None:
+    """A way past water near the start of 40 km in Phoenix moved the same hostile road later in the
+    run, where it weighs more, and lost to two and a half hours without water for it (ADR 0137)."""
+    hostile = _flag("segment_hostility", SEGMENTS[-2].id, Tier.SAFETY, FlagKind.HARD)
+    dry = _flag("resupply_schedule", SEGMENTS[0].id, Tier.PHYSIOLOGICAL, FlagKind.HARD)
+    line, way = _line(TOTAL_M + 300, hostile, dry), _line(TOTAL_M, hostile)
+    assert way.tier_key() > line.tier_key(), "or this test is about nothing"
+    assert scores_better(way, line) and not scores_better(line, way)
+
+
 def test_a_tier_that_is_worse_is_not_made_better_by_metres() -> None:
     hostile = _flag("segment_hostility", SEGMENTS[-2].id, Tier.SAFETY, FlagKind.HARD, 0.9)
     worse = _flag("segment_hostility", SEGMENTS[-2].id, Tier.SAFETY, FlagKind.HARD, 0.91)

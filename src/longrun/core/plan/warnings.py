@@ -264,6 +264,7 @@ _OF_THE_LINE = (
     "the closest line found is ",
     "the router did not answer, so what one drew",
     "the way round km ",
+    "the way at km ",
     "scored as given, not improved",
 )
 _RUN_TWICE = " of this line is run twice"

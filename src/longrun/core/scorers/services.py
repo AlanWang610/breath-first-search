@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -239,6 +239,7 @@ def find_services(
     buffer_m: float = DEFAULT_BUFFER_M,
     categories: Sequence[WaypointKind] = RESUPPLY_CATEGORIES,
     frame: RouteFrame | None = None,
+    ground: tuple[float, float] | None = None,
 ) -> list[Service]:
     """OSM's services beside the route, and those only Overture or the city has (ADR 0078).
 
@@ -249,10 +250,26 @@ def find_services(
     OSM first, whole and in its own order. A place it already has is not added again, and
     OSM's copy is the one kept: it may carry opening hours, which Overture's cannot, and
     somebody has stood in front of it.
+
+    `ground` is a stretch of the route, in metres along it: how near each place is to that and
+    where on it, whatever the rest of the route goes past.
     """
-    asked = ("services", buffer_m, tuple(categories))
-    line = frame or route_frame(route, ctx)
-    return [*once_a_pass(ctx, route, asked, lambda: _find(route, ctx, buffer_m, categories, line))]
+    asked = ("services", buffer_m, tuple(categories), ground)
+
+    def look() -> list[Service]:
+        if ground is None:
+            line = frame or route_frame(route, ctx)
+            return _find(route, ctx, buffer_m, categories, line)
+        points = [p for p in route.points if ground[0] <= p.cum_dist_m <= ground[1]]
+        if len(points) < 2:
+            return []
+        first_m = points[0].cum_dist_m
+        rebased = [p.model_copy(update={"cum_dist_m": p.cum_dist_m - first_m}) for p in points]
+        part = RouteFrame(route.model_copy(update={"points": rebased}))
+        found = _find(route, ctx, buffer_m, categories, part)
+        return [replace(each, cum_m=first_m + each.cum_m) for each in found]
+
+    return [*once_a_pass(ctx, route, asked, look)]
 
 
 def _find(

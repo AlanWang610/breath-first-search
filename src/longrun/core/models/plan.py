@@ -331,7 +331,11 @@ class Attempt(BaseModel):
     #: better. `too_long`: the first option was better, and adds more metres to a run already as
     #: long as it may be than what it takes off is worth. `off_target`: every way there was takes
     #: the run off the distance asked for. `no_alternative`: the router had none to offer.
-    outcome: Literal["rerouted", "kept", "too_long", "off_target", "no_alternative"]
+    #: `no_stop`: for a gap in water or toilets, nothing near the line would break it (ADR 0137).
+    outcome: Literal["rerouted", "kept", "too_long", "off_target", "no_alternative", "no_stop"]
+    #: The water or toilet the ways were drawn by, where the try was for a gap in them. With
+    #: `no_stop`, the one that would split it best, and what that leaves.
+    past: str | None = Field(default=None, exclude_if=lambda past: past is None)
     #: Which line was kept, by its loop label.
     kept: str = "original"
     options: list[Alternative] = Field(default_factory=list)

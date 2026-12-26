@@ -82,6 +82,15 @@ from longrun.core.plan.avoided import (
     with_avoided_check,
 )
 from longrun.core.plan.buildings import through_buildings
+from longrun.core.plan.by_water import (
+    LEAVES_WITHIN_M,
+    Stop,
+    Stops,
+    drawn_through,
+    is_gap,
+    water_not_taken,
+)
+from longrun.core.plan.by_water import said as gone_by
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.edits import distance_along, rejoin, with_points_at
 from longrun.core.plan.jumps import moved, now_at, said_of, still_loose
@@ -421,6 +430,7 @@ def plan_route(
         first_length_m=scored.route.length_m,
         first_hard=hard_ground(scored.results, scored.segments),
         supplied=keep_line,
+        stops=(stops := Stops(ctx)),
     )
 
     def settle_start() -> bool:
@@ -467,6 +477,7 @@ def plan_route(
         search.tried.clear()
         search.joined.clear()
         search.refused.clear()
+        stops.forget()
         return True
 
     # Once now, so the rounds fix what is wrong at the hour the run will happen, and once
@@ -491,7 +502,8 @@ def plan_route(
         request = pad.request
     settled = False
     while True:
-        stretch = None if pad.round >= max_rounds else _next_stretch(pad, search)
+        last = pad.round == max_rounds - 1
+        stretch = None if pad.round >= max_rounds else _next_stretch(pad, search, last=last)
         if not settled and (stretch is None or pad.round == max_rounds - 1):
             settled = True
             if settle_start():
@@ -504,6 +516,8 @@ def plan_route(
         if fits < 1:
             search.out_of_time = NO_TIME_SAID
             break
+        if fits == 1:
+            stretch = _owed_a_try(pad, search) or stretch
 
         proposals = _propose(pad, router, stretch, search, layers=ctx.layers)[:fits]
         search.tried += (tried := _tries(pad, stretch))
@@ -534,7 +548,8 @@ def plan_route(
                     span=stretch.widest,
                     kept=("original", pad.route, pad.results),
                     passed_over=dropped,
-                    flag=_worst_flag(pad, stretch.segment_id, stretch.scorer),
+                    flag=_flag_of(pad, stretch),
+                    past=stretch.past,
                     tier=stretch.tier,
                     aside=aside,
                 )
@@ -564,6 +579,16 @@ def plan_route(
         _adopt(pad, scored)
     scored = _checked_against_the_first_line(scored, first_line, first_locks, request.locked)
 
+    if router is not None and max_rounds > 0:
+        pad.attempts += stops.none_for(pad, round=pad.round + 1)
+
+    # Only now, because each way taken after one of these moved its kilometres.
+    for span, worse in search.less_safe:
+        start, end = span.start_m / 1000.0, span.end_m / 1000.0
+        ctx.budget.note(
+            f"the way at km {start:.1f} to {end:.1f} was taken to keep off ground you asked to "
+            f"avoid, and it is less safe: {worse}"
+        )
     observations = _spot_check(pad, ctx, sites, manifest)
     pad.status = "complete"
     # Last, because only now is this the line the runner gets.
@@ -609,6 +634,12 @@ class _Stretch:
     spans: list[_Span]
     #: Whether it is pieces joined over the good ground between them (`_joined`).
     joined: bool = False
+    #: What the line is to go by, where the complaint is that it goes too long without.
+    stops: tuple[Stop, ...] = ()
+
+    @property
+    def past(self) -> str | None:
+        return gone_by(self.stops)
 
     @property
     def runnable(self) -> bool:
@@ -630,6 +661,9 @@ class _Proposal:
     end_m: float
     #: Length of the line it was proposed against, which is what its metres are on.
     before_m: float
+    #: For a way by several stops, each piece of that line that goes and the metres it adds, in
+    #: the order of the line. What is between them stays, and is not locked.
+    parts: tuple[tuple[float, float, float], ...] = ()
 
 
 @dataclass
@@ -663,6 +697,10 @@ class _Search:
     #: Ground to avoid that was asked about and is still on the line, and why. `None` until
     #: anybody has looked for a way round any.
     still_avoided: list[tuple[_Span, str]] | None = None
+    #: Each way taken to keep off such ground that is less safe than what it left, and by what.
+    less_safe: list[tuple[_Span, str]] = field(default_factory=list)
+    #: Why the search for a way off such ground ended before the rounds did.
+    avoided_spent: str | None = None
     #: Whether a way was taken to keep off ground to avoid.
     kept_off: bool = False
     #: Why the router may not be asked again, once a ceiling has said so (scope 6.4).
@@ -672,6 +710,8 @@ class _Search:
     #: Comfort the present line gave up to the runner's remarks (`leaning.given_up`).
     leaned: float = 0.0
     start_choice: StartChoice | None = None
+    #: The water and toilets off the line, and which of them were asked for.
+    stops: Stops | None = None
 
     def saw_pass(self, seconds: float) -> None:
         """Take a candidate's own time over the estimate, then the slowest seen.
@@ -710,6 +750,11 @@ class _Search:
             abs(t.start_m - span.start_m) < 1 and abs(t.end_m - span.end_m) < 1
             for t in (*self.tried, *self.joined)
         )
+
+    @property
+    def nearly_exhausted(self) -> bool:
+        """Whether one more try that leads nowhere is the last."""
+        return self.tries >= MAX_TRIES - 1 or sum(self.misses.values()) >= MAX_MISSES - 1
 
     @property
     def exhausted(self) -> bool:
@@ -1039,7 +1084,7 @@ def _with_heights_of(known: Route, route: Route) -> Route:
     return route.model_copy(update={"points": points})
 
 
-def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
+def _next_stretch(pad: Scratchpad, search: _Search, *, last: bool = False) -> _Stretch | None:
     """Step 6's "collect worst segments, excluding locked ranges", one at a time.
 
     Ranked lexicographically by tier, then hard before soft - `rank_flags` already does
@@ -1056,12 +1101,23 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
     A flag whose segment id no segment owns is a route-wide finding, which is a real
     thing several scorers emit; there is nothing to reroute around, so the loop looks
     past it rather than stopping.
+
+    A gap in water or toilets takes its turn like the rest, once for each stop that could break
+    it. The `last` try there is, or the last before too many led nowhere, is a hard dry gap's
+    where it has had none.
     """
+    if (last or search.nearly_exhausted) and (owed := _owed_a_try(pad, search)) is not None:
+        return owed
     if search.exhausted:
         return None
     excluded = locked_segment_ids(pad.segments, pad.locked)
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
-    ranked = rank_flags(pad.results, pad.segments, _total(pad), exclude=excluded)
+    # A gap is over kilometres. A lock on the ground it begins on does not hold it.
+    ranked = [
+        each
+        for each in rank_flags(pad.results, pad.segments, _total(pad))
+        if each.flag.segment_id not in excluded or is_gap(each.flag)
+    ]
 
     def turn(item: RankedFlag) -> int:
         if _is_shut(item.flag):
@@ -1081,9 +1137,11 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
             if (wide := _joined(pad, search, dangers, ranked)) is not None:
                 return wide
         at = index_of.get(flag.segment_id)
-        if at is None or flag.scorer in NOT_A_DETOURS_BUSINESS:
-            continue
         if item.weighted == 0.0 < flag.severity:  # the runner has it count for nothing
+            continue
+        if is_gap(flag) and (past := _past_a_stop(pad, search, flag)) is not None:
+            return past
+        if at is None or flag.scorer in NOT_A_DETOURS_BUSINESS:
             continue
         segment = pad.segments[at]
         middle = segment.cum_start_m + segment.length_m / 2
@@ -1108,6 +1166,32 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
             ),
         )
     return _joined(pad, search, pieces, ranked) or _joined(pad, search, dangers, ranked)
+
+
+def _past_a_stop(pad: Scratchpad, search: _Search, flag: Flag) -> _Stretch | None:
+    """A gap to be broken at the best place nobody has asked for yet, or `None` with none left."""
+    if search.stops is None or search.misses[flag.scorer] >= MAX_MISSES_PER_SCORER:
+        return None
+    stops = search.stops.next_for(flag, pad)
+    if not stops:
+        return None
+    hard, spans = flag.kind is FlagKind.HARD, [_Span(*flag.ground_m[0])]
+    return _Stretch(flag.segment_id, flag.scorer, hard, flag.tier, spans, stops=stops)
+
+
+def _owed_a_try(pad: Scratchpad, search: _Search) -> _Stretch | None:
+    """A hard dry gap nothing was tried on, for the last try a plan has (ADR 0137).
+
+    It ranks after everything that is a matter of safety, and a long line has more of those than a
+    plan has tries. A gap in the line gets its round the same way (ADR 0123).
+    """
+    if search.spent or search.stops is None or search.stops.has_asked("water"):
+        return None
+    for item in rank_flags(pad.results, pad.segments, _total(pad)):
+        if is_gap(item.flag) and item.flag.kind is FlagKind.HARD:
+            if (found := _past_a_stop(pad, search, item.flag)) is not None:
+                return found
+    return None
 
 
 def _joined(
@@ -1148,6 +1232,8 @@ def _is_dangerous_road(flag: Flag) -> bool:
 
 def _tries(pad: Scratchpad, stretch: _Stretch) -> list[_Tried]:
     """What asking about a stretch settles: all of it, or of shut ground only the shut parts."""
+    if stretch.stops:
+        return []  # Twenty kilometres with no tap: nobody asked about the roads on them.
     if stretch.runnable:
         return [_Tried(s.start_m, s.end_m) for s in stretch.spans]
     start_m, end_m = stretch.widest
@@ -1218,6 +1304,13 @@ def _spans(
     return [run, alone] if shut else [alone, run]
 
 
+def _flag_of(pad: Scratchpad, stretch: _Stretch) -> Flag | None:
+    """The flag a stretch was picked for."""
+    if stretch.stops:
+        return stretch.stops[0].flag
+    return _worst_flag(pad, stretch.segment_id, stretch.scorer)
+
+
 def _worst_flag(pad: Scratchpad, segment_id: str, scorer: str) -> Flag | None:
     """The flag that made `_next_stretch` pick this segment, for the record of the attempt.
 
@@ -1273,6 +1366,10 @@ def _propose(
     A prohibited way is first asked round with nothing closed. The graph has no walking on it, and
     closing a motorway closes the streets beside it and every way across: in Phoenix that left
     none. Where the map and the graph differ, the closed area is asked for after.
+
+    A gap in water or toilets closes nothing: the pins either side of where the line comes nearest
+    the stop are joined by way of it, near by and from further off, and the shorter comes first. By
+    several stops it is one line with the shorter piece for each, and the ground between them stays.
     """
     assert pad.route is not None
     route = pad.route
@@ -1284,7 +1381,7 @@ def _propose(
         pins = _pins(pad, span)
         if pins is None:
             return
-        a, b, low, high = pins
+        a, b, *_ = pins
         between = route.model_copy(update={"points": _rebased(route.points[a : b + 1])})
         areas = [*pad.policy.avoid_polygons, *([] if area is None else [area])]
         paths = router.alternatives(
@@ -1295,34 +1392,77 @@ def _propose(
             custom_model=pad.policy.costing(),
         )
         join = joiner(router, areas, pad.policy.costing())
-        for path in (without_doubling(without_spurs(path), join) for path in paths):
+        offer(pins, between, (without_doubling(without_spurs(path), join) for path in paths), span)
+
+    def ask_by(stops: tuple[Stop, ...], within: Sequence[float], ctx: ScorerContext) -> None:
+        line = route
+        parts: list[tuple[float, float, float]] = []
+        areas, costing = list(pad.policy.avoid_polygons), pad.policy.costing()
+        # From the last back, so that what is still to come is where it was.
+        wall = route.length_m
+        for stop in reversed(stops):
+            pieces: list[tuple[Route, float, float]] = []
+            for within_m in within:
+                pins = _pins(pad, _Span(stop.at_m - within_m, stop.at_m + within_m))
+                if pins is None or route.points[pins[1]].cum_dist_m > wall + TOUCH_M:
+                    continue
+                a, b, low, high = pins
+                between = route.model_copy(update={"points": _rebased(route.points[a : b + 1])})
+                for path in drawn_through(router, between, stop, areas, costing, ctx):
+                    if _meets(between, path):
+                        high = min(high, wall)
+                        pieces.append(rejoin(line, a, b, path, low_m=low, high_m=high))
+            if not pieces:
+                return
+            before_m = line.length_m
+            line, start_m, end_m = min(pieces, key=lambda piece: piece[0].length_m)
+            parts.insert(0, (start_m, end_m, line.length_m - before_m))
+            wall = start_m
+        made = _Proposal(line, parts[0][0], parts[-1][1], route.length_m, tuple(parts))
+        consider(made, _Span(stops[0].at_m, stops[-1].at_m))
+
+    def offer(
+        pins: tuple[int, int, float, float], between: Route, paths: Iterable[Route], span: _Span
+    ) -> None:
+        a, b, low, high = pins
+        for path in paths:
             if not _meets(between, path):
                 continue
             line, start_m, end_m = rejoin(route, a, b, path, low_m=low, high_m=high)
-            if _unwanted(pad, line, stretch, search) or any(
-                _same_line(line, other.route) for other in out
-            ):
-                continue
-            if more_of_it(line):
-                continue
-            if _off_target(pad, line):
-                if not any(_same_line(line, other) for other in search.off_target):
-                    search.off_target.append(line)
-                continue
-            out.append(_Proposal(line, start_m, end_m, route.length_m))
-            if isinstance(router, CheckedHills) and router.held:
-                note = (
-                    f"a way round km {span.start_m / 1000:.1f} was drawn without your hills "
-                    f"preference: {router.held}"
-                )
-                if note not in pad.manifest.degradation:
-                    pad.manifest.degradation.append(note)
+            consider(_Proposal(line, start_m, end_m, route.length_m), span)
+
+    def consider(made: _Proposal, span: _Span) -> None:
+        line = made.route
+        if _unwanted(pad, line, stretch, search) or any(
+            _same_line(line, other.route) for other in out
+        ):
+            return
+        if more_of_it(line):
+            return
+        if _off_target(pad, line):
+            if not any(_same_line(line, other) for other in search.off_target):
+                search.off_target.append(line)
+            return
+        out.append(made)
+        if isinstance(router, CheckedHills) and router.held:
+            note = (
+                f"a way round km {span.start_m / 1000:.1f} was drawn without your hills "
+                f"preference: {router.held}"
+            )
+            if note not in pad.manifest.degradation:
+                pad.manifest.degradation.append(note)
 
     try:
+        if stretch.stops and search.stops is not None:
+            search.stops.ask(stretch.stops)
+            alone = len(stretch.stops) == 1
+            for within in [(each,) for each in LEAVES_WITHIN_M] if alone else [LEAVES_WITHIN_M]:
+                ask_by(stretch.stops, within, search.stops.ctx)
+            out.sort(key=lambda each: each.route.length_m)
         if prohibited or stretch.scorer == "legality":
             for span in stretch.spans:
                 ask(span, None)
-        for span in stretch.spans:
+        for span in () if stretch.stops else stretch.spans:
             ask(span, detour_area(route, span.start_m, span.end_m) if avoid else None)
         roomy = any(not _too_long(pad, search, each.route.length_m) for each in out)
         if avoid and stretch.hard and stretch.runnable and stretch.tier is Tier.SAFETY:
@@ -1439,7 +1579,8 @@ def _left_out(
     """The record of a way left for its length, or unscored for the distance asked for."""
     assert pad.route is not None
     search.refused.append(way)
-    ground = hard_ground(pad.results, pad.segments, stretch.tier)
+    # A way past water leaves no ground that it was drawn to leave.
+    ground = [] if stretch.stops else hard_ground(pad.results, pad.segments, stretch.tier)
     still = None if made is None else hard_ground(made.results, made.segments, stretch.tier)
     return Aside("target" if made is None else "length", goes_round(pad.route, ground, way, still))
 
@@ -1610,8 +1751,22 @@ def _settle(pad: Scratchpad, search: _Search, taken: _Proposal, reason: str) -> 
     that is no longer in the route.
     """
     assert pad.route is not None
-    a, b = taken.start_m, taken.end_m
-    delta = pad.route.length_m - taken.before_m
+    whole = (taken.start_m, taken.end_m, pad.route.length_m - taken.before_m)
+    # From the last back: a piece moves what is after it and nothing before.
+    for piece in reversed(taken.parts or (whole,)):
+        _shift(pad, search, *piece, reason)
+    search.refused.clear()
+
+    # A shaping point the line no longer passes would drag a redraw back to where it was.
+    shape = [
+        point if _off_line_m(pad.route, point) <= THROUGH_M else _nearest(pad.route, point)
+        for point in pad.request.shape_via
+    ]
+    pad.request = pad.request.model_copy(update={"shape_via": shape})
+
+
+def _shift(pad: Scratchpad, search: _Search, a: float, b: float, delta: float, reason: str) -> None:
+    """One piece of the line went, from `a` to `b`, and what came is `delta` metres longer."""
 
     def moved(start: float, end: float) -> tuple[float, float]:
         return (
@@ -1634,22 +1789,15 @@ def _settle(pad: Scratchpad, search: _Search, taken: _Proposal, reason: str) -> 
         search.still_avoided = [
             (_Span(*moved(span.start_m, span.end_m)), why) for span, why in search.still_avoided
         ]
-    search.refused.clear()
+    search.less_safe = [
+        (_Span(*moved(span.start_m, span.end_m)), worse) for span, worse in search.less_safe
+    ]
+    pad.request = pad.request.model_copy(
+        update={"locked": [moved_lock(lock) for lock in pad.request.locked]}
+    )
     # The one lock in this tree that is the loop's own rather than the runner's: nobody
     # asked for it, and "unlock what I locked" must not take it back.
     pad.lock(a, max(b + delta, a + 1.0), reason=reason, source="loop")
-
-    # A shaping point the line no longer passes would drag a redraw back to where it was.
-    shape = [
-        point if _off_line_m(pad.route, point) <= THROUGH_M else _nearest(pad.route, point)
-        for point in pad.request.shape_via
-    ]
-    pad.request = pad.request.model_copy(
-        update={
-            "shape_via": shape,
-            "locked": [moved_lock(lock) for lock in pad.request.locked],
-        }
-    )
 
 
 def _nearest(route: Route, point: LatLon) -> LatLon:
@@ -1800,7 +1948,8 @@ def _arbitrate(
                 span=span,
                 kept=("original", pad.route, pad.results),
                 passed_over=[*overlong, *dropped],
-                flag=_worst_flag(pad, segment_id, stretch.scorer),
+                flag=_flag_of(pad, stretch),
+                past=stretch.past,
                 tier=stretch.tier,
                 aside=aside,
                 weighed=weighed,
@@ -1854,7 +2003,8 @@ def _arbitrate(
             *((label, *each) for label, each in lines.items() if label != kept),
             *dropped,
         ],
-        flag=_worst_flag(pad, segment_id, stretch.scorer),
+        flag=_flag_of(pad, stretch),
+        past=stretch.past,
         tier=stretch.tier,
         aside=aside,
         weighed=weighed,
@@ -2197,10 +2347,18 @@ def _off_avoided(
     if router is None or not (pad.request.avoid_names or pad.request.avoid_polygons):
         return scored
     search.still_avoided = []
-    tries = 0
+    tries, half_s = 0, ctx.budget.time_left_s / 2
     while search.spent is None:
         stretch = _next_avoided(pad, search, ctx.layers)
-        if stretch is None or pad.round >= rounds or tries >= MAX_AVOIDED_TRIES:
+        if stretch is None or pad.round >= rounds:
+            break
+        halved = ctx.budget.decided("avoided halved", int(ctx.budget.time_left_s < half_s))
+        if tries >= MAX_AVOIDED_TRIES or (tries and halved):
+            search.avoided_spent = (
+                "half of the time is kept for what is dangerous"
+                if halved
+                else "half of the tries are kept for what is dangerous"
+            )
             break
         if not search.time_for(ctx.budget, 1):
             search.out_of_time = NO_TIME_SAID
@@ -2218,13 +2376,13 @@ def _off_avoided(
         compared = {"original": standing}
         before = _failed_checks(scored)
         enough = None
-        if search.is_short(ctx.budget):
+        if short := search.is_short(ctx.budget):
             enough = _out_for_safety(pad, standing, before, runnable=False, by_flags=False)
         passed: list[Scored] = []
         fit: list[tuple[float, _Proposal, ScoredRoute, Candidate, list[str]]] = []
         for index, (proposal, left_m) in enumerate(ways):
-            if fit and left_m - fit[0][0] > ALIKE_M:
-                break  # It is on more of it than one that may be taken.
+            if fit and (short or left_m - fit[0][0] > ALIKE_M):
+                break  # It is on more of it than one that may be taken, or as much and no time.
             label = f"alternative {index + 1}"
             made = _score_in_time(
                 proposal.route,
@@ -2273,8 +2431,6 @@ def _off_avoided(
         passed += [(e.label, m.route, m.results) for _, _, m, e, _ in fit if e.label != best]
         if doubts:
             ctx.budget.note(_less_known(stretch.widest, doubts))
-        if (said := _less_safe(stretch.widest, entry, standing)) is not None:
-            ctx.budget.note(said)
         pad.attempts = [
             *carried(pad.attempts, pad.route, made.route),
             record(
@@ -2290,7 +2446,10 @@ def _off_avoided(
         _settle(pad, search, proposal, f"round {pad.round}: off ground you asked to avoid")
         # What the way itself still has of it was looked past already.
         ends_m = proposal.end_m + made.route.length_m - proposal.before_m
-        search.still_avoided.append((_Span(proposal.start_m, ends_m), NONE_WHOLLY_SAID))
+        came = _Span(proposal.start_m, ends_m)
+        search.still_avoided.append((came, NONE_WHOLLY_SAID))
+        if (worse := _less_safe(entry, standing)) is not None:
+            search.less_safe.append((came, worse))
     return scored
 
 
@@ -2299,7 +2458,7 @@ def _checks_said(made: ScoredRoute, numbers: Iterable[int]) -> str:
     return " and ".join(f"check {n}, {names[n].replace('_', ' ')}" for n in sorted(numbers))
 
 
-def _less_safe(span: tuple[float, float], way: Candidate, line: Candidate) -> str | None:
+def _less_safe(way: Candidate, line: Candidate) -> str | None:
     """What a way taken to keep off avoided ground costs in safety, where it costs any."""
     safety = int(Tier.SAFETY)
     more = way.tiers[safety].hard_count - line.tiers[safety].hard_count
@@ -2308,11 +2467,7 @@ def _less_safe(span: tuple[float, float], way: Candidate, line: Candidate) -> st
         return None
     worse = [f"{more} more hard safety flag{'s' if more > 1 else ''}"] if more > 0 else []
     worse += [f"{more_m:.0f} m more of dangerous ground"] if more_m > ALIKE_M else []
-    start, end = (m / 1000.0 for m in span)
-    return (
-        f"the way round km {start:.1f} to {end:.1f} was taken because you asked to avoid that "
-        f"ground, and it is less safe: {' and '.join(worse)}"
-    )
+    return " and ".join(worse)
 
 
 def _why_still_there(
@@ -2321,7 +2476,9 @@ def _why_still_there(
     """Each stretch the final line has on avoided ground, and why. Nothing where nobody looked."""
     if search.still_avoided is None:
         return []
-    unasked = search.spent or search.out_of_time or "the rounds were used up"
+    unasked = (
+        search.avoided_spent or search.spent or search.out_of_time or "the rounds were used up"
+    )
     out: list[tuple[tuple[float, float], str]] = []
     for span in _avoided(pad, layers):
         free = _free_of_walls(pad, span)
@@ -2786,6 +2943,7 @@ def _finish(
     loose = still_loose(loose, scored.route, ctx.layers)
     now_m, first_m = scored.route.length_m, search.first_length_m
     lengths = not_taken(scored.route, scored.results, scored.segments, pad.attempts)
+    lengths += water_not_taken(scored.results, pad.attempts)
     if now_m > _most_m(request, search):
         now = hard_ground(scored.results, scored.segments)
         lengths.insert(

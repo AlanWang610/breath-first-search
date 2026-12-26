@@ -27,7 +27,9 @@ A line drawn here stays off what the runner named or drew round. A line they bro
 
 In repair, each stretch on avoided ground is a stretch to route round. It comes **before the flagged ones**, the
 longest first, and takes a round and its tries from the same rounds, calls and clock. At most half of the tries
-go to it, so that a street with no way off it in twenty places leaves some for a dangerous road.
+and of the time that is left go to it, so that a street with no way off it in twenty places leaves some for a
+dangerous road. (The first is always made: on a very long line that is most of three minutes, and `--minutes`
+gives more.)
 
 **An avoid is a limit and not a price.** So a way is taken for having less of that ground, whatever it does
 to the comfort of the run and however long it is. A drawn line is as long as the closed street makes it, too. Of several,

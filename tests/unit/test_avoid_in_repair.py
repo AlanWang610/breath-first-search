@@ -189,6 +189,32 @@ def test_rounds_that_ran_out_are_said_to_be_why(tmp_path: Path, scored: dict[str
     assert "because the rounds were used up" in said
 
 
+@pytest.mark.parametrize("spent", ["time", "tries"])
+def test_half_of_the_search_is_left_for_what_is_dangerous(
+    tmp_path: Path, scored: dict[str, Any], monkeypatch: pytest.MonkeyPatch, spent: str
+) -> None:
+    """One way off a street took all of the three minutes of a 48 km line, and nobody looked for a
+    way round its worst road (results/206, 1)."""
+    if spent == "tries":
+        monkeypatch.setattr(loop, "MAX_AVOIDED_TRIES", 1)
+    ctx = _ctx(tmp_path)
+    if spent == "time":
+        real = ctx.budget.decided
+
+        def decided(what: str, now: Any) -> Any:
+            return 1 if what == "avoided halved" else real(what, now)
+
+        monkeypatch.setattr(ctx.budget, "decided", decided)
+    asked = _request().model_copy(update={"avoid_polygons": [AREA, _area(5.02, 5.42)]})
+    outcome = plan_route(
+        asked, ctx, start_at=START, route=_route(), router=StubRouter(), keep_line=True
+    )
+    assert outcome.plan is not None
+    assert [a.scorer == "avoided" for a in outcome.plan.attempts][:2] == [True, False]
+    [said] = _still(outcome)
+    assert f"because half of the {spent}" in said and "km 5.0 to 5.4" in said
+
+
 def test_a_way_that_fails_a_check_the_line_passes_is_not_taken(
     tmp_path: Path, scored: dict[str, Any]
 ) -> None:
@@ -205,7 +231,13 @@ def test_a_less_safe_way_is_taken_and_said_to_be(tmp_path: Path, scored: dict[st
     plan = outcome.plan
     assert plan is not None and _check(outcome).status == "passed"
     said = " ".join([*plan.warnings, *plan.manifest.degradation])
-    assert "you asked to avoid that ground, and it is less safe: 1 more hard safety flag" in said
+    # Where the way is on the line it made, as the flags it brought are.
+    [lock] = [k for k in outcome.scratchpad.locked if "asked to avoid" in (k.reason or "")]
+    assert f"at km {lock.start_m / 1000:.1f} to {lock.end_m / 1000:.1f} was taken" in said
+    assert (
+        "to keep off ground you asked to avoid, and it is less safe: 1 more hard safety flag"
+        in said
+    )
 
 
 def test_a_way_that_takes_the_run_off_its_distance_is_not_taken(

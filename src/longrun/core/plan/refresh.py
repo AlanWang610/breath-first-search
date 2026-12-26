@@ -57,6 +57,7 @@ from longrun.core.plan.avoided import (
     with_avoided_check,
 )
 from longrun.core.plan.buildings import through_buildings
+from longrun.core.plan.by_water import water_not_taken
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
 from longrun.core.plan.edits import distance_along, point_said
@@ -603,6 +604,7 @@ def rescore_plan(
     # Of this line and these flags, whatever moved: an edit at km 2 says nothing about a road at
     # km 6 that was left for its length.
     plan.warnings.extend(not_taken(plan.route, plan.results, plan.segments, plan.attempts))
+    plan.warnings.extend(water_not_taken(plan.results, plan.attempts))
 
     if start_at == as_of:
         plan.warnings[:] = closed_first([*said_of_the_start(stored.warnings), *plan.warnings])
