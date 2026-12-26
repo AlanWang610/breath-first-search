@@ -63,6 +63,7 @@ from longrun.core.plan.attempts import (
     Scored,
     attempt,
     carried,
+    longer,
     stopped_improving,
 )
 from longrun.core.plan.avoided import (
@@ -516,6 +517,7 @@ def plan_route(
     # Said once the last stretch has been tried. The checks go on where the rounds left off, so
     # what the rounds counted was one or two short of the sheet's own list.
     if (why := search.spent or search.out_of_time) is not None:
+        why += longer(ctx.budget, by_page=pad.request.mode != "repair")
         ctx.budget.note(stopped_improving(pad.attempts, why))
     request = pad.request
     if scored.waiting:

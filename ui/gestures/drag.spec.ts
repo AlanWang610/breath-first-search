@@ -168,6 +168,9 @@ test("the form sends a window, a loop and the rest as the request spells them", 
   await page.getByLabel("Stay off these streets").fill("Geary Blvd");
   await page.getByLabel("Arrive by").fill("11:00");
   await page.getByLabel("Not before").fill("05:00");
+  const search = page.getByLabel("Minutes to search");
+  await expect(search).toHaveAccessibleDescription(/1 to 10\. A run of 80 km or more often needs 6/);
+  await search.fill("6");
   await page.getByRole("button", { name: "Plan", exact: true }).last().click();
 
   // The sentence inside the validation error, not "422 Unprocessable Entity".
@@ -180,9 +183,21 @@ test("the form sends a window, a loop and the rest as the request spells them", 
     avoid_names: ["Geary Blvd"],
     arrive_by: "11:00",
     earliest_start: "05:00",
+    minutes: 6,
   });
   expect(body).not.toHaveProperty("start_time");
   expect(body).not.toHaveProperty("end");
+});
+
+test("a search longer than the server allows is refused in the server's own words", async ({ app }) => {
+  await app.open();
+  const page = app.page;
+  await page.getByLabel("From", { exact: true }).fill("37.7955,-122.3937");
+  await page.getByLabel("To", { exact: true }).fill("37.7715,-122.4686");
+  await page.getByText("More: distance, places, times").click();
+  await page.getByLabel("Minutes to search").fill("20");
+  await page.getByRole("button", { name: "Plan", exact: true }).last().click();
+  await expect(page.locator("div.error")).toHaveText("a plan may search for 1 to 10 minutes, not 20");
 });
 
 test.describe("on a phone", () => {

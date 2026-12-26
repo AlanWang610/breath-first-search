@@ -271,6 +271,8 @@ def test_a_submission_takes_the_same_fields_the_cli_does(client: Any) -> None:
         "total_budget_min",
         "tolerance_pct",
         "overrides",
+        # ADR 0131, with `--minutes`.
+        "minutes",
     }
 
 
