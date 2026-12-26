@@ -350,8 +350,8 @@ def _most_in_order(could: Sequence[Sequence[float]]) -> list[float | None]:
     at: list[int] = []  # the entry of `runs` that does so,
     runs: list[tuple[int, float, int]] = []  # and which, where, and the entry before it.
     for i, places in enumerate(could):
-        # The furthest first, so that no two of one point follow each other.
-        for place in sorted(places, reverse=True):
+        # The furthest first, and each once, so that no two of one point follow each other.
+        for place in sorted(set(places), reverse=True):
             length = bisect_right(ends, place)
             runs.append((i, place, at[length - 1] if length else -1))
             if length == len(ends):

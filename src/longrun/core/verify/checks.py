@@ -535,8 +535,8 @@ def check_12_no_weather_warning(warnings: list[str], unheard: str | None) -> Che
 
 
 def _inside_any(point: LatLon, areas: list[dict[str, Any]]) -> bool:
-    from shapely.geometry import Point, shape
+    from shapely.geometry import Point
 
-    return any(
-        shape(area.get("geometry") or area).covers(Point(point.lon, point.lat)) for area in areas
-    )
+    from longrun.core.routing.avoid import drawn_ground
+
+    return any(drawn_ground(area).covers(Point(point.lon, point.lat)) for area in areas)

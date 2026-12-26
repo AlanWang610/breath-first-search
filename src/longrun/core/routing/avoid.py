@@ -621,6 +621,26 @@ def _parted(
     return here, beyond
 
 
+def drawn_ground(area: dict[str, Any]) -> Any:
+    """The ground an area to avoid takes in, as a shape that can be cut and measured.
+
+    Corners clicked out of order make edges that cross, and GEOS will not cut such a shape: it
+    raised, and the edit was lost with it (results/187). By "structure", as `standing.Note.covers`
+    does and for its reason. A plan stored before `area_from_polygon` saw to it may hold one.
+    """
+    from shapely.geometry import shape
+
+    return _uncrossed(shape(area.get("geometry") or area))
+
+
+def _uncrossed(ground: Any) -> Any:
+    from shapely import make_valid
+
+    if ground.is_valid:
+        return ground
+    return make_valid(ground, method="structure", keep_collapsed=False)
+
+
 def area_from_polygon(
     geometry: dict[str, Any], *, area_id: str = "avoid"
 ) -> tuple[dict[str, Any] | None, str | None]:
@@ -652,7 +672,8 @@ def area_from_polygon(
 
     raw = geometry.get("geometry", geometry) if geometry.get("type") == "Feature" else geometry
     try:
-        polygon = shape(raw)
+        # Before it is measured: the two halves of a figure of eight take from each other.
+        polygon = _uncrossed(shape(raw))
     except Exception as exc:  # noqa: BLE001 - any malformed GeoJSON is one answer
         return None, f"could not read the polygon: {exc}"
     if polygon.is_empty or polygon.area <= 0:

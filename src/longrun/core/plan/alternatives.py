@@ -24,7 +24,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Collection, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -34,7 +34,7 @@ from longrun.core.geo.gpx import normalize
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.measurement import ScorerResult, Tier
 from longrun.core.plan.arbitrate import Candidate, gains, ground_to_say_m, score_candidate
-from longrun.core.plan.avoided import open_if_shut
+from longrun.core.plan.avoided import open_if_shut, past_a_via
 from longrun.core.plan.edits import avoid_areas, carrier, scored_at, splice
 from longrun.core.plan.refresh import rescore_plan, unreached
 from longrun.core.plan.warnings import STOPPED_SAID
@@ -95,9 +95,14 @@ class ScoredAlternative(BaseModel):
     #: Scorers and feeds time ran out before, on either line: not in the numbers above, and
     #: while there are any the option is never marked better.
     without: list[str] = Field(default_factory=list)
+    #: What taking it would undo of what the runner asked for: a point it no longer goes by. Such
+    #: a line is never marked better, since no scorer knows what the runner wanted there.
+    against: str | None = None
 
     @property
     def verdict(self) -> str:
+        if self.against:
+            return f"goes against what you asked for: {self.against}"
         if self.without:
             return f"was compared without {', '.join(self.without)}"
         return "scores better" if self.better else "scores no better"
@@ -125,6 +130,8 @@ class StretchLine:
     start_m: float
     end_m: float
     points: list[tuple[float, float]]
+    #: What putting it in would undo of what the runner asked for (`past_a_via`).
+    against: str | None = None
 
 
 def line_digest(route: Route) -> str:
@@ -212,8 +219,12 @@ def propose(
     out: list[StretchLine] = []
     for candidate in found:
         line = _where_it_differs(cut, candidate, offset_m, stored.route.length_m)
-        if line is not None and all(line.points != other.points for other in out):
-            out.append(line)
+        if line is None or any(line.points == other.points for other in out):
+            continue
+        # The cut has two ends and no via, so nothing keeps the router to one inside it.
+        way = Route(id="way", points=normalize([(*p, None) for p in line.points]))
+        against = past_a_via(stored.route, line.start_m, line.end_m, way, request.via)
+        out.append(replace(line, against=against))
     return out
 
 
@@ -341,8 +352,9 @@ def score_alternatives(
                 tiers=_tier_deltas(baseline, candidate),
                 hard_ground_delta_m=round(ground_to_say_m(candidate, baseline), 1),
                 changes=_changes(as_is, plan, without),
-                better=not without and gains(candidate, baseline),
+                better=not (without or line.against) and gains(candidate, baseline),
                 without=sorted(without),
+                against=line.against,
             )
         )
         made = found.options[-1]

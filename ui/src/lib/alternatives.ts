@@ -32,6 +32,8 @@ export interface Option {
   better: boolean;
   /** What time ran out before: missing from the numbers, so the option is not called better. */
   without: string[];
+  /** What taking it would undo of what was asked: a point it no longer goes by. */
+  against?: string | null;
   /** The planner left it out unscored, so its empty numbers are not "the same". */
   unscored?: boolean;
   /** The line has changed there since, so its scores are against ground no longer on it. */
@@ -72,7 +74,14 @@ export function askedOptions(found: FoundAlternatives | null): Option[] {
     changes: option.changes,
     better: option.better,
     without: option.without ?? [],
+    against: option.against,
   }));
+}
+
+/** Where an option leaves the line and joins it, or the one place of a dead end put in there. */
+export function kmText(startM: number, endM: number): string {
+  const [start, end] = [startM, endM].map((metres) => (metres / 1000).toFixed(2));
+  return start === end ? `at ${start} km` : `${start}–${end} km`;
 }
 
 /** `core.plan.diff.SAME_LINE_M`: how far off a line is still on it, to the planner's record. */

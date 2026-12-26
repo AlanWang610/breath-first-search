@@ -192,6 +192,8 @@ export interface FoundAlternatives {
     changes: string[];
     better: boolean;
     without?: string[];
+    /** What taking it would undo of what was asked: a point it no longer goes by. */
+    against?: string | null;
   }[];
   notes: string[];
 }

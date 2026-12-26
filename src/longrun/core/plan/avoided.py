@@ -37,6 +37,7 @@ from longrun.core.routing.avoid import (
     NAME_SEARCH_M,
     READ_AS_SAID,
     closed_streets,
+    drawn_ground,
     ground,
     loosened,
     polygons_for_names,
@@ -386,7 +387,7 @@ def _within(route: Route, areas: Sequence[dict[str, Any]]) -> list[tuple[float, 
     """Where the line is inside any of these areas: (from metre, metres)."""
     if not areas or len(route.points) < 2:
         return []
-    ground = shapely.union_all([shape(area.get("geometry") or area) for area in areas])
+    ground = shapely.union_all([drawn_ground(area) for area in areas])
     xy = np.array([(p.lon, p.lat) for p in route.points])
     steps = shapely.linestrings(np.stack([xy[:-1], xy[1:]], axis=1))
     shapely.prepare(ground)
@@ -464,11 +465,18 @@ def _against(
     found = way_on(route, option, tried.start_m, tried.end_m)
     if found is None:
         return None
-    left = [p for p in route.points if p.cum_dist_m < found[0]]
-    right = [p for p in route.points if p.cum_dist_m > found[1]]
-    for number, via in enumerate(request.via, 1):
+    return past_a_via(route, found[0], found[1], way, request.via)
+
+
+def past_a_via(
+    route: Route, start_m: float, end_m: float, way: Route, vias: Sequence[LatLon]
+) -> str | None:
+    """The first point asked for that `route` goes by, and would not with `way` put in there."""
+    left = [p for p in route.points if p.cum_dist_m < start_m]
+    right = [p for p in route.points if p.cum_dist_m > end_m]
+    parts = [part for part in (left, way.points, right) if part]
+    for number, via in enumerate(vias, 1):
         passed = off_line_m(route.points, via.lat, via.lon) <= MAX_MISS_M
-        parts = [part for part in (left, way.points, right) if part]
         if passed and all(off_line_m(part, via.lat, via.lon) > MAX_MISS_M for part in parts):
             return f"it goes past via point {number} ({via.lat:.5f}, {via.lon:.5f}) and not by it"
     return None

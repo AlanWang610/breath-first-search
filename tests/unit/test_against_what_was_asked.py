@@ -12,7 +12,7 @@ from typing import Any
 
 import geopandas as gpd
 import pytest
-from shapely.geometry import LineString
+from shapely.geometry import LineString, shape
 from tests.unit.test_chat import _plan, _read
 
 from longrun.core.data.file_store import FileLayerStore
@@ -21,9 +21,10 @@ from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import normalize
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import Attempt
-from longrun.core.plan.attempts import attempt, carried, way_on
+from longrun.core.plan.attempts import _most_in_order, attempt, carried, way_on
 from longrun.core.plan.avoided import marked_against, through_areas
 from longrun.core.plan.refresh import checked_for_request
+from longrun.core.routing.avoid import area_from_polygon
 
 LAT, LON = 39.0, -94.6
 UP, ACROSS = 1 / 111_195, 1 / (111_195 * 0.777146)
@@ -44,6 +45,13 @@ def _line(*corners: tuple[float, float]) -> Route:
 
 def _area(x: float, y: float, half: float) -> dict[str, Any]:
     ring = [(-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1)]
+    corners = [_at(x + half * a, y + half * b)[::-1] for a, b in ring]
+    return {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [corners]}}
+
+
+def _crossed(x: float, y: float, half: float) -> dict[str, Any]:
+    """The same square with two corners clicked out of order, so that two edges cross."""
+    ring = [(-1, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
     corners = [_at(x + half * a, y + half * b)[::-1] for a, b in ring]
     return {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [corners]}}
 
@@ -108,6 +116,41 @@ def test_a_line_through_an_area_to_avoid_says_how_far_and_from_where() -> None:
     ]
     assert through_areas(STRAIGHT, [_area(1500, 300, 100)]) == []
     assert through_areas(STRAIGHT, []) == []
+
+
+def test_an_area_whose_edges_cross_is_ground_like_any_other() -> None:
+    """GEOS will not cut one: "TopologyException: side location conflict", and the area drawn on the
+    map was lost with the edit (results/187)."""
+    area = _crossed(1500, 300, 100)
+    [said] = through_areas(ROUND, [area])
+    assert "run through an area you asked to avoid" in said
+    [there] = marked_against([_tried()], STRAIGHT, _request(avoid_polygons=[area]))
+    assert _against(there) == "it runs through an area you asked to avoid"
+    assert through_areas(STRAIGHT, [area]) == []
+
+    plan = _plan()  # One stored before `area_from_polygon` saw to it.
+    at = plan.route.points[14]
+    corners = [
+        (at.lon + 0.0003 * a, at.lat + 0.0003 * b)
+        for a, b in [(-1, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+    ]
+    area = {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [corners]}}
+    request = plan.request.model_copy(update={"avoid_polygons": [area]})
+    over = checked_for_request(plan.model_copy(update={"request": request}))
+    assert [t for t in over.warnings if "run through an area you asked to avoid" in t]
+
+
+def test_a_drawn_area_is_kept_and_measured_without_its_crossing() -> None:
+    kept, refusal = area_from_polygon(_crossed(1500, 300, 100))
+    assert kept is not None and refusal is None
+    assert shape(kept["geometry"]).is_valid
+    # A figure of eight's halves take from each other: 18 km2 was "encloses no area".
+    kept, refusal = area_from_polygon(_crossed(1500, 300, 3000))
+    assert kept is None and "km2 cap" in (refusal or "")
+
+
+def test_a_place_the_line_passes_twice_at_one_spot_is_kept_once() -> None:
+    assert _most_in_order([[5.0, 5.0, 5.0], [1.0], [2.0]]) == [None, 1.0, 2.0]
 
 
 def test_an_area_drawn_on_a_plan_is_told_of_at_once_and_its_ways_are_not_offered() -> None:

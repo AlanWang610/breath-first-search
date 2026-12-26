@@ -30,7 +30,7 @@ from longrun.core.models.context import (
     ScorerContext,
 )
 from longrun.core.models.coverage import CoverageManifest
-from longrun.core.models.geometry import Route
+from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.measurement import (
     Flag,
     FlagKind,
@@ -211,6 +211,31 @@ def test_a_delta_is_against_the_stored_line_scored_the_same_way(
     assert 0 < b.length_delta_m < c.length_delta_m
     assert all(delta.hard == 0 for option in found.options for delta in option.tiers)
     assert not any("ghost" in change for option in found.options for change in option.changes)
+
+
+def test_a_line_that_leaves_out_a_via_says_so_and_is_not_called_better(
+    stored: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two of three read "Scores better" and the runner heard of the via once it was gone
+    (results/187)."""
+
+    @contextmanager
+    def context(_line: Route) -> Iterator[ScorerContext]:
+        yield _ctx(tmp_path)
+
+    monkeypatch.setattr("longrun.core.plan.alternatives.gains", lambda *_: True)
+    on_it = stored.route.points[10]
+    far = LatLon(lat=on_it.lat + 0.02, lon=on_it.lon)  # Missed already: no line's doing.
+    via = [far, LatLon(lat=on_it.lat, lon=on_it.lon)]
+    asked = stored.model_copy(update={"request": stored.request.model_copy(update={"via": via})})
+    for plan, said in ((stored, None), (asked, "it goes past via point 2 (37.77490, ")):
+        lines = propose(plan, 900.0, 1100.0, _Parallels())  # type: ignore[arg-type]
+        options = score_alternatives(plan, 900.0, 1100.0, lines, context).options
+        assert len(options) == 2
+        for option in options:
+            assert option.better is (said is None)
+            assert option.against is None if said is None else said in (option.against or "")
+            assert option.verdict.startswith("scores better" if said is None else "goes against")
 
 
 def test_a_comparison_made_with_less_than_the_plan_had_says_so(

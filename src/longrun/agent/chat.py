@@ -176,6 +176,7 @@ class Offer(BaseModel):
 
 
 _OFFER = set(Offer.model_fields) - {"says"}
+_UNSCORED = Offer.model_fields["says"].default
 
 
 def read_message(
@@ -1017,6 +1018,9 @@ def router_offers(path: Path, settings: ToolSettings) -> Offers:
                 end_m=line.end_m,
                 points=line.points,
                 length_delta_m=_length(line.points) - (line.end_m - line.start_m),
+                says=f"It goes against what you asked for: {line.against}. {_UNSCORED}"
+                if line.against
+                else _UNSCORED,
             )
             for i, line in enumerate(lines)
         ]

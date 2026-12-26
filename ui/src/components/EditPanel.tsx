@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from "react";
 import { type JobView, type Plan, api } from "../api";
-import { deltaText, type Option } from "../lib/alternatives";
+import { deltaText, kmText, type Option } from "../lib/alternatives";
 import {
   flagsBySegment,
   flagText,
@@ -270,7 +270,7 @@ export function EditPanel({
             return (
               <li key={option.key} className={active ? "active" : undefined}>
                 <button className="link" aria-expanded={active} onClick={() => onOption(active ? null : option.key)}>
-                  {option.label} · {km(option.startM)}–{km(option.endM)} km
+                  {option.label} · {kmText(option.startM, option.endM)}
                 </button>
                 {option.source === "passed over" && <span className="muted"> passed over</span>}
                 <div className="small">{deltaText(option)}</div>
@@ -284,6 +284,7 @@ export function EditPanel({
                       </ul>
                     )}
                     <p className="small muted">
+                      {option.against && `Goes against what you asked for: ${option.against}. `}
                       {option.without.length > 0
                         ? `Not fully compared: time ran out before ${option.without.join(", ")}.`
                         : option.unscored
@@ -292,7 +293,9 @@ export function EditPanel({
                             ? "The line has changed here since this was scored. “Find other ways” scores against the line as it is."
                             : option.better
                               ? "Scores better than the line it replaces."
-                              : "Scores no better than the line it replaces."}
+                              : option.against
+                                ? ""
+                                : "Scores no better than the line it replaces."}
                     </p>
                     <button
                       disabled={busy}

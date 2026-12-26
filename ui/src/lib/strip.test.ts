@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { TIER, type FoundAlternatives, type Plan, type ScorerResult } from "../api";
 import PASSED_OVER from "./fixtures/passed-over.json";
 import { selectionAfter } from "../components/EditPanel";
-import { askedOptions, compareTiers, deltaText, headline, passedOver, signed } from "./alternatives";
+import { askedOptions, compareTiers, deltaText, headline, kmText, passedOver, signed } from "./alternatives";
 import { countPlaces, hostilityColour, overlayColours, placeText, sunColour, UNKNOWN_COLOUR } from "./layers";
 import { refusalText, requestBody, today, type RequestForm } from "./request";
 import { currentRow, limitsBroken, noSweepReason, outcomes, startRows, winner } from "./sweep";
@@ -298,6 +298,17 @@ describe("alternatives", () => {
   it("does not call a half-compared option better or worse", () => {
     const found = { options: [{ option: "B", tiers: [], without: ["closures"] }] } as unknown as FoundAlternatives;
     expect(askedOptions(found)[0].without).toEqual(["closures"]);
+  });
+
+  it("carries what an option asked for would undo", () => {
+    const against = "it goes past via point 2 (37.77600, -122.44500) and not by it";
+    const found = { options: [{ option: "C", tiers: [], better: false, against }] } as unknown as FoundAlternatives;
+    expect(askedOptions(found)[0].against).toBe(against);
+  });
+
+  it("names the one place of a dead end, and both ends of a stretch", () => {
+    expect(kmText(0.5, 1.5)).toBe("at 0.00 km");
+    expect(kmText(1130, 1447)).toBe("1.13–1.45 km");
   });
 });
 

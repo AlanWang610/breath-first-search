@@ -307,7 +307,9 @@ def _hold_locks(
     dropped. An area the runner laid over a lock is newer than the lock and wins; `relocate_locks`
     names that lock as lost.
     """
-    from shapely.geometry import LineString, shape
+    from shapely.geometry import LineString
+
+    from longrun.core.routing.avoid import drawn_ground
 
     if before is None:
         return drawn
@@ -316,7 +318,7 @@ def _hold_locks(
         if len(held) < 2 or _held_again(Track(drawn), held, drawn.length_m - before.length_m):
             continue
         ground = LineString([(p.lon, p.lat) for p in held])
-        if any(shape(area).intersects(ground) for area in areas):
+        if any(drawn_ground(area).intersects(ground) for area in areas):
             continue
         marks = _marks(request, before)
         reached = _via_marks(drawn, [point for _, point in marks])
