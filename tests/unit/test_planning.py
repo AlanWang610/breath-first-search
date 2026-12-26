@@ -579,6 +579,32 @@ def test_a_repair_has_its_crews_drives_from_the_router_it_reroutes_on(
     assert "| Drive |" in render_markdown(again)
 
 
+def test_a_plan_with_more_meet_points_than_a_table_shows_has_its_drives(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table is thinned past twelve, and dropped the column: a drive is from the point before,
+    which it may not show (ADR 0134)."""
+    import geopandas
+    from shapely.geometry import Point
+
+    _driving(monkeypatch)
+    root = tmp_path / "empty"
+    root.mkdir(exist_ok=True)
+    at = [Point(-122.4000 + i * 0.0114, 37.7000) for i in range(18)]
+    frame = geopandas.GeoDataFrame({"kind": ["parking"] * 18}, geometry=at, crs="EPSG:4326")
+    frame.to_file(root / "amenities.gpkg", driver="GPKG")
+    ends = ["--from", "37.7000,-122.4000", "--to", "37.7000,-122.2062"]
+    plan, _ = _plan(tmp_path, *ends, "--start", "08:00", "--rounds", "0")
+    assert plan is not None and len(_drives(plan)[0]) + 1 > 12
+
+    sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    table = sheet[sheet.index("meet point(s)**") :].split("## ")[0]
+    rows = [row for row in table.splitlines() if row.startswith("| ") and "unnamed" in row]
+    assert 1 < len(rows) <= 12
+    assert all("| 4 min |" in row for row in rows[1:]), "asked for, and not a sum of the legs"
+    assert "Drive is from the row above" in table
+
+
 def test_the_crew_tool_asks_the_router_of_the_region(
     engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
