@@ -24,7 +24,7 @@ is scope 3.6 applied to the question of who owns the ground.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 from weakref import WeakKeyDictionary
@@ -221,8 +221,34 @@ def _counties_of(geometry: Any, lookup: list[tuple[Any, str]]) -> tuple[str, ...
     return tuple(sorted(found))
 
 
-def _state_of(geometry: Any, lookup: list[tuple[Any, str]]) -> str | None:
-    """Which state a park sits in, by intersecting the boundaries already resolved.
+def _each(work: Callable[[Any], Any], shapes: Any) -> list[Any]:
+    """`work` of every shape, asked of all at once, and `None` for one it cannot be had of.
+
+    Asked one by one only where a shape among them is invalid. A long line is beside a thousand
+    parks, and every way round it is held against each of them (ADR 0129).
+    """
+    try:
+        return list(work(shapes))
+    except Exception:  # noqa: BLE001 - one bad shape fails the whole array
+        out: list[Any] = []
+        for i in range(len(shapes)):
+            try:
+                out.append(work(shapes[i : i + 1])[0])
+            except Exception:  # noqa: BLE001 - and only that one has no answer
+                out.append(None)
+        return out
+
+
+def _array(shapes: Sequence[Any]) -> Any:
+    import numpy as np
+
+    out = np.empty(len(shapes), dtype=object)
+    out[:] = shapes
+    return out
+
+
+def _states_of(shapes: Sequence[Any], lookup: list[tuple[Any, str]]) -> list[str | None]:
+    """Which state each park sits in, by intersecting the boundaries already resolved.
 
     **This is a read, not a guess**, and the distinction is the whole point. Both frames are
     already in hand, so "which state is this park in" is a point-in-polygon test against
@@ -233,13 +259,19 @@ def _state_of(geometry: Any, lookup: list[tuple[Any, str]]) -> str | None:
     route can sit in a county the route never enters. More than one is a park that genuinely
     straddles a state line, and naming either half would be wrong.
     """
-    if geometry is None:
-        return None
-    try:
-        states = {fips for shape, fips in lookup if shape.intersects(geometry)}
-    except Exception:  # noqa: BLE001 - an invalid geometry is unqualified, never fatal
-        return None
-    return states.pop() if len(states) == 1 else None
+    import numpy as np
+    import shapely
+
+    if not lookup or not len(shapes):
+        return [None] * len(shapes)
+    held_by = np.array([shape for shape, _ in lookup], dtype=object)[:, None]
+    # An invalid geometry is unqualified, never fatal, and a missing one meets nothing.
+    met = _each(lambda some: shapely.intersects(held_by, some).T, _array(shapes))
+    out: list[str | None] = []
+    for row in met:
+        states = set() if row is None else {lookup[i][1] for i in np.flatnonzero(row)}
+        out.append(states.pop() if len(states) == 1 else None)
+    return out
 
 
 def jurisdictions_from_frames(
@@ -304,12 +336,10 @@ def _from_frames(
     only_state = states[0] if len(states) == 1 else None
 
     if parks is not None and len(parks):
-        for _, row in parks.iterrows():
-            statefp = (
-                _column(row, "statefp")
-                or _state_of(getattr(row, "geometry", None), lookup)
-                or only_state
-            )
+        shapes = parks["geometry"].tolist() if "geometry" in parks else [None] * len(parks)
+        rows = parks.drop(columns="geometry", errors="ignore").to_dict("records")
+        for row, geometry, state in zip(rows, shapes, _states_of(shapes, lookup), strict=True):
+            statefp = _column(row, "statefp") or state or only_state
             park = from_padus_row(
                 _column(row, "agency"),
                 _column(row, "manager"),
@@ -321,7 +351,7 @@ def _from_frames(
                 called = _column(row, "name")
                 park_rows.append(
                     ParkRow(
-                        getattr(row, "geometry", None),
+                        geometry,
                         park.id,
                         None if called == UNNAMED_PARK else called,
                     )
@@ -349,37 +379,44 @@ def parks_met(route: Route, rows: Sequence[ParkRow]) -> dict[str, ParksMet]:
     The park the run ends in is first, because it is the one a runner asked for, and the rest
     are in the order the line comes to them.
     """
-    from shapely.geometry import LineString, Point
+    import shapely
 
     points = [(p.lon, p.lat) for p in route.points]
     if len(points) < 2:
         return {}
-    line, finish = LineString(points), Point(points[-1])
+    line, finish = shapely.linestrings(points), shapely.points(points[-1])
+    rows = [row for row in rows if row.geometry is not None and not row.geometry.is_empty]
+    shapes = _array([row.geometry for row in rows])
+    # An invalid park polygon names nothing.
+    insides = _each(lambda some: shapely.intersection(line, some), shapes)
+    crossed = [i for i, inside in enumerate(insides) if inside is not None and not inside.is_empty]
+    missed = [i for i, inside in enumerate(insides) if inside is not None and inside.is_empty]
+    ends_in = _each(lambda some: shapely.intersects(some, finish), shapes[crossed])
+    middles = _each(
+        lambda some: shapely.line_locate_point(line, shapely.point_on_surface(some)), shapes[missed]
+    )
+    at: dict[int, float | None] = dict(zip(missed, middles, strict=True))
+    for i, ends in zip(crossed, ends_in, strict=True):
+        on = shapely.points(_coordinates(insides[i]))
+        first = float(shapely.line_locate_point(line, on).min())
+        at[i] = None if ends is None else -1.0 if ends else first
     entered: dict[str, dict[str, float]] = {}
     passed: dict[str, dict[str, float]] = {}
-    for geometry, jurisdiction, park in rows:
-        if geometry is None or geometry.is_empty:
+    for i, (_, jurisdiction, park) in enumerate(rows):
+        far = at.get(i)
+        if far is None:
             continue
-        park = park_name(park)
-        try:
-            inside = line.intersection(geometry)
-            if inside.is_empty:
-                at, into = line.project(geometry.representative_point()), passed
-            else:
-                at, into = min(line.project(Point(c)) for c in _coordinates(inside)), entered
-                if geometry.intersects(finish):
-                    at = -1.0
-        except Exception:  # noqa: BLE001, S112 - an invalid park polygon names nothing
-            continue
+        park, far = park_name(park), float(far)
+        into = passed if insides[i].is_empty else entered
         held = into.setdefault(jurisdiction, {})
-        held[park] = min(at, held.get(park, at))
+        held[park] = min(far, held.get(park, far))
     out = {}
     for jurisdiction in {**entered, **passed}:
         within = _by_distance(entered.get(jurisdiction, {}))
         beside = _by_distance(passed.get(jurisdiction, {}))
-        at = entered.get(jurisdiction) or passed[jurisdiction]
+        first_of = entered.get(jurisdiction) or passed[jurisdiction]
         out[jurisdiction] = ParksMet(
-            within, tuple(name for name in beside if name not in within), min(at.values())
+            within, tuple(name for name in beside if name not in within), min(first_of.values())
         )
     return out
 
@@ -414,39 +451,38 @@ def park_spans(route: Route, rows: Sequence[ParkRow]) -> dict[str, tuple[tuple[f
     lons = np.array([p.lon for p in route.points], dtype=float)
     lats = np.array([p.lat for p in route.points], dtype=float)
     cum = [p.cum_dist_m for p in route.points]
-    tree: Any = None
     found: dict[str, set[tuple[float, float]]] = {}
-    for geometry, jurisdiction, _ in rows:
-        if geometry is None or geometry.is_empty:
-            continue
-        try:
-            inside = shapely.contains_xy(geometry, lons, lats)
-            runs = _runs(inside.tolist(), cum) if inside.any() else []
-            if not runs:
-                # A tree of the route's points, not every point against every vertex: a river
-                # reserve has thousands of both, and a city has a hundred parks.
-                tree = shapely.STRtree(shapely.points(lons, lats)) if tree is None else tree
-                nearest = int(tree.query_nearest(geometry).min())
-                runs = [(cum[nearest], cum[nearest])]
-        except Exception:  # noqa: BLE001, S112 - an invalid park polygon places nothing
-            continue
-        found.setdefault(jurisdiction, set()).update(runs)
+    rows = [row for row in rows if row.geometry is not None and not row.geometry.is_empty]
+    # A tree of the route's points, not every point against every vertex: a river reserve has
+    # thousands of both, and a city has a hundred parks.
+    tree = shapely.STRtree(shapely.points(lons, lats))
+
+    def spans(some: Any) -> list[list[tuple[float, float]]]:
+        which, at = tree.query(some, predicate="contains")
+        out: list[list[tuple[float, float]]] = [[] for _ in range(len(some))]
+        for i in np.unique(which).tolist():
+            out[i] = _runs(np.sort(at[which == i]), cum)
+        beside = [i for i, runs in enumerate(out) if not runs]
+        if beside:
+            asked, near = tree.query_nearest(some[beside])
+            for n, i in enumerate(beside):
+                nearest = int(near[asked == n].min())
+                out[i] = [(cum[nearest], cum[nearest])]
+        return out
+
+    # An invalid park polygon places nothing.
+    for row, runs in zip(rows, _each(spans, _array([row.geometry for row in rows])), strict=True):
+        if runs is not None:
+            found.setdefault(row.jurisdiction, set()).update(runs)
     return {jurisdiction: tuple(sorted(runs)) for jurisdiction, runs in found.items()}
 
 
-def _runs(inside: list[bool], cum: list[float]) -> list[tuple[float, float]]:
-    """Consecutive `True` stretches, as the distances of their first and last points."""
-    runs: list[tuple[float, float]] = []
-    start: int | None = None
-    for index, flag in enumerate(inside):
-        if flag and start is None:
-            start = index
-        elif not flag and start is not None:
-            runs.append((cum[start], cum[index - 1]))
-            start = None
-    if start is not None:
-        runs.append((cum[start], cum[-1]))
-    return runs
+def _runs(inside: Any, cum: list[float]) -> list[tuple[float, float]]:
+    """Stretches of consecutive points, as the distances of their first and last."""
+    import numpy as np
+
+    each = np.split(inside, np.flatnonzero(np.diff(inside) != 1) + 1)
+    return [(cum[int(run[0])], cum[int(run[-1])]) for run in each if len(run)]
 
 
 def _merged(existing: Jurisdiction | None, park: Jurisdiction) -> Jurisdiction:

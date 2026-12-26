@@ -342,7 +342,14 @@ def _drivable(
         frame = ctx.layers.ways_in_corridor(corridor(route, buffer_m=MEET_REACH_M * 3))
     except (LayerNotFound, FileNotFoundError):
         return None
-    keep = np.array([is_drivable(tags) for tags in frame_tags(frame, only=ACCESS_TAGS)], dtype=bool)
+    # 60,000 ways carry a few dozen combinations of these tags between them.
+    judged: dict[tuple[Any, ...], bool] = {}
+    keep = np.zeros(len(frame), dtype=bool)
+    for i, tags in enumerate(frame_tags(frame, only=ACCESS_TAGS)):
+        key = tuple(map(tags.get, ACCESS_TAGS))
+        if key not in judged:
+            judged[key] = is_drivable(tags)
+        keep[i] = judged[key]
     ways = frame.geometry.to_numpy()[keep] if len(frame) else np.empty(0, dtype=object)
     if not len(ways):
         return None
