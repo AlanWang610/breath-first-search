@@ -11,9 +11,10 @@ from pathlib import Path
 import typer
 
 from longrun.cli.diff import _read
-from longrun.core.data.cache import SqliteCache, cache_path_from_env, offline_from_env
+from longrun.core.data.cache import offline_from_env
 from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan
+from longrun.runtime import runners_cache
 
 
 def render(
@@ -53,7 +54,7 @@ def render(
 
     out.mkdir(parents=True, exist_ok=True)
     chosen = [layer.strip() for layer in layers.split(",") if layer.strip()]
-    with SqliteCache(cache_path_from_env() or ":memory:", offline=offline_from_env()) as cache:
+    with runners_cache(offline=offline_from_env()) as cache:
         for name, span in wanted:
             try:
                 drawn = render_route(

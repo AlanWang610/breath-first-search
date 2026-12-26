@@ -21,7 +21,7 @@ from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import normalize
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
-from longrun.core.models.coverage import CoverageManifest
+from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import (
     Flag,
@@ -536,3 +536,55 @@ def test_less_of_an_answer_than_before_is_said_and_not_only_fewer_flags(
     assert ("than on the one it replaced" in less) is edit
     if not edit:
         assert said(untagged=0) == []
+
+
+# --- how old what it says is (ADR 0116) ----------------------------------------------
+
+
+def _with_an_answer(plan: Plan, given: str | None, *, checked: bool = True) -> Plan:
+    """The plan as if somebody had been asked for the closures, at `given`."""
+    entry = CoverageEntry(
+        source="closures", kind="closures", checked=checked, tier=1, given=given, answered=("a",)
+    )
+    results = [
+        r.model_copy(update={"coverage": [*r.coverage, entry]}) if r.name == "crossings" else r
+        for r in plan.results
+    ]
+    return plan.model_copy(update={"results": results})
+
+
+def _own(ctx: ScorerContext) -> ScorerContext:
+    return replace(ctx, made_on=REFRESHED_AT.date())
+
+
+def test_a_partial_refresh_online_does_not_make_the_rest_of_the_plan_new(tmp_path: Path) -> None:
+    """MADE OFFLINE went, and with it the only sign that the closures were a day old."""
+    given = "2026-12-24 08:00:00 UTC"
+    plan = _with_an_answer(_stored_plan(tmp_path), given)
+    ctx = _ctx(tmp_path, REFRESHED_AT)
+    done = rescore_plan(plan, ctx, start_at=REFRESHED_AT, only={"heat_stress"}).plan
+    [said] = [w for w in done.warnings if w.startswith("MADE OFFLINE")]
+    assert "in part" in said and "crossings" in said and given in said
+    assert given in [e.given for e in done.coverage.entries if e.source == "closures"]
+    # And again, from what that refresh stored.
+    twice = rescore_plan(done, ctx, start_at=REFRESHED_AT, only={"heat_stress"}).plan
+    assert [w for w in twice.warnings if w.startswith("MADE OFFLINE")] == [said]
+
+
+@pytest.mark.parametrize(
+    ("given", "checked", "says"),
+    [
+        ("2026-12-24 08:00:00 UTC", True, "was fetched 2026-12-24 08:00:00 UTC"),
+        (None, True, "is from the plan before it, and was not asked for again"),
+        (None, False, "It has no answer about closures, weather or alerts for this day"),
+    ],
+)
+def test_a_partial_refresh_offline_says_there_is_no_answer_only_when_there_is_none(
+    tmp_path: Path, given: str | None, checked: bool, says: str
+) -> None:
+    plan = _with_an_answer(_stored_plan(tmp_path), given, checked=checked)
+    ctx = _own(_ctx(tmp_path, REFRESHED_AT))
+    done = rescore_plan(plan, ctx, start_at=REFRESHED_AT, only={"heat_stress"}).plan
+    [said] = [w for w in done.warnings if w.startswith("MADE OFFLINE")]
+    assert says in said
+    assert ("It has no answer" in said) is says.startswith("It has no answer")

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 import typer
 
 from longrun.agent.loop import MAX_ROUNDS
-from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env, offline_from_env
+from longrun.core.data.cache import CacheMiss, offline_from_env
 from longrun.core.export.formats import export_plan
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.context import Budget
@@ -43,7 +43,7 @@ from longrun.planning import (
     read_line,
     run_plan,
 )
-from longrun.runtime import PLAN_LATENCY_BUDGET_S
+from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import LoopOutcome
@@ -172,7 +172,7 @@ def repair(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
-    with SqliteCache(cache_path or cache_path_from_env(), offline=offline) as cache:
+    with runners_cache(cache_path, offline=offline, root=fixtures or Path("data")) as cache:
         try:
             ran = run_plan(
                 asked,

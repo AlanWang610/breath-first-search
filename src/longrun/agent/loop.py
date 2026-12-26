@@ -2181,7 +2181,7 @@ def _finish(
         avoid_read=readings(pad.policy),
         warnings=[
             *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
-            *made_offline(ctx),
+            *made_offline(ctx, scored.results),
             *along_avoided(scored.route, request.avoid_names, ctx.layers, readings(pad.policy)),
             *said_of_drawing(pad.policy),
             *through_buildings(scored.route, ctx.layers),

@@ -175,3 +175,42 @@ def test_a_coverage_line_made_offline_carries_its_date(tmp_path: Path) -> None:
     assert str(dated(weather, given)).endswith("answered 2026-12-25 20:14 UTC - 6 of 6 sites")
     ways = CoverageEntry(source="ways", kind="osm_tags", checked=True)
     assert dated(ways, given) == ways
+
+
+def test_a_line_brought_from_an_earlier_plan_keeps_its_own_date() -> None:
+    had = CoverageEntry(
+        source="nws", kind="forecast", checked=True, given="2026-12-24 08:00:00 UTC"
+    )
+    given = {"nws.gridpoints": ("2026-12-25 20:14:09", "2026-12-25 20:14:09")}
+    assert dated(had, given) == had
+
+
+def test_the_live_half_of_a_timetable_has_its_date_and_the_other_half_has_none() -> None:
+    entry = CoverageEntry(source="transit_timetable", kind="departures", checked=True)
+    at = "2026-12-25 20:14"
+    told = dated(entry, {"gtfs_rt.alerts": (at, at)})
+    assert f"live departures and service alerts as of {at} UTC" in str(told)
+    assert dated(entry, {"nws.gridpoints": (at, at)}) == entry
+
+
+def test_an_answer_the_first_plan_never_had_is_not_used_and_a_renewed_one_is_named(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "c.sqlite"
+    with SqliteCache(path) as cache:
+        cache.tape = Tape()
+        for at in (1, 2):
+            fetch(cache, "a.feed", {"at": at}, DAY, lambda: {"warm": 20})
+        kept = json.loads(json.dumps(cache.tape.to_keep()))
+        cache.tape = None
+        key = cache._conn.execute("SELECT args_hash FROM cache ORDER BY rowid").fetchone()[0]
+        cache.put("a.feed", key, DAY.isoformat(), {"warm": 28})
+        fetch(cache, "a.feed", {"at": 3}, DAY, lambda: {"warm": 20})
+    with SqliteCache(path, offline=True) as cache:
+        cache.tape = Tape(kept)
+        fetch(cache, "a.feed", {"at": 2}, DAY, lambda: None)
+        assert not cache.tape.renewed
+        fetch(cache, "a.feed", {"at": 1}, DAY, lambda: None)
+        assert [tool for tool, _, _ in cache.tape.renewed] == ["a.feed"]
+        with pytest.raises(CacheMiss):
+            fetch(cache, "a.feed", {"at": 3}, DAY, lambda: None)

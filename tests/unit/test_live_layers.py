@@ -9,6 +9,7 @@ from __future__ import annotations
 import socket
 import time
 from datetime import datetime
+from itertools import permutations
 from pathlib import Path
 from typing import Any
 
@@ -354,3 +355,19 @@ def test_the_server_is_told_how_long_one_statement_may_take(
     with region_database(tmp_path) as connection:
         assert connection is None
     assert "statement_timeout=20000" in asked["options"]
+
+
+def test_the_same_question_has_its_rows_in_the_same_order() -> None:
+    """The server has none of its own, and a crossing between two carriageways of two names was
+    called by whichever came first (ADR 0116)."""
+    from longrun.core.data.postgis import _in_one_order
+
+    ways = [(7, "NE Glisan Street", b"b"), (3, "I 84", b"c"), (5, None, b"a")]
+    nodes = [("signal", b"b"), ("stop", b"a"), (None, b"b")]
+    for rows, names, first in (
+        (ways, ["way_id", "name", "wkb"], 3),
+        (nodes, ["kind", "wkb"], "stop"),
+    ):
+        said = [_in_one_order(list(some), names) for some in permutations(rows)]
+        assert all(each == said[0] for each in said) and said[0][0][0] == first
+        assert sorted(said[0], key=repr) == sorted(rows, key=repr)

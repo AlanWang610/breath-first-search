@@ -210,7 +210,7 @@ class FileRasterStore:
             if self.offline:
                 raise LayerNotFound(
                     f"remote raster {layer!r} refused in offline mode: a /vsicurl/ read "
-                    "is not served from any cassette"
+                    "is kept nowhere"
                 )
             value = self.remote[layer]
             urls = [value] if isinstance(value, str) else list(value)

@@ -7,11 +7,13 @@ answers alone, a plan had all the time there is and drew another line, with noth
 
 So a plan made online keeps a `Tape` beside its answers. The same request offline follows it: each
 decision is the one that was made, each refusal is raised again where it was met, and an answer
-that is no longer there is `missing` and stops the plan.
+that is no longer there is `missing` and stops the plan. So does one that is `renewed`: another
+plan asked the same question since, and what is kept is no longer what this one was told.
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import threading
 from collections import defaultdict
@@ -23,7 +25,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.cache import CacheMiss
 
 #: Changed when what a tape means does. One of another version is not followed.
-VERSION = 1
+VERSION = 2
 
 #: The key an answer is kept under: the tool, the hash of what was asked, and the day.
 Key = tuple[str, str, str]
@@ -33,21 +35,32 @@ Key = tuple[str, str, str]
 _OURS = ("longrun.", "httpx")
 
 
+def _short(text: str) -> str:
+    """Enough of a hash to tell a few hundred answers apart, and little to keep of each."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
 class Tape:
     """One plan's decisions and refusals: written as it is made, or followed when it is again."""
 
     def __init__(self, kept: Mapping[str, Any] | None = None) -> None:
         self.following = kept is not None
         self._kept = dict(kept or {})
+        #: The request it is a plan of, once that is settled: a plan can fail before it is.
+        self.of: dict[str, Any] | None = None
         self._decided: dict[str, list[Any]] = defaultdict(list)
         self._met: dict[str, list[dict[str, Any]]] = {}
         if kept is not None:
             self._decided.update({name: list(each) for name, each in kept["decided"].items()})
             self._met = {name: list(each) for name, each in kept["met"].items()}
+        #: Each answer that was read: its key's hash, and its own.
+        self._read: dict[str, str] = dict(self._kept.get("read") or {})
         #: The first decision this plan had to take that the one it follows never did.
         self.strayed: str | None = None
         #: The first answer it wanted that is not kept, and that was not refused then either.
         self.missing: CacheMiss | None = None
+        #: The answers it read that are not what they were.
+        self.renewed: dict[Key, None] = {}
         # Adapters are asked side by side.
         self._lock = threading.Lock()
 
@@ -65,6 +78,21 @@ class Tape:
                 return now
             then: T = self._decided[what].pop(0)
             return then
+
+    def read(self, key: Key, text: str) -> bool:
+        """Keep which answer this was, as it is stored. Followed, whether there was one then: what
+        another plan was told since is nothing this one knew of.
+        """
+        which = _short("|".join(key))
+        with self._lock:
+            if not self.following:
+                self._read[which] = _short(text)
+                return True
+            if (then := self._read.get(which)) is None:
+                return False
+            if then != _short(text):
+                self.renewed[key] = None
+            return True
 
     # -- what `cache.fetch` met -------------------------------------------------
 
@@ -105,6 +133,7 @@ class Tape:
             "version": VERSION,
             "decided": dict(self._decided),
             "met": self._met,
+            "read": self._read,
             **about,
         }
 

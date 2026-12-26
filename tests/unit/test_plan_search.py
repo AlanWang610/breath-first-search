@@ -7,6 +7,7 @@ sentence - confidence at most 0.5 and a manifest entry marked unverified - and t
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,6 +42,7 @@ from longrun.agent.discovery import (  # noqa: E402
 )
 from longrun.agent.model import ModelSettings  # noqa: E402
 from longrun.core.data.cache import SqliteCache  # noqa: E402
+from longrun.core.data.replay import Tape  # noqa: E402
 from longrun.core.models.context import Budget  # noqa: E402
 from longrun.core.models.jurisdiction import Jurisdiction  # noqa: E402
 
@@ -89,16 +91,14 @@ class _World:
             self.prompts.append(prompt)
             return said
 
+        self.extractor = ModelExtractor(
+            book,
+            fetch=fetch,
+            read=read,
+            search=PlanSearcher(agent, model="test"),
+        )
         self.registry = AdapterRegistry(
-            cache or SqliteCache(),
-            self.budget,
-            adapters=[],
-            extractor=ModelExtractor(
-                book,
-                fetch=fetch,
-                read=read,
-                search=PlanSearcher(agent, model="test"),
-            ),
+            cache or SqliteCache(), self.budget, adapters=[], extractor=self.extractor
         )
 
     def ask(self, *places: Jurisdiction, kind: Any = "closures") -> Any:
@@ -278,3 +278,78 @@ def test_there_is_no_search_without_a_key_and_none_in_a_recording() -> None:
     from longrun.runtime import plan_extractor
 
     assert plan_extractor().search is None, "a cassette is committed, and nobody reviewed these"
+
+
+# --- the same plan offline (ADR 0116) ------------------------------------------------
+
+
+def _asked(world: _World) -> list[Any]:
+    """Three places: one searched and read, one there was no search left for, one with a page
+    that is of another kind."""
+    return [
+        world.ask(_place(1), _place(2)),
+        world.ask(_place(3), kind="trail_status"),
+        world.ask(_place(1), kind="access_hours"),
+    ]
+
+
+def _again(cache: SqliteCache, tape: Tape) -> _World:
+    """The offline half: neither a searcher nor a reader, as on a machine with no key."""
+    world = _World(None, budget=Budget(tape=tape), cache=cache)
+    world.extractor.search = world.extractor.read = None
+    world.extractor.searched_then = True
+    cache.tape = tape
+    return world
+
+
+@pytest.mark.parametrize("ends", ["read", "no page", "unread"])
+def test_offline_what_a_plan_searched_for_is_had_again(tmp_path: Path, ends: str) -> None:
+    """The sheet said a page nobody reviewed closed the bridge, and the replay said that nobody
+    covers the town."""
+    agent = _agent(url="https://parks.example.gov/made-up") if ends == "no page" else _agent()
+    path = tmp_path / "c.sqlite"
+    with SqliteCache(path) as cache:
+        budget = Budget(tape=Tape())
+        cache.tape = budget.tape
+        world = _World(agent, budget=budget, cache=cache)
+        if ends == "unread":
+
+            def down(*_: Any) -> str:
+                raise TimeoutError("slow")
+
+            world.extractor.fetch = down
+        made = _asked(world)
+        assert budget.tape is not None
+        kept = json.loads(json.dumps(budget.tape.to_keep()))
+    assert made[0].answers[0].checked is (ends == "read")
+    asked = len(agent.prompts)
+    with SqliteCache(path, offline=True) as cache:
+        tape = Tape(kept)
+        world = _again(cache, tape)
+        assert _asked(world) == made
+        assert len(agent.prompts) == asked and world.fetched == [] and world.prompts == []
+        assert tape.missing is None and tape.strayed is None
+
+
+def test_offline_a_page_whose_reading_is_gone_stops_the_plan(tmp_path: Path) -> None:
+    path = tmp_path / "c.sqlite"
+    with SqliteCache(path) as cache:
+        budget = Budget(tape=Tape())
+        cache.tape = budget.tape
+        assert _World(_agent(), budget=budget, cache=cache).ask(_place(1)).answers[0].checked
+        assert budget.tape is not None
+        kept = budget.tape.to_keep()
+        cache._conn.execute("DELETE FROM cache WHERE tool = 'extraction.read'")
+        cache._conn.commit()
+    with SqliteCache(path, offline=True) as cache:
+        tape = Tape(kept)
+        _again(cache, tape).ask(_place(1))
+    assert tape.missing is not None and tape.missing.tool == "extraction.read"
+
+
+def test_a_plan_without_a_key_follows_one_that_searched() -> None:
+    from longrun.runtime import plan_extractor
+
+    tape = Tape({"decided": {"tier 4 searches": [True]}, "met": {}})
+    assert plan_extractor(budget=Budget(tape=tape)).searched_then
+    assert not plan_extractor(budget=Budget()).searched_then

@@ -374,7 +374,7 @@ def reroute_command(
     first half of a line was already drawn without would cost the invariant and buy a line
     that is half one thing and half another.
     """
-    from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env
+    from longrun.core.data.cache import CacheMiss
     from longrun.core.models.context import Budget
     from longrun.core.plan.edits import carrier, keep_locks, redraw
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
@@ -384,7 +384,7 @@ def reroute_command(
     from longrun.core.routing.hills import CheckedHills
     from longrun.planning import map_for_names
     from longrun.regions.routers import resolve
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S, is_dated
+    from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
 
     plan = _load(plan_path)
     if plan.request.start is None or plan.request.end is None:
@@ -407,8 +407,7 @@ def reroute_command(
     else:
         typer.echo(f"drawing with the plan's own vector: {plan.manifest.drawn_with.text}")
     root, offline_too = fixtures or Path("data"), offline or offline_from_env()
-    with SqliteCache(cache_path or cache_path_from_env(), offline=offline_too) as cache:
-        cache.own = is_dated(cache, root, offline_too)
+    with runners_cache(cache_path, offline=offline_too, root=root) as cache:
         budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
         chosen = resolve(waypoints, region=region, explicit=router_url)
         router = CachedRouter(
