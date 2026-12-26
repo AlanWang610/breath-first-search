@@ -22,8 +22,14 @@
   function point(at, properties) {
     return { type: "Feature", properties: properties, geometry: { type: "Point", coordinates: at } };
   }
+  // No tolerance: with the default one a stretch shorter than a pixel is left out, and a long run
+  // seen whole loses its short dangerous ones.
   function features(list) {
-    return { type: "geojson", data: { type: "FeatureCollection", features: list } };
+    return {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: list },
+      tolerance: 0,
+    };
   }
   function boundsOf(coordinates) {
     return coordinates.reduce(function (b, c) {

@@ -438,3 +438,9 @@ def test_the_background_map_goes_under_every_place() -> None:
     ids = [each for each in re.findall(r'id: "([a-z-]+)"', script) if each != "ground"]
     under = re.search(r'id: "tiles".*\}, "([a-z-]+)"\)', script)
     assert under is not None and under[1] == ids[0], "the lowest layer there is"
+
+
+def test_the_sheets_map_keeps_a_stretch_shorter_than_a_pixel() -> None:
+    script = (files("longrun.core.export") / "assets" / "sheet.js").read_text(encoding="utf-8")
+    sources = script[script.index("function features(") :]
+    assert "tolerance: 0" in sources[: sources.index("function boundsOf(")]
