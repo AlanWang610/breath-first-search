@@ -131,3 +131,35 @@ def test_a_survey_cell_with_nothing_in_it_is_no_survey(value: object) -> None:
 
     assert survey_speed_of({SURVEY_SPEED_COLUMN: value}) is None
     assert survey_speed_of({}) is None
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "expected"),
+    [
+        ("no", "separate", False),
+        ("separate", "separate", False),
+        ("no", "no", False),
+        (None, "separate", False),
+        ("no", "yes", True),
+        ("separate", "yes", True),
+        (None, "yes", True),
+        ("no", None, None),
+    ],
+)
+def test_a_sidewalk_is_read_from_each_side(
+    left: str | None, right: str | None, expected: bool | None
+) -> None:
+    """Any tag on a side was a sidewalk, "no" among them: half of a divided arterial read as one
+    level calmer than a road nobody had tagged, and is one worse."""
+    sides = {"sidewalk:left": left, "sidewalk:right": right}
+    tags = {key: value for key, value in sides.items() if value is not None}
+    assert has_sidewalk(tags) is expected
+    for turned in ({"sidewalk:left": right, "sidewalk:right": left},):
+        assert has_sidewalk({k: v for k, v in turned.items() if v}) is expected
+
+
+def test_a_divided_arterial_with_its_sidewalk_apart_is_as_stressful_as_it_is() -> None:
+    road = {"highway": "secondary", "lanes": "2"}
+    apart = {**road, "sidewalk:left": "no", "sidewalk:right": "separate"}
+    assert lts_from_tags(apart).level == lts_from_tags({**road, "sidewalk": "separate"}).level
+    assert lts_from_tags(apart).level > lts_from_tags(road).level
