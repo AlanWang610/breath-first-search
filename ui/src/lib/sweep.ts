@@ -47,6 +47,42 @@ export function currentRow(plan: Plan, rows: StartRow[]): number {
   return later === -1 ? rows.length - 1 : Math.max(0, later - 1);
 }
 
+const MINUTE = 60_000;
+/** A local time with no zone, as a number to take away from another one. */
+const moment = (local: string) => Date.parse(`${local.slice(0, 19)}Z`);
+
+/**
+ * What the runner asked for that a start would break, each in a sentence.
+ *
+ * `core.plan.constraints.overruns_min` decides it when the start is used, and this says it
+ * while the slider is still moving. The day is `edits.scored_at`'s: after midnight in a window
+ * that opens in the evening is the day after the plan's. The finish is the scorer's own clock
+ * time, on the day the run ends, so a night the clocks change is read as the sheet reads it.
+ */
+export function limitsBroken(plan: Plan, row: StartRow): string[] {
+  const { arrive_by: by, earliest_start: from } = plan.request?.time_constraints ?? {};
+  const day = plan.request?.date ?? plan.etas[0]?.slice(0, 10);
+  if (!day || plan.etas.length === 0 || (!by && !from)) return [];
+  const window = plan.request?.start_window;
+  const nextDay =
+    window && window.latest < window.earliest && row.start <= window.latest.slice(0, 5) ? 1440 : 0;
+  const start = moment(`${day}T${row.start}:00`) + nextDay * MINUTE;
+  const said: string[] = [];
+  if (from && start < moment(from)) {
+    said.push(`Starts ${Math.round((moment(from) - start) / MINUTE)} min before the earliest start you gave, ${clock(from)}.`);
+  }
+  if (by && row.finish) {
+    const ends = start + moment(plan.etas[plan.etas.length - 1]) - moment(plan.etas[0]);
+    const onDay = moment(`${new Date(ends).toISOString().slice(0, 10)}T${row.finish}:00`);
+    const finish = [-1440, 0, 1440]
+      .map((minutes) => onDay + minutes * MINUTE)
+      .reduce((a, b) => (Math.abs(a - ends) <= Math.abs(b - ends) ? a : b));
+    const late = Math.round((finish - moment(by)) / MINUTE);
+    if (late > 0) said.push(`Finishes ${late} min after ${clock(by)}, when you have to be done.`);
+  }
+  return said;
+}
+
 /** Why there is nothing to slide through, in the scorer's own words when it gave any. */
 export function noSweepReason(plan: Plan): string {
   const result = plan.results.find((each) => each.name === "start_time_optimizer");

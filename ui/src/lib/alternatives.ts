@@ -174,7 +174,8 @@ export function passedOver(plan: Plan | null): Option[] {
       const hardGroundM = groundToSay(option.hard_ground_delta_m);
       return [{
         key: `round-${attempt.round}-${index}-${option.option}`,
-        label: option.option,
+        // "2B", by its try and its letter, as the sheet names it: a bare B is one asked for.
+        label: `${index + 1}${option.option}`,
         source: "passed over",
         ...ends,
         points: option.points,
@@ -204,12 +205,14 @@ export function signed(value: number, digits: number): string {
   return `${rounded > 0 ? "+" : "−"}${Math.abs(rounded).toFixed(digits)}`;
 }
 
+/** Which way a score went. It is a sum of what is wrong, so less of it is better. */
+const wayText = (severity: number) => (severity < 0 ? "better" : "worse");
+
 /** One tier's delta in words, or null when it did not move. */
 export function tierText({ tier, hard, severity }: TierDelta): string | null {
-  const parts: string[] = [];
-  if (hard !== 0) parts.push(`${signed(hard, 0)} hard`);
-  if (Math.abs(severity) >= 0.005) parts.push(signed(severity, 2));
-  return parts.length === 0 ? null : `${tierName(tier)} ${parts.join(", ")}`;
+  const moved = Math.abs(severity) >= 0.005 ? signed(severity, 2) : null;
+  if (hard === 0) return moved && `${tierName(tier)} ${wayText(severity)} (${moved})`;
+  return `${tierName(tier)} ${[`${signed(hard, 0)} hard`, ...(moved ? [moved] : [])].join(", ")}`;
 }
 
 type Said = Pick<Option, "lengthDeltaM" | "tiers" | "hardGroundM" | "leftFor" | "unscored">;
@@ -225,12 +228,12 @@ export function headline(option: Said): string {
   const km = `${signed(option.lengthDeltaM / 1000, 2)} km`;
   if (option.hardGroundM) return `${km} · ${signed(option.hardGroundM, 0)} m hard ground`;
   const first = [...option.tiers].sort((a, b) => a.tier - b.tier).find((tier) => tierText(tier) !== null);
-  const moved = first && (first.hard !== 0 ? `${signed(first.hard, 0)} hard` : signed(first.severity, 1));
+  const moved = first && (first.hard !== 0 ? `${signed(first.hard, 0)} hard` : wayText(first.severity));
   return `${km} · ${first ? `${tierName(first.tier)} ${moved}` : option.unscored ? "not scored" : "same score"}`;
 }
 
 /**
- * "+0.42 km · safety −1 hard, −0.80 · comfort +0.25": everything, in the card and the hover.
+ * "+0.42 km · safety −1 hard, −0.80 · comfort worse (+0.25)": everything, in the card and the hover.
  * Metres of hard-flagged ground come first, as on the sheet: no count of flags shows them.
  */
 export function deltaText(option: Said): string {
