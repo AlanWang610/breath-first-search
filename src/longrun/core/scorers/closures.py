@@ -37,11 +37,12 @@ from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.pacing.model import eta_at_distance
 from longrun.core.scorers._alongside import along
+from longrun.core.scorers._closed_road import Roads
 from longrun.core.scorers._closure_said import Teller
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_at, vertices
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from longrun.core.data.features import RouteFeatures
     from longrun.core.geo.unmoved import Span
@@ -76,6 +77,11 @@ STANDING_CONDITION_DAYS = 180
 IMPASSABLE_IMPACTS = frozenset({"all-lanes-closed", "all-lanes-closed-merge-left"})
 IMPASSABLE_CATEGORIES = frozenset({"full-closure", "road-closure", "sidewalk-closed", "closure"})
 
+#: How long after the projected finish works may begin, and before the start have ended, and still
+#: be told of: runners are late, and works overrun.
+LATE = timedelta(hours=2)
+OVERRUN = timedelta(hours=1)
+
 #: The code of a road shut along the line, while the runner is on it, that may not fail a route:
 #: by the word of a portal or a page, or for longer than an event lasts.
 CLOSED_ON_LINE = "closed_on_the_line"
@@ -97,14 +103,17 @@ POINT_SEVERITY = 0.2
 JURISDICTION_WIDE_MIN_TIER = 3
 
 
-def runs_along(feature: Feature, frame: RouteFrame) -> tuple[tuple[Span, ...], float, float]:
+def runs_along(
+    feature: Feature, frame: RouteFrame, roads: Roads | None = None
+) -> tuple[tuple[Span, ...], float, float]:
     """ADR 0013 gate 2: does this closure lie along the route, or merely meet it?
 
     Returns `(stretches, nearest_offset_m, cum_dist_m)`: where the route goes along it, which is
     nowhere for a cross-street, how near it comes, and where the first of that is. A closure with a
     single coordinate has no direction, so it is placed and never along - a point cannot block a
     corridor lengthwise, and treating it as if it could is how a single reported incident
-    would shut a route down.
+    would shut a route down. With `roads`, one on a motorway or on another level than the run is not
+    along it either.
     """
     coords = vertices(feature.geometry)
     if not coords:
@@ -112,7 +121,7 @@ def runs_along(feature: Feature, frame: RouteFrame) -> tuple[tuple[Span, ...], f
     cum_m, offset_m = frame.locate_geometry(feature.geometry)
     if len(coords) < 2 or offset_m > CLOSURE_BUFFER_M:
         return (), offset_m, cum_m
-    stretches = along(frame, feature.geometry, CLOSURE_BUFFER_M, PARALLEL_BEARING_DEG)
+    stretches = along(frame, feature.geometry, CLOSURE_BUFFER_M, PARALLEL_BEARING_DEG, roads)
     return stretches, offset_m, stretches[0][0] if stretches else cum_m
 
 
@@ -123,8 +132,17 @@ def blocks_pedestrians(feature: Feature) -> bool:
         return True
     if category in IMPASSABLE_IMPACTS:
         return True
-    # The adapter maps WZDx `vehicle_impact` onto `category`; prose is the fallback for
-    # feeds that describe a sidewalk closure without having a field for one.
+    return _shuts_a_footway(feature)
+
+
+def _shuts_a_footway(feature: Feature) -> bool:
+    """Whether a record says that people on foot are shut out, and not only cars.
+
+    The adapter maps WZDx `vehicle_impact` onto `category`; prose is the fallback for feeds that
+    describe a sidewalk closure without having a field for one.
+    """
+    if (feature.category or "").strip().lower() == "sidewalk-closed":
+        return True
     detail = (feature.detail or "").lower()
     return "sidewalk clos" in detail or ("pedestrian" in detail and "clos" in detail)
 
@@ -229,6 +247,7 @@ def closures(
 
     frame = RouteFrame(route)
     teller = Teller(route, frame, ctx)
+    roads = Roads(route, frame, segments, ctx)
     counts: dict[str, dict[str, int]] = {}
     wide = 0
     points: dict[str, list[_Near]] = {}
@@ -241,19 +260,20 @@ def closures(
             if _note_jurisdiction_wide(feature, clock, etas, result, teller):
                 wide += 1
             continue
-        stretches, offset_m, cum_m = runs_along(feature, frame)
+        # The map is asked what road it is only where that settles something: a lane is no matter to
+        # a runner, and a footway that is said to be shut is shut, whatever road it goes beside.
+        by_map = blocks_pedestrians(feature) and not _shuts_a_footway(feature)
+        stretches, offset_m, cum_m = runs_along(feature, frame, roads if by_map else None)
         beside = offset_m > CLOSURE_BUFFER_M * 3
         if beside and not (_is_shut_point(feature) and offset_m <= POINT_REACH_M):
             continue  # not on this route at all; the adapter answered about a polygon
-        if _outside_the_run(feature, clock, etas):
+        near_the_run = _by_the_run(feature, clock, etas)
+        if near_the_run is None:
             continue
-        # On the first stretch the runner is on while it is shut: a street can be gone along twice,
-        # before it opens and after.
-        places = [m for stretch in stretches for m in stretch] or [cum_m]
-        arrivals = {m: _eta_for(route, etas, m) for m in places}
-        utc = {m: clock.to_utc(at) if at is not None else None for m, at in arrivals.items()}
-        cum_m = next((m for m in places if (t := utc[m]) is None or feature.active_at(t)), cum_m)
-        when = utc[cum_m]
+        if met := _met_while_shut(feature, stretches, route, etas, clock):
+            stretches, cum_m = met, met[0][0]
+        arrival = _eta_for(route, etas, cum_m)
+        when = clock.to_utc(arrival) if arrival is not None else None
         segment = segment_at(segments, cum_m)
         segment_id = segment.id if segment is not None else ROUTE_SUMMARY_ID
         if beside:
@@ -276,9 +296,8 @@ def closures(
         # does not: the works themselves, or as far as they are near enough to be flagged.
         near = CLOSURE_BUFFER_M if offset_m <= CLOSURE_BUFFER_M else CLOSURE_BUFFER_M * 3
         ground = stretches if hard else frame.ground(feature.geometry, near, cum_m)
-        result.flags.append(
-            _flag(segment_id, feature, hard, offset_m, ground, teller.said(feature))
-        )
+        told = teller.said(feature) + near_the_run
+        result.flags.append(_flag(segment_id, feature, hard, offset_m, ground, told))
 
     result.flags += [_point_flag(segment_id, near, teller) for segment_id, near in points.items()]
     return _summarise(
@@ -322,10 +341,11 @@ def _point_flag(segment_id: str, near: list[_Near], teller: Teller) -> Flag:
         detail=f"{teller.said(feature)} (given as one point, "
         f"{offset_m:.0f} m from the route, tier {feature.tier}; how far the closure runs is "
         f"not stated, so it may or may not reach the route{more})",
-        # Of several records, so no one of them is what it is about: it stays until every feed
-        # that gave one has answered, on whatever is left of the ground near any of them.
+        # Of several records, it stays until every feed that gave one has answered, on whatever is
+        # left of the ground near any of them.
         ground_m=tuple(joined([span for *_, ground in near for span in ground])),
         sources=tuple(dict.fromkeys(name for _, f, _ in near for name in f.sources)),
+        about="+".join(sorted(f.identity for _, f, _ in near)),
     )
 
 
@@ -350,11 +370,13 @@ def _note_jurisdiction_wide(
     """
     if feature.tier < JURISDICTION_WIDE_MIN_TIER:
         return False
-    if _outside_the_run(feature, clock, etas):
+    near_the_run = _by_the_run(feature, clock, etas)
+    if near_the_run is None:
         return False
     detail = feature.detail or feature.category or "closure"
     if when := teller.dates(feature):
         detail = f"{detail.rstrip('.')}, {when}"
+    detail += near_the_run
     result.flags.append(
         Flag(
             scorer=name,
@@ -372,20 +394,29 @@ def _note_jurisdiction_wide(
     return True
 
 
-def _outside_the_run(feature: Feature, clock: RouteFeatures, etas: list[datetime] | None) -> bool:
-    """Whether this was over before the run began, or begins after it is done.
+def _by_the_run(feature: Feature, clock: RouteFeatures, etas: list[datetime] | None) -> str | None:
+    """What to add of when this is, or `None` where it is no matter to this run.
 
     Two Phoenix feeds still publish works of September 2024 on Mill Avenue, and a run in
-    December 2026 was flagged for each of them. Not known without a clock, so it is said then.
+    December 2026 was flagged for each of them. Runners are late, though, and works overrun: one
+    that begins or ended close by is told of, with how close.
     """
     if not etas:
-        return False
+        return ""  # with no clock to read it by, it cannot be left out
     start, finish = clock.to_utc(etas[0]), clock.to_utc(etas[-1])
     if start is None or finish is None:
-        return False
-    return (feature.end is not None and feature.end < start) or (
-        feature.start is not None and feature.start > finish
-    )
+        return ""
+    if feature.end is not None and feature.end < start:
+        apart = start - feature.end
+        near, at, said = apart <= OVERRUN, etas[0] - apart, "ends {} min before the start"
+    elif feature.start is not None and feature.start > finish:
+        apart = feature.start - finish
+        near, at, said = apart <= LATE, etas[-1] + apart, "begins {} min after the finish"
+    else:
+        return ""
+    if not near:
+        return None
+    return f" - {said.format(max(1, round(apart / timedelta(minutes=1))))}, at {at:%H:%M}"
 
 
 def _eta_for(route: Route, etas: list[datetime] | None, cum_m: float) -> datetime | None:
@@ -396,6 +427,45 @@ def _eta_for(route: Route, etas: list[datetime] | None, cum_m: float) -> datetim
     distance: this used to index the per-point ETAs by segment number (M18).
     """
     return eta_at_distance(route, etas, cum_m) if etas else None
+
+
+def _met_while_shut(
+    feature: Feature,
+    stretches: tuple[Span, ...],
+    route: Route,
+    etas: list[datetime] | None,
+    clock: RouteFeatures,
+) -> tuple[Span, ...]:
+    """What of the stretches along a closure is run while it is shut.
+
+    A street can be gone along twice, before it opens and after, and it can shut and open again
+    while the runner is on one long stretch of it. All of them, where nobody can say when.
+    """
+
+    def utc(cum_m: float) -> datetime | None:
+        at = _eta_for(route, etas, cum_m)
+        return clock.to_utc(at) if at is not None else None
+
+    def first(a: float, b: float, reached: Callable[[datetime], bool]) -> float:
+        """The first place from a to b where it is so, to a metre. It is so at b."""
+        while b - a > 1.0:
+            half = (a + b) / 2
+            a, b = (a, half) if (t := utc(half)) is None or reached(t) else (half, b)
+        return b
+
+    start, end = feature.start, feature.end
+    met: list[Span] = []
+    for a, b in stretches:
+        begins, ends = utc(a), utc(b)
+        if begins is None or ends is None:
+            met.append((a, b))
+            continue
+        if (start is not None and ends < start) or (end is not None and begins > end):
+            continue
+        since = a if start is None or begins >= start else first(a, b, lambda t: t >= start)
+        until = b if end is None or ends <= end else first(a, b, lambda t: t > end)
+        met.append((since, max(since, until)))
+    return tuple(met)
 
 
 def _flag(

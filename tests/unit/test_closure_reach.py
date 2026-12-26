@@ -183,6 +183,18 @@ def test_a_feed_that_stands_still_clears_nothing_of_anywhere() -> None:
     assert kck.own_roads and not kansas.own_roads
 
 
+def test_a_citys_feed_that_stands_still_does_not_clear_it_beside_a_live_one_of_the_states() -> None:
+    """The live feed answers for the city too, and with state roads only."""
+    city = Old("portal.arcgis.kck", KCK.id, _covers("local"), tier=3)
+    kansas, kck = _ask(STATE, city)
+    assert kansas.own_roads and not kck.own_roads
+    assert kck.reason == (
+        "state roads only: its own streets are not known to be current: it was last updated on "
+        "2026-09-11"
+    )
+    assert _short_of([kansas, kck]) == ["state roads only for Kansas City"]
+
+
 def test_a_feed_that_says_what_it_leaves_out_is_held_to_that_and_not_to_its_envelope() -> None:
     """The National Park Service's is dated January 2024, and its records are of this month."""
     parks = Old("wzdx.nps", KCK.id, _covers("local", without="parks that send it nothing"))

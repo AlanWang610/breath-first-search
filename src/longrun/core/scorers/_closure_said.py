@@ -7,6 +7,7 @@ so both are said here, of every feed (ADR 0119).
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,9 @@ _BY_THE_HOUR = timedelta(hours=48)
 
 #: Records from here down are prose somebody read, with its dates in the words.
 _PROSE_TIER = 4
+
+#: A day as Arizona's feed writes it: `9/28/2026 12:00 AM to 5/10/2027 12:00 PM`.
+_DAY = re.compile(r"\b\d{1,2}/\d{1,2}/\d{4}\b")
 
 
 class Teller:
@@ -83,9 +87,16 @@ class Teller:
             parts.append(f"on {feature.name}")
         elif not feature.name and (road := self._road(feature)):
             parts.append(f"on {road} by the map")
-        if when := self.dates(feature):
+        if (when := self.dates(feature)) and not self._dated(parts[0], feature):
             parts.append(when)
         return ", ".join(parts)
+
+    def _dated(self, told: str, feature: Feature) -> bool:
+        """Whether a feed's own words end with the days it is shut from and to, as Arizona's do."""
+        if feature.start is None or feature.end is None:
+            return False
+        days = {self._local(feature.start), self._local(feature.end)}
+        return {f"{day.month}/{day.day}/{day.year}" for day in days} <= set(_DAY.findall(told))
 
     def dates(self, feature: Feature) -> str:
         """From when to when, on the clock of the place."""

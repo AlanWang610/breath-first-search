@@ -867,6 +867,8 @@ def _distinct(features: list[Feature]) -> list[Feature]:
     Which ones are the same is `Feature.identity`.
 
     The one kept says who all of them were: a record is gone when each of them has dropped it.
+    It is the copy of whoever is best placed to say it, or which feed was asked first would
+    decide whether a closure may fail a route.
     """
     seen: dict[str, int] = {}
     out: list[Feature] = []
@@ -875,9 +877,11 @@ def _distinct(features: list[Feature]) -> list[Feature]:
         if key not in seen:
             seen[key] = len(out)
             out.append(feature)
-        elif more := [s for s in feature.sources if s not in out[seen[key]].sources]:
-            first = out[seen[key]]
-            out[seen[key]] = first.model_copy(update={"sources": (*first.sources, *more)})
+            continue
+        first = out[seen[key]]
+        best = min(first, feature, key=lambda each: (each.tier, -each.confidence))
+        by = tuple(dict.fromkeys((*first.sources, *feature.sources)))
+        out[seen[key]] = best.model_copy(update={"sources": by})
     return out
 
 

@@ -247,6 +247,61 @@ def test_a_record_two_feeds_publish_waits_for_each_of_them(tmp_path: Path, quiet
     assert _six(desk.again(plan)) == "passed"
 
 
+def _one_side_each(desk: Desk, city: Feed, state: Feed) -> Plan:
+    """The street is shut from 100 to 1300 m. The city was quiet while the line went round all of
+    it but the last 100 m, and still is; the state answers for a line back on the first 400 m."""
+    plan = desk.first(_route(_along(0, 1600)))
+    city.up = state.up = False
+    plan = desk.again(plan, _round(plan, 50, 1200))
+    state.up = True
+    return desk.again(plan, _route(_along(0, 500) + _along(500, 1280, 150.0) + _along(1280, 1600)))
+
+
+def test_a_record_kept_on_one_side_of_a_detour_and_read_again_on_the_other_is_one(
+    tmp_path: Path,
+) -> None:
+    shut = _shut((100, 0), (1300, 0))
+    city, state = Feed("city.sf", SF, [shut]), Feed("wzdx.state", CA, [shut])
+    desk = Desk(tmp_path, city, state)
+    plan = _one_side_each(desk, city, state)
+    (flag,) = _flags(plan)
+    assert set(flag.sources) == {"city.sf", "wzdx.state"} and flag.measured_for is None
+    city.up = True
+    (afresh,) = _flags(desk.first(plan.route))
+    assert flag.ground_m == afresh.ground_m and flag.reason_code == afresh.reason_code
+    # It is the city's word still when the state takes its own back.
+    city.up, state.records = False, []
+    (flag,) = _flags(desk.again(plan))
+    assert flag.sources == ("city.sf",) and _six(desk.again(plan)) == "failed"
+    city.up, city.records = True, []
+    assert _flags(desk.again(plan)) == []
+
+
+def test_a_closure_only_the_silent_city_may_fail_a_route_with_still_does(tmp_path: Path) -> None:
+    """An aggregator says the same with less behind it. Its answer is not a reason to run there."""
+    shut = _shut((100, 0), (1300, 0))
+    city = Feed("city.sf", SF, [shut])
+    state = Feed("wzdx.state", CA, [shut.model_copy(update={"tier": 3, "confidence": 0.6})])
+    plan = Desk(tmp_path, city, state).first(_route(_along(0, 1600)))
+    (flag,) = _flags(plan)
+    assert flag.reason_code == "closed_to_pedestrians", "whichever of them was asked first"
+    city.up = False
+    after = Desk(tmp_path, city, state).again(plan)
+    (flag,) = _flags(after)
+    assert flag.reason_code == "closed_to_pedestrians" and flag.measured_for == START
+    assert _six(after) == "failed"
+
+
+def test_two_closures_on_one_street_are_two_however_alike(tmp_path: Path) -> None:
+    """The city's is kept and the state's is another record, a kilometre on."""
+    city = Feed("city.sf", SF, [_shut((100, 0), (300, 0))])
+    state = Feed("wzdx.state", CA, [_shut((1100, 0), (1300, 0))])
+    desk = Desk(tmp_path, city, state)
+    plan = desk.first(_route(_along(0, 1600)))
+    city.up = False
+    assert len(_flags(desk.again(plan))) == 2
+
+
 def test_a_route_wholly_inside_a_closed_area_is_flagged_for_all_of_it(tmp_path: Path) -> None:
     ring = [(-900, -900), (2500, -900), (2500, 900), (-900, 900), (-900, -900)]
     area = {"type": "Polygon", "coordinates": [[_lonlat(*p) for p in ring]]}

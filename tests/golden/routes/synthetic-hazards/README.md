@@ -165,8 +165,8 @@ It is filed under the pinned date, because a cache key is the plan's day. So:
   closures on the Bay Bridge, each placed as a chord from its San Francisco end to Yerba
   Buena Island, which the route's latitude crosses at 1.67-2.23 km.
   - Their windows are 28-31 October 2026, weeks after the pinned 12 September. Works that
-    are over before a run or begin after it are not told of (ADR 0013, addendum of
-    2026-12-26). Ten of them were soft flags here until then.
+    ended an hour before a run or begin two hours after it are not told of (ADR 0013,
+    addendum of 2026-12-26). Ten of them were soft flags here until then.
   - A run on one of those days would have them as `closure_nearby` and nothing harder: the
     chords cross the route rather than running along it.
 

@@ -7,14 +7,20 @@ the next street's direction that was compared (results/114).
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from longrun.core.data.file_store import FileLayerStore
 from longrun.core.geo.gpx import haversine_m
+from longrun.core.geo.segments import segment_route
 from longrun.core.models.features import Feature
 from longrun.core.models.geometry import Route, RoutePoint
+from longrun.core.scorers._closed_road import Roads
 from longrun.core.scorers.closures import RouteFrame, is_hard, runs_along
 
 #: Metres east and north of one corner in Kansas City, Kansas, as degrees.
@@ -111,6 +117,11 @@ def test_what_is_run_along(run: Route, shut: Feature, along_m: float) -> None:
         (_run((-300, 0), (300, 0)), _shut((0, -300), (0, 300))),
         (_run((-300, -300), (300, 300)), _shut((0, -300), (0, 300))),
         (_run((0, -300), (0, 0), (15, 0), (15, 300)), _shut((-300, 0), (300, 0))),
+        (
+            _run((0, -300), (0, 0), (12, 0), (12, 300), (12, 0), (0, 0), (0, -300)),
+            _shut((-300, 0), (300, 0)),
+        ),
+        (_run((0, -300), (0, 0), (12, 0), (12, 300)), _shut((-14, 0), (26, 0))),
         (_run((-300, 0), (300, 0)), _strip()),
         (_run((-300, 0), (0, 0)), _shut((0, 0), (300, 0))),
         (_run((0, 0), (300, 0)), _shut((-300, 0), (0, 0))),
@@ -122,6 +133,8 @@ def test_what_is_run_along(run: Route, shut: Feature, along_m: float) -> None:
         "at right angles",
         "at an angle",
         "over a staggered crossroads",
+        "over it there and back",
+        "over it where 40 m of the street are shut",
         "from side to side of an area",
         "it begins where the run ends",
         "it ends where the run begins",
@@ -140,3 +153,169 @@ def test_a_trace_that_shakes_is_still_on_the_street_and_still_crosses_one() -> N
     run = _run(*shaken, every_m=50)
     assert _along(run, _shut((100, 0), (400, 0))) == pytest.approx(300, abs=40)
     assert _along(run, _shut((300, -300), (300, 300))) == 0
+
+
+def test_a_kink_in_the_line_does_not_make_two_crossings_of_one_stretch() -> None:
+    """Forty metres of a shut street with a step from one side of it to the other half way."""
+    run = _run((50, 300), (50, 0), (64, 0), (64, 12), (78, 12), (78, 300), every_m=5)
+    assert _along(run, _shut((0, 0), (200, 0))) == pytest.approx(48, abs=4)
+
+
+# --- which road it is that is shut -------------------------------------------
+
+#: One way of a map: its id, its tags, its line.
+Way = tuple[int, dict[str, str], tuple[XY, ...]]
+
+RAMP: Way = (1, {"highway": "motorway_link"}, ((-300, 0), (300, 0)))
+STREET: Way = (1, {"highway": "secondary"}, ((-300, 0), (300, 0)))
+BRIDGE = {"bridge": "yes", "layer": "1"}
+TUNNEL = {"tunnel": "yes", "layer": "-1"}
+#: Forty metres beside the road, and over or under it.
+OVER = ((0, 14), (60, 14), (60, -200))
+BESIDE = ((-200, 14), (200, 14))
+
+
+def _along_by_the_map(tmp_path: Path, ways: list[Way], run: tuple[XY, ...], on: int | None) -> bool:
+    """Whether a run on one way of a map is along the road that is shut from -300 to 300."""
+    rows = [
+        {
+            "type": "Feature",
+            "properties": {"way_id": way_id, **tags},
+            "geometry": {"type": "LineString", "coordinates": [list(_at(*c)) for c in line]},
+        }
+        for way_id, tags, line in ways
+    ]
+    if rows:
+        layer = {"type": "FeatureCollection", "features": rows}
+        (tmp_path / "ways.geojson").write_text(json.dumps(layer), encoding="utf-8")
+    route = _run(*run)
+    frame = RouteFrame(route)
+    ctx: Any = SimpleNamespace(layers=FileLayerStore(tmp_path))
+    roads = Roads(route, frame, segment_route(route, [on] * len(route.points)), ctx)
+    shut = _shut((-300, 0), (300, 0))
+    assert runs_along(shut, frame)[0], "the lines alone say that it is"
+    return bool(runs_along(shut, frame, roads)[0])
+
+
+def _way(tags: dict[str, str], line: tuple[XY, ...], way_id: int = 2) -> Way:
+    return way_id, tags, line
+
+
+@pytest.mark.parametrize(
+    ("closed", "mine"),
+    [
+        (RAMP[1], _way({"highway": "footway"} | BRIDGE, OVER)),
+        (RAMP[1], _way({"highway": "footway"}, BESIDE)),
+        ({"highway": "motorway"}, _way({"highway": "tertiary"}, BESIDE)),
+        (
+            {"highway": "construction", "construction": "motorway"},
+            _way({"highway": "path"}, BESIDE),
+        ),
+        ({"highway": "trunk", "foot": "no"}, _way({"highway": "footway"}, BESIDE)),
+        ({"highway": "trunk", "motorroad": "yes"}, _way({"highway": "footway"}, BESIDE)),
+        (STREET[1], _way({"highway": "footway"} | BRIDGE, OVER)),
+        (STREET[1], _way({"highway": "footway"} | TUNNEL, OVER)),
+        (STREET[1] | BRIDGE, _way({"highway": "residential"}, OVER)),
+    ],
+    ids=[
+        "a footbridge over a ramp",
+        "a footway beside a ramp",
+        "a street beside a motorway",
+        "a motorway that is being rebuilt",
+        "a trunk road nobody may walk on",
+        "a motorroad",
+        "a footbridge over a street",
+        "a subway under a street",
+        "a street under a street's bridge",
+    ],
+)
+def test_a_road_the_run_is_not_on_closes_nothing(
+    tmp_path: Path, closed: dict[str, str], mine: Way
+) -> None:
+    """Highland Avenue's on-ramp in Phoenix was shut, and a run over its footbridge went 2 km round;
+    a 48 km line failed for 32 m of footway beside the mouth of another (results/121)."""
+    assert not _along_by_the_map(tmp_path, [(1, closed, STREET[2]), mine], mine[2], mine[0])
+
+
+@pytest.mark.parametrize(
+    ("ways", "run", "on"),
+    [
+        ([STREET, _way({"highway": "footway"}, BESIDE)], BESIDE, 2),
+        ([STREET, _way({"highway": "cycleway"}, BESIDE)], BESIDE, 2),
+        ([(1, {"highway": "trunk"}, STREET[2]), _way({"highway": "footway"}, BESIDE)], BESIDE, 2),
+        (
+            [
+                (
+                    1,
+                    {"highway": "construction", "construction": "trunk", "access": "no"},
+                    STREET[2],
+                ),
+                _way({"highway": "footway"}, BESIDE),
+            ],
+            BESIDE,
+            2,
+        ),
+        ([(1, STREET[1] | BRIDGE, STREET[2]), _way({"highway": "footway"}, BESIDE)], BESIDE, 2),
+        ([STREET, _way({"highway": "footway"} | BRIDGE, BESIDE)], BESIDE, 2),
+        ([RAMP], RAMP[2], 1),
+        ([RAMP, _way({"highway": "motorway_link"}, BESIDE)], BESIDE, 2),
+        ([RAMP, _way({"highway": "footway"}, BESIDE)], BESIDE, None),
+        (
+            [
+                RAMP,
+                _way({"highway": "residential"}, ((-300, 3), (300, 3)), 3),
+                _way({"highway": "footway"}, BESIDE),
+            ],
+            BESIDE,
+            2,
+        ),
+        ([_way({"highway": "footway"}, BESIDE)], BESIDE, 2),
+        ([_way({"railway": "rail"}, BESIDE)], BESIDE, 2),
+        ([], BESIDE, 2),
+    ],
+    ids=[
+        "the pavement of a street",
+        "a cycleway beside a street",
+        "the pavement of a trunk road people may walk along",
+        "the pavement of a trunk road that is being rebuilt",
+        "a bridge's pavement that is not said to be on it",
+        "a footbridge over a creek beside a street",
+        "on the ramp itself",
+        "on another ramp",
+        "nobody knows what way the run is on",
+        "a ramp and a street, and it may be either",
+        "only the run's own way is on the map",
+        "only a railway is on the map",
+        "no map",
+    ],
+)
+def test_a_road_the_run_may_be_on_is_closed_as_before(
+    tmp_path: Path, ways: list[Way], run: tuple[XY, ...], on: int | None
+) -> None:
+    assert _along_by_the_map(tmp_path, ways, run, on)
+
+
+def test_the_mouth_of_a_ramp_is_the_ramps(tmp_path: Path) -> None:
+    """At E Bethany Home Road in Phoenix the street goes the ramp's way for its first ten metres,
+    3 m from it, and the pavement of the street follows both. What the closure is on is plain 20 m
+    further along its own line."""
+    street = _way({"highway": "secondary"}, ((-500, 3), (-270, 3), (-200, 103)), 3)
+    beside: tuple[XY, ...] = ((-500, 10), (-262, 10), (-262, 200))
+    assert not _along_by_the_map(
+        tmp_path, [RAMP, street, _way({"highway": "footway"}, beside)], beside, 2
+    )
+    # The other way round: a street that is shut to where a ramp leaves it, and the ramp is not.
+    street = _way({"highway": "secondary"}, ((-300, 3), (300, 3)), 3)
+    ramp = (1, {"highway": "motorway_link"}, ((-300, 0), (-270, 0), (-200, -100)))
+    ways = [ramp, street, _way({"highway": "footway"}, beside)]
+    assert _along_by_the_map(tmp_path, ways, beside, 2)
+
+
+def test_between_a_closed_ramp_and_a_closed_street_it_may_be_either(tmp_path: Path) -> None:
+    """One closure over the end of a ramp and the street it runs into. Where the two lie side by
+    side nothing says which it is on. Its own line says a ramp one way and a street the other."""
+    ramp = (1, {"highway": "motorway_link"}, ((-300, 0), (40, 0)))
+    street = _way({"highway": "secondary"}, ((-40, 3), (300, 3)), 3)
+    beside: tuple[XY, ...] = ((-25, 200), (-25, 14), (25, 14), (25, 200))
+    ways = [ramp, street, _way({"highway": "footway"}, beside)]
+    assert _along_by_the_map(tmp_path, ways, beside, 2)
