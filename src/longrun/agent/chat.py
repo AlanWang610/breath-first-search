@@ -169,9 +169,12 @@ class Offer(BaseModel):
     end_m: float
     points: list[tuple[float, float]]
     length_delta_m: float
+    #: What taking it would change, or that nobody has scored it. The length alone is accepted
+    #: blind.
+    says: str = 'Nobody has scored it yet: "Find other ways" on the map does'
 
 
-_OFFER = set(Offer.model_fields)
+_OFFER = set(Offer.model_fields) - {"says"}
 
 
 def read_message(
@@ -369,7 +372,7 @@ class _Reader:
     def _instruction(self, text: str) -> Reply | None:
         low = text.lower()
         match = re.fullmatch(
-            rf"(?:use|take|choose|pick|switch to)\s+(?:option\s+|alternative\s+)?([a-e])\s+"
+            rf"(?:use|take|choose|pick|switch to)\s+(?:option\s+|alternative\s+)?(\d*[a-e])\s+"
             rf"(?:for|on|at|in)\s+(?:{_SEG}|{_THIS_ONE})",
             low,
         )
@@ -451,24 +454,29 @@ class _Reader:
         """`A` is the line the plan runs; `B` onward are the others, in order.
 
         The letter means what the runner can see: the lines the map is showing for this
-        stretch, else the ones the sheet prints. Only with neither is the router asked.
+        stretch, else the ones the sheet prints. Only with neither is the router asked. `2B` is
+        the B of the second try, which is what the sheet and the map call a line passed over.
         """
-        letter = option.strip().upper()[:1]
+        asked = re.fullmatch(r"(\d*)([A-Z]).*", option.strip().upper())
+        tried, letter = (asked[1], asked[2]) if asked else ("", "")
         if letter == "A":
             held = self.lock(start_m, end_m)
             return held.model_copy(
                 update={"summary": f"A is the line the plan already runs. {held.summary}"}
             )
-        found = self._shown_offers(start_m, end_m) or self._stored_offers(start_m, end_m)
-        found = found or self._router_offers(start_m, end_m)
+        if tried:
+            found = self._stored_offers(start_m, end_m, int(tried))
+        else:
+            found = self._shown_offers(start_m, end_m) or self._stored_offers(start_m, end_m)
+            found = found or self._router_offers(start_m, end_m)
         chosen = next((offer for offer in found if offer.option == letter), None)
         if chosen is None:
             have = ", ".join(offer.option for offer in found)
             raise CannotDo(
-                f"There is no {letter} for {self._stretch(start_m, end_m)}: "
+                f"There is no {tried}{letter} for {self._stretch(start_m, end_m)}: "
                 + (f"the other lines there are {have}." if have else "no other line was found.")
             )
-        return self._use(chosen, f"Use {letter} for {self._stretch(start_m, end_m)}")
+        return self._use(chosen, f"Use {tried}{letter} for {self._stretch(start_m, end_m)}")
 
     def around(self, start_m: float, end_m: float) -> Proposal:
         """The first other line that leaves the whole stretch out: "avoid segment 14".
@@ -500,7 +508,8 @@ class _Reader:
             summary=(
                 f"{what}: replaces km "
                 f"{chosen.start_m / 1000:.2f} to {chosen.end_m / 1000:.2f} "
-                f"({chosen.length_delta_m:+.0f} m), locks it and re-scores the plan."
+                f"({chosen.length_delta_m:+.0f} m), locks it and re-scores the plan. "
+                f"{chosen.says}."
             ),
         )
 
@@ -516,9 +525,15 @@ class _Reader:
             return []
         if shown.line != self.line:
             return []
-        return [Offer.model_validate(o.model_dump(include=_OFFER)) for o in shown.options]
+        return [
+            Offer(
+                **o.model_dump(include=_OFFER),
+                says="; ".join([f"It {o.verdict}", *o.changes]),
+            )
+            for o in shown.options
+        ]
 
-    def _stored_offers(self, start_m: float, end_m: float) -> list[Offer]:
+    def _stored_offers(self, start_m: float, end_m: float, tried: int | None = None) -> list[Offer]:
         """The lines the loop passed over here, as the sheet letters them (scope 9).
 
         The latest attempt wins, being the one the sheet prints for ground tried twice. An
@@ -529,7 +544,9 @@ class _Reader:
 
         route = self.plan.route
         out: list[Offer] = []
-        for attempt in self.plan.attempts:
+        for at, attempt in enumerate(self.plan.attempts, 1):
+            if tried is not None and at != tried:
+                continue
             begins, ends = attempt.start_m, attempt.end_m
             if begins is None or ends is None or begins >= end_m or ends <= start_m:
                 continue
@@ -547,6 +564,7 @@ class _Reader:
                             end_m=min(route.length_m - 0.5, joins),
                             points=option.points,
                             length_delta_m=option.length_delta_m,
+                            says=f"The planner passed it over: {option.difference}",
                         )
                     )
             out = found or out

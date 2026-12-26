@@ -74,3 +74,10 @@ not reported as a stretch with no other line.
   still holds. `--saved-profile` re-runs every scorer and is no longer needed for that.
 * Not checked: the model's half against a live model. It is tested with pydantic-ai's
   `FunctionModel`, since no key is configured here and no billed call may be made.
+
+## Amendment, 2026-12-26
+
+A proposal to use a line gives its score differences beside its length, since the length alone
+is no reason to take it. "2B" is a line the planner passed over, lettered as on the sheet and the
+map. A question about water answers with the longest gap and what is to be carried, also when
+nothing passed a threshold.
