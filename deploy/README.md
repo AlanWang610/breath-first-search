@@ -69,6 +69,10 @@ database, and a load replaces only its own region's rows (ADR 0088). A server th
 its old graph until it is restarted. Nothing schedules a refresh: `region-status`'s exit code is
 what a cron line would act on.
 
+A transit feed's licence, link and credit are in the region file, and a build writes them beside the
+feed's times. After editing them alone, `longrun region-terms deploy/regions/boston.yaml` writes just
+those (ADR 0135): no download, and no other column or row. A plan made from then on prints them.
+
 A build does not notice that a region's polygon has changed: the clipped extract is kept, and the
 steps that are done stay done. After an edit to it, delete the clip (`data/osm/NAME.osm.pbf`) and
 build with `--force`.

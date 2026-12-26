@@ -61,64 +61,168 @@ gtfs:
   sfmta:  # San Francisco Muni
     path: ../../data/gtfs/bayarea/sfmta.zip
     url: https://muni-gtfs.apps.sfmta.com/data/muni_gtfs-current.zip
+    # "non-exclusive, limited and revocable right to use, reproduce, and redistribute" (read
+    # 2026-12-26; the zip carries the same text). A derivative version "shall bear" the notice
+    # below; no SFMTA mark goes with it.
+    licence: SFMTA Transit Data License Agreement
     licence_url: https://www.sfmta.com/reports/gtfs-transit-data
+    attribution: >-
+      Reproduced with permission granted by the City and County of San Francisco. The
+      information has been provided by means of a nonexclusive, limited, and revocable license
+      granted by the City and County of San Francisco. The City and County of San Francisco
+      does not guarantee the accuracy, adequacy, completeness or usefulness of any
+      information. The City and County of San Francisco provides this information "as is,"
+      without warranty of any kind, express or implied, including but not limited to
+      warranties of merchantability or fitness for a particular purpose, and assumes no
+      responsibility for anyone's use of the information.
   vta:  # Santa Clara VTA
     path: ../../data/gtfs/bayarea/vta.zip
     url: https://gtfs.vta.org/gtfs_vta.zip
+    # Read 2026-12-26: gtfs.vta.org states none, and the portal at data.vta.org that lists the file
+    # has these. They grant use, and the data may not be made "available to any third parties". They
+    # ask for no credit.
+    licence: VTA Open Data Portal Terms of Use
+    licence_url: >-
+      https://s3-us-west-2.amazonaws.com/gis-open-data-portal/VTA+OPEN+DATA+PORTAL+TERMS+OF+USE.pdf
   golden-gate-transit:  # Golden Gate Transit
     path: ../../data/gtfs/bayarea/golden-gate-transit.zip
     url: https://realtime.goldengate.org/gtfsstatic/GTFSTransitData.zip
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at goldengate.org and in the
+      Mobility Database (mdb-67)
   marin-transit:  # Marin Transit
     path: ../../data/gtfs/bayarea/marin-transit.zip
     url: https://marintransit.gov/data/google_transit.zip
+    # "This GTFS is made available under the Open Data Commons Attribution License" (read
+    # 2026-12-26).
+    licence: Open Data Commons Attribution License (ODC-BY) 1.0
+    licence_url: https://marintransit.gov/developers
+    attribution: >-
+      Contains information from Marin Transit's GTFS (https://marintransit.gov/developers),
+      which is made available under the ODC Attribution License
+      (https://opendatacommons.org/licenses/by/1-0/)
   sf-bay-ferry:  # San Francisco Bay Ferry
     path: ../../data/gtfs/bayarea/sf-bay-ferry.zip
     url: https://gtfs.sanfranciscobayferry.com/gtfs.zip
-    licence_url: https://opendatacommons.org/licenses/by/summary/
+    # The zip's own licenses.txt says ODC-By-1.0 (read 2026-12-26). The developer page says the
+    # same, read in the Internet Archive's copy of 2026-08-08 because the live one answers a program
+    # with nothing.
+    licence: Open Data Commons Attribution License (ODC-BY) 1.0
+    licence_url: https://sanfranciscobayferry.com/developers
+    attribution: >-
+      Contains information from San Francisco Bay Ferry's GTFS
+      (https://sanfranciscobayferry.com/developers), which is made available under the ODC
+      Attribution License (https://opendatacommons.org/licenses/by/1-0/)
   county-connection:  # County Connection (CCCTA)
     path: ../../data/gtfs/bayarea/county-connection.zip
     url: https://countyconnection.com/GTFS/google_transit.zip
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at
+      https://countyconnection.com/developers/, which gives the file, and in the Mobility
+      Database (mdb-2421)
   tri-delta-transit:  # Tri Delta Transit
     path: ../../data/gtfs/bayarea/tri-delta-transit.zip
     url: https://rta.trideltatransit.com/rtt/public/resource/gtfs.zip
+    # 511.org's agreement, which the Database names for mdb-1974, is for 511.org's copy and not this
+    # file.
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at trideltatransit.com and in
+      the Mobility Database (ntd-90162)
   westcat:  # WestCAT
     path: ../../data/gtfs/bayarea/westcat.zip
     url: https://data.trilliumtransit.com/gtfs/westcat-ca-us/westcat-ca-us.zip
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at
+      https://www.westcat.org/Home/BusDataRequest, which gives the file, and in the Mobility
+      Database (mdb-78)
   soltrans:  # SolTrans
     path: ../../data/gtfs/bayarea/soltrans.zip
     url: https://soltrans.connexionz.net/rtt/public/resource/gtfs.zip
+    # Read 2026-12-26: agreed to "by downloading and using" the data. As is, title stays with
+    # SolTrans, no logo or mark. They say nothing of passing the data on and ask for no credit.
+    licence: SolTrans GTFS terms and conditions
+    licence_url: https://www.soltrans.org/resources/developer-resources
   vine-transit:  # Napa VINE
     path: ../../data/gtfs/bayarea/vine-transit.zip
     url: https://data.trilliumtransit.com/gtfs/vinetransit-ca-us/vinetransit-ca-us.zip
-    licence_url: https://vinetransit.com/open-data-portal/
+    # The Mobility Database gives that page as the feed's licence, and it states none.
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at
+      https://vinetransit.com/open-data-portal/, which gives the file, and in the Mobility
+      Database (mdb-1288)
   santa-cruz-metro:  # Santa Cruz Metro
     path: ../../data/gtfs/bayarea/santa-cruz-metro.zip
     url: https://developer.scmetro.org/gtfs.zip
+    # Both apply (read 2026-12-26). The second grants "use, reproduce, and redistribute SCMTD Data";
+    # the first asks for the credit. No SCMTD mark goes with it.
+    licence: >-
+      Creative Commons Attribution 4.0 International, and the SCMTD Developer License
+      Agreement
     licence_url: https://developer.scmetro.org/
+    attribution: >-
+      Schedule data from Santa Cruz METRO (https://developer.scmetro.org/), licensed under CC
+      BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
   capitol-corridor:  # Capitol Corridor trains
     path: ../../data/gtfs/bayarea/capitol-corridor.zip
     url: https://www.capitolcorridor.org/googletransit/GTFS.zip
-    licence_url: https://www.capitolcorridor.org/developer_resources/#terms
+    # Read 2026-12-26, at the address the page has moved to: as is, title stays with the CCJPA,
+    # agreed to by use. They say nothing of passing the data on and ask for no credit.
+    licence: Capitol Corridor developer Terms of Use
+    licence_url: https://www.capitolcorridor.org/developer-resources/
   commute-org:  # Commute.org San Mateo County shuttles
     path: ../../data/gtfs/bayarea/commute-org.zip
     url: https://data.trilliumtransit.com/gtfs/commute-ca-us/commute-ca-us.zip
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at commute.org and in the
+      Mobility Database (mdb-61)
   stanford-marguerite:  # Stanford Marguerite
     path: ../../data/gtfs/bayarea/stanford-marguerite.zip
     url: https://transportation-forms.stanford.edu/google/google_transit.zip
+    # Looked for on 2026-12-26 at transportation.stanford.edu and in the Mobility Database (mdb-59).
+    # The file is on a Stanford site, and the university's own terms let a user download "only for
+    # User's own personal, non-commercial use" and not redistribute (the Internet Archive's copy of
+    # 2026-12-20; the live page refuses a program).
+    licence: >-
+      Stanford University Terms of Use for its websites; the Marguerite publishes none for the
+      feed
+    licence_url: https://www.stanford.edu/terms
   emery-go-round:  # Emery Go-Round
     path: ../../data/gtfs/bayarea/emery-go-round.zip
     url: https://emerygoround.com/data/emerygoround-ca-us.zip
+    # The page was read in the Internet Archive's copy of 2025-10-12: the live one refuses a
+    # program.
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at
+      https://emerygoround.com/developers/, which gives the file, and in the Mobility Database
+      (mdb-2224)
   mission-bay-tma:  # Mission Bay TMA
     path: ../../data/gtfs/bayarea/mission-bay-tma.zip
     url: https://data.trilliumtransit.com/gtfs/missionbaytma-ca-us/missionbaytma-ca-us.zip
+    # Its terms-of-service and disclaimer pages fill in their text by script, so what they say is
+    # not known.
+    licence: >-
+      no terms for the feed were found; looked for on 2026-12-26 at missionbaytma.org, whose
+      terms of service could not be read, and in the Mobility Database (mdb-51)
   mvgo:  # Mountain View TMA (MVgo)
     path: ../../data/gtfs/bayarea/mvgo.zip
     url: https://gtfs.mvgo.org/gtfs.zip
+    # "MVgo's GTFS and GTFS Realtime data is available under the ODC-BY license" (read 2026-12-26).
+    licence: Open Data Commons Attribution License (ODC-BY) 1.0
     licence_url: https://mvgo.org/developers/
+    attribution: >-
+      Contains information from MVgo's GTFS (https://mvgo.org/developers/), which is made
+      available under the ODC Attribution License
+      (https://opendatacommons.org/licenses/by/1-0/)
   mountain-view-community:  # Mountain View Community Shuttle
     path: ../../data/gtfs/bayarea/mountain-view-community.zip
     url: https://gtfs.mvcommunityshuttle.com/gtfs.zip
-    licence_url: https://opendatacommons.org/licenses/by/summary/
+    # The developer page puts it under the ODC-BY license (read 2026-12-26).
+    licence: Open Data Commons Attribution License (ODC-BY) 1.0
+    licence_url: https://mvcommunityshuttle.com/developers/
+    attribution: >-
+      Contains information from the Mountain View Community Shuttle's GTFS
+      (https://mvcommunityshuttle.com/developers/), which is made available under the ODC
+      Attribution License (https://opendatacommons.org/licenses/by/1-0/)
 
 # Left out, from the Mobility Database catalog of 2026-12-25, each file read (ADR 0122). "The box"
 # is the polygon's:

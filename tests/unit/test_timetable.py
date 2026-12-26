@@ -662,3 +662,12 @@ def test_a_feed_with_untimed_stops_can_say_yes_and_not_no(tmp_path: Path) -> Non
     no = _leaving(tmp_path, late, feeds={"t": feed})
     assert yes is not None and yes.served(early) is True
     assert no is not None and no.served(late) is None and "14 stop times" in (no.why(late) or "")
+
+
+def test_a_board_carries_where_its_feeds_terms_are(tmp_path: Path) -> None:
+    """A feed whose region file had only a link read "terms not recorded" (ADR 0135)."""
+    feed = _slice().feeds["t"].model_copy(update={"licence_url": "https://a.example/terms"})
+    answered = _board(tmp_path, datetime(2026, 9, 12, 18, 9), feeds={"t": feed})
+    unread = _board(tmp_path, datetime(2028, 9, 12, 18, 9), feeds={"t": feed})
+    assert answered.checked and not unread.checked
+    assert answered.licence_url == unread.licence_url == "https://a.example/terms"

@@ -28,63 +28,123 @@ huc4:
 # From the Mobility Database catalog: active feeds whose box meets the region's.
 # `redistribution` is absent on purpose - committing a slice is a grant a person
 # makes by name (ADR 0066). Loading a feed locally needs no grant.
+#
+# The terms were read on 2026-12-26 (ADR 0135). "Oregon GTFS terms and guidelines" are those of
+# oregon-gtfs.com, which Oregon's transportation department runs with Trillium and whose table puts
+# each feed marked so "Subject to terms and guidelines below": as is, "The agencies retain full
+# rights to the data", no agency logo without leave, no app shown as endorsed. They say nothing of
+# passing the data on and ask for no credit.
 gtfs:
   oregon-express-shuttle:  # Oregon Express Shuttle, mdb-mdb-132
     path: ../../data/gtfs/pdxvan/oregon-express-shuttle.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/oregonexpressshuttle-or-us/oregonexpressshuttle-or-us.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   trimet-portland-streetcar:  # TriMet, Portland Streetcar, mdb-mdb-247
     path: ../../data/gtfs/pdxvan/trimet-portland-streetcar.zip
     url: https://developer.trimet.org/schedule/gtfs.zip
+    # Read 2026-12-26: the site's content may be used, and any other use, "including reproduction,
+    # modification, distribution", needs TriMet's written consent. They ask for no credit.
+    licence: TriMet developer Terms of Use
+    licence_url: https://developer.trimet.org/terms_of_use.shtml
   ride-connection:  # Ride Connection, mdb-mdb-253
     path: ../../data/gtfs/pdxvan/ride-connection.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/rideconnection-or-us/rideconnection-or-us.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   washington-park-shuttle:  # Washington Park Shuttle, mdb-mdb-254
     path: ../../data/gtfs/pdxvan/washington-park-shuttle.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/washingtonparkshuttle-or-us/washingtonparkshuttle-or-us.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   swan-island-evening:  # Swan Island Evening Shuttle, mdb-mdb-255
     path: ../../data/gtfs/pdxvan/swan-island-evening.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/swanisland-or-us/swanisland-or-us.zip
+    # The file is on Oregon GTFS's host, and that site's table does not list the shuttle.
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at oregon-gtfs.com, multco.us
+      and in the Mobility Database (mdb-255)
   c-tran:  # C-TRAN, mdb-mdb-258
     path: ../../data/gtfs/pdxvan/c-tran.zip
     url: https://www.c-tran.com/images/Google/GoogleTransitUpload.zip
-    licence_url: https://c-tran.com/about-c-tran/business/c-tran-gtfs-data
+    # "right to use, reproduce, create derivative works of and redistribute" (read 2026-12-26 in the
+    # Internet Archive's copy of 2026-05-01: the live page refuses a program). The credit is its
+    # notice, word for word.
+    licence: C-TRAN GTFS Data License Agreement and Terms of Use
+    licence_url: https://www.c-tran.com/about-c-tran/business/c-tran-gtfs-data
+    attribution: >-
+      Reproduced with permission granted by C-TRAN. The information has been provided by means
+      of a nonexclusive, limited, and revocable license granted by C-TRAN. C-TRAN does not
+      guarantee the accuracy, adequacy, completeness or usefulness of any information. C-TRAN
+      provides this information "as is," without warranty of any kind, express or implied,
+      including but not limited to warranties of merchantability, non-infringement or fitness
+      for a particular purpose, and assumes no responsibility for anyone's use of the
+      information.
   skamania-county-transit:  # Skamania County Transit, mdb-mdb-262
     path: ../../data/gtfs/pdxvan/skamania-county-transit.zip
     url: https://data.trilliumtransit.com/gtfs/skamaniacounty-wa-us/skamaniacounty-wa-us.zip
+    # The county's transit page was read in the Internet Archive's copy of 2026-10-17: the live one
+    # refuses a program.
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at www.skamaniacounty.gov and in
+      the Mobility Database (mdb-262)
   columbia-county-rider:  # Columbia County Rider, mdb-3037
     path: ../../data/gtfs/pdxvan/columbia-county-rider.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/columbiacounty-or-us/columbiacounty-or-us--flex-v2.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   # Joined when the region was widened: each had a trip at a stop in the box on 2026-12-28.
   smart-wilsonville:  # South Metro Area Regional Transit, Wilsonville, mdb-2706
     path: ../../data/gtfs/pdxvan/smart-wilsonville.zip
     url: https://mysmartbus.com/gtfs
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   clackamas-county:  # ClackCo Connects, mdb-312
     path: ../../data/gtfs/pdxvan/clackamas-county.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/clackamascounty-or-us/clackamascounty-or-us.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   sandy-area-metro:  # Sandy Area Metro and Mt. Hood Express, mdb-261
     path: ../../data/gtfs/pdxvan/sandy-area-metro.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/sandy-or-us/sandy-or-us.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   canby-area-transit:  # Canby Area Transit, mdb-252
     path: ../../data/gtfs/pdxvan/canby-area-transit.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/canbytransit-or-us/canbytransit-or-us.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   canby-ferry:  # Canby Ferry, across the Willamette, mdb-605
     path: ../../data/gtfs/pdxvan/canby-ferry.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/canbyferry-or-us/canbyferry-or-us.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   south-clackamas:  # South Clackamas Transportation District, mdb-883
     path: ../../data/gtfs/pdxvan/south-clackamas.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/sctd-or-us/sctd-or-us.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   yamhill-county-transit:  # Yamhill County Transit Area, mdb-250
     path: ../../data/gtfs/pdxvan/yamhill-county-transit.zip
     url: https://ycta.connexionz.net/rtt/public/resource/gtfs.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   tillamook-county:  # Tillamook County Transportation District, mdb-246
     path: ../../data/gtfs/pdxvan/tillamook-county.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/tillamookcounty-or-us/tillamookcounty-or-us.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   columbia-area-transit:  # Columbia Area Transit, Hood River, mdb-260
     path: ../../data/gtfs/pdxvan/columbia-area-transit.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/hoodriver-or-us/hoodriver-or-us.zip
+    licence: Oregon GTFS terms and guidelines
+    licence_url: https://oregon-gtfs.com/
   rivercities-transit:  # RiverCities Transit, Longview, mdb-259
     path: ../../data/gtfs/pdxvan/rivercities-transit.zip
     url: https://data.trilliumtransit.com/gtfs/rivercitiestransit-wa-us/rivercitiestransit-wa-us.zip
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at rctransit.org and in the
+      Mobility Database (mdb-259)
 
 # Left out, and why (the Mobility Database catalog of 2026-12-25):
 #   - gtfs: active, and with no trip at a stop in the box: Lower Columbia CAP (mdb-568, a file with

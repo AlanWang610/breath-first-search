@@ -128,6 +128,8 @@ class DepartureBoard(BaseModel):
     #: The feed's licence and the credit it requires, carried from the region spec through the
     #: slice so a sheet can print them without naming an agency in code (M26.11).
     licence: str | None = None
+    #: Where the terms are, for a feed whose region file has a link and no name for them.
+    licence_url: str | None = None
     attribution: str | None = None
     #: When the live feed behind these times was written, UTC. `None` for a schedule board.
     live_at: datetime | None = None

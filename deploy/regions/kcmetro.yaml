@@ -65,10 +65,13 @@ gtfs:
   # 2027-01-15; nothing newer was published on 2026-12-25. Fetch it again in the first days of
   # January: until then a plan after New Year has no times from those eight, and says so.
   #
-  # No licence is stated: not in the feed, nor on its page in the Mobility Database.
   johnson-county-transit:
     path: ../../data/gtfs/kcmetro/johnson-county-transit.zip
     url: https://data.trilliumtransit.com/gtfs/johnsoncounty-ks-us/johnsoncounty-ks-us.zip
+    # ridekc.org/open-data speaks for KCATA's own file and does not name this one.
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at jocogov.org, ridekc.org and
+      in the Mobility Database (mdb-2303)
 
 # Left out, from the Mobility Database catalog of 2026-12-25:
 #   - Amtrak (mdb-11), Megabus (mdb-2321), Coach USA (tld-5741), Mountain Rides (mdb-2282, whose

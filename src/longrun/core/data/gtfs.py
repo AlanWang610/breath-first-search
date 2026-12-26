@@ -92,7 +92,7 @@ from longrun.core.data.ddl import ensure, fetched_at
 from longrun.core.data.national import NationalSource
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Collection, Iterator
+    from collections.abc import Collection, Iterator, Mapping
 
     from geopandas import GeoDataFrame
 
@@ -603,8 +603,8 @@ class FeedSource(BaseModel):
     A spec may still name a bare path (`bart: ../../data/gtfs/bart.zip`); `RegionSpec.load`
     reads that as a `FeedSource` with nothing else known. The terms are declared rather than
     read because GTFS has nowhere to carry them: neither `feed_info.txt` nor any other member
-    has a licence field, so ADR 0038's "a feed declares its own licence" cannot be applied to
-    the payload and has to be recorded beside it (ADR 0066).
+    the standard names has a licence field, so ADR 0038's "a feed declares its own licence"
+    cannot be applied to the payload and has to be recorded beside it (ADR 0066).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -615,7 +615,8 @@ class FeedSource(BaseModel):
     #: The Mobility Database's own copy, read when the agency's address does not answer. It
     #: can be older; the feed's calendar is what says whether it still covers a date.
     mirror_url: str | None = None
-    #: The terms the agency publishes its feed under, by name.
+    #: The terms the agency publishes its feed under, by name; or that it publishes none, with
+    #: the day and the places they were looked for (ADR 0135). A sheet prints it as it is.
     licence: str | None = None
     licence_url: str | None = None
     #: On what basis a slice of this feed may be committed to the repository, or `None` when
@@ -863,6 +864,39 @@ def record_feed(connection: Any, region: str, record: FeedRecord, *, schema: str
             f"ON CONFLICT (feed) DO UPDATE SET {updates}, loaded_at = now()",
             values,
         )
+
+
+#: What a region spec says of a feed that no reading of the zip could.
+_TERMS = ("licence", "licence_url", "redistribution", "attribution")
+
+
+def record_feed_terms(
+    connection: Any, region: str, sources: Mapping[str, FeedSource], *, schema: str = "gtfs"
+) -> tuple[list[str], list[str]]:
+    """Write a spec's terms over a loaded region's, and nothing else of the feed. The caller
+    commits. Returns the feeds whose terms changed, and the ones this region has not loaded.
+    """
+    changed, absent = [], []
+    names = ", ".join(_TERMS)
+    marks = ", ".join(["%s"] * len(_TERMS))
+    with connection.cursor() as cursor:
+        for feed, source in sorted(sources.items()):
+            terms = [getattr(source, name) for name in _TERMS]
+            cursor.execute(
+                f"SELECT {names} FROM {schema}.feeds WHERE feed = %s AND region = %s",
+                (feed, region),
+            )
+            had = cursor.fetchone()
+            if had is None:
+                absent.append(feed)
+            elif list(had) != terms:
+                cursor.execute(
+                    f"UPDATE {schema}.feeds SET ({names}) = ({marks}) "
+                    "WHERE feed = %s AND region = %s",
+                    (*terms, feed, region),
+                )
+                changed.append(feed)
+    return changed, absent
 
 
 def read_feed_records(connection: Any, region: str, *, schema: str = "gtfs") -> list[FeedRecord]:
@@ -1698,6 +1732,7 @@ __all__ = [
     "load_gtfs",
     "read_feed_records",
     "record_feed",
+    "record_feed_terms",
     "service_day_types",
     "parse_service_date",
     "parse_time",
