@@ -537,6 +537,10 @@ class _Stops:
         #: The stops nothing leaves at any hour of the run. At night that is thousands of them,
         #: and every segment comes past them all.
         self._idle: set[int] = set()
+        #: And those the timetable has no departure of in those hours, and cannot say there is none.
+        #: None is ever an exit; the nearest is why a nearer one is not known of. Where a city's
+        #: calendar begins after the run that is every stop there is (ADR 0129).
+        self._mute: set[int] = set()
 
     def nearest_served(
         self, wheres: list[Any], reached: list[datetime | None], asking: _Asking | None
@@ -563,7 +567,7 @@ class _Stops:
             self._ask({n for order, _ in near.values() for n in order[looked:]}, asking)
             for i, (order, away) in near.items():
                 for n in order[looked:]:
-                    if n in self._idle:
+                    if n in self._idle or (i in unread and n in self._mute):
                         continue
                     distance = float(away[n])
                     served, why = self._served(n, reached[i], distance)
@@ -596,8 +600,8 @@ class _Stops:
             self._times.update(asking(sorted(keys)))
             for n in stops:
                 times = self._times.get(self._keys[n])
-                if times is not None and times.idle:
-                    self._idle.add(n)
+                if times is not None and not times.times:
+                    (self._idle if times.idle else self._mute).add(n)
 
     def _served(
         self, n: int, when: datetime | None, distance_m: float
