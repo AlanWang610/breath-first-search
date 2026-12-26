@@ -627,8 +627,9 @@ export const api = {
     }
     return call<PlanDiff>(`/api/plans/${encodeURIComponent(id)}/diff?${query}`);
   },
-  exported: (id: string, format: ExportFormat) =>
-    file(`/api/plans/${encodeURIComponent(id)}/export/${format}`),
+  /** `split` is a FIT or TCX in as many files as keep every turn, in one ZIP. */
+  exported: (id: string, format: ExportFormat, split = false) =>
+    file(`/api/plans/${encodeURIComponent(id)}/export/${format}${split ? "?parts=auto" : ""}`),
   attribution: (id: string) =>
     call<Attribution>(`/api/plans/${encodeURIComponent(id)}/attribution`),
   chat: {

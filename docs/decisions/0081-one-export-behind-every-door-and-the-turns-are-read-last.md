@@ -86,3 +86,9 @@ no scores and it says so.
 
 A device is found that shows a course point's `Notes`: a turn's street name is cut to the
 format's name length today and kept whole only there.
+
+## Addendum, 2026-12-26: the page splits a course too
+
+`GET /api/plans/{id}/export/fit?parts=auto` is the course in as many files as keep every turn, in
+one ZIP. The page offers it where the one file left something out. Its note named `--parts auto`,
+which is no use to somebody who is not at a terminal.

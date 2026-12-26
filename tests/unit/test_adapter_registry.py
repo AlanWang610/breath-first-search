@@ -346,6 +346,22 @@ def test_too_many_jurisdictions_are_reported_not_dropped(registry_factory: Any) 
     assert len(overflow) == 5
 
 
+def test_a_place_past_the_cap_is_asked_about_where_somebody_publishes_for_it(
+    registry_factory: Any,
+) -> None:
+    """A 50 km run through Portland passes 130 owners, most of them home owners' associations."""
+    js = [
+        Jurisdiction(id=f"tiger:place:{2900000 + i}", level="place", name=f"P{i}")
+        for i in range(MAX_JURISDICTIONS + 5)
+    ]
+    last = FakeAdapter(name="portal.last", jurisdictions=(js[-1].id,))
+    found = registry_factory(last).fetch("closures", js, None, DAY)
+    by_id = {a.jurisdiction: a for a in found.answers}
+    assert last.calls and set(by_id) == {j.id for j in js}
+    assert by_id[js[-1].id].checked
+    assert sum("no source is known for this one" in (a.reason or "") for a in found.answers) == 4
+
+
 # --- discovery --------------------------------------------------------------
 
 

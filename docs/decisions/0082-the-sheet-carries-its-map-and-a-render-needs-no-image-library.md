@@ -56,3 +56,10 @@ scope 7.9 are a plan's, and a picture is asked for by hand.
 ## Revisit when
 
 MapLibre publishes a smaller build with only line and circle layers, which is all this uses.
+
+## Addendum, 2026-12-26: a long run seen whole
+
+A 56 km run from San Francisco to Palo Alto passes 757 places to eat. Drawn over the line they
+were all there was to see: not a pixel of the route or of a flag's colour, on the page's map, its
+drawing or the PNG. Where a pixel is more than about 7 m of ground, places are drawn small and
+under the line, and labels stand further apart. The worst flags are drawn last and labelled first.

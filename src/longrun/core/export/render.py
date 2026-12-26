@@ -39,6 +39,7 @@ from longrun.core.export.sheet_html import (
     WORST_N,
     passed_over,
     worst_by_segment,
+    worst_last,
 )
 from longrun.core.export.worst import worst_stretches
 
@@ -60,6 +61,8 @@ TILES_PER_IMAGE = 20
 #: Closer than this and a segment is drawn without the junctions that explain it.
 MAX_ZOOM = 18
 _MARGIN_PX = 60
+#: From this zoom, about 7 m to a pixel, places are drawn over the line and at full size.
+NEAR_ZOOM = 14
 #: How far a rail stands off the line, in canvas pixels: clear of a flag's own colour.
 RAIL_GAP = 18
 
@@ -87,6 +90,9 @@ class Dot:
     colour: str
     radius_px: float = 5.0
     hollow: bool = False
+    #: A place beside the line and not an end of it: on a map of a long run there are hundreds,
+    #: so below `NEAR_ZOOM` they are drawn small and under the line.
+    place: bool = False
 
 
 @dataclass(frozen=True)
@@ -134,12 +140,12 @@ def render_route(
         worst = worst_by_segment(plan)
         strokes += [
             Stroke(line[s.start_idx : s.end_idx + 1], TIER_COLOUR[worst[s.id].tier], 6.0)
-            for s in plan.segments
-            if s.id in worst and s.end_idx > s.start_idx
+            for s in worst_last(plan, worst)
+            if s.end_idx > s.start_idx
         ]
     if plan is not None and "places" in layers:
         dots += [
-            Dot(w.position.lat, w.position.lon, PLACE_COLOUR.get(w.kind, OPTION_COLOUR))
+            Dot(w.position.lat, w.position.lon, PLACE_COLOUR.get(w.kind, OPTION_COLOUR), place=True)
             for w in plan.waypoints
         ]
     dots += [Dot(*line[0], _LINE, 8.0), Dot(*line[-1], _LINE, 8.0, hollow=True)]
@@ -224,11 +230,15 @@ def draw(
         return (x - origin[0]) * 2, (y - origin[1]) * 2
 
     laid = [(stroke, _visible(canvas, [place(*p) for p in stroke.points])) for stroke in strokes]
+    under = [dot for dot in dots if dot.place] if zoom < NEAR_ZOOM else []
+    for dot in under:
+        x, y = place(dot.lat, dot.lon)
+        _disc(canvas, x, y, 3.5, _rgb(dot.colour))
     # Every white casing before any colour, or each segment's casing would cut the last one.
     for casing in (True, False):
         for stroke, lines in laid:
             _stroke(canvas, lines, stroke, casing=casing)
-    for dot in dots:
+    for dot in (dot for dot in dots if not under or not dot.place):
         x, y = place(dot.lat, dot.lon)
         _disc(canvas, x, y, dot.radius_px * 2 + 3, (255, 255, 255))
         _disc(canvas, x, y, dot.radius_px * 2, _rgb(dot.colour))

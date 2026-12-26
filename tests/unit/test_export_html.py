@@ -375,3 +375,57 @@ def test_a_turn_onto_a_way_with_no_name_says_what_the_way_is() -> None:
     assert "<td>State Line Road</td>" in table
     assert "<td>right</td><td>sidewalk along State Line Road</td>" in table
     assert "<td>unnamed way</td>" in table
+
+
+def _stretched(plan: Plan, times: float) -> Plan:
+    """The same plan `times` as long, as it is on the map."""
+    points = [
+        p.model_copy(
+            update={
+                "lat": 37.7955 + (p.lat - 37.7955) * times,
+                "lon": -122.40 + (p.lon + 122.40) * times,
+                "cum_dist_m": p.cum_dist_m * times,
+            }
+        )
+        for p in plan.route.points
+    ]
+    segments = [
+        s.model_copy(update={"cum_start_m": s.cum_start_m * times, "length_m": s.length_m * times})
+        for s in plan.segments
+    ]
+    at = LatLon(lat=points[5].lat, lon=points[5].lon)
+    food = PlanWaypoint(
+        position=at, kind="food", label="Taqueria", cum_dist_m=250.0 * times, scorer="services"
+    )
+    route = plan.route.model_copy(update={"points": points})
+    update = {"route": route, "segments": segments, "waypoints": [food]}
+    return plan.model_copy(update=update)
+
+
+def test_places_do_not_cover_the_line_of_a_long_run() -> None:
+    """Acceptance #159: of a 56 km run past 757 places to eat, no pixel of the line was seen."""
+    for times, under in ((1.0, False), (100.0, True)):
+        drawing = _ours(render_html(_stretched(_plan(), times)))
+        place, line = drawing.index("food: Taqueria"), drawing.index("<polyline")
+        assert (place < line) is under
+
+
+def test_the_worst_flag_is_drawn_last_and_labelled_first() -> None:
+    plan = _plan()
+    (soft,) = plan.residual_flags
+    hard = soft.model_copy(
+        update={"segment_id": "s00000", "kind": FlagKind.HARD, "tier": Tier.SAFETY}
+    )
+    data = _data(render_html(plan.model_copy(update={"residual_flags": [hard, soft]})))
+    assert [(s["id"], s["rank"]) for s in data["segments"]] == [("s00002", 1), ("s00000", 0)]
+
+
+def test_a_strip_of_one_value_is_one_bar_with_its_kilometres() -> None:
+    from longrun.core.export.sheet_html import _band_svg
+
+    plan = _stretched(_plan(), 40.0)
+    flat = _band_svg(plan, "Darkness", {s.id: 0.0 for s in plan.segments}, "#000")
+    assert flat.count("<rect") == 1 and "0.0 all the way" in flat and "s00000 to s00002" in flat
+    assert ">2 km</text>" in flat and ">4</text>" in flat
+    varied = _band_svg(plan, "WBGT", {s.id: float(s.index) for s in plan.segments}, "#000")
+    assert varied.count("<rect") == 3 and "0.0 to 2.0" in varied

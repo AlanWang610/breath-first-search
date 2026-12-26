@@ -29,7 +29,7 @@ def transit_at(
     fixture. For a time in the next two hours, amended by the agency's live feed where it has
     one (ADR 0079). Exits 1 when neither has a timetable for the point.
     """
-    from longrun.core.models.transit import bound_for, line_times
+    from longrun.core.models.transit import bound_for, last_said, line_times
     from longrun.tools.base import ToolSettings, start_of
     from longrun.tools.logistics import boards_at
 
@@ -51,7 +51,7 @@ def transit_at(
         if board.lines:
             for line in board.lines:
                 times = ", ".join(line_times(line))
-                last = f" (last tonight {line.last:%H:%M})" if line.last else ""
+                last = f" ({last_said(line)})" if line.last else ""
                 typer.echo(f"  {bound_for(line.route, line.headsign)}: {times}{last}")
         else:
             typer.echo(f"  {board.summary()}")

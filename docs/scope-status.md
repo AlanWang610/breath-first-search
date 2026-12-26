@@ -219,10 +219,10 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.5 `services_along` | met | MCP and CLI: every kind, "in Boston Common" for park fountains |
 | 7.5 `resupply_schedule` | met | MCP; SF: 42 min without water, 420 ml |
 | 7.6 `closures`, four tiers, per jurisdiction | met | SF flags tier-3 street permits; BOS names seven places whose closures nobody could check. A nearby one says its road, distance and dates (ADR 0119). Every source says whose roads it covers, and a town where only a state's feed was read says `state roads only`, as does one that has stopped sending to a feed it shares. A feed whose own date is over 14 days old clears nowhere (ADR 0120) |
-| 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. A park is asked about under its own manager, and every park the line enters is named (ADR 0121, `test_park_managers.py`). Tides: `test_scorer_access.py` |
+| 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. A park is asked about under its own manager, and every park the line enters is named. No park's hours were read on six routes of 26 December: they want the parks service's key, or a model to read a page (ADR 0121, `test_park_managers.py`). Tides: `test_scorer_access.py` |
 | 7.6 `legality` | met | MCP. A flag on a supplied line is checked against the router's match first; what that does with a noisy one is measured below |
 | 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and red-flag warnings, and no other kind of warning (item 3). A Warning in force during the run is hard, wherever on the line it is; silence counts for three days ahead (ADR 0110): `test_weather_warnings`. A railway in its own tunnel or on its own bridge is not a crossing |
-| 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston, Johnson County until 31 December; Kansas City's own buses from 3 January, and until then it says so |
+| 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston, Johnson County until 31 December; Kansas City's own buses from 3 January, and until then every board there says they are not on it (ADR 0065) |
 | 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible. LIVE: next departures at each |
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router |
 | 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |
@@ -230,7 +230,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via` |
 | 7.8 `route_diff` | met | MCP and CLI: "1.98-4.91 km (+310 m): crossings -1 soft; ..." |
 | 7.8 `distance_markers` | met | MCP: miles with times |
-| 7.8 `refresh_plan` | met | MCP on the Portland plan with no date and no start: kept 28 December 09:00, 15 scorers asked again, 34 s. CLI and API in OPS. The same hour keeps its reason and what was found of the locks; a changed floor, preference or note is applied and named |
+| 7.8 `refresh_plan` | met | MCP on the Portland plan with no date and no start: kept 28 December 09:00, 15 scorers asked again, 34 s. CLI and API in OPS. The same hour keeps its reason and what was found of the locks; a changed floor, preference or note is applied and named. On another day, "arrive by" and "not before" go with it (ADR 0092) |
 | 7.8 `place_notes` | met | a note on a way near BOS reached the next re-score, and a refresh by any door: `test_refresh_settings.py` |
 | 7.8 `export` GPX, FIT, TCX | met | CLI, MCP, API: all written, FIT read back with `fitdecode` |
 | 7.9 `gpx_read`, `gpx_write` | met | MCP |
@@ -378,7 +378,11 @@ piece of open space.
 
 * **A round scores three ways of up to four** that the router offers (`CANDIDATES_PER_ROUND`), and the fourth is
   not on record anywhere.
-* **A place listed twice** by OpenStreetMap and Overture takes two of the five marker slots of its kind.
+* **A place listed twice** by OpenStreetMap and Overture takes two of the five marker slots of its kind, and is
+  counted twice in "17 more within 2 km".
+* **A closure listed twice**, by Phoenix and by Maricopa County, is two flags.
+* **Past forty places on one run**, one that nobody is known to publish for is not looked into further. All but a
+  few of those are home owners' associations.
 * **Long runs stop on the clock** and not because nothing is left to better, so a busy machine leaves more hard
   flags (ADR 0090). The sheet lists those nobody tried to go round.
 * **`edit reroute` draws the line again and tries no detours**: a hard flag the rounds had gone round can come back.

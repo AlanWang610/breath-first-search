@@ -251,16 +251,20 @@ const WHAT: Record<ExportFormat, string> = {
 
 function Exports({ id }: { id: string }) {
   const [said, setSaid] = useState<string[]>([]);
-  async function save(format: ExportFormat) {
+  // The course that one file could not hold, offered again in parts.
+  const [cut, setCut] = useState<ExportFormat | null>(null);
+  async function save(format: ExportFormat, split = false) {
     setSaid([]);
+    setCut(null);
     try {
-      const made = await api.exported(id, format);
+      const made = await api.exported(id, format, split);
       const link = document.createElement("a");
       link.href = URL.createObjectURL(made.blob);
       link.download = made.name;
       link.click();
       URL.revokeObjectURL(link.href);
       setSaid([`${made.name} saved`, ...made.notes]);
+      if (!split && made.notes.some((note) => note.includes("--parts auto"))) setCut(format);
     } catch (e) {
       setSaid([(e as Error).message]);
     }
@@ -280,6 +284,11 @@ function Exports({ id }: { id: string }) {
           {line}
         </p>
       ))}
+      {cut && (
+        <button onClick={() => void save(cut, true)}>
+          Save the {cut.toUpperCase()} in parts, with every turn
+        </button>
+      )}
     </div>
   );
 }

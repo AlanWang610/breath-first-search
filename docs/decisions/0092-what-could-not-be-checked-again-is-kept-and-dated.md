@@ -166,3 +166,9 @@ being open is marked with the start it was true for.
 opened and lifted, blocks and laps rerouted, added and dropped - and keeps beside each plan, by
 other means, what every source last said of every block. `tests/unit/test_kept_afresh.py` scores
 the same line from nothing beside each plan, and asks for each thing as often and where that has it.
+
+## Addendum, 2026-12-26: a time limit goes with the run
+
+"Home by 09:00" and "not before 06:00" are of the day of the run. A refresh to another day moved
+the date and left both where they were, so the next day's run was a day late, and an earlier
+day's could not be. They move by as many days as the run does.

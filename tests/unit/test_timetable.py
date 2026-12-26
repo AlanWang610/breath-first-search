@@ -26,6 +26,7 @@ from longrun.core.data.timetable import (
     read_slice,
     write_slice,
 )
+from longrun.core.models.transit import DepartureBoard
 
 PACIFIC_DAYLIGHT = -7.0
 
@@ -235,6 +236,60 @@ def test_nothing_is_not_said_to_run_while_another_agency_there_is_not_known(
     ctx: Any = SimpleNamespace(timetable=None)
     served, why = served_at(ctx, {"stop_key": "t:BUS"}, monday, board, 37.79, -122.39)
     assert served is None and why == board.reason
+
+
+def test_a_board_says_which_agency_at_the_pole_is_not_on_it(tmp_path: Path) -> None:
+    """Acceptance #156: Kansas City's Union Station showed Johnson County's two buses and not a
+    word of the city's own thirty, whose calendar began a week later."""
+    shared = _shared_pole()
+    begins = {"calendar_start": date(2026, 10, 1), "declared_start": date(2026, 10, 1)}
+    shared["feeds"]["t"] = shared["feeds"]["t"].model_copy(update=begins)
+    board = _board(tmp_path, datetime(2026, 9, 14, 18, 20), stop="t:BUS", **shared)
+    assert board.checked and board.stop_key == "city:POLE" and board.lines
+    (why,) = board.not_read
+    assert "2026-10-01" in why and f"not on this board: {why}" in board.notes()
+
+
+def test_every_agency_near_a_point_has_its_nearest_stop(tmp_path: Path) -> None:
+    """Four bus stops filled the list, and the railway under them was not on it."""
+    from types import SimpleNamespace
+
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from longrun.core.data.timetable import boards_near
+
+    keys = [*(f"bus:{i}" for i in range(6)), "rail:1", "rail:2", "rail:shared"]
+    at = [*(0.0001 * i for i in range(6)), 0.001, 0.0011, 0.0012]
+    frame = gpd.GeoDataFrame({"stop_key": keys}, geometry=[Point(-122.4, 37.79 + d) for d in at])
+
+    def board(key: str, arrive: datetime, **_: Any) -> DepartureBoard:
+        silent = ["rail's calendar begins later"] if key == "rail:1" else []
+        return DepartureBoard(
+            stop_key=key,
+            station="bus:0" if key == "rail:1" else key,
+            arrive_at=arrive,
+            checked=True,
+            not_read=silent,
+        )
+
+    layers: Any = SimpleNamespace(points_in_corridor=lambda *_, **__: frame)
+    found = boards_near(
+        layers, SimpleNamespace(board=board), 37.79, -122.4, datetime(2026, 9, 14, 8), limit=4
+    )
+    assert [b.stop_key for b, _ in found] == ["bus:0", "bus:1", "bus:2", "bus:3"]
+    # The rail stop is of the same station as the first: what its board could not read is kept.
+    assert found[0][0].not_read == ["rail's calendar begins later"]
+
+
+@pytest.mark.parametrize(
+    ("last", "said"), [((23, 48), "last tonight 23:48"), ((8, 48), "last today 08:48")]
+)
+def test_a_last_bus_in_the_morning_is_not_tonights(last: tuple[int, int], said: str) -> None:
+    from longrun.core.models.transit import BoardLine, last_said
+
+    line = BoardLine(route="520", mode="bus", headsign="", next=[], last=datetime(2026, 12, 28, *last))
+    assert last_said(line) == said
 
 
 def test_a_date_past_the_calendar_is_unread_and_names_the_window(tmp_path: Path) -> None:

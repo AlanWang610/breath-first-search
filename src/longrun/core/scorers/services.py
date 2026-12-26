@@ -44,6 +44,7 @@ from shapely.geometry import Point
 from shapely.strtree import STRtree
 
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.jurisdictions import UNNAMED_PARK
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.geo.segments import DEFAULT_CORRIDOR_BUFFER_M, corridor
 from longrun.core.models.coverage import CoverageEntry
@@ -135,6 +136,8 @@ SAYS_EMERGENCY = re.compile(
 )
 
 #: A clinician's degree, after a name: "Florence Bourgeois, MD, MPH", "Adrienne Hughes, M.D.".
+#: A hospital of the Department of Veterans Affairs, by its name.
+VETERANS = re.compile(r"\bVA\b|\bveterans\b", re.IGNORECASE)
 DEGREE = re.compile(r"[\s,](M\.? ?[Dd]|D\.?O|D\.?P\.?M|PA-C|[AFP]?\.?N\.?P)\.?(?=$|[\s,:|])")
 
 #: The adapter kind that holds a city's own fountains and toilets, and what coverage calls it.
@@ -481,7 +484,7 @@ def services_along(
         positions[service.category].append(service.cum_m)
         inside = _containing(service, parks) if service.category == "water" else []
         watered.update(inside)
-        named = [parks[i][1] for i in inside if parks and parks[i][1]]
+        named = [parks[i][1] for i in inside if parks and parks[i][1] not in ("", UNNAMED_PARK)]
         result.waypoints.append(_waypoint(service, f"in {named[0]}" if named else None))
     for marks in positions.values():
         marks.sort()
@@ -547,10 +550,16 @@ def _add_medical(
     summary["medical_count"] = len(found)
     summary["nearest_medical_m"] = round(min(s.offset_m for s in found), 1) if found else None
     nearest = sorted(found, key=lambda s: (s.offset_m, s.cum_m))[:MEDICAL_WAYPOINTS]
-    result.waypoints.extend(
-        _waypoint(service, f"urgent care, {service.offset_m:.0f} m from the route")
-        for service in nearest
-    )
+    result.waypoints.extend(_waypoint(service, _urgent_care(service)) for service in nearest)
+
+
+def who_for(label: str) -> str:
+    """Whom a hospital takes, where that is not everybody who walks in."""
+    return " (veterans; anybody in an emergency)" if VETERANS.search(label) else ""
+
+
+def _urgent_care(service: Service) -> str:
+    return f"urgent care, {service.offset_m:.0f} m from the route{who_for(service.label)}"
 
 
 def _waypoint(service: Service, detail: str | None = None) -> PlanWaypoint:

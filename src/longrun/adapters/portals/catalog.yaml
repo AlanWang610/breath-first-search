@@ -294,7 +294,7 @@ adopted:
     label: {kind: field, field: OnStreet}
     where: "RestrictionType <> 'Meter'"
     window_filter: false
-    freshness_field: StartDate
+    drops_ended: EndDate
     covers:
       roads: local
       said: >-
@@ -305,7 +305,8 @@ adopted:
     survey: {read_on: 2026-10-28, rows: 1529, updated: 2026-10-27, max_staleness_days: 14}
     note: >-
       1,529 restrictions: 981 street, 349 sidewalk, 199 parking meter (filtered out). Full
-      closures are road-closure and partial ones some-lanes-closed.
+      closures are road-closure and partial ones some-lanes-closed. A restriction leaves the layer
+      the day after it ends (read 2026-12-26: 998 rows, the oldest end 2026-12-27).
 
   # Nashville's Road Closures solution layer: 4,043 lines with a lane impact and a window.
   - name: portal.arcgis.nashville-road-closures

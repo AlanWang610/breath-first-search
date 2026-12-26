@@ -50,8 +50,10 @@ be fifty modules differing only in strings, and every bug fixed fifty times.
   not updated within its row's `max_staleness_days`, or one that cannot say when it was
   updated, answers nothing. A table nobody maintains still returns rows, and "checked,
   nothing here" from it is the false negative `massdot.py` names.
-- **A map service with no `editingInfo` may name a `freshness_field`.** That column's
-  newest value then dates the table (Phoenix).
+- **A map service with no `editingInfo` may name the column it `drops_ended` records by**, where
+  a record leaves the layer once it is over. The oldest end still listed then dates the table
+  (Phoenix). Until 26 December it was dated by its newest start, and streets are booked months
+  ahead: a layer nobody had touched since that day would have read as fresh until late April.
 
 Each platform asks in its own dialect:
 

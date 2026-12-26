@@ -276,10 +276,11 @@ class CatalogEntry(BaseModel):
     window_filter: bool = True
     #: Socrata only: a legacy `location` column takes `within_box`, not `intersects`.
     spatial: Literal["intersects", "within_box"] = "intersects"
-    #: ArcGIS only: a column whose newest value says when the table last changed, for a
-    #: map service that publishes no `editingInfo`. Without one such a layer cannot say
-    #: whether anybody still maintains it, and is refused like any dataset that cannot.
-    freshness_field: str | None = None
+    #: ArcGIS only: the end date of a layer that drops each record once it is over, for a map
+    #: service that publishes no `editingInfo`. The oldest end still listed says when anybody
+    #: last tidied it. Without one such a layer cannot say whether it is still maintained, and
+    #: is refused like any dataset that cannot. Never a start date: those are planned ahead.
+    drops_ended: str | None = None
     #: What an answer's age is counted from. `survey` is for a layer that never says when it
     #: was edited and holds standing yearly rules: it is trusted for `max_staleness_days` from
     #: the day a person read it, and then somebody has to read it again.

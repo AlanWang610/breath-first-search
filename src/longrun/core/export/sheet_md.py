@@ -751,7 +751,9 @@ def _coverage_section(plan: Plan) -> list[str]:
     if checked:
         out.append(f"**Checked ({len(checked)}):**")
         out.append("")
-        out.extend(f"- {entry}" for entry in checked)
+        # Nine scorers each read the ways, and one line says as much as nine.
+        lines = Counter(str(entry) for entry in checked)
+        out.extend(f"- {line}" + (f" ({n} times)" if n > 1 else "") for line, n in lines.items())
         out.append("")
     return out
 
@@ -1226,7 +1228,7 @@ def _departures_lines(plan: Plan) -> list[str]:
     never the exits themselves; a runner deciding at 32 km wants the station and the train.
     """
     from longrun.core.export.departures import bailout_rows, finish_board, unread
-    from longrun.core.models.transit import bound_for, line_times
+    from longrun.core.models.transit import bound_for, last_said, line_times
 
     out: list[str] = []
     board = finish_board(plan)
@@ -1238,7 +1240,7 @@ def _departures_lines(plan: Plan) -> list[str]:
         if board.lines:
             for line in board.lines:
                 times = ", ".join(line_times(line))
-                last = f"; last tonight {line.last:%H:%M}" if line.last else ""
+                last = f"; {last_said(line)}" if line.last else ""
                 out.append(f"- {bound_for(line.route, line.headsign)}: {times}{last}")
         else:
             out.append(f"- {board.summary()}")
@@ -1263,7 +1265,7 @@ def _departures_lines(plan: Plan) -> list[str]:
 
 def _urgent_care_line(plan: Plan) -> list[str]:
     """The nearest place to be taken to, by name and distance, beside the ways to get out."""
-    from longrun.core.scorers.services import MEDICAL_REACH_M
+    from longrun.core.scorers.services import MEDICAL_REACH_M, who_for
 
     within = f"within {MEDICAL_REACH_M / 1000:.0f} km of the route"
     read = _summary_of(plan, "services_along")
@@ -1280,8 +1282,8 @@ def _urgent_care_line(plan: Plan) -> list[str]:
     more = f"; {others} more {within}" if others > 0 else ""
     called = "one with no name on the map" if near.label == near.kind else near.label
     return [
-        f"**Nearest urgent care:** {called}, {near.offset_m:.0f} m from the route "
-        f"at {near.cum_dist_m / 1000:.1f} km{more}."
+        f"**Nearest urgent care:** {called}{who_for(near.label)}, {near.offset_m:.0f} m from "
+        f"the route at {near.cum_dist_m / 1000:.1f} km{more}."
     ]
 
 

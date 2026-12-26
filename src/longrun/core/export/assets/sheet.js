@@ -46,6 +46,8 @@
     return list.concat(o.points);
   }, data.route);
 
+  // The zoom from which places are drawn over the line, about 7 m to a pixel.
+  var NEAR = 13;
   box.hidden = false;
   var map;
   try {
@@ -73,6 +75,18 @@
         },
         layers: [
           { id: "ground", type: "background", paint: { "background-color": css("--panel") } },
+          // Seen whole, a long run in a city has hundreds of places on it, and drawn over the
+          // line they are all there is to see. Under it and small until the reader zooms in.
+          {
+            id: "places-far",
+            type: "circle",
+            source: "places",
+            maxzoom: NEAR,
+            paint: {
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 1.5, NEAR, 3.5],
+              "circle-color": ["get", "colour"],
+            },
+          },
           {
             id: "options",
             type: "line",
@@ -111,6 +125,7 @@
             id: "places",
             type: "circle",
             source: "places",
+            minzoom: NEAR,
             paint: {
               "circle-radius": 4.5,
               "circle-color": ["get", "colour"],
@@ -155,13 +170,15 @@
       .addTo(map);
     labels.push({ element: element, at: at });
   }
-  // A label that would cover one already placed waits until the reader zooms in.
+  // A label that would cover one already placed waits until the reader zooms in. Seen whole
+  // they stand further apart, or a line that runs north is under its own labels.
   function thin() {
     var placed = [];
+    var apart = map.getZoom() < NEAR ? 60 : 20;
     labels.forEach(function (l) {
       var p = map.project(l.at);
       var covered = placed.some(function (q) {
-        return Math.abs(p.x - q.x) < 56 && Math.abs(p.y - q.y) < 20;
+        return Math.abs(p.x - q.x) < 56 && Math.abs(p.y - q.y) < apart;
       });
       l.element.style.visibility = covered ? "hidden" : "";
       if (!covered) placed.push(p);
@@ -171,17 +188,25 @@
   map.on("load", function () {
     drawing.classList.add("replaced");
     box.classList.add("ready");
+    // The first placed is the one that is kept: the worst flags, then what was not taken.
+    data.segments
+      .filter(function (s) {
+        return s.named;
+      })
+      .sort(function (a, b) {
+        return a.rank - b.rank;
+      })
+      .forEach(function (s) {
+        label(s.id, data.route[Math.floor((s.from + s.to) / 2)], "tag");
+      });
     data.options.forEach(function (o) {
       label(o.name, o.points[Math.floor(o.points.length / 2)], "tag option");
-    });
-    data.segments.forEach(function (s) {
-      if (s.named) label(s.id, data.route[Math.floor((s.from + s.to) / 2)], "tag");
     });
     thin();
     map.on("zoomend", thin);
   });
 
-  ["segments", "unverified", "options", "places"].forEach(function (layer) {
+  ["segments", "unverified", "options", "places", "places-far"].forEach(function (layer) {
     map.on("click", layer, function (event) {
       // `setText`, never HTML: a place's name is whatever somebody typed into a map.
       new maplibregl.Popup({ maxWidth: "280px" })

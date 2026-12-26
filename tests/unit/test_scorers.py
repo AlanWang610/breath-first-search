@@ -1456,6 +1456,14 @@ def test_a_park_with_water_in_it_is_named(
     assert _summary(result)["parks_with_water_count"] == 1
     assert [w.detail for w in result.waypoints] == ["in Test Park"]
 
+    # PAD-US has parks with no name, which the loader calls "unnamed": not what one is called.
+    parks = gpd.read_file(root / "parks.gpkg")
+    parks["name"] = "unnamed"
+    parks.to_file(root / "parks.gpkg", driver="GPKG")
+    nameless = services_along(route, segments, _ctx(root))
+    assert _summary(nameless)["parks_with_water_count"] == 1
+    assert [w.detail for w in nameless.waypoints] == [None]
+
 
 def test_the_types_asked_for_are_the_types_answered(
     services_corridor: tuple[Path, Route, list[Segment]],

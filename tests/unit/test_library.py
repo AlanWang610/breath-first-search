@@ -572,3 +572,26 @@ def test_the_server_holds_the_ranges_the_panel_shows(client: Any, axis: str, bod
     )
     assert 400 <= said.status_code < 500, said.text
     assert client.get("/api/profile").json() == before
+
+
+@pytest.mark.parametrize(("parts", "many"), [("1", False), ("auto", True)])
+def test_a_course_one_file_cannot_hold_is_offered_in_parts(
+    client: Any, monkeypatch: pytest.MonkeyPatch, parts: str, many: bool
+) -> None:
+    """The page had one button, whose file lost its turns and whose note named a CLI flag."""
+    import io
+    import zipfile
+
+    from tests.unit.test_export_course import _long_plan
+
+    import longrun.agent.edits as edits
+
+    monkeypatch.setattr(edits, "load_plan", lambda path: _long_plan())
+    got = client.get(f"/api/plans/p1/export/tcx?parts={parts}")
+    notes = got.headers["x-longrun-notes"]
+    assert got.status_code == 200 and ("--parts auto" in notes) is not many
+    if many:
+        names = zipfile.ZipFile(io.BytesIO(got.content)).namelist()
+        assert names == ["long-1of2.tcx", "long-2of2.tcx"]
+        assert 'filename="long.tcx.zip"' in got.headers["content-disposition"]
+    assert client.get("/api/plans/p1/export/gpx?parts=auto").status_code == 422

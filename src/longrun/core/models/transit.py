@@ -95,6 +95,10 @@ class BoardLine(BaseModel):
     late_min: list[float | None] = Field(default_factory=list)
 
 
+#: From this hour a day's last departure is "tonight's", and before this one it still is.
+EVENING_FROM, NIGHT_UNTIL = 18, 4
+
+
 class DepartureBoard(BaseModel):
     """What leaves a station after `arrive_at`, or why that could not be read."""
 
@@ -113,6 +117,9 @@ class DepartureBoard(BaseModel):
     #: A true statement the answer stands beside, such as a date outside the window the
     #: feed *declares* but inside the one its calendar covers (ADR 0065).
     caveat: str | None = None
+    #: Why another agency at this pole could not be read, one line each: its buses and trains
+    #: are not on this board, and a board that did not say so read as all there is.
+    not_read: list[str] = Field(default_factory=list)
     lines: list[BoardLine] = Field(default_factory=list)
     #: The first departure after the horizon when nothing falls inside it - tonight's last
     #: train, or tomorrow's first - so an empty board still says when the next one is.
@@ -164,6 +171,7 @@ class DepartureBoard(BaseModel):
     def notes(self) -> list[str]:
         """Everything true beside the times, one line each, for a sheet or a terminal."""
         said = [self.caveat] if self.caveat else []
+        said += [f"not on this board: {why}" for why in self.not_read]
         if self.live_at is not None:
             said.append(f"live times, from the agency's feed of {self.live_at:%H:%M} UTC")
         if self.live_reason is not None:
@@ -192,6 +200,14 @@ def line_times(line: BoardLine) -> list[str]:
     ]
 
 
+def last_said(line: BoardLine) -> str:
+    """The last departure of the day, where the board knows it. A bus can stop at nine."""
+    if line.last is None:
+        return ""
+    evening = line.last.hour >= EVENING_FROM or line.last.hour < NIGHT_UNTIL
+    return f"last {'tonight' if evening else 'today'} {line.last:%H:%M}"
+
+
 __all__ = [
     "AnsweredReason",
     "BoardLine",
@@ -199,5 +215,6 @@ __all__ = [
     "DepartureBoard",
     "ServiceAlert",
     "UnreadReason",
+    "last_said",
     "line_times",
 ]

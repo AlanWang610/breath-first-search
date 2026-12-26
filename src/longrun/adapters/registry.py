@@ -93,8 +93,8 @@ MAX_ADAPTER_FETCHES = 16
 EXTRACTION_CONFIDENCE_DP = 3
 
 #: Jurisdictions one plan resolves against adapters. A route crossing more than this many
-#: distinct bodies is a route through a metro area's worth of incorporated places, and
-#: asking about all of them costs more than it tells anyone.
+#: distinct bodies is a route through a metro area's worth of incorporated places and home
+#: owners' associations. One past the cap is asked about where a source is known for it.
 MAX_JURISDICTIONS = 40
 
 
@@ -332,10 +332,20 @@ class AdapterRegistry:
         from longrun.core.models.features import FeatureSet, JurisdictionAnswer, Unloaded
 
         cap = self._max_jurisdictions
-        considered = list(jurisdictions) if cap is None else list(jurisdictions)[:cap]
-        dropped = [] if cap is None else list(jurisdictions)[cap:]
+        ladders = {j.id: self._ladders(kind, j, polygon) for j in jurisdictions}
+        wants = getattr(self._extractor, "wants", None)
 
-        ladders = {j.id: self._ladders(kind, j, polygon) for j in considered}
+        def known(j: Jurisdiction) -> bool:
+            """Whether anybody publishes for it, which is what makes it worth a place."""
+            request = ExtractionRequest(jurisdiction=j, kind=kind, polygon=polygon, day=day)
+            return bool(ladders[j.id]) or bool(wants is not None and wants(request))
+
+        # The cap is on places nobody is known to publish for. Past forty of a 50 km run through
+        # Portland came ninety: home owners' associations, and the regional park district.
+        within = {j.id for at, j in enumerate(jurisdictions) if cap is None or at < cap or known(j)}
+        considered = [j for j in jurisdictions if j.id in within]
+        dropped = [j for j in jurisdictions if j.id not in within]
+
         # Clipped here, after the memo, because a feed-scoped answer is shared by every
         # corridor the plan asks about and each corridor is owed only its own records.
         results = {
@@ -363,7 +373,8 @@ class AdapterRegistry:
                 jurisdiction=j.id,
                 name=j.name,
                 kind=kind,
-                reason=f"more than {cap} jurisdictions on this route",
+                reason=f"more than {cap} jurisdictions on this route, and no source is known "
+                "for this one",
             )
             for j in dropped
         )

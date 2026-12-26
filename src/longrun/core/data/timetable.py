@@ -614,7 +614,8 @@ def board_of_all(
         return asked
     others = [ask(key).model_copy(update={"asked_key": stop_key}) for key in beside()]
     if leaving := next((each for each in others if each.lines), None):
-        return leaving
+        silent = [each.reason for each in (asked, *others) if not each.checked and each.reason]
+        return leaving.model_copy(update={"not_read": list(dict.fromkeys(silent))})
     if not asked.checked:
         return asked
     if unread := next((each for each in others if not each.checked), None):
@@ -1051,6 +1052,9 @@ def boards_near(
     One board per station, read at the time a runner leaving the point now would reach it,
     with the walk beside it. Stops come from the stop layer, as a scorer's do; a station's
     other platforms are on its board already, so a station is not listed twice.
+
+    `limit` stations, and past them the nearest of each agency that has none yet: four bus stops
+    are no reason to leave out the railway under them.
     """
     from longrun.core.geo.segments import corridor
     from longrun.core.geo.solar import utc_offset_for
@@ -1075,18 +1079,24 @@ def boards_near(
         if distance <= radius_m:
             found.append((distance, str(key)))
     boards: list[tuple[DepartureBoard, float]] = []
-    seen: set[str] = set()
+    seen: dict[str, int] = {}
+    agencies: set[str] = set()
     for distance, key in sorted(found):
+        agency = key.partition(":")[0]
+        if len(boards) >= limit and agency in agencies:
+            continue
+        agencies.add(agency)
         arrive = at + timedelta(seconds=distance / WALK_TO_STOP_M_PER_S)
         offset, _how = utc_offset_for(lat, lon, arrive, None)
         board = timetable.board(key, arrive, utc_offset_hours=offset)
         station = board.station or key
         if station in seen:
+            listed, walk = boards[seen[station]]
+            silent = list(dict.fromkeys([*listed.not_read, *board.not_read]))
+            boards[seen[station]] = (listed.model_copy(update={"not_read": silent}), walk)
             continue
-        seen.add(station)
+        seen[station] = len(boards)
         boards.append((board, round(distance, 1)))
-        if len(boards) >= limit:
-            break
     return boards
 
 

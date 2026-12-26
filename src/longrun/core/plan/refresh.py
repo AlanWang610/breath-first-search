@@ -463,9 +463,13 @@ def rescore_plan(
     wanted = closure({*only, *due})
     as_of = _measured_at(stored)
     window = stored.request.start_window
+    day = start_at.date() if window is None else window.day_of(start_at)
     request = stored.request.model_copy(
         update={
-            "date": start_at.date() if window is None else window.day_of(start_at),
+            "date": day,
+            # "Home by nine" is of the day of the run. Left on the old one, a plan refreshed to
+            # the next day finished 24 hours late, and one to the day before never could be.
+            "time_constraints": stored.request.time_constraints.moved(day - stored.request.date),
             # Never beside a window: `PlanRequest` holds one or the other, `model_copy` does
             # not check, and a stored plan with both could not be opened again. The hour this
             # pass was scored at is `etas[0]`, which is where `edits.scored_at` reads it.

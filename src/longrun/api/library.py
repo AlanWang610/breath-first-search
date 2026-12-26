@@ -226,12 +226,16 @@ def register(app: FastAPI, jobs: JobRunner, plans: Path) -> None:
 
     @app.get("/api/plans/{plan_id}/export/{fmt}")
     async def export(
-        plan_id: str, fmt: Literal["md", "html", "gpx", "fit", "tcx"], version: int | None = None
+        plan_id: str,
+        fmt: Literal["md", "html", "gpx", "fit", "tcx"],
+        version: int | None = None,
+        parts: Literal["1", "auto"] = "1",
     ) -> Any:
-        """The plan as a file to keep: a sheet, or a course for a watch."""
+        """The plan as a file to keep: a sheet, or a course for a watch. `parts=auto` is a FIT or
+        TCX in as many files as keep every turn, zipped where that is more than one."""
         path = _stored_at(plan_id)
         try:
-            made = await off_loop(_export, path, fmt, version)
+            made = await off_loop(_export, path, fmt, version, parts)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
@@ -476,11 +480,12 @@ def _diff(first: Path, second: Path, a: int | None, b: int | None) -> dict[str, 
     }
 
 
-def _export(path: Path, fmt: Any, version: int | None) -> Any:
+def _export(path: Path, fmt: Any, version: int | None, parts: str) -> Any:
     from longrun.agent.edits import load_plan
-    from longrun.core.export.formats import export_plan
+    from longrun.core.export.formats import export_plan, export_zip
 
-    return export_plan(load_plan(_version_of(path, version).path), fmt)
+    plan = load_plan(_version_of(path, version).path)
+    return export_zip(plan, fmt) if parts == "auto" else export_plan(plan, fmt)
 
 
 def _attribution(path: Path) -> dict[str, Any]:

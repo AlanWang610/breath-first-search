@@ -137,6 +137,27 @@ def test_a_plan_draws_its_flags_and_the_lines_it_passed_over(tiles: list[str]) -
     assert not _has(bare, RED) and not _has(bare, PURPLE)
 
 
+def test_places_are_under_the_line_of_a_run_seen_whole(tiles: list[str]) -> None:
+    from longrun.core.export.render import Dot, Stroke, draw
+
+    def shown(spread: float) -> int:
+        line = [(39.04, -94.6), (39.04, -94.6 + spread)]
+        dots = [Dot(39.04, -94.6 + spread * i / 200, "#7a5ea8", place=True) for i in range(200)]
+        with SqliteCache(":memory:") as cache:
+            drawn = draw(
+                [Stroke(line, "#c0392b", 6.0)],
+                dots,
+                line,
+                provider=None,
+                cache=cache,
+                budget=Budget(),
+            )
+        return _has(pixels_of(drawn.png), RED)
+
+    assert shown(0.5) > 1000, "forty kilometres: the line is what is seen"
+    assert shown(0.01) == 0, "one kilometre: the places are"
+
+
 def test_no_tile_costs_the_background_and_not_the_map(monkeypatch: pytest.MonkeyPatch) -> None:
     import httpx
 

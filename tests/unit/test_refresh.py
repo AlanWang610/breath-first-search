@@ -8,7 +8,7 @@ they land in the same commit as the write-back.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 import geopandas as gpd
@@ -38,7 +38,7 @@ from longrun.core.models.plan import (
     StartChoice,
     TradeOff,
 )
-from longrun.core.models.request import PlanRequest, TimeWindow
+from longrun.core.models.request import PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.plan.edits import scored_at
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.refresh import affected_scorers, line_moved, rescore_plan
@@ -475,6 +475,25 @@ def test_a_plan_settled_on_after_midnight_stays_on_its_night(tmp_path: Path) -> 
     assert scored_at(moved, at=time(23)) == datetime(2026, 3, 15, 23)
     assert "(start 00:30 on 2026-03-16, finish" in render_markdown(moved)
     assert " on 2026-03-15" not in render_markdown(stored)
+
+
+@pytest.mark.parametrize("days", [1, -1])
+def test_the_time_limits_go_with_the_run_to_another_day(tmp_path: Path, days: int) -> None:
+    """Acceptance #159: "arrive by 09:00" stayed on the old day, so a run that finished 07:34 on
+    the next was 1355 minutes late, and one the day before could not have been."""
+    stored = _stored_plan(tmp_path)
+    by, first = MADE_AT + timedelta(hours=6), MADE_AT - timedelta(minutes=30)
+    limits = TimeConstraints(arrive_by=by, earliest_start=first)
+    request = stored.request.model_copy(update={"time_constraints": limits})
+    stored = stored.model_copy(update={"request": request})
+    moved = MADE_AT + timedelta(days=days)
+    plan = rescore_plan(stored, _ctx(tmp_path, moved), start_at=moved).plan
+    assert plan.request.time_constraints.arrive_by == by + timedelta(days=days)
+    assert plan.request.time_constraints.earliest_start == first + timedelta(days=days)
+    assert not [f for f in plan.residual_flags if f.reason_code in ("arrives_late", "starts_early")]
+    later = MADE_AT + timedelta(minutes=30)
+    same = rescore_plan(stored, _ctx(tmp_path, later), start_at=later).plan
+    assert same.request.time_constraints == limits, "another hour of the same day"
 
 
 def test_why_it_starts_when_it_does_is_kept_until_the_start_moves(tmp_path: Path) -> None:

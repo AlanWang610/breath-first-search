@@ -7,7 +7,9 @@ second copy of that choice is how one door comes to leave the turns out of the c
 
 from __future__ import annotations
 
+import io
 import re
+import zipfile
 from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -146,6 +148,29 @@ def export_parts(
         _course(plan, fmt, part, course_points)
         for part in _parts(_whole(plan, markers), parts, course_points)
     ]
+
+
+def export_zip(plan: Plan, fmt: ExportFormat) -> Exported:
+    """Every part of a course that one file cannot hold, in one download for the web page.
+
+    One file where one is enough, as it is: a watch does not open a ZIP.
+    """
+    made = export_parts(plan, fmt, "auto")
+    if len(made) == 1:
+        return made[0]
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w", zipfile.ZIP_DEFLATED) as archive:
+        for each in made:
+            archive.writestr(each.filename, each.body)
+    notes = [f"{len(made)} courses in one ZIP: unpack it and copy each to the watch"]
+    notes += dict.fromkeys(note for each in made for note in each.notes)
+    return Exported(
+        filename=_exported(plan, fmt, b"").filename + ".zip",
+        media_type="application/zip",
+        body=held.getvalue(),
+        notes=tuple(notes),
+        points=sum(each.points for each in made),
+    )
 
 
 def part_path(path: Path, number: int, count: int) -> Path:

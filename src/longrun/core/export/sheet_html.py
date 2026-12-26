@@ -82,6 +82,9 @@ PLACE_COLOUR: dict[WaypointKind, str] = {
 
 MAP_WIDTH, MAP_HEIGHT = 880, 340
 STRIP_WIDTH, STRIP_HEIGHT = 880, 64
+#: Past this many metres to a pixel the places along a run are drawn small and under its line.
+CROWDED_M_PER_PX = 7.0
+METRES_PER_DEGREE = 111_320.0
 
 _CSS = """
 :root {
@@ -227,11 +230,25 @@ def _route_svg(plan: Plan) -> str:
     def place(i: int) -> tuple[float, float]:
         return at(xs[i], ys[i])
 
+    # A long run in a city passes hundreds of places. At this size they would be drawn over all of
+    # the line, so past `CROWDED_M_PER_PX` they are small and go under it.
+    crowded = METRES_PER_DEGREE / fit > CROWDED_M_PER_PX
+    places = [
+        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{1.5 if crowded else 3}" '
+        f'fill="{PLACE_COLOUR.get(waypoint.kind, OPTION_COLOUR)}">'
+        f"<title>{_e(waypoint.kind)}: {_e(waypoint.label)}</title></circle>"
+        for waypoint in plan.waypoints
+        for x, y in [at(waypoint.position.lon * scale, -waypoint.position.lat)]
+        # A place can be kilometres off the line; one outside the picture is in the tables.
+        if 0 <= x <= MAP_WIDTH and 0 <= y <= MAP_HEIGHT
+    ]
+
     worst = worst_by_segment(plan)
     line = " ".join(f"{x:.1f},{y:.1f}" for x, y in (place(i) for i in range(len(points))))
     parts = [
         f'<svg id="route-svg" viewBox="0 0 {MAP_WIDTH} {MAP_HEIGHT}" width="{MAP_WIDTH}" '
         f'height="{MAP_HEIGHT}" role="img" aria-label="Route with flagged segments">',
+        *(places if crowded else ()),
         f'<polyline points="{line}" fill="none" stroke="currentColor" stroke-width="3" '
         'stroke-opacity="0.35" stroke-linejoin="round" stroke-linecap="round"/>',
     ]
@@ -244,10 +261,9 @@ def _route_svg(plan: Plan) -> str:
             f'stroke-dasharray="6 4"><title>{_e(option["text"])}</title></polyline>'
         )
     doubts = _doubts(plan)
-    for segment in plan.segments:
+    unsettled = [s for s in plan.segments if s.id in doubts and s.id not in worst]
+    for segment in [*unsettled, *worst_last(plan, worst)]:
         flag, doubt = worst.get(segment.id), doubts.get(segment.id)
-        if flag is None and doubt is None:
-            continue
         span = " ".join(
             f"{x:.1f},{y:.1f}"
             for x, y in (place(i) for i in range(segment.start_idx, segment.end_idx + 1))
@@ -266,15 +282,8 @@ def _route_svg(plan: Plan) -> str:
             f"{_e(flag.reason_code)}</title></polyline>"
         )
 
-    for waypoint in plan.waypoints:
-        x, y = at(waypoint.position.lon * scale, -waypoint.position.lat)
-        # A place can be kilometres off the line; one outside the picture is in the tables.
-        if 0 <= x <= MAP_WIDTH and 0 <= y <= MAP_HEIGHT:
-            parts.append(
-                f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3" '
-                f'fill="{PLACE_COLOUR.get(waypoint.kind, OPTION_COLOUR)}">'
-                f"<title>{_e(waypoint.kind)}: {_e(waypoint.label)}</title></circle>"
-            )
+    if not crowded:
+        parts += places
 
     start_x, start_y = place(0)
     end_x, end_y = place(len(points) - 1)
@@ -312,6 +321,17 @@ def worst_by_segment(plan: Plan) -> dict[str, Flag]:
     return worst
 
 
+def worst_last(plan: Plan, worst: dict[str, Flag]) -> list[Segment]:
+    """The flagged segments in the order to draw them. Seen whole a crossing is a pixel or two,
+    and the next street's colour would be over it."""
+
+    def order(segment: Segment) -> tuple[bool, int, float]:
+        flag = worst[segment.id]
+        return flag.kind == FlagKind.HARD, -int(flag.tier), flag.severity
+
+    return sorted((s for s in plan.segments if s.id in worst), key=order)
+
+
 def passed_over(plan: Plan) -> list[dict[str, Any]]:
     """Every line the loop passed over, named as "What was tried" names it."""
     return [
@@ -338,6 +358,8 @@ def _map_data(plan: Plan) -> str:
         for each in worst_stretches(result, plan.segments, WORST_N)
     }
     doubts = _doubts(plan)
+    flagged = worst_last(plan, worst)
+    rank = {s.id: place for place, s in enumerate(reversed(flagged))}
     data = {
         "route": [[round(p.lon, 6), round(p.lat, 6)] for p in plan.route.points],
         "segments": [
@@ -349,9 +371,11 @@ def _map_data(plan: Plan) -> str:
                 "text": f"{s.id}: {worst[s.id].detail or worst[s.id].reason_code}",
                 # Only those the table lists: eighty labels on one map is none.
                 "named": s.id in named,
+                # Which label is kept where two would cover each other.
+                "rank": rank[s.id],
             }
-            for s in plan.segments
-            if s.id in worst and s.end_idx > s.start_idx
+            for s in flagged
+            if s.end_idx > s.start_idx
         ],
         "unverified": [
             {
@@ -494,9 +518,23 @@ def _elevation_svg(plan: Plan) -> str:
         f'<text x="4" y="14" font-size="11" fill="currentColor" opacity="0.7">'
         f"{highs:.0f} m</text>"
         f'<text x="4" y="{height - 4}" font-size="11" fill="currentColor" opacity="0.7">'
-        f"{lows:.0f} m</text>"
-        "</svg>"
+        f"{lows:.0f} m</text>" + _kilometres(total, height) + "</svg>"
     )
+
+
+def _kilometres(total_m: float, height: int) -> str:
+    """Marks along the bottom of a strip, so a dark patch on it can be found on the ground."""
+    whole = total_m / 1000
+    step = next((s for s in (1, 2, 5, 10, 20, 50) if whole / s <= 12), 100)
+    marks = []
+    for km in range(step, math.ceil(whole), step):
+        x = km / whole * STRIP_WIDTH
+        marks.append(
+            f'<path d="M{x:.1f} {height - 8}V{height}" stroke="currentColor" opacity="0.5"/>'
+            f'<text x="{x - 3:.1f}" y="{height - 1}" font-size="9" text-anchor="end" '
+            f'fill="currentColor" opacity="0.7">{km}{" km" if km == step else ""}</text>'
+        )
+    return "".join(marks)
 
 
 def _band_svg(plan: Plan, label: str, values: dict[str, float], colour: str) -> str:
@@ -507,24 +545,38 @@ def _band_svg(plan: Plan, label: str, values: dict[str, float], colour: str) -> 
     lo, hi = min(values.values()), max(values.values())
     span = max(hi - lo, 1e-6)
 
-    bars = []
+    # Neighbours of one value are one bar: on a long run a segment is under a pixel wide, and
+    # bars that overlap are darker there, which reads as a dark patch where nothing changes.
+    runs: list[tuple[str, str, str, float, float]] = []
     for segment in plan.segments:
         value = values.get(segment.id)
         if value is None:
             continue
-        x = segment.cum_start_m / total * STRIP_WIDTH
-        width = max(segment.length_m / total * STRIP_WIDTH, 1.0)
-        intensity = 0.15 + 0.85 * (value - lo) / span
-        bars.append(
-            f'<rect x="{x:.1f}" y="16" width="{width:.1f}" height="{STRIP_HEIGHT - 26}" '
-            f'fill="{colour}" fill-opacity="{intensity:.2f}">'
-            f"<title>{_e(segment.id)}: {value:.1f}</title></rect>"
-        )
+        shade, said = f"{0.15 + 0.85 * (value - lo) / span:.2f}", f"{value:.1f}"
+        start, end = segment.cum_start_m, segment.cum_start_m + segment.length_m
+        if runs and runs[-1][:2] == (shade, said) and start - runs[-1][4] < 1.0:
+            runs[-1] = (
+                shade,
+                said,
+                f"{runs[-1][2].split(' to ')[0]} to {segment.id}",
+                runs[-1][3],
+                end,
+            )
+        else:
+            runs.append((shade, said, segment.id, start, end))
+    bars = [
+        f'<rect x="{start / total * STRIP_WIDTH:.2f}" y="16" '
+        f'width="{(end - start) / total * STRIP_WIDTH:.2f}" height="{STRIP_HEIGHT - 26}" '
+        f'fill="{colour}" fill-opacity="{shade}">'
+        f"<title>{_e(called)}: {said}</title></rect>"
+        for shade, said, called, start, end in runs
+    ]
+    told = f"{lo:.1f} to {hi:.1f}" if f"{lo:.1f}" != f"{hi:.1f}" else f"{lo:.1f} all the way"
     return (
         f'<svg viewBox="0 0 {STRIP_WIDTH} {STRIP_HEIGHT}" width="{STRIP_WIDTH}" '
         f'height="{STRIP_HEIGHT}" role="img" aria-label="{_e(label)} along the route">'
         f'<text x="0" y="11" font-size="11" fill="currentColor" opacity="0.75">'
-        f"{_e(label)} — {lo:.1f} to {hi:.1f}</text>" + "".join(bars) + "</svg>"
+        f"{_e(label)} — {told}</text>" + "".join(bars) + _kilometres(total, STRIP_HEIGHT) + "</svg>"
     )
 
 

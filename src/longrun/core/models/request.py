@@ -81,6 +81,15 @@ class TimeConstraints(BaseModel):
         """Whether the runner gave any limit at all; none is not a limit that was met."""
         return any((self.arrive_by, self.earliest_start, self.total_budget))
 
+    def moved(self, by: timedelta) -> TimeConstraints:
+        """The same limits on another day: the same time on the clock, that many days on."""
+        return self.model_copy(
+            update={
+                "arrive_by": self.arrive_by and self.arrive_by + by,
+                "earliest_start": self.earliest_start and self.earliest_start + by,
+            }
+        )
+
 
 #: Two places along a line this near each other are one place, in metres. Distances are summed
 #: from the start and rounded at the last bit, so a lock that ends where a stretch begins can say

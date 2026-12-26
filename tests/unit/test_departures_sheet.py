@@ -145,6 +145,19 @@ def test_the_sheet_names_the_nearest_urgent_care_with_its_distance() -> None:
     assert "Urgent care: not established." in sheet(None)
 
 
+@pytest.mark.parametrize(
+    ("name", "whom"),
+    [
+        ("San Francisco VA Medical Center", " (veterans; anybody in an emergency)"),
+        ("Nevada Regional Medical Center", ""),
+    ],
+)
+def test_a_veterans_hospital_says_whom_it_is_for(name: str, whom: str) -> None:
+    from longrun.core.scorers.services import who_for
+
+    assert who_for(name) == whom
+
+
 def test_a_board_nobody_could_read_is_said_rather_than_left_out() -> None:
     sheet = render_markdown(_plan(unread=True))
     assert "Departures at the finish were not read: 1 of 1 stop(s): no timetable" in sheet
