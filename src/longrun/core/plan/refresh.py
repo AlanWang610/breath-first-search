@@ -542,7 +542,7 @@ def rescore_plan(
         cues=_cues(stored, scored.route, router, ctx),
         warnings=[
             *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
-            *made_offline(ctx),
+            *made_offline(ctx, scored.results),
             *along_avoided(scored.route, request.avoid_names, ctx.layers, read),
             *warned,
             *said,

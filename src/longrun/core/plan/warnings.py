@@ -171,26 +171,43 @@ def _in_a_line(text: str) -> str:
     return f"{cut.rstrip(' ,;:.(')}{_CUT}"
 
 
-def made_offline(ctx: ScorerContext) -> list[str]:
+def made_offline(ctx: ScorerContext, results: Sequence[ScorerResult] = ()) -> list[str]:
     """What to say, before anything else, of a plan nobody was asked anything for.
 
     Its sheet read like one made that hour: closures "checked", no alert in force, and nothing to
     say that the answers were a day old (ADR 0116). A replay of a recording says nothing.
-    """
-    from longrun.core.data.offline import answers_span, given_when
 
+    `results` are the plan's. Those brought from an earlier plan are as old as they were there, and
+    a refresh of two scorers out of twenty-three does not make the others new.
+    """
+    from longrun.core.data.offline import answers_span, given_when, is_an_answer, spanning
+
+    brought = [r for r in results if r.carried_from is not None or r.not_renewed is not None]
+    old = {r.name: [e.given for e in r.coverage if e.given is not None] for r in brought}
     if not ctx.from_own_cache:
-        return []
-    span = answers_span(given_when(ctx))
-    return [
-        f"{OFFLINE_SAID} from what this machine was told before. "
-        + (
-            "It has no answer about closures, weather or alerts for this day."
-            if span is None
-            else f"What it says of closures, weather and alerts was fetched {span}, and what has "
+        span = spanning(when for each in old.values() for when in each)
+        if span is None:
+            return []
+        of = ", ".join(name.replace("_", " ") for name, each in old.items() if each)
+        return [
+            f"{OFFLINE_SAID} in part, from what this machine was told before. What it says of {of} "
+            f"was fetched {span} and not asked for again."
+        ]
+    now = answers_span(given_when(ctx))
+    span = spanning([*([now] if now else []), *(when for each in old.values() for when in each)])
+    if span is not None:
+        said = (
+            f"What it says of closures, weather and alerts was fetched {span}, and what has "
             "changed since is not in it."
         )
-    ]
+    elif any(is_an_answer(entry) for result in brought for entry in result.coverage):
+        said = (
+            "What it says of closures, weather and alerts is from the plan before it, and was not "
+            "asked for again."
+        )
+    else:
+        said = "It has no answer about closures, weather or alerts for this day."
+    return [f"{OFFLINE_SAID} from what this machine was told before. {said}"]
 
 
 #: How a refused `--set` begins. It is still refused when the plan is scored again.
