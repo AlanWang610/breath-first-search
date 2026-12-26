@@ -14,7 +14,7 @@ The soft threshold is `ctx.profile.stops_tolerance` and there is no hard one: sc
 gives stop density no safety floor, and standing at a light is a comfort cost (scope 8.4
 lists "stops" in the comfort tier), never a danger.
 
-**What is counted is a place the runner stops at, not a node of the map** (ADR 0126). OSM maps a
+**What is counted is a place the runner stops at, not a node of the map** (ADR 0127). OSM maps a
 signal head per approach, a node per crosswalk and a node where each tram track meets each road,
 so one junction in San Francisco was twelve stops, and a kilometre with five of them read as
 49 stops/km. Two questions make the one into the other. Is the node on a way the line follows

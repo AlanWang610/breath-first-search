@@ -1,4 +1,4 @@
-# 0126 — A stop is one the runner meets, and a junction is one stop
+# 0127 — A stop is one the runner meets, and a junction is one stop
 
 Status: **accepted**, 2026-12-26. Scope 7.2, 8.3. Changes what `stop_density` counts and leaves its
 threshold as it was.

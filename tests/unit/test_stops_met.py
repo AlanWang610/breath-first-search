@@ -1,4 +1,4 @@
-"""`stop_density` counts the places a runner stops at, and not the nodes of the map (ADR 0126).
+"""`stop_density` counts the places a runner stops at, and not the nodes of the map (ADR 0127).
 
 The shapes are San Francisco's, where the 12 nodes at Church and Market were 12 stops.
 """
