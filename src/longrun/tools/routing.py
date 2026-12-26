@@ -32,7 +32,8 @@ def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(name="geocode", description="Scope 8.1 step 1: a place name to a point.")
     def geocode_tool(query: str, limit: int = 5) -> dict[str, Any]:
         """The last thing standing between a sentence and a `PlanRequest`."""
-        from longrun.core.data.geocode import geocode
+        from longrun.core.data.geocode import SOURCE, geocode
+        from longrun.core.export.attribution import attributions_for
         from longrun.core.models.geometry import Route, RoutePoint
         from longrun.tools.base import scoring_context, start_of
 
@@ -55,6 +56,8 @@ def register(server: Any, settings: ToolSettings) -> None:
             "places": [
                 {"name": p.name, "lat": p.lat, "lon": p.lon, "kind": p.kind} for p in found.places
             ],
+            # A plan made from the point is given coordinates, and cannot say where they are from.
+            "attribution": "; ".join(each.line() for each in attributions_for([SOURCE])),
         }
 
     def _vector(neutral: bool, router: Any) -> tuple[Any, Any, Any]:

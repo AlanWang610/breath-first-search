@@ -144,7 +144,7 @@ def repair(
     rounds = 0 if score_only else rounds
     try:
         budget = budget_for(minutes)
-        route, stored, loose = read_line(gpx_path)
+        route, stored, loose = read_line(gpx_path, budget)
         profile = (load_profile if no_standing else profile_in_use)(profile_path)
         asked = build_request(
             {

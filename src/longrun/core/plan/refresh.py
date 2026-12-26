@@ -30,6 +30,7 @@ from datetime import datetime, time
 from typing import Any
 
 from longrun.core.data.base import LayerStore
+from longrun.core.data.geocode import lookups_in, with_lookups
 from longrun.core.geo.dem import sample_elevation
 from longrun.core.geo.unmoved import UNMOVED_M, Piece, unmoved_pieces, within
 from longrun.core.models.context import DEADLINE_REASON, ScorerContext
@@ -545,7 +546,10 @@ def rescore_plan(
         scored,
         request,
         profile=ctx.profile,
-        coverage=scored.coverage,
+        # The line is still between the places the stored plan looked up.
+        coverage=with_lookups(
+            scored.coverage, [*lookups_in(stored.coverage), *ctx.budget.looked_up]
+        ),
         manifest=manifest,
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,

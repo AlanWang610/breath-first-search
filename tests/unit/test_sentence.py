@@ -52,6 +52,13 @@ class _Region:
         return self._shape
 
 
+class _Asked:
+    """What a lookup is made with. The geocoder is a function here, so there is no cache."""
+
+    def __init__(self) -> None:
+        self.budget = Budget()
+
+
 KC = {"kcmetro": _Region(-94.80, 38.94, -94.40, 39.22)}
 
 
@@ -149,7 +156,7 @@ def test_a_name_resolves_to_the_first_match_inside_a_built_region(
             Place(name="Union Station, Kansas City", lat=39.0849, lon=-94.5860),
         ],
     )
-    [resolved], _ = resolve_names(["Union Station"], object(), KC)
+    [resolved], _ = resolve_names(["Union Station"], _Asked(), KC)
     assert resolved.place == "Union Station, Kansas City"
     assert resolved.note is None
 
@@ -158,7 +165,7 @@ def test_a_name_with_no_match_in_a_region_keeps_the_best_and_says_so(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _places(monkeypatch, [Place(name="Union Station, Denver", lat=39.7530, lon=-105.0)])
-    [resolved], _ = resolve_names(["Union Station"], object(), KC)
+    [resolved], _ = resolve_names(["Union Station"], _Asked(), KC)
     assert resolved.point is not None
     assert "inside a built region" in (resolved.note or "")
 
@@ -171,7 +178,7 @@ def test_a_name_nothing_matches_has_no_point_and_a_reason(
         "geocode",
         lambda query, ctx, limit=5: Geocoded(query=query, reason=f"no match for {query!r}"),
     )
-    [resolved], _ = resolve_names(["Nowhere Park"], object(), KC)
+    [resolved], _ = resolve_names(["Nowhere Park"], _Asked(), KC)
     assert resolved.point is None and "no match" in (resolved.note or "")
 
 
@@ -189,7 +196,7 @@ def test_two_names_that_are_each_listed_in_another_city_say_that_it_was_a_tie(
 
     monkeypatch.setattr(geocode_module, "geocode", geocode)
     specs = KC | {"boston": _Region(-71.3, 42.2, -70.9, 42.5)}
-    found, choice = resolve_names(list(listed), object(), specs)
+    found, choice = resolve_names(list(listed), _Asked(), specs)
     assert choice.region == "boston" and all(
         each.point.lat == 42.35 for each in found if each.point
     )

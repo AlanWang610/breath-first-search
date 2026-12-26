@@ -49,6 +49,7 @@ from longrun.core.plan.explain import (
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import Budget
+    from longrun.core.models.coverage import CoverageEntry
     from longrun.core.models.geometry import LatLon, Segment
     from longrun.core.models.plan import Alternative, Plan
     from longrun.core.models.profile import PreferenceProfile
@@ -914,7 +915,14 @@ def apply(proposal: Proposal, path: Path, settings: ToolSettings, report: Any) -
     """
     from longrun.agent import edits
     from longrun.core.models.geometry import LatLon
-    from longrun.core.plan.edits import insert_via, lock_range, on_line, scored_at, unlock_range
+    from longrun.core.plan.edits import (
+        insert_via,
+        lock_range,
+        on_line,
+        scored_at,
+        told_of,
+        unlock_range,
+    )
 
     op = proposal.operation
     if op == "preference":
@@ -941,11 +949,12 @@ def apply(proposal: Proposal, path: Path, settings: ToolSettings, report: Any) -
 
         return edits.reroute(path, settings, report, change=with_name, must_honour=[name])
     if op == "via":
-        point = _place(_given(proposal.place, "via", "a place"), path, settings)
+        point, looked_up = _place(_given(proposal.place, "via", "a place"), path, settings)
 
         def with_via(plan: Plan) -> tuple[Plan, str]:
             via, index = insert_via(plan.request.via, point, plan.route)
-            return edits.with_request(plan, via=via), f"via {index + 1} of {len(via)}"
+            plan = told_of(edits.with_request(plan, via=via), looked_up)
+            return plan, f"via {index + 1} of {len(via)}"
 
         return edits.reroute(path, settings, report, change=with_via)
 
@@ -1036,8 +1045,9 @@ def _length(points: Sequence[tuple[float, float]]) -> float:
     return normalize([(lat, lon, None) for lat, lon in points])[-1].cum_dist_m
 
 
-def _place(text: str, path: Path, settings: ToolSettings) -> LatLon:
-    """A via as `lat,lon`, or a name looked up the way a sentence's places are."""
+def _place(text: str, path: Path, settings: ToolSettings) -> tuple[LatLon, list[CoverageEntry]]:
+    """A via as `lat,lon`, or a name looked up the way a sentence's places are, and what the plan
+    should say of the lookup."""
     from longrun.agent.edits import load_plan
     from longrun.core.data.geocode import geocode, to_latlon
     from longrun.core.models.context import Budget
@@ -1045,7 +1055,7 @@ def _place(text: str, path: Path, settings: ToolSettings) -> LatLon:
     from longrun.runtime import runners_cache
 
     if match := re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*", text):
-        return LatLon(lat=float(match.group(1)), lon=float(match.group(2)))
+        return LatLon(lat=float(match.group(1)), lon=float(match.group(2))), []
 
     class Lookups:
         def __init__(self, cache: Any) -> None:
@@ -1063,13 +1073,14 @@ def _place(text: str, path: Path, settings: ToolSettings) -> LatLon:
     def away(at: LatLon) -> float:
         return min(haversine_m(at.lat, at.lon, p.lat, p.lon) for p in route.points)
 
-    nearest = min((to_latlon(place) for place in found.places), key=away)
+    used = min(found.places, key=lambda place: away(to_latlon(place)))
+    nearest = to_latlon(used)
     if away(nearest) > max(route.length_m, 5000.0):
         raise CannotDo(
             f"The nearest {text!r} that was found is {away(nearest) / 1000:,.0f} km from "
             "this route."
         )
-    return nearest
+    return nearest, [found.coverage(used.name)]
 
 
 # --- small things -------------------------------------------------------------------

@@ -154,24 +154,32 @@ def resolve_names(
     named = {name: within(name, found) for name, found in lists.items()}
     choice = choose(fixed, stops, list(named.values()))
 
+    def used(found: Geocoded, resolved: Resolved) -> Resolved:
+        lookups.budget.looked_up.append(found.coverage(resolved.place))
+        return resolved
+
     def settle(name: str) -> Resolved:
         found, each, region = lists[name], named[name], choice.region
         if region is not None and region not in each.by_region and not found.failed:
-            near = within(name, geocode(name, lookups, viewbox=specs[region].shape().bounds))
+            again = geocode(name, lookups, viewbox=specs[region].shape().bounds)
+            near = within(name, again)
             if region in near.by_region:
+                found = again
                 # With what the first list had elsewhere, for the note on a tie.
                 each = Named(name, {**each.by_region, **near.by_region})
         if region is not None and (match := each.by_region.get(region)) is not None:
-            return Resolved(name, match.point, match.label, doubt=choice.doubt(each, match))
+            return used(
+                found, Resolved(name, match.point, match.label, doubt=choice.doubt(each, match))
+            )
         if not found.places:
             return Resolved(name=name, note=found.reason or f"no match for {name!r}")
         elsewhere = min(each.by_region.values(), key=lambda match: match.order, default=None)
         if elsewhere is not None:
             note = f"it is not in {region}, where the rest of the run is"
-            return Resolved(name, elsewhere.point, elsewhere.label, note)
+            return used(found, Resolved(name, elsewhere.point, elsewhere.label, note))
         best = found.places[0]
         note = f"none of {len(found.places)} match(es) is inside a built region"
-        return Resolved(name=name, point=to_latlon(best), place=best.name, note=note)
+        return used(found, Resolved(name=name, point=to_latlon(best), place=best.name, note=note))
 
     settled = {name: settle(name) for name in lists}
     return [settled[name] for name in names], choice

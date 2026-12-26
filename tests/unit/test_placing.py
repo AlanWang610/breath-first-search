@@ -17,8 +17,9 @@ from longrun.agent import sentence
 from longrun.agent.intent import Intent
 from longrun.core.data import geocode as geocode_module
 from longrun.core.data.cache import SqliteCache
-from longrun.core.data.geocode import Geocoded, Place
+from longrun.core.data.geocode import Geocoded, Place, with_lookups
 from longrun.core.models.context import Budget
+from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon
 from longrun.planning import BadRequest, Places, Where, build_request, read_say
 from longrun.regions.placing import PART, WHOLE, Match, Named, choose
@@ -192,8 +193,10 @@ def test_a_place_the_geocoder_did_not_list_is_asked_for_where_the_run_is(
     here = Place(name="Union Station, Portland", lat=45.529, lon=-122.677)
     asked["boxed"][("Union Station", 45.3)] = [here]
     for order in permutations(["Union Station", "stop:Pioneer Square South"]):
-        found, _ = _place(*order)
+        found, places = _place(*order)
         assert dict(zip(order, found, strict=True))["Union Station"] == (45.529, -122.677)
+        [said] = with_lookups(CoverageManifest(), places.budget.looked_up).entries
+        assert said.reason == "'Union Station' is Union Station, Portland"
     # With nothing to say where, it is asked for once and what was listed is kept.
     asked["calls"].clear()
     [at], _ = _place("Union Station")

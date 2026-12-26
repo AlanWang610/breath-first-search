@@ -184,7 +184,7 @@ def _run(
     try:
         budget = budget_for(minutes)
         profile = profile_in_use()
-        route, stored, loose = read_line(Path(gpx)) if gpx is not None else (None, None, [])
+        route, stored, loose = read_line(Path(gpx), budget) if gpx is not None else (None, None, [])
         with runners_cache(
             settings.cache_path, offline=settings.offline, root=settings.root
         ) as cache:

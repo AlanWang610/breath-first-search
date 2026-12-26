@@ -204,10 +204,10 @@ def test_both_answers_resolve_to_a_licence(tmp_path: Path, monkeypatch: pytest.M
     )
     answered = geocode("Ferry Building", ctx).coverage()
 
-    for entries in (answered, unanswered):
-        assert [e.source for e in entries] == [SOURCE]
-        assert licence_for(entries[0].source) is not None
-        assert unattributed([e.source for e in entries]) == []
+    for entry in (answered, unanswered):
+        assert entry.source == SOURCE
+        assert licence_for(entry.source) is not None
+        assert unattributed([entry.source]) == []
 
 
 def test_the_forecast_sources_own_failure_entry_now_has_a_licence() -> None:
@@ -221,3 +221,35 @@ def test_the_geocoder_is_share_alike_because_it_serves_osm() -> None:
     licence = licence_for(SOURCE)
     assert licence is not None
     assert licence.share_alike is True
+
+
+def test_a_plan_says_once_what_became_of_every_name() -> None:
+    """ADR 0135. The last word on a name is the one that holds: a name asked for twice, for the
+    world and then for the region, is one thing the runner said."""
+    from longrun.core.data.geocode import Geocoded, Place, with_lookups
+    from longrun.core.models.coverage import CoverageEntry, CoverageManifest
+
+    here, there = (Place(name=f"Union Station, {city}", lat=1.0, lon=2.0) for city in ("KC", "LA"))
+    twice = Geocoded("Union Station", [there, here])
+    other = CoverageEntry(source="osm", kind="ways", checked=True)
+    asked = [
+        Geocoded("Union Station").coverage(),
+        twice.coverage(),
+        twice.coverage(here.name),
+        Geocoded("Elm Park", [here]).coverage("Elm Park, KC"),
+        Geocoded("The Pit", reason="Timeout", failed=True).coverage(),
+        Geocoded("Nowhere").coverage(),
+    ]
+    told = with_lookups(CoverageManifest(entries=[other]), asked)
+    assert [(e.source, e.checked, e.reason) for e in told.entries] == [
+        ("osm", True, None),
+        (
+            SOURCE,
+            True,
+            "'Union Station' is Union Station, KC, chosen from 2 matches; 'Elm Park' is Elm Park, KC",
+        ),
+        (SOURCE, False, "'The Pit' could not be looked up: Timeout; no match for 'Nowhere'"),
+    ]
+    assert told.entries[1].confidence == 0.6, "as sure as the least sure of them"
+    assert with_lookups(told, asked[2:3]) == told, "and saying it again adds nothing"
+    assert with_lookups(CoverageManifest(entries=[other]), []).entries == [other]

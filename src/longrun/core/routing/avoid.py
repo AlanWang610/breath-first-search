@@ -400,8 +400,6 @@ def _place_area(
     # Outward to a tenth of a degree, so that a line drawn a little otherwise asks the same.
     view = (floor(west * 10), floor(south * 10), ceil(east * 10), ceil(north * 10))
     found = geocode(name, ctx, viewbox=tuple(edge / 10 for edge in view))
-    for entry in found.coverage():
-        ctx.coverage.record(entry)
 
     def extent(place: Place) -> Any:
         if place.bbox is None:
@@ -432,6 +430,7 @@ def _place_area(
             "the streets around it with it"
         )
     closed = {**area, "properties": {**area["properties"], "asked": name}}
+    ctx.budget.looked_up.append(found.coverage(place.name))
     return [closed], f"closed whole, as a place and not a street: {place.name}"
 
 

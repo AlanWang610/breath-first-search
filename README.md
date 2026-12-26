@@ -180,7 +180,8 @@ credited. A source with no row prints `LICENCE NOT RECORDED` rather than nothing
 
 * **Plan sheet**, markdown and HTML: an attribution block at the end, one line a source, with
   each transit feed's own terms.
-* **GPX**: in `<copyright>`. A FIT or TCX course does not carry one; the sheet does.
+* **GPX**: in `<copyright>`, and in the description for the transit feeds whose times it carries. A TCX
+  has those in its notes and no other credit, and a FIT has none; the sheet has them all.
 * **Rendered map**: in the pixels, bottom right.
 * **Web UI**: on the map for the tiles behind it, and in the credits panel for the plan.
 

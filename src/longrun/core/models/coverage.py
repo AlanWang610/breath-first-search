@@ -90,6 +90,9 @@ class CoverageEntry(BaseModel):
     #: edit takes the line out of one of them.
     parks: tuple[str, ...] = ()
     beside: tuple[str, ...] = ()
+    #: Of places looked up by name: each name, and what became of it. One entry holds them all
+    #: (ADR 0135), and a plan scored again is told by this what the one before it had asked.
+    looked_up: dict[str, str] = Field(default_factory=dict)
 
     @property
     def ground(self) -> str:
