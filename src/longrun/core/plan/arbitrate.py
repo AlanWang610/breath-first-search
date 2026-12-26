@@ -58,11 +58,14 @@ ALIKE_M = 50.0
 
 #: How many turns more or fewer tell two lines apart (ADR 0136). They are counted from the shape
 #: of a line. Of two that differ by one or two, the cue sheets had it the other way about in one
-#: of five; by three or more, in none of 126.
+#: of five; by three or more, in five of the 231 pairs two people measured.
 TURNS_APART = 3
 #: What each of them weighs in comfort, past those that tell nothing. From nothing, so that a way
 #: one turn over the limit and one just under it are still as close as they are.
 TURN_SEVERITY = 0.05
+#: And all of them together: less than a crossing, a dark stretch or a busy road, each 0.4 or more,
+#: so that a straighter way is never taken at the price of one.
+MOST_FOR_TURNS = 0.3
 
 _TIERS = (Tier.SAFETY, Tier.PHYSIOLOGICAL, Tier.COMFORT)
 
@@ -230,7 +233,7 @@ def _turns_apart(way: Candidate, line: Candidate) -> list[ScoreDelta]:
     if more is None or abs(more) < TURNS_APART:
         return []
     beyond = abs(more) - TURNS_APART + 1
-    severity = round(math.copysign(TURN_SEVERITY * beyond, more), 4)
+    severity = round(math.copysign(min(TURN_SEVERITY * beyond, MOST_FOR_TURNS), more), 4)
     return [ScoreDelta(scorer="turns", tier=Tier.COMFORT, turns=more, severity=severity)]
 
 

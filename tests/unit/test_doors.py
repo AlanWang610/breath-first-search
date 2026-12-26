@@ -737,6 +737,30 @@ def test_a_via_and_an_avoid_named_in_a_change_are_added_to_it(house: House, geoc
     assert _looked_up(house.plan()) == [(True, named), (False, "no match for 'Nowhere Quarry'")]
 
 
+@pytest.mark.parametrize("door", ["shell: edit choose", "page: choose", "tool: edit_plan choose"])
+def test_a_way_chosen_after_the_preferences_changed_says_what_it_was_asked_for_with(
+    house: House, door: str
+) -> None:
+    """The other ways favoured paths, and the sheet of the plan with one in it said "neutral"."""
+    from longrun.core.preferences.store import state_entry
+    from longrun.core.routing.custom_model import drawn_again, drawn_with
+
+    plan = house.plan()
+    first = drawn_with(None)
+    profile = state_entry(plan.profile, "scenery_vs_directness", 0.8)
+    manifest = plan.manifest.model_copy(update={"drawn_with": first})
+    plan = plan.model_copy(update={"profile": profile, "manifest": manifest})
+    house.path.write_text(plan.model_dump_json(), encoding="utf-8")
+    (REDRAWS | RESCORES)[door](house)
+    said = house.plan().manifest.drawn_with
+    assert said is not None and said.text.startswith(f"{first.text}; other ways, one of them")
+    assert "paths and footways preferred" in said.text
+    # Another choice adds nothing to it, and a line drawn anew has only its own words.
+    (REDRAWS | RESCORES)[door](house)
+    assert house.plan().manifest.drawn_with == said
+    assert drawn_again(said, profile) == drawn_again(first, profile)
+
+
 def test_a_via_is_looked_for_round_the_route_before_anywhere_else(
     house: House, monkeypatch: pytest.MonkeyPatch
 ) -> None:

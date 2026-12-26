@@ -102,7 +102,7 @@ SURVEY_TABLE = "speed_survey.way_speed"
 #: (ADR 0012); when something does, the scorer reads it through the same join.
 AADT_TABLE = "osm.way_aadt"
 
-#: `meta.layer_vintage`'s name for a region's routing graph, whose one row is its ground.
+#: `meta.layer_vintage`'s name for a region's routing graph: a row with its ground.
 GRAPH_SCHEMA = "graph"
 
 #: Added round the ground still to be read, so that nothing on its edge is lost to the rounding

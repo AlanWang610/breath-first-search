@@ -545,7 +545,8 @@ def _stating(**entries: object) -> PreferenceProfile:
         (
             _stating(fit=True, scenery_vs_directness=1.0),
             # The fit halved them and scenery doubles them: nothing of either is sent.
-            "from your profile: paths and footways left alone for scenery and the vector together",
+            "from your profile: paths and footways left alone, as scenery and the vector "
+            "cancel out",
         ),
     ],
 )

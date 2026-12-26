@@ -183,7 +183,7 @@ class ScoreDelta(BaseModel):
     def line(self, *, tiers: bool = False) -> str:
         """`segment_hostility -1 hard, +2 soft`, or the severity when no count moved."""
         if self.turns:
-            return f"{self.turns:+d} turns"
+            return f"about {self.turns:+d} turns"
         parts = []
         if self.hard:
             parts.append(f"{self.hard:+d} hard")

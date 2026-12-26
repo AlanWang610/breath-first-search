@@ -37,7 +37,8 @@ that people have drawn, which nobody asked for.
 
 **A redraw says it again.** `costing` reads the profile on the plan, which may have been renewed since
 the line was drawn. `drawn_again` keeps the plan's vector and puts what the profile adds now into its
-text. A stored plan is read as it is: its sheet keeps the old words until its line is drawn again.
+text. Choosing another way for a stretch draws only that stretch, so the plan's words stay and what the
+other ways were asked for with is added, where the two differ. A stored plan is read as it is: its sheet keeps the old words until its line is drawn again.
 
 The ferry rule of ADR 0130 is not on the line. It is on every request and is nobody's preference.
 

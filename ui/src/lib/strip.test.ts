@@ -246,7 +246,7 @@ describe("alternatives", () => {
     // Turns are in no scorer's flags, and weigh in comfort all the same (ADR 0136).
     const turning = { scorer: "turns", tier: TIER.COMFORT, hard: 0, soft: 0, severity: 0.35, turns: 7 };
     const [winding] = passedOver(plan([], { attempts: [{ ...attempt, options: [{ ...attempt.options[0], score_deltas: [turning] }] }] }));
-    expect(winding.changes).toEqual(["+7 turns"]);
+    expect(winding.changes).toEqual(["about +7 turns"]);
     expect(deltaText(winding)).toMatch(/ km · comfort worse \(\+0.35\)$/);
     // A way taken for the metres of dangerous road it spares has as many flags as the line it left:
     // "scores the same" was all the map said of that line (ADR 0128).

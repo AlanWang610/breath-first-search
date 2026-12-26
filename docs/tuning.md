@@ -110,7 +110,7 @@ thin-network region again: the one place where the choice of road costs distance
 that is a defect in the route, not a triumph over the router.** All three are hand-drawn GPX (the
 last two are one line), and a hand-drawn line is not on the graph: it cuts corners across plazas
 and parks along lines that are not ways, so it measures shorter than any path a router can
-construct. The `Scored` column says the same from the other direction: a quarter or more of
+construct. The `Scored` column says the same from the other direction: about a quarter or more of
 each has no way that could be scored.
 
 So **a detour ratio below 1.0 is a diagnostic**. It means the route is not on the network.

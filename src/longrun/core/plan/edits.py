@@ -522,6 +522,8 @@ def with_chosen(
     its ground now is: `splice` changes every distance after the cut (`locks_after_splice`).
     Where the stretch does not reach the line is kept on the plan, for every later pass to look at.
     """
+    from longrun.core.routing.custom_model import with_choice
+
     line = splice(plan.route, start_m, end_m, replacement)
     delta_m = line.length_m - plan.route.length_m
     begins_m, ends_m = start_m, end_m + delta_m
@@ -539,7 +541,12 @@ def with_chosen(
     )
     request = plan.request.model_copy(update={"locked": locked})
     loose = after_edit(plan.loose, plan.route, line, start_m, end_m, replacement)
-    return plan.model_copy(update={"request": request, "loose": loose}), line
+    manifest = plan.manifest
+    if (drawn := manifest.drawn_with) is not None:
+        drawn = with_choice(drawn, plan.profile)
+        manifest = manifest.model_copy(update={"drawn_with": drawn})
+    changed = {"request": request, "loose": loose, "manifest": manifest}
+    return plan.model_copy(update=changed), line
 
 
 #: What a plan with no start and end is, where something would have to be routed between them.

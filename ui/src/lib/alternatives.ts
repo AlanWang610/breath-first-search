@@ -224,7 +224,7 @@ export function passedOver(plan: Plan | null): Option[] {
         leftFor: option.left_for,
         changes: option.score_deltas
           .filter((delta) => delta.hard !== 0 || delta.soft !== 0 || delta.turns)
-          .map((delta) => delta.turns ? `${signed(delta.turns, 0)} turns` : `${delta.scorer} (${tierName(delta.tier)}): ${signed(delta.hard, 0)} hard, ${signed(delta.soft, 0)} soft`),
+          .map((delta) => delta.turns ? `about ${signed(delta.turns, 0)} turns` : `${delta.scorer} (${tierName(delta.tier)}): ${signed(delta.hard, 0)} hard, ${signed(delta.soft, 0)} soft`),
         better: compareTiers(tiers) < 0 && hardGroundM <= 0 && option.since !== "earlier",
         earlier: option.since === "earlier",
         without: [],

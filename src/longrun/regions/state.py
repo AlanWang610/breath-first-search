@@ -123,7 +123,10 @@ def graph_state(spec: RegionSpec, connection: Any) -> tuple[str, str]:
     if behind:
         return STALE, f"{graph} is of {held}: {behind}"
     if without := lacking(graph, entry.config_path):
-        return STALE, f"{graph} was built before its config asked for {', '.join(without)}"
+        return STALE, (
+            f"{graph} was built before its config asked for {', '.join(without)}. It routes as it "
+            "did. To have that, package the import wrapper again (deploy/README.md) and build it"
+        )
     if wants_ground(entry.config_path):
         slopes = graph_elevation(graph)
         ground = held_ground(spec.name, spec.osm_bbox or spec.bounds(), root=terrain_root())

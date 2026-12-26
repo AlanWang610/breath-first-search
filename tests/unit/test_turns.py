@@ -69,7 +69,7 @@ def _scored(route: Route, *flags: Flag, against: Candidate | None = None) -> Can
             flags=[flag for flag in flags if flag.scorer == name],
             measurements=[SegmentMeasurement(segment_id=segments[0].id, values={"seen": 1})],
         )
-        for name in ("segment_hostility", "heat_stress", "stop_density")
+        for name in ("segment_hostility", "heat_stress", "stop_density", "scenery", "crossings")
     ]
     label = "way" if against else "original"
     return score_candidate(label, results, segments, 5000.0, route, against)
@@ -91,7 +91,7 @@ def test_a_way_with_many_more_turns_is_the_worse_for_it() -> None:
     way = _scored(_stairs(12), against=line)
     assert not gains(way, line) and way.tier_key() > line.tier_key()
     assert compare(line, way, "s00000").winner == "original"
-    assert "+10 turns" in in_numbers(line, way)
+    assert "about +10 turns" in in_numbers(line, way)
     assert gains(_scored(_stairs(2), against=way), way), "and the other way about"
 
 
@@ -120,9 +120,16 @@ def test_no_number_of_turns_outweighs_safety_or_heat(scorer: str, tier: Tier) ->
 
 
 def test_turns_are_summed_with_the_rest_of_comfort() -> None:
-    line = _scored(_stairs(2), _flag("stop_density", Tier.COMFORT, 0.4))
+    line = _scored(_stairs(2), _flag("stop_density", Tier.COMFORT, 0.2))
     assert gains(_scored(_stairs(6), against=line), line), "four turns are less than the stops"
     assert not gains(_scored(_stairs(14), against=line), line)
+
+
+def test_no_number_of_turns_saved_is_worth_a_crossing() -> None:
+    """A straight way was taken over one of many corners though it crossed a busy road."""
+    line = _scored(_stairs(40), _flag("scenery", Tier.COMFORT, 0.1))
+    way = _scored(_stairs(2), _flag("crossings", Tier.COMFORT, 0.5), against=line)
+    assert not gains(way, line)
 
 
 def test_turns_nobody_can_count_on_one_line_count_on_neither() -> None:

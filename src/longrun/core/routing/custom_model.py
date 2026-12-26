@@ -466,6 +466,9 @@ _EVERY_COLLECTOR = (
 #: What the profile adds to the vector. No `;` in it, so that a redraw can replace it.
 _FROM_PROFILE = "; from your profile: "
 
+#: How the stretch of a later choice was asked for, where that is not how the line was drawn.
+_CHOSEN = "; other ways, one of them chosen since, were asked for with: "
+
 #: The head of the line where there is no vector, when nothing is sent and when something is.
 _NEUTRAL = "neutral (stock foot_priority; the six scope 7.1 parameters are unfitted)"
 _NO_FIT = "stock foot_priority, with none of the six scope 7.1 parameters fitted"
@@ -582,7 +585,9 @@ def drawn_again(drawn: DrawnWith | None, profile: PreferenceProfile | None) -> D
     the one that is there, so what it adds is said again here. A plan with no record has no
     vector, and today's fit is not its own.
     """
-    drawn = hills_again(drawn or DrawnWith(text=describe(NEUTRAL)))
+    drawn = drawn or DrawnWith(text=describe(NEUTRAL))
+    drawn = drawn.model_copy(update={"text": drawn.text.partition(_CHOSEN)[0]})
+    drawn = hills_again(drawn)
     if drawn.hills is not None and not _slope_terms(drawn.params, profile):
         text = drawn.text.removesuffix(_ROUTED).partition(_NOT_ROUTED)[0]
         drawn = drawn.model_copy(update={"hills": None, "text": text})
@@ -593,6 +598,16 @@ def drawn_again(drawn: DrawnWith | None, profile: PreferenceProfile | None) -> D
     text = f"{text[:at]}{_from_profile(drawn.params, profile)}{text[at:]}"
     text = _headed(text, sent=costing(drawn, profile) is not None)
     return drawn.model_copy(update={"text": text})
+
+
+def with_choice(drawn: DrawnWith, profile: PreferenceProfile | None) -> DrawnWith:
+    """`drawn`, for a line with one of the other ways put in it. The rest is as it was drawn, so
+    those words stay, and what the ways were asked for with (`drawn_again`) is added to them where
+    the profile on the plan has been renewed since."""
+    asked = drawn_again(drawn, profile).text
+    if asked == drawn.text.partition(_CHOSEN)[0] or f"{_CHOSEN}{asked}" in drawn.text:
+        return drawn
+    return drawn.model_copy(update={"text": f"{drawn.text}{_CHOSEN}{asked}"})
 
 
 def costing(
@@ -677,7 +692,9 @@ def _from_profile(params: CustomModelParams, profile: PreferenceProfile | None) 
 def _weighed(ways: str, value: float, fitted: float, why: list[str]) -> str:
     """One multiplier as a runner would say it: "paths and footways preferred 1.8 to 1"."""
     by = "preferred" if value > 1.0 else "avoided"
-    much = f"{by} {max(value, 1.0 / value):.3g} to 1" if value != 1.0 else "left alone"
+    if value == 1.0:
+        return f"{ways} left alone, as {' and '.join(why)} and the vector cancel out"
+    much = f"{by} {max(value, 1.0 / value):.3g} to 1"
     whose = why if fitted == 1.0 else [*why, "the vector together"]
     return f"{ways} {much} for {' and '.join(whose)}"
 
@@ -710,6 +727,7 @@ __all__: list[str] = [
     "hills_unused",
     "costing",
     "drawn_again",
+    "with_choice",
     "drawn_with",
     "on_graph",
     "with_hills",

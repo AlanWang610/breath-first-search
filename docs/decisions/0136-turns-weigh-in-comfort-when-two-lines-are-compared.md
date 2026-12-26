@@ -35,8 +35,12 @@ and the router's list, taken by the same 25 m, agree at 0.94:
 | 3 or 4 | 41 | 88% | 12% | none |
 | 5 or more | 85 | 100% | none | none |
 
+A second person's sample of 105 pairs, against the header of the cue sheet, had the opposite in five and no
+difference in three. So the number is an estimate, and is said as one.
+
 **0.05 for each turn past those two.** Up to four turns more, with nothing else between two lines, is a
-close call (under 0.15) and is said to be one; 22 are one comfort flag at its worst. Counting them from
+close call (under 0.15) and is said to be one. All of them together weigh 0.3 at most, which is less than a
+bad crossing, a dark stretch or a busy road (0.4 and more): saved turns never buy one. Counting them from
 nothing keeps two ways that are one turn apart close to each other. With 0.15 at the third turn and nothing
 at the second, a plan in San Francisco lost two of its close calls from the sheet. No weight for the place along the run (8.2): the number is a difference between two lines and not a
 thing at a kilometre.
@@ -47,7 +51,7 @@ of two lines has 50 m more of such ground than the other, turns say nothing of e
 GPX is not moved for turns in a repair, which is ADR 0070's rule as well: only what is wrong is moved. A
 drawn line reads the same drawn, matched again or snapped to the map.
 
-**It is said.** What was tried reads "+7 turns", and so do a close call, `longrun edit alternatives`, the
+**It is said.** What was tried reads "about +7 turns", and so do a close call, `longrun edit alternatives`, the
 MCP answer and the page. A model that writes the trade-off sentence is told the number.
 
 ## Consequences
@@ -65,6 +69,7 @@ the other three.
 
 ## What was not done
 
+* Turning about on the same street is not counted: a turn is read where the way changes.
 * A turn that is hard to follow weighs no more than another. That it is one is known from names, which
   come with the router's list.
 * No profile entry. One would need a scale somebody can answer to; a runner who minds turns has not said so.
