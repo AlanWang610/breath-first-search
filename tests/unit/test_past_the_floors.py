@@ -19,7 +19,13 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.pacing.curves import PacingCurves, RunHabits
-from longrun.core.plan.warnings import HOT_SAID, TRAFFIC_SAID, explicit_warnings, past_the_floors
+from longrun.core.plan.warnings import (
+    HEAT_SAID,
+    HOT_SAID,
+    TRAFFIC_SAID,
+    explicit_warnings,
+    past_the_floors,
+)
 from longrun.core.preferences.store import STATED_SURFACE_WEIGHT, state_overrides
 
 KC = Path(__file__).parents[1] / "golden" / "routes" / "kc-stateline"
@@ -81,13 +87,29 @@ def test_dangerous_heat_is_a_warning_with_how_hot() -> None:
     said = [w for w in explicit_warnings([heat], SEGMENTS, _nothing_checked()) if HOT_SAID in w]
     assert len(said) == 1
     assert said[0] == (
-        f"{HOT_SAID} heat stress (WBGT) up to 32.4 C on all 8.0 km, past the safety limit: from "
+        f"{HOT_SAID} heat stress past the safety limit on all 8.0 km (WBGT up to 32.4 C): from "
         "the start to the finish. Start at a cooler hour or pick another day."
     )
     soft = heat.model_copy(
         update={"flags": [_flag(1, "x", scorer="heat_stress", kind=FlagKind.SOFT)]}
     )
     assert past_the_floors([soft], SEGMENTS) == []
+    # Moved to January, which no forecast reaches yet, July's flags headed the run as its own.
+    kept = {"carried_from": datetime(2026, 7, 15, 12, 0), "not_renewed": "no forecast"}
+    for flags, was in ((heat.flags, "past the safety limit on all 8.0 km"), ([], "within the")):
+        old = heat.model_copy(update={**kept, "flags": flags})
+        said = explicit_warnings([old], SEGMENTS, _nothing_checked())
+        assert not any(HOT_SAID in w for w in said)
+        assert f"for 2026-07-15 12:00, when it was {was}" in next(w for w in said if HEAT_SAID in w)
+
+
+def test_a_line_that_only_ends_on_a_dangerous_road_is_not_headed_by_it() -> None:
+    """ "DANGEROUS TRAFFIC: 1 m of this run ... the last 1 m", first on the sheet."""
+    last = SEGMENTS[-1].model_copy(update={"length_m": 5.0})
+    road = ScorerResult(
+        name="segment_hostility", flags=[_flag(19, "lts_4", scorer="segment_hostility")]
+    )
+    assert past_the_floors([road], [*SEGMENTS[:-1], last]) == []
 
 
 def _nothing_checked() -> Any:
@@ -108,6 +130,8 @@ def test_a_weight_can_be_set_for_one_run_and_is_not_taken_for_the_value() -> Non
     # One that nothing reads is refused for a run as it is for good.
     same, notes = apply_each_override(profile, {"sun.weight": 0.5})
     assert same == profile and any("sun takes no weight" in note for note in notes)
+    same, notes = apply_each_override(profile, {"pacing.weight": 0.5})
+    assert same == profile and any("pacing is measured or fitted" in note for note in notes)
 
     kept, _ = state_overrides(
         profile, {"stops_tolerance.weight": 1, "surface": "dirt", "surface.weight": 0.9}

@@ -824,6 +824,18 @@ def test_a_town_beside_the_route_is_not_taken_for_a_bridge_named_after_it(
         with pytest.raises(Exception, match=f"km from this route, but there is '{by}"):
             house.tool("edit_plan", plan_path=path, operation="via", place=town)
     assert house.path.read_bytes() == before
+    # Nor is a restaurant called exactly after ground that is somewhere else.
+    eats = {"display_name": "Golden Gate, Pier 39", "category": "amenity", **near}
+    strait = {"display_name": "Golden Gate, California", "category": "natural"}
+    monkeypatch.setattr(
+        "longrun.core.data.geocode._get",
+        lambda args, contact: (
+            [eats] if args.get("viewbox") else [{**strait, "lat": "10.8", "lon": "-10.0"}]
+        ),
+    )
+    with pytest.raises(Exception, match="nearest 'Golden Gate' that was found is [0-9,]+ km"):
+        house.tool("edit_plan", plan_path=path, operation="via", place="Golden Gate")
+    monkeypatch.setattr("longrun.core.data.geocode._get", answered)
     # One that is called that and more is taken where no town is, and the answer says for what.
     made = house.tool("edit_plan", plan_path=path, operation="via", place="Washington Square")
     assert "Washington Square Park, here" in str(made)

@@ -646,6 +646,16 @@ def heat_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) ->
     heat = next((r for r in results if r.name == "heat_stress"), None)
     if heat is None:
         return []
+    if heat.kept:
+        # Moved to a day no forecast reaches yet, a run kept another start's readings: hot ones
+        # headed it as if it were hot, and of cool ones only "not everything" was said.
+        hot = _hard_ground("heat_stress", results, segments)
+        then = f"past the safety limit on {hot.long}" if hot else "within the safety limit"
+        return [
+            f"{HEAT_SAID} for this start. What is here was read for "
+            f"{heat.carried_from:%Y-%m-%d %H:%M}, when it was {then}{_wbgt(heat)}. Look at the "
+            "forecast before you go."
+        ]
     read = {m.segment_id for m in heat.measurements if m.values.get("wbgt_c") is not None}
     total_m = sum(s.length_m for s in segments)
     unread_m = sum(s.length_m for s in segments if s.id not in read)
@@ -686,6 +696,11 @@ def sun_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
     ]
 
 
+#: Less of a dangerous road than this is a line that ends on it or goes over it, and the crossing is
+#: judged on its own. The flag stays; "the last 1 m" at the head of a sheet teaches nobody anything.
+_ACROSS_M = 25.0
+
+
 def past_the_floors(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
     """Roads and heat past a safety floor (scope 6.3), which no check of the ten fails for.
 
@@ -693,32 +708,42 @@ def past_the_floors(results: Sequence[ScorerResult], segments: Sequence[Segment]
     and "7 passed, 0 failed". Only the flags said it, under the tenth heading.
     """
     out = []
-    if roads := _hard_ground("segment_hostility", results, segments):
+    roads = _hard_ground("segment_hostility", results, segments)
+    if roads and roads.long_m >= _ACROSS_M:
         of = sorted({f.reason_code.removeprefix("lts_") for f in roads.flags})
         highest = ", the highest there is" if of == ["4"] else ""
         out.append(
             f"{TRAFFIC_SAID} {roads.long} of this run is on roads at level {' and '.join(of)} of "
             f"traffic stress{highest}: {roads.places}."
         )
-    if hot := _hard_ground("heat_stress", results, segments):
-        read = [
-            float(value)
-            for result in results
-            if result.name == "heat_stress"
-            for measured in result.measurements
-            if isinstance(value := measured.values.get("wbgt_c"), int | float)
-        ]
-        most = f"up to {max(read):.1f} C " if read else ""
+    # Another start's heat is not this one's (`heat_unread` says so of it).
+    heat = [
+        r.model_copy(update={"flags": [f for f in r.flags if f.measured_for is None]})
+        for r in results
+        if r.name == "heat_stress" and not r.kept
+    ]
+    if hot := _hard_ground("heat_stress", heat, segments):
         out.append(
-            f"{HOT_SAID} heat stress (WBGT) {most}on {hot.long}, past the safety limit: "
+            f"{HOT_SAID} heat stress past the safety limit on {hot.long}{_wbgt(heat[0])}: "
             f"{hot.places}. Start at a cooler hour or pick another day."
         )
     return out
 
 
+def _wbgt(heat: ScorerResult) -> str:
+    """The most of it that was read, in brackets."""
+    read = [
+        float(value)
+        for measured in heat.measurements
+        if isinstance(value := measured.values.get("wbgt_c"), int | float)
+    ]
+    return f" (WBGT up to {max(read):.1f} C)" if read else ""
+
+
 @dataclass(frozen=True)
 class _HardGround:
     flags: list[Flag]
+    long_m: float
     long: str
     places: str
 
@@ -741,8 +766,8 @@ def _hard_ground(
     long_m = sum(s.length_m for s in ground)
     long = f"{long_m / 1000:.1f} km" if long_m >= _KM_FROM_M else f"{max(1, round(long_m))} m"
     if long_m >= sum(s.length_m for s in segments) - 1.0:
-        return _HardGround(flags, f"all {long}", "from the start to the finish")
-    return _HardGround(flags, long, _listed([_place(a, b, segments) for a, b in joined]))
+        return _HardGround(flags, long_m, f"all {long}", "from the start to the finish")
+    return _HardGround(flags, long_m, long, _listed([_place(a, b, segments) for a, b in joined]))
 
 
 def no_turns(cues: CueSheet) -> list[str]:

@@ -327,6 +327,7 @@ def score_alternatives(
             "a difference only they would show is not in these numbers"
         )
 
+    seen: list[Sequence[ScorerResult]] = []
     for index, line in enumerate(lines):
         option = chr(ord("B") + index)
         report(f"scoring alternative {option}")
@@ -352,9 +353,7 @@ def score_alternatives(
             )
         baseline = _candidate(as_is, without)
         candidate = _candidate(plan, without, baseline)
-        weighed = weights_said(baseline.results, candidate.results)
-        if weighed and weighed not in found.notes:
-            found.notes.append(weighed)
+        seen += [baseline.results, candidate.results]
         found.options.append(
             ScoredAlternative(
                 option=option,
@@ -375,6 +374,8 @@ def score_alternatives(
         )
         made = found.options[-1]
         report(f"{option} is {made.length_delta_m / 1000:+.2f} km and {made.verdict}")
+    if weighed := weights_said(*seen):
+        found.notes.append(weighed)
     return found
 
 

@@ -178,26 +178,34 @@ def as_counted(results: Sequence[ScorerResult]) -> list[ScorerResult]:
     return out
 
 
+#: What the flags that answer to an entry are about, for a sentence.
+_ABOUT = {
+    "traffic_tolerance": "busy roads",
+    "stops_tolerance": "stops",
+    "grade": "climbs and descents",
+    "darkness_tolerance": "unlit stretches",
+    "water_gap_max_min": "dry stretches",
+    "carry_capacity_ml": "carrying too little water",
+    "toilet_gap_max_min": "stretches with no toilet",
+}
+
+
 def weights_said(*lines: Sequence[ScorerResult]) -> str | None:
     """That flags of these lines count for more or less as the runner weighs them, and by how much,
-    or `None` where none does. Beside numbers that are as measured (`as_counted`): a way with 26
-    flags fewer that "scores no better" is otherwise a riddle.
-    """
+    or `None` where none does. A way with 26 flags fewer that "scores no better" is otherwise a
+    riddle."""
     factors: dict[str, float] = {}
     for result in (each for results in lines for each in results):
         for flag in result.flags:
             if (factor := profile_weight(flag, result.judged_by)) != 1.0:
-                factors[ANSWERS_TO[(flag.scorer, flag.reason_code)]] = factor
+                factors[_ABOUT[ANSWERS_TO[(flag.scorer, flag.reason_code)]]] = factor
     if not factors:
         return None
-    counts = [
-        f"{axis.replace('_', ' ')} {f'{factor:.3g} times' if factor else 'not at all'}"
-        for axis, factor in sorted(factors.items())
+    counted = [
+        f"{about} {f'{factor:.3g} times over' if factor else 'not at all'}"
+        for about, factor in sorted(factors.items())
     ]
-    return (
-        f"By the weights in your preferences, flags for these counted so in the choice: "
-        f"{', '.join(counts)}. The numbers here are as measured."
-    )
+    return f"The weights in your preferences decided too. They count {', '.join(counted)}."
 
 
 def weighted_severity(

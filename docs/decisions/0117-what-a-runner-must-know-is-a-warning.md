@@ -99,7 +99,9 @@ and 1.1 km of four-lane road, had a clean Summary, no warning and "7 passed, 0 f
 the tenth heading. Each is one line, `DANGEROUS TRAFFIC` and `DANGEROUS HEAT`, with how far and where, after
 heat nobody read and before the failed checks, and so above the distance too. A floor the runner raised counts,
 since the flag is as hard. A hard gap in the water had
-its own warning already, and stands with them.
+its own warning already, and stands with them. Less than 25 m of such road is the end of the line on it or a
+way over it, and has its flag and no warning. **Heat read for another start is not this one's**: a plan moved past
+the forecast says HEAT WAS NOT CHECKED for this start, and what it was when it was read.
 
 **A sun preference nobody could apply is a warning** (the same round). It goes by the temperature, and a run
 past the forecast had no sun flag and nothing to say why. It says how much of the run, and stands with the

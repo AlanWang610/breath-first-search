@@ -529,7 +529,7 @@ def test_what_was_tried_says_how_the_runner_has_flags_count() -> None:
         scorer="crossings",
         reason_code="unsignalized_crossing",
         outcome="kept",
-        options=[],
+        options=[Alternative(option="B", label="alternative 1", points=[(0, 0), (0, 1)])],
     )
 
     def sheet(weight: float) -> str:
@@ -537,8 +537,8 @@ def test_what_was_tried_says_how_the_runner_has_flags_count() -> None:
         result = ScorerResult(name="stop_density", flags=[flag], judged_by=judged)
         return render_markdown(_plan(attempts=[tried], results=[result]))
 
-    assert "counted so in the choice: stops tolerance not at all." in sheet(-1.0)
-    assert "counted so" not in sheet(0.0)
+    assert "They count stops not at all. The changes here are as measured." in sheet(-1.0)
+    assert "They count" not in sheet(0.0)
 
 
 def test_a_hard_flag_nothing_was_tried_for_is_named_with_what_ended_the_looking() -> None:

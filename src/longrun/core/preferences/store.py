@@ -33,7 +33,7 @@ from longrun.core.preferences.floors import (
     check_traffic_tolerance,
     check_water_gap,
 )
-from longrun.core.preferences.wording import NO_WEIGHT, WEIGHT_ONLY_ADDS
+from longrun.core.preferences.wording import NO_WEIGHT, WEIGHT_MEANINGS, WEIGHT_ONLY_ADDS
 
 DEFAULTS_PATH = Path(__file__).with_name("defaults.yaml")
 
@@ -232,6 +232,8 @@ def _check_weight(key: str, weight: Any) -> None:
     """Refuse a weight that nothing would read, or that would count a safety matter for less."""
     if not isinstance(weight, int | float) or weight == 0:
         return  # nothing given, or for the model to refuse
+    if key not in WEIGHT_MEANINGS and key not in NO_WEIGHT:
+        raise ProfileError(f"{key} is measured or fitted, and takes no weight")
     if key in NO_WEIGHT:
         raise ProfileError(f"{key} takes no weight: {NO_WEIGHT[key]}")
     if key in WEIGHT_ONLY_ADDS and weight < 0:
@@ -344,8 +346,8 @@ def state_overrides(
         before, weight = named.get(axis, ({}, None))
         if part == "weight":
             held = getattr(profile, axis, None)
-            if axis not in named and held is not None and not hasattr(held.value, "model_dump"):
-                before = held.value
+            if axis not in named and isinstance(held, PreferenceEntry):
+                before = {} if hasattr(held.value, "model_dump") else held.value
             named[axis] = before, given
             continue
         if part:

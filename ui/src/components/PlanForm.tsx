@@ -109,7 +109,7 @@ export function PlanForm({
           <label>
             Start{" "}
             <input type="time" value={fields.startTime} onChange={(e) => set("startTime", e.target.value)} />
-            <span className="muted small">{startWithNone(profile?.pacing?.value)}</span>
+            <span className="muted small">{startWithNone(profile?.pacing?.value, fields)}</span>
           </label>
         ) : (
           <div className="pair">

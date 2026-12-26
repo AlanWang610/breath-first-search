@@ -872,7 +872,7 @@ def test_other_ways_are_compared_by_the_weights_the_runner_gave(
     ran = CliRunner().invoke(cli, [*args, "--fixtures", str(tmp_path), "--out", str(tmp_path)])
     assert ran.exit_code == 0, ran.output
     assert says in ran.output
-    weighed = "flags for these counted so in the choice: stops tolerance 2 times"
+    weighed = "They count stops 2 times over."
     assert (weighed in ran.output) is bool(weight)
 
 

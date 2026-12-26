@@ -167,7 +167,7 @@ def _weight_of(key: str) -> AxisWeight | None:
     if key != "surface":
         return AxisWeight(label="counts", low=low, high=1.0, step=0.1)
     return AxisWeight(
-        label="how strongly (0 to 1)",
+        label="how strongly (-1 to 1)",
         low=low,
         high=1.0,
         step=0.1,

@@ -453,6 +453,11 @@ describe("the plan form's request", () => {
     for (const none of [undefined, {}, { habits: { typical_start: null } }]) {
       expect(startWithNone(none)).toBe("Empty: 07:00.");
     }
+    // With "Arrive by" 18:00 the run began at 17:00, under "Empty: 06:10".
+    const usual = { habits: { typical_start: "06:10" } };
+    expect(startWithNone(usual, { arriveBy: "18:00" })).toBe("Empty: one is chosen that gets you there by 18:00.");
+    expect(startWithNone(usual, { earliestStart: "08:30" })).toBe("Empty: 08:30, your earliest.");
+    expect(startWithNone(usual, { earliestStart: "05:00" })).toBe("Empty: 06:10, when you usually start.");
   });
 
   it("opens on the runner's own date", () => {

@@ -53,10 +53,13 @@ export function today(now = new Date()): string {
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
 }
 
-/** When a run starts that was given no hour, as the server has it (`start_or_usual`). */
-export function startWithNone(pacing: unknown): string {
+/** When a run starts that was given no hour, as the server has it (`start_or_usual`), and what
+ * else on the form has a say in it. */
+export function startWithNone(pacing: unknown, form: { arriveBy?: string; earliestStart?: string } = {}): string {
+  if (form.arriveBy) return `Empty: one is chosen that gets you there by ${form.arriveBy}.`;
   const usual = (pacing as { habits?: { typical_start?: string | null } } | undefined)?.habits
     ?.typical_start;
+  if (form.earliestStart && form.earliestStart > (usual ?? "07:00")) return `Empty: ${form.earliestStart}, your earliest.`;
   return usual ? `Empty: ${usual}, when you usually start.` : "Empty: 07:00.";
 }
 

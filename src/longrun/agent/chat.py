@@ -1144,38 +1144,47 @@ def _place(
     def away(place: Place) -> float:
         return min(haversine_m(place.lat, place.lon, p.lat, p.lon) for p in route.points)
 
-    def named(place: Place) -> str:
-        return spelled(place.name.partition(",")[0])
+    def titled(place: Place) -> str:
+        return place.name.partition(",")[0].strip()
+
+    def named(place: Place) -> bool:
+        number, _, rest = place.name.partition(", ")
+        door = f"{number} {rest.partition(',')[0]}" if number[:1].isdigit() else ""
+        return wanted in (spelled(titled(place)), spelled(door))
 
     # The nearest of the matches, because there is a Union Station in every other city. A via that
     # is still far off would draw a line across the state rather than fail.
     #
     # Round the route first: of a name every city has, the first five in the world may all be
-    # somewhere else. What is found there has the name somewhere in it, as the bridge to Oakland
-    # has, so one that is not called just that is taken only where no town is, and only a park or
-    # the like: a shop is named after places it is not at.
+    # somewhere else. What is found there may only have the name in it, as the bridge to Oakland
+    # has, or be a restaurant called after the Golden Gate. So a town or a piece of ground that is
+    # called just that comes before either, wherever it is; and of what is called that and more,
+    # only a park or the like will do.
     wanted = spelled(text.partition(",")[0])
     with runners_cache(settings.cache_path, offline=settings.offline, root=settings.root) as cache:
-        found = geocode(text, Lookups(cache), viewbox=_box_round(route.points, reach_m))
-        here = sorted((p for p in found.places if away(p) <= reach_m), key=away)
-        used = next((p for p in here if named(p) == wanted), None)
+        round_it = geocode(text, Lookups(cache), viewbox=_box_round(route.points, reach_m))
+        here = sorted((p for p in round_it.places if away(p) <= reach_m), key=away)
+        ground = [p for p in round_it.places if p in here and p.category in GROUNDS]
+        used, found = next((p for p in here if p in ground and named(p)), None), round_it
         if used is None:
-            found_near, found = found, geocode(text, Lookups(cache))
+            found = geocode(text, Lookups(cache))
             used = min(found.places, key=away, default=None)
             if used is None or away(used) > reach_m:
-                town = any(p.kind in _TOWNS and named(p) == wanted for p in found.places)
-                # In the geocoder's own order, the best known first.
-                longer = [
-                    p
-                    for p in found_near.places
-                    if p in here and p.category in GROUNDS and named(p).startswith(f"{wanted} ")
-                ]
-                if longer and not (town or found.failed):
-                    used, found = longer[0], found_near
+                everywhere = [*found.places, *round_it.places]
+                elsewhere = any(named(p) and p.category in GROUNDS for p in everywhere)
+                town = any(named(p) and p.kind in _TOWNS for p in found.places)
+                nearby = [p for p in here if named(p)] if not elsewhere else []
+                if not (town or found.failed):
+                    # In the geocoder's own order, the best known first.
+                    nearby += [p for p in ground if spelled(titled(p)).startswith(f"{wanted} ")]
+                if nearby:
+                    used, found = nearby[0], round_it
     if used is None:
         raise CannotDo(f"{text!r} could not be found: {found.reason or 'no match'}.")
     if away(used) > reach_m:
-        said = f", but there is {here[0].name!r}; give that name to go there" if here else ""
+        words = set(wanted.split())
+        like = [p for p in (*ground, *here) if words < set(spelled(titled(p)).split())]
+        said = f", but there is {titled(like[0])!r}; give that name to go there" if like else ""
         raise CannotDo(
             f"The nearest {text!r} that was found is {away(used) / 1000:,.0f} km from "
             f"this route{said}."
