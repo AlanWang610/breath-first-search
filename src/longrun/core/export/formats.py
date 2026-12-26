@@ -26,7 +26,7 @@ from longrun.core.export.course import (
     require_etas,
 )
 from longrun.core.export.course import course_points as course_points_of
-from longrun.core.export.markers import DEFAULT_INTERVAL, Interval, distance_markers
+from longrun.core.export.markers import DEFAULT_INTERVAL, Interval, dangers, distance_markers
 
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import datetime
@@ -302,13 +302,14 @@ def _course(plan: Plan, fmt: ExportFormat, stretch: _Stretch, limit: int) -> Exp
 
 
 def gpx_waypoints(plan: Plan, *, markers: Interval | None = DEFAULT_INTERVAL) -> list[GpxWaypoint]:
-    """The plan's waypoints and distance markers in the shape `gpx_write` takes."""
+    """What the GPX carries besides the line, in the shape `gpx_write` takes: the plan's
+    waypoints, where its dangerous roads and crossings begin, and distance markers."""
     return [(w.position, w.label, w.kind, w.detail) for w in _with_markers(plan, markers)]
 
 
 def _with_markers(plan: Plan, markers: Interval | None) -> list[PlanWaypoint]:
     added = distance_markers(plan.route, plan.etas, markers) if markers else []
-    return sorted([*plan.waypoints, *added], key=lambda w: w.cum_dist_m)
+    return sorted([*plan.waypoints, *dangers(plan), *added], key=lambda w: w.cum_dist_m)
 
 
 def _no_turns(plan: Plan) -> list[str]:

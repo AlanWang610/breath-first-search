@@ -25,7 +25,7 @@ from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import TAKEN_SAID, Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
 from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short, tries, why_stopped
-from longrun.core.plan.lengths import NOT_A_DETOURS_BUSINESS
+from longrun.core.plan.lengths import a_way_round_clears
 from longrun.core.plan.unverified import unverified_in
 from longrun.core.plan.warnings import closed_first, in_the_summary, kept_line, offenders_said
 from longrun.core.verify.checks import gap_indices
@@ -110,7 +110,7 @@ def clock_ended(plan: Plan, flag: Flag) -> bool:
     """
     return (
         flag.kind is FlagKind.HARD
-        and flag.scorer not in NOT_A_DETOURS_BUSINESS
+        and a_way_round_clears(flag)
         and plan.route.source != "edited"
         and cut_short(plan.manifest.degradation)
     )
@@ -171,10 +171,10 @@ _BESIDE_M = 60.0
 def attempts_for(plan: Plan, segment: Segment, flag: Flag) -> list[Attempt]:
     """What was tried for a flag: on its own ground, or for the same reason right beside it.
 
-    Nothing ever is for want of water or a late finish: the tries on that ground were for a
-    crossing there.
+    Nothing ever is for want of water, a late finish or a flood warning: the tries on that
+    ground were for a crossing there.
     """
-    if flag.scorer in NOT_A_DETOURS_BUSINESS:
+    if not a_way_round_clears(flag):
         return []
     start, end = segment.cum_start_m, segment.cum_start_m + segment.length_m
     here = attempts_on(plan, segment)
@@ -661,7 +661,7 @@ def _untried(plan: Plan) -> list[str]:
         segments[f.segment_id].cum_start_m
         for f in plan.residual_flags
         if f.kind is FlagKind.HARD
-        and f.scorer not in NOT_A_DETOURS_BUSINESS
+        and a_way_round_clears(f)
         and f.segment_id in segments
         and not attempts_for(plan, segments[f.segment_id], f)
     )

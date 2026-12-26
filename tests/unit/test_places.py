@@ -87,3 +87,22 @@ def test_a_plan_that_read_places_credits_them_without_the_buildings_share_alike(
     licence = licence_for("places")
     assert licence is not None and licence.share_alike is False
     assert "CDLA-Permissive" in licence.line() and "Overture" in licence.line()
+
+
+@pytest.mark.parametrize(
+    ("name", "kept"),
+    [
+        ("Via Lago (Closed)", False),
+        ("Stockholders (Temporarily Closed)", False),
+        ("7-Eleven - Closed", False),
+        ("Savenor's Boston Is Closed, Visit Savenor's Cambridge", False),
+        ("The Closed Door", True),
+        ("Closed Loop Coffee", True),
+    ],
+)
+def test_a_place_whose_name_says_it_is_closed_is_no_place_to_eat(name: str, kept: bool) -> None:
+    assert (category_of({"kind": "cafe", "name": name}) == "food") is kept
+
+
+def test_urgent_care_that_takes_no_walk_ins_is_none_for_a_runner() -> None:
+    assert category_of({"kind": "urgent_care", "name": "Jettison.md Boston, No Walk Ins"}) is None

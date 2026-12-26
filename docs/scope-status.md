@@ -281,7 +281,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 
 | Clause | State | Evidence |
 |---|---|---|
-| GPX with track and every kind of waypoint | met | SF: water, toilets, food, bailouts, crew, medical, hazards, markers. No locked gate was on it |
+| GPX with track and every kind of waypoint | met | SF: water, toilets, food, bailouts, crew, medical, hazards, markers. No locked gate was on it. A hazard is a tunnel, a railway or a ford, and where each dangerous road or crossing left on the line begins |
 | FIT course and TCX | test | `test_export_course.py`: hazards, gates and signals to cross at are never dropped for the 200-point limit, water before turns, markers thinned; or in parts (ADR 0081) |
 | Sheet as markdown | met | SF |
 | Sheet as one HTML file with an embedded map | test | `ui/gestures/sheet.spec.ts`: MapLibre in the file, and a drawn SVG without a network (ADR 0082) |

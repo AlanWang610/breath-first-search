@@ -219,6 +219,11 @@ def places_along(route: Route, lat: float, lon: float) -> list[float]:
     return [float(at[i]) for each in passes for i in each if away[i] <= away[each].min() + 1.0]
 
 
+#: How near a line runs to a way that is itself, and not the path beside it or the other kerb. The
+#: rounds hold two lines for one by as much.
+ITSELF_M = 10.0
+
+
 def runs(route: Route, points: Sequence[tuple[float, float]]) -> bool:
     """Whether `route` runs these `(lat, lon)` points as a stretch, from the first to the last.
 
@@ -243,8 +248,8 @@ def runs(route: Route, points: Sequence[tuple[float, float]]) -> bool:
             inside = along[(along > leaves) & (along < joins)]
             at = np.concatenate([[leaves], inside, [joins]])
             there = np.column_stack([np.interp(at, along, line[:, i]) for i in (0, 1)])
-            if (shapely.distance(shapely.points(there), drawn) <= SAME_LINE_M).all() and (
-                shapely.distance(shapely.points(way), shapely.linestrings(there)) <= SAME_LINE_M
+            if (shapely.distance(shapely.points(there), drawn) <= ITSELF_M).all() and (
+                shapely.distance(shapely.points(way), shapely.linestrings(there)) <= ITSELF_M
             ).all():
                 return True
     return False

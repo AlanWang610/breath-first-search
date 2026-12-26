@@ -13,7 +13,7 @@ from collections.abc import Iterable, Sequence
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.geo.unmoved import joined
 from longrun.core.models.geometry import Route, Segment
-from longrun.core.models.measurement import FlagKind, ScorerResult, Tier
+from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import Alternative, Attempt
 from longrun.core.plan.diff import SAME_LINE_M, route_diff
 
@@ -61,16 +61,21 @@ OFF_TARGET_SAID = "A way round was not tried, because of the distance asked for:
 _WAYS_NAMED = 3
 
 
+def a_way_round_clears(flag: Flag) -> bool:
+    """Whether another line past a flag could be without it. A weather warning is about every street
+    of a zone."""
+    from longrun.core.scorers.hazards import WARNING_CODES
+
+    return flag.scorer not in NOT_A_DETOURS_BUSINESS and flag.reason_code not in WARNING_CODES
+
+
 def hard_ground(
     results: Iterable[ScorerResult], segments: Sequence[Segment], tier: Tier | None = None
 ) -> list[Span]:
     """The stretches of a line with a hard flag a detour could clear, of one tier or of any.
 
-    A flag's own ground where it says, and its segment where it does not. A weather warning is
-    about every street of a zone.
+    A flag's own ground where it says, and its segment where it does not.
     """
-    from longrun.core.scorers.hazards import WARNING_CODES
-
     extent = {s.id: (s.cum_start_m, s.cum_end_m) for s in segments}
     found: list[Span] = []
     for result in results:
@@ -79,7 +84,7 @@ def hard_ground(
         for flag in result.flags:
             if flag.kind is not FlagKind.HARD or tier not in (None, flag.tier):
                 continue
-            if flag.reason_code in WARNING_CODES:
+            if not a_way_round_clears(flag):
                 continue
             if flag.ground_m:
                 found += flag.ground_m

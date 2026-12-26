@@ -177,7 +177,7 @@ def render_route(
 
 
 def sheet_segments(plan: Plan) -> list[str]:
-    """The segments the plan sheet lists, in route order: what a person would want to see."""
+    """The segments the plan sheet lists in full, in route order: the five worst of each scorer."""
     listed = {
         each.worst.segment_id
         for result in plan.results

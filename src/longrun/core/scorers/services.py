@@ -150,6 +150,10 @@ FOR_CHILDREN = re.compile(r"\bchildren(['’]?s)?\b|\bpa?ediatric", re.IGNORECAS
 #: A clinician's degree, after a name: "Florence Bourgeois, MD, MPH", "Adrienne Hughes, M.D.".
 DEGREE = re.compile(r"[\s,](M\.? ?[Dd]|D\.?O|D\.?P\.?M|PA-C|[AFP]?\.?N\.?P)\.?(?=$|[\s,:|])")
 
+#: How a place's own name says that it is no use to a runner: "Via Lago (Closed)", "7-Eleven -
+#: Closed", "Jettison.md Boston, No Walk Ins". The last was the nearest urgent care of a run.
+SAYS_SHUT = re.compile(r"[(\-]\s*(\w+ )?closed\b|\bis closed\b|\bno walk[- ]?ins?\b", re.IGNORECASE)
+
 #: The adapter kind that holds a city's own fountains and toilets, and what coverage calls it.
 FACILITY_KIND: FeatureKind = "park_facility"
 
@@ -163,8 +167,11 @@ def category_of(tags: dict[str, Any]) -> WaypointKind | None:
     """Which service category a point belongs to, or None if it is not a service.
 
     None too for a water source nobody may drink from, a fountain nobody says is for
-    drinking, and a clinic or hospital that does not say it takes emergencies.
+    drinking, a clinic or hospital that does not say it takes emergencies, and a place whose own
+    name says it is closed.
     """
+    if SAYS_SHUT.search(str(tags.get("name", "") or "")):
+        return None
     kind = str(tags.get("kind", "")).strip().lower()
     amenity = str(tags.get("amenity", "")).strip().lower()
     for category, kinds in SERVICE_CATEGORIES.items():

@@ -398,6 +398,42 @@ def test_every_dangerous_road_left_on_a_line_is_named_and_the_longest_first() ->
         assert "and 2 more hard: 0.8 km, 1.0 km, and 1 more soft" in listed
 
 
+def test_a_course_says_where_each_dangerous_road_and_crossing_begins() -> None:
+    """Boston, 100 km: 35 hazards in the GPX, all culverts and railways, and none of the seven
+    crossings of a primary nor the 18 stretches of dangerous road (results/183)."""
+    from longrun.core.export.formats import gpx_waypoints
+
+    crossing = _hostile(SEGMENTS[3]).model_copy(
+        update={
+            "scorer": "crossings",
+            "reason_code": "unsignalized_primary_crossing",
+            "detail": "unsignalized crossing of primary",
+            "ground_m": ((1740.0, 1760.0),),
+        }
+    )
+    roads = [_hostile(SEGMENTS[0]), _hostile(SEGMENTS[1])]
+    soft = _hostile(SEGMENTS[2], 0.4, FlagKind.SOFT)
+    plan = _plan(
+        results=[
+            ScorerResult(name="crossings", flags=[crossing]),
+            ScorerResult(name="segment_hostility", flags=[*roads, soft]),
+        ]
+    )
+    told = [(label, detail) for _, label, kind, detail in gpx_waypoints(plan) if kind == "hazard"]
+    assert told == [
+        ("Dangerous road for 1.0 km", "lts_4"),
+        ("Dangerous crossing", "unsignalized crossing of primary"),
+    ]
+
+
+def test_nobody_is_told_to_look_for_a_way_round_a_flood_warning() -> None:
+    flood = _hostile(SEGMENTS[1]).model_copy(
+        update={"scorer": "hazards", "reason_code": "flood_warning"}
+    )
+    plan = _plan(residual_flags=[flood], results=[ScorerResult(name="hazards", flags=[flood])])
+    assert "no way round looked for" not in render_markdown(plan)
+
+
 def test_nobody_is_told_to_look_for_a_way_round_a_want_of_water() -> None:
     """Eminence, 50 km: "`longrun repair plan.json` goes on from here", of a gap no repair is
     for, and after one "try 4, 5", which were for a crossing (results/180)."""

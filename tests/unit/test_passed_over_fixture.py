@@ -149,6 +149,13 @@ def test_a_change_within_its_ends_makes_what_it_scored_of_an_earlier_line() -> N
     assert "against the line as it was then" in after.options[0].difference
 
 
+def test_a_path_beside_the_road_is_not_the_road() -> None:
+    """18 m to the side, the sheet had it that the runner was on the path (results/183)."""
+    road = _line(_row(0, 40, 0))
+    path = [(LAT + 0.36 * NORTH, LON + e * EAST) for e in range(10, 17)]
+    assert not runs(road, [(LAT, LON + 9 * EAST), *path, (LAT, LON + 17 * EAST)])
+
+
 def test_a_way_that_turns_round_sooner_is_not_taken_for_the_line_that_passes_it() -> None:
     """Every point of a shorter out-and-back is on the longer one."""
     longer = _line([*_row(0, 40, 0), *_row(39, 0, 0)])
