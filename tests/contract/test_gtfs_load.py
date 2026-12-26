@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import zipfile
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -342,3 +343,24 @@ def test_a_feed_the_spec_no_longer_names_goes_with_its_date(conn: Any, tmp_path:
     assert [r.feed for r in read_feed_records(conn, REGION, schema=SCHEMA)] == ["kept"]
     left = conn.execute(f"SELECT DISTINCT feed FROM {SCHEMA}.stops").fetchall()
     assert left == [("kept",)]
+
+
+def test_a_specs_terms_are_written_over_a_loaded_feeds_and_nothing_else_is(
+    conn: Any, tmp_path: Path
+) -> None:
+    """ADR 0135: 43 feeds were loaded before anyone had read their terms, and a rebuild to say what
+    they are would load every timetable again."""
+    from longrun.core.data.gtfs import record_feed_terms
+
+    path = _feed(tmp_path, "alpha", "a-1", 37.79)
+    bare = FeedSource(path=path, url="https://example.org/alpha.zip")
+    load_gtfs(conn, REGION, {"alpha": path}, schema=SCHEMA, sources={"alpha": bare})
+    [before] = [r for r in read_feed_records(conn, REGION, schema=SCHEMA) if r.feed == "alpha"]
+
+    terms = {"licence": "The terms", "licence_url": "https://example.org/t", "attribution": "Alpha"}
+    spec = {"alpha": bare.model_copy(update=terms), "unloaded": bare}
+    assert record_feed_terms(conn, REGION, spec, schema=SCHEMA) == (["alpha"], ["unloaded"])
+    [after] = [r for r in read_feed_records(conn, REGION, schema=SCHEMA) if r.feed == "alpha"]
+    assert after == replace(before, **terms)
+    assert record_feed_terms(conn, REGION, spec, schema=SCHEMA) == ([], ["unloaded"])
+    assert record_feed_terms(conn, "elsewhere", spec, schema=SCHEMA) == ([], ["alpha", "unloaded"])

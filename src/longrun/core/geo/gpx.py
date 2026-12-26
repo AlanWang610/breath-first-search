@@ -303,6 +303,7 @@ def gpx_string(
     waypoints: Sequence[GpxWaypoint] | None = None,
     *,
     copyright: str | None = None,
+    description: str | None = None,
 ) -> str:
     """The same GPX 1.1 `gpx_write` writes, as a string.
 
@@ -312,8 +313,11 @@ def gpx_string(
 
     `copyright` is who the map data belongs to (scope 14). A file handed to somebody else
     carries it; a `/match` body does not, and a recorded one must keep its bytes.
+    `description` is the file's own: whose departures its waypoints carry.
     """
     gpx = _build(route, waypoints)
+    if description:
+        gpx.description = xml_text(description)
     if copyright:
         gpx.copyright_author = copyright
         gpx.copyright_license = "https://opendatacommons.org/licenses/odbl/1-0/"

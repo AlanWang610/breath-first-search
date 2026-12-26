@@ -229,6 +229,28 @@ def load_gtfs(
         raise typer.Exit(code=1)
 
 
+def region_terms(
+    spec_path: Path = typer.Argument(..., help="Region spec YAML, whose `gtfs` holds the terms."),
+    dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
+) -> None:
+    """Write a region file's transit terms over the loaded ones (ADR 0135).
+
+    A feed's licence, its link, its credit and its redistribution basis, in `gtfs.feeds`: what a
+    build would write, without fetching or loading a timetable. Nothing else is changed.
+    """
+    from longrun.core.data.gtfs import record_feed_terms
+    from longrun.regions.build import RegionSpec
+
+    spec = RegionSpec.load(spec_path)
+    with _connect(dsn) as connection:
+        changed, absent = record_feed_terms(connection, spec.name, spec.gtfs)
+    typer.echo(f"{spec.name}: terms of {len(changed)} of {len(spec.gtfs)} feed(s) written")
+    for feed in changed:
+        typer.echo(f"  {feed}: {spec.gtfs[feed].licence or 'not recorded'}")
+    if absent:
+        typer.echo(f"  not loaded for {spec.name}, so left alone: {', '.join(absent)}")
+
+
 def build_region(
     spec_path: Path = typer.Argument(
         ...,
@@ -1131,6 +1153,7 @@ def register(app: typer.Typer) -> None:
     app.command("load-tiger")(load_tiger)
     app.command("load-nhd")(load_nhd)
     app.command("load-gtfs")(load_gtfs)
+    app.command("region-terms")(region_terms)
     app.command("build-region")(build_region)
     app.command("region-status")(region_status)
     app.command("region-config")(region_config)

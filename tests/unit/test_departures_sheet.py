@@ -7,8 +7,9 @@ checked on a plan built by hand so the assertion is about the rendering, not a p
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 from typer.testing import CliRunner
@@ -212,6 +213,56 @@ def test_the_feeds_credit_and_terms_are_printed_from_the_board() -> None:
     assert "LICENCE NOT RECORDED" not in sheet
 
 
+@pytest.mark.parametrize(
+    ("terms", "said"),
+    [
+        ({"licence_url": "https://a.example/terms"}, "terms at https://a.example/terms"),
+        ({"licence": "The Terms", "licence_url": "https://a.example/terms"}, "The Terms"),
+        (
+            {"licence": "the agency publishes no terms; looked for on 2026-12-26 at a.example"},
+            "the agency publishes no terms; looked for on 2026-12-26 at a.example",
+        ),
+        ({"licence": "The Terms", "attribution": "By leave of A."}, "By leave of A. The Terms"),
+        ({}, "terms not recorded"),
+    ],
+)
+def test_a_feeds_terms_are_said_wherever_its_departures_are(
+    terms: dict[str, str], said: str, tmp_path: Path
+) -> None:
+    """ADR 0135: nine feeds had a link to their terms and the sheet printed "terms not recorded",
+    and a GPX and a TCX carried an agency's times without its credit."""
+    from longrun.core.export.formats import export_plan
+
+    plan = _plan()
+    bare = {"licence": None, "licence_url": None, "attribution": None}
+    board = _board().model_copy(update={**bare, **terms})
+    plan.results[0] = ScorerResult(name="transit", departures=[board])
+    start = datetime(2026, 9, 12, 17, 30)
+    plan.etas = [start + timedelta(seconds=30 * i) for i in range(len(plan.route.points))]
+    line = f"Transit schedule gtfs-t@72: {said}"
+    for fmt in ("md", "html", "gpx", "tcx"):
+        written = export_plan(plan, fmt).body.decode("utf-8")  # type: ignore[arg-type]
+        assert line in written, fmt
+    path = tmp_path / "plan.json"
+    path.write_text(plan.model_dump_json(), encoding="utf-8")
+    from longrun.api.library import _attribution
+
+    assert _attribution(path)["credits"] == [line]
+
+
+def test_a_tcx_puts_the_credit_between_its_track_and_its_points() -> None:
+    """`Course_t` is a sequence, and a file with `Notes` anywhere else is refused by a device."""
+    from longrun.core.export.formats import export_plan
+
+    plan = _plan()
+    start = datetime(2026, 9, 12, 17, 30)
+    plan.etas = [start + timedelta(seconds=30 * i) for i in range(len(plan.route.points))]
+    [course] = ElementTree.fromstring(export_plan(plan, "tcx").body)[0]
+    order = [child.tag.rpartition("}")[2] for child in course]
+    assert order[:5] == ["Name", "Lap", "Track", "Notes", "CoursePoint"]
+    assert order.count("Notes") == 1
+
+
 def test_the_html_sheet_has_the_same_getting_out_section() -> None:
     html = render_html(_plan())
 
@@ -233,7 +284,6 @@ def test_a_gpx_waypoint_carries_its_departures_as_a_description() -> None:
 
 def test_a_fit_course_says_it_cannot_carry_departures(tmp_path: Path) -> None:
     plan_path = tmp_path / "plan.json"
-    from datetime import timedelta
 
     plan = _plan()
     start = datetime(2026, 9, 12, 17, 30)

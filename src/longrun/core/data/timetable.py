@@ -695,6 +695,7 @@ def board_of_one(
     terms: dict[str, Any] = {
         "vintage": feed.vintage,
         "licence": feed.licence,
+        "licence_url": feed.licence_url,
         "attribution": feed.attribution,
     }
 
@@ -749,9 +750,7 @@ def board_of_one(
         arrive_at=arrive_at,
         checked=True,
         caveat="; ".join(caveats) or None,
-        vintage=feed.vintage,
-        licence=feed.licence,
-        attribution=feed.attribution,
+        **terms,
         **amended,
     )
 

@@ -377,7 +377,7 @@ def reroute_command(
     """
     from longrun.core.data.cache import CacheMiss
     from longrun.core.models.context import Budget
-    from longrun.core.plan.edits import carrier, keep_locks, redraw
+    from longrun.core.plan.edits import carrier, keep_locks, redraw, told_of
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
     from longrun.core.routing.cached import CachedRouter, stood_in
     from longrun.core.routing.custom_model import drawn_again
@@ -441,7 +441,7 @@ def reroute_command(
         plan = plan.model_copy(
             update={"manifest": plan.manifest.model_copy(update={"drawn_with": settled})}
         )
-    plan = keep_locks(plan, pad, line)
+    plan = told_of(keep_locks(plan, pad, line), budget.looked_up)
     # What was read as another, or not kept, is a warning on the plan, and printed with them.
     for note in told_apart(pad.policy.notes)[1]:
         typer.echo(note)

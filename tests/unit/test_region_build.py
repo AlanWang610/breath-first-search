@@ -19,6 +19,7 @@ written over a half-loaded database would be the one artefact of the build that 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +114,24 @@ def test_a_gtfs_feed_may_declare_where_it_came_from_and_on_what_terms(tmp_path: 
         "An Agency developer licence",
         None,
     )
+
+
+def test_every_feed_of_every_region_says_what_its_terms_are() -> None:
+    """Scope 14, "Record per feed" (ADR 0135). An agency that publishes none is a thing to say, with
+    the day and the places it was looked for, and is not a grant to pass its file on."""
+    unlicensed = 0
+    for path in sorted((Path(__file__).parents[2] / "deploy" / "regions").glob("*.yaml")):
+        if path.name == "routers.yaml":
+            continue
+        for feed, source in RegionSpec.load(path).gtfs.items():
+            assert source.licence, f"{path.name}: {feed} has no terms recorded"
+            if "looked for on" in source.licence:
+                unlicensed += 1
+                assert re.search(r"looked for on \d{4}-\d\d-\d\d at \S+\.\w+", source.licence), feed
+                assert source.redistribution is None, feed
+            else:
+                assert source.licence_url, f"{path.name}: {feed} names terms and not where they are"
+    assert unlicensed
 
 
 def test_a_spec_with_nothing_but_a_polygon_is_valid(tmp_path: Path) -> None:

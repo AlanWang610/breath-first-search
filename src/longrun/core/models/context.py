@@ -26,7 +26,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache, FeatureSource, LayerStore, RasterStore, Timetable
     from longrun.core.data.replay import Tape
     from longrun.core.geo.skylines import SkylineStore
-    from longrun.core.models.coverage import CoverageManifest
+    from longrun.core.models.coverage import CoverageEntry, CoverageManifest
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.models.request import TimeWindow
 
@@ -169,6 +169,10 @@ class Budget:
     #: What this plan's clock decides, kept for the same plan offline, or what the plan being
     #: followed there decided (`data.replay`). `None` where nobody will ask for it again.
     tape: Tape | None = field(default=None, repr=False)
+    #: What the geocoder was asked for this plan and what it said, an entry a lookup, in order. A
+    #: name is looked up before there is a line, a context or a manifest to say it in, and this is
+    #: what they all have. `data.geocode` owns it, and `with_lookups` puts it on the plan.
+    looked_up: list[CoverageEntry] = field(default_factory=list)
     #: Set when the budget is constructed, which is when the plan starts.
     started_at: float = field(default_factory=time.perf_counter, repr=False)
 

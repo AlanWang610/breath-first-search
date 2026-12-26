@@ -169,7 +169,7 @@ def test_without_a_contact_string_nothing_is_fetched_and_the_variable_is_named(
 
     assert areas == []
     assert notes and USER_AGENT_ENV_VAR in notes[0]
-    assert any(entry.source == SOURCE and not entry.checked for entry in ctx.coverage.entries)
+    assert any(entry.source == SOURCE and not entry.checked for entry in ctx.budget.looked_up)
 
 
 def test_a_name_with_no_match_is_said_to_be_unhonoured(
@@ -284,7 +284,7 @@ def test_a_street_near_the_run_is_closed_along_its_length_not_where_a_geocoder_p
     assert _closes(areas, [(-94.5950, 39.0380), (-94.5880, 39.0408)])  # spelled loosely
     assert not _closes(areas, [(-94.6100, 39.0300), (-94.6100, 39.0400)])  # the frontage road
     assert not _closes(areas, [(-95.7340, 39.0402), (-95.7305, 39.0438)])  # and Topeka's
-    assert not ctx.coverage.entries  # no geocoder call was made or refused
+    assert not ctx.budget.looked_up  # no geocoder call was made or refused
 
 
 #: The scope's own example: one street, whose name a town prefixes with a compass point.
@@ -384,7 +384,7 @@ def test_a_park_is_not_taken_for_the_street_named_after_it(
 
     assert len(areas) == 1
     assert notes == ["avoid 'Loose Park': closed whole, as a place and not a street: Loose Park"]
-    assert any(entry.source == SOURCE for entry in ctx.coverage.entries)
+    assert any(entry.source == SOURCE for entry in ctx.budget.looked_up)
 
 
 @pytest.mark.parametrize(
@@ -542,7 +542,7 @@ def test_a_name_no_street_near_the_run_has_goes_to_the_geocoder(
 
     assert len(areas) == 1
     assert notes == ["avoid 'Loose Park': closed whole, as a place and not a street: Loose Park"]
-    assert any(entry.source == SOURCE for entry in ctx.coverage.entries)
+    assert any(entry.source == SOURCE for entry in ctx.budget.looked_up)
 
 
 @pytest.mark.parametrize("asked", ["Broadway", "Broadway Boulevard", "Highway 19"])

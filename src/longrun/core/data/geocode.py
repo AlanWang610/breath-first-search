@@ -26,9 +26,10 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.data.cache import STATIC_DAY, CacheMiss, args_hash, fetch, peek, said_of_miss
 from longrun.core.data.outage import MAX_SILENCES, ask, within
 from longrun.core.models.context import BudgetExceeded
-from longrun.core.models.coverage import CoverageEntry
+from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Iterable
     from typing import Protocol
 
     from longrun.core.data.base import Cache
@@ -103,25 +104,57 @@ class Geocoded:
     def best(self) -> Place | None:
         return self.places[0] if self.places else None
 
-    def coverage(self) -> list[CoverageEntry]:
-        if self.answered:
-            return [
+    def coverage(self, used: str | None = None) -> CoverageEntry:
+        """What a plan says of this lookup. `used` is the name of the place it was read as, which
+        whoever asked knows: the first of the list is not always the one."""
+        name, count = repr(self.query), len(self.places)
+        if self.failed:
+            said = f"{name} could not be looked up: {self.reason}"
+        elif not count:
+            said = f"no match for {name}"
+        elif used is None:
+            said = f"{count} match(es) for {name}"
+        else:
+            said = f"{name} is {used}" + (f", chosen from {count} matches" if count > 1 else "")
+        return CoverageEntry(
+            source=SOURCE,
+            kind="geocode",
+            checked=self.answered,
+            reason=said,
+            confidence=None if not count else 1.0 if count == 1 else 0.6,
+            looked_up={self.query: said},
+        )
+
+
+def lookups_in(coverage: CoverageManifest) -> list[CoverageEntry]:
+    """What a plan says of the places it looked up."""
+    return [entry for entry in coverage.entries if entry.source == SOURCE]
+
+
+def with_lookups(coverage: CoverageManifest, asked: Iterable[CoverageEntry]) -> CoverageManifest:
+    """`coverage` with these lookups in it, beside any it had: one entry for the names that were
+    found and one for those that were not, however many there are. The last word on a name holds.
+    """
+    last: dict[str, tuple[CoverageEntry, str]] = {}
+    for entry in [*lookups_in(coverage), *asked]:
+        for name, said in entry.looked_up.items():
+            last[name] = (entry, said)
+    entries = [entry for entry in coverage.entries if entry.source != SOURCE]
+    for checked in (True, False):
+        of = {name: held for name, held in last.items() if held[0].checked is checked}
+        if of:
+            sure = [entry.confidence for entry, _ in of.values() if entry.confidence is not None]
+            entries.append(
                 CoverageEntry(
                     source=SOURCE,
                     kind="geocode",
-                    checked=True,
-                    reason=f"{len(self.places)} match(es) for {self.query!r}",
-                    confidence=1.0 if len(self.places) == 1 else 0.6,
+                    checked=checked,
+                    reason="; ".join(said for _, said in of.values()),
+                    confidence=min(sure, default=None),
+                    looked_up={name: said for name, (_, said) in of.items()},
                 )
-            ]
-        return [
-            CoverageEntry(
-                source=SOURCE,
-                kind="geocode",
-                checked=False,
-                reason=self.reason or f"no match for {self.query!r}",
             )
-        ]
+    return CoverageManifest(entries=entries)
 
 
 def user_agent(env: dict[str, str] | None = None) -> str | None:
@@ -191,7 +224,16 @@ def geocode(
     The contact string is asked for only when a request would be made. A recorded answer
     replays without one, as a keyless adapter's does (`cache.peek`): kc-say's cassette
     holds its two places, and CI has no contact string by design (M28).
+
+    What came of it is kept on the budget, for the plan to say. A caller that goes on to use one
+    of the places adds `coverage(its name)`.
     """
+    found = _looked_up(query, ctx, limit, viewbox)
+    ctx.budget.looked_up.append(found.coverage())
+    return found
+
+
+def _looked_up(query: str, ctx: Lookups, limit: int, viewbox: tuple[float, ...] | None) -> Geocoded:
     args = geocode_args(query, limit=limit, viewbox=viewbox)
     contact = user_agent()
     if contact is None and peek(ctx.cache, "nominatim.search", args, STATIC_DAY) is None:
@@ -273,7 +315,9 @@ __all__ = [
     "Place",
     "geocode",
     "geocode_args",
+    "lookups_in",
     "parse_places",
     "to_latlon",
     "user_agent",
+    "with_lookups",
 ]

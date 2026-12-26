@@ -343,7 +343,9 @@ def _standing(
     return {k: v for k, v in out.items() if v not in ([], {})}
 
 
-def read_line(path: Path) -> tuple[Route, PlanRequest | None, list[LooseStretch]]:
+def read_line(
+    path: Path, budget: Budget | None = None
+) -> tuple[Route, PlanRequest | None, list[LooseStretch]]:
     """A line to improve: a GPX, or a stored `plan.json` with the request behind it and where a
     chosen stretch jumps to its line.
 
@@ -352,7 +354,10 @@ def read_line(path: Path) -> tuple[Route, PlanRequest | None, list[LooseStretch]
 
     A line a router drew comes back with the ways it was drawn on, which the file leaves out.
     Without them it is one a runner supplied, whose hard flags are asked about (ADR 0096).
+
+    What a stored plan looked up by name goes on `budget`, for the plan made of it to say too.
     """
+    from longrun.core.data.geocode import lookups_in
     from longrun.core.geo.gpx import GpxError, gpx_read
     from longrun.core.models.plan import Plan
     from longrun.core.plan.ways import with_way_ids
@@ -366,6 +371,8 @@ def read_line(path: Path) -> tuple[Route, PlanRequest | None, list[LooseStretch]
         plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise BadRequest(f"{path} is not a stored plan: {exc}") from exc
+    if budget is not None:
+        budget.looked_up += lookups_in(plan.coverage)
     return with_way_ids(plan).route, plan.request, plan.loose
 
 

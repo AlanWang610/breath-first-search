@@ -378,9 +378,9 @@ piece of open space.
 |---|---|---|
 | ODbL for OSM, the LTS table and graphs | met | README "Licensing"; first line of every sheet's attribution |
 | Overture by theme, recorded | met | SF's sheet names each theme's licence |
-| Public domain sources, Meta/WRI, AirNow, USGS, Nominatim | met | `core/export/attribution.py`; one line per source used. Every source a scorer can record has a row, which `test_verify_export.py` reads off the code; place notes and the pacing model had none |
+| Public domain sources, Meta/WRI, AirNow, USGS, Nominatim | met | `core/export/attribution.py`; one line per source used. Every source a scorer can record has a row, which `test_verify_export.py` reads off the code; place notes and the pacing model had none. A plan given places by name says once what the geocoder took each for and credits it, from every surface and through every edit; until 26 December none did (ADR 0135) |
 | PurpleAir key per user | met | read from the environment only |
-| GTFS recorded per feed | met | ADR 0066 |
+| GTFS recorded per feed | met | all 48 feeds, each agency's page read (ADR 0066, ADR 0135): 35 name their terms and 13 say none were found, with the day and where. Sheets, GPX, TCX and the page print them with the credit they ask for. The database holds them once `longrun region-terms` or a build has run |
 | Strava and Garmin exports stay local | met | 3.7 |
 | README says which outputs are ODbL, and where credit is shown | met | README; API `/attribution`; the page's panel |
 

@@ -36,6 +36,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from longrun.core.data.geocode import with_lookups
 from longrun.core.geo.dem import sample_elevation
 from longrun.core.geo.gpx import haversine_m, off_line_m
 from longrun.core.geo.segments import locked_segment_ids
@@ -2424,7 +2425,7 @@ def _finish(
         scored,
         request,
         profile=pad.profile,
-        coverage=pad.coverage,
+        coverage=with_lookups(pad.coverage, ctx.budget.looked_up),
         manifest=manifest,
         plan_id=pad.plan_id,
         cues=cues,

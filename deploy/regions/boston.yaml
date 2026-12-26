@@ -62,24 +62,54 @@ gtfs:
   massport:  # Massport's Logan Express and airport shuttles
     path: ../../data/gtfs/boston/massport.zip
     url: https://data.trilliumtransit.com/gtfs/massport-ma-us/massport-ma-us.zip
+    # Read 2026-12-26 in the Internet Archive's copy of 2023-05-12: the live address gives a program
+    # a web page. A revocable licence to use the data and show it to end users in a product; it may
+    # not be sold or handed on alone. A licensee must "stipulate that the Content is supplied by
+    # Massport and is protected by copyright and owned by Massport", which is the credit below.
+    licence: Massport Basic Data Feed License Agreement
     licence_url: http://www.massport.com/media/1651/massportdatalicenseagreement.pdf
+    attribution: Schedule data supplied by Massport, protected by copyright and owned by Massport
   # The four regional authorities and the shuttle whose buses the wider box holds. None states a
-  # licence, in its feed or in the Mobility Database.
+  # licence in its feed or in the Mobility Database. The authorities' files are MassDOT's to license:
+  # the agreement on mass.gov, read on 2026-12-26, says in 1.1 that "MassDOT" includes the regional
+  # transit authorities, and in 1.2 that its data is what the developers page links. Its 3.1 and 4.1
+  # are the MBTA's above. `redistribution` stays out of each: a person grants it (ADR 0066).
   metrowest-rta:  # Framingham, Natick, Ashland, Hopkinton, Marlborough
     path: ../../data/gtfs/boston/metrowest-rta.zip
     url: https://vc.mwrta.com/gtfs/google_transit.zip
+    # mass.gov/lists/mbta-and-transit-data-for-developers links this file.
+    licence: MassDOT Developers License Agreement
+    licence_url: https://www.mass.gov/doc/developers-license-agreement-11132009/download
+    attribution: Schedule data provided by MassDOT
   brockton-area:  # Stoughton, Avon, Rockland and to Ashmont
     path: ../../data/gtfs/boston/brockton-area.zip
     url: https://data.trilliumtransit.com/gtfs/brockton-ma-us/brockton-ma-us.zip
+    # The same page links this file.
+    licence: MassDOT Developers License Agreement
+    licence_url: https://www.mass.gov/doc/developers-license-agreement-11132009/download
+    attribution: Schedule data provided by MassDOT
   cape-ann:  # Beverly, and on Saturdays the malls at Danvers and Peabody
     path: ../../data/gtfs/boston/cape-ann.zip
     url: https://data.trilliumtransit.com/gtfs/capeann-ma-us/capeann-ma-us.zip
+    # The same page links the Cape Ann authority's other address for its data
+    # (rtaalerts.com/gtfs/cata).
+    licence: MassDOT Developers License Agreement
+    licence_url: https://www.mass.gov/doc/developers-license-agreement-11132009/download
+    attribution: Schedule data provided by MassDOT
   montachusett:  # shuttles to Littleton, Concord and Boston
     path: ../../data/gtfs/boston/montachusett.zip
     url: https://data.trilliumtransit.com/gtfs/montachusett-ma-us/montachusett-ma-us.zip
+    # The same page links this file, and mrta.us/disclaimer sends a reader of its feeds to the
+    # agreement.
+    licence: MassDOT Developers License Agreement
+    licence_url: https://www.mass.gov/doc/developers-license-agreement-11132009/download
+    attribution: Schedule data provided by MassDOT
   middlesex3:  # one commuter shuttle, four trips a day
     path: ../../data/gtfs/boston/middlesex3.zip
     url: https://data.trilliumtransit.com/gtfs/middlesex-ma-us/middlesex-ma-us.zip
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at middlesex3.com,
+      middlesex3tma.com and in the Mobility Database (mdb-442)
 
 # Left out, from the Mobility Database catalog of 2026-12-25, each file read (ADR 0122):
 #   - Lowell RTA (mdb-444), 632 stops in the box: its file ended on 2026-11-14 and the catalog calls

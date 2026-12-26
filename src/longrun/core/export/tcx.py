@@ -117,6 +117,7 @@ def tcx_course(
     utc_offset_hours: float | None = None,
     name: str | None = None,
     max_course_points: int = DEVICE_COURSE_POINT_MAX,
+    credit: str | None = None,
 ) -> tuple[str, list[str]]:
     """The TCX document, and the notes saying what degraded or was dropped.
 
@@ -153,6 +154,10 @@ def tcx_course(
         if point.ele_m is not None:
             ET.SubElement(trackpoint, f"{{{_NS}}}AltitudeMeters").text = f"{point.ele_m:.1f}"
         ET.SubElement(trackpoint, f"{{{_NS}}}DistanceMeters").text = f"{point.cum_dist_m:.1f}"
+
+    if credit:
+        # After the track and before the points, by the schema's sequence.
+        ET.SubElement(course, f"{{{_NS}}}Notes").text = credit
 
     degraded: dict[str, int] = {}
     seen: dict[CourseKind, int] = {}

@@ -9,7 +9,9 @@ agent's tools. Each of the promises was once kept by some of these doors and not
 * a flag whose source did not answer this time stays (ADR 0092);
 * a line that is less checked than the one before it says so, and is no better for it (ADR 0090);
 * a stretch that may be on a way closed to runners or on the one beside it is said, and never
-  passes (ADR 0096).
+  passes (ADR 0096);
+* a place looked up by name is said to have been, with what it was taken for, and the geocoder is
+  credited (ADR 0135).
 
 A new door goes in the table here.
 """
@@ -579,3 +581,117 @@ def test_the_lines_past_a_stretch_are_scored_in_one_context_with_a_clock_each(
     OFFERS["tool: plan_alternatives"](house)
     assert len(under) >= 2 and all(budget is under[0][0] for budget, _ in under)
     assert max(ran for _, ran in under) < 1_000, "one line used up the next one's time"
+
+
+# --- places by name (ADR 0135) ---------------------------------------------------------
+
+#: What the geocoder has, by name: a place's title and where it is.
+PLACES = {
+    "the start": [("The Start, San Francisco", ENDS[0])],
+    "the finish": [
+        ("The Finish, Ohio", LatLon(lat=40.0, lon=-83.0)),
+        ("The Finish, San Francisco", ENDS[1]),
+    ],
+    "the middle": [("The Middle, San Francisco", LatLon(lat=LAT, lon=LON + 10 * STEP))],
+}
+FOUND = (
+    "'The Start' is The Start, San Francisco; "
+    "'The Finish' is The Finish, San Francisco, chosen from 2 matches"
+)
+
+
+@pytest.fixture
+def geocoder(monkeypatch: pytest.MonkeyPatch) -> None:
+    def answered(args: Any, contact: str) -> list[dict[str, Any]]:
+        return [
+            {"display_name": name, "lat": str(at.lat), "lon": str(at.lon)}
+            for name, at in PLACES.get(args["q"], [])
+        ]
+
+    monkeypatch.setenv("LONGRUN_NOMINATIM_USER_AGENT", "a test")
+    monkeypatch.setattr("longrun.core.data.geocode._get", answered)
+
+
+def _looked_up(plan: Plan) -> list[tuple[bool, str | None]]:
+    from longrun.core.data.geocode import lookups_in
+
+    return [(entry.checked, entry.reason) for entry in lookups_in(plan.coverage)]
+
+
+def _made_by_name(house: House, door: str) -> Plan:
+    out = house.root / "new"
+    quarry = "Nowhere Quarry"
+    asked = {"date": DAY, "avoid_names": [quarry], "rounds": 0}
+    if door == "page":
+        name = house.post("/api/plans", {"start": "The Start", "end": "The Finish", **asked})
+        return Plan.model_validate(house.client.get(f"/api/plans/{name}").json())
+    if door == "tool":
+        house.tool("plan", start="The Start", end="The Finish", out_dir=str(out), **asked)
+    else:
+        house.shell("plan", "--from", "The Start", "--to", "The Finish", "--date", DAY,
+                    "--avoid-name", quarry, "--rounds", "0", "--out", str(out))  # fmt: skip
+    return Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("door", ["shell", "page", "tool"])
+def test_a_plan_says_once_what_it_looked_up_by_name(
+    house: House, geocoder: None, door: str
+) -> None:
+    """Three names were three calls to the geocoder, and neither it nor its licence was listed."""
+    from longrun.core.export.sheet_html import render_html
+    from longrun.core.export.sheet_md import render_markdown
+
+    plan = _made_by_name(house, door)
+    assert _looked_up(plan) == [(True, FOUND), (False, "no match for 'Nowhere Quarry'")]
+    for sheet in (render_markdown(plan), render_html(plan)):
+        assert sheet.count("Geocoding: Nominatim / OpenStreetMap contributors") == 1
+
+
+def test_a_plan_between_coordinates_does_not_say_it_asked(house: House, geocoder: None) -> None:
+    assert _looked_up(MAKES["shell: plan"](house)) == []
+
+
+def _names_kept(house: House) -> None:
+    """The stored plan, as one whose start and finish were given by name."""
+    from longrun.core.plan.edits import told_of
+
+    said = dict(zip(("The Start", "The Finish"), FOUND.split("; "), strict=True))
+    entry = CoverageEntry(source="nominatim", kind="geocode", checked=True, looked_up=said)
+    house.path.write_text(told_of(house.plan(), [entry]).model_dump_json(), encoding="utf-8")
+
+
+@pytest.mark.parametrize("door", [*REDRAWS, *RESCORES])
+def test_a_plan_changed_goes_on_saying_what_was_looked_up(house: House, door: str) -> None:
+    _names_kept(house)
+    (REDRAWS | RESCORES)[door](house)
+    assert _looked_up(house.plan()) == [(True, FOUND)]
+
+
+def test_a_stored_plan_improved_again_goes_on_saying_it_too(house: House) -> None:
+    _names_kept(house)
+    out = house.root / "new"
+    house.shell("repair", str(house.path), "--rounds", "0", "--out", str(out / "shell"))
+    house.tool("repair", gpx_path=str(house.path), date=DAY, rounds=0, out_dir=str(out / "tool"))
+    for door in ("shell", "tool"):
+        made = (out / door / "plan.json").read_text(encoding="utf-8")
+        assert _looked_up(Plan.model_validate_json(made)) == [(True, FOUND)], door
+
+
+def test_a_via_and_an_avoid_named_in_a_change_are_added_to_it(house: House, geocoder: None) -> None:
+    _names_kept(house)
+    house.tool("edit_plan", plan_path=str(house.path), operation="via", place="The Middle")
+    named = f"{FOUND}; 'The Middle' is The Middle, San Francisco"
+    assert _looked_up(house.plan()) == [(True, named)]
+    # An avoid that cannot be kept fails the change, so one the plan has already is redrawn.
+    plan = house.plan()
+    asked = plan.request.model_copy(update={"avoid_names": ["Main Street", "Nowhere Quarry"]})
+    house.path.write_text(plan.model_copy(update={"request": asked}).model_dump_json())
+    REDRAWS["shell: edit reroute"](house)
+    REDRAWS["page: reroute"](house)
+    assert _looked_up(house.plan()) == [(True, named), (False, "no match for 'Nowhere Quarry'")]
+
+
+def test_the_geocode_tool_says_whose_answer_it_is(house: House, geocoder: None) -> None:
+    answer = house.tool("geocode", query="The Finish")
+    assert len(answer["places"]) == 2
+    assert answer["attribution"].startswith("Geocoding: Nominatim / OpenStreetMap contributors")

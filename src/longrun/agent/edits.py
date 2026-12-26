@@ -155,7 +155,7 @@ def reroute(
     failed to honour is reported and drawn without, as the plan itself was.
     """
     from longrun.core.plan.avoided import said_of_drawing
-    from longrun.core.plan.edits import carrier, keep_locks, redraw
+    from longrun.core.plan.edits import carrier, keep_locks, redraw, told_of
     from longrun.core.routing.avoid import not_honoured
     from longrun.core.routing.custom_model import drawn_again
     from longrun.core.routing.hills import CheckedHills
@@ -195,7 +195,7 @@ def reroute(
         report(f"drawn with {settled.text}")
         stored = _drawn_by(stored, settled)
     was_km = stored.route.length_m / 1000
-    stored = keep_locks(stored, pad, line)
+    stored = told_of(keep_locks(stored, pad, line), budget.looked_up)
     for text in [*pad.policy.notes, *said_of_drawing(pad.policy)]:
         report(text)
     report(f"redrew {was_km:.2f} -> {line.length_m / 1000:.2f} km")

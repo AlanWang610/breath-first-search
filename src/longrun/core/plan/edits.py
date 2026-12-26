@@ -38,6 +38,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from datetime import date as date_type
 
     from longrun.core.models.context import ScorerContext
+    from longrun.core.models.coverage import CoverageEntry
     from longrun.core.models.plan import Plan
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.routing.base import CostingModel, Router
@@ -751,6 +752,14 @@ def carrier(plan: Plan, ctx: ScorerContext | None = None) -> Scratchpad:
         profile=plan.profile,
         policy=policy,
     )
+
+
+def told_of(plan: Plan, lookups: Sequence[CoverageEntry]) -> Plan:
+    """`plan` with the places looked up to change it among those it says it looked up, for the
+    re-score to carry on."""
+    from longrun.core.data.geocode import with_lookups
+
+    return plan.model_copy(update={"coverage": with_lookups(plan.coverage, lookups)})
 
 
 def avoid_areas(pad: Scratchpad) -> list[dict[str, Any]]:

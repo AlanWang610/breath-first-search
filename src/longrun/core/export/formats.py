@@ -13,6 +13,7 @@ import zipfile
 from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from itertools import pairwise
 from math import inf
 from typing import TYPE_CHECKING, Literal, get_args
@@ -101,12 +102,17 @@ def export_plan(
         return _exported(plan, fmt, render_html(plan).encode("utf-8"))
     if fmt == "gpx":
         from longrun.core.export.attribution import credits
+        from longrun.core.export.departures import feed_credits
         from longrun.core.geo.gpx import gpx_string
 
         # The GPX keeps each waypoint's TRUE position; the course formats put a point on the
         # line. `core/export/course.py` says why.
         places = gpx_waypoints(plan, markers=markers)
-        text = gpx_string(plan.route, places, copyright=credits(plan))
+        # A bailout's departures go in its description, and what their feeds' terms ask for with
+        # them. Not in `<copyright>`, which names one licence, and theirs is not the map's.
+        text = gpx_string(
+            plan.route, places, copyright=credits(plan), description="\n".join(feed_credits(plan))
+        )
         notes = []
         if not plan.cues.checked or plan.cues.cues:
             notes.append("note: a GPX carries no turns; the FIT, the TCX and the sheet do")
@@ -273,10 +279,14 @@ def _moved[Along: (PlanWaypoint, Cue)](item: Along, start_m: float) -> Along:
 
 
 def _course(plan: Plan, fmt: ExportFormat, stretch: _Stretch, limit: int) -> Exported:
+    from longrun.core.export.departures import feed_credits
     from longrun.core.export.fit import fit_course
     from longrun.core.export.tcx import tcx_course
 
-    write = fit_course if fmt == "fit" else tcx_course
+    # A TCX point's notes carry its departures, so the course's own carry the feeds' credits.
+    write = (
+        fit_course if fmt == "fit" else partial(tcx_course, credit="\n".join(feed_credits(plan)))
+    )
     written, notes = write(
         stretch.route,
         stretch.waypoints,

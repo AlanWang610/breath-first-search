@@ -100,7 +100,9 @@ def feed_credits(plan: Plan) -> list[str]:
     """One credit per feed a board was read from: what its licence requires, and the terms.
 
     Separate from the scope 14 table's `gtfs` row, which can only say "per agency": the
-    terms are per feed, and MassDOT's require the credit to be printed.
+    terms are per feed, and MassDOT's require the credit to be printed. A feed whose agency
+    publishes none says so in its `licence`; only one nobody has looked for is "not recorded"
+    (ADR 0135).
     """
     seen: dict[str, DepartureBoard] = {}
     for result in plan.results:
@@ -110,8 +112,11 @@ def feed_credits(plan: Plan) -> list[str]:
     lines: list[str] = []
     for vintage in sorted(seen):
         board = seen[vintage]
-        credit = f"{board.attribution}; " if board.attribution else ""
-        lines.append(f"Transit schedule {vintage}: {credit}{board.licence or 'terms not recorded'}")
+        credit = board.attribution or ""
+        if credit:  # a notice of whole sentences has its own full stop
+            credit += " " if credit.endswith(".") else "; "
+        link = f"terms at {board.licence_url}" if board.licence_url else "terms not recorded"
+        lines.append(f"Transit schedule {vintage}: {credit}{board.licence or link}")
     return lines
 
 
