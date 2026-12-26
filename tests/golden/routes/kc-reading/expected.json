@@ -495,17 +495,17 @@
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
       "No recorded effort to compare against 3 km; projected times are a guess.",
-      "ETAs include 40 s standing, from 3 signal(s) and gate(s) on the line, at an assumed 20 s a signal (a 90 s cycle) and 10 s a gate."
+      "ETAs include 30 s standing, from 2 signal(s) and gate(s) on the line, at an assumed 20 s a signal (a 90 s cycle) and 10 s a gate."
     ],
     "pacing_provenance": "population",
     "rounds": null,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "97991bae76133aa13deb4f9708b7793eaf220cde13ad55bb0b0f7206729278db",
+  "measurements_sha256": "2c03dc86f8f9ec3713da3f78b7b7dd640cfbc9478e64183087ee3d20496ff906",
   "pacing": {
-    "duration_s": 1170.3,
-    "finish": "2026-12-05T08:19:30"
+    "duration_s": 1160.3,
+    "finish": "2026-12-05T08:19:20"
   },
   "residual_flags": [
     {
@@ -759,8 +759,8 @@
       "summary": {
         "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 9.881,
-        "mean_wbgt_c": 9.535,
+        "max_wbgt_c": 9.875,
+        "mean_wbgt_c": 9.533,
         "segments_above_soft": 0,
         "soft_threshold_c": 26.0
       },
@@ -820,7 +820,7 @@
       "mean_confidence": 1.0,
       "measured_segments": 55,
       "summary": {
-        "max_temp_c": 9.623,
+        "max_temp_c": 9.621,
         "min_temp_c": 9.444,
         "providers": "nws:2",
         "sites": 2,
@@ -843,7 +843,7 @@
         "carry_capacity_ml": 500.0,
         "max_dry_gap_min": 10.502,
         "max_food_gap_min": 5.88,
-        "max_toilet_gap_min": 19.505,
+        "max_toilet_gap_min": 19.339,
         "refills_needed": 0,
         "services_with_unreadable_hours": 0,
         "suggested_carry_ml": 105.022,
@@ -946,10 +946,10 @@
       "mean_confidence": 1.0,
       "measured_segments": 55,
       "summary": {
-        "gates": 2,
-        "signals": 2,
-        "stops": 4,
-        "stops_per_km": 1.252,
+        "gates": 1,
+        "signals": 1,
+        "stops": 2,
+        "stops_per_km": 0.626,
         "stops_tolerance": 3.0
       },
       "waypoints": {},
@@ -963,9 +963,9 @@
       "mean_confidence": 0.5,
       "measured_segments": 55,
       "summary": {
-        "energy_j_m2": 38596.564,
+        "energy_j_m2": 38142.926,
         "mean_sky_view_factor": 0.996,
-        "peak_irradiance_w_m2": 45.543,
+        "peak_irradiance_w_m2": 45.32,
         "raycast_rung": "full",
         "shaded_fraction": 0.0,
         "surface": "shade measured from dem; buildings and canopy unavailable",
