@@ -7,6 +7,7 @@ pretending to topological correctness.
 
 from __future__ import annotations
 
+import re
 import warnings
 from types import SimpleNamespace
 from typing import Any
@@ -324,12 +325,50 @@ def test_a_line_a_router_drew_is_not_looked_at_and_a_gap_is_check_3s() -> None:
     assert _through(_metres((0, 0), (392, 0)), *CROSSED) == []
 
 
-def test_with_no_map_of_the_buildings_nothing_is_said() -> None:
-    line = _metres(*((x, 0) for x in range(0, 392, 25)))
+def test_the_line_to_either_side_of_a_gap_is_looked_at() -> None:
+    """One step of 128 m in it, and all of the stretch before that went unsaid."""
+    line = _metres(*((x, 0) for x in [*range(0, 176, 25), 303, 325, 350, 375, 392]))
+    assert check_3_no_gaps(line).status == "failed"
+    [said] = _through(line, *CROSSED)
+    [alone] = _through(_metres(*((x, 0) for x in range(0, 176, 25))), *CROSSED)
+    before, after = (int(re.findall(r"for (\d+) m", text)[0]) for text in (alone, said))
+    assert "at km 0.0" in said and "at km 0.0" in alone
+    assert before <= after < 200, "and nothing of the gap, which check 3 fails on"
 
-    class _NoBuildings(_Layers):
+
+def test_with_no_map_to_look_at_it_is_said_that_nobody_looked() -> None:
+    """Silence reads as "through none"."""
+    line = _metres(*((x, 0) for x in range(0, 392, 25)))
+    town = _town(*CROSSED).layers.ways
+
+    class _NoBuildings(_Built):
         def polygons_intersecting(self, corridor: Any, layer: str) -> gpd.GeoDataFrame:
             raise LayerNotFound(layer)
 
-    assert through_buildings(line, _NoBuildings(_town(*CROSSED).layers.ways)) == []
+    class _NoWays(_Built):
+        def ways_in_corridor(self, corridor: Any) -> gpd.GeoDataFrame:
+            raise LayerNotFound("ways")
+
+    [said] = through_buildings(line, _NoBuildings(town))
+    assert "was not looked at everywhere: there is no map of the buildings here" in said
+    [said] = through_buildings(line, _NoWays(town))
+    assert "no map of the ways here" in said
+    along = _town([(0.0, 0.0), (400.0, 0.0)]).layers.ways
+    assert through_buildings(line, _NoBuildings(along)) == [], "a way runs along all of it"
+
+
+def test_what_was_found_before_the_map_ran_out_is_still_said() -> None:
+    line = _metres(*((x, 0) for x in [*range(0, 176, 25), 303, 325, 350, 375, 392]))
+
+    class _HalfAMap(_Built):
+        asked = 0
+
+        def polygons_intersecting(self, corridor: Any, layer: str) -> gpd.GeoDataFrame:
+            self.asked += 1
+            if self.asked > 1:
+                raise LayerNotFound(layer)
+            return super().polygons_intersecting(corridor, layer)
+
+    found, unseen = through_buildings(line, _HalfAMap(_town(*CROSSED).layers.ways))
+    assert "goes through buildings for " in found and "was not looked at everywhere" in unseen
     assert through_buildings(line, None) == []
