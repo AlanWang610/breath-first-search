@@ -24,7 +24,7 @@ test("a click on a segment selects that stretch, in metres", async ({ app }) => 
   const chosen = plan.segments[9];
   await app.selectSegment(9);
 
-  const panel = app.page.locator("section.panel p.small").first();
+  const panel = app.page.locator("section.edit-panel p.small").first();
   await expect(panel).toContainText(chosen.id);
   // The same arithmetic `segmentRange` does and `App.tsx` prints.
   const startKm = (chosen.cum_start_m / 1000).toFixed(2);

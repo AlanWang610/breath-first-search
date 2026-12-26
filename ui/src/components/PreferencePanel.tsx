@@ -206,7 +206,7 @@ function AxisRow({
   );
 }
 
-function Control({
+export function Control({
   part,
   value,
   onChange,

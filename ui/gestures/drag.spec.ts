@@ -6,6 +6,7 @@
  * which follows it on a routed plan is not sent for this one.
  */
 import { expect, test } from "./harness";
+import { seedArriveBy } from "./seed";
 
 test("dragging the line adds a via where it was let go, and does not move the map", async ({ app }) => {
   await app.open();
@@ -87,6 +88,18 @@ test("on a routed plan the re-route follows the via, and the switch stops it", a
   expect(sent).toEqual(["reroute"]);
 });
 
+test("the slider says which hours would break a limit, before one is used", async ({ app }) => {
+  seedArriveBy(app.planId, "09:00");
+  await app.open();
+  const said = app.page.locator(".start-slider > p.bad");
+  await expect(said).toHaveCount(0);
+  const slider = app.page.getByRole("slider", { name: "Start time" });
+  await slider.focus();
+  await slider.press("End");
+  await expect(said).toHaveText("Finishes 88 min after 09:00, when you have to be done.");
+  await expect(slider).toHaveAttribute("aria-valuetext", /10:00\. Finishes 88 min after/);
+});
+
 test("the slider shows what an hour would mean, and using it moves the plan's start", async ({ app }) => {
   await app.open();
   const before = await app.stored();
@@ -122,7 +135,7 @@ test("a stretch can be chosen and locked with the keyboard alone", async ({ app 
   await strip.press("Shift+PageUp");
   await strip.press("Shift+ArrowRight");
   await expect(strip).toHaveAttribute("aria-valuetext", /km\. ETA \d\d:\d\d, Elevation/);
-  await expect(app.page.locator("section.panel p.small").first()).toContainText(/s\d{5} to s\d{5} · 0\.20–0\.42 km/);
+  await expect(app.page.locator("section.edit-panel p.small").first()).toContainText(/s\d{5} to s\d{5} · 0\.20–0\.42 km/);
 
   const lock = app.page.getByRole("button", { name: "Lock", exact: true });
   await lock.focus();
@@ -197,7 +210,7 @@ test.describe("on a phone", () => {
     await marker.scrollIntoViewIfNeeded();
     const pin = (await marker.boundingBox())!;
     await page.touchscreen.tap(pin.x + pin.width / 2, pin.y + pin.height + 1);
-    await expect(page.locator("section.panel p.small").first()).toContainText(/s\d{5} · /);
+    await expect(page.locator("section.edit-panel p.small").first()).toContainText(/s\d{5} · /);
   });
 
   test("holding the line bends it, and moving at once pans instead", async ({ app }) => {

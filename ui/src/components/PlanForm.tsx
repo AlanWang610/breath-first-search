@@ -7,10 +7,13 @@
  * shows the refusal as written (`lib/request`).
  */
 import { useState } from "react";
+import type { AxisTable, Profile } from "../api";
+import { overridesOf } from "../lib/profile";
 import { today, type RequestForm } from "../lib/request";
 import { effectiveChoice, vectorOptions, type VectorChoice } from "../lib/vector";
+import { RunPreferences, type Drafts } from "./RunPreferences";
 
-type Fields = Omit<RequestForm, "vector">;
+type Fields = Omit<RequestForm, "vector" | "overrides">;
 
 /** Nothing about where: a region is what the machine has built, not a place this page knows. */
 const first = (): Fields => ({
@@ -32,10 +35,12 @@ const first = (): Fields => ({
 });
 
 export function PlanForm({
+  profile,
   savedFit,
   busy,
   onPlan,
 }: {
+  profile: Profile | null;
   savedFit: boolean;
   busy: boolean;
   onPlan: (form: RequestForm) => void;
@@ -45,6 +50,11 @@ export function PlanForm({
   // form renders (lib/vector.ts).
   const [vectorPick, setVectorPick] = useState<VectorChoice | null>(null);
   const vector = effectiveChoice(vectorPick, savedFit);
+  const [run, setRun] = useState<{ table: AxisTable | null; drafts: Drafts }>({ table: null, drafts: {} });
+  const asked =
+    run.table && profile
+      ? overridesOf(run.table.axes, profile, run.drafts)
+      : { overrides: {}, problems: [] };
   const set = <K extends keyof Fields>(key: K, value: Fields[K]) =>
     setFields((current) => ({ ...current, [key]: value }));
 
@@ -54,7 +64,7 @@ export function PlanForm({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          onPlan({ ...fields, vector });
+          if (asked.problems.length === 0) onPlan({ ...fields, overrides: asked.overrides, vector });
         }}
       >
         <label>
@@ -154,6 +164,13 @@ export function PlanForm({
             <input value={fields.totalTime} placeholder="5:30" onChange={(e) => set("totalTime", e.target.value)} />
           </label>
         </details>
+        {profile && (
+          <RunPreferences
+            profile={profile}
+            drafts={run.drafts}
+            onDrafts={(table, drafts) => setRun({ table, drafts })}
+          />
+        )}
         <fieldset className="vector" role="radiogroup" aria-label="Draw with">
           <legend>Draw with</legend>
           {vectorOptions(savedFit).map((option) => (

@@ -268,7 +268,7 @@ export class App {
     const id = await this.segmentId(index);
     const pixel = await this.pixelOnRoute(this.midOf(index));
     await this.page.mouse.click(pixel.x, pixel.y);
-    await expect(this.page.locator("section.panel p.small").first()).toContainText(id);
+    await expect(this.page.locator("section.edit-panel p.small").first()).toContainText(id);
     return id;
   }
 
