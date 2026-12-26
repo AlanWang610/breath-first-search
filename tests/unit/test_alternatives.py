@@ -724,3 +724,41 @@ def test_a_backwards_stretch_and_an_unreadable_hour_are_refused(served: Any) -> 
     assert client.post("/api/plans/p1/alternatives", json=body).status_code == 422
     assert client.post("/api/plans/p1/start", json={"at": "teatime"}).status_code == 422
     assert json.loads(client.get("/api/plans/p1").text)["id"]
+
+
+def test_a_longer_way_with_the_same_flags_is_not_called_better(
+    stored: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Metres near the finish make every flag before them weigh less, and that is nothing a runner
+    would choose the way for (ADR 0128)."""
+
+    def hostile(route: Any, segments: Any, *_: Any, **__: Any) -> ScorerResult:
+        flag = Flag(
+            scorer="segment_hostility",
+            segment_id=[s for s in segments if s.cum_end_m <= 1500][-1].id,
+            kind=FlagKind.HARD,
+            tier=Tier.SAFETY,
+            severity=0.5,
+            reason_code="lts_4",
+        )
+        read = [SegmentMeasurement(segment_id=s.id, values={"lts": 4}) for s in segments]
+        return ScorerResult(name="segment_hostility", flags=[flag], measurements=read)
+
+    real = registry.load_scorer
+    path = registry.SCORERS["segment_hostility"]
+    monkeypatch.setattr(registry, "load_scorer", lambda p: hostile if p == path else real(p))
+    heavier: list[bool] = []
+    alternatives = importlib.import_module("longrun.core.plan.alternatives")
+    judged = alternatives.scores_better
+
+    def spied(way: Any, line: Any) -> bool:
+        heavier.append(way.tier_key() < line.tier_key())
+        return judged(way, line)
+
+    monkeypatch.setattr(alternatives, "scores_better", spied)
+    lines = propose(stored, 1500.0, 1700.0, _Parallels(), k=1)  # type: ignore[arg-type]
+    found = score_alternatives(stored, 1500.0, 1700.0, lines, _timed(tmp_path, Budget(), Budget()))
+
+    (option,) = found.options
+    assert option.length_delta_m > 0 and heavier == [True], "or this test is about nothing"
+    assert not option.better and option.verdict == "scores no better"

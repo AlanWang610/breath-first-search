@@ -195,11 +195,20 @@ class ScoreDelta(BaseModel):
 TOO_SMALL_TO_SAY = 0.005
 
 
+def worth_saying(deltas: Iterable[ScoreDelta]) -> list[ScoreDelta]:
+    """The changes a sheet has words for. Without any, "no scorer differs"."""
+    return [d for d in deltas if d.hard or d.soft or abs(d.severity) >= TOO_SMALL_TO_SAY]
+
+
 def delta_lines(deltas: Iterable[ScoreDelta]) -> list[str]:
     """Each change in words. A scorer that moved in two tiers says which each is."""
-    said = [d for d in deltas if d.hard or d.soft or abs(d.severity) >= TOO_SMALL_TO_SAY]
+    said = worth_saying(deltas)
     names = [d.scorer for d in said]
     return [d.line(tiers=names.count(d.scorer) > 1) for d in said]
+
+
+#: Ground under hard flags that is said where the count of them is the same.
+HARD_GROUND_SAID_M = 50.0
 
 
 class Alternative(BaseModel):
@@ -220,6 +229,9 @@ class Alternative(BaseModel):
     #: Metres longer (or shorter) than the line that was kept.
     length_delta_m: float = 0.0
     score_deltas: list[ScoreDelta] = Field(default_factory=list)
+    #: Metres under a hard flag more (or less) than on the line kept. A flag is one, be it about
+    #: 200 m of a dangerous road or 30, so the counts can be equal and the lines not (ADR 0128).
+    hard_ground_delta_m: float = 0.0
     #: Scorers that did not measure both lines, so `score_deltas` says nothing about them.
     not_compared: list[str] = Field(default_factory=list)
     #: Why it was left although it may be the safer line. `length`: it scored better, and adds
@@ -235,7 +247,12 @@ class Alternative(BaseModel):
         """What the scorers said of it against the line kept, on one line."""
         if self.aside == "target":
             return "not scored, because it takes the run off the distance asked for"
-        said = "; ".join(delta_lines(self.score_deltas))
+        lines = delta_lines(self.score_deltas)
+        # Where the count of hard flags moved, it says this already.
+        moved = any(delta.hard for delta in self.score_deltas)
+        if not moved and abs(self.hard_ground_delta_m) > HARD_GROUND_SAID_M:
+            lines.insert(0, f"{self.hard_ground_delta_m:+.0f} m of hard-flagged ground")
+        said = "; ".join(lines)
         if not self.not_compared:
             return said or "no scorer differs"
         missing = f"not scored on both lines: {', '.join(self.not_compared)}"

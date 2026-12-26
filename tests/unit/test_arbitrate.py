@@ -10,14 +10,18 @@ import pytest
 
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.geometry import Route, RoutePoint
-from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
+from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.plan.arbitrate import (
     TRADEOFF_MARGIN,
+    Candidate,
     arbitrate,
     compare,
     rank_flags,
     residual_flags,
+    same_flags,
     score_candidate,
+    scores_better,
+    spared_m,
 )
 from longrun.core.plan.weighting import (
     FLAT_BY_DEFAULT,
@@ -441,3 +445,70 @@ def test_arbitrating_nothing_chooses_nothing() -> None:
     outcome = arbitrate([], segment_id="s00000")
     assert outcome.winner is None
     assert not outcome.close
+
+
+# --- what a longer line does to every flag before it (ADR 0128) ---
+
+
+def _line(length_m: float, *flags: Flag) -> Candidate:
+    """These flags, on these segments, on a run that goes on to `length_m`."""
+    by_scorer: dict[str, list[Flag]] = {}
+    for flag in flags:
+        by_scorer.setdefault(flag.scorer, []).append(flag)
+    results = [
+        ScorerResult(
+            name=name,
+            flags=by_scorer.get(name, []),
+            measurements=[SegmentMeasurement(segment_id=SEGMENTS[0].id, values={"seen": 1})],
+        )
+        for name in ("segment_hostility", "crossings", "stop_density", "resupply_schedule")
+    ]
+    return score_candidate("x", results, SEGMENTS, length_m)
+
+
+def test_metres_alone_make_no_line_better() -> None:
+    hostile = _flag("segment_hostility", SEGMENTS[-2].id, Tier.SAFETY, FlagKind.HARD)
+    line, way = _line(TOTAL_M, hostile), _line(TOTAL_M + 300, hostile)
+    assert way.tier_key() < line.tier_key(), "or this test is about nothing"
+    assert same_flags(way, line) and not scores_better(way, line)
+
+
+def test_a_tier_nobody_tells_apart_decides_nothing() -> None:
+    """More to drink from is lost and stops are gained: what the longer line does to the hostile
+    road before both is not a reason to take it."""
+    hostile = _flag("segment_hostility", SEGMENTS[-2].id, Tier.SAFETY, FlagKind.HARD)
+    dry = _flag("resupply_schedule", SEGMENTS[0].id, Tier.PHYSIOLOGICAL)
+    stop = _flag("stop_density", SEGMENTS[0].id, Tier.COMFORT)
+    line = _line(TOTAL_M, hostile, stop)
+    assert not scores_better(_line(TOTAL_M + 300, hostile, dry), line)
+    assert scores_better(_line(TOTAL_M + 300, hostile), line), "a stop fewer is a reason"
+    noisy = [_flag("crossings", SEGMENTS[0].id, Tier.COMFORT)] * 3
+    assert not scores_better(_line(TOTAL_M + 300, hostile, *noisy), line), "for three crossings"
+
+
+def test_a_tier_that_is_worse_is_not_made_better_by_metres() -> None:
+    hostile = _flag("segment_hostility", SEGMENTS[-2].id, Tier.SAFETY, FlagKind.HARD, 0.9)
+    worse = _flag("segment_hostility", SEGMENTS[-2].id, Tier.SAFETY, FlagKind.HARD, 0.91)
+    line, way = _line(TOTAL_M, hostile), _line(TOTAL_M + 300, worse)
+    assert way.tier_key() < line.tier_key() and not scores_better(way, line)
+
+
+def test_metres_are_spared_only_where_the_flags_are_the_same() -> None:
+    """900 m of highway for 400 is a gain. With one more crossing to get over it is not settled by
+    the metres, and with crossings read on one line alone it is not known."""
+
+    def highway(m: float) -> Flag:
+        return _flag("segment_hostility", SEGMENTS[-2].id, Tier.SAFETY, FlagKind.HARD).model_copy(
+            update={"ground_m": [(SEGMENTS[-2].cum_start_m, SEGMENTS[-2].cum_start_m + m)]}
+        )
+
+    crossing = _flag("crossings", SEGMENTS[0].id, Tier.SAFETY, FlagKind.HARD)
+    dry = _flag("resupply_schedule", SEGMENTS[0].id, Tier.PHYSIOLOGICAL)
+    line = _line(TOTAL_M, highway(900.0))
+    assert spared_m(_line(TOTAL_M + 300, highway(400.0)), line) == pytest.approx(500.0)
+    assert spared_m(line, _line(TOTAL_M + 300, highway(400.0))) == pytest.approx(-500.0)
+    assert spared_m(_line(TOTAL_M + 300, highway(400.0), dry), line) == pytest.approx(500.0)
+    assert spared_m(_line(TOTAL_M + 300, highway(400.0), crossing), line) == 0.0
+    way = _line(TOTAL_M + 300, highway(400.0))
+    unread = [each for each in way.results if each.name != "crossings"]
+    assert spared_m(score_candidate("x", unread, SEGMENTS, TOTAL_M + 300), line) == 0.0
