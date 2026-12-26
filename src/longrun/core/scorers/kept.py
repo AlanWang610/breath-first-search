@@ -368,6 +368,33 @@ def keep(
     )
 
 
+def nothing_kept(
+    was: ScorerResult,
+    old_flags: Sequence[Flag],
+    now: ScorerResult,
+    *,
+    segments: Sequence[Segment],
+    etas: Sequence[datetime],
+    unmoved: bool,
+) -> bool:
+    """Whether `keep` would hand `now` back as it is: everything that spoke for `was` has spoken
+    again, and no old flag is left standing. `old_flags` are those of `was` on this ground.
+
+    A question asked before the rest of `was` is carried over, which is the dear part. No is
+    "ask `keep`", and never wrong.
+    """
+    if went_silent(was, now, unmoved=unmoved):
+        return False
+    if not scored(was):
+        return True
+    if not scored(now):
+        return False
+    held = _Held(now, segments, etas, set())
+    if any(not held.spoke(name) for flag in now.flags for name in flag.sources):
+        return False
+    return all(held.of(flag) is None for flag in _met_now(old_flags, etas))
+
+
 def _left_behind(was: ScorerResult, now: ScorerResult) -> set[str]:
     """Who answered only for places the line has left, so is not asked and never will be.
 
@@ -617,6 +644,7 @@ __all__ = [
     "keep",
     "marks",
     "names_of",
+    "nothing_kept",
     "renewed",
     "scored",
     "went_silent",

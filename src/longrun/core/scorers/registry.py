@@ -28,7 +28,7 @@ from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, Regrounded, ScorerResult
 from longrun.core.models.plan import Manifest, ToolCall
 from longrun.core.scorers.base import unavailable
-from longrun.core.scorers.kept import attributed, keep, marks
+from longrun.core.scorers.kept import attributed, keep, marks, nothing_kept
 from longrun.core.scorers.rests_on import judged_by
 
 #: Scorer name -> module path. Scope 8.1 step 5's list, minus the ones whose milestone
@@ -179,15 +179,10 @@ def carry(result: ScorerResult, as_of: datetime, onto: SegmentMap | None = None)
             totals_dropped += 1
 
     kept_flags = []
-    where: dict[int, Flag | None] = {}
-    for flag in carried.flags:
-        ground = flag.ground_m or _ROUTE_WIDE.get(flag.reason_code, ())
-        placed = onto.place(flag.segment_id, ground)
-        where[id(flag)] = None
-        if placed is not None:
-            now = flag.model_copy(update={"segment_id": placed[0], "ground_m": placed[1]})
-            where[id(flag)] = now
-            kept_flags.append(now)
+    where: dict[int, Flag | None] = dict.fromkeys(map(id, carried.flags))
+    for flag, now in _flags_onto(carried.flags, onto):
+        where[id(flag)] = now
+        kept_flags.append(now)
 
     # A waypoint carries no segment id - it is keyed on `cum_dist_m`, which is a distance
     # along the line that was just edited - so it is put at the new distance of the same place.
@@ -224,6 +219,20 @@ def carry(result: ScorerResult, as_of: datetime, onto: SegmentMap | None = None)
         + (result.regrounded.new_ground_m if result.regrounded is not None else 0.0),
     )
     return carried
+
+
+def _flags_onto(flags: Iterable[Flag], onto: SegmentMap) -> list[tuple[Flag, Flag]]:
+    """Each flag that has any of its ground left, with itself on that ground."""
+    if not onto.moved:
+        return [(flag, flag) for flag in flags]
+    out = []
+    for flag in flags:
+        ground = flag.ground_m or _ROUTE_WIDE.get(flag.reason_code, ())
+        placed = onto.place(flag.segment_id, ground)
+        if placed is not None:
+            now = flag.model_copy(update={"segment_id": placed[0], "ground_m": placed[1]})
+            out.append((flag, now))
+    return out
 
 
 #: Flags about the whole line that are put on its first segment. A plan stored before a flag
@@ -386,6 +395,12 @@ def run_scorers(
         was = stored.get(name)
         if was is None or as_of is None or onto is None:
             return fresh
+        unmoved = not onto.moved or onto.same_line
+        # Every source has answered again on nearly every pass, and carrying a long line's
+        # thousands of measurements to find that out was a tenth of scoring it (ADR 0125).
+        flags = [now for _, now in _flags_onto(was.flags, onto)]
+        if nothing_kept(was, flags, fresh, segments=segments, etas=etas, unmoved=unmoved):
+            return fresh
         return keep(
             was,
             carry(was, as_of, onto),
@@ -394,7 +409,7 @@ def run_scorers(
             route=route,
             segments=segments,
             etas=etas,
-            unmoved=not onto.moved or onto.same_line,
+            unmoved=unmoved,
         )
 
     #: Scorers this pass actually invoked, as opposed to carried. Counted separately so the

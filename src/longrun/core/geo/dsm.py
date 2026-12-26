@@ -444,13 +444,46 @@ def rasterize_buildings(
         if len(local):
             order = np.argsort(drawn, kind="stable")
             rasterize(
-                zip(local[order], drawn[order].tolist(), strict=True),
+                zip(_as_geojson(local[order]), drawn[order].tolist(), strict=True),
                 out=heights,
                 transform=spec.transform,
                 all_touched=False,
                 default_value=0.0,
             )
     return heights, missing
+
+
+def _as_geojson(shapes: NDArray[Any]) -> list[Any]:
+    """What `rasterize` would ask each of these for, made for all of them at once.
+
+    It asks a shapely shape for its `__geo_interface__`, which walks the corners one at a time
+    in Python. For a city's footprints that was a quarter of the first pass at 100 km, and the
+    threads building the other tiles waited for it (ADR 0125). Anything but a flat polygon is
+    left to say itself.
+    """
+    kinds = shapely.get_type_id(shapes)
+    many = kinds == shapely.GeometryType.MULTIPOLYGON
+    plain = (many | (kinds == shapely.GeometryType.POLYGON)) & ~shapely.has_z(shapes)
+    out: list[Any] = list(shapes)
+    parts, of_shape = shapely.get_parts(shapes[plain], return_index=True)
+    rings, of_part = shapely.get_rings(parts, return_index=True)
+    corners = shapely.get_coordinates(rings).tolist()
+    ends = np.cumsum(shapely.get_num_coordinates(rings)).tolist()
+    polygons: list[list[Any]] = [[] for _ in range(len(parts))]
+    start = 0
+    for part, end in zip(of_part.tolist(), ends, strict=True):
+        polygons[part].append(corners[start:end])
+        start = end
+    held: list[list[Any]] = [[] for _ in range(int(plain.sum()))]
+    for shape, polygon in zip(of_shape.tolist(), polygons, strict=True):
+        held[shape].append(polygon)
+    for index, polygon_list in zip(np.nonzero(plain)[0].tolist(), held, strict=True):
+        out[index] = (
+            {"type": "MultiPolygon", "coordinates": polygon_list}
+            if many[index]
+            else {"type": "Polygon", "coordinates": polygon_list[0]}
+        )
+    return out
 
 
 def _warp_into(window: Any, spec: TileSpec, resampling: Any) -> NDArray[np.float32]:
@@ -529,6 +562,14 @@ def _ground(
             else coarse.native_res_m
         ),
     )
+
+
+def hold_buildings(ctx: ScorerContext, specs: Sequence[TileSpec]) -> None:
+    """Have a store that fetches read these tiles' footprints together, if it can."""
+    hold = getattr(ctx.layers, "hold", None)
+    if hold is not None and specs:
+        with _ONE_AT_A_TIME:
+            hold(BUILDINGS_LAYER, [spec.wgs84_bbox() for spec in specs])
 
 
 def build_tile(

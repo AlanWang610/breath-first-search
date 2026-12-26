@@ -69,7 +69,7 @@ from longrun.core.models.request import TimeWindow
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, eta_at
 from longrun.core.scorers._hours import is_open, sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
-from longrun.core.scorers.heat import segment_wbgt
+from longrun.core.scorers.heat import WEATHER, segment_altitude, segment_means, segment_wbgt
 from longrun.core.scorers.services import find_services
 from longrun.core.scorers.sun import irradiance
 from longrun.core.scorers.transit import (
@@ -198,10 +198,11 @@ def start_time_optimizer(
 
     result = ScorerResult(name=name)
     rows: list[dict[str, Any]] = []
+    altitude = segment_altitude(route, segments)
     unread: str | None = None
     for start in starts:
         shifted = _shift(etas, start)
-        row = _evaluate(route, segments, shifted, horizons, offset, forecast, water)
+        row = _evaluate(route, segments, altitude, shifted, horizons, offset, forecast, water)
         served, unread = _finish_served(route, ctx, last_stop, shifted[-1])
         row["finish_served"] = served
         if not horizons.coverage.answered:
@@ -326,6 +327,7 @@ def _summary_values(
 def _evaluate(
     route: Route,
     segments: list[Segment],
+    altitude: np.ndarray,
     etas: list[datetime],
     horizons: Any,
     offset: float,
@@ -342,7 +344,7 @@ def _evaluate(
     minutes = (etas[-1] - etas[0]).total_seconds() / 60.0
     ghi = np.asarray(sky.ghi, dtype=float)
 
-    peak_wbgt = _peak_wbgt(route, segments, etas, horizons, forecast, position, sky, lit)
+    peak_wbgt = _peak_wbgt(route, segments, altitude, etas, horizons, forecast, position, sky, lit)
 
     open_now = None
     if water is not None:
@@ -391,6 +393,7 @@ def _mean_temp(route: Route, etas: list[datetime], forecast: Any) -> float | Non
 def _peak_wbgt(
     route: Route,
     segments: list[Segment],
+    altitude: np.ndarray,
     etas: list[datetime],
     horizons: Any,
     forecast: Any,
@@ -399,15 +402,19 @@ def _peak_wbgt(
     lit: Any,
 ) -> float | None:
     """`heat_stress`'s own figure at these hours, from the horizons already cast."""
-    found = forecast.along("cloud_cover_pct", [p.cum_dist_m for p in route.points], etas)
+    # `for_segments`' own places and hours, a field at a time.
+    middles = [s.cum_start_m + s.length_m / 2.0 for s in segments]
+    clock = np.asarray(etas, dtype="datetime64[us]")
+    weather = forecast.all_along(WEATHER, middles, clock[[s.start_idx for s in segments]])
+    if np.isnan(weather["temp_c"] + weather["relative_humidity_pct"]).any():
+        return None  # as below, and before the dear part
+    found = forecast.all_along(("cloud_cover_pct",), [p.cum_dist_m for p in route.points], clock)[
+        "cloud_cover_pct"
+    ]
     cloud = [None if np.isnan(value) else value for value in found.tolist()]
     direct, diffuse = irradiance(position, sky, horizons.svf, cloud, lit)
-    beam, rest = (
-        np.array([float(np.mean(light[s.start_idx : s.end_idx + 1])) for s in segments])
-        for light in (direct, diffuse)
-    )
-    readings = forecast.for_segments(segments, etas)
-    wbgt = segment_wbgt(route, segments, readings, beam, rest, position.elevation)["wbgt_c"]
+    beam, rest = (segment_means(light, segments) for light in (direct, diffuse))
+    wbgt = segment_wbgt(altitude, segments, weather, beam, rest, position.elevation)["wbgt_c"]
     # The peak of part of the run is not the run's: an evening start whose last hours are past
     # the end of the forecast would read as the cool one.
     return None if not wbgt.size or np.isnan(wbgt).any() else float(wbgt.max())

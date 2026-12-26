@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+import shapely
 from shapely.geometry import Point
 from shapely.strtree import STRtree
 
@@ -351,8 +352,12 @@ def _located(
     return out
 
 
+#: No two places this far apart in latitude alone are one, whatever they are called.
+_FAR_APART_DEG = max(SAME_PLACE_M, SAME_NAME_M, SAME_WARD_M, SAME_CAMPUS_M) / 100_000.0
+
+
 def _same_place(place: Service, held: Service) -> bool:
-    if place.category != held.category:
+    if place.category != held.category or abs(place.lat - held.lat) > _FAR_APART_DEG:
         return False
     apart = haversine_m(place.lat, place.lon, held.lat, held.lon)
     if apart <= SAME_PLACE_M:
@@ -433,6 +438,8 @@ def _parks(route: Route, ctx: ScorerContext, buffer_m: float) -> list[tuple[Any,
         frame = ctx.layers.polygons_intersecting(corridor(route, buffer_m=buffer_m), PARKS_LAYER)
     except LayerNotFound:
         return None
+    # A national forest has a hundred thousand corners, and is asked about every segment and tap.
+    shapely.prepare(frame.geometry.values)
     named = zip(frame.geometry, frame_tags(frame), strict=True)
     return [
         (shape, str(tags.get("name") or "").strip()) for shape, tags in named if shape is not None
@@ -615,7 +622,8 @@ def _in_park(route: Route, segment: Segment, shapes: STRtree) -> bool:
         key=lambda i: abs(route.points[i].cum_dist_m - target),
     )
     midpoint = Point(route.points[index].lon, route.points[index].lat)
-    return len(shapes.query(midpoint, predicate="intersects")) > 0
+    # The other way about from the index's own `intersects`, which prepares the point.
+    return bool(shapely.intersects(shapes.geometries[shapes.query(midpoint)], midpoint).any())
 
 
 #: The name the scorer registry loads. Aliased so a caller can dispatch on

@@ -13,6 +13,7 @@ own while the composition puts the shadow on the wrong side of the street.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -466,3 +467,41 @@ def test_the_grid_is_no_finer_than_the_finest_raster(
 
     ctx.rasters = Rasters()
     assert cell_for(ctx) == cell
+
+
+def test_the_footprints_of_every_tile_are_asked_for_together_and_drawn_as_plain_corners(
+    tmp_path: Path, ctx: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tile at a time was a question to the database each, and a shapely shape is walked in
+    Python a corner at a time by whoever draws it (ADR 0125)."""
+    import rasterio.features
+
+    from longrun.core.geo.svf import corridor_horizons
+
+    _write_dem(tmp_path)
+    route = _route()
+    far = route.points[-1]
+    _write_buildings(tmp_path, [{"height": 20.0, "geometry": _square(LAT, far.lon, 0.0001)}])
+    asked: list[tuple[str, int]] = []
+
+    class _Fetching(FileLayerStore):
+        def hold(self, layer: str, boxes: Any) -> None:
+            asked.append((layer, len(boxes)))
+
+    handed: list[Any] = []
+    rasterize = rasterio.features.rasterize
+
+    def drawing(shapes: Any, **how: Any) -> Any:
+        pairs = list(shapes)
+        handed.extend(shape for shape, _ in pairs)
+        return rasterize(pairs, **how)
+
+    monkeypatch.setattr(rasterio.features, "rasterize", drawing)
+    plain = corridor_horizons(route, ctx)
+    # Another raster store, because what is cast is remembered by it.
+    fetching = replace(ctx, layers=_Fetching(tmp_path), rasters=FileRasterStore(tmp_path))
+    held = corridor_horizons(route, fetching)
+
+    assert asked == [("buildings", len(tile_specs(route)))]
+    assert handed and all(isinstance(shape, dict) for shape in handed)
+    assert np.array_equal(plain.horizons, held.horizons)

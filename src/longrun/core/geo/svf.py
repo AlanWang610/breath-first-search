@@ -37,6 +37,7 @@ from longrun.core.geo.dsm import (
     accumulate_coverage,
     build_tile,
     cell_for,
+    hold_buildings,
     tile_rows_cols,
     tile_specs,
 )
@@ -183,6 +184,10 @@ def corridor_horizons(
         # interpreter lock. A tile lives only as long as its own cast, so what is resident is
         # one tile per thread whatever the route's length (ADR 0003).
         with _quiet_threads(), ThreadPoolExecutor(max_workers=TILE_THREADS) as pool:
+            if BUILDINGS_LAYER in layers:
+                # While the others warp the first tiles' ground. What it cannot read, they will
+                # not be able to either, and they are asked to say so.
+                pool.submit(hold_buildings, ctx, specs)
             for spec, cast_here in zip(specs, pool.map(cast, specs), strict=True):
                 for position, index in enumerate(spec.point_indices):
                     # None is remembered too: what this plan had no time for it does not

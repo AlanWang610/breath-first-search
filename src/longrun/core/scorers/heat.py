@@ -46,7 +46,6 @@ if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Sequence
     from datetime import datetime
 
-    from longrun.core.data.forecast import HourlyPoint
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route, Segment
 
@@ -84,33 +83,42 @@ def wbgt_c(temp_c: float, relative_humidity_pct: float) -> float:
     return 0.567 * temp_c + 0.393 * vapour_pressure_hpa(temp_c, relative_humidity_pct) + 3.94
 
 
+#: What the model reads of a forecast.
+WEATHER = ("temp_c", "relative_humidity_pct", "wind_speed_ms")
+
+
+def segment_means(values: np.ndarray, segments: Sequence[Segment]) -> np.ndarray:
+    """The mean over each segment's own points: `np.mean`'s sum, without its overhead, which
+    was most of asking it of every segment at thirteen hours of a day."""
+    spans = [values[s.start_idx : s.end_idx + 1] for s in segments]
+    return np.array([np.add.reduce(span) / span.size for span in spans])
+
+
+def segment_altitude(route: Route, segments: Sequence[Segment]) -> np.ndarray:
+    """Metres above the sea, and none where nobody knows: it is only for the air pressure."""
+    heights = [
+        [p.ele_m for p in route.points[s.start_idx : s.end_idx + 1] if p.ele_m is not None]
+        for s in segments
+    ]
+    return np.array([float(np.mean(h)) if h else 0.0 for h in heights])
+
+
 def segment_wbgt(
-    route: Route,
+    altitude: np.ndarray,
     segments: Sequence[Segment],
-    readings: Sequence[HourlyPoint | None],
+    weather: dict[str, np.ndarray],
     direct: np.ndarray,
     diffuse: np.ndarray,
     elevation: np.ndarray,
 ) -> dict[str, np.ndarray]:
     """WBGT and its parts per segment. NaN where the forecast was missing a needed field.
 
-    `direct` and `diffuse` are per segment; `elevation` is the sun's, in radians, per route
-    point. The start-time sweep calls this at other hours, so the row for the requested
-    start is the figure `heat_stress` reports and not a second opinion.
+    `altitude`, `weather`, `direct` and `diffuse` are per segment; `elevation` is the sun's, in
+    radians, per route point. The start-time sweep calls this at other hours, so the row for
+    the requested start is the figure `heat_stress` reports and not a second opinion.
     """
-    spans = [slice(s.start_idx, s.end_idx + 1) for s in segments]
-    heights = [[p.ele_m for p in route.points[span] if p.ele_m is not None] for span in spans]
-    altitude = np.array([float(np.mean(h)) if h else 0.0 for h in heights])
-    up = np.clip(np.sin(elevation), 0.0, 1.0)
-    sine = np.array([float(np.mean(up[span])) for span in spans])
-
-    temp, humidity, wind = (
-        np.array(
-            [np.nan if (v := getattr(r, field, None)) is None else float(v) for r in readings],
-            dtype=float,
-        )
-        for field in ("temp_c", "relative_humidity_pct", "wind_speed_ms")
-    )
+    sine = segment_means(np.clip(np.sin(elevation), 0.0, 1.0), segments)
+    temp, humidity, wind = (weather[field] for field in WEATHER)
     low_wind = wind_at_2m(wind, direct + diffuse, sine)
     model = wbgt_outdoor(temp, humidity, low_wind, direct, diffuse, sine, pressure_hpa(altitude))
     simple = np.array([wbgt_c(t, h) for t, h in zip(temp, humidity, strict=True)])
@@ -187,7 +195,15 @@ def heat_stress(
             for light in (beam, sky)
         )
 
-    parts = segment_wbgt(route, segments, readings, direct, diffuse, position.elevation)
+    weather = {
+        field: np.array(
+            [np.nan if (v := getattr(r, field, None)) is None else float(v) for r in readings],
+            dtype=float,
+        )
+        for field in WEATHER
+    }
+    altitude = segment_altitude(route, segments)
+    parts = segment_wbgt(altitude, segments, weather, direct, diffuse, position.elevation)
     result = ScorerResult(name=name)
     values: list[float] = []
     used: set[str] = set()

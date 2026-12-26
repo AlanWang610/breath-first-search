@@ -129,23 +129,20 @@ def runs_along(feature: Feature, frame: RouteFrame, route: Route) -> tuple[bool,
         return False, math.inf, 0.0
 
     cum_m, offset_m = frame.locate_geometry(feature.geometry)
-    if len(coords) < 2:
+    if len(coords) < 2 or offset_m > CLOSURE_BUFFER_M:
+        # Too far off to be along the route whichever way it runs, as most of a state's are.
         return False, offset_m, cum_m
 
     # Measured over the part of the closure that is *near* the route where possible. A long
     # feed geometry that touches the route at one end and runs away for a kilometre has an
     # end-to-end bearing that describes the part nobody is running on.
-    near_points = [
-        (lon, lat) for (lon, lat) in coords if frame.locate(lon, lat)[1] <= CLOSURE_BUFFER_M * 3
-    ]
+    near = frame.offsets(coords) <= CLOSURE_BUFFER_M * 3
+    near_points = [at for at, is_near in zip(coords, near, strict=True) if is_near]
     reference = near_points if len(near_points) >= 2 else coords
     closure_bearing = _bearing(reference[0], reference[-1])
     route_bearing = _route_bearing(route, cum_m)
 
-    parallel = (
-        offset_m <= CLOSURE_BUFFER_M
-        and _bearing_difference(closure_bearing, route_bearing) <= PARALLEL_BEARING_DEG
-    )
+    parallel = _bearing_difference(closure_bearing, route_bearing) <= PARALLEL_BEARING_DEG
     return parallel, offset_m, cum_m
 
 
