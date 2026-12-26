@@ -84,8 +84,8 @@ Repaired again with the old count and the new, on one day and one set of graphs:
 The tries that went to stops go to other flags now. That is not always for the better.
 `kcmetro-leawood-midtown` has two hard places where it had one: with the old count, a way round "too many
 stops" between 2.6 and 4.6 km also left most of a road with LTS 4. The three tries made for that road
-itself found no way round, with either count. That a hard stretch gets a narrower search than a soft one
-is a fault of the search, and is not settled here.
+itself found no way round, with either count. Why the search for the hard stretch missed a way that the
+search for a soft one came upon was not looked into here.
 
 ## What it costs
 
