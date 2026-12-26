@@ -283,10 +283,13 @@ def _agrees(world: World, before: Plan, plan: Plan) -> None:
         assert len(flags) == len(whole), told
         for one, two in zip(flags, whole, strict=True):
             mine, theirs = list(one.ground_m), list(two.ground_m)
-            # A redrawn line is compared in steps of 5 m, and what is kept of a notice, which is
-            # not one record but all that say the same, may end one step late.
-            step = 6.0 if one.scorer == "trail_status" else 1.5
-            assert not _apart(mine, theirs, step), told
+            if one.scorer == "trail_status":
+                # A redrawn line is compared in steps of 5 m, and what is kept of a notice, which
+                # is not one record but all that say the same, may have a step too much.
+                over = [(a, b) for a, b in _apart(mine, theirs, 6.0) if b - a > 6.0]
+            else:
+                over = _apart(mine, theirs)
+            assert not over, told
             assert thing == "washed out" or not _apart(theirs, mine), told
             # On ground the city was never asked about, nobody has said it may fail a route.
             unasked = thing == "works" and "city.sf" not in world.up
