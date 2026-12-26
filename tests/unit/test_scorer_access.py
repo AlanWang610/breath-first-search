@@ -1232,6 +1232,115 @@ def test_a_street_run_twice_is_judged_by_the_time_it_is_shut(
     assert placed.cum_end_m > route.length_m / 2
 
 
+def test_the_km_said_is_where_it_is_shut_and_not_where_it_was_open(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """The way out is before it shuts. The warning said `km 0.2 ... closed while you are on it`, and
+    it was the return, at km 3.2, that was meant (results/121)."""
+    from longrun.core.geo.gpx import normalize
+
+    _write_boundaries(tmp_path)
+    out = [(LAT, -122.40 + i * 0.0005, None) for i in range(41)]
+    route = Route(id="r", points=normalize([*out, *reversed(out[:-1])]))
+    segments = segment_route(route)
+    etas = [START + timedelta(minutes=2 * i) for i in range(len(route.points))]
+    shuts = START + timedelta(hours=1, minutes=30) + timedelta(hours=7)
+    window = {"start": shuts, "end": shuts + timedelta(days=5)}
+    ctx = ctx_factory([_portal(**window), _feature(geometry=_along(), **window)])
+    result = cl.closures(route, segments, ctx, etas)
+    assert {f.reason_code for f in result.flags} == {"closed_on_the_line", "closed_to_pedestrians"}
+    assert all(a > route.length_m / 2 for f in result.flags for a, _ in f.ground_m)
+    ((ground, _),) = next(f for f in result.flags if f.kind is FlagKind.HARD).ground_m
+    (said,) = cl.closed_on_line([result])
+    assert said.startswith(f"km {ground / 1000:.1f}, ")
+
+
+def test_a_street_that_shuts_and_opens_while_the_runner_is_on_it_is_shut(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Shut for ten minutes, and the runner on the street for forty. At neither end of the stretch
+    was it shut, and check 6 passed."""
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    etas = [START + timedelta(minutes=i) for i in range(len(route.points))]
+    shuts = START + timedelta(hours=7, minutes=15)
+    shut = _feature(
+        geometry=_along(-122.41, -122.37), start=shuts, end=shuts + timedelta(minutes=10)
+    )
+    result = cl.closures(route, segments, ctx_factory([shut]), etas)
+    (flag,) = result.flags
+    assert flag.kind is FlagKind.HARD
+    ((a, b),) = flag.ground_m
+    minute = route.length_m / (len(route.points) - 1)
+    assert (a, b) == (pytest.approx(15 * minute, abs=3), pytest.approx(25 * minute, abs=3))
+    assert _check6(result).status == "failed"
+    # Shut before the runner is on it and after, which is not the same.
+    for minutes in (-60, 60):
+        moved = {
+            "start": shuts + timedelta(minutes=minutes),
+            "end": shuts + timedelta(minutes=minutes + 10),
+        }
+        later = shut.model_copy(update=moved)
+        (flag,) = cl.closures(route, segments, ctx_factory([later]), etas).flags
+        assert flag.reason_code == "closure_nearby"
+
+
+def test_a_ramp_closed_beside_the_line_is_near_it_with_its_dates(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """The run is on a footway 8 m from an on-ramp. Nobody runs on a ramp."""
+    import json
+
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    ramp = LAT + 8 / 111_195.0
+    rows = [
+        {
+            "type": "Feature",
+            "properties": {"way_id": way_id, "highway": highway},
+            "geometry": {"type": "LineString", "coordinates": [[-122.41, lat], [-122.37, lat]]},
+        }
+        for way_id, highway, lat in ((1, "motorway_link", ramp), (2, "footway", LAT))
+    ]
+    layer = {"type": "FeatureCollection", "features": rows}
+    (tmp_path / "ways.geojson").write_text(json.dumps(layer), encoding="utf-8")
+    drawn = {"type": "LineString", "coordinates": [[-122.395, ramp], [-122.392, ramp]]}
+    route = _route()
+    for way_id, code in ((2, "closure_nearby"), (1, "closed_to_pedestrians")):
+        segments = segment_route(route, [way_id] * len(route.points))
+        ctx = ctx_factory([_feature(geometry=drawn, detail="On ramp closed")])
+        result = cl.closures(route, segments, ctx, [START] * len(route.points))
+        (flag,) = result.flags
+        assert flag.reason_code == code
+        assert "On ramp closed, 2026-09-14 to 2026-09-15 (8 m from the route" in (flag.detail or "")
+    # A record that says the footway is shut is not about the ramp.
+    segments = segment_route(route, [2] * len(route.points))
+    ctx = ctx_factory([_feature(geometry=drawn, category="sidewalk-closed")])
+    (flag,) = cl.closures(route, segments, ctx, [START] * len(route.points)).flags
+    assert flag.reason_code == "closed_to_pedestrians"
+
+
+def test_dates_that_are_in_the_feeds_own_words_are_said_once(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Arizona's records end with them, and the sheet had them twice."""
+    _write_boundaries(tmp_path)
+    window = {"start": datetime(2026, 9, 1, 7), "end": datetime(2027, 5, 10, 19)}
+    for days, said in (
+        ("9/1/2026 12:00 AM to 5/10/2027 12:00 PM", ""),
+        # One day of works that go on for longer, which is another thing to know.
+        ("4/30/2025 6:00 AM to 1/31/2027 6:00 PM", ", 2026-09-01 to 2027-05-10"),
+        ("19/1/2026 and 15/10/2027", ", 2026-09-01 to 2027-05-10"),
+    ):
+        words = f"I-10 - Roadway closed. {days}"
+        shut = _feature(geometry=_along(), detail=words, **window)
+        route = _route()
+        result = cl.closures(route, segment_route(route), ctx_factory([shut]), None)
+        (flag,) = result.flags
+        assert (flag.detail or "").startswith(f"{words}{said} (")
+
+
 def test_a_first_tier_feeds_closure_beside_a_portals_still_fails(
     ctx_factory: Any, tmp_path: Any
 ) -> None:
