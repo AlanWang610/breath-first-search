@@ -288,7 +288,9 @@ def test_every_agency_near_a_point_has_its_nearest_stop(tmp_path: Path) -> None:
 def test_a_last_bus_in_the_morning_is_not_tonights(last: tuple[int, int], said: str) -> None:
     from longrun.core.models.transit import BoardLine, last_said
 
-    line = BoardLine(route="520", mode="bus", headsign="", next=[], last=datetime(2026, 12, 28, *last))
+    line = BoardLine(
+        route="520", mode="bus", headsign="", next=[], last=datetime(2026, 12, 28, *last)
+    )
     assert last_said(line) == said
 
 
