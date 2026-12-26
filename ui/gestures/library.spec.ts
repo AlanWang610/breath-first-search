@@ -144,6 +144,10 @@ test("an edit leaves a version, and the two are compared on the page", async ({ 
   await app.write(() => chat(app).getByRole("button", { name: "Lock it" }).click());
 
   await open.getByText("1 earlier version").click();
+  // With the hour it was replaced and the hour it starts, and in full under a box that cuts it.
+  await expect(open.locator("details p").first()).toHaveText(
+    /^1, until \d+ \w{3} \d\d:\d\d · run 2026-09-12 07:00 · 4\.0 km · \d+ hard, \d+ soft$/,
+  );
   await open.getByRole("button", { name: "Compare" }).click();
   await expect(open.getByLabel("Comparison")).toContainText("The same line.");
 });
@@ -166,6 +170,35 @@ test("regions nobody built here are listed as that, and the plan's data is credi
   const regions = app.page.locator(".regions");
   await expect(regions).toContainText("kcmetro");
   await expect(app.page.locator(".attribution li").first()).toBeVisible();
+});
+
+test("how old a region is comes from today, and what nobody could ask is said", async ({ app }) => {
+  // No database here, so the server's own answer is the reason; then one that was asked.
+  const regions = (await (await app.page.request.get("/api/regions")).json()) as Record<string, unknown>[];
+  expect(regions[0]).toMatchObject({ now: null, now_unknown: "no database is configured" });
+  const kc = regions.find((each) => each.name === "kcmetro");
+  const now = {
+    asked_on: "2027-01-18",
+    sources: [
+      { source: "osm", state: "STALE", text: "osm: STALE, as of 2026-12-24 (25 day(s) old, refresh every 7)" },
+      { source: "tiger", state: "current", text: "tiger: current, as of 2026-12-18" },
+    ],
+    graph: "current",
+    graph_detail: "data/graphhopper/kcmetro",
+    warnings: [],
+    behind: true,
+    renew: "uv run longrun build-region deploy/regions/kcmetro.yaml --refresh stale",
+  };
+  await app.page.route("**/api/regions", (route) =>
+    route.fulfill({ json: [{ ...kc, built: false, now, now_unknown: null }] }),
+  );
+  await app.page.goto("/");
+  const row = app.page.locator(".regions li").first();
+  await expect(row).toContainText("1 source past its date");
+  await row.locator("summary").first().click();
+  await expect(row).toContainText("asked on 2027-01-18");
+  await expect(row.locator("li.bad")).toHaveText(/osm: STALE.*25 day\(s\) old/);
+  await expect(row.locator("code")).toContainText("--refresh stale");
 });
 
 test("the page fits a phone", async ({ app }) => {

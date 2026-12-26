@@ -94,6 +94,8 @@ class VersionView(BaseModel):
     current: bool
     written_at: str
     date: str | None = None
+    #: The clock at the start line. Two versions of one line often differ in nothing else.
+    start: str | None = None
     length_m: float | None = None
     hard: int = 0
     soft: int = 0
@@ -425,6 +427,7 @@ def _version_view(version: PlanVersion) -> VersionView:
             for m in result.get("measurements", [])
         )
         view.date = data["request"]["date"]
+        view.start = data["etas"][0][11:16] if data.get("etas") else None
         view.length_m = _length_of(data)
     except (OSError, ValueError, KeyError, TypeError):
         view.readable = False

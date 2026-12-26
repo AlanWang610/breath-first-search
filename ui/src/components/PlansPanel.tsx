@@ -9,6 +9,7 @@
 import { useEffect, useState } from "react";
 import { api, EXPORT_FORMATS } from "../api";
 import type { ExportFormat, Plan, PlanDiff, PlanSummary, PlanVersion } from "../api";
+import { versionText } from "../lib/plan";
 
 interface Props {
   summaries: PlanSummary[];
@@ -151,6 +152,8 @@ function Compare({
   const earlier = versions.filter((version) => !version.current && version.readable).reverse();
   const chosen = against || (earlier[0] ? `v${earlier[0].number}` : others[0] ? `p${others[0]}` : "");
 
+  const picked = earlier.find((version) => chosen === `v${version.number}`);
+
   async function compare() {
     setError(null);
     try {
@@ -188,9 +191,7 @@ function Compare({
             <select value={chosen} onChange={(event) => setAgainst(event.target.value)}>
               {earlier.map((version) => (
                 <option key={version.number} value={`v${version.number}`}>
-                  version {version.number}: {version.date}, {km(version.length_m)}, {version.hard}{" "}
-                  hard, {version.soft} soft
-                  {version.unverified ? `, ${version.unverified} unverified` : ""}
+                  {versionText(version)}
                 </option>
               ))}
               {others.map((other) => (
@@ -200,6 +201,8 @@ function Compare({
               ))}
             </select>
           </label>
+          {/* The box cuts a long line off, and five versions can differ in its last word. */}
+          {picked && <p className="muted small">{versionText(picked)}</p>}
           <button onClick={() => void compare()}>Compare</button>
         </>
       )}

@@ -8,7 +8,7 @@ how they are kept from drifting apart.
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -221,6 +221,13 @@ def test_versions_are_listed_and_compared(client: Any) -> None:
     assert found["length_delta_m"] < 0 and len(found["spans"]) == 1
     assert any("segment_hostility" in line for line in found["scorers"])
     assert client.get("/api/plans/p1/diff?a=9").status_code == 404
+
+
+def test_a_version_says_the_hour_it_starts(client: Any, path: Path) -> None:
+    """Five versions of an evening's edits had one length and one count of flags between them."""
+    assert client.get("/api/plans/p1/versions").json()[-1]["start"] is None, "it has no times"
+    store_plan(_plan().model_copy(update={"etas": [datetime(2026, 12, 28, 6, 30)] * 21}), path)
+    assert client.get("/api/plans/p1/versions").json()[-1]["start"] == "06:30"
 
 
 def test_two_plans_are_compared_by_id(client: Any, path: Path) -> None:
