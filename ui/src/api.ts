@@ -160,6 +160,8 @@ export interface Attempt {
     points: [number, number][];
     length_delta_m: number;
     score_deltas: { scorer: string; tier: number; hard: number; soft: number; severity: number }[];
+    /** Metres under a hard flag more (or less) than on the line kept. Not on older plans. */
+    hard_ground_delta_m?: number;
     /** `target`: it takes the run off the distance asked for, and was never scored. */
     aside?: "length" | "target" | null;
   }[];

@@ -139,8 +139,8 @@ def _on_the_street(route: Route, segment: Any) -> bool:
     return all(abs(p.lat - STREET) < 1e-9 for p in points)
 
 
-def _scored(route: Route, flags: list[Flag]) -> ScoredRoute:
-    segments = segment_route(route, max_len_m=1000.0)
+def _scored(route: Route, flags: list[Flag], segment_m: float = 1000.0) -> ScoredRoute:
+    segments = segment_route(route, max_len_m=segment_m)
     return ScoredRoute(
         route=route,
         segments=segments,
@@ -3309,6 +3309,7 @@ def _same_flags_on_every_way(
     check: int | None = None,
     ground_m: Callable[[Route], float] | None = None,
     also: Callable[[Route], bool] = lambda _: False,
+    segment_m: float = 1000.0,
 ) -> None:
     """One hard flag beside each of these metres of `_route`, whichever street the line is on.
 
@@ -3322,7 +3323,7 @@ def _same_flags_on_every_way(
     bad = [_route().points[int(m / 100)].lon for m in street_m or ()]
 
     def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
-        made = _scored(route, [])
+        made = _scored(route, [], segment_m)
         flagged = []
         for lon in lons:
             flagged.append(
@@ -3609,6 +3610,46 @@ def test_less_dangerous_road_is_worth_its_metres_wherever_on_the_run_it_is(
     said = outcome.plan.attempts[0].options[0].difference
     metres = f"{spared_m if taken else -spared_m:+.0f} m of hard-flagged ground"
     assert said.startswith(metres) and ("soft" in said) is worse
+
+
+@pytest.mark.parametrize(
+    ("at_m", "ground_m", "taken", "said"),
+    [
+        ((23_050, 23_350), (200.0, 200.0), False, "no scorer differs"),
+        ((5_050, 5_350), (250.0, 200.0), False, "-100 m of hard-flagged ground"),
+        ((5_050, 5_350), (250.0, 50.0), True, "+400 m of hard-flagged ground"),
+    ],
+    ids=["for nothing", "for 100 m", "for 400 m"],
+)
+def test_a_way_round_joined_pieces_has_to_gain_something_too(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    at_m: tuple[float, float],
+    ground_m: tuple[float, float],
+    taken: bool,
+    said: str,
+) -> None:
+    """Two pieces of a dangerous road with no way round either (ADR 0127), and one round both that
+    is 300 m longer and has as many hard flags. It is judged and told of as any other is."""
+    now_m, then_m = ground_m
+    _same_flags_on_every_way(
+        monkeypatch,
+        *at_m,
+        ground_m=lambda route: now_m if route.length_m < 25_200 else then_m,
+        segment_m=100.0,
+    )
+    router = _OnlyFor(300, lambda start, end: end - start > 800)
+    outcome = _rounds(tmp_path, router, max_rounds=1)
+
+    plan = outcome.plan
+    assert plan is not None
+    *alone, both = plan.attempts
+    assert [each.outcome for each in alone[:2]] == ["no_alternative"] * 2
+    assert both.outcome == ("rerouted" if taken else "kept")
+    assert (plan.route.length_m > 25_200) is taken
+    assert [option.difference for option in both.options] == [said]
+    sheet = render_markdown(plan)
+    assert said in sheet and ("no alternative scored better" in sheet) is not taken
 
 
 def test_an_out_and_back_moved_one_way_says_what_it_left() -> None:

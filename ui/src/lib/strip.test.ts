@@ -226,6 +226,23 @@ describe("alternatives", () => {
     const [left] = passedOver(plan([], { attempts: [{ ...attempt, options: [unscored] }] }));
     expect(deltaText(left)).toContain("not scored");
     expect(headline(left)).toContain("not scored");
+    // A way taken for the metres of dangerous road it spares has as many flags as the line it left:
+    // "scores the same" was all the map said of that line (ADR 0128).
+    const said = (metres: number | undefined, hard: number, severity = 0) => {
+      const score_deltas = [{ scorer: "segment_hostility", tier: TIER.SAFETY, hard, soft: 0, severity }];
+      const longer = { ...attempt.options[0], score_deltas, hard_ground_delta_m: metres };
+      const [option] = passedOver(plan([], { attempts: [{ ...attempt, options: [longer] }] }));
+      return { card: deltaText(option), label: headline(option), better: option.better };
+    };
+    const spared = said(165, 0, -0.004);
+    expect(spared.card).toMatch(/ km · \+165 m of hard-flagged ground$/);
+    expect(spared.label).toMatch(/ km · \+165 m hard ground$/);
+    expect(spared.better).toBe(false);
+    expect(said(-165, 0).card).toContain("−165 m of hard-flagged ground");
+    // Not where the count says it, nor for what the sheet leaves unsaid, nor on a plan without it.
+    for (const other of [said(165, 1), said(50, 0), said(undefined, 0)]) {
+      expect(other.card + other.label).not.toContain("ground");
+    }
     const elsewhere = { ...attempt.options[0], points: [[37.5, -122], [37.6, -122]] as [number, number][] };
     expect(passedOver(plan([], { attempts: [{ ...attempt, options: [elsewhere] }] }))).toEqual([]);
   });

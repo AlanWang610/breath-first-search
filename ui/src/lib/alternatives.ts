@@ -24,6 +24,8 @@ export interface Option {
   points: [number, number][];
   lengthDeltaM: number;
   tiers: TierDelta[];
+  /** Metres under hard flags that the count of them does not show, or 0 (ADR 0128). */
+  hardGroundM?: number;
   changes: string[];
   better: boolean;
   /** What time ran out before: missing from the numbers, so the option is not called better. */
@@ -31,6 +33,9 @@ export interface Option {
   /** The planner left it out unscored, so its empty numbers are not "the same". */
   unscored?: boolean;
 }
+
+/** `core.models.plan.HARD_GROUND_SAID_M`: less than this is not said. */
+const HARD_GROUND_SAID_M = 50;
 
 /** Worse, better or the same by scope 8.4's order: tier by tier, hard flags before severity. */
 export function compareTiers(tiers: TierDelta[]): number {
@@ -155,6 +160,10 @@ export function passedOver(plan: Plan | null): Option[] {
           severity: own.reduce((sum, delta) => sum + delta.severity, 0),
         };
       });
+      // As the sheet has it: where the count of hard flags moved, that says it already.
+      const counted = option.score_deltas.some((delta) => delta.hard !== 0);
+      const ground = option.hard_ground_delta_m ?? 0;
+      const hardGroundM = !counted && Math.abs(ground) > HARD_GROUND_SAID_M ? ground : 0;
       return [{
         key: `round-${attempt.round}-${index}-${option.option}`,
         label: option.option,
@@ -162,10 +171,11 @@ export function passedOver(plan: Plan | null): Option[] {
         ...ends,
         points: option.points,
         tiers,
+        hardGroundM,
         changes: option.score_deltas
           .filter((delta) => delta.hard !== 0 || delta.soft !== 0)
           .map((delta) => `${delta.scorer}: ${signed(delta.hard, 0)} hard, ${signed(delta.soft, 0)} soft`),
-        better: compareTiers(tiers) < 0,
+        better: compareTiers(tiers) < 0 && hardGroundM <= 0,
         without: [],
         unscored: option.aside === "target",
       }];
@@ -188,6 +198,8 @@ export function tierText({ tier, hard, severity }: TierDelta): string | null {
   return parts.length === 0 ? null : `${tierName(tier)} ${parts.join(", ")}`;
 }
 
+type Said = Pick<Option, "lengthDeltaM" | "tiers" | "hardGroundM" | "unscored">;
+
 /**
  * The label on the map: the length, and the first tier that moved.
  *
@@ -195,15 +207,21 @@ export function tierText({ tier, hard, severity }: TierDelta): string | null {
  * decides, and three full labels side by side cover the lines they are about. The rest is in
  * the label's name, the hover and the card.
  */
-export function headline(option: Pick<Option, "lengthDeltaM" | "tiers" | "unscored">): string {
+export function headline(option: Said): string {
+  const km = `${signed(option.lengthDeltaM / 1000, 2)} km`;
+  if (option.hardGroundM) return `${km} · ${signed(option.hardGroundM, 0)} m hard ground`;
   const first = [...option.tiers].sort((a, b) => a.tier - b.tier).find((tier) => tierText(tier) !== null);
   const moved = first && (first.hard !== 0 ? `${signed(first.hard, 0)} hard` : signed(first.severity, 1));
-  return `${signed(option.lengthDeltaM / 1000, 2)} km · ${first ? `${tierName(first.tier)} ${moved}` : option.unscored ? "not scored" : "same score"}`;
+  return `${km} · ${first ? `${tierName(first.tier)} ${moved}` : option.unscored ? "not scored" : "same score"}`;
 }
 
-/** "+0.42 km · safety −1 hard, −0.80 · comfort +0.25": everything, in the card and the hover. */
-export function deltaText(option: Pick<Option, "lengthDeltaM" | "tiers" | "unscored">): string {
+/**
+ * "+0.42 km · safety −1 hard, −0.80 · comfort +0.25": everything, in the card and the hover.
+ * Metres of hard-flagged ground come first, as on the sheet: no count of flags shows them.
+ */
+export function deltaText(option: Said): string {
   const tiers = option.tiers.map(tierText).filter((text) => text !== null);
+  if (option.hardGroundM) tiers.unshift(`${signed(option.hardGroundM, 0)} m of hard-flagged ground`);
   return [
     `${signed(option.lengthDeltaM / 1000, 2)} km`,
     ...(tiers.length > 0 ? tiers : [option.unscored ? "not scored" : "scores the same"]),

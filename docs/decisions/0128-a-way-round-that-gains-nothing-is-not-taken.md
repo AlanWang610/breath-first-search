@@ -27,7 +27,7 @@ nobody tells them apart decides nothing. "Tells apart" is what the sheet has wor
 **Ground under hard flags counts by the metre, and is said.** A flag is one, be it about 200 m of a
 dangerous road or 34. On 80 km out of Kansas City a way 1.2 km longer took 165 m of such road off
 the run under the same number of flags. It is taken as before, and "What was tried" now says it:
-"+165 m of hard-flagged ground" for the line it left. From 50 m, which is what the loop already
+"+165 m of hard-flagged ground" for the line it left. The web map says it too, of that line: it had only the flags, and "scores the same". From 50 m, which is what the loop already
 calls the same (`ALIKE_M`).
 
 **Less dangerous road is worth as many metres as it is long.** The reverse of the drift: near the start
