@@ -68,7 +68,7 @@ UNKNOWN_HIGHWAY_PENALTY = 0.5
 #: *input* and says nothing about the rules applied to it. The composite vintage
 #: `<extract>+lts<version>` is what makes a stale graph visible, and it is the graph identity
 #: the route cache keys on.
-LTS_VERSION = 2
+LTS_VERSION = 3
 
 #: The column the plan-time `ways` layer carries a conflated volume in (`osm.way_aadt`,
 #: M18): the build's `way_lts` pass prefers that table to OSM's own tag, so the scorer has
@@ -165,8 +165,13 @@ def has_sidewalk(tags: dict[str, Any]) -> bool | None:
             # Says something about a junction, not about walking the length of the way.
             return None
         return True
-    if tags.get("sidewalk:left") or tags.get("sidewalk:right"):
+    sides = [str(tags.get(f"sidewalk:{side}") or "").lower() for side in ("left", "right")]
+    if any(side not in {"", "no", "none", "separate"} for side in sides):
         return True
+    if "separate" in sides or all(sides):
+        # As for `sidewalk`, above. "No" on the left and "separate" on the right is how half of a
+        # divided road is tagged, 3,800 km of these six regions, and it was read as a sidewalk.
+        return False
     if str(tags.get("foot", "")).lower() == "designated":
         return True
     return None
