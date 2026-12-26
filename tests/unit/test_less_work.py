@@ -43,6 +43,7 @@ from longrun.core.scorers import _common, bailouts, closures, registry, services
 from longrun.core.scorers._common import PASS_GAP_M, RouteFrame
 from longrun.core.scorers.base import unavailable
 from longrun.core.scorers.heat import segment_means
+from longrun.core.scorers.kept import keep, nothing_kept
 
 LAT, LON = 39.0, -94.5
 
@@ -608,7 +609,23 @@ AGAIN = {
         True,
     ),
     "nobody answered": (WAS, unavailable("closures", "no network"), True),
+    "both answered, and not of the ground it is on": (
+        WAS,
+        _result([], CITY, COUNTY).model_copy(update={"unread_m": {"closures": [(250.0, 400.0)]}}),
+        True,
+    ),
 }
+
+
+def test_a_flag_from_somebody_not_heard_now_is_still_waited_for() -> None:
+    """On a line that has moved, where a source nobody names is no silence of its own."""
+    now = _result([_flag("county")], CITY)
+    about: dict[str, Any] = {"segments": [], "etas": [AS_OF], "unmoved": False}
+    assert not nothing_kept(CITY_ALONE, [], now, **about)
+    old = CITY_ALONE.model_copy(update={"flags": []})
+    route: Any = None
+    out = keep(CITY_ALONE, old, now, as_of=AS_OF, route=route, **about)
+    assert [entry.heard for entry in out.unrenewed] == [("county",)]
 
 
 @pytest.mark.parametrize("case", AGAIN)
