@@ -35,6 +35,11 @@ Where a shortcut could only be close, it was not taken.
   eleventh asking on, PostgreSQL may use one plan for any place at all. The signals along 100 km then
   went from a quarter of a second to past the 20 s limit, and the plan lost its map in the middle.
   More rounds ask more often, so this would have come up more.
+* **And none is compiled** (`jit=off`). The server takes the few ways a detour adds for millions of
+  rows, and compiled the query for them each time: 0.32 to 0.41 s in three cities, and 0.08 to 0.15 without.
+  The same rows come back, and the whole of a line's ways or amenities takes as long either way.
+* **A read ahead that fails is only that.** The tiles then ask for their footprints one by one, and
+  the first of them finds out whether the database is gone.
 * **The hours a stop is read for are held side by side.** One scorer asks about the hours before the
   start and another about the run. Only the last were kept, so 800 stops were read twice a round.
 * **An old answer is opened only when some of it might stand.** Carrying a hundred kilometres of

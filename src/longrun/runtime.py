@@ -257,9 +257,11 @@ def region_database(root: Path) -> Iterator[Any | None]:
             keepalives_count=3,
             # Every query is planned for the place it asks about. Left to itself the server plans
             # one for any place at its eleventh asking, and the signals along 100 km, a quarter
-            # of a second ten times over, were then given up on after twenty (ADR 0125).
+            # of a second ten times over, were then given up on after twenty (ADR 0125). Nor is
+            # one compiled: the ground a detour adds is a few rows the server takes for millions,
+            # and it spent longer on that than on reading them.
             options="-c default_transaction_read_only=on -c plan_cache_mode=force_custom_plan "
-            f"-c statement_timeout={STATEMENT_LIMIT_S * 1000:.0f}",
+            f"-c jit=off -c statement_timeout={STATEMENT_LIMIT_S * 1000:.0f}",
         )
     except psycopg.OperationalError:
         yield None

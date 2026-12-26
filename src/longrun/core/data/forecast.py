@@ -394,13 +394,12 @@ class RouteForecast(BaseModel):
             asked = when[mine]
             after = np.searchsorted(stamps, asked, side="right")
             inside = (after > 0) & (asked <= stamps[-1])
-            inside &= (
-                (after == len(hours))
-                | (stamps[np.minimum(after, len(hours) - 1)] - stamps[after - 1] <= MAX_HOUR_STEP)
-                | (asked == stamps[after - 1])
-            )
             later = np.minimum(after, len(hours) - 1)
             earlier = np.maximum(after - 1, 0)
+            # Across a gap there is the hour itself, on the minute, and not what is beyond it.
+            gap = stamps[later] - stamps[earlier] > MAX_HOUR_STEP
+            inside &= ~gap | (asked == stamps[earlier])
+            later = np.where(gap, earlier, later)
             span = (stamps[later] - stamps[earlier]).astype(float) / 1e6
             weight = np.divide(
                 (asked - stamps[earlier]).astype(float) / 1e6,
