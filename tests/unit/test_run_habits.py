@@ -33,6 +33,7 @@ from longrun.core.pacing.history import (
     read_activity,
 )
 from longrun.core.pacing.on_route import GATE_WAIT_S, SIGNAL_WAIT_S, pace_route, stop_waits
+from longrun.core.pacing.population import MAX_DRIFT_PCT_PER_10KM
 from longrun.core.preferences.store import load_defaults
 from longrun.core.routing.tuning import WayClass
 from longrun.core.scorers._common import RouteFrame
@@ -145,6 +146,33 @@ def test_heart_rate_drift_slows_only_the_distance_never_run() -> None:
     assert curves.hr_drift_pct_per_10km is not None and curves.hr_drift_pct_per_10km > 2.0
     assert curves.speed_ms(0.0, 19_000.0) == pytest.approx(curves.speed_ms(0.0, 0.0))
     assert curves.speed_ms(0.0, 40_000.0) < 0.97 * curves.speed_ms(0.0, 0.0)
+
+
+def test_short_runs_say_nothing_of_how_somebody_tires() -> None:
+    """Five runs of 5 km that ended in a cool-down said 45% per 10 km, and a 44 km plan took
+    twelve hours (results/154)."""
+    easy_end = [
+        _run(str(i), metres=5000.0, speed=lambda d: 2.3 if d > 3700 else 3.0) for i in "abc"
+    ]
+    curves = derive(easy_end).curves
+    assert curves.fatigue_drift_pct_per_10km == PacingCurves().fatigue_drift_pct_per_10km
+
+    # And no long run is believed past a limit: this one stopped running.
+    walked = [_run(metres=16_000.0, speed=lambda d: 1.2 if d > 11_000 else 3.0)]
+    assert derive(walked).curves.fatigue_drift_pct_per_10km == MAX_DRIFT_PCT_PER_10KM
+
+
+def test_a_profile_that_kept_such_a_drift_is_not_paced_by_it() -> None:
+    kept = PacingCurves(
+        provenance="history",
+        fatigue_drift_pct_per_10km=45.08,
+        hr_drift_pct_per_10km=30.0,
+        longest_effort_m=5000.0,
+    )
+    assert kept.speed_ms(0.0, 44_000.0) == PacingCurves().speed_ms(0.0, 44_000.0)
+    long = kept.model_copy(update={"longest_effort_m": 30_000.0})
+    most = PacingCurves(fatigue_drift_pct_per_10km=MAX_DRIFT_PCT_PER_10KM)
+    assert long.speed_ms(0.0, 44_000.0) == most.speed_ms(0.0, 44_000.0)
 
 
 class _Graph:

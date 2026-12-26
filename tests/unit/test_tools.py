@@ -352,6 +352,7 @@ def test_the_route_tool_draws_with_the_runners_saved_vector(
     )
     from longrun.core.preferences.store import save_profile
     from longrun.core.routing.custom_model import CustomModelParams, to_custom_model
+    from longrun.core.routing.graphhopper import NO_FERRY
     from longrun.tools.base import ToolSettings
     from longrun.tools.server import build_server
 
@@ -385,7 +386,8 @@ def test_the_route_tool_draws_with_the_runners_saved_vector(
     fitted_answer = tool.fn(points=ends)
     neutral_answer = tool.fn(points=ends, neutral=True)
 
-    assert sent == [to_custom_model(fitted, profile), None]
+    drawn = to_custom_model(fitted, profile)["priority"]
+    assert sent == [{"priority": [*drawn, NO_FERRY]}, {"priority": [NO_FERRY]}]
     assert fitted_answer["drawn_with"] == "fitted for runner-1: unpaved=2"
     assert "was not used" in neutral_answer["drawn_with"]
 

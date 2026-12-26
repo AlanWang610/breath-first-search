@@ -411,6 +411,8 @@ export interface PlanDiff {
     length_delta_m: number;
     scores: string[];
   }[];
+  /** What differs on the ground both run. With the places it makes the whole. */
+  elsewhere?: string[];
   scorers: string[];
 }
 

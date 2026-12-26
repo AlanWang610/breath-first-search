@@ -511,7 +511,13 @@ def check_11_passes_through(route: Route, request: PlanRequest) -> CheckResult |
         offenders.append(said)
     if not offenders and not request.via:
         return None
-    return _result(11, "passes_through", offenders)
+    # Said of a point added since, and not of an end: those are where the supplied line has them.
+    kept = request.mode == "repair" and any("misses via" in said for said in offenders)
+    how = (
+        "a repair keeps to the line it was given, and `longrun edit reroute` draws one through "
+        "the point where a way goes there"
+    )
+    return _result(11, "passes_through", offenders, how if kept else None)
 
 
 def check_12_no_weather_warning(warnings: list[str], unheard: str | None) -> CheckResult:

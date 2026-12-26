@@ -1131,6 +1131,10 @@ def _air_quality_lines(plan: Plan) -> list[str]:
     return [f"Air quality: {'; '.join(said)}. Measured only: no score uses it.", ""]
 
 
+#: Whether anything still runs at the finish, as the page says it.
+_SERVED = {"True": "running", "False": "none"}
+
+
 def _start_time_section(plan: Plan) -> list[str]:
     """Scope 9's start-time table.
 
@@ -1183,8 +1187,8 @@ def _start_time_section(plan: Plan) -> list[str]:
         if window is None
         else f"Within the window you gave, {window.earliest:%H:%M} to {window.latest:%H:%M}.",
         "",
-        "| Start | Finish | Sunlit | Dark min | Peak WBGT |",
-        "|---|---|---|---|---|",
+        "| Start | Finish | Sunlit | Dark min | Peak WBGT | Shops and taps open | Transit after |",
+        "|---|---|---|---|---|---|---|",
     ]
     requested = plan.etas[0].strftime("%H:%M") if plan.etas else None
     for row in rows:
@@ -1201,7 +1205,8 @@ def _start_time_section(plan: Plan) -> list[str]:
         out.append(
             f"| {start}{mark} | {values.get('finish') or '-'} | "
             f"{_num('sunlit_fraction', '.0f', 100.0)}% | {_num('dark_minutes', '.0f')} | "
-            f"{_num('peak_wbgt_c', '.1f')} |"
+            f"{_num('peak_wbgt_c', '.1f')} | {_num('water_open', '.0f')} | "
+            f"{_SERVED.get(str(values.get('finish_served')), '-')} |"
         )
 
     summary = _summary_of(plan, "start_time_optimizer") or {}

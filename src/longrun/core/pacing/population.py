@@ -30,6 +30,13 @@ DEFAULT_FLAT_SPEED_MS = 1000.0 / 360.0
 #: Percent slowdown per 10 km beyond `FATIGUE_ONSET_M`, applied to sustainable speed.
 DEFAULT_FATIGUE_DRIFT_PCT_PER_10KM = 4.0
 
+#: The shortest run that says anything of how this runner tires, and the most that any is
+#: believed. A drift is scaled to 10 km and then applied to a distance never run: five runs of
+#: 5 km that ended in a cool-down said 45% per 10 km, and a 44 km plan took twelve hours. A
+#: marathon that loses 10% per 10 km from the tenth on finishes a third slower than it began.
+DRIFT_FROM_M = 15_000.0
+MAX_DRIFT_PCT_PER_10KM = 10.0
+
 #: Distance before fatigue drift begins to apply.
 FATIGUE_ONSET_M = 10_000.0
 

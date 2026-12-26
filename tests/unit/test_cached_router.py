@@ -338,6 +338,18 @@ def test_no_two_distinct_requests_share_a_key() -> None:
     assert len(set(keys.values())) == len(keys), f"two distinct requests collide: {keys}"
 
 
+def test_the_rule_every_run_has_is_in_the_request_and_not_in_its_key() -> None:
+    """Every cassette was recorded before it (ADR 0130)."""
+    pair = [_FERRY, _DEYOUNG]
+    mine = {"priority": [{"if": "lts >= 3", "multiply_by": "0.2"}], "distance_influence": 70}
+    area = {"id": "a", "geometry": {"type": "Polygon", "coordinates": []}}
+    assert route_args(route_body(pair), pair, _GRAPH)["custom_model"] is None
+    keyed = route_args(route_body(pair, custom_model=mine), pair, _GRAPH)["custom_model"]
+    assert keyed == mine
+    keyed = route_args(route_body(pair, avoid_polygons=[area]), pair, _GRAPH)["custom_model"]
+    assert [rule["if"] for rule in keyed["priority"]] == ["in_a"]
+
+
 def test_the_fields_the_key_ignores_are_the_ones_that_never_vary() -> None:
     """`route_args` reads six of nine body fields. The other three are safe to ignore only
     because no input can change them; the moment one becomes variable it must be keyed."""

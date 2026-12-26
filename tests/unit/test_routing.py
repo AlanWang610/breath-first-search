@@ -23,6 +23,7 @@ from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.routing.cached import route_args
 from longrun.core.routing.graphhopper import (
+    NO_FERRY,
     _routing_error,
     path_to_route,
     route_body,
@@ -52,9 +53,19 @@ def test_flexible_mode_is_always_on() -> None:
 
 def test_a_custom_model_is_sent_only_when_there_is_one() -> None:
     """An empty `custom_model` key is not the same as no key: GraphHopper validates it."""
-    assert "custom_model" not in route_body([FERRY, DEYOUNG])
+    assert "custom_model" not in route_body([FERRY, DEYOUNG], profile="car")
     model = {"priority": [{"if": "lts >= 3", "multiply_by": "0.2"}]}
-    assert route_body([FERRY, DEYOUNG], custom_model=model)["custom_model"] == model
+    assert route_body([FERRY, DEYOUNG], "car", custom_model=model)["custom_model"] == model
+
+
+def test_no_run_goes_by_boat() -> None:
+    """GraphHopper's foot profile takes a ferry: Long Wharf to East Boston was 1.8 km, half of it
+    by water, and the plan paced the boat as running (ADR 0130). A crew's car may take one."""
+    keep = {"if": "lts >= 3", "multiply_by": "0.2"}
+    for given, before in ((None, []), ({"priority": [keep]}, [keep])):
+        body = route_body([FERRY, DEYOUNG], custom_model=given)
+        assert body["custom_model"]["priority"] == [*before, NO_FERRY]
+    assert "FERRY" not in str(route_body([FERRY, DEYOUNG], profile="car"))
 
 
 def test_avoid_polygons_become_inline_areas_with_a_priority_rule() -> None:
@@ -93,7 +104,7 @@ def test_avoid_polygons_do_not_discard_an_existing_priority_rule() -> None:
         custom_model={"priority": [keep]},
     )["custom_model"]
     assert keep in model["priority"]
-    assert len(model["priority"]) == 2
+    assert len(model["priority"]) == 3, "the rule, the area and no ferry"
 
 
 def test_alternatives_are_asked_for_explicitly() -> None:

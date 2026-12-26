@@ -134,6 +134,22 @@ def test_yesterdays_service_runs_past_midnight_into_today(tmp_path: Path) -> Non
     assert [(line.route, f"{line.next[0]:%H:%M}") for line in board.lines] == [("Blue-S", "00:57")]
 
 
+def test_after_midnight_tonight_is_the_night_under_way(tmp_path: Path) -> None:
+    """At 00:30 on Sunday the last train tonight is the 00:57, and not Sunday's own 23:57. A
+    runner who trusted that one missed the train that was there."""
+    services = dict(_slice().services)
+    services["t:SUN"] = SliceService(days="0000001", start=date(2026, 8, 10), end=date(2027, 1, 10))
+    departures = [
+        ("t:P2", "t:SAT", 24 * 3600 + 57 * 60, 1),
+        ("t:P2", "t:SUN", 23 * 3600 + 57 * 60, 1),
+    ]
+    night = {"services": services, "departures": departures}
+    (line,) = _board(tmp_path, datetime(2026, 9, 13, 0, 30), **night).lines
+    assert line.last == datetime(2026, 9, 13, 0, 57)
+    (line,) = _board(tmp_path, datetime(2026, 9, 13, 22, 30), **night).lines
+    assert line.last == datetime(2026, 9, 13, 23, 57)
+
+
 def test_a_date_outside_the_declared_window_is_read_from_the_calendar_and_says_so(
     tmp_path: Path,
 ) -> None:
@@ -288,7 +304,9 @@ def test_every_agency_near_a_point_has_its_nearest_stop(tmp_path: Path) -> None:
 def test_a_last_bus_in_the_morning_is_not_tonights(last: tuple[int, int], said: str) -> None:
     from longrun.core.models.transit import BoardLine, last_said
 
-    line = BoardLine(route="520", mode="bus", headsign="", next=[], last=datetime(2026, 12, 28, *last))
+    line = BoardLine(
+        route="520", mode="bus", headsign="", next=[], last=datetime(2026, 12, 28, *last)
+    )
     assert last_said(line) == said
 
 

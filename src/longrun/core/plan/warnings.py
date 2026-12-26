@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest, name_and_id
 from longrun.core.models.geometry import Route, RoutePoint, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
-from longrun.core.models.routing import CueSheet
+from longrun.core.models.routing import FERRY_SIGN, Cue, CueSheet
 from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short
 from longrun.core.plan.lengths import SHUT_SCORERS
 from longrun.core.plan.unverified import sentences, unverified
@@ -162,7 +162,7 @@ def in_the_summary(plan: Plan) -> list[str]:
     """
     said = [text for text in plan.warnings if text.startswith(_said_first())]
     rest = [_in_a_line(text) for text in said if not text.startswith(CLOSED_SAID)]
-    return closed_first([*closed_to_runners(plan.results, plan.segments), *dict.fromkeys(rest)])
+    return closed_first([*do_not_run(plan), *dict.fromkeys(rest)])
 
 
 def _in_a_line(text: str) -> str:
@@ -333,6 +333,7 @@ _SKIPPED_FOR = {
 
 #: What `CLOSED_SAID` says with the places: no ground closed to people on foot, and no closure.
 _OF_CLOSED_GROUND = (5, 6)
+_ILLEGAL_WAYS = 5
 
 #: What each check of `verify.checks` is for, to somebody who has not read scope 7.9.
 _CHECKED = {
@@ -465,6 +466,69 @@ def closed_to_runners(results: Sequence[ScorerResult], segments: Sequence[Segmen
         f"{CLOSED_SAID} Part of it is closed to people on foot: "
         f"{', '.join(named)}. Why: {why.rstrip('.')}."
     ]
+
+
+def ferries(cues: CueSheet | None) -> list[Cue]:
+    """Where the line gets on a boat, by its own turn list.
+
+    By the router's number as well as the word: a plan stored before the word was known has
+    "sign 9".
+    """
+    return [cue for cue in (cues.cues if cues else ()) if cue.sign == FERRY_SIGN]
+
+
+def by_ferry(cues: CueSheet | None) -> list[str]:
+    """What to say, before anything else, of a line that crosses water by ferry.
+
+    A route drawn here takes none. One that was supplied can, and one drawn before that rule
+    (ADR 0130). Its water is paced as running, so its length and every time on it are wrong too.
+    """
+    aboard = ferries(cues)
+    if not aboard:
+        return []
+    named = [
+        f"km {cue.cum_dist_m / 1000:.1f}-{(cue.cum_dist_m + cue.distance_m) / 1000:.1f}"
+        + (f" ({cue.street_name})" if cue.street_name else "")
+        for cue in aboard[:_NAMED]
+    ]
+    if len(aboard) > _NAMED:
+        named.append(f"{len(aboard) - _NAMED} more")
+    return [
+        f"{CLOSED_SAID} Part of it is a ferry: {', '.join(named)}. The boat is counted as "
+        "running, so the distance and every time after it are wrong, and nobody looked up "
+        "when it sails."
+    ]
+
+
+def not_by_ferry(verify: VerifyReport | None, cues: CueSheet | None) -> VerifyReport | None:
+    """`verify` with the check on ways nobody may run failed where the line is on a boat.
+
+    The layer of ways has no ferries in it, so the scorer that reads them cannot say so.
+    """
+    aboard = ferries(cues)
+    if verify is None or not aboard:
+        return verify
+    said = [f"ferry: {cue.street_name or 'unnamed'}" for cue in aboard]
+    results = [
+        check.model_copy(
+            update={
+                "status": "failed",
+                "undecided": False,
+                "offenders": [*check.offenders, *said],
+                "detail": check.detail if check.status == "failed" else None,
+            }
+        )
+        if check.number == _ILLEGAL_WAYS
+        else check
+        for check in verify.results
+    ]
+    return verify.model_copy(update={"results": results})
+
+
+def do_not_run(plan: Plan) -> list[str]:
+    """Why nobody should run this plan's line, from what it holds and not from its warnings: one
+    stored before a reason was known has it as well."""
+    return [*closed_to_runners(plan.results, plan.segments), *by_ferry(plan.cues)]
 
 
 def private_ends(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
@@ -836,6 +900,7 @@ __all__ = [
     "clock_change",
     "closed_first",
     "closed_to_runners",
+    "do_not_run",
     "explicit_warnings",
     "found_at",
     "offenders_said",

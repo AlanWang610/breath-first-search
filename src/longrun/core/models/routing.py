@@ -96,6 +96,11 @@ REROUTED = (
 )
 
 
+#: The router's code for getting on a boat, and the word for it.
+FERRY_SIGN = 9
+FERRY = "ferry"
+
+
 class Cue(BaseModel):
     """One turn, located by distance along the route (scope 7.2)."""
 

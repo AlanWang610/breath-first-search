@@ -35,7 +35,11 @@ from typing import IO, TYPE_CHECKING, Any, Literal
 from longrun.core.geo.dem import DEFAULT_SMOOTH_M
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.pacing.curves import DEFAULT_UNPAVED_FACTOR, PacingCurves, RunHabits
-from longrun.core.pacing.population import grade_factor
+from longrun.core.pacing.population import (
+    DRIFT_FROM_M,
+    MAX_DRIFT_PCT_PER_10KM,
+    grade_factor,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable, Collection, Iterable, Sequence
@@ -401,17 +405,23 @@ def with_terrain(
     return out, uncovered
 
 
+def _long_runs(activities: Sequence[Activity]) -> list[Activity]:
+    """The five longest of the runs long enough to show how somebody tires."""
+    enough = [each for each in activities if each.distance_m >= DRIFT_FROM_M]
+    return sorted(enough, key=lambda a: a.distance_m, reverse=True)[:5]
+
+
 def _drift(activities: Sequence[Activity], *, stride_m: float = STRIDE_M) -> float:
     """Percent slower per 10 km, from the longest efforts.
 
     Measured as first-quarter against last-quarter speed on the longest runs, because that
-    is where drift shows and a 5 km run has none to show.
+    is where drift shows and a 5 km run has none to show. The population's until one run was
+    long enough, and never more than `MAX_DRIFT_PCT_PER_10KM`.
     """
-    longest = sorted(activities, key=lambda a: a.distance_m, reverse=True)[:5]
     drifts: list[float] = []
-    for activity in longest:
+    for activity in _long_runs(activities):
         speeds = [speed for _, speed in _strides(activity, stride_m=stride_m)]
-        if len(speeds) < 8 or activity.distance_m < 1000:
+        if len(speeds) < 8:
             continue
         quarter = max(1, len(speeds) // 4)
         early, late = median(speeds[:quarter]), median(speeds[-quarter:])
@@ -419,7 +429,9 @@ def _drift(activities: Sequence[Activity], *, stride_m: float = STRIDE_M) -> flo
             continue
         per_10km = (1 - late / early) * 100 * (10_000 / activity.distance_m)
         drifts.append(max(0.0, per_10km))
-    return round(median(drifts), 2) if drifts else PacingCurves().fatigue_drift_pct_per_10km
+    if not drifts:
+        return PacingCurves().fatigue_drift_pct_per_10km
+    return round(min(median(drifts), MAX_DRIFT_PCT_PER_10KM), 2)
 
 
 def _hr_drift(activities: Sequence[Activity], *, stride_m: float = STRIDE_M) -> float | None:
@@ -429,9 +441,8 @@ def _hr_drift(activities: Sequence[Activity], *, stride_m: float = STRIDE_M) -> 
     held at one pace while the heart rate climbs has no pace drift and is still slowing down;
     this is the number that says so. `None` when no long run carried heart rate.
     """
-    longest = sorted(activities, key=lambda a: a.distance_m, reverse=True)[:5]
     drifts: list[float] = []
-    for activity in longest:
+    for activity in _long_runs(activities):
         economy = [
             stride.speed_ms / stride.heart_rate
             for stride in _stride_rows(activity, stride_m=stride_m)
@@ -442,7 +453,7 @@ def _hr_drift(activities: Sequence[Activity], *, stride_m: float = STRIDE_M) -> 
         quarter = max(1, len(economy) // 4)
         early, late = median(economy[:quarter]), median(economy[-quarter:])
         drifts.append(max(0.0, (1 - late / early) * 100 * (10_000 / activity.distance_m)))
-    return round(median(drifts), 2) if drifts else None
+    return round(min(median(drifts), MAX_DRIFT_PCT_PER_10KM), 2) if drifts else None
 
 
 def _descent_factor(samples: dict[str, list[float]], flat_ms: float, min_samples: int) -> float:

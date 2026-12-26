@@ -43,10 +43,12 @@ from longrun.core.plan.arbitrate import residual_flags
 from longrun.core.plan.constraints import start_of, time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
 from longrun.core.plan.warnings import (
+    by_ferry,
     clock_change,
     closed_first,
     explicit_warnings,
     no_turns,
+    not_by_ferry,
     of_the_checks,
     told_apart,
 )
@@ -282,6 +284,9 @@ def _score_pass(
     )
     if manifest is not None:
         record_spend(manifest, ctx.budget)
+        versions = getattr(ctx.features, "versions", None)
+        if versions is not None:
+            manifest.snapshot.adapter_versions.update(versions())
 
     return ScoredRoute(
         route=route,
@@ -407,12 +412,14 @@ def build_plan(
     ground and failed checks come before both. A note on `manifest` that the runner is misled
     without is said with them, and not kept among the notes as well (ADR 0117).
     """
+    verify = not_by_ferry(scored.verify, cues)
     told, notes = told_apart(manifest.degradation)
     if told:
         manifest = manifest.model_copy(update={"degradation": notes})
     beside = [
         *warnings,
         *(said for said in told if said not in warnings),
+        *by_ferry(cues),
         *([] if cues is None else no_turns(cues)),
         *clock_change(scored.route, scored.etas),
         *explicit_warnings(scored.results, scored.segments, coverage),
@@ -429,14 +436,12 @@ def build_plan(
         residual_flags=residual_flags(scored.results, scored.segments, scored.route.length_m),
         coverage=coverage,
         profile=profile,
-        verify=scored.verify,
+        verify=verify,
         elevation=scored.elevation,
         manifest=manifest,
         pacing_caveats=scored.caveats,
         waypoints=merge_waypoints(scored.results),
-        warnings=closed_first(
-            [*of_the_checks(scored.verify, scored.segments, beside, notes), *beside]
-        ),
+        warnings=closed_first([*of_the_checks(verify, scored.segments, beside, notes), *beside]),
         # `None` means the caller did not say, which is not the same as asking and getting
         # nothing back.
         cues=cues if cues is not None else CueSheet(checked=False, reason=NOT_REQUESTED),

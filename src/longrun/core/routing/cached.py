@@ -53,6 +53,7 @@ from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavaila
 from longrun.core.routing.detour import detour_area, detour_waypoints, round_coordinates
 from longrun.core.routing.graphhopper import (
     FOOT_PROFILE,
+    NO_FERRY,
     TIMEOUT_S,
     WAY_ID_DETAIL,
     DriveLeg,
@@ -466,6 +467,20 @@ def _joins(line: Any, start: Sequence[float], end: Sequence[float]) -> bool:
     )
 
 
+def _as_keyed(model: Any) -> Any:
+    """A request's custom model without the rule every request on foot has (`NO_FERRY`).
+
+    A rule that is always there tells no two requests apart, and in the key it would orphan every
+    answer recorded before it. One of those that went by boat is still told of: its cues say so.
+    """
+    if not model or NO_FERRY not in model.get("priority", ()):
+        return model
+    rules = [rule for rule in model["priority"] if rule != NO_FERRY]
+    rest = {key: value for key, value in model.items() if key != "priority"}
+    # An empty list is what a request with areas and no other rule never had.
+    return ({**rest, "priority": rules} if rules else rest) or None
+
+
 def route_args(
     body: dict[str, Any], waypoints: Sequence[LatLon], graph: str | None
 ) -> dict[str, Any]:
@@ -486,7 +501,7 @@ def route_args(
         # one detour request two cache keys - and to make the `loop-bayarea` golden
         # replay on Windows and miss on Linux. `detour_area` now rounds at the source;
         # this covers every other polygon, including ones a user drew.
-        "custom_model": round_coordinates(body.get("custom_model")),
+        "custom_model": round_coordinates(_as_keyed(body.get("custom_model"))),
         "algorithm": body.get("algorithm"),
         "max_paths": body.get("alternative_route.max_paths"),
     }

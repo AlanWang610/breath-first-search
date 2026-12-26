@@ -33,7 +33,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 import shapely
 
-from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import ScoreDelta, delta_lines
@@ -191,11 +190,28 @@ def place_along(route: Route, lat: float, lon: float, near_m: float) -> float | 
 
     `near_m` is where it is expected. An out-and-back passes every place twice, and the
     nearest point alone would put the way home on the way out.
+
+    On the line and not at one of its points: in the middle of a long straight bridge there is
+    none within reach, and a detour that left from there was said to leave at the start.
     """
-    found = [
-        p.cum_dist_m for p in route.points if haversine_m(lat, lon, p.lat, p.lon) <= SAME_LINE_M
-    ]
-    return min(found, key=lambda at: abs(at - near_m)) if found else None
+    scale = np.array([np.cos(np.radians(lat)) * _M_PER_DEGREE, _M_PER_DEGREE])
+    line = (np.array([(p.lon, p.lat) for p in route.points]) - (lon, lat)) * scale
+    along = np.array([p.cum_dist_m for p in route.points])
+    if len(line) < 2:
+        return float(along[0]) if np.hypot(*line[0]) <= SAME_LINE_M else None
+    begins, runs = line[:-1], np.diff(line, axis=0)
+    lengths = (runs**2).sum(axis=1)
+    part = np.clip(-(begins * runs).sum(axis=1) / np.where(lengths > 0, lengths, 1.0), 0.0, 1.0)
+    away = np.hypot(*(begins + part[:, None] * runs).T)
+    at = along[:-1] + part * np.diff(along)
+    near = np.flatnonzero(away <= SAME_LINE_M)
+    if not len(near):
+        return None
+    # Each time the line comes by is a run of edges within reach. The closest it comes there is
+    # where the point is; past the turn of an out-and-back that is so twice.
+    passes = np.split(near, np.flatnonzero(np.diff(near) > 1) + 1)
+    found = [float(at[i]) for each in passes for i in each if away[i] <= away[each].min() + 1.0]
+    return min(found, key=lambda place: abs(place - near_m))
 
 
 @dataclass(frozen=True)
@@ -441,11 +457,16 @@ class PlanDiff:
     geometry: RouteDiff
     results: ResultDiff
     spans: tuple[SpanDelta, ...] = ()
+    #: What the whole route's flags differ by that no span has: a road both plans run, reached
+    #: at another time. With the spans it makes the whole, so no part reads as more than it is.
+    elsewhere: tuple[ScoreDelta, ...] = ()
 
     def lines(self) -> list[str]:
+        rest = "; ".join(delta_lines(self.elsewhere))
         return [
             f"line: {self.geometry.summary()}",
             *(span.line() for span in self.spans),
+            *([f"on the rest of the line: {rest}"] if rest else []),
             f"whole route: {self.results.summary()}",
         ]
 
@@ -454,10 +475,13 @@ def plan_diff(a: Plan, b: Plan) -> PlanDiff:
     """Scope 7.8's `route_diff` in full: "geometry plus per-difference score deltas"."""
     geometry, pairs = _compared(a.route, b.route, SAME_LINE_M)
     complete = not not_compared(a.results, b.results)
-    return PlanDiff(
-        geometry=geometry,
-        results=result_diff(a.results, b.results),
-        spans=tuple(
+    spans = []
+    for start, end, b_start, b_end, offset, _ in pairs:
+        kept_on, option_on = _ids_on(a, start, end), _ids_on(b, b_start, b_end)
+        if not kept_on and not option_on:
+            # Shorter than half a segment of either plan.
+            kept_on, option_on = _ids_within(a, start, end), _ids_within(b, b_start, b_end)
+        spans.append(
             SpanDelta(
                 start_m=start,
                 end_m=end,
@@ -466,16 +490,33 @@ def plan_diff(a: Plan, b: Plan) -> PlanDiff:
                 max_offset_m=offset,
                 complete=complete,
                 scores=tuple(
-                    score_deltas(
-                        a.results,
-                        b.results,
-                        kept_on=_ids_within(a, start, end),
-                        option_on=_ids_within(b, b_start, b_end),
-                    )
+                    score_deltas(a.results, b.results, kept_on=kept_on, option_on=option_on)
                 ),
             )
-            for start, end, b_start, b_end, offset, _ in pairs
-        ),
+        )
+    whole = score_deltas(a.results, b.results) if spans else []
+    return PlanDiff(
+        geometry=geometry,
+        results=result_diff(a.results, b.results),
+        spans=tuple(spans),
+        elsewhere=_left_of(whole, [delta for span in spans for delta in span.scores]),
+    )
+
+
+def _left_of(whole: Sequence[ScoreDelta], parts: Sequence[ScoreDelta]) -> tuple[ScoreDelta, ...]:
+    """`whole` less `parts`, per scorer and tier, where a flag is left over."""
+    totals: dict[tuple[Tier, str], list[float]] = {}
+    for sign, deltas in ((1, whole), (-1, parts)):
+        for delta in deltas:
+            total = totals.setdefault((delta.tier, delta.scorer), [0, 0, 0.0])
+            for i, value in enumerate((delta.hard, delta.soft, delta.severity)):
+                total[i] += sign * value
+    return tuple(
+        ScoreDelta(
+            scorer=scorer, tier=tier, hard=int(hard), soft=int(soft), severity=round(severity, 4)
+        )
+        for (tier, scorer), (hard, soft, severity) in sorted(totals.items())
+        if hard or soft
     )
 
 
@@ -515,6 +556,15 @@ def _across(route: Route, other: Route, at_m: float, near_m: float) -> float:
     if found is not None:
         return found
     return 0.0 if at_m < route.length_m / 2 else other.length_m
+
+
+def _ids_on(plan: Plan, start_m: float, end_m: float) -> set[str]:
+    """The segments that have their middle on a stretch.
+
+    Not every one that reaches into it. A segment of the first plan that ends 20 m into a
+    difference is on ground both plans run, and its crossing was said to be gone.
+    """
+    return {s.id for s in plan.segments if start_m <= s.cum_start_m + s.length_m / 2 <= end_m}
 
 
 def _ids_within(plan: Plan, start_m: float, end_m: float) -> set[str]:

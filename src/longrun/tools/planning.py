@@ -108,7 +108,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         """`locks` are stretches never to reroute, each 'START-END' in metres.
 
         `gpx_path` may be a stored plan.json: its locks, via points and limits still hold, and
-        `date` is then optional. That is how a `lock_segment` or `pin_waypoint` takes effect.
+        `date` is then optional. That is how a `lock_segment` takes effect. A `pin_waypoint` off
+        the line only fails check 11 here: `longrun edit reroute` draws a line through it.
         `forget` names fields of that plan which no longer hold, such as `overrides`.
         """
         fields = {

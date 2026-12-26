@@ -60,6 +60,24 @@ def test_crossing_it_or_passing_near_it_is_not(
     assert along_avoided(_route(*line), ["Main Street"], layers) == []
 
 
+def test_a_sidewalk_beside_a_trail_is_not_the_trail(tmp_path: Path) -> None:
+    """372 m "along Trolley Track Trail" were on the sidewalk of the street it follows. On a
+    street, the same 20 m are its own sidewalk."""
+    line = LineString([(-94.6, 39.0), (-94.6 + 1000 * LON, 39.0)])
+    beside = _route((200, 500), (200, 20), (600, 20), (600, -300))
+    on_it = _route((200, 500), (200, 4), (600, 4), (600, -300))
+    for kind, told in (("cycleway", []), ("residential", [beside])):
+        gpd.GeoDataFrame(
+            {"name": ["Trolley Track Trail"], "ref": [None], "highway": [kind]},
+            geometry=[line],
+            crs="EPSG:4326",
+        ).to_file(tmp_path / "ways.gpkg", driver="GPKG")
+        layers = FileLayerStore(tmp_path)
+        said = [r for r in (beside,) if along_avoided(r, ["Trolley Track Trail"], layers)]
+        assert said == told
+        assert along_avoided(on_it, ["Trolley Track Trail"], layers)
+
+
 def test_a_kink_does_not_take_metres_off_what_is_said(layers: FileLayerStore) -> None:
     """The sheet said 592 m beside West Burnside where PostGIS measured 810: a curb ramp ended a
     run, and what was left of it under 30 m was dropped."""

@@ -44,7 +44,7 @@ from longrun.core.routing.avoid import (
 from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.hills import CheckedHills
 from longrun.core.routing.street_block import RUN_M, steps_beside
-from longrun.core.routing.street_match import BESIDE_M, own_rows
+from longrun.core.routing.street_match import BESIDE_M, beside_m, own_rows
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable, Mapping, Sequence
@@ -383,7 +383,7 @@ def _runs_by_name(
         ways = layers.ways_in_corridor(corridor(route, buffer_m=2 * BESIDE_M))
     except (LayerNotFound, FileNotFoundError, KeyError):
         return []
-    tags = frame_tags(ways, only=("name", "ref"))
+    tags = frame_tags(ways, only=("name", "ref", "highway"))
     shapes = ways.geometry.to_numpy()
     # As a name was looked up when the line was drawn: what is near its ends comes first.
     first, last = route.points[0], route.points[-1]
@@ -393,19 +393,25 @@ def _runs_by_name(
     out = []
     for name in names:
         rows = own_rows(read.get(name, name), tags, shapes, near=ends).rows
-        if rows.any() and (runs := _runs(route, shapes[rows])):
+        if not rows.any():
+            continue
+        near_m = beside_m(
+            [tag.get("highway") for tag, mine in zip(tags, rows, strict=True) if mine]
+        )
+        if runs := _runs(route, shapes[rows], near_m):
             out.append((name, runs))
     return out
 
 
-def _runs(route: Route, street: Any) -> list[tuple[float, float]]:
-    """Where the line is on the street or beside it for `RUN_M` or more: (from metre, metres)."""
+def _runs(route: Route, street: Any, near_m: float) -> list[tuple[float, float]]:
+    """Where the line is on the street or within `near_m` of it for `RUN_M` or more: (from metre,
+    metres)."""
     to = transformer_to(local_crs(route)).transform
     line = shapely.linestrings(
         np.stack(to([p.lon for p in route.points], [p.lat for p in route.points]), axis=1)
     )
     steps = steps_beside(
-        np.array([line], dtype=object), shapely.transform(street, to, interleaved=False), BESIDE_M
+        np.array([line], dtype=object), shapely.transform(street, to, interleaved=False), near_m
     )
     if not len(steps.lines):
         return []

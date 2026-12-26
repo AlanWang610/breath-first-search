@@ -228,6 +228,9 @@ function Compare({
                 </li>
               );
             })}
+            {diff.elsewhere && diff.elsewhere.length > 0 && (
+              <li>On the rest of the line: {diff.elsewhere.join("; ")}</li>
+            )}
           </ul>
           <p>{diff.scorers.length > 0 ? "Over the whole route:" : "No flag differs."}</p>
           <ul>

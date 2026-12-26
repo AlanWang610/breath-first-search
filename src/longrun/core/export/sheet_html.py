@@ -852,9 +852,9 @@ def _closed(plan: Plan) -> str:
     The other warnings of that weight (`in_the_summary`) are not said here too: on the page the
     Warnings come right under the distance, and on the printed sheet after the turns.
     """
-    from longrun.core.plan.warnings import closed_to_runners
+    from longrun.core.plan.warnings import do_not_run
 
-    said = closed_to_runners(plan.results, plan.segments)
+    said = do_not_run(plan)
     return "".join(f'<p class="closed" role="alert">{_e(line)}</p>' for line in said)
 
 

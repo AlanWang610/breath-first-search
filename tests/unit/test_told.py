@@ -30,6 +30,7 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.plan import Attempt, LooseStretch, Plan
 from longrun.core.models.request import LockedRange, PlanRequest
+from longrun.core.models.routing import Cue, CueSheet
 from longrun.core.models.transit import DepartureBoard
 from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.avoided import GAVE_WAY_SAID
@@ -45,9 +46,11 @@ from longrun.core.plan.warnings import (
     SHUT_SAID,
     SKIPPED_SAID,
     STOPPED_SAID,
+    by_ferry,
     closed_first,
     explicit_warnings,
     failed_checks,
+    not_by_ferry,
     of_the_checks,
     runner_must_know,
     still_told,
@@ -523,6 +526,34 @@ def test_closed_ground_is_said_once_with_the_places() -> None:
     assert len(of_the_checks(report, SEGMENTS, ["Something else."])) == 3
     plan = _plan(warnings=[f"{CLOSED_SAID} Motorway."], verify=report)
     assert with_failed_checks(plan).warnings == [f"{CLOSED_SAID} Motorway.", short]
+
+
+def test_a_line_that_goes_by_boat_says_so_before_anything_else() -> None:
+    """A supplied GPX over the East Boston ferry had "sign 9" in its turn list and nothing else:
+    0.9 km of harbour, paced as running (ADR 0130)."""
+    boat = Cue(
+        cum_dist_m=700.0,
+        sign=9,
+        manoeuvre="sign 9",
+        street_name="F3: East Boston",
+        distance_m=894.0,
+    )
+    cues = CueSheet(checked=True, cues=[boat])
+    (said,) = by_ferry(cues)
+    assert said.startswith(CLOSED_SAID) and "km 0.7-1.6 (F3: East Boston)" in said
+    assert by_ferry(None) == by_ferry(CueSheet(checked=True, cues=[])) == []
+
+    # The scorer that reads the ways has no ferries, and passed it.
+    five = CheckResult(number=5, name="no_illegal_ways", status="passed")
+    report = not_by_ferry(_report(five), cues)
+    assert report is not None and not report.passed
+    assert report.failures[0].offenders == ["ferry: F3: East Boston"]
+    assert not_by_ferry(_report(five), None) == _report(five)
+
+    # A plan stored before this has no such warning, and every sheet says it.
+    old = _plan(cues=cues, warnings=[])
+    assert said in render_markdown(old).split("## ")[0] + render_markdown(old).split("## ")[1]
+    assert "Part of it is a ferry" in render_html(old)
 
 
 def test_what_changes_whether_to_run_at_all_comes_first_on_every_surface() -> None:

@@ -7,6 +7,7 @@ and gives both halves the tests the module never had.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from longrun.core.models.request import PlanRequest
 from longrun.core.plan.diff import (
     SAME_LINE_M,
     not_compared,
+    place_along,
     plan_diff,
     result_diff,
     route_diff,
@@ -159,6 +161,53 @@ def test_a_spur_only_the_second_plan_runs_is_a_difference() -> None:
     assert span.start_m == span.end_m == 1500.0
     assert (span.b_start_m, span.b_end_m) == (1500.0, 1900.0)
     assert span.length_delta_m == 400.0
+
+
+def _along(*places: tuple[float, float]) -> Route:
+    """A line through these places, metres east and north, with no point between them."""
+    lat, lon = 42.0, -71.0
+    east = 111_195.0 * math.cos(math.radians(lat))
+    at, points = 0.0, []
+    for i, (x, y) in enumerate(places):
+        at += math.dist(places[i - 1], (x, y)) if i else 0.0
+        points.append(RoutePoint(lat=lat + y / 111_195.0, lon=lon + x / east, cum_dist_m=at))
+    return Route(id="r", points=points)
+
+
+def test_a_spur_in_the_middle_of_a_long_straight_edge_is_where_it_is() -> None:
+    """It was said to be at 0.00 km: the first line has no point within reach of it."""
+    straight = [(400.0 * i, 0.0) for i in range(11)]
+    out = [(1800.0, 0.0), (1800.0, 100.0), (1800.0, 0.0)]
+    (added,) = route_diff(_along(*straight), _along(*straight[:5], *out, *straight[5:])).added
+    assert (added.start_m, added.end_m) == pytest.approx((1800.0, 1800.0), abs=1.0)
+    assert added.length_m == pytest.approx(200.0, abs=1.0)
+
+
+def test_a_place_an_out_and_back_passes_twice_is_the_one_expected() -> None:
+    line = _along((0.0, 0.0), (1000.0, 0.0), (0.0, 0.0))
+    for x in (400.0, 995.0):
+        spot = _along((x, 3.0), (x, 99.0)).points[0]
+        assert place_along(line, spot.lat, spot.lon, 0.0) == pytest.approx(x, abs=1.0)
+        assert place_along(line, spot.lat, spot.lon, 2000.0) == pytest.approx(2000 - x, abs=1.0)
+    off = _along((400.0, 30.0), (400.0, 99.0)).points[0]
+    assert place_along(line, off.lat, off.lon, 0.0) is None
+
+
+def test_the_parts_of_a_comparison_make_the_whole() -> None:
+    """A reroute that added a crossing was said to have taken one away at another place: the first
+    plan's stretch reached into the difference from ground that both run (results/161)."""
+    shared = _flag("crossing", FlagKind.HARD, "s00004")
+    before = _plan(_route(points=31), shared)
+    after = _plan(_bent(6, 12), shared, _flag("crossing", FlagKind.HARD, "s00009"))
+    found = plan_diff(before, after)
+    assert [(d.hard, d.soft) for span in found.spans for d in span.scores] == [(1, 0)]
+    assert found.elsewhere == ()
+
+    # A flag on the road both run is said to be there, and not left for the reader to add up.
+    late = _plan(_bent(6, 12), shared, _flag("late", segment="s00025"))
+    found = plan_diff(before, late)
+    assert found.spans[0].scores == ()
+    assert "on the rest of the line: closures +1 soft" in found.lines()
 
 
 def test_the_same_streets_run_twice_are_not_called_the_same_line() -> None:

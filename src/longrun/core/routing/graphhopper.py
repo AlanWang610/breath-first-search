@@ -38,7 +38,15 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.gpx import DEFAULT_DEDUPE_M, cumulative_after_normalize, densify, normalize
 from longrun.core.models.geometry import LatLon, Route, RoutePoint, RouteSource
-from longrun.core.models.routing import NOT_REQUESTED, NOT_RETURNED, Cue, CueSheet, flag_ambiguity
+from longrun.core.models.routing import (
+    FERRY,
+    FERRY_SIGN,
+    NOT_REQUESTED,
+    NOT_RETURNED,
+    Cue,
+    CueSheet,
+    flag_ambiguity,
+)
 from longrun.core.routing.base import (
     CostingModel,
     NoRouteError,
@@ -72,6 +80,11 @@ ANSWER_GRACE_S = 2.0
 #: them. `car` exists for `crew_points`' drive times (scope 7.7), not for runners.
 FOOT_PROFILE = "foot"
 CAR_PROFILE = "car"
+
+#: No boat, in a route on foot. GraphHopper's foot profile takes one, and paces it as running:
+#: a run from Long Wharf to East Boston was 1.8 km, 0.9 km of it by water. Sent with every
+#: request, because a rule in the router's own configuration wants its graph built again.
+NO_FERRY: dict[str, str] = {"if": "road_environment == FERRY", "multiply_by": "0"}
 
 
 #: The path details a route summary is read from: the three encoded values
@@ -176,6 +189,8 @@ def route_body(
             {"if": f"in_{area_id}", "multiply_by": _area_priority(polygon)}
             for area_id, polygon in zip(ids, avoid_polygons, strict=True)
         ]
+    if profile == FOOT_PROFILE:
+        model["priority"] = [*model.get("priority", ()), NO_FERRY]
     if model:
         body["custom_model"] = model
     if alternatives > 0:
@@ -858,6 +873,7 @@ __all__ = [
     "CAR_PROFILE",
     "DEFAULT_URL",
     "FOOT_PROFILE",
+    "NO_FERRY",
     "TIMEOUT_S",
     "URL_ENV_VAR",
     "GraphHopperRouter",
@@ -889,6 +905,7 @@ TURN_SIGNS: dict[int, str] = {
     6: "roundabout",
     7: "keep right",
     8: "right u-turn",
+    FERRY_SIGN: FERRY,
 }
 
 

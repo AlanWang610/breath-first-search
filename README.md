@@ -135,7 +135,9 @@ ui/            React + MapLibre client (scope 10.3)
 deploy/        GraphHopper and PostGIS containers, per-region config
 tests/         unit, golden routes, adapter contract, human-judged eval set (scope 11)
 docs/          scope, architecture decisions
-data/          region builds and caches; gitignored
+data/          region builds and caches; gitignored. Looked for where a command is started
+               (`--fixtures` names another place), and where the MCP server is
+               (LONGRUN_DATA_DIR does for it)
 ```
 
 ## Ground rules these boundaries enforce

@@ -48,6 +48,11 @@ APART_M = 500.0
 #: closed, so what the closing missed is still seen.
 BESIDE_M = 25.0
 
+#: The same for a trail or a path, which has no sidewalk and no other side: 25 m of one is often
+#: the sidewalk of the street it follows, and a run there is not on the trail.
+BESIDE_PATH_M = 10.0
+_PATHS = frozenset({"footway", "path", "cycleway", "bridleway", "track", "steps", "pedestrian"})
+
 #: How much of a frontage road has to be that near the street it is named after.
 FRONTS = 0.5
 
@@ -225,6 +230,11 @@ def _completed(wanted: str, named: Sequence[tuple[str, float]]) -> str | None:
     return max(sorted(metres), key=lambda full: metres[full]) if metres else None
 
 
+def beside_m(kinds: Sequence[Any]) -> float:
+    """How far from its own ways, by their `highway` tags, a street or a trail is still run on."""
+    return BESIDE_PATH_M if kinds and all(kind in _PATHS for kind in kinds) else BESIDE_M
+
+
 def what_it_took(labels: Sequence[str], street: Any) -> str:
     """What a name was taken for: each street by its name on the map, and how many there are.
 
@@ -267,4 +277,13 @@ def shown(label: str) -> str:
     return " ".join(words)
 
 
-__all__ = ["APART_M", "BESIDE_M", "STREET_PAD_M", "Matched", "own_rows", "shown", "what_it_took"]
+__all__ = [
+    "APART_M",
+    "BESIDE_M",
+    "STREET_PAD_M",
+    "Matched",
+    "beside_m",
+    "own_rows",
+    "shown",
+    "what_it_took",
+]

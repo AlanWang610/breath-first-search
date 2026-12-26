@@ -731,7 +731,8 @@ def board_of_one(
         index, cluster, night, {one.pattern for one in departures if one.when >= arrive_at}
     )
     candidates = [(d.when, d.pattern) for d in departures]
-    tonight = datetime.combine(day + timedelta(days=1), NIGHT_ENDS)
+    # The night that is under way: at 00:45 the last train is the 01:10, not the next evening's.
+    tonight = datetime.combine(night + timedelta(days=1), NIGHT_ENDS)
     caveats = []
     if (feed.declared_start is not None and day < feed.declared_start) or (
         feed.declared_end is not None and night > feed.declared_end

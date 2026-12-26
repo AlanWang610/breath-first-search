@@ -242,6 +242,33 @@ def matches(adapter: Adapter, kind: FeatureKind, jurisdiction: Jurisdiction) -> 
     return adapter.kind == kind and any(i in adapter.jurisdictions for i in jurisdiction.ids)
 
 
+def version_of(adapter: Adapter) -> str:
+    """What tells an adapter from the same one after somebody changed it.
+
+    Nobody numbers these, and the package has one version for all of them. So it is a hash of
+    what it is made of: its own code, and for a row of the catalogue the row, after the day a
+    person last read its source.
+    """
+    import hashlib
+    import sys
+    from pathlib import Path
+
+    digest = hashlib.sha256()
+    for base in type(adapter).__mro__:
+        file = getattr(sys.modules.get(base.__module__), "__file__", None)
+        if base.__module__ in sys.stdlib_module_names or file is None:
+            continue
+        try:
+            digest.update(Path(file).read_text(encoding="utf-8").encode())
+        except OSError:
+            digest.update(base.__qualname__.encode())
+    row = getattr(adapter, "entry", None)
+    if row is None:
+        return digest.hexdigest()[:8]
+    digest.update(row.model_dump_json().encode())
+    return f"{row.survey.read_on}+{digest.hexdigest()[:8]}"
+
+
 class AdapterRegistry:
     """The live `FeatureSource`: entry-point adapters, climbed tier by tier, asked once each."""
 
@@ -289,6 +316,11 @@ class AdapterRegistry:
         self._max_fetches = max_fetches
         self._memo: dict[tuple[Any, ...], AdapterResult] = {}
         self._extracted_memo: dict[tuple[str, ...], AdapterResult] = {}
+        self._asked: dict[str, Adapter] = {}
+
+    def versions(self) -> dict[str, str]:
+        """Which version of each adapter this plan asked, for its manifest (scope 6.4)."""
+        return {name: version_of(self._asked[name]) for name in sorted(self._asked)}
 
     # --- FeatureSource -------------------------------------------------------
 
@@ -499,6 +531,7 @@ class AdapterRegistry:
         key = _memo_key(adapter, polygon, day, covered)
         if key in self._memo:
             return self._memo[key]
+        self._asked[adapter.name] = adapter
 
         ctx = AdapterContext(
             cache=self._cache,
@@ -959,4 +992,5 @@ __all__ = [
     "discover",
     "expand",
     "matches",
+    "version_of",
 ]

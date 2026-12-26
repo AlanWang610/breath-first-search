@@ -18,7 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from longrun.core.pacing.population import (
     DEFAULT_FATIGUE_DRIFT_PCT_PER_10KM,
     DEFAULT_FLAT_SPEED_MS,
+    DRIFT_FROM_M,
     FATIGUE_ONSET_M,
+    MAX_DRIFT_PCT_PER_10KM,
     fatigue_factor,
     grade_factor,
 )
@@ -143,11 +145,16 @@ class PacingCurves(BaseModel):
         pace there by working harder shows none, and the cost is in the heart rate - so past
         the distances they have covered, heart-rate drift takes over where it is larger.
         """
-        pace_drift = self.fatigue_drift_pct_per_10km
+        # Read here as well as where they are measured: a profile keeps the curves it was given.
+        long_enough = self.longest_effort_m is None or self.longest_effort_m >= DRIFT_FROM_M
+        pace_drift, heart_drift = DEFAULT_FATIGUE_DRIFT_PCT_PER_10KM, 0.0
+        if long_enough:
+            pace_drift = min(self.fatigue_drift_pct_per_10km, MAX_DRIFT_PCT_PER_10KM)
+            heart_drift = min(self.hr_drift_pct_per_10km or 0.0, MAX_DRIFT_PCT_PER_10KM)
         factor = fatigue_factor(
             distance_m, drift_pct_per_10km=pace_drift, onset_m=self.fatigue_onset_m
         )
-        extra = (self.hr_drift_pct_per_10km or 0.0) - pace_drift
+        extra = heart_drift - pace_drift
         if extra <= 0 or self.longest_effort_m is None:
             return factor
         beyond = fatigue_factor(

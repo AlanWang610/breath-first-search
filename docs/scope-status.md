@@ -165,7 +165,7 @@ refresh the scope sets.
 | 6.2 FIT files | test | `test_history_readers.py`; my made-up files were GPX |
 | 6.2 Strava zip, Garmin export | met | HIST |
 | 6.2 Strava OAuth | changed | Strava is out |
-| 6.2 Pace by grade, fatigue drift | met | HIST: 2 bins and 3.55% per 10 km |
+| 6.2 Pace by grade, fatigue drift | met | HIST: 2 bins and 3.55% per 10 km. Drift is read from runs of 15 km or more, and is never over 10%: five runs of 5 km with a cool-down had said 45%, and a 44 km plan took 12 hours |
 | 6.2 HR against pace | test | `test_history.py` |
 | 6.2 Surface and descent sensitivity | met | HIST: descents 0.93x; surface says too few strides off pavement |
 | 6.2 Roads run twice or more | met | HIST: 200 ways, matched on Boston's router with no address given (new here) |
@@ -186,8 +186,8 @@ refresh the scope sets.
 | 6.4 Locks and pins | met | FIX, EDIT. Where a lock and a via point cannot both be kept the lock is, and a warning says how far off the point is (ADR 0118) |
 | 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114). Plans of 80 to 100 km get 2 to 6 rounds in that time, where they got none to 5 (ADR 0125) |
 | 6.4 The ray-cast coarsens before time runs out | met | `test_raycast.py`. No run of 20 to 100 km needed it: shade took 11 to 37 s (ADR 0090). An 80 km plan given 26 s and 16 s cast at reduced and minimal resolution, and the sheet said so (ADR 0125) |
-| 6.4 Snapshot pins | met | SF's manifest: OSM date, feed versions, graph |
-| 6.4 No route names the pair that failed | met | Boston to a harbour island: names the two points and why |
+| 6.4 Snapshot pins | met | SF's manifest: OSM date, feed versions, graph. Adapters: each one asked, by a hash of its code or its catalogue row (nothing wrote them until 26 December) |
+| 6.4 No route names the pair that failed | met | Boston to a harbour island: names the two points and why. No route goes by ferry (ADR 0130) |
 
 ## 7. Tools
 
@@ -228,7 +228,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |
 | 7.7 `start_time_optimizer(gpx, date, window)` | met | MCP (new here: it took no window); in a plan with `--start-window`. With no forecast the sun and the dark choose the hour, and the reason says so: 05:30 and not 10:00 for 48 km in Portland in July (ADR 0115) |
 | 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via` |
-| 7.8 `route_diff` | met | MCP and CLI: "1.98-4.91 km (+310 m): crossings -1 soft; ..." |
+| 7.8 `route_diff` | met | MCP and CLI: "1.98-4.91 km (+310 m): crossings -1 soft; ...". A difference that begins in the middle of a long straight edge is put where it is, and the parts, with "on the rest of the line", make the whole |
 | 7.8 `distance_markers` | met | MCP: miles with times |
 | 7.8 `refresh_plan` | met | MCP on the Portland plan with no date and no start: kept 28 December 09:00, 15 scorers asked again, 34 s. CLI and API in OPS. The same hour keeps its reason and what was found of the locks; a changed floor, preference or note is applied and named. On another day, "arrive by" and "not before" go with it (ADR 0092) |
 | 7.8 `place_notes` | met | a note on a way near BOS reached the next re-score, and a refresh by any door: `test_refresh_settings.py` |
@@ -392,7 +392,7 @@ piece of open space.
   keeps 50 m of trunk road for 2.5 m of it (ADR 0128). The sheet lists the flag.
 * **A safer way may lengthen a run a lot** where it leaves ground that is closed (ADR 0097).
 * **At 00:30 on a feed's first day** the night before is answered "not served", and just before that day "not
-  known". The web page and MCP `region_status` do not say that a calendar has yet to begin; the plan does.
+  known". The plan, the web page and MCP `region_status` say that a calendar has yet to begin.
 * **Oregon Health & Science University's emergency room** is missing: OpenStreetMap has it as `emergency=no`,
   and that is an edit for a person to make there.
 * **Phoenix's street closures come with codes for text** ("VAN BUREN ST - SE"), several to a corner. That is all

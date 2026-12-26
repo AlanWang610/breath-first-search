@@ -107,6 +107,7 @@ SHORT_TURN: dict[str, str] = {
     "right": "RIGHT",
     "straight": "STRAIGHT",
     "roundabout": "ROUNDABOUT",
+    "ferry": "FERRY",
 }
 
 #: Cues that ask the runner for nothing at that point. The arrival is the end of the course,

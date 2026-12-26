@@ -29,7 +29,7 @@ from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan, SnapshotPins
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.versions import store_plan
-from longrun.core.plan.warnings import closed_first, closed_to_runners, kept_line
+from longrun.core.plan.warnings import closed_first, do_not_run, kept_line
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
@@ -202,8 +202,7 @@ def say_warnings(plan: Plan, said: Collection[str] = ()) -> None:
     place for a new one to be left out of. Closed ground is read from the results as well, for a
     plan stored before its warnings said it. `said` is what the command has printed already.
     """
-    shut = closed_to_runners(plan.results, plan.segments)
-    for line in dict.fromkeys(closed_first([*shut, *plan.warnings])):
+    for line in dict.fromkeys(closed_first([*do_not_run(plan), *plan.warnings])):
         if line not in said:
             typer.echo(f"warning: {line}", err=True)
 

@@ -31,6 +31,7 @@ from longrun.core.preferences.store import (
     save_entry,
     state_entry,
 )
+from longrun.core.routing.cached import route_args
 from longrun.core.routing.custom_model import (
     AVOID_HIGH_STRESS,
     MAX_MULTIPLIER,
@@ -44,7 +45,7 @@ from longrun.core.routing.custom_model import (
     to_custom_model,
     with_hills,
 )
-from longrun.core.routing.graphhopper import route_body
+from longrun.core.routing.graphhopper import NO_FERRY, route_body
 
 CONFIGS = Path(__file__).resolve().parents[2] / "deploy" / "graphhopper"
 
@@ -68,16 +69,20 @@ def test_every_parameter_reaches_the_router(name: str) -> None:
     model = to_custom_model(params)
     body = route_body(_ENDS, custom_model=model)
 
-    assert body["custom_model"] == model, "the model did not survive route_body"
+    assert body["custom_model"] == {"priority": [*model["priority"], NO_FERRY]}, (
+        "the model did not survive route_body"
+    )
     assert "0.3" in str(model), f"{name} was set to 0.3 and no term carries it"
 
 
 def test_a_neutral_vector_emits_no_model_at_all() -> None:
     """Not `{"priority": []}`. `CachedRouter` keys on the request body, so a neutral plan
-    must produce byte-identical bytes to a plan from before this module existed - which is
-    what lets four goldens keep replaying cassettes recorded without one."""
+    must have the key of a plan from before this module existed - which is what lets four
+    goldens keep replaying cassettes recorded without one."""
     assert to_custom_model(NEUTRAL) == {}
-    assert "custom_model" not in route_body(_ENDS, custom_model=to_custom_model(NEUTRAL))
+    body = route_body(_ENDS, custom_model=to_custom_model(NEUTRAL))
+    assert body["custom_model"] == {"priority": [NO_FERRY]}, "the rule every run has (ADR 0130)"
+    assert route_args(body, _ENDS, "graph")["custom_model"] is None
 
 
 def test_the_default_that_ships_is_neutral() -> None:

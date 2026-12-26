@@ -12,6 +12,7 @@ what a jurisdiction reports when the answer came from somebody else's fetch.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -26,12 +27,14 @@ from longrun.adapters.base import (
     valid_jurisdiction_id,
 )
 from longrun.adapters.extraction.seam import ExtractionRequest, NullExtractor
+from longrun.adapters.portals.catalog import CatalogAdapter
 from longrun.adapters.registry import (
     MAX_ADAPTER_FETCHES,
     MAX_JURISDICTIONS,
     AdapterRegistry,
     discover,
     matches,
+    version_of,
 )
 from longrun.core.data.base import FeatureSource
 from longrun.core.data.cache import SqliteCache
@@ -112,6 +115,30 @@ def registry_factory() -> Any:
 
 def test_the_registry_is_a_feature_source(registry_factory: Any) -> None:
     assert isinstance(registry_factory(), FeatureSource)
+
+
+# --- versions ----------------------------------------------------------------
+
+
+def test_the_adapters_a_plan_asked_have_a_version_and_the_others_do_not(
+    registry_factory: Any,
+) -> None:
+    """Scope 6.4 pins "adapter versions". The field was printed by the sheet and written by
+    nothing (results/153)."""
+    asked, other = (FakeAdapter(n, (j.id,)) for n, j in (("asked", MISSOURI), ("other", KANSAS)))
+    registry = registry_factory(asked, other)
+    registry.fetch("closures", [KCMO], None, DAY)
+    assert list(registry.versions()) == ["asked"]
+    assert re.fullmatch(r"[0-9a-f]{8}", registry.versions()["asked"])
+
+
+def test_a_row_of_the_catalogue_has_another_version_once_it_is_changed() -> None:
+    rows = [a for a in discover()[0] if isinstance(a, CatalogAdapter)]
+    row = rows[0].entry  # type: ignore[attr-defined]
+    before = version_of(CatalogAdapter(row))
+    assert before.startswith(f"{row.survey.read_on}+") and before == version_of(rows[0])
+    assert version_of(CatalogAdapter(row.model_copy(update={"where": "1=1"}))) != before
+    assert len({version_of(each) for each in rows}) == len(rows)
 
 
 # --- matching ---------------------------------------------------------------

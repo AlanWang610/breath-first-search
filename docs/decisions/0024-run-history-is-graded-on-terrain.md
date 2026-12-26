@@ -76,3 +76,16 @@ default suggests.
 A device whose altimeter agrees with terrain over a 50 m stride - measurable the same way,
 against the same archive - would make `device` bins trustworthy and the caveat unnecessary
 for that device. A terrain model with structures in it would retire the bridge caveat.
+
+## Addendum, 2026-12-26: how somebody tires is read from long runs
+
+Drift was the slowdown of the last quarter against the first, on the five longest runs, scaled to 10 km.
+Five runs of 5 km that ended in a cool-down gave 45% per 10 km. The curve applies drift only from 10 km
+on, so a figure that no 5 km run could show was used on every kilometre no run had reached: a 44 km
+plan took 12 h 08 where the default takes 4 h 58, and the dark, the weather and the opening hours were
+read at the wrong times.
+
+It is now read from runs of 15 km or more (`DRIFT_FROM_M`), and is the population's where there is none.
+It is never more than 10% per 10 km (`MAX_DRIFT_PCT_PER_10KM`), which has a marathon end a third slower
+than it began. The same holds for heart-rate drift. Both are applied where the curve is used as well,
+because a profile keeps the curve it was given.
