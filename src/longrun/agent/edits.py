@@ -157,7 +157,7 @@ def reroute(
     from longrun.core.plan.avoided import said_of_drawing
     from longrun.core.plan.edits import carrier, keep_locks, redraw
     from longrun.core.routing.avoid import not_honoured
-    from longrun.core.routing.custom_model import drawn_with, hills_again
+    from longrun.core.routing.custom_model import drawn_again
     from longrun.core.routing.hills import CheckedHills
     from longrun.planning import map_for_names
 
@@ -169,17 +169,15 @@ def reroute(
     if request.start is None or request.end is None:
         raise NotAnEdit(f"{OWN_LINE}. Replace a stretch of it instead")
 
-    if (last := stored.manifest.drawn_with) is not None:
-        stored = _drawn_by(stored, hills_again(last))
+    drawn = drawn_again(stored.manifest.drawn_with, stored.profile)
     if stored.manifest.drawn_with is None:
-        report("this plan records no vector (repair mode, or stored before M24): neutral")
-        stored = _drawn_by(stored, drawn_with(None))
+        report(f"this plan records no vector (repair mode, or stored before M24): {drawn.text}")
     else:
-        report(f"drawing with the plan's own vector: {stored.manifest.drawn_with.text}")
+        report(f"drawing with the plan's own vector: {drawn.text}")
+    stored = _drawn_by(stored, drawn)
 
     ends = [request.start, *request.via, request.end]
     with open_router(ends, stored, settings, report) as (router, cache, budget):
-        drawn = stored.manifest.drawn_with or drawn_with(None)
         checked = CheckedHills(router, drawn, stored.profile)
         with map_for_names(
             stored,

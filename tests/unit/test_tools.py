@@ -391,6 +391,13 @@ def test_the_route_tool_draws_with_the_runners_saved_vector(
     assert fitted_answer["drawn_with"] == "fitted for runner-1: unpaved=2"
     assert "was not used" in neutral_answer["drawn_with"]
 
+    from longrun.core.preferences.store import state_entry
+
+    save_profile(state_entry(PreferenceProfile(), "scenery_vs_directness", -1.0), path)
+    direct = tool.fn(points=ends)
+    assert sent[-1]["distance_influence"] == 350
+    assert "neutral" not in direct["drawn_with"] and "for directness" in direct["drawn_with"]
+
 
 # --- transit_at, which left ABSENT in M26 ------------------------------------------------
 

@@ -380,7 +380,7 @@ def reroute_command(
     from longrun.core.plan.edits import carrier, keep_locks, redraw
     from longrun.core.routing.base import NoRouteError, RouterUnavailable
     from longrun.core.routing.cached import CachedRouter, stood_in
-    from longrun.core.routing.custom_model import drawn_with, hills_again
+    from longrun.core.routing.custom_model import drawn_again
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.core.routing.hills import CheckedHills
     from longrun.planning import map_for_names
@@ -394,19 +394,16 @@ def reroute_command(
         raise typer.Exit(code=2)
 
     waypoints = [plan.request.start, *plan.request.via, plan.request.end]
-    if (last := plan.manifest.drawn_with) is not None:
-        plan = plan.model_copy(
-            update={"manifest": plan.manifest.model_copy(update={"drawn_with": hills_again(last)})}
-        )
+    drawn = drawn_again(plan.manifest.drawn_with, plan.profile)
     if plan.manifest.drawn_with is None:
         # Repair mode, or a plan stored before M24: nothing recorded a vector, so the line is
-        # drawn neutral, and the stored plan now says so rather than "nobody routed this".
-        typer.echo("this plan records no vector (repair mode, or stored before M24): neutral")
-        plan = plan.model_copy(
-            update={"manifest": plan.manifest.model_copy(update={"drawn_with": drawn_with(None)})}
-        )
+        # drawn with none, and the stored plan now says so rather than "nobody routed this".
+        typer.echo(f"this plan records no vector (repair mode, or stored before M24): {drawn.text}")
     else:
-        typer.echo(f"drawing with the plan's own vector: {plan.manifest.drawn_with.text}")
+        typer.echo(f"drawing with the plan's own vector: {drawn.text}")
+    plan = plan.model_copy(
+        update={"manifest": plan.manifest.model_copy(update={"drawn_with": drawn})}
+    )
     root, offline_too = fixtures or Path("data"), offline or offline_from_env()
     with runners_cache(cache_path, offline=offline_too, root=root) as cache:
         budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
@@ -419,7 +416,6 @@ def reroute_command(
         )
         typer.echo(f"routing {len(waypoints)} point(s) through {chosen.note}")
         try:
-            drawn = plan.manifest.drawn_with or drawn_with(None)
             checked = CheckedHills(router, drawn, plan.profile)
             with map_for_names(
                 plan, root=root, cache=cache, budget=budget, offline=offline_too

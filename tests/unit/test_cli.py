@@ -780,6 +780,25 @@ def test_a_saved_fit_is_the_model_a_plan_asks_the_router_for(
     assert "was not used" in neutral_run.output
 
 
+@pytest.mark.parametrize("flags", [[], ["--neutral"], ["--avoid-high-stress"]])
+def test_a_plan_says_the_scenery_it_was_drawn_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str]
+) -> None:
+    """The router was sent a model and the line said "neutral" (ADR 0133)."""
+    sent = _record_and_refuse(monkeypatch)
+    args = ["plan", *_ENDS, "--router", "http://router.invalid", *flags]
+    args += ["--cache", str(tmp_path / "c.sqlite"), "--profile", str(tmp_path / "none.yaml")]
+
+    done = runner.invoke(app, [*args, "--set", "scenery_vs_directness=0.8"])
+
+    assert done.exit_code == 4, done.output
+    paths = {"if": "!(road_class == PATH || road_class == FOOTWAY)", "multiply_by": "0.5556"}
+    assert paths in sent[0]["priority"]
+    (said,) = [line for line in done.output.splitlines() if line.startswith("drawn with ")]
+    assert said.endswith("from your profile: paths and footways preferred 1.8 to 1 for scenery")
+    assert not said.startswith("drawn with neutral")
+
+
 # --- whose start time a plan is scored at ----------------------------------------------
 
 

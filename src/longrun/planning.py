@@ -972,7 +972,7 @@ def _run_plan(
         call_sites_from_env,
         plan_route,
     )
-    from longrun.core.routing.custom_model import costing, drawn_with, with_hills
+    from longrun.core.routing.custom_model import costing, drawn_with, on_graph
     from longrun.core.routing.hills import CheckedHills
     from longrun.runtime import is_dated, is_replay, open_context, pin_snapshot
 
@@ -1040,7 +1040,7 @@ def _run_plan(
             graph=where.snapshot.graph_identity,
         )
         try:
-            drawn = with_hills(drawn, effective, router)
+            drawn = on_graph(drawn, effective, router)
         except (RouterUnavailable, BudgetExceeded):
             # A line to be drawn needs the answer. One that is here already does without.
             if route is None:

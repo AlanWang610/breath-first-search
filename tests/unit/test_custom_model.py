@@ -41,7 +41,11 @@ from longrun.core.routing.custom_model import (
     CustomModelParams,
     costing,
     describe,
+    drawn_again,
     drawn_with,
+    hills_again,
+    hills_unused,
+    on_graph,
     to_custom_model,
     with_hills,
 )
@@ -501,3 +505,144 @@ def test_scenery_reaches_the_router_as_paths_and_directness_as_distance() -> Non
     scenic = model(1.0)
     assert "distance_influence" not in scenic
     assert "road_class == PATH" in str(scenic["priority"])
+
+
+# --- the line names every term that was sent (ADR 0133) ---------------------------
+
+
+def _stating(**entries: object) -> PreferenceProfile:
+    profile = _fitted_profile() if entries.pop("fit", False) else load_defaults()
+    for name, value in entries.items():
+        if name == "surface":
+            preference = PreferenceEntry(value=value, weight=1.0, provenance=Provenance.STATED)
+            profile = profile.model_copy(update={"surface": preference})
+        else:
+            profile = state_entry(profile, name, value)
+    return profile
+
+
+@pytest.mark.parametrize(
+    ("profile", "says"),
+    [
+        (
+            _stating(scenery_vs_directness=0.8),
+            "from your profile: paths and footways preferred 1.8 to 1 for scenery",
+        ),
+        (
+            _stating(scenery_vs_directness=-1.0),
+            "from your profile: a detour must save 350 s for each km it adds (usually 70) "
+            "for directness",
+        ),
+        (
+            _stating(surface="dirt", scenery_vs_directness=0.5),
+            "from your profile: unpaved ways preferred 2 to 1 for dirt, "
+            "paths and footways preferred 3 to 1 for dirt and scenery",
+        ),
+        (
+            _stating(surface="paved"),
+            "from your profile: unpaved ways avoided 100 to 1 for paved",
+        ),
+        (
+            _stating(fit=True, scenery_vs_directness=1.0),
+            # The fit halved them and scenery doubles them: nothing of either is sent.
+            "from your profile: paths and footways left alone for scenery and the vector together",
+        ),
+    ],
+)
+def test_what_the_profile_adds_is_on_the_line(profile: PreferenceProfile, says: str) -> None:
+    for flags in ({}, {"neutral": True}, {"avoid_high_stress": True}):
+        if profile.routing.value.params != NEUTRAL and flags:
+            continue
+        drawn = drawn_with(profile, **flags)
+        assert drawn.text.endswith(says), drawn.text
+        assert not drawn.text.startswith("neutral"), "something was sent"
+
+
+def test_two_models_never_share_a_line_and_neutral_is_said_only_of_none() -> None:
+    """Whatever is sent and however it was asked for. A term added to the model and given no
+    words fails here: two profiles that differ in it alone would read the same."""
+    lines: dict[str, object] = {}
+    seen = 0
+    for fit in (False, True):
+        for surface in ("mixed", "dirt", "paved"):
+            for scenery in (-1.0, -0.5, 0.0, 0.4, 1.0):
+                profile = _stating(fit=fit, surface=surface, scenery_vs_directness=scenery)
+                for flags in ({}, {"neutral": True}, {"avoid_high_stress": True}):
+                    drawn = drawn_with(profile, **flags)
+                    model = costing(drawn, profile)
+                    assert lines.setdefault(drawn.text, model) == model, drawn.text
+                    assert drawn.text.startswith("neutral") == (model is None), drawn.text
+                    seen += model is not None
+    assert seen > 40
+
+
+def test_hills_that_are_routed_are_not_called_neutral_and_are_again_when_they_are_not() -> None:
+    profile = _hills(hills=-1.0)
+    drawn = on_graph(drawn_with(profile), profile, _Graph("lts", "average_slope"))
+    assert drawn.text == (
+        "stock foot_priority, with none of the six scope 7.1 parameters fitted; "
+        "routed on your hills preference"
+    )
+    fell_back = hills_unused(drawn, "busier-roads", "it was busier")
+    assert fell_back.text.startswith(describe(NEUTRAL)) and costing(fell_back, profile) is None
+    assert hills_again(fell_back) == drawn
+    # A plan stored before this called itself neutral, and its text is still read.
+    old = drawn.model_copy(update={"text": f"{describe(NEUTRAL)}; routed on your hills preference"})
+    assert drawn_again(old, profile) == drawn
+    assert hills_unused(old, "busier-roads", "it was busier") == fell_back
+
+
+def test_a_redraw_says_what_the_plans_profile_adds_now() -> None:
+    """A plan is scored again against a profile that has changed since, and `costing` reads that
+    one: the next line is drawn with it, so the record of the last one will not do."""
+    dirt, scenic = _stating(surface="dirt"), _stating(scenery_vs_directness=0.8)
+    for then in (load_defaults(), dirt, None):
+        for now in (load_defaults(), scenic, dirt):
+            assert drawn_again(drawn_with(then), now) == drawn_with(now)
+            assert drawn_again(None, now) == drawn_with(now), "a plan with no record"
+    fitted = _fitted_profile()
+    both = fitted.model_copy(update={"surface": dirt.surface})
+    assert drawn_again(drawn_with(fitted), both) == drawn_with(both)
+
+    hilly, graph = _hills(hills=-1.0), _Graph("lts", "average_slope")
+    drawn = on_graph(drawn_with(hilly), hilly, graph)
+    assert drawn_again(drawn, scenic) == drawn_with(scenic), "hills they no longer have"
+    more = hilly.model_copy(update={"surface": dirt.surface})
+    assert drawn_again(drawn, more) == on_graph(drawn_with(more), more, graph)
+
+
+# --- the sixth parameter is about roads with no sidewalk (ADR 0133) ----------------
+
+WARY = CustomModelParams(missing_sidewalk=0.5)
+COLLECTOR = "road_class == SECONDARY || road_class == TERTIARY"
+
+
+def _wary() -> PreferenceProfile:
+    value = FittedRouting(params=WARY, labeler="runner-1")
+    return PreferenceProfile(routing=PreferenceEntry(value=value, provenance=Provenance.INFERRED))
+
+
+def test_the_sidewalk_term_is_on_roads_known_to_have_none() -> None:
+    drawn = on_graph(drawn_with(_wary()), _wary(), _Graph("lts", "no_sidewalk"))
+    assert costing(drawn, _wary()) == {
+        "priority": [{"if": f"no_sidewalk && ({COLLECTOR})", "multiply_by": "0.5"}]
+    }
+    assert drawn.text == "fitted for runner-1: missing_sidewalk=0.5"
+
+
+def test_a_graph_that_cannot_say_has_the_term_on_every_collector_and_the_plan_says_so() -> None:
+    drawn = on_graph(drawn_with(_wary()), _wary(), _Graph("lts"))
+    assert costing(drawn, _wary()) == {"priority": [{"if": COLLECTOR, "multiply_by": "0.5"}]}
+    assert drawn.text.endswith(
+        "missing_sidewalk is on every secondary and tertiary road, because this graph does not "
+        "say which have no sidewalk"
+    )
+    assert drawn_again(drawn, _wary()) == drawn, "a redraw is drawn as the plan was"
+
+
+def test_a_vector_that_leaves_the_term_alone_asks_no_graph_about_sidewalks() -> None:
+    graph = _Graph("lts", "no_sidewalk")
+    for profile in (load_defaults(), _fitted_profile()):
+        assert on_graph(drawn_with(profile), profile, graph) == drawn_with(profile)
+    assert on_graph(drawn_with(_wary(), neutral=True), _wary(), graph).sidewalks is None
+    assert graph.asked == 0

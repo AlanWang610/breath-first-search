@@ -92,7 +92,7 @@ def plan(
     neutral: bool = typer.Option(
         False,
         "--neutral",
-        help="Draw with stock foot_priority, even if your profile holds a fitted vector.",
+        help="Draw without your fitted vector or hills. Stated surface and scenery still count.",
     ),
     avoid_name: list[str] = typer.Option(
         [], "--avoid-name", help="A way or place to stay off, by name. Repeatable."

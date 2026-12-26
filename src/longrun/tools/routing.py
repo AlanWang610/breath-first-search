@@ -65,11 +65,11 @@ def register(server: Any, settings: ToolSettings) -> None:
         reads it, so a `tune --save` applies without restarting the server.
         """
         from longrun.core.preferences.remarks import profile_in_use
-        from longrun.core.routing.custom_model import costing, drawn_with, with_hills
+        from longrun.core.routing.custom_model import costing, drawn_with, on_graph
         from longrun.core.routing.hills import CheckedHills
 
         profile = profile_in_use()
-        drawn = with_hills(drawn_with(profile, neutral=neutral), profile, router)
+        drawn = on_graph(drawn_with(profile, neutral=neutral), profile, router)
         return CheckedHills(router, drawn, profile), costing(drawn, profile), drawn
 
     @server.tool(name="route", description="Scope 7.1: draw a pedestrian route.")
@@ -88,8 +88,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         stretch on one OSM way, with that way's tags and the graph's own values for it.
 
         `avoid_polygons` are GeoJSON polygons to stay out of. The line is drawn with the
-        runner's saved vector, unless `neutral` asks for stock foot_priority or `custom_model`
-        gives a GraphHopper custom model to use in its place.
+        runner's saved vector, unless `neutral` leaves it and their hills out or `custom_model`
+        gives a GraphHopper custom model to use in its place. `drawn_with` names every term sent.
         """
         from longrun.core.models.geometry import LatLon
         from longrun.core.routing.avoid import area_from_polygon

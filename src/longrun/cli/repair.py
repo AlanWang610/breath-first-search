@@ -99,7 +99,7 @@ def repair(
         "avoid_names. Repeatable.",
     ),
     neutral: bool = typer.Option(
-        False, "--neutral", help="Draw reroutes with stock foot_priority, not your fitted vector."
+        False, "--neutral", help="Draw reroutes without your fitted vector or hills."
     ),
     router_url: str | None = typer.Option(None, "--router", help="GraphHopper base URL."),
     region: str | None = typer.Option(
