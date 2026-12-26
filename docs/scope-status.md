@@ -40,7 +40,7 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 | Look at the five labels written by `claude` or `synthetic` | they are no ground truth | the same |
 | Decide on a fit of your 50 pairs | until it is saved every plan is drawn neutral (7.1) | `longrun tune`, then `--save` |
 | `ANTHROPIC_API_KEY` | item 1 above: nothing that needs a model has run live | environment |
-| `LONGRUN_MASSDOT_API_KEY` | all 23 of Boston's closure jurisdictions | https://api-app.massdot-swzm.com/ |
+| `LONGRUN_MASSDOT_API_KEY` | all 95 of Boston's closure jurisdictions | https://api-app.massdot-swzm.com/ |
 | `LONGRUN_511SF_API_KEY` | closures for 165 of the Bay Area's 187 jurisdictions, and the timetables of SamTrans, SMART and ACE | https://511.org/open-data/token |
 | An API token of AC Transit | the buses of Oakland and Berkeley: `bailouts` is thin there without them | AC Transit |
 | `LONGRUN_NPS_API_KEY` | closures in national parks, everywhere | https://www.nps.gov/subjects/developer/ |
@@ -92,7 +92,7 @@ the 180 s, which it no longer does (ADR 0090).
 | A sentence becomes a verified route and a sheet | person | `plan --say` with no key says why and stops. `kc-say` replays a recorded reading |
 | A supplied GPX becomes one | met | FIX |
 | The example itself | met | SFSJ kept off the street by name, but 12 of 23 scorers ran. It now takes 138 s with all of them (ADR 0090), and "South El Camino Real" and its kind are avoided too |
-| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). Since Kansas City and Portland were widened (ADR 0122), 42 to 102 km between two places and an 80 km loop in each: ten runs, 125 to 171 s. At 80 and 100 km between two places no time is left to improve the first line, and each of the ten keeps a crossing of a busy road with no signal, named on its sheet. Boston is too small: a 40 km loop there comes out at 37 and one of 80 at 52 |
+| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). Since Kansas City and Portland were widened (ADR 0122), 42 to 102 km between two places and an 80 km loop in each: ten runs, 125 to 171 s. Boston since 26 December: Hopkinton to Copley Square, to Salem and round by the Blue Hills, 45 to 102 km, and loops of 20, 40, 60, 80 and 100 km that come out at 20, 42, 59, 76 and 97: nine runs, 119 to 174 s but for the 102 km, which took 185 on a busy machine and 179 by itself. At 80 and 100 km between two places no time is left to improve the first line, and each of those ten keeps a crossing of a busy road with no signal, named on its sheet. |
 | Anywhere in the United States | met | the default sources are national. A place in no region is refused, and told `longrun build-region AREA.geojson` |
 
 ## 2. Non-goals
@@ -140,10 +140,10 @@ refresh the scope sets.
 | Store | State | Evidence |
 |---|---|---|
 | Graph with LTS, foot and car profiles, weekly | met | six routers answer; crew drive times use the car profile |
-| OSM ways and tags, weekly | met | 2.1 million ways in the six regions, of 24 December. pyosmium, not osm2pgsql (ADR 0010) |
+| OSM ways and tags, weekly | met | 2.66 million ways in the six regions, of 24 December. pyosmium, not osm2pgsql (ADR 0010) |
 | HPMS volume, class, posted speed, yearly | met | 2025, six states. LIVE: "40 mph by the state's record (HPMS), no sign in OSM". Ozarks and slip roads take no speed from it, for want of signs to check it by |
 | Overture buildings, quarterly | met | all six regions, release of 16 December |
-| Places, weekly | met | all six, 23 thousand, the same release |
+| Places, weekly | met | all six, 32 thousand, the same release |
 | PAD-US, NHD, TIGER, yearly | met | 42 thousand, 113 thousand and 395 rows in the six regions |
 | GTFS, weekly | met | the Ozarks have none to load. Every feed of the Mobility Database whose box meets a region was looked at on 25 December; each spec lists what it leaves out, and why (ADR 0122). Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
 | DEM, canopy | met | staged by region (ADR 0089); LIVE: gain on every sheet, canopy checked |
@@ -341,7 +341,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 
 | Clause | State | Evidence |
 |---|---|---|
-| Steps 1 to 5, from a polygon to a region that plans | met | `region-init` stood up Portland; `build-region` ran to the end on Columbia, Missouri. `region-status` lists what each holds, how old it is and who can be asked: closures have an adapter for 187 of the Bay Area's 187 jurisdictions, 23 of Boston's 23, 54 of Phoenix's 54, 9 of the Ozarks' 9, 83 of Kansas City's 94 and 82 of Portland's 101 |
+| Steps 1 to 5, from a polygon to a region that plans | met | `region-init` stood up Portland; `build-region` ran to the end on Columbia, Missouri. `region-status` lists what each holds, how old it is and who can be asked: closures have an adapter for 187 of the Bay Area's 187 jurisdictions, 95 of Boston's 95, 54 of Phoenix's 54, 9 of the Ozarks' 9, 83 of Kansas City's 94 and 82 of Portland's 101 |
 | California-only code lives in adapters | met | checked by reading every module for place names, coordinates and state codes, not by a text search only. The form opened on San Francisco with a fixed date, three messages named `bayarea`, and departures read one region's feed. All fixed. `test_jurisdiction_code_stays_in_adapters.py` holds it. Credits naming a Californian agency remain in `attribution.py` |
 
 ## 14. Licensing

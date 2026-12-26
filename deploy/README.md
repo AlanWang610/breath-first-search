@@ -84,16 +84,16 @@ work, so every time is an upper bound:
 
 | | Ozarks | Boston | Kansas City | Portland | Phoenix | Bay Area |
 |---|---|---|---|---|---|---|
-| OSM ways loaded | 1,657 | 72,045 | 326,756 | 334,913 | 641,638 | 962,605 |
-| buildings loaded | 2,511 | 84,155 | 732,205 | 871,025 | 1,601,854 | 2,075,518 |
-| layers, downloads included | 4 min | 6 min | 11 min | 33 min | 37 min | 32 min |
-| traffic counts (HPMS) | 19 s | 66 s | 5 min | 3 min | 27 min | 9 min |
-| level of traffic stress | 2 s | 8 s | 41 s | 32 s | 4 min | 2 min |
-| terrain, canopy and lidar | 2 min | not timed | not timed | not timed | 11 min | 20 min |
-| router graph | seconds | 2 min | 7 min | 8 min | 25 min | 34 min |
-| graph on disk | 10 MB | 33 MB | 143 MB | 142 MB | 262 MB | 396 MB |
-| terrain on disk | 548 MB | 37 MB | 1.2 GB | 766 MB | 1.4 GB | 2.8 GB |
-| router's heap | 1 GB | 2 GB | 2 GB | 2 GB | 4 GB | 6 GB |
+| OSM ways loaded | 1,657 | 393,051 | 326,756 | 334,913 | 641,638 | 962,605 |
+| buildings loaded | 2,511 | 965,002 | 732,205 | 871,025 | 1,601,854 | 2,075,518 |
+| layers, downloads included | 4 min | 10 min | 11 min | 33 min | 37 min | 32 min |
+| traffic counts (HPMS) | 19 s | 4 min | 5 min | 3 min | 27 min | 9 min |
+| level of traffic stress | 2 s | 24 s | 41 s | 32 s | 4 min | 2 min |
+| terrain, canopy and lidar | 2 min | 7 min | not timed | not timed | 11 min | 20 min |
+| router graph | seconds | 5 min | 7 min | 8 min | 25 min | 34 min |
+| graph on disk | 10 MB | 166 MB | 143 MB | 142 MB | 262 MB | 396 MB |
+| terrain on disk | 548 MB | 1.1 GB | 1.2 GB | 766 MB | 1.4 GB | 2.8 GB |
+| router's heap | 1 GB | 4 GB | 2 GB | 2 GB | 4 GB | 6 GB |
 
 Before any of that the region is clipped out of its state's extract, which reads the whole state:
 13 minutes for a 2 MB town, 33 for the Bay Area or for Portland, which is in two states and

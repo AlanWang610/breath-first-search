@@ -73,9 +73,9 @@ The Bay Area's 117 is not for want of ground.
 
 ## Consequences
 
-* Both regions still build and serve in the heap they had, 2 GB. Clipping the
-  state extracts takes 18 and 33 minutes, terrain besides, and the rest 24 and 45. The costs are in
-  `deploy/README.md`.
+* Kansas City and Portland still build and serve in the heap they had, 2 GB; Boston has 4 GB for its
+  2, by the size of its extract. Clipping the state extracts takes 18, 33 and 10 minutes, terrain
+  besides, and the rest 24, 45 and 20. The costs are in `deploy/README.md`.
 * What they hold, planned live on 25 December 2026, two at a time on a busy machine, against the
   budget of 180 s (scope 6.4):
 
@@ -90,13 +90,31 @@ The Bay Area's 117 is not for want of ground.
   At 80 and 100 km between two places the first line is the last: scoring it takes the time that
   rounds would need. Every one of these ten keeps a crossing of a busy road with no signal, and
   its sheet names each.
-* Terrain went from 0.3 to 1.2 GB in Kansas City and from 0.1 to 0.8 in Portland, most of it lidar.
+
+  Boston, on 26 December, for a run on Monday 28 December, a date all seven of its feeds hold:
+
+  | between two places | km drawn | s | loops | km drawn | s |
+  |---|---|---|---|---|---|
+  | Hopkinton to Copley Square | 45 | 160 | 20 km | 20 | 155 |
+  | Hopkinton, Waltham, Bedford | 53 | 149 | 40 km | 42 | 119 |
+  | Hopkinton to Salem | 80 | 171 | 60 km | 59 | 173 |
+  | Hopkinton, Blue Hills, Copley Square, Salem | 102 | 185, 179 | 80 km | 76 | 170 |
+  | | | | 100 km | 97 | 174 |
+
+  The 185 is five seconds over, with the machine's load above its 24 cores; planned again by itself
+  at a load of 21 it took 179. So 100 km through a city with this many stops is at the budget's edge
+  on a busy machine. Eight of the nine keep a crossing of a busy road with no signal and name it.
+* Terrain went from 0.3 to 1.2 GB in Kansas City and from 0.1 to 0.8 in Portland and 0.04 to 1.1 in Boston, most of it lidar.
 * A folder in `data/terrain` serves a region only when it has the region's name. For 13 minutes of the
   first swap an old copy of Kansas City's lay there under another one, was the smaller box of the two,
   and was read; such a folder is now passed over.
-* 57 of Portland's 82 closure sources wait on Oregon's key, as before; the box holds more of them.
+* 57 of Portland's 82 closure sources wait on Oregon's key, as before; the box holds more of them. All 95 of
+  Boston's wait on Massachusetts' key, as its 23 did.
+* Two of Boston's bus networks have no running file: Lowell's ended on 14 November 2026 and
+  Lexington's address gives an error. A plan has no buses of theirs in Chelmsford, Billerica,
+  Tewksbury, Wilmington and Lexington, though the MBTA's are there where it runs.
 * A row of a region's old box that is still true is the same row: loads are upserts on the source's
-  own id (ADR 0010), so nothing outside these two boxes moved.
+  own id (ADR 0010), so nothing outside these three boxes moved.
 * Eight of Johnson County's nine routes end on 31 December 2026 in the file published on 3 December,
   and KCATA's own file begins on 3 January. A feed is a week's work and not a fact: it is fetched
   again by `--refresh gtfs`. The feed's calendar runs to 15 January, which is the ninth route's, so
