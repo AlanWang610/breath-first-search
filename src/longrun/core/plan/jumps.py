@@ -80,7 +80,7 @@ def after_edit(
         jumps: list[Jump] = []
         for jump in each.jumps:
             a, b = _to_its_points(before, *_run(before, jump))
-            if start_m < b and a < end_m:
+            if start_m <= b and a <= end_m:  # The points at either end go with the edit.
                 runs.append((a, b))
                 between = [_place(p) for p in before.points if a < p.cum_dist_m < b]
                 run = [at_metres(before, a), *between, at_metres(before, b)]
@@ -88,7 +88,7 @@ def after_edit(
                 pieces = _left_of(line, jump, run, part, drawn)
                 left += pieces
                 jumps += pieces
-            elif a >= end_m and jump.at_m is not None:
+            elif a > end_m and jump.at_m is not None:
                 jumps.append(jump.model_copy(update={"at_m": jump.at_m + delta_m}))
             else:
                 jumps.append(jump)

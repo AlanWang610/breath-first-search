@@ -70,8 +70,8 @@ a straight street mends one.
 begin or end on the straight run of an earlier jump, where the line has no ground. The new stretch is
 measured against the last point that is left of the line, not against a place on that run, and every
 piece the line still makes of the run stays a jump. Pieces that follow each other count together, so two
-steps of 40 m from the road to nowhere are said and no one of them is lost for being short. The range a
-plan names holds every jump it names.
+steps of 40 m from the road to nowhere are said. A piece of 25 m or less beside a longer jump is left out.
+The range a plan names holds every jump it names.
 
 Checked with random edits on a straight line, an out and back and a loop run three times, many of them
 begun or ended on a jump that was there: 4,900 edits that left 7,000 steps longer than 70 m. The code
@@ -79,8 +79,9 @@ before review #148 left 27 of them unsaid. Now 4 are not found by the check: two
 is a step the runner drew, and one is said but on a line that doubles back on itself. A smaller run of
 the same is `tests/unit/test_told.py::test_no_step_an_edit_left_goes_unsaid`.
 
-Not said: two edits that each join within 50 m of the line, the second from where the first joins, can
-leave a step of up to 100 m. No check says it either: check 3 allows 100 m between two points.
+Not said: a stretch that joins within 50 m of the place the line was cut at. The step is drawn from the
+last point before that place, so it is longer where the points are far apart (review #149: 96 m, with a
+point every 90 m), and two such edits, the second from where the first joins, can leave one of up to 100 m. No check says it either: check 3 allows 100 m between two points.
 
 ## What would make us revisit it
 

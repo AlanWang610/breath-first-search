@@ -392,6 +392,23 @@ def test_what_an_edit_leaves_of_a_jump_is_said(out_m: float, cut_m: float) -> No
     for each, first, last in jumps:
         assert each.begins_m is not None and each.ends_m is not None
         assert each.begins_m <= first + 1 and each.ends_m >= last - 1
+    said = sorted(j.gap_m for each in plan.loose for j in each.jumps)
+    for a, b in steps:
+        assert any(gap_m == pytest.approx(b - a, abs=2) for gap_m in said), (a, b, said)
+
+
+def test_an_edit_from_the_very_end_of_a_jump_still_says_it() -> None:
+    """Review #149: the point a jump ends at goes with the edit, and the step is a longer one."""
+    stored, route = _straight()
+    plan = stored.model_copy(
+        update={"route": route([(0.0, float(y)) for y in range(0, 3001, 20)]), "loose": []}
+    )
+    plan = _edited(plan, 500.0, 900.0, route([(-80.0, float(y)) for y in range(500, 901, 20)]))
+    [(_, from_m), (to_m, _)] = _undrawn(plan.route)
+    plan = _edited(plan, from_m, to_m, route([(-110.0, float(y)) for y in range(500, 901, 20)]))
+    said = sorted(_run(plan.route, jump) for each in plan.loose for jump in each.jumps)
+    steps = _undrawn(plan.route)
+    assert len(steps) == 2 and [round(b - a) for a, b in steps] == [round(b - a) for a, b in said]
 
 
 @pytest.mark.parametrize("seed", range(24))
