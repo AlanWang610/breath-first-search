@@ -239,10 +239,17 @@ describe("alternatives", () => {
     expect(spared.label).toMatch(/ km · \+165 m hard ground$/);
     expect(spared.better).toBe(false);
     expect(said(-165, 0).card).toContain("−165 m of hard-flagged ground");
-    // Not where the count says it, nor for what the sheet leaves unsaid, nor on a plan without it.
-    for (const other of [said(165, 1), said(50, 0), said(undefined, 0)]) {
+    // Beside a hard flag of a tier below: 300 m of highway went, for one hot place more.
+    expect(said(300, -1).card).toMatch(/ km · \+300 m of hard-flagged ground · safety −1 hard$/);
+    expect(said(300, -1).better).toBe(false);
+    // Not for what the sheet leaves unsaid, nor on a plan without it.
+    for (const other of [said(50, 0), said(undefined, 0)]) {
       expect(other.card + other.label).not.toContain("ground");
     }
+    // A line left for its length alone has nothing in its numbers to say so.
+    const left_for = "distance" as const;
+    const [far] = passedOver(plan([], { attempts: [{ ...attempt, options: [{ ...unscored, aside: null, left_for }] }] }));
+    expect(deltaText(far)).toMatch(/ km · scores the same · further from the distance asked for$/);
     const elsewhere = { ...attempt.options[0], points: [[37.5, -122], [37.6, -122]] as [number, number][] };
     expect(passedOver(plan([], { attempts: [{ ...attempt, options: [elsewhere] }] }))).toEqual([]);
   });

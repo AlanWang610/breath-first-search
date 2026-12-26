@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 from longrun.core.geo.gpx import normalize
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.measurement import ScorerResult, Tier
-from longrun.core.plan.arbitrate import Candidate, score_candidate, scores_better
+from longrun.core.plan.arbitrate import Candidate, gains, ground_to_say_m, score_candidate
 from longrun.core.plan.avoided import open_if_shut
 from longrun.core.plan.edits import avoid_areas, carrier, scored_at, splice
 from longrun.core.plan.refresh import rescore_plan, unreached
@@ -86,9 +86,11 @@ class ScoredAlternative(BaseModel):
     points: list[tuple[float, float]]
     length_delta_m: float
     tiers: list[TierDelta] = Field(default_factory=list)
+    #: `Alternative.hard_ground_delta_m`: metres that no count of flags says.
+    hard_ground_delta_m: float = 0.0
     #: Per scorer, in words: `result_diff`'s own lines for the scorers whose flags moved.
     changes: list[str] = Field(default_factory=list)
-    #: Whether the tier key (scope 8.4) puts it ahead of the line as it stands.
+    #: Whether something measured is for it, by the tiers of scope 8.4 (`arbitrate.gains`).
     better: bool = False
     #: Scorers and feeds time ran out before, on either line: not in the numbers above, and
     #: while there are any the option is never marked better.
@@ -337,8 +339,9 @@ def score_alternatives(
                 points=line.points,
                 length_delta_m=round(plan.route.length_m - as_is.route.length_m, 1),
                 tiers=_tier_deltas(baseline, candidate),
+                hard_ground_delta_m=round(ground_to_say_m(candidate, baseline), 1),
                 changes=_changes(as_is, plan, without),
-                better=not without and scores_better(candidate, baseline),
+                better=not without and gains(candidate, baseline),
                 without=sorted(without),
             )
         )

@@ -6,23 +6,33 @@ design is most likely to be wrong, and fake inputs are the cheapest way to find 
 
 from __future__ import annotations
 
+import itertools
+import random
+from dataclasses import replace
+
 import pytest
 
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
+from longrun.core.models.plan import worth_saying
 from longrun.core.plan.arbitrate import (
     TRADEOFF_MARGIN,
     Candidate,
+    Distance,
     arbitrate,
+    best_of,
     compare,
+    gains,
+    ground_to_say_m,
+    left_for_length,
     rank_flags,
     residual_flags,
-    same_flags,
     score_candidate,
     scores_better,
     spared_m,
 )
+from longrun.core.plan.diff import score_deltas
 from longrun.core.plan.weighting import (
     FLAT_BY_DEFAULT,
     FLAT_FRACTION,
@@ -461,7 +471,13 @@ def _line(length_m: float, *flags: Flag) -> Candidate:
             flags=by_scorer.get(name, []),
             measurements=[SegmentMeasurement(segment_id=SEGMENTS[0].id, values={"seen": 1})],
         )
-        for name in ("segment_hostility", "crossings", "stop_density", "resupply_schedule")
+        for name in (
+            "segment_hostility",
+            "crossings",
+            "heat_stress",
+            "resupply_schedule",
+            "stop_density",
+        )
     ]
     return score_candidate("x", results, SEGMENTS, length_m)
 
@@ -470,7 +486,7 @@ def test_metres_alone_make_no_line_better() -> None:
     hostile = _flag("segment_hostility", SEGMENTS[-2].id, Tier.SAFETY, FlagKind.HARD)
     line, way = _line(TOTAL_M, hostile), _line(TOTAL_M + 300, hostile)
     assert way.tier_key() < line.tier_key(), "or this test is about nothing"
-    assert same_flags(way, line) and not scores_better(way, line)
+    assert not gains(way, line, Distance()) and not gains(line, way)
 
 
 def test_a_tier_nobody_tells_apart_decides_nothing() -> None:
@@ -512,3 +528,124 @@ def test_metres_are_spared_only_where_the_flags_are_the_same() -> None:
     way = _line(TOTAL_M + 300, highway(400.0))
     unread = [each for each in way.results if each.name != "crossings"]
     assert spared_m(score_candidate("x", unread, SEGMENTS, TOTAL_M + 300), line) == 0.0
+
+
+# --- of several ways, whatever order they come in (ADR 0128, results/142) ---
+
+
+def _road(m: float, at: int = -2, severity: float = 0.5) -> Flag:
+    here = SEGMENTS[at]
+    return _flag("segment_hostility", here.id, Tier.SAFETY, FlagKind.HARD, severity).model_copy(
+        update={"ground_m": [(here.cum_start_m, here.cum_start_m + m)]}
+    )
+
+
+def test_a_danger_at_another_place_on_the_run_is_no_reason() -> None:
+    """The key has it, by where a flag is along the run. Nothing about the road is any better."""
+    early, late = _line(TOTAL_M, _road(200.0, at=0)), _line(TOTAL_M, _road(200.0, at=-1))
+    assert early.tier_key() < late.tier_key(), "or this test is about nothing"
+    assert not gains(early, late, Distance()) and not gains(late, early, Distance())
+    assert gains(_line(TOTAL_M - 300, _road(200.0, at=-1)), early, Distance()), "but its length is"
+
+
+def test_the_way_taken_does_not_depend_on_the_order_they_come_in() -> None:
+    """Fields with a difference in every tier, and with differences near what tells two apart: 0, 40
+    and 80 m of road are each like the next, and the first is not like the last."""
+    rng = random.Random(143)
+    decided = set()
+    for _ in range(150):
+        distance = Distance(target_m=rng.choice([0.0, TOTAL_M + 400.0]), allowed_m=500.0)
+        ways = []
+        for n in range(4):
+            flags = [_road(300.0 + 40.0 * rng.randrange(5), severity=rng.choice([0.5, 0.503]))]
+            flags += [_flag("crossings", SEGMENTS[3].id, Tier.SAFETY)] * rng.randrange(2)
+            flags += [_flag("stop_density", SEGMENTS[0].id, Tier.COMFORT)] * rng.randrange(3)
+            length_m = TOTAL_M + 40.0 * rng.randrange(20)
+            ways.append(_line(length_m, *flags).model_copy(update={"drawn": f"way {n}"}))
+        picked = set()
+        for order in itertools.permutations(ways):
+            named = [
+                w.model_copy(update={"label": f"alternative {n}"}) for n, w in enumerate(order)
+            ]
+            picked.add(best_of(named, distance).drawn)
+        assert len(picked) == 1
+        best = next(way for way in ways if way.drawn in picked)
+        as_good = [w for w in ways if not worth_saying(score_deltas(best.results, w.results))]
+        roads = [way.hard_m(Tier.SAFETY) for way in ways]
+        if max(roads) - min(roads) <= 50.0:  # else a third may spare what the other has
+            assert distance.miss_m(best.length_m) == min(
+                distance.miss_m(each.length_m) for each in as_good
+            )
+        decided.add(len(as_good))
+    assert len(decided) > 1, "some are settled by their flags and some by their length"
+
+
+def test_of_ways_that_gain_the_tiers_come_before_the_length() -> None:
+    stop = _flag("stop_density", SEGMENTS[0].id, Tier.COMFORT)
+    crossing = _flag("crossings", SEGMENTS[0].id, Tier.SAFETY)
+    short = _line(TOTAL_M, _road(300.0), stop)
+    quiet = _line(TOTAL_M + 600, _road(300.0))
+    assert best_of([short, quiet], Distance()) is quiet, "a stop fewer"
+    assert best_of([_line(TOTAL_M, _road(300.0), crossing), short], Distance()) is short
+    safer = _line(TOTAL_M + 150, _road(100.0), stop, stop, stop)
+    assert best_of([short, safer], Distance()) is safer, "200 m less of such road for 150"
+    dear = _line(TOTAL_M + 900, _road(100.0), stop)
+    assert best_of([short, dear], Distance()) is short, "and not for 900"
+    # The longer line weighs the flag after the change less, and that is all there is to it.
+    milder = _line(TOTAL_M, _road(300.0, severity=0.49))
+    assert _line(TOTAL_M + 900, _road(300.0)).tier_key() < milder.tier_key()
+    assert best_of([_line(TOTAL_M + 900, _road(300.0)), milder], Distance()) is milder
+
+
+def test_of_ways_with_other_flags_the_count_of_hard_ones_decides_and_then_their_weight() -> None:
+    """One scorer is for the one way and one for the other, so neither is simply milder."""
+    here = SEGMENTS[0].id
+    crossing = _flag("crossings", here, Tier.SAFETY, FlagKind.HARD, 1.0)
+    road = _flag("segment_hostility", here, Tier.SAFETY, FlagKind.HARD, 0.3)
+    one, two = _line(TOTAL_M + 400, crossing), _line(TOTAL_M, road, road)
+    assert best_of([one, two], Distance()) is one
+    heavy = _line(TOTAL_M, _flag("crossings", here, Tier.SAFETY, severity=0.5))
+    light = _line(TOTAL_M + 400, _flag("segment_hostility", here, Tier.SAFETY, severity=0.4))
+    assert best_of([heavy, light], Distance()) is light
+
+
+def test_the_length_a_run_is_to_have() -> None:
+    line, shorter = _line(TOTAL_M), _line(TOTAL_M - 300)
+    assert Distance().better(shorter, line) and not Distance().better(line, shorter)
+    assert not Distance().better(_line(TOTAL_M - 50), line), "nobody would notice"
+    assert not Distance(least_m=TOTAL_M - 200).better(shorter, line)
+    assert not Distance(own=True).better(shorter, line)
+    asked = Distance(target_m=TOTAL_M, allowed_m=1000.0)
+    assert not asked.better(shorter, line) and asked.better(line, shorter), "within the tolerance"
+    own = Distance(target_m=TOTAL_M, allowed_m=100.0, own=True)
+    assert own.better(line, shorter), "a runner's own line is off the distance they asked for"
+    assert not replace(own, allowed_m=1000.0).better(line, shorter)
+
+
+def test_the_metres_said_are_those_of_the_tier_that_tells_two_lines_apart() -> None:
+    hot = _flag("heat_stress", SEGMENTS[0].id, Tier.PHYSIOLOGICAL, FlagKind.HARD)
+
+    def line(road: float, hot_m: float | None, *more: Flag) -> Candidate:
+        heat = [] if hot_m is None else [hot.model_copy(update={"ground_m": [(0.0, hot_m)]})]
+        return _line(TOTAL_M, _road(road), *heat, *more)
+
+    assert ground_to_say_m(line(600, 100), line(300, 380)) == pytest.approx(300.0)
+    assert ground_to_say_m(line(600, None), line(300, 380)) == pytest.approx(300.0)
+    assert ground_to_say_m(line(300, 380), line(300, 100)) == pytest.approx(280.0)
+    assert ground_to_say_m(line(300, 380), line(300, None)) == 0.0, "a hard flag more says it"
+    assert ground_to_say_m(line(600, 100, _road(100.0, at=0)), line(300, 380)) == 0.0
+    assert ground_to_say_m(line(340, 100), line(300, 100)) == 0.0
+    soft = _flag("crossings", SEGMENTS[0].id, Tier.SAFETY)
+    assert ground_to_say_m(line(600, 100, soft), line(300, 100)) == pytest.approx(300.0)
+
+
+def test_a_way_left_for_its_length_is_said_to_be_where_nothing_else_is() -> None:
+    kept, stop = _line(TOTAL_M, _road(300.0)), _flag("stop_density", SEGMENTS[0].id, Tier.COMFORT)
+    longer = _line(TOTAL_M + 400, _road(300.0))
+    assert left_for_length(longer, kept, Distance()) == "longer"
+    assert left_for_length(longer, kept, Distance(target_m=TOTAL_M)) == "distance"
+    assert left_for_length(longer, kept, Distance(target_m=TOTAL_M + 400)) is None
+    assert left_for_length(_line(TOTAL_M + 400, _road(300.0), stop), kept, Distance()) is None
+    assert left_for_length(_line(TOTAL_M + 400, _road(500.0)), kept, Distance()) is None
+    dear = _line(TOTAL_M + 400, _road(200.0))
+    assert left_for_length(dear, kept, Distance()) == "longer", "100 m less road for 400 more"

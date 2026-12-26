@@ -16,6 +16,7 @@ from longrun.core.models.context import DEADLINE_REASON
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.plan import Alternative, Attempt
+from longrun.core.plan.arbitrate import Candidate, ground_to_say_m
 from longrun.core.plan.diff import not_compared, place_along, route_diff, score_deltas
 
 #: `A` is always the line that was kept.
@@ -23,6 +24,9 @@ _LETTERS = "BCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 #: A scored line: the loop's label for it, the line, and its results.
 Scored = tuple[str, Route, Sequence[ScorerResult]]
+
+#: `Alternative.left_for`.
+LeftFor = Literal["check", "remarks", "distance", "longer"]
 
 
 class Aside(NamedTuple):
@@ -37,25 +41,28 @@ def alternative(
     kept: Scored,
     other: Scored,
     aside: Aside | None = None,
-    hard_m: Mapping[str, float] | None = None,
+    weighed: Mapping[str, Candidate] | None = None,
+    left_for: LeftFor | None = None,
 ) -> Alternative | None:
     """`other` as an option beside `kept`, or `None` when it is the same line.
 
-    `hard_m` is the ground under hard flags on each line, by label, where it was measured."""
+    `weighed` is what arbitration compared, by label, for the metres under hard flags."""
     known, line, results = kept
     label, route, theirs = other
     points = _stretch(route, line)
     if not points:
         return None
     scored = aside is None or aside.why != "target"
-    hard = hard_m or {}
+    ours, theirs_too = ((weighed or {}).get(each) for each in (known, label))
+    more_m = 0.0 if ours is None or theirs_too is None else ground_to_say_m(theirs_too, ours)
     return Alternative(
         option=option,
         label=label,
         points=points,
         length_delta_m=route.length_m - line.length_m,
         score_deltas=score_deltas(results, theirs) if scored else [],
-        hard_ground_delta_m=hard[label] - hard[known] if {label, known} <= hard.keys() else 0.0,
+        hard_ground_delta_m=more_m,
+        left_for=left_for if scored else None,
         not_compared=not_compared(results, theirs) if scored else [],
         aside=None if aside is None else aside.why,
         goes_round=[] if aside is None else aside.goes_round,
@@ -73,20 +80,23 @@ def attempt(
     why: tuple[str, str] | None = None,
     tier: Tier | None = None,
     aside: Mapping[str, Aside] | None = None,
-    hard_m: Mapping[str, float] | None = None,
+    weighed: Mapping[str, Candidate] | None = None,
+    left_for: Mapping[str, LeftFor] | None = None,
 ) -> Attempt:
     """One round's record, measured along the line that was kept.
 
     `span` is the flagged stretch on the line as it was. When an alternative was adopted the
     stretch is the one that replaced it, since the flagged ground may be off the line now.
     `why` is the scorer and code where no flag says. `aside` is which of `passed_over`, by
-    label, were left for their length or for the distance asked for, and `hard_m` the metres under
-    hard flags on each line.
+    label, were left for their length or for the distance asked for, `weighed` what arbitration
+    compared, and `left_for` why a line was left where the scorers do not say it.
     """
     aside = aside or {}
     options: list[Alternative] = []
     for each in passed_over:
-        option = alternative(_LETTERS[len(options)], kept, each, aside.get(each[0]), hard_m)
+        why_left = (left_for or {}).get(each[0])
+        letter = _LETTERS[len(options)]
+        option = alternative(letter, kept, each, aside.get(each[0]), weighed, why_left)
         if option is not None:
             options.append(option)
     # A router that hands back the line it was asked to improve on has offered nothing.

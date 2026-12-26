@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -44,19 +44,22 @@ from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.models.plan import LooseStretch, Observation, Plan, TradeOff
 from longrun.core.models.request import TOUCH_M
+from longrun.core.plan.alternatives import line_digest
 from longrun.core.plan.arbitrate import (
     ALIKE_M,
+    Distance,
     arbitrate,
+    best_of,
+    gains,
     in_numbers,
+    left_for_length,
     rank_flags,
-    same_flags,
     score_candidate,
-    scores_better,
-    spared_m,
 )
 from longrun.core.plan.attempts import (
     NO_TIME_SAID,
     Aside,
+    LeftFor,
     Scored,
     attempt,
     carried,
@@ -191,10 +194,6 @@ IMPASSABLE = frozenset({"closures", "legality", "gpx_verify"})
 #: Scorers that read a timetable. All they ever flag is a soft matter of comfort, so what one did
 #: not say cannot make a way that leaves a dangerous road the worse of the two.
 TIMETABLES = frozenset({"bailouts", "transit"})
-
-#: Metres a runner would not notice on a long run. A way as good as the line and no better is taken
-#: only where it saves more, or brings the run that much nearer the distance asked for (ADR 0128).
-TRIFLE_M = 50.0
 
 #: The check that a line which jumps fails.
 GAPS_CHECK = 3
@@ -1310,41 +1309,29 @@ def _costs_too_much(pad: Scratchpad, search: _Search, stretch: _Stretch, made: S
     return made.route.length_m - _total(pad) > pays_m(before, after)
 
 
-def _under_hard_flags(results: list[ScorerResult], segments: list[Segment]) -> float:
-    """Metres of a line under a hard flag, for each tier that has one there."""
-    return sum(metres(hard_ground(results, segments, tier)) for tier in Tier)
+def _distance(pad: Scratchpad, search: _Search) -> Distance:
+    """What was asked of the run's length. The first line says how long where no distance does."""
+    share = pad.request.distance_tolerance_pct / 100.0
+    target_m = (pad.request.target_distance_km or 0.0) * 1000.0
+    return Distance(
+        target_m=target_m,
+        allowed_m=target_m * share,
+        least_m=search.first_length_m * (1.0 - share),
+        own=search.supplied,
+    )
 
 
-def _nearer_target(pad: Scratchpad, way: Route) -> bool:
-    """Whether a way brings a run that is off the distance asked for nearer to it."""
-    assert pad.route is not None
-    if not _off_target(pad, pad.route, more_than_now=False):
-        return False
-    return _miss_m(pad, pad.route) - _miss_m(pad, way) > TRIFLE_M
-
-
-def _better_length(pad: Scratchpad, search: _Search, way: Route) -> bool:
-    """Whether a way no scorer tells from the line is worth taking for its length (ADR 0128).
-
-    A shorter one is, while the run stays as long as it was asked to be. The first line says how
-    long where no distance does. A runner's own line is not moved for that: nothing is wrong there.
-    """
-    assert pad.route is not None
-    if _off_target(pad, pad.route, more_than_now=False):
-        return _nearer_target(pad, way)
-    if search.supplied or pad.route.length_m - way.length_m <= TRIFLE_M:
-        return False
-    if pad.request.target_distance_km:
-        return not _off_target(pad, way)
-    least = search.first_length_m * (1.0 - pad.request.distance_tolerance_pct / 100.0)
-    return way.length_m >= least
-
-
-def _gains(pad: Scratchpad, made: ScoredRoute, way: Candidate, line: Candidate) -> bool:
-    """Whether a way that comes out ahead has something for it: what was measured on it, or the
-    distance asked for that it comes nearer to (ADR 0128)."""
-    ahead = way.tier_key() < line.tier_key()
-    return ahead and (scores_better(way, line) or _nearer_target(pad, made.route))
+def _left_for(
+    weighed: Mapping[str, Candidate], kept: str, distance: Distance, **said: LeftFor
+) -> dict[str, LeftFor]:
+    """Why each line was left for a way that was taken, where its scores do not say it."""
+    if kept == "original":
+        return dict(said)
+    found: dict[str, LeftFor] = {}
+    for label, each in weighed.items():
+        if label != kept and (why := left_for_length(each, weighed[kept], distance)):
+            found[label] = why
+    return found | said
 
 
 def _left_out(
@@ -1580,7 +1567,7 @@ def _arbitrate(
     One that is better and past the length this run may be has to pay for it: what it takes
     off is worth the metres it adds (`_costs_too_much`), or it is recorded and not taken.
 
-    One that comes out ahead with nothing said for it (`_gains`) is recorded and not taken either.
+    One with nothing measured for it (`gains`) is recorded and not taken, however it comes out.
     """
     from longrun.core.plan import leaning
 
@@ -1594,6 +1581,7 @@ def _arbitrate(
         made = score_candidate(label, results, segments, length_m)
         return made.model_copy(update={"leans": leans})
 
+    distance = _distance(pad, search)
     field: list[Candidate] = [lined_up("original", pad.results, pad.segments, total)]
     scoredby: dict[str, ScoredRoute] = {}
     unchecked: dict[str, None] = {}
@@ -1602,8 +1590,8 @@ def _arbitrate(
     #: Those with something to be said for them.
     gaining: set[str] = set()
     overlong: list[Scored] = []
-    #: Metres under hard flags, of every way that was scored and could be taken.
-    hard_m = {"original": _under_hard_flags(pad.results, pad.segments)}
+    #: Every way that was scored and could be taken, for what is said of it.
+    weighed = {"original": field[0]}
     aside: dict[str, Aside] = {}
     before = _failed_checks(scored)
     for index, candidate in enumerate(candidates):
@@ -1627,9 +1615,9 @@ def _arbitrate(
             continue
         entry = lined_up(
             label, pass_result.results, pass_result.segments, pass_result.route.length_m
-        )
-        hard_m[label] = _under_hard_flags(pass_result.results, pass_result.segments)
-        better = _gains(pad, pass_result, entry, field[0])
+        ).model_copy(update={"drawn": line_digest(pass_result.route)})
+        weighed[label] = entry
+        better = gains(entry, field[0], distance)
         # And one that a scorer got no answer for only *looks* clean.
         silent, doubts = _silent(scored, pass_result, opens=opens)
         if silent:
@@ -1675,7 +1663,7 @@ def _arbitrate(
                 flag=_worst_flag(pad, segment_id),
                 tier=stretch.tier,
                 aside=aside,
-                hard_m=hard_m,
+                weighed=weighed,
             )
         )
         return None, scored
@@ -1689,11 +1677,13 @@ def _arbitrate(
         for each in field
         if each is line or each.label in gaining or each.tier_key() >= line.tier_key()
     ]
-    decision = arbitrate(choice, segment_id=segment_id, describe=sites.describe)
+    better_ways = [each for each in field[1:] if each.label in gaining]
+    best = nearer = best_of(better_ways, distance) if better_ways else line
+    decision = arbitrate(choice, segment_id=segment_id, describe=sites.describe, taken=best.label)
 
-    adopted = _adopted(decision.winner, choice)
+    adopted = None if best is line else best.label
     trade_off = decision.trade_off
-    best = nearer = next(each for each in field if each.label == (adopted or "original"))
+    remarks: dict[str, LeftFor] = {}
     settled = leaning.settle(field, best.label, search.leaned)
     if settled:
         nearer, topics = settled
@@ -1705,24 +1695,8 @@ def _arbitrate(
             f"said after earlier runs settled it ({topics})",
         )
         adopted = None if nearer.label == "original" else nearer.label
+        remarks = {"original": "remarks", best.label: "remarks"}
     search.leaned = leaning.given_up(nearer, best, field[0], search.leaned)
-    if adopted is None and settled is None:
-        sparing = [(spared_m(each, line), each) for each in field[1:]]
-        # Dangerous road that no flag fewer shows, for no more metres than it is long.
-        safer = [
-            (-spared, each.label)
-            for spared, each in sparing
-            if spared > 0 and each.length_m - line.length_m <= spared
-        ]
-        nearer_length = [
-            (-abs(each.length_m - line.length_m), each.label)
-            for spared, each in sparing
-            if spared == 0
-            and same_flags(each, line)
-            and _better_length(pad, search, scoredby[each.label].route)
-        ]
-        if found := safer or nearer_length:
-            adopted, trade_off = min(found)[1], None
     if trade_off is not None:
         pad.trade_offs.append(trade_off.model_copy(update={"chosen": adopted or "original"}))
     assert pad.route is not None
@@ -1743,7 +1717,8 @@ def _arbitrate(
         flag=_worst_flag(pad, segment_id),
         tier=stretch.tier,
         aside=aside,
-        hard_m=hard_m,
+        weighed=weighed,
+        left_for=_left_for(weighed, kept, distance, **remarks),
     )
     if adopted is None:
         search.refused += [each.route for each in scoredby.values()]
@@ -1851,24 +1826,6 @@ def _unchecked(span: tuple[float, float], silent: Iterable[str]) -> str:
     )
 
 
-def _adopted(winner: str | None, field: list[Candidate]) -> str | None:
-    """The candidate the loop takes, or `None` when the original route holds.
-
-    Strictly better, or not at all. `arbitrate` ranks by `tier_key` and breaks ties on the
-    label, and "alternative 1" sorts before "original" - so a candidate that scores
-    *identically* would win, be adopted, and let the loop report a round of improvement it
-    did not make. That is the failure M3 and M4 both paid for, and a router that hands back
-    the original route is not a hypothetical: `alternatives` between the same two endpoints
-    returns the primary path first, which is exactly that.
-    """
-    if winner is None or winner == "original":
-        return None
-    original, candidate = field[0], next(c for c in field if c.label == winner)
-    if candidate.tier_key() >= original.tier_key():
-        return None
-    return winner
-
-
 def _choose_start(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute) -> StartChoice | None:
     """Scope 8.1 step 7, when the runner gave a window and there is a sweep to choose from."""
     if request.start_window is None:
@@ -1889,6 +1846,19 @@ def _choose_start(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute) ->
         place=start_of(scored.route),
         warned=[f.holds for f in flags if f.holds and f.reason_code in WARNING_CODES],
     )
+
+
+@dataclass(frozen=True)
+class _Fit:
+    """A way that may be taken after a failed check."""
+
+    label: str
+    proposal: _Proposal
+    made: ScoredRoute
+    unknown: list[str]
+    lesser: bool
+    #: Whether its flags had to be better, or it only had to mend what failed.
+    weighed: bool
 
 
 def _verify_rounds(
@@ -1964,7 +1934,9 @@ def _verify_rounds(
         line = ("original", pad.route, list(pad.results))
         passed: list[Scored] = []
         dropped, aside = _off_target_ways(pad, search, stretch, after=len(ways_round))
-        hard_m = {"original": _under_hard_flags(pad.results, pad.segments)}
+        distance = _distance(pad, search)
+        standing = score_candidate("original", pad.results, pad.segments, _total(pad))
+        compared = {"original": standing}
         flag = _worst_flag(pad, stretch.segment_id, stretch.scorer) if stretch.runnable else None
         record = partial(
             attempt,
@@ -1975,8 +1947,9 @@ def _verify_rounds(
             why=(stretch.scorer, check.name),
             tier=stretch.tier,
             aside=aside,
-            hard_m=hard_m,
+            weighed=compared,
         )
+        fit: list[_Fit] = []
         taken: tuple[str, _Proposal, ScoredRoute] | None = None
         doubts: list[str] = []
         taken_is_lesser = False
@@ -1995,7 +1968,10 @@ def _verify_rounds(
             )
             if tried is None:
                 continue
-            hard_m[label] = _under_hard_flags(tried.results, tried.segments)
+            entry = score_candidate(
+                label, tried.results, tried.segments, tried.route.length_m
+            ).model_copy(update={"drawn": line_digest(tried.route)})
+            compared[label] = entry
             failed = _failed_checks(scored)
             # A crossing is weighed by its flags, so one of two is worth leaving. Of a line that
             # cannot be followed, something has to have been mended.
@@ -2013,7 +1989,7 @@ def _verify_rounds(
                 passed.append((label, tried.route, tried.results))
                 ctx.budget.note(_unchecked(stretch.widest, silent))
                 continue
-            if weighed and not _scores_better(pad, tried):
+            if weighed and not gains(entry, standing, distance):
                 passed.append((label, tried.route, tried.results))
                 continue
             if _costs_too_much(pad, search, stretch, tried):
@@ -2023,17 +1999,30 @@ def _verify_rounds(
             # A way less is known of, or off ground nobody can run on one with a dangerous
             # crossing, is better than none, and than one on worse ground.
             lesser = bool(unknown) or CROSSINGS_CHECK in _failed_checks(tried) - failed
-            if taken is not None and not _on_better_ground(tried, taken[2]):
-                if lesser or not taken_is_lesser or _on_better_ground(taken[2], tried):
-                    passed.append((label, tried.route, tried.results))
+            fit.append(_Fit(label, proposal, tried, unknown, lesser, weighed))
+            # What is weighed by its flags is chosen of all there is, as in the rounds above. A
+            # line that could not be followed is mended by the first that mends it.
+            if not (weighed or lesser or (opens and shut_ground(tried.results, tried.segments))):
+                break
+        if firm := {each.label for each in fit if each.weighed and not each.lesser}:
+            first = best_of([compared[label] for label in firm], distance).label
+            fit.sort(key=lambda each: each.label != first)
+        for each in fit:
+            if each.label in firm and each is not fit[0]:
+                passed.append((each.label, each.made.route, each.made.results))
+                continue
+            if taken is not None and not _on_better_ground(each.made, taken[2]):
+                if each.lesser or not taken_is_lesser or _on_better_ground(taken[2], each.made):
+                    passed.append((each.label, each.made.route, each.made.results))
                     continue
             if taken is not None:
                 passed.append((taken[0], taken[2].route, taken[2].results))
-            taken, doubts, taken_is_lesser = (label, proposal, tried), unknown, lesser
-            if not lesser and not (opens and shut_ground(tried.results, tried.segments)):
-                break
+            taken = (each.label, each.proposal, each.made)
+            doubts, taken_is_lesser = each.unknown, each.lesser
         if taken is not None:
             label, proposal, tried = taken
+            by_weight = any(each.label == label and each.weighed for each in fit)
+            mending: dict[str, LeftFor] = {} if by_weight else {"original": "check"}
             if doubts:
                 ctx.budget.note(_less_known(stretch.widest, doubts))
             pad.attempts = [
@@ -2041,6 +2030,7 @@ def _verify_rounds(
                 record(
                     kept=(label, tried.route, tried.results),
                     passed_over=[line, *passed, *dropped],
+                    left_for=_left_for(compared, label, distance, **mending),
                 ),
             ]
             if number == GAPS_CHECK:
@@ -2058,12 +2048,6 @@ def _verify_rounds(
             if made.options or not (looked or search.spent):
                 pad.attempts.append(made)
     return scored
-
-
-def _scores_better(pad: Scratchpad, made: ScoredRoute) -> bool:
-    now = score_candidate("original", pad.results, pad.segments, _total(pad))
-    then = score_candidate("other", made.results, made.segments, made.route.length_m)
-    return _gains(pad, made, then, now)
 
 
 def _among(way: Route, known: Iterable[Route]) -> bool:

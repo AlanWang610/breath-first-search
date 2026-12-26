@@ -5,7 +5,7 @@
  * lines the planner scored and did not take, stored on the plan as `attempts`. Both become
  * one shape here because the map draws both dashed and either can be chosen the same way.
  */
-import { TIER, type FoundAlternatives, type Plan, type RoutePoint } from "../api";
+import { TIER, type FoundAlternatives, type LeftFor, type Plan, type RoutePoint } from "../api";
 import { tierName } from "./plan";
 
 export interface TierDelta {
@@ -26,6 +26,8 @@ export interface Option {
   tiers: TierDelta[];
   /** Metres under hard flags that the count of them does not show, or 0 (ADR 0128). */
   hardGroundM?: number;
+  /** Why the line was left, where no number here says it. */
+  leftFor?: LeftFor | null;
   changes: string[];
   better: boolean;
   /** What time ran out before: missing from the numbers, so the option is not called better. */
@@ -33,6 +35,14 @@ export interface Option {
   /** The planner left it out unscored, so its empty numbers are not "the same". */
   unscored?: boolean;
 }
+
+/** `core.models.plan.LEFT_FOR_SAID`. */
+const LEFT_FOR_SAID: Record<LeftFor, string> = {
+  check: "it fails the check this was for",
+  remarks: "what you said after earlier runs settled it",
+  distance: "further from the distance asked for",
+  longer: "longer",
+};
 
 /** `core.models.plan.HARD_GROUND_SAID_M`: less than this is not said. */
 const HARD_GROUND_SAID_M = 50;
@@ -56,6 +66,7 @@ export function askedOptions(found: FoundAlternatives | null): Option[] {
     points: option.points,
     lengthDeltaM: option.length_delta_m,
     tiers: option.tiers,
+    hardGroundM: groundToSay(option.hard_ground_delta_m),
     changes: option.changes,
     better: option.better,
     without: option.without ?? [],
@@ -160,10 +171,7 @@ export function passedOver(plan: Plan | null): Option[] {
           severity: own.reduce((sum, delta) => sum + delta.severity, 0),
         };
       });
-      // As the sheet has it: where the count of hard flags moved, that says it already.
-      const counted = option.score_deltas.some((delta) => delta.hard !== 0);
-      const ground = option.hard_ground_delta_m ?? 0;
-      const hardGroundM = !counted && Math.abs(ground) > HARD_GROUND_SAID_M ? ground : 0;
+      const hardGroundM = groundToSay(option.hard_ground_delta_m);
       return [{
         key: `round-${attempt.round}-${index}-${option.option}`,
         label: option.option,
@@ -172,6 +180,7 @@ export function passedOver(plan: Plan | null): Option[] {
         points: option.points,
         tiers,
         hardGroundM,
+        leftFor: option.left_for,
         changes: option.score_deltas
           .filter((delta) => delta.hard !== 0 || delta.soft !== 0)
           .map((delta) => `${delta.scorer}: ${signed(delta.hard, 0)} hard, ${signed(delta.soft, 0)} soft`),
@@ -181,6 +190,11 @@ export function passedOver(plan: Plan | null): Option[] {
       }];
     });
   });
+}
+
+/** The planner leaves out what a count of flags says already. Older plans have none. */
+function groundToSay(metres: number | undefined): number {
+  return Math.abs(metres ?? 0) > HARD_GROUND_SAID_M ? (metres ?? 0) : 0;
 }
 
 /** A signed number with a real minus sign, and no `-0.0`. */
@@ -198,7 +212,7 @@ export function tierText({ tier, hard, severity }: TierDelta): string | null {
   return parts.length === 0 ? null : `${tierName(tier)} ${parts.join(", ")}`;
 }
 
-type Said = Pick<Option, "lengthDeltaM" | "tiers" | "hardGroundM" | "unscored">;
+type Said = Pick<Option, "lengthDeltaM" | "tiers" | "hardGroundM" | "leftFor" | "unscored">;
 
 /**
  * The label on the map: the length, and the first tier that moved.
@@ -222,8 +236,7 @@ export function headline(option: Said): string {
 export function deltaText(option: Said): string {
   const tiers = option.tiers.map(tierText).filter((text) => text !== null);
   if (option.hardGroundM) tiers.unshift(`${signed(option.hardGroundM, 0)} m of hard-flagged ground`);
-  return [
-    `${signed(option.lengthDeltaM / 1000, 2)} km`,
-    ...(tiers.length > 0 ? tiers : [option.unscored ? "not scored" : "scores the same"]),
-  ].join(" · ");
+  if (tiers.length === 0) tiers.push(option.unscored ? "not scored" : "scores the same");
+  if (option.leftFor) tiers.push(LEFT_FOR_SAID[option.leftFor]);
+  return [`${signed(option.lengthDeltaM / 1000, 2)} km`, ...tiers].join(" · ");
 }

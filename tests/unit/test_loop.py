@@ -45,6 +45,7 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.plan import Attempt, Observation, Plan
 from longrun.core.models.request import PlanRequest
+from longrun.core.plan.arbitrate import Candidate, TierScore
 from longrun.core.plan.attempts import attempt
 from longrun.core.plan.lengths import (
     LONGER_SAID,
@@ -761,6 +762,8 @@ def test_what_two_runs_said_settles_a_draw_and_only_a_draw(
     if moved:
         said = outcome.plan.trade_offs[0].comparison
         assert "what you said after earlier runs settled it (scenery)" in said
+        [option] = outcome.plan.attempts[0].options
+        assert option.difference.startswith("what you said after earlier runs settled it")
 
 
 class _BothSides(StubRouter):
@@ -3492,7 +3495,8 @@ def test_a_shorter_way_that_no_scorer_tells_apart_is_taken_while_the_length_hold
     assert outcome.plan is not None
     [attempt] = outcome.plan.attempts
     assert (attempt.outcome == "rerouted") is taken
-    assert (attempt.options[0].difference == "no scorer differs") is not worse
+    said = "the same flags, and longer" if taken else "no scorer differs"
+    assert (attempt.options[0].difference == said) is not worse
     assert (outcome.plan.route.length_m < whole_m - 150) is taken
 
 
@@ -3517,7 +3521,7 @@ def test_a_way_shorter_by_a_trifle_moves_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _same_flags_on_every_way(monkeypatch, 20_350, ground_m=lambda _: 100.0)
-    monkeypatch.setattr(loop, "TRIFLE_M", 500.0)
+    monkeypatch.setattr("longrun.core.plan.arbitrate.ALIKE_M", 500.0)
     outcome = _rounds(tmp_path, _AlongTheStreet(), route=_measured(0.0015))
     assert outcome.plan is not None and outcome.scratchpad.round == 0
 
@@ -3530,7 +3534,8 @@ def test_a_way_shorter_by_a_trifle_moves_nothing(
 def test_a_longer_way_that_brings_a_run_to_its_distance_is_taken(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at_m: tuple[float, ...], worse: bool
 ) -> None:
-    """The distance asked for is a constraint, so metres towards it are something gained."""
+    """The distance asked for is a constraint, so metres towards it are something gained, where
+    nothing is against them. That the longer way weighs its flags a little less is no reason."""
     _same_flags_on_every_way(
         monkeypatch, *at_m, also=lambda route: worse and route.length_m > 25_200
     )
@@ -3540,8 +3545,11 @@ def test_a_longer_way_that_brings_a_run_to_its_distance_is_taken(
         target_distance_km=25.5,
         distance_tolerance_pct=1.0,
     )
-    assert outcome.plan is not None and outcome.scratchpad.round == 1
-    assert 25_250 < outcome.plan.route.length_m < 25_400
+    assert outcome.plan is not None and outcome.scratchpad.round == (0 if worse else 1)
+    [option] = outcome.plan.attempts[0].options
+    if not worse:
+        assert 25_250 < outcome.plan.route.length_m < 25_400
+        assert option.difference == "the same flags, and further from the distance asked for"
 
 
 def test_a_failed_check_takes_no_longer_way_for_nothing_either(
@@ -3603,7 +3611,7 @@ def test_less_dangerous_road_is_worth_its_metres_wherever_on_the_run_it_is(
         also=lambda route: worse and route.length_m > 25_200,
     )
     router = _TwoWays(far=300, near=None)
-    monkeypatch.setattr(loop, "scores_better", lambda *_: False)
+    monkeypatch.setattr("longrun.core.plan.arbitrate.scores_better", lambda *_: False)
     outcome = _rounds(tmp_path, router, max_rounds=1)
     assert outcome.plan is not None
     assert (outcome.scratchpad.round == 1) is taken
@@ -3652,6 +3660,18 @@ def test_a_way_round_joined_pieces_has_to_gain_something_too(
     assert said in sheet and ("no alternative scored better" in sheet) is not taken
 
 
+def _hot_or_hostile(hostile_m: float, hot_m: float = 0.0) -> Candidate:
+    tiers = {
+        int(tier): TierScore(tier=tier, hard_count=1, hard_m=metres)
+        for tier, metres in (
+            (Tier.SAFETY, hostile_m),
+            (Tier.PHYSIOLOGICAL, hot_m),
+            (Tier.COMFORT, 0),
+        )
+    }
+    return Candidate(label="x", tiers=tiers)
+
+
 def test_an_out_and_back_moved_one_way_says_what_it_left() -> None:
     """The way out still runs the street the way home left, so no point of the old line is off the
     new one, and the sheet said "rerouted" with nothing beside it."""
@@ -3667,7 +3687,7 @@ def test_an_out_and_back_moved_one_way_says_what_it_left() -> None:
         span=(0.0, 1.0),
         kept=("alternative 1", new, []),
         passed_over=[("original", old, [])],
-        hard_m={"original": 900.0, "alternative 1": 400.0},
+        weighed={"original": _hot_or_hostile(900.0), "alternative 1": _hot_or_hostile(400.0)},
     )
     [option] = record.options
     assert option.label == "original" and option.length_delta_m < 0
@@ -3682,3 +3702,232 @@ def test_an_out_and_back_moved_one_way_says_what_it_left() -> None:
         passed_over=[("alternative 1", old, [])],
     )
     assert same.options == [] and same.outcome == "no_alternative"
+
+
+# --- of several ways, and in what words (ADR 0128, results/142) ---
+
+
+class _Ways(StubRouter):
+    """A way round for each of these metres more, in this order."""
+
+    def __init__(self, *extra_m: float) -> None:
+        super().__init__()
+        self.extra_m = extra_m
+
+    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
+        self.asked += 1
+        ends = [(p.lat, p.lon, None) for p in (gpx.points[0], gpx.points[-1])]
+        return [
+            Route(
+                id=f"way-{n}",
+                points=normalize(
+                    [
+                        ends[0],
+                        *((p.lat + m / 2 / 111_195, p.lon, None) for p in gpx.points),
+                        ends[1],
+                    ]
+                ),
+            )
+            for n, m in enumerate(self.extra_m)
+        ]
+
+
+def _spots(
+    monkeypatch: pytest.MonkeyPatch,
+    *spots: tuple[float, Tier, FlagKind, Callable[[float], float | None]],
+    check: int | None = None,
+) -> None:
+    """A flag at each of these metres of `_route`. The last of a spot says how much of the run it is
+    about, or `None` for no flag, on a line so many metres longer than the first one. Heat is what
+    flags in the tier below safety, and stops in the one below that."""
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    names = {
+        Tier.SAFETY: "segment_hostility",
+        Tier.PHYSIOLOGICAL: "heat_stress",
+        Tier.COMFORT: "stop_density",
+    }
+    first: list[float] = []
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        first.append(route.length_m)
+        flags: dict[Tier, list[Flag]] = {tier: [] for tier in names}
+        for at_m, tier, kind, ground in spots:
+            lon = _route().points[int(at_m / 100)].lon
+            here = next(s for s in made.segments if route.points[s.end_idx].lon >= lon)
+            if (metres := ground(route.length_m - first[0])) is None:
+                continue
+            flags[tier].append(
+                Flag(
+                    scorer=names[tier],
+                    segment_id=here.id,
+                    kind=kind,
+                    tier=tier,
+                    severity=0.8,
+                    reason_code="x",
+                    ground_m=[(here.cum_start_m, here.cum_start_m + metres)],
+                )
+            )
+        read = [SegmentMeasurement(segment_id=s.id, values=_READ) for s in made.segments]
+        results = [
+            ScorerResult(name=names[tier], flags=own, measurements=read)
+            for tier, own in flags.items()
+        ]
+        failing = [f.segment_id for f in flags[Tier.SAFETY] if f.kind is FlagKind.HARD]
+        result = CheckResult(
+            number=check or 1,
+            name="check",
+            status="failed" if check and failing else "passed",
+            segment_ids=failing if check else [],
+        )
+        return replace(made, results=results, verify=VerifyReport(results=[result]))
+
+    monkeypatch.setattr(loop, "score_once", fake)
+
+
+def _more(outcome: LoopOutcome) -> int:
+    assert outcome.plan is not None
+    return round(outcome.plan.route.length_m - _measured().length_m, -1)
+
+
+@pytest.mark.parametrize("ways", [(150.0, 900.0), (900.0, 150.0)])
+@pytest.mark.parametrize("late", [True, False], ids=["a flag after it", "no other flag"])
+@pytest.mark.parametrize("check", [None, 8], ids=["in a round", "after check 8"])
+def test_of_two_ways_with_the_same_to_say_for_them_the_shorter_is_taken(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ways: tuple[float, float],
+    late: bool,
+    check: int | None,
+) -> None:
+    """The longer weighed the flag they share a little less, or the router had named it first."""
+    _spots(
+        monkeypatch,
+        (14_500, Tier.SAFETY, FlagKind.HARD, lambda more: 200.0 if more < 50 else None),
+        (23_500, Tier.SAFETY, FlagKind.SOFT, lambda _: 100.0 if late else None),
+        check=check,
+    )
+    outcome = _rounds(tmp_path, _Ways(*ways), max_rounds=0 if check else 1)
+    assert outcome.plan is not None and _more(outcome) == 150
+    options = {option.label: option for option in outcome.plan.attempts[0].options}
+    assert options["original"].difference == "segment_hostility +1 hard"
+    other = f"alternative {1 + ways.index(900.0)}"
+    assert options[other].difference == "the same flags, and longer"
+
+
+@pytest.mark.parametrize("ways", [(400.0, 850.0), (850.0, 400.0)])
+def test_of_two_ways_towards_the_distance_asked_for_the_nearer_is_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ways: tuple[float, float]
+) -> None:
+    """The one that changed the length most went 377 m past it, where the other was 73 m short."""
+    _spots(monkeypatch, (5_500, Tier.SAFETY, FlagKind.HARD, lambda _: 200.0))
+    outcome = _rounds(
+        tmp_path, _Ways(*ways), max_rounds=1, target_distance_km=25.5, distance_tolerance_pct=2.0
+    )
+    assert _more(outcome) == 400
+    assert outcome.plan is not None
+    said = {o.difference for o in outcome.plan.attempts[0].options}
+    assert said == {"the same flags, and further from the distance asked for"}
+
+
+@pytest.mark.parametrize(
+    ("target_km", "taken"), [(None, True), (25.0, True), (25.2, False)], ids=["none", "25", "25.2"]
+)
+def test_a_run_at_its_distance_is_not_moved_away_from_it_for_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target_km: float | None, taken: bool
+) -> None:
+    """The way is 189 m shorter, and as good. The line has 25.22 km: all the tolerance allows is not
+    what was asked for."""
+    _same_flags_on_every_way(monkeypatch, 20_350, ground_m=lambda _: 100.0)
+    asked = {} if target_km is None else {"target_distance_km": target_km}
+    outcome = _rounds(tmp_path, _AlongTheStreet(), route=_measured(0.0015), max_rounds=1, **asked)
+    assert outcome.scratchpad.round == int(taken)
+
+
+@pytest.mark.parametrize("ways", [(110.0, 400.0), (400.0, 110.0)])
+@pytest.mark.parametrize("check", [None, 8], ids=["in a round", "after check 8"])
+def test_a_metre_more_of_dangerous_road_spared_is_not_worth_three_hundred(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ways: tuple[float, float], check: int | None
+) -> None:
+    """Both spare half a kilometre of it, near the start, where the drift is against them."""
+    _spots(
+        monkeypatch,
+        (5_500, Tier.SAFETY, FlagKind.HARD, lambda m: 900.0 if m < 50 else 401.0 - (m > 250)),
+        (23_500, Tier.SAFETY, FlagKind.HARD, lambda _: 100.0),
+        check=check,
+    )
+    outcome = _rounds(tmp_path, _Ways(*ways), max_rounds=0 if check else 1)
+    assert _more(outcome) == 110
+    assert outcome.plan is not None
+    options = {option.label: option.difference for option in outcome.plan.attempts[0].options}
+    assert options["original"] == "+499 m of hard-flagged ground"
+
+
+@pytest.mark.parametrize("hot", ["another flag", "more of it"])
+def test_what_a_way_was_taken_for_is_said_whatever_moved_below_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hot: str
+) -> None:
+    """300 m of highway went. A hard heat flag more was all the sheet said of it, or, where 280 m
+    more of the road were hot, that no scorer differed: the tiers had been added together."""
+
+    def heat(more: float) -> float | None:
+        if hot == "another flag":
+            return None if more < 50 else 380.0
+        return 100.0 if more < 50 else 380.0
+
+    _spots(
+        monkeypatch,
+        (14_500, Tier.SAFETY, FlagKind.HARD, lambda more: 600.0 if more < 50 else 300.0),
+        (5_500, Tier.PHYSIOLOGICAL, FlagKind.HARD, heat),
+    )
+    outcome = _rounds(tmp_path, _Ways(200.0), max_rounds=1)
+    assert outcome.plan is not None and _more(outcome) == 200
+    [option] = outcome.plan.attempts[0].options
+    below = ["heat_stress -1 hard"] if hot == "another flag" else []
+    assert option.difference == "; ".join(["+300 m of hard-flagged ground", *below])
+    assert f"-200 m; {option.difference}" in render_markdown(outcome.plan)
+    for close in outcome.plan.trade_offs:
+        assert "+300 m of hard-flagged ground" in close.comparison
+
+
+@pytest.mark.parametrize("fewer", [False, True], ids=["the same flags", "a stop fewer"])
+def test_a_shorter_way_is_taken_with_a_flag_fewer_as_it_is_with_as_many(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fewer: bool
+) -> None:
+    """The shorter run weighed its hard flag a little more, and the better of the two was left."""
+    _spots(
+        monkeypatch,
+        (20_350, Tier.SAFETY, FlagKind.HARD, lambda _: 100.0),
+        (3_500, Tier.COMFORT, FlagKind.SOFT, lambda m: None if fewer and m < -50 else 100.0),
+    )
+    outcome = _rounds(tmp_path, _AlongTheStreet(), route=_measured(0.0015), max_rounds=1)
+    assert outcome.plan is not None and outcome.scratchpad.round == 1
+    [option] = outcome.plan.attempts[0].options
+    assert option.difference == ("stop_density +1 soft" if fewer else "the same flags, and longer")
+
+
+@pytest.mark.parametrize("m", [600.0, 300.0], ids=["worth it", "not worth it"])
+def test_after_a_failed_check_dangerous_road_is_worth_its_metres_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, m: float
+) -> None:
+    """Where nothing else speaks for the way, as when the drift is against it."""
+    monkeypatch.setattr("longrun.core.plan.arbitrate.scores_better", lambda *_: False)
+    _spots(
+        monkeypatch,
+        (5_500, Tier.SAFETY, FlagKind.HARD, lambda more: 900.0 if more < 50 else 900.0 - m),
+        (23_500, Tier.SAFETY, FlagKind.SOFT, lambda _: 100.0),
+        check=8,
+    )
+    outcome = _rounds(tmp_path, _Ways(400.0), max_rounds=0)
+    assert outcome.scratchpad.round == int(m == 600.0)
+
+
+def test_a_line_left_because_it_fails_a_check_is_said_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _gaps_at(monkeypatch, 4)
+    plan = _verified(tmp_path, StubRouter()).plan
+    assert plan is not None
+    [option] = plan.attempts[0].options
+    assert option.difference.startswith("it fails the check this was for")

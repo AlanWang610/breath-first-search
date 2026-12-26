@@ -38,7 +38,7 @@ from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import GpxError, gpx_read
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import Tier
-from longrun.core.models.plan import TOO_SMALL_TO_SAY, Plan
+from longrun.core.models.plan import TOO_SMALL_TO_SAY, Plan, ground_line
 from longrun.core.models.routing import RoutingPolicy
 from longrun.core.plan.alternatives import ScoredAlternative
 from longrun.core.plan.edits import (
@@ -278,7 +278,8 @@ def alternatives_command(
         typer.echo(note)
     for option in found.options:
         more = f"{option.length_delta_m / 1000:+.2f} km"
-        typer.echo("; ".join([f"{option.option}: {more}", *_by_tier(option), option.verdict]))
+        numbers = [*ground_line(option.hard_ground_delta_m), *_by_tier(option)]
+        typer.echo("; ".join([f"{option.option}: {more}", *numbers, option.verdict]))
         for change in option.changes:
             typer.echo(f"   {change}")
         if out is not None:

@@ -149,6 +149,9 @@ export interface PlanWaypoint {
   detail?: string | null;
 }
 
+/** `core.models.plan.Alternative.left_for`. */
+export type LeftFor = "check" | "remarks" | "distance" | "longer";
+
 /** One round's stretch and the lines it passed over; `start_m` is null once the ground moved. */
 export interface Attempt {
   round: number;
@@ -160,8 +163,11 @@ export interface Attempt {
     points: [number, number][];
     length_delta_m: number;
     score_deltas: { scorer: string; tier: number; hard: number; soft: number; severity: number }[];
-    /** Metres under a hard flag more (or less) than on the line kept. Not on older plans. */
+    /** Metres under a hard flag more (or less) than on the line kept, where no count says it. Not
+     *  on older plans. */
     hard_ground_delta_m?: number;
+    /** Why it was left for a way that was taken, where the scores do not say. */
+    left_for?: LeftFor | null;
     /** `target`: it takes the run off the distance asked for, and was never scored. */
     aside?: "length" | "target" | null;
   }[];
@@ -178,6 +184,7 @@ export interface FoundAlternatives {
     points: [number, number][];
     length_delta_m: number;
     tiers: { tier: number; hard: number; severity: number }[];
+    hard_ground_delta_m?: number;
     changes: string[];
     better: boolean;
     without?: string[];

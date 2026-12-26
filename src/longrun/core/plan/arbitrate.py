@@ -23,13 +23,23 @@ a parameter that did not exist anywhere in the tree.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from functools import partial
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from longrun.core.geo.segments import position_fraction
 from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
-from longrun.core.models.plan import TradeOff, delta_lines, worth_saying
+from longrun.core.models.plan import (
+    TOO_SMALL_TO_SAY,
+    ScoreDelta,
+    TradeOff,
+    delta_lines,
+    ground_line,
+    worth_saying,
+)
 from longrun.core.plan.diff import not_compared, score_deltas
 from longrun.core.plan.lengths import hard_ground, metres
 from longrun.core.plan.weighting import weighted_severity
@@ -43,6 +53,8 @@ TRADEOFF_MARGIN = 0.15
 
 #: Two lines with this nearly the same length of ground under hard flags are as good for it.
 ALIKE_M = 50.0
+
+_TIERS = (Tier.SAFETY, Tier.PHYSIOLOGICAL, Tier.COMFORT)
 
 
 class RankedFlag(BaseModel):
@@ -88,6 +100,8 @@ class Candidate(BaseModel):
     results: list[ScorerResult] = Field(default_factory=list, exclude=True, repr=False)
     #: What `leaning.costs` says of this line. Never in the key: it only settles a draw.
     leans: dict[str, float] = Field(default_factory=dict)
+    #: A fingerprint of where it runs, so that two just as good are not told by their label.
+    drawn: str = ""
 
     def tier_key(self) -> tuple[float, ...]:
         """Comparable lexicographic key: hard failures then weighted sum, per tier.
@@ -188,13 +202,14 @@ def compare(
     segment_id: str,
     describe: Callable[[Candidate, Candidate], str] | None = None,
     margin: float = TRADEOFF_MARGIN,
+    settled: bool = False,
 ) -> Arbitration:
     """Choose between two scored alternatives, and say when it was close.
 
     The better tier key wins either way. Only when the candidates are separated solely
     within one tier, and by less than `margin`, does the outcome also carry a `TradeOff`:
     the comparison the sheet prints beside the choice (ADR 0067). Nothing is handed back to
-    the runner.
+    the runner. `settled` says that `a` was chosen already, and leaves only the record.
     """
     key_a, key_b = a.tier_key(), b.tier_key()
 
@@ -204,10 +219,10 @@ def compare(
 
     decisive = _first_difference(key_a, key_b)
     if decisive is None or not _is_close(key_a, key_b, decisive, margin):
-        winner = a if key_a < key_b else b
+        winner = a if settled or key_a < key_b else b
         return _outcome(winner=winner.label, ranked=winner.ranked)
 
-    winner, other = (a, b) if key_a < key_b else (b, a)
+    winner, other = (a, b) if settled or key_a < key_b else (b, a)
     comparison = (describe(a, b) if describe else "") or in_numbers(winner, other)
     return _outcome(
         winner=winner.label,
@@ -227,6 +242,7 @@ def arbitrate(
     segment_id: str,
     describe: Callable[[Candidate, Candidate], str] | None = None,
     margin: float = TRADEOFF_MARGIN,
+    taken: str | None = None,
 ) -> Arbitration:
     """Choose among any number of scored candidates - scope 8.1 step 6's decision.
 
@@ -238,14 +254,110 @@ def arbitrate(
     `Candidate.tier_key()` is a total order over the whole field and settles it. `compare`
     then does the one job it was written for: deciding whether the best two were close
     enough that the sheet should say so. Ties break on the label, so a golden cannot reorder
-    between runs.
+    between runs. `taken` is the label of the one that was chosen already (`best_of`); what is
+    left to say is how close the next one was.
     """
     if not candidates:
         return Arbitration()
-    ordered = sorted(candidates, key=lambda c: (c.tier_key(), c.label))
+    ordered = sorted(candidates, key=lambda c: (c.label != taken, c.tier_key(), c.label))
     if len(ordered) == 1:
         return _outcome(winner=ordered[0].label, ranked=ordered[0].ranked)
-    return compare(ordered[0], ordered[1], segment_id, describe=describe, margin=margin)
+    return compare(ordered[0], ordered[1], segment_id, describe, margin, settled=taken is not None)
+
+
+@dataclass(frozen=True)
+class Distance:
+    """How long a run is to be, for ways that nothing measured tells apart (ADR 0128)."""
+
+    #: The distance asked for and how far off it the run may be. Nought where none was.
+    target_m: float = 0.0
+    allowed_m: float = 0.0
+    #: The shortest it may get where no distance was asked for.
+    least_m: float = 0.0
+    #: Whether the line is the runner's own, which is not moved for its length alone.
+    own: bool = False
+
+    def miss_m(self, length_m: float) -> float:
+        """What is wrong with a length: metres off the target, or all of them without one."""
+        return abs(length_m - self.target_m) if self.target_m else length_m
+
+    def better(self, way: Candidate, line: Candidate) -> bool:
+        if self.miss_m(line.length_m) - self.miss_m(way.length_m) <= ALIKE_M:
+            return False
+        if self.target_m:
+            return not self.own or self.miss_m(line.length_m) > self.allowed_m
+        return not self.own and way.length_m >= self.least_m
+
+
+def gains(way: Candidate, line: Candidate, distance: Distance | None = None) -> bool:
+    """Whether `way` has something for it, and so may be taken instead of `line` (ADR 0128).
+
+    It scores better; or it spares dangerous road under the same flags, for no more metres than
+    that road is long; or nothing at all is against it and `distance` says its length is better.
+    """
+    if scores_better(way, line):
+        return True
+    spared = spared_m(way, line)
+    if spared > 0 and way.length_m - line.length_m <= spared:
+        return True
+    return distance is not None and distance.better(way, line) and _nothing_against(way, line)
+
+
+def best_of(ways: Sequence[Candidate], distance: Distance) -> Candidate:
+    """The one to take of several that gain something, whatever order they come in.
+
+    "Not told apart" does not carry from one pair to the next, so nothing here goes from pair to
+    pair. Tier by tier, those go out that have a hard flag more, that another is milder than, that
+    are told apart from the lightest, or whose dangerous road another spares for no more metres
+    than it is long. What is left is as good, and the best length of it wins. Never the tier key,
+    which a line's length alone moves.
+    """
+
+    def last(each: Candidate) -> tuple[float, str, str]:
+        return distance.miss_m(each.length_m), each.drawn, each.label
+
+    left = list(ways)
+    for at, tier in enumerate(_TIERS):
+        fewest = min(each.tier_key()[2 * at] for each in left)
+        left = [each for each in left if each.tier_key()[2 * at] == fewest]
+        left = _without_worse(left, partial(_milder, tier=tier))
+        lightest = min(left, key=lambda each: (each.tier_key()[2 * at + 1], last(each)))
+        left = [each for each in left if not _flags_apart(each, lightest, tier)]
+        left = _without_worse(left, partial(_spares_road, tier=tier))
+    return min(left, key=last)
+
+
+def _without_worse(
+    ways: list[Candidate], beats: Callable[[Candidate, Candidate], bool]
+) -> list[Candidate]:
+    """Those that no other beats. All of them, should each be beaten by another."""
+    return [each for each in ways if not any(beats(other, each) for other in ways)] or ways
+
+
+def _flags_apart(way: Candidate, line: Candidate, tier: Tier) -> list[ScoreDelta]:
+    """What a sheet would say of the flags of one tier: `way` less `line`."""
+    said = worth_saying(score_deltas(line.results, way.results))
+    return [each for each in said if each.tier == tier]
+
+
+def _milder(way: Candidate, line: Candidate, tier: Tier) -> bool:
+    """Whether every scorer of the tier that tells them apart is for `way`."""
+    moved = [d for d in score_deltas(line.results, way.results) if d.tier == tier]
+    return bool(worth_saying(moved)) and all(max(d.hard, d.soft, d.severity) <= 0 for d in moved)
+
+
+def _spares_road(way: Candidate, line: Candidate, tier: Tier) -> bool:
+    spared = line.hard_m(tier) - way.hard_m(tier)
+    return spared > ALIKE_M and way.length_m - line.length_m <= spared
+
+
+def _nothing_against(way: Candidate, line: Candidate) -> bool:
+    if not_compared(line.results, way.results):
+        return False
+    said = worth_saying(score_deltas(line.results, way.results))
+    return all(max(d.hard, d.soft) <= 0 and d.severity < TOO_SMALL_TO_SAY for d in said) and all(
+        way.hard_m(tier) - line.hard_m(tier) <= ALIKE_M for tier in _TIERS
+    )
 
 
 def scores_better(way: Candidate, line: Candidate) -> bool:
@@ -259,24 +371,25 @@ def scores_better(way: Candidate, line: Candidate) -> bool:
     """
     if way.tier_key() >= line.tier_key():
         return False
-    told_apart = worth_saying(score_deltas(line.results, way.results))
-    for at, tier in enumerate((Tier.SAFETY, Tier.PHYSIOLOGICAL, Tier.COMFORT)):
-        here = [each for each in told_apart if each.tier == tier]
-        spared = line.hard_m(tier) - way.hard_m(tier)
-        if here or abs(spared) > ALIKE_M:
-            key = slice(2 * at, 2 * at + 2)
-            return way.tier_key()[key] < line.tier_key()[key] and (
-                spared > ALIKE_M or any(min(d.hard, d.soft, d.severity) < 0 for d in here)
-            )
-    return False
-
-
-def same_flags(way: Candidate, line: Candidate) -> bool:
-    """Whether every scorer looked at both and flags them alike."""
-    return not (
-        not_compared(line.results, way.results)
-        or worth_saying(score_deltas(line.results, way.results))
+    tier = decided_by(way, line)
+    if tier is None:
+        return False
+    key = slice(2 * _TIERS.index(tier), 2 * _TIERS.index(tier) + 2)
+    return way.tier_key()[key] < line.tier_key()[key] and (
+        line.hard_m(tier) - way.hard_m(tier) > ALIKE_M
+        or any(min(d.hard, d.soft, d.severity) < 0 for d in _flags_apart(way, line, tier))
     )
+
+
+def decided_by(way: Candidate, line: Candidate) -> Tier | None:
+    """The first tier that tells two lines apart, by its flags or by the ground under its hard
+    ones."""
+    apart = (
+        tier
+        for tier in _TIERS
+        if _flags_apart(way, line, tier) or abs(way.hard_m(tier) - line.hard_m(tier)) > ALIKE_M
+    )
+    return next(apart, None)
 
 
 def spared_m(way: Candidate, line: Candidate) -> float:
@@ -286,21 +399,41 @@ def spared_m(way: Candidate, line: Candidate) -> float:
     By the tiers, like everything else: an hour's water a little further off, which is all a longer
     way may change below them, does not outweigh a highway.
     """
-    if not_compared(line.results, way.results):
+    tier = decided_by(way, line)
+    if tier is None or not_compared(line.results, way.results) or _flags_apart(way, line, tier):
         return 0.0
-    told_apart = {each.tier for each in worth_saying(score_deltas(line.results, way.results))}
-    for tier in sorted(Tier):
-        spared = line.hard_m(tier) - way.hard_m(tier)
-        if tier in told_apart:
-            return 0.0
-        if abs(spared) > ALIKE_M:
-            return spared
-    return 0.0
+    return line.hard_m(tier) - way.hard_m(tier)
+
+
+def ground_to_say_m(other: Candidate, kept: Candidate) -> float:
+    """Metres under hard flags that `other` has more, or fewer, than `kept` in the tier that tells
+    them apart. Nought where its count of hard flags moved, which says it, or they are alike.
+
+    Of that tier alone: 300 m of highway less and 280 m of hot road more are not 20 m less.
+    """
+    tier = decided_by(other, kept)
+    if tier is None or other.tiers[int(tier)].hard_count != kept.tiers[int(tier)].hard_count:
+        return 0.0
+    more = other.hard_m(tier) - kept.hard_m(tier)
+    return more if abs(more) > ALIKE_M else 0.0
+
+
+def left_for_length(
+    other: Candidate, kept: Candidate, distance: Distance
+) -> Literal["distance", "longer"] | None:
+    """Why `other` was left for `kept`, where its length is all there is against it."""
+    said = worth_saying(score_deltas(kept.results, other.results))
+    if any(max(d.hard, d.soft, d.severity) > 0 for d in said) or ground_to_say_m(other, kept) > 0:
+        return None
+    if distance.miss_m(other.length_m) - distance.miss_m(kept.length_m) <= 0:
+        return None
+    return "distance" if distance.target_m else "longer"
 
 
 def in_numbers(kept: Candidate, other: Candidate) -> str:
     """The one-line comparison of scope 8.4 when no model wrote it: what the other line costs."""
-    changes = "; ".join(delta_lines(score_deltas(kept.results, other.results)))
+    ground = ground_line(ground_to_say_m(other, kept))
+    changes = "; ".join([*ground, *delta_lines(score_deltas(kept.results, other.results))])
     said = (
         f"{other.label} is {other.length_m - kept.length_m:+.0f} m against {kept.label}; "
         f"{changes or 'the same flags, at other places on the line'}"

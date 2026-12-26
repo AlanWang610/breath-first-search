@@ -749,16 +749,47 @@ def test_a_longer_way_with_the_same_flags_is_not_called_better(
     monkeypatch.setattr(registry, "load_scorer", lambda p: hostile if p == path else real(p))
     heavier: list[bool] = []
     alternatives = importlib.import_module("longrun.core.plan.alternatives")
-    judged = alternatives.scores_better
+    judged = alternatives.gains
 
     def spied(way: Any, line: Any) -> bool:
         heavier.append(way.tier_key() < line.tier_key())
         return judged(way, line)
 
-    monkeypatch.setattr(alternatives, "scores_better", spied)
+    monkeypatch.setattr(alternatives, "gains", spied)
     lines = propose(stored, 1500.0, 1700.0, _Parallels(), k=1)  # type: ignore[arg-type]
     found = score_alternatives(stored, 1500.0, 1700.0, lines, _timed(tmp_path, Budget(), Budget()))
 
     (option,) = found.options
     assert option.length_delta_m > 0 and heavier == [True], "or this test is about nothing"
     assert not option.better and option.verdict == "scores no better"
+
+
+@pytest.mark.parametrize(("spares_m", "better"), [(900.0, True), (90.0, False)])
+def test_a_way_that_spares_dangerous_road_scores_better_and_says_so(
+    stored: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spares_m: float, better: bool
+) -> None:
+    """As in the rounds of a plan: worth as many metres as the road is long (ADR 0128)."""
+
+    def hostile(route: Any, segments: Any, *_: Any, **__: Any) -> ScorerResult:
+        # After the detour, so that a longer way weighs it more.
+        ground_m = 1000.0 - (spares_m if route.length_m > stored.route.length_m + 1 else 0.0)
+        flag = Flag(
+            scorer="segment_hostility",
+            segment_id=segments[-1].id,
+            kind=FlagKind.HARD,
+            tier=Tier.SAFETY,
+            severity=0.5,
+            reason_code="lts_4",
+            ground_m=[(0.0, ground_m)],
+        )
+        read = [SegmentMeasurement(segment_id=s.id, values={"lts": 4}) for s in segments]
+        return ScorerResult(name="segment_hostility", flags=[flag], measurements=read)
+
+    real, path = registry.load_scorer, registry.SCORERS["segment_hostility"]
+    monkeypatch.setattr(registry, "load_scorer", lambda p: hostile if p == path else real(p))
+    lines = propose(stored, 900.0, 1100.0, _Parallels(), k=1)  # type: ignore[arg-type]
+    found = score_alternatives(stored, 900.0, 1100.0, lines, _timed(tmp_path, Budget(), Budget()))
+    (option,) = found.options
+    assert 90.0 < option.length_delta_m < 900.0
+    assert option.hard_ground_delta_m == pytest.approx(-spares_m, abs=1.0)
+    assert option.better is better

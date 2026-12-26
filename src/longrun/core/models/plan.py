@@ -211,6 +211,22 @@ def delta_lines(deltas: Iterable[ScoreDelta]) -> list[str]:
 HARD_GROUND_SAID_M = 50.0
 
 
+def ground_line(metres: float) -> list[str]:
+    """Those metres in words, or nothing where they are not worth any."""
+    if abs(metres) <= HARD_GROUND_SAID_M:
+        return []
+    return [f"{metres:+.0f} m of hard-flagged ground"]
+
+
+#: Why a line was left, where no scorer says it. The first two whatever the scorers say.
+LEFT_FOR_SAID = {
+    "check": "it fails the check this was for",
+    "remarks": "what you said after earlier runs settled it",
+    "distance": "further from the distance asked for",
+    "longer": "longer",
+}
+
+
 class Alternative(BaseModel):
     """A line the loop scored and did not keep, for the stretch where it differs.
 
@@ -229,9 +245,13 @@ class Alternative(BaseModel):
     #: Metres longer (or shorter) than the line that was kept.
     length_delta_m: float = 0.0
     score_deltas: list[ScoreDelta] = Field(default_factory=list)
-    #: Metres under a hard flag more (or less) than on the line kept. A flag is one, be it about
-    #: 200 m of a dangerous road or 30, so the counts can be equal and the lines not (ADR 0128).
+    #: Metres under a hard flag more (or less) than on the line kept, in the tier that tells them
+    #: apart, and nought where its count of hard flags says it. A flag is one, be it about 200 m
+    #: of a dangerous road or 30, so the counts can be equal and the lines not (ADR 0128).
     hard_ground_delta_m: float = 0.0
+    #: Why it was left for a way that was taken, where the scorers have nothing to say for that
+    #: way: the line still failed the `check`, the runner's own `remarks`, or its length alone.
+    left_for: Literal["check", "remarks", "distance", "longer"] | None = None
     #: Scorers that did not measure both lines, so `score_deltas` says nothing about them.
     not_compared: list[str] = Field(default_factory=list)
     #: Why it was left although it may be the safer line. `length`: it scored better, and adds
@@ -247,11 +267,12 @@ class Alternative(BaseModel):
         """What the scorers said of it against the line kept, on one line."""
         if self.aside == "target":
             return "not scored, because it takes the run off the distance asked for"
-        lines = delta_lines(self.score_deltas)
-        # Where the count of hard flags moved, it says this already.
-        moved = any(delta.hard for delta in self.score_deltas)
-        if not moved and abs(self.hard_ground_delta_m) > HARD_GROUND_SAID_M:
-            lines.insert(0, f"{self.hard_ground_delta_m:+.0f} m of hard-flagged ground")
+        lines = [*ground_line(self.hard_ground_delta_m), *delta_lines(self.score_deltas)]
+        if self.left_for in ("check", "remarks"):
+            lines.insert(0, LEFT_FOR_SAID[self.left_for])
+        elif self.left_for is not None:
+            why = LEFT_FOR_SAID[self.left_for]
+            lines = [*lines, why] if lines else [f"the same flags, and {why}"]
         said = "; ".join(lines)
         if not self.not_compared:
             return said or "no scorer differs"

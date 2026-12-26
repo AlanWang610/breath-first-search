@@ -350,6 +350,7 @@
       "length_delta_m": 500.35234826660076,
       "score_deltas": [],
       "hard_ground_delta_m": 0.0,
+      "left_for": null,
       "not_compared": [],
       "aside": null,
       "goes_round": []
@@ -710,6 +711,7 @@
       "length_delta_m": 470.6205185989454,
       "score_deltas": [],
       "hard_ground_delta_m": 0.0,
+      "left_for": null,
       "not_compared": [],
       "aside": null,
       "goes_round": []
@@ -1310,6 +1312,7 @@
       "length_delta_m": 500.3523482665978,
       "score_deltas": [],
       "hard_ground_delta_m": 0.0,
+      "left_for": null,
       "not_compared": [],
       "aside": null,
       "goes_round": []
@@ -2414,6 +2417,7 @@
       "length_delta_m": 500.35234826660235,
       "score_deltas": [],
       "hard_ground_delta_m": 0.0,
+      "left_for": null,
       "not_compared": [],
       "aside": null,
       "goes_round": []
