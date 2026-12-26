@@ -105,40 +105,38 @@ that it got shorter: 12.8 km in Portland, 7.7 of it motorway, came back as 6.8 w
 ## What was measured
 
 The lines are in `tests/bench/lines/`, and `tests/bench/supplied_lines.py` repairs them again. Run
-2026-12-25 for the 27th with the live routers and every scorer. Eleven were traced along roads by car,
-two are a review's, each also with a point every 25 m, one is a road run there and back, and six are
-ordinary city runs drawn on foot:
+2026-12-26 for the 28th with the live routers and every scorer, on the merge of everything up to ADR
+0128. Eleven were traced along roads by car, two are a review's, each also with a point every 25 m,
+one is a road run there and back, and six are ordinary city runs drawn on foot:
 
 | Line | Length, km | Hard-flagged places | Prohibited, m | Run back, km |
 |---|---|---|---|---|
 | `bayarea-san-jose` | 7.7 → 8.3 (+9%) | 2 (357 m) → 2 (137 m) | 0 → 0 | 0.0 → 0.0 |
-| `bayarea-san-jose-every-25m` (1) | 7.5 → 8.2 (+9%) | 2 (358 m) → 2 (139 m) | 0 → 0 | 0.0 → 0.0 |
-| `kcmetro-leawood-midtown` (2) | 12.0 → 12.6 (+5%) | 4 (3194 m) → 2 (975 m) | 0 → 0 | 0.0 → 0.0 |
-| `kcmetro-north-out-back` | 17.7 → 18.8 (+6%) | 2 (16079 m) → 4 (490 m) | 9500 → 0 | 4.7 → 3.8 |
-| `kcmetro-raytown-independence` | 11.6 → 12.9 (+12%) | 2 (896 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
+| `bayarea-san-jose-every-25m` | 7.5 → 8.2 (+9%) | 2 (358 m) → 2 (139 m) | 0 → 0 | 0.0 → 0.0 |
+| `kcmetro-leawood-midtown` | 12.0 → 12.7 (+5%) | 4 (3194 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
+| `kcmetro-north-out-back` | 17.7 → 18.7 (+6%) | 2 (16079 m) → 4 (482 m) | 9500 → 0 | 4.7 → 3.7 |
+| `kcmetro-raytown-independence` | 11.6 → 12.3 (+6%) | 2 (896 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
 | `ordinary-bayarea-golden-gate-park` | 5.3 → 5.3 (+0%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
-| `ordinary-bayarea-oakland-berkeley` | 5.5 → 5.5 (+0%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
-| `ordinary-boston-charles` | 4.8 → 4.8 (+0%) | 1 (4 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
+| `ordinary-bayarea-oakland-berkeley` | 5.5 → 5.9 (+7%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
+| `ordinary-boston-charles` | 4.8 → 5.1 (+7%) | 1 (4 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
 | `ordinary-kcmetro-plaza-waldo` | 5.9 → 6.3 (+7%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
-| `ordinary-pdxvan-springwater` | 5.0 → 5.1 (+3%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
-| `ordinary-phoenix-canal` | 10.9 → 11.9 (+10%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
+| `ordinary-pdxvan-springwater` | 5.0 → 5.1 (+2%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
+| `ordinary-phoenix-canal` | 10.9 → 11.8 (+9%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
 | `ozarks-alley-spring` | 12.5 → 13.9 (+11%) | 1 (2851 m) → 2 (127 m) | 0 → 0 | 0.0 → 0.0 |
 | `ozarks-eminence-north-east` | 9.3 → 12.1 (+30%) | 1 (4167 m) → 2 (686 m) | 0 → 0 | 0.0 → 0.0 |
-| `ozarks-eminence-north-east-and-back` | 18.6 → 21.3 (+15%) | 2 (8333 m) → 4 (2885 m) | 0 → 0 | 9.2 → 10.6 |
+| `ozarks-eminence-north-east-and-back` | 18.6 → 21.4 (+15%) | 2 (8333 m) → 5 (2666 m) | 0 → 0 | 9.2 → 10.4 |
 | `ozarks-eminence-south-loop` | 15.2 → 14.7 (-3%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 7.5 → 7.3 |
 | `ozarks-foot-north` | 9.5 → 9.5 (+0%) | 1 (4 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
 | `ozarks-foot-north-every-25m` | 9.4 → 9.4 (+0%) | 1 (4 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
-| `ozarks-highway-out-back` | 9.9 → 11.7 (+18%) | 2 (6866 m) → 4 (1426 m) | 0 → 0 | 4.9 → 5.8 |
+| `ozarks-highway-out-back` | 9.9 → 12.7 (+29%) | 2 (6866 m) → 5 (1202 m) | 0 → 0 | 4.9 → 6.1 |
 | `ozarks-winona` | 8.3 → 8.3 (+0%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
-| `phoenix-camelback` | 10.7 → 11.5 (+8%) | 2 (9612 m) → 7 (1360 m) | 4474 → 0 | 0.0 → 0.0 |
-| `phoenix-north` | 11.9 → 15.2 (+28%) | 1 (11224 m) → 4 (4181 m) | 0 → 0 | 0.0 → 0.1 |
-| `phoenix-tempe-out-back` | 12.7 → 14.6 (+14%) | 4 (7672 m) → 6 (3474 m) | 0 → 0 | 5.0 → 1.6 |
+| `phoenix-camelback` | 10.7 → 11.5 (+7%) | 2 (9612 m) → 6 (197 m) | 4474 → 0 | 0.0 → 0.0 |
+| `phoenix-north` | 11.9 → 16.5 (+39%) | 1 (11224 m) → 7 (1096 m) | 0 → 0 | 0.0 → 0.1 |
+| `phoenix-tempe-out-back` | 12.7 → 14.9 (+17%) | 4 (7672 m) → 6 (3436 m) | 0 → 0 | 5.0 → 2.0 |
 
-(1) From the run before supplied lines had their straight roads filled in (ADR 0070): it has a point
-every 25 m, so there is nothing to fill.
-
-(2) This one stops on the clock, so what is left differs with the load on the machine: three runs left
-1086, 975 and 241 m.
+No line stopped on the clock. `kcmetro-leawood-midtown` used to, and kept 241 to 1086 m by the load on
+the machine; it has none left since pieces of a dangerous road are asked about together (ADR 0127). Where
+the number of places went up and the metres down, one long place became a few short ones.
 
 Before there was any rule, `ozarks-highway-out-back` came back as 21.0 km, `ozarks-eminence-north-east`
 as 19.7 and `ozarks-foot-north` as 16.5.
@@ -149,8 +147,9 @@ as 19.7 and `ozarks-foot-north` as 16.5.
   corner was read as the path beside it: `phoenix-north` had 2.1 km and has 11.2. It is the true
   figure. `bayarea-san-jose` now has 357 m, and the same line with a point every 25 m has 358. The six
   lines drawn on foot have none that they did not have.
-- **`phoenix-north` grows by 28% and `ozarks-eminence-north-east` by 30%**, for 7.0 and 3.5 km less of
-  a road with a hard flag. That is the rule: no more metres than it takes off.
+- **`phoenix-north` grows by 39%, `ozarks-eminence-north-east` by 30% and `ozarks-highway-out-back` by
+  29%**, for 10.1, 3.5 and 5.7 km less of a road with a hard flag. That is the rule: no more metres than
+  it takes off.
 - **What is left for its length is said**, on ground run twice as well.
 - **A 21 km loop at San Mateo with a target of 19 to 21 km** had two ways, of 21,008 and 21,038 m, for
   the hostile road left at km 0.8. The sheet names them. Seven other stretches that "had no other" had one.

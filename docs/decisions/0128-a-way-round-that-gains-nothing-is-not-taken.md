@@ -81,6 +81,9 @@ longer and with a soft hazard more, is no longer taken, and the round goes to on
 those and two stops off. The two Ozarks lines above are 99 m longer with 220 m less highway: 1414 to
 1194 m, and 2885 to 2666.
 
+With ADR 0127's stops and joined pieces beside it these came out at other lengths, Raytown at 12.3
+km: ADR 0097's table is of the two together.
+
 The golden `kc-long-loop` had taken a way 31 m longer with no scorer telling it apart, in its second
 round. That round now looks at the next stretch. On the merged branch the same request is rerouted
 once, so the golden asks for a kilometre more, where it is rerouted in both rounds (its README).

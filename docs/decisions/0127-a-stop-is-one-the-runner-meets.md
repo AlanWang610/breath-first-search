@@ -85,15 +85,16 @@ The tries that went to stops go to other flags now. That was not always for the 
 `kcmetro-leawood-midtown` had two hard places where it had one. With the old count, a way round "too many
 stops" between 2.6 and 4.6 km also left most of a road with LTS 4.
 
-**Pieces of dangerous road near each other are asked about together, when none had a way round alone.**
-The LTS 4 road there is three pieces, at 2.87 to 3.03, 3.50 to 3.60 and 3.71 to 4.62 km. Each was asked about
+**Pieces of dangerous road near each other are asked about together, when none had a way round alone.** The
+LTS 4 road there is three pieces, at 2.87 to 3.03, 3.50 to 3.60 and 3.71 to 4.62 km. Each was asked about
 alone and "the router had no other", because the way round one comes back to the line where the way round the
-next has to leave it. The try for stops had asked about all of it. Closed ground was already asked about joined
-(ADR 0097); dangerous road never was. Now pieces that are up to 500 m apart are, once, after each has been
-tried and before anything that is not a hard flag about safety. 500 m is twice as far as a way round may begin
-from what it is for; at 200 m, the figure for closed ground, this one is not found. The line then has no hard
-place left, for 313 m more: 12.7 km, from two places and 1036 m. A dangerous crossing is not joined to
-another. The two are not left by one way round for being near.
+next has to leave it. The try for stops had asked about all of it. Closed ground was already asked about
+joined (ADR 0097); dangerous road never was. Now pieces that are up to 500 m apart are, once, after each has
+been tried and before anything that is not a hard flag about safety. They are also when the scorer has had its
+three misses, because three pieces with a useless way each are three misses. 500 m is twice as far as a way
+round may begin from what it is for; at 200 m, the figure for closed ground, this one is not found. The line
+then has no hard place left, for 313 m more: 12.7 km, from two places and 1036 m. A dangerous crossing is not
+joined to another. The two are not left by one way round for being near.
 
 ## What it costs
 
