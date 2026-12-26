@@ -66,13 +66,21 @@ stored plan takes the jumps over as every edit does. One goes when the line no l
 runner replaces that stretch, and when the run is along a street: then nothing is jumped, which is also how
 a straight street mends one.
 
-**An edit that begins or ends on a jump is measured against where the jump starts or ends** (2026-12-26,
-review #145). It was measured against the straight run itself, on which the line has no ground: with the
-new stretch 90 m from the next point of the line nothing was said, and what was left of an earlier one
-was told to be replaced from past its own jump. The range a plan names now always holds every jump it
-names. Checked with 5,500 random edits on a straight line, an out and back and a loop run three times:
-of some 11,500 jumps the lines had, 993 went unsaid before and 2 do now, both on a line that turns back
-on itself on the spot; 127 were outside the range named for them, and none is.
+**After an edit the jumps are read from the new line** (2026-12-26, reviews #145 and #148). An edit can
+begin or end on the straight run of an earlier jump, where the line has no ground. The new stretch is
+measured against the last point that is left of the line, not against a place on that run, and every
+piece the line still makes of the run stays a jump. Pieces that follow each other count together, so two
+steps of 40 m from the road to nowhere are said and no one of them is lost for being short. The range a
+plan names holds every jump it names.
+
+Checked with random edits on a straight line, an out and back and a loop run three times, many of them
+begun or ended on a jump that was there: 4,900 edits that left 7,000 steps longer than 70 m. The code
+before review #148 left 27 of them unsaid. Now 4 are not found by the check: two are the case below, one
+is a step the runner drew, and one is said but on a line that doubles back on itself. A smaller run of
+the same is `tests/unit/test_told.py::test_no_step_an_edit_left_goes_unsaid`.
+
+Not said: two edits that each join within 50 m of the line, the second from where the first joins, can
+leave a step of up to 100 m. No check says it either: check 3 allows 100 m between two points.
 
 ## What would make us revisit it
 

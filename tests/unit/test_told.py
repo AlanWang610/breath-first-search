@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+import random
 import re
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +34,7 @@ from longrun.core.models.transit import DepartureBoard
 from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.avoided import GAVE_WAY_SAID
 from longrun.core.plan.edits import _stretch_points, unlock_range, with_chosen
-from longrun.core.plan.jumps import moved, now_at, said_of, still_loose
+from longrun.core.plan.jumps import _run, moved, now_at, said_of, still_loose
 from longrun.core.plan.refresh import checked_for_request
 from longrun.core.plan.warnings import (
     CHECK_SAID,
@@ -354,6 +356,87 @@ def test_a_jump_is_said_when_an_edit_ends_beside_it(from_m: float, to_m: float) 
     end_m = line.length_m - (3000.0 - 860.0)
     done, mended = with_chosen(then, 280.0, end_m, whole, "z")
     assert still_loose(done.loose, mended, None) == []
+
+
+def _undrawn(line: Route) -> list[tuple[float, float]]:
+    """The steps of the line that are longer than a jump."""
+    metres = [p.cum_dist_m for p in line.points]
+    return [(a, b) for a, b in pairwise(metres) if b - a > 52]
+
+
+def _edited(stored: Plan, from_m: float, to_m: float, by: Route | None = None) -> Plan:
+    own = Route(id="own", points=_stretch_points(stored.route, from_m, to_m))
+    after, line = with_chosen(stored, from_m, to_m, by or own, "y")
+    left = still_loose(after.loose, line, None)
+    return after.model_copy(update={"route": line, "loose": left})
+
+
+@pytest.mark.parametrize("out_m", [90.0, 200.0, 565.0])
+@pytest.mark.parametrize("cut_m", [590.0, 610.0])
+def test_what_an_edit_leaves_of_a_jump_is_said(out_m: float, cut_m: float) -> None:
+    """Review #148: a point left part way along a jump, and both steps to it went unsaid."""
+    stored, route = _straight()
+    plan = stored.model_copy(
+        update={"route": route([(0.0, float(y)) for y in range(0, 3001, 20)]), "loose": []}
+    )
+    out = route([(-out_m, 560.0), (-out_m, 860.0), (0.0, 860.0)])
+    plan = _edited(_edited(plan, 560.0, 860.0, out), 400.0, cut_m)
+    east = route([(60.0, 540.0), (60.0, 900.0), (0.0, 900.0)])
+    plan = _edited(plan, cut_m + 10.0, 1000.0 + out_m, east)
+    jumps = [(each, *_run(plan.route, j)) for each in plan.loose for j in each.jumps]
+    # The runner drew the 360 m and the way back from them.
+    steps = [step for step in _undrawn(plan.route) if step[1] < 850]
+    assert len(steps) == (1 if cut_m == 590.0 else 2)
+    for a, b in steps:
+        assert any(first <= a + 1 and last >= b - 1 for _, first, last in jumps), (a, b)
+    for each, first, last in jumps:
+        assert each.begins_m is not None and each.ends_m is not None
+        assert each.begins_m <= first + 1 and each.ends_m >= last - 1
+
+
+@pytest.mark.parametrize("seed", range(24))
+def test_no_step_an_edit_left_goes_unsaid(seed: int) -> None:
+    """Five edits at random, most of them begun or ended on a jump that is there. What they put in
+    has a point every 20 m, so whatever longer step the line has is a jump of it."""
+    draw = random.Random(seed)
+    stored, route = _straight()
+    plan = stored.model_copy(
+        update={"route": route([(0.0, float(y)) for y in range(0, 3001, 20)]), "loose": []}
+    )
+    for _ in range(5):
+        jumps = [_run(plan.route, jump) for each in plan.loose for jump in each.jumps]
+        at_m = draw.uniform(200, 2500)
+        if jumps and draw.random() < 0.7:
+            first, last = draw.choice(jumps)
+            at_m = draw.uniform(first - 40, last + 40)
+        far_m = draw.uniform(30, 300)
+        from_m, to_m = (at_m, at_m + far_m) if draw.random() < 0.5 else (at_m - far_m, at_m)
+        if from_m < 30 or to_m > plan.route.length_m - 30:
+            continue
+        out_m, first_y = draw.choice([-300, -90, 70, 200]), draw.uniform(from_m - 60, from_m + 60)
+        street = [(float(out_m), first_y + y) for y in range(0, int(far_m) + 21, 20)]
+        plan = _edited(plan, from_m, to_m, None if draw.random() < 0.3 else route(street))
+        said = [(each, *_run(plan.route, jump)) for each in plan.loose for jump in each.jumps]
+        for a, b in _undrawn(plan.route):
+            if b - a > 72:  # A jump, and as far as the last point before it.
+                assert any(first < b + 1 and last > a - 1 for _, first, last in said), (a, b)
+        for each, first, last in said:
+            assert each.begins_m is not None and each.ends_m is not None
+            assert each.begins_m <= first + 1 and each.ends_m >= last - 1
+
+
+def test_a_stretch_cut_out_of_a_long_jump_is_still_locked() -> None:
+    """The line had fewer metres than the place it was cut at, and the lock had no length."""
+    stored, route = _straight()
+    plan = stored.model_copy(
+        update={"route": route([(0.0, float(y)) for y in range(0, 3001, 20)]), "loose": []}
+    )
+    plan = _edited(plan, 560.0, 860.0, route([(-500.0, 560.0), (-500.0, 860.0), (0.0, 860.0)]))
+    after = _edited(plan, 1000.0, 1800.0, route([(0.0, 560.0), (0.0, 700.0), (0.0, 840.0)]))
+    assert after.route.length_m == pytest.approx(3000, abs=1)
+    lock = after.request.locked[-1]
+    assert lock.start_m == pytest.approx(540, abs=1) and lock.end_m > lock.start_m
+    assert after.loose == []
 
 
 # --- failed checks ----------------------------------------------------------

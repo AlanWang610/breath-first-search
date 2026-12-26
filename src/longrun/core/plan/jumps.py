@@ -35,8 +35,15 @@ JUMP_M = 50.0
 _STILL_SHARE = 0.5
 _ON_IT_M = 2.0
 
-#: One that an edit began or ended on is the same jump while about all of it is there.
-_WHOLE_SHARE = 0.9
+#: A piece of a straight run shorter than this is where the line crosses it, or a point beside it.
+_PIECE_M = 6.0
+
+#: A step that is along a run for this share of it is all on it, so a piece ends at a point of the
+#: line. Ended a few metres on, a later edit took the run for one that went on past the bend.
+_WHOLE_STEP = 0.9
+
+#: The cosine of the angle under which a step of the line goes along a run: 14 degrees.
+_SAME_WAY = 0.97
 
 #: Passes of the line that come this near a place are all by it, and which is meant is told by how
 #: far along the line it was.
@@ -53,71 +60,185 @@ def after_edit(
 ) -> list[LooseStretch]:
     """Where `line` jumps, which is `before` with `start_m` to `end_m` of it replaced.
 
-    An edit can begin or end on a straight run that an earlier one left. The line is not there: it
-    goes on from where that run starts, or to where it ends, and the new stretch is measured
-    against that place. Measured against the run, a 90 m jump went unsaid (review #145).
+    An edit can begin or end on a straight run that an earlier one left. The line has no ground
+    there: the new stretch is measured against the last point left of it, and what the line still
+    makes of the run stays a jump. Pieces that follow each other are one way without ground, which
+    is a jump by its whole length (reviews #145 and #148).
     """
     delta_m = line.length_m - before.length_m
     # The last point left before the edit and the first after it: between them the line is new.
     from_m = max(p.cum_dist_m for p in before.points if p.cum_dist_m < start_m)
     to_m = min(p.cum_dist_m for p in before.points if p.cum_dist_m > end_m)
-    kept, runs = [], []
+    drawn = (
+        from_m + _apart(at_metres(before, from_m), replacement.points[0]),
+        to_m + delta_m - _apart(at_metres(before, to_m), replacement.points[-1]),
+    )
+    runs = []
+    left: list[Jump] = []
+    kept: list[tuple[LooseStretch, list[Jump]]] = []
     for each in loose:
-        jumps = []
+        jumps: list[Jump] = []
         for jump in each.jumps:
             a, b = _to_its_points(before, *_run(before, jump))
             if start_m < b and a < end_m:
                 runs.append((a, b))
-                if _share_of(line, jump) < _WHOLE_SHARE:
-                    continue
-                jump = _placed(line, jump, min(a, from_m), max(b, to_m) + delta_m)
+                between = [_place(p) for p in before.points if a < p.cum_dist_m < b]
+                run = [at_metres(before, a), *between, at_metres(before, b)]
+                part = (min(a, from_m), max(b, to_m) + delta_m)
+                pieces = _left_of(line, jump, run, part, drawn)
+                left += pieces
+                jumps += pieces
             elif a >= end_m and jump.at_m is not None:
-                jump = jump.model_copy(update={"at_m": jump.at_m + delta_m})
-            jumps.append(jump)
-        if jumps:
-            each = each.model_copy(update={"jumps": jumps})
-            kept.append(_after_a_cut(each, line, (from_m, to_m), start_m, end_m, delta_m))
-    new = _loose_stretch(before, line, start_m, end_m, replacement, runs)
-    if new is None:
-        return kept
-    said = [jump for each in kept for jump in each.jumps]
-    jumps = [jump for jump in new.jumps if not any(_is_on(line, jump, each) for each in said)]
-    return [*kept, new.model_copy(update={"jumps": jumps})] if jumps else kept
+                jumps.append(jump.model_copy(update={"at_m": jump.at_m + delta_m}))
+            else:
+                jumps.append(jump)
+        cut = _after_a_cut(each, line, (from_m, to_m), start_m, end_m, delta_m)
+        kept.append((cut, jumps))
+
+    ends_at_m = end_m + delta_m
+    new = LooseStretch(
+        begins=at_metres(line, start_m),
+        ends=at_metres(line, ends_at_m),
+        jumps=[],
+        begins_m=start_m,
+        ends_m=ends_at_m,
+    )
+    # A join and what is left of a run can be the same ground, and then the longer says it.
+    joins = []
+    for join in _joins(before, line, (start_m, end_m), (from_m, to_m), replacement, runs):
+        same = [j for j in left if _is_on(line, join, j) or _is_on(line, j, join)]
+        if any(_long(line, jump) >= _long(line, join) - 1 for jump in same):
+            continue
+        rest = {id(jump): _without(line, jump, join) for jump in same}
+        left = [j for jump in left for j in rest.get(id(jump), [jump])]
+        kept = [(each, [j for i in js for j in rest.get(id(i), [i])]) for each, js in kept]
+        joins.append(join)
+    kept.append((new, joins))
+
+    far = _far_enough(line, [jump for _, jumps in kept for jump in jumps])
+    return _with_jumps(
+        [each.model_copy(update={"jumps": jumps}) for each, jumps in kept],
+        lambda jump: _among(jump, far),
+    )
 
 
-def _loose_stretch(
+def _joins(
     before: Route,
     line: Route,
-    start_m: float,
-    end_m: float,
+    edit: tuple[float, float],
+    left: tuple[float, float],
     replacement: Route,
     runs: Sequence[tuple[float, float]],
-) -> LooseStretch | None:
-    """Where `replacement` does not start or end on `before`, once it is in `line`. `runs` are the
-    straight runs of `before` that are no line of its own.
+) -> list[Jump]:
+    """How the line gets to `replacement` and back from it, once it is in `line`.
 
-    The jump is kept as the straight run the line makes there, from the metre the lock on the
-    stretch begins.
+    `left` is the last point of `before` ahead of the edit and the first one after it, and `runs`
+    are the straight runs of `before` that are no line of its own. Each join is kept as the
+    straight run the line makes there, from the metre the lock on the stretch begins. One that is
+    no jump by itself is given where it goes on from such a run.
     """
+    (start_m, end_m), (from_m, to_m) = edit, left
     delta_m = line.length_m - before.length_m
-    from_m = min((a for a, b in runs if a < start_m <= b), default=start_m)
-    to_m = max((b for a, b in runs if a <= end_m < b), default=end_m)
-    first, last = replacement.points[0], replacement.points[-1]
-    jumps = []
-    for asked_m, was_m, at_m, end in (
-        (start_m, from_m, from_m, first),
-        (end_m, to_m, to_m + delta_m, last),
+    on_start = [a for a, b in runs if a < start_m <= b]
+    on_end = [b for a, b in runs if a <= end_m < b]
+    was_start_m = max(from_m, min(on_start)) if on_start else start_m
+    was_end_m = min(to_m, max(on_end)) if on_end else end_m
+    out = []
+    for was_m, at_m, end, on_a_run in (
+        (was_start_m, was_start_m, replacement.points[0], bool(on_start)),
+        (was_end_m, was_end_m + delta_m, replacement.points[-1], bool(on_end)),
     ):
         gap_m = _apart(at_metres(before, was_m), end)
-        # Where a run starts is known to the point before it, and that point may be 50 m back.
-        if gap_m > (JUMP_M if was_m == asked_m else JUMP_M + 1):
+        if gap_m > (_PIECE_M if on_a_run else JUMP_M):
             here = at_metres(line, at_m)
-            jumps.append(Jump(line=here, stretch=_place(end), gap_m=round(gap_m, 1), at_m=at_m))
-    if not jumps:
-        return None
-    ends_at_m = end_m + delta_m
-    begins, ends = at_metres(line, start_m), at_metres(line, ends_at_m)
-    return LooseStretch(begins=begins, ends=ends, jumps=jumps, begins_m=start_m, ends_m=ends_at_m)
+            out.append(Jump(line=here, stretch=_place(end), gap_m=round(gap_m, 1), at_m=at_m))
+    return out
+
+
+def _left_of(
+    line: Route,
+    jump: Jump,
+    run: Sequence[LatLon],
+    part: tuple[float, float],
+    drawn: tuple[float, float],
+) -> list[Jump]:
+    """What the line still makes of the straight run of a jump, from its first place to its last,
+    which is looked for in one `part` of the line.
+
+    `drawn` is the new stretch. It has the jump again when it goes all of that way as the run did.
+    Where it only comes by, it is the runner's own line.
+    """
+    from_m, to_m = part
+    to = transformer_to(local_crs(line)).transform
+    ran = np.array(_xy(run, to))
+    long_m = float(np.hypot(*(ran[-1] - ran[0])))
+    if long_m <= 0:
+        return []
+    way = (ran[-1] - ran[0]) / long_m
+    near = shapely.buffer(shapely.linestrings(ran), _ON_IT_M)
+    xy = np.array(_xy(line.points, to))
+    #: From where to where on the line, and whether it goes the way the run did.
+    pieces: list[tuple[float, float, bool]] = []
+    for i, (p, q) in enumerate(zip(line.points[:-1], line.points[1:], strict=True)):
+        step_m = q.cum_dist_m - p.cum_dist_m
+        if step_m <= 0 or q.cum_dist_m <= from_m + 1 or p.cum_dist_m >= to_m - 1:
+            continue
+        along = float(np.dot(xy[i + 1] - xy[i], way)) / step_m
+        if abs(along) < _SAME_WAY:
+            continue  # It crosses the run, or turns off it.
+        step = shapely.linestrings(xy[i : i + 2])
+        corners = shapely.get_coordinates(shapely.intersection(step, near))
+        if len(corners) < 2:
+            continue
+        at = shapely.line_locate_point(step, shapely.points(corners), normalized=True)
+        share_from, share_to = float(at.min()), float(at.max())
+        if share_to - share_from > _WHOLE_STEP:
+            share_from, share_to = 0.0, 1.0
+        elif (share_to - share_from) * step_m < JUMP_M / 2:
+            continue  # The next step, which turns off so little that it begins beside the run.
+        first, last = (p.cum_dist_m + step_m * share for share in (share_from, share_to))
+        if pieces and first - pieces[-1][1] <= 1.0 and pieces[-1][2] == (along > 0):
+            pieces[-1] = (pieces[-1][0], last, along > 0)
+        else:
+            pieces.append((first, last, along > 0))
+    out = []
+    at_its_end = _apart(jump.line, run[0]) > _apart(jump.line, run[-1])
+    for first, last, onward in pieces:
+        # All of it, but for its two corners, is the jump as it was said.
+        whole = last - first > long_m - 2 * _ON_IT_M - 1
+        in_drawn = first >= drawn[0] - 1 and last <= drawn[1] + 1
+        if last - first < _PIECE_M or (in_drawn and not (whole and onward)):
+            continue
+        here, there, at_m = at_metres(line, first), at_metres(line, last), first
+        if at_its_end == onward:
+            here, there, at_m = there, here, last
+        gap_m = jump.gap_m if whole else round(last - first, 1)
+        out.append(Jump(line=here, stretch=there, gap_m=gap_m, at_m=at_m))
+    return out
+
+
+def _far_enough(line: Route, jumps: Sequence[Jump]) -> list[Jump]:
+    """Those that make a jump, by themselves or with the ones the line goes on to from them."""
+    by_place = sorted(((_run(line, jump), jump) for jump in jumps), key=lambda each: each[0])
+    chains: list[list[Jump]] = []
+    lengths: list[float] = []
+    ends_m = -np.inf
+    for (first, last), jump in by_place:
+        # A metre for each end of a piece, and what a run is wide.
+        if chains and first <= ends_m + _ON_IT_M + 1:
+            chains[-1].append(jump)
+            lengths[-1] += max(0.0, last - max(first, ends_m))
+        else:
+            chains.append([jump])
+            lengths.append(last - first)
+        ends_m = max(ends_m, last)
+    out = []
+    for chain, long_m in zip(chains, lengths, strict=True):
+        if any(jump.gap_m > JUMP_M for jump in chain):  # What is little beside it says nothing.
+            out += [jump for jump in chain if jump.gap_m > JUMP_M / 2]
+        elif long_m > JUMP_M + 1:
+            out += chain
+    return out
 
 
 def moved(loose: Sequence[LooseStretch], to: Callable[[float], float]) -> list[LooseStretch]:
@@ -167,19 +288,6 @@ def _after_a_cut(
     return each.model_copy(
         update={"begins": begins, "begins_m": begins_m, "ends": ends, "ends_m": ends_m}
     )
-
-
-def _placed(line: Route, jump: Jump, from_m: float, to_m: float) -> Jump:
-    """`jump` between two places that are on the line, which are looked for in one part of it."""
-    inside = [p for p in line.points if from_m - 1 <= p.cum_dist_m <= to_m + 1]
-    if len(inside) < 2:
-        return jump
-    part = line.model_copy(update={"points": inside})
-    (at_m, here), (_, there) = (
-        (at, at_metres(line, at))
-        for at in (_metre(part, place) for place in (jump.line, jump.stretch))
-    )
-    return jump.model_copy(update={"line": here, "stretch": there, "at_m": at_m})
 
 
 def now_at(before: Route, after: Route) -> Callable[[float], float]:
@@ -270,8 +378,8 @@ def _run(line: Route, jump: Jump) -> tuple[float, float]:
 def _to_its_points(line: Route, first_m: float, last_m: float) -> tuple[float, float]:
     """A straight run as far as the points it is drawn between, or `JUMP_M` past what is known."""
     metres = [p.cum_dist_m for p in line.points]
-    before = max((m for m in metres if m <= first_m), default=first_m)
-    after = min((m for m in metres if m >= last_m), default=last_m)
+    before = max((m for m in metres if m <= first_m + 1), default=first_m)
+    after = min((m for m in metres if m >= last_m - 1), default=last_m)
     return max(before, first_m - JUMP_M), min(after, last_m + JUMP_M)
 
 
@@ -282,6 +390,30 @@ def _share_of(line: Route, jump: Jump) -> float:
     drawn = shapely.linestrings(_xy(line.points, to))
     on_it = shapely.intersection(drawn, shapely.buffer(run, _ON_IT_M))
     return float(shapely.length(on_it)) / max(float(run.length), 1.0)
+
+
+def _long(line: Route, jump: Jump) -> float:
+    first, last = _run(line, jump)
+    return last - first
+
+
+def _without(line: Route, jump: Jump, join: Jump) -> list[Jump]:
+    """What of a jump goes on past the join that has the rest of it."""
+    (first, last), (begins, ends) = _run(line, jump), _run(line, join)
+    turned = _metre(line, jump.line, jump.at_m) > (first + last) / 2.0
+    out = []
+    for a, b in ((first, min(last, begins)), (max(first, ends), last)):
+        if b - a < _PIECE_M:
+            continue
+        at_m, to_m = (b, a) if turned else (a, b)
+        here, there = at_metres(line, at_m), at_metres(line, to_m)
+        out.append(Jump(line=here, stretch=there, gap_m=round(b - a, 1), at_m=at_m))
+    return out
+
+
+def _among(jump: Jump, jumps: Sequence[Jump]) -> bool:
+    """Whether it is one of them, and not one that only says the same."""
+    return any(jump is each for each in jumps)
 
 
 def _is_on(line: Route, jump: Jump, other: Jump) -> bool:

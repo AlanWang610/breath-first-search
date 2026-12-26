@@ -590,10 +590,11 @@ def board(
     utc_offset_hours: float | None,
     live: LiveTransit | None = None,
 ) -> DepartureBoard:
-    """What leaves `stop_key`'s station after `arrive_at`, by any agency that calls there.
+    """What leaves `stop_key`'s station after `arrive_at`, or another agency's stop at that pole.
 
     The agencies of a city share poles, and each publishes a stop of its own there. A runner takes
-    whichever bus comes, so where the asked agency has none the others' boards are asked. A stop
+    whichever bus comes, so where the asked agency has none the others' boards are asked. Where it
+    has one, the board is its own and the others are not on it. A stop
     of 153 departures was said to have nothing running, by the timetable of the agency with six.
     Where one of them cannot be read, "nothing" is not known either.
     """

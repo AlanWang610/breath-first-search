@@ -58,12 +58,14 @@ distance, under "Getting out".
 trip id for that. A fixture still names only the trips of feeds that can be asked live, so without
 ids only one line at one minute is folded.
 
-**A board has the buses of every agency that calls there** (2026-12-26, review #145). The agencies of a
+**A stop where one agency has nothing is asked of the others that call there** (2026-12-26, reviews
+#145 and #148). The agencies of a
 city share poles, and each publishes a stop of its own at one. The board was the nearest stop's alone:
 in Kansas City "nothing runs at ON OAK AT 12TH" on a Sunday, by Johnson County's six weekday departures,
 where the city's own feed has 153 and did not cover that date yet. Where the asked agency has nothing,
 the nearest stop of each other feed within 150 m is asked. One with a departure is the answer; one that
 cannot be read makes it "not known"; of several with nothing, the one that says when the next bus is.
+Where the asked agency has a departure the board is its own, and does not list the others' buses.
 
 ## Cost
 

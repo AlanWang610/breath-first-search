@@ -402,8 +402,16 @@ def test_the_stops_a_line_is_about_to_ask_for_are_read_at_once(
     assert reads == [["t:1", "t:2"], ["t:3"]]
     assert beside == ["t:1", "t:2", "t:3"], "who else calls there is asked once"
 
+    def gone(_connection: Any, _key: str) -> list[str]:
+        raise LayerNotFound("the region database stopped answering")
+
+    monkeypatch.setattr("longrun.core.data.gtfs.stops_beside", gone)
+    timetable.hold(["t:4"])
+    unknown = timetable.board("t:4", datetime(2026, 9, 5, 9), utc_offset_hours=-7)
+    assert not unknown.checked and "stopped answering" in str(unknown.reason)
+
     RegionTimetable(None, present=False).hold(["t:9"])
-    assert len(reads) == 2, "a region with no timetable is not asked"
+    assert len(reads) == 3, "a region with no timetable is not asked"
 
 
 @pytest.mark.parametrize("broken", [False, True])

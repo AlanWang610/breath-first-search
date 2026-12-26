@@ -521,10 +521,16 @@ def with_chosen(
     """
     line = splice(plan.route, start_m, end_m, replacement)
     delta_m = line.length_m - plan.route.length_m
+    begins_m, ends_m = start_m, end_m + delta_m
+    if ends_m <= begins_m:
+        # Cut out of a long step with no points in it, whose metres the line has no more: the
+        # stretch is between the points on either side of it.
+        begins_m = max(p.cum_dist_m for p in plan.route.points if p.cum_dist_m < start_m)
+        ends_m = min(p.cum_dist_m for p in plan.route.points if p.cum_dist_m > end_m) + delta_m
     locked = lock_range(
         locks_after_splice(plan.request.locked, start_m, end_m, delta_m),
-        start_m,
-        end_m + delta_m,
+        begins_m,
+        ends_m,
         reason=reason,
         source="user",
     )

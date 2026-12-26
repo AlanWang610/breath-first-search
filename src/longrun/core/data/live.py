@@ -422,7 +422,11 @@ class RegionTimetable:
                 held, key, arrive_at, utc_offset_hours=utc_offset_hours, live=self._live
             )
 
-        return board_of_all(stop_key, read, lambda: self._beside(stop_key))
+        try:
+            return board_of_all(stop_key, read, lambda: self._beside(stop_key))
+        except LayerNotFound as exc:  # Nobody can say who else calls there, nor that none does.
+            unread = board_of_one(None, stop_key, arrive_at, utc_offset_hours=utc_offset_hours)
+            return unread.model_copy(update={"reason": str(exc)})
 
     def _beside(self, stop_key: str) -> list[str]:
         """The stops of other agencies that board with this one, asked of the map once."""
@@ -431,11 +435,9 @@ class RegionTimetable:
         if stop_key not in self._neighbours:
             from longrun.core.data.gtfs import stops_beside
 
-            try:
-                found = self._source.ask(lambda: stops_beside(self._connection, stop_key))
-            except LayerNotFound:
-                return []  # The stop's own board says that nobody could read it.
-            self._neighbours[stop_key] = found
+            self._neighbours[stop_key] = self._source.ask(
+                lambda: stops_beside(self._connection, stop_key)
+            )
         return self._neighbours[stop_key]
 
     def leaving(
