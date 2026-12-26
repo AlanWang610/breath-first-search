@@ -27,7 +27,7 @@ from longrun.core.models.measurement import (
     SegmentMeasurement,
     Tier,
 )
-from longrun.core.models.plan import Manifest
+from longrun.core.models.plan import Alternative, Manifest
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.pipeline import ScoredRoute, score_late, score_once
 from longrun.core.scorers import registry
@@ -233,3 +233,11 @@ def test_what_a_way_is_spared_is_asked_of_the_line_that_is_kept(tmp_path: Path) 
         return entry.model_dump_json()
 
     assert sorted(kept.coverage.entries, key=order) == sorted(plain.coverage.entries, key=order)
+
+
+def test_only_a_way_left_for_its_safety_has_it_in_the_record() -> None:
+    """A plan and a tape written before there was such a thing read as they did."""
+    plain, left = (Alternative(option="a", label="a", safety_only=only) for only in (False, True))
+    assert "safety_only" not in plain.model_dump()
+    assert Alternative.model_validate_json(left.model_dump_json()) == left
+    assert Alternative.model_validate_json(plain.model_dump_json()) == plain
