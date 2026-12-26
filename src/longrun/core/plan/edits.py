@@ -31,7 +31,7 @@ from longrun.core.geo.follow import Track
 from longrun.core.geo.gpx import haversine_m, joined, off_line_m
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.request import LockedRange, LockSource, PlanRequest
-from longrun.core.plan.warnings import JUMPS_SAID
+from longrun.core.plan.jumps import loose_stretch, outside
 from longrun.core.routing.base import NoRouteError
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -510,17 +510,14 @@ def splice(route: Route, start_m: float, end_m: float, replacement: Route) -> Ro
     )
 
 
-#: Farther than this from the line, and a chosen stretch does not join it.
-JUMP_M = 50.0
-
-
 def with_chosen(
     plan: Plan, start_m: float, end_m: float, replacement: Route, reason: str
-) -> tuple[Plan, Route, list[str]]:
-    """`plan` asking for a stretch replaced and locked, its new line, and what to warn of.
+) -> tuple[Plan, Route]:
+    """`plan` asking for a stretch replaced and locked, and its new line.
 
     The lock covers the new stretch, as the runner's own, and every other lock is moved to where
     its ground now is: `splice` changes every distance after the cut (`locks_after_splice`).
+    Where the stretch does not reach the line is kept on the plan, for every later pass to look at.
     """
     line = splice(plan.route, start_m, end_m, replacement)
     delta_m = line.length_m - plan.route.length_m
@@ -532,34 +529,10 @@ def with_chosen(
         source="user",
     )
     request = plan.request.model_copy(update={"locked": locked})
-    warned = jumps(plan.route, start_m, end_m, replacement, end_m + delta_m)
-    return plan.model_copy(update={"request": request}), line, warned
-
-
-def jumps(
-    line: Route, start_m: float, end_m: float, replacement: Route, ends_at_m: float
-) -> list[str]:
-    """What to say where `replacement` does not start or end on `line`, at the new line's metres.
-
-    `splice` leaves the join to whoever drew the stretch. Only `longrun edit choose` looked at
-    it, so 3.5 km through houses went into a plan from the map or a chat client with no word of
-    how it came about or what to do (ADR 0117).
-    """
-    joins = (
-        (start_m, start_m, replacement.points[0]),
-        (end_m, ends_at_m, replacement.points[-1]),
-    )
-    found = []
-    for was_m, is_m, end in joins:
-        at = _at(line.points, was_m)
-        if (gap := haversine_m(at.lat, at.lon, end.lat, end.lon)) > JUMP_M:
-            found.append(f"{gap:.0f} m at km {is_m / 1000:.2f}")
-    if not found:
-        return []
-    return [
-        f"{JUMPS_SAID}{' and '.join(found)}: the stretch that was chosen there does not start and "
-        f"end on it. Replace {start_m:.0f} to {ends_at_m:.0f} m with a line that does."
-    ]
+    loose = outside(plan.loose, plan.route, start_m, end_m)
+    if new := loose_stretch(plan.route, line, start_m, end_m, replacement, end_m + delta_m):
+        loose.append(new)
+    return plan.model_copy(update={"request": request, "loose": loose}), line
 
 
 #: What a plan with no start and end is, where something would have to be routed between them.
@@ -861,7 +834,6 @@ def redraw(
 
 
 __all__ = [
-    "JUMP_M",
     "LOCK_PIN_M",
     "OWN_LINE",
     "NotAnEdit",
@@ -873,7 +845,6 @@ __all__ = [
     "how_to_pass",
     "how_to_stay_out",
     "insert_via",
-    "jumps",
     "keep_locks",
     "lock_range",
     "locks_after_splice",

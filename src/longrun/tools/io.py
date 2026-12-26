@@ -71,6 +71,7 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         from longrun.core.geo.gpx import GpxError
         from longrun.core.models.verification import CheckResult
+        from longrun.core.plan.buildings import through_buildings
         from longrun.core.plan.pipeline import score_once
         from longrun.core.plan.unverified import sentences, unverified
         from longrun.core.verify.checks import CHECK_NAMES, check_1_gpx_file
@@ -100,13 +101,15 @@ def register(server: Any, settings: ToolSettings) -> None:
         request = _request(start_at)
         with scoring_context(settings, route, start_at) as ctx:
             scored = score_once(route, request, ctx, start_at=start_at)
+            between = through_buildings(scored.route, ctx.layers)
         report = scored.verify
         if report is None:  # pragma: no cover - a pass always verifies
             return unavailable("gpx_verify", "the pass produced no verification report")
         # Check 1 is about the file that was handed over, and not about what it was read into.
         return _report([valid, *report.results[1:]]) | {
             # What no check covers either: a road past the runner's floor that the line may be on.
-            "unverified": sentences(unverified(scored.results, scored.segments)),
+            # Nor do they look at the line between its points.
+            "unverified": [*between, *sentences(unverified(scored.results, scored.segments))],
         }
 
     @server.tool(

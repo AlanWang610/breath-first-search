@@ -25,7 +25,6 @@ exists to prevent.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
 from datetime import datetime
 from datetime import time as time_type
 from pathlib import Path
@@ -325,7 +324,7 @@ def choose_command(
     """
     plan = _load(plan_path)
     try:
-        stored, line, warned = with_chosen(
+        stored, line = with_chosen(
             plan, start_m, end_m, gpx_read(str(alternative)), "chose an alternative"
         )
     except (NotAnEdit, GpxError) as exc:
@@ -347,7 +346,6 @@ def choose_command(
         cache_path,
         offline,
         out,
-        warned=warned,
     )
 
 
@@ -491,7 +489,6 @@ def _rescore(
     region: str | None = None,
     router_url: str | None = None,
     policy: RoutingPolicy | None = None,
-    warned: Sequence[str] = (),
 ) -> None:
     """Score the edited line against the stored plan, and say what the carry cost.
 
@@ -536,7 +533,6 @@ def _rescore(
             only=wanted,
             router=router,
             policy=policy,
-            warned=warned,
         )
 
     destination = out or plan_path
