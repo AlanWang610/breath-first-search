@@ -25,6 +25,7 @@ from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import TAKEN_SAID, Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
 from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short, tries, why_stopped
+from longrun.core.plan.by_water import NO_STOP_SAID, is_gap, of_a_gap, tried_for
 from longrun.core.plan.lengths import a_way_round_clears
 from longrun.core.plan.unverified import unverified_in
 from longrun.core.plan.warnings import closed_first, in_the_summary, kept_line, offenders_said
@@ -110,7 +111,7 @@ def clock_ended(plan: Plan, flag: Flag) -> bool:
     """
     return (
         flag.kind is FlagKind.HARD
-        and a_way_round_clears(flag)
+        and (a_way_round_clears(flag) or is_gap(flag))
         and plan.route.source != "edited"
         and cut_short(plan.manifest.degradation)
     )
@@ -171,13 +172,15 @@ _BESIDE_M = 60.0
 def attempts_for(plan: Plan, segment: Segment, flag: Flag) -> list[Attempt]:
     """What was tried for a flag: on its own ground, or for the same reason right beside it.
 
-    Nothing ever is for want of water, a late finish or a flood warning: the tries on that
-    ground were for a crossing there.
+    Nothing ever is for a late finish or a flood warning: the tries on that ground were for a
+    crossing there. A gap in water or toilets has its own, which are for nothing else on it.
     """
+    if is_gap(flag):
+        return tried_for(flag, plan.attempts)
     if not a_way_round_clears(flag):
         return []
     start, end = segment.cum_start_m, segment.cum_start_m + segment.length_m
-    here = attempts_on(plan, segment)
+    here = [a for a in attempts_on(plan, segment) if not of_a_gap(a)]
     return here or [
         a
         for a in plan.attempts
@@ -550,6 +553,7 @@ _OUTCOMES = {
     "too_long": "kept the line; the better way round adds more than it is worth",
     "off_target": "kept the line; every way round takes the run off the distance asked for",
     "no_alternative": "kept the line; the router had no other",
+    "no_stop": f"kept the line; {NO_STOP_SAID}",
 }
 
 
@@ -615,7 +619,7 @@ def _windows(attempts: Sequence[Attempt]) -> dict[int, tuple[Attempt, list[int]]
     alike: dict[tuple[object, ...], list[tuple[float, float, int]]] = {}
     for at, each in enumerate(attempts):
         if not each.options and each.start_m is not None and each.end_m is not None:
-            key = (each.round, each.reason_code, each.scorer, each.outcome)
+            key = (each.round, each.reason_code, each.scorer, each.outcome, each.past)
             alike.setdefault(key, []).append((each.start_m, each.end_m, at))
     out: dict[int, tuple[Attempt, list[int]] | None] = {}
     for spans in alike.values():
@@ -641,6 +645,8 @@ def _tried_head(each: Attempt) -> str:
         else "ground this line no longer covers"
     )
     why = f" for `{each.reason_code}` ({each.scorer})" if each.reason_code else ""
+    if each.past:
+        why += f", by {each.past}"
     ended = _OUTCOMES[each.outcome]
     if each.scorer == "gpx_verify" and each.outcome == "kept":
         ended = "kept the line; no alternative passed every check it has to"
@@ -657,16 +663,21 @@ def _untried(plan: Plan) -> list[str]:
     if plan.request.mode == "repair" and not plan.attempts:
         return []
     segments = {s.id: s for s in plan.segments}
-    left = sorted(
-        segments[f.segment_id].cum_start_m
+    left = [
+        f
         for f in plan.residual_flags
         if f.kind is FlagKind.HARD
-        and a_way_round_clears(f)
+        and (a_way_round_clears(f) or is_gap(f))
         and f.segment_id in segments
         and not attempts_for(plan, segments[f.segment_id], f)
-    )
+    ]
+
+    def begin(gaps: bool) -> list[float]:
+        return sorted(segments[f.segment_id].cum_start_m for f in left if is_gap(f) is gaps)
+
     said = [
-        ("Hard flags with no way round looked for", left),
+        ("Hard flags with no way round looked for", begin(False)),
+        ("Long ways without water with no way past any looked for", begin(True)),
         ("Gaps in the line with no way across looked for", _untried_gaps(plan)),
     ]
     ended = why_stopped(plan.manifest.degradation)

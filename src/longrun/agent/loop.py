@@ -77,6 +77,14 @@ from longrun.core.plan.avoided import (
     through_areas,
 )
 from longrun.core.plan.buildings import through_buildings
+from longrun.core.plan.by_water import (
+    LEAVES_WITHIN_M,
+    Stop,
+    Stops,
+    drawn_through,
+    is_gap,
+    water_not_taken,
+)
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.edits import distance_along, rejoin
 from longrun.core.plan.jumps import moved, now_at, said_of, still_loose
@@ -396,6 +404,7 @@ def plan_route(
         first_length_m=scored.route.length_m,
         first_hard=hard_ground(scored.results, scored.segments),
         supplied=keep_line,
+        stops=(stops := Stops(ctx)),
     )
 
     def settle_start() -> bool:
@@ -442,6 +451,7 @@ def plan_route(
         search.tried.clear()
         search.joined.clear()
         search.refused.clear()
+        stops.forget()
         return True
 
     # Once now, so the rounds fix what is wrong at the hour the run will happen, and once
@@ -453,7 +463,8 @@ def plan_route(
         search.put_off(ctx.budget, sum(took.get(name, 0.0) for name in LATE))
     settled = False
     while True:
-        stretch = None if pad.round >= max_rounds else _next_stretch(pad, search)
+        last = pad.round == max_rounds - 1
+        stretch = None if pad.round >= max_rounds else _next_stretch(pad, search, last=last)
         if not settled and (stretch is None or pad.round == max_rounds - 1):
             settled = True
             if settle_start():
@@ -466,6 +477,8 @@ def plan_route(
         if fits < 1:
             search.out_of_time = NO_TIME_SAID
             break
+        if fits == 1:
+            stretch = _owed_a_try(pad, search) or stretch
 
         proposals = _propose(pad, router, stretch, search, layers=ctx.layers)[:fits]
         search.tried += (tried := _tries(pad, stretch))
@@ -496,7 +509,8 @@ def plan_route(
                     span=stretch.widest,
                     kept=("original", pad.route, pad.results),
                     passed_over=dropped,
-                    flag=_worst_flag(pad, stretch.segment_id, stretch.scorer),
+                    flag=_flag_of(pad, stretch),
+                    past=stretch.past,
                     tier=stretch.tier,
                     aside=aside,
                 )
@@ -525,6 +539,9 @@ def plan_route(
         scored = score_late(scored, ctx, manifest)
         _adopt(pad, scored)
     scored = _checked_against_the_first_line(scored, first_line, first_locks, request.locked)
+
+    if router is not None and max_rounds > 0:
+        pad.attempts += stops.none_for(pad, round=pad.round + 1)
 
     observations = _spot_check(pad, ctx, sites, manifest)
     pad.status = "complete"
@@ -569,6 +586,12 @@ class _Stretch:
     spans: list[_Span]
     #: Whether it is pieces joined over the good ground between them (`_joined`).
     joined: bool = False
+    #: What the line is to go by, where the complaint is that it goes too long without.
+    stop: Stop | None = None
+
+    @property
+    def past(self) -> str | None:
+        return None if self.stop is None else self.stop.text
 
     @property
     def runnable(self) -> bool:
@@ -627,6 +650,8 @@ class _Search:
     #: Comfort the present line gave up to the runner's remarks (`leaning.given_up`).
     leaned: float = 0.0
     start_choice: StartChoice | None = None
+    #: The water and toilets off the line, and which of them were asked for.
+    stops: Stops | None = None
 
     def saw_pass(self, seconds: float) -> None:
         """Take a candidate's own time over the estimate, then the slowest seen.
@@ -665,6 +690,11 @@ class _Search:
             abs(t.start_m - span.start_m) < 1 and abs(t.end_m - span.end_m) < 1
             for t in (*self.tried, *self.joined)
         )
+
+    @property
+    def nearly_exhausted(self) -> bool:
+        """Whether one more try that leads nowhere is the last."""
+        return self.tries >= MAX_TRIES - 1 or sum(self.misses.values()) >= MAX_MISSES - 1
 
     @property
     def exhausted(self) -> bool:
@@ -994,7 +1024,7 @@ def _with_heights_of(known: Route, route: Route) -> Route:
     return route.model_copy(update={"points": points})
 
 
-def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
+def _next_stretch(pad: Scratchpad, search: _Search, *, last: bool = False) -> _Stretch | None:
     """Step 6's "collect worst segments, excluding locked ranges", one at a time.
 
     Ranked lexicographically by tier, then hard before soft - `rank_flags` already does
@@ -1011,12 +1041,23 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
     A flag whose segment id no segment owns is a route-wide finding, which is a real
     thing several scorers emit; there is nothing to reroute around, so the loop looks
     past it rather than stopping.
+
+    A gap in water or toilets takes its turn like the rest, once for each stop that could break
+    it. The `last` try there is, or the last before too many led nowhere, is a hard dry gap's
+    where it has had none.
     """
+    if (last or search.nearly_exhausted) and (owed := _owed_a_try(pad, search)) is not None:
+        return owed
     if search.exhausted:
         return None
     excluded = locked_segment_ids(pad.segments, pad.locked)
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
-    ranked = rank_flags(pad.results, pad.segments, _total(pad), exclude=excluded)
+    # A gap is over kilometres. A lock on the ground it begins on does not hold it.
+    ranked = [
+        each
+        for each in rank_flags(pad.results, pad.segments, _total(pad))
+        if each.flag.segment_id not in excluded or is_gap(each.flag)
+    ]
 
     def turn(item: RankedFlag) -> int:
         if _is_shut(item.flag):
@@ -1036,6 +1077,8 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
             if (wide := _joined(pad, search, dangers, ranked)) is not None:
                 return wide
         at = index_of.get(flag.segment_id)
+        if is_gap(flag) and (past := _past_a_stop(pad, search, flag)) is not None:
+            return past
         if at is None or flag.scorer in NOT_A_DETOURS_BUSINESS:
             continue
         segment = pad.segments[at]
@@ -1061,6 +1104,32 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
             ),
         )
     return _joined(pad, search, pieces, ranked) or _joined(pad, search, dangers, ranked)
+
+
+def _past_a_stop(pad: Scratchpad, search: _Search, flag: Flag) -> _Stretch | None:
+    """A gap to be broken at the best place nobody has asked for yet, or `None` with none left."""
+    if search.stops is None or search.misses[flag.scorer] >= MAX_MISSES_PER_SCORER:
+        return None
+    stop = search.stops.next_for(flag, pad)
+    if stop is None:
+        return None
+    hard, spans = flag.kind is FlagKind.HARD, [_Span(*flag.ground_m[0])]
+    return _Stretch(flag.segment_id, flag.scorer, hard, flag.tier, spans, stop=stop)
+
+
+def _owed_a_try(pad: Scratchpad, search: _Search) -> _Stretch | None:
+    """A hard dry gap nothing was tried on, for the last try a plan has (ADR 0137).
+
+    It ranks after everything that is a matter of safety, and a long line has more of those than a
+    plan has tries. A gap in the line gets its round the same way (ADR 0123).
+    """
+    if search.spent or search.stops is None or search.stops.has_asked("water"):
+        return None
+    for item in rank_flags(pad.results, pad.segments, _total(pad)):
+        if is_gap(item.flag) and item.flag.kind is FlagKind.HARD:
+            if (found := _past_a_stop(pad, search, item.flag)) is not None:
+                return found
+    return None
 
 
 def _joined(
@@ -1101,6 +1170,8 @@ def _is_dangerous_road(flag: Flag) -> bool:
 
 def _tries(pad: Scratchpad, stretch: _Stretch) -> list[_Tried]:
     """What asking about a stretch settles: all of it, or of shut ground only the shut parts."""
+    if stretch.stop is not None:
+        return []  # Twenty kilometres with no tap: nobody asked about the roads on them.
     if stretch.runnable:
         return [_Tried(s.start_m, s.end_m) for s in stretch.spans]
     start_m, end_m = stretch.widest
@@ -1171,6 +1242,13 @@ def _spans(
     return [run, alone] if shut else [alone, run]
 
 
+def _flag_of(pad: Scratchpad, stretch: _Stretch) -> Flag | None:
+    """The flag a stretch was picked for."""
+    if stretch.stop is not None:
+        return stretch.stop.flag
+    return _worst_flag(pad, stretch.segment_id, stretch.scorer)
+
+
 def _worst_flag(pad: Scratchpad, segment_id: str, scorer: str) -> Flag | None:
     """The flag that made `_next_stretch` pick this segment, for the record of the attempt.
 
@@ -1226,6 +1304,9 @@ def _propose(
     A prohibited way is first asked round with nothing closed. The graph has no walking on it, and
     closing a motorway closes the streets beside it and every way across: in Phoenix that left
     none. Where the map and the graph differ, the closed area is asked for after.
+
+    A gap in water or toilets closes nothing: the pins either side of where the line comes nearest
+    the stop are joined by way of it, near by and from further off, and the shorter comes first.
     """
     assert pad.route is not None
     route = pad.route
@@ -1237,7 +1318,7 @@ def _propose(
         pins = _pins(pad, span)
         if pins is None:
             return
-        a, b, low, high = pins
+        a, b, *_ = pins
         between = route.model_copy(update={"points": _rebased(route.points[a : b + 1])})
         areas = [*pad.policy.avoid_polygons, *([] if area is None else [area])]
         paths = router.alternatives(
@@ -1248,7 +1329,25 @@ def _propose(
             custom_model=pad.policy.costing(),
         )
         join = joiner(router, areas, pad.policy.costing())
-        for path in (without_doubling(without_spurs(path), join) for path in paths):
+        offer(pins, between, (without_doubling(without_spurs(path), join) for path in paths), span)
+
+    def ask_by(stop: Stop, within_m: float) -> None:
+        span = _Span(stop.at_m - within_m, stop.at_m + within_m)
+        pins = _pins(pad, span)
+        if pins is None:
+            return
+        a, b, *_ = pins
+        between = route.model_copy(update={"points": _rebased(route.points[a : b + 1])})
+        areas = list(pad.policy.avoid_polygons)
+        assert search.stops is not None
+        paths = drawn_through(router, between, stop, areas, pad.policy.costing(), search.stops.ctx)
+        offer(pins, between, paths, span)
+
+    def offer(
+        pins: tuple[int, int, float, float], between: Route, paths: Iterable[Route], span: _Span
+    ) -> None:
+        a, b, low, high = pins
+        for path in paths:
             if not _meets(between, path):
                 continue
             line, start_m, end_m = rejoin(route, a, b, path, low_m=low, high_m=high)
@@ -1272,10 +1371,15 @@ def _propose(
                     pad.manifest.degradation.append(note)
 
     try:
+        if stretch.stop is not None and search.stops is not None:
+            search.stops.ask(stretch.stop)
+            for within_m in LEAVES_WITHIN_M:
+                ask_by(stretch.stop, within_m)
+            out.sort(key=lambda each: each.route.length_m)
         if prohibited or stretch.scorer == "legality":
             for span in stretch.spans:
                 ask(span, None)
-        for span in stretch.spans:
+        for span in stretch.spans if stretch.stop is None else ():
             ask(span, detour_area(route, span.start_m, span.end_m) if avoid else None)
         roomy = any(not _too_long(pad, search, each.route.length_m) for each in out)
         if avoid and stretch.hard and stretch.runnable and stretch.tier is Tier.SAFETY:
@@ -1391,7 +1495,8 @@ def _left_out(
     """The record of a way left for its length, or unscored for the distance asked for."""
     assert pad.route is not None
     search.refused.append(way)
-    ground = hard_ground(pad.results, pad.segments, stretch.tier)
+    # A way past water leaves no ground that it was drawn to leave.
+    ground = [] if stretch.stop else hard_ground(pad.results, pad.segments, stretch.tier)
     still = None if made is None else hard_ground(made.results, made.segments, stretch.tier)
     return Aside("target" if made is None else "length", goes_round(pad.route, ground, way, still))
 
@@ -1733,7 +1838,8 @@ def _arbitrate(
                 span=span,
                 kept=("original", pad.route, pad.results),
                 passed_over=[*overlong, *dropped],
-                flag=_worst_flag(pad, segment_id, stretch.scorer),
+                flag=_flag_of(pad, stretch),
+                past=stretch.past,
                 tier=stretch.tier,
                 aside=aside,
                 weighed=weighed,
@@ -1787,7 +1893,8 @@ def _arbitrate(
             *((label, *each) for label, each in lines.items() if label != kept),
             *dropped,
         ],
-        flag=_worst_flag(pad, segment_id, stretch.scorer),
+        flag=_flag_of(pad, stretch),
+        past=stretch.past,
         tier=stretch.tier,
         aside=aside,
         weighed=weighed,
@@ -2402,6 +2509,7 @@ def _finish(
     loose = still_loose(loose, scored.route, ctx.layers)
     now_m, first_m = scored.route.length_m, search.first_length_m
     lengths = not_taken(scored.route, scored.results, scored.segments, pad.attempts)
+    lengths += water_not_taken(scored.results, pad.attempts)
     if now_m > _most_m(request, search):
         now = hard_ground(scored.results, scored.segments)
         lengths.insert(0, got_longer(now_m, first_m, search.first_hard, now))

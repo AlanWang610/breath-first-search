@@ -37,8 +37,9 @@ MARK_EVERY_M = 50.0
 
 #: Scorers whose flags no detour around the flagged stretch can clear: they are about the
 #: clock, the whole line, or signal and tables no street nearby has more of. Their flags still
-#: count when two lines are compared; they only never choose what to reroute. `bailouts` is
-#: not among them: a street over may pass an exit, and `loop-bayarea` pins one that does.
+#: count when two lines are compared; they only never choose what to go round. A gap in water or
+#: toilets is not gone round but broken, at a stop off the line (`by_water`, ADR 0137). `bailouts`
+#: is not among them: a street over may pass an exit, and `loop-bayarea` pins one that does.
 NOT_A_DETOURS_BUSINESS = frozenset(
     {
         "cell_coverage",

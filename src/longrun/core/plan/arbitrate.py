@@ -364,16 +364,16 @@ def _nothing_against(way: Candidate, line: Candidate) -> bool:
 
 
 def scores_better(way: Candidate, line: Candidate) -> bool:
-    """Whether `way` has the lower tier key, and because of something measured on it.
+    """Whether `way` is the better by the first tier that something measured tells them apart in.
 
     A flag weighs by where it is along the run, as a share of the whole (scope 8.2). So any metres
     added near the finish make every flag before them weigh less, and a way with the same flags as
     the line scored a hair better for being longer: 261 m on an 82 km loop, for nothing (ADR 0128).
+    Metres added early do the opposite to every flag after them, and that is no more a reason
+    against a way than the other is one for it (ADR 0137).
     The first tier that tells the two apart decides, and has to have something for the way: a flag
     fewer or milder, or less ground under a hard one, which a count of flags does not show.
     """
-    if way.tier_key() >= line.tier_key():
-        return False
     tier = decided_by(way, line)
     if tier is None:
         return False

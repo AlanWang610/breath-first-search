@@ -22,11 +22,15 @@ with WBGT" and does not say by how much. The choice here: no scaling at or below
 soft threshold, halved at the 30 °C hard floor, linear between. Stated rather than tuned,
 so that when it is wrong it is wrong somewhere legible. Each gap is scaled by the heat met
 **during that gap** (ADR 0074): a hot last hour does not make a cool first one drier.
+
+A gap past its limit says where the nearest open place *off* the line is (ADR 0137). `off_the_line`
+finds it, and is what the planner chooses from when it tries a way past water.
 """
 
 from __future__ import annotations
 
 from bisect import bisect_left
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -41,14 +45,19 @@ from longrun.core.models.measurement import (
     Tier,
 )
 from longrun.core.models.profile import Provenance
-from longrun.core.models.waypoint import PlanWaypoint
+from longrun.core.models.waypoint import PlanWaypoint, WaypointKind
 from longrun.core.preferences.floors import WBGT_HARD_C
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 from longrun.core.scorers._hours import is_open, sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import NODES_LAYER
 from longrun.core.scorers.heat import WBGT_SOFT_C
-from longrun.core.scorers.services import find_services
+from longrun.core.scorers.services import (
+    DEFAULT_BUFFER_M,
+    MEDICAL_REACH_M,
+    Service,
+    find_services,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.geo.unmoved import Span
@@ -69,6 +78,17 @@ ML_PER_MINUTE = 10.0
 #: Confidence for a gap computed with at least one unparseable `opening_hours`.
 UNKNOWN_HOURS_CONFIDENCE = 0.6
 
+#: How far off the line the nearest place is looked for when a gap is past its limit. As far as
+#: urgent care is, so that the map around the line has been read that wide already.
+LOOK_M = MEDICAL_REACH_M
+
+#: The flags that say how long the run goes with nothing open, and with nothing of what.
+GAP_CODES: dict[str, WaypointKind] = {
+    "dry_gap_above_hard_floor": "water",
+    "dry_gap_above_tolerance": "water",
+    "toilet_gap_above_tolerance": "toilet",
+}
+
 
 def heat_scaled(threshold_min: float, wbgt: float | None) -> float:
     """Shrink a dry-gap threshold as WBGT rises (scope 8.3)."""
@@ -77,6 +97,37 @@ def heat_scaled(threshold_min: float, wbgt: float | None) -> float:
     span = WBGT_HARD_C - WBGT_SOFT_C
     over = min(max((wbgt - WBGT_SOFT_C) / span, 0.0), 1.0) if span > 0 else 1.0
     return threshold_min * (1.0 - over * (1.0 - HEAT_SCALE_AT_FLOOR))
+
+
+class Limits(NamedTuple):
+    """How many minutes with nothing open are too many."""
+
+    soft: float
+    #: `None` for toilets, which are a matter of comfort and have no floor.
+    hard: float | None
+    #: The minutes at which it is as bad as it is counted.
+    full: float
+
+
+def limits_of(category: WaypointKind, ctx: ScorerContext, wbgt: float | None = None) -> Limits:
+    """The limits on a gap in water or toilets, for the hottest of it."""
+    if category == "toilet":
+        # Never under zero: a profile may set a tolerance of none at all.
+        soft = heat_scaled(max(float(ctx.profile.toilet_gap_max_min.value), 0.0), wbgt)
+        return Limits(soft, None, soft * 2.0)
+    floor = ctx.standing.floors.dry_gap_hard_min
+    # Never looser than the floor, which a runner may have raised past their own soft line.
+    soft = max(min(float(ctx.profile.water_gap_max_min.value), floor), 0.0)
+    hard = heat_scaled(floor, wbgt)
+    return Limits(heat_scaled(soft, wbgt), hard, hard)
+
+
+def judged(minutes: float, limits: Limits) -> tuple[FlagKind, float] | None:
+    """What a gap of so many minutes is flagged as and how severely, or `None` within its limit."""
+    if minutes <= limits.soft:
+        return None
+    hard = limits.hard is not None and minutes > limits.hard
+    return FlagKind.HARD if hard else FlagKind.SOFT, min(minutes / max(limits.full, 1.0), 1.0)
 
 
 class _Gap(NamedTuple):
@@ -115,6 +166,49 @@ def _minutes_at(route: Route, etas: list[datetime], cum_m: float) -> float:
     """Elapsed minutes from the start at a distance along the route."""
     index = bisect_left(route.points, cum_m, key=lambda p: p.cum_dist_m)
     return (etas[min(index, len(etas) - 1)] - etas[0]).total_seconds() / 60.0
+
+
+def hottest(
+    prior: list[ScorerResult] | None,
+    segments: list[Segment],
+    etas: list[datetime],
+    start_min: float,
+    end_min: float,
+) -> float | None:
+    """The highest WBGT `heat_stress` measured between two minutes of the run."""
+    return _hottest(_wbgt_by_minute(prior, segments, etas), start_min, end_min)
+
+
+def _hottest(heat: list[tuple[float, float, float]], start: float, end: float) -> float | None:
+    return max((wbgt for lo, hi, wbgt in heat if hi > start and lo < end), default=None)
+
+
+def off_the_line(
+    route: Route,
+    etas: list[datetime],
+    ctx: ScorerContext,
+    ground: Span,
+    category: WaypointKind,
+    within_m: float = LOOK_M,
+) -> list[Service]:
+    """Places of a kind too far off a stretch of the line to count as on it, the nearest first,
+    and open when the run comes by or not said to be shut (scope 8.1 step 6; ADR 0137)."""
+    sun = _sun(route, etas, ctx)
+    found = find_services(route, ctx, buffer_m=within_m, categories=(category,), ground=ground)
+    return sorted(
+        (
+            each
+            for each in found
+            if each.offset_m > DEFAULT_BUFFER_M
+            and is_open(
+                each.tags.get("opening_hours"),
+                etas[0] + timedelta(minutes=_minutes_at(route, etas, each.cum_m)),
+                sun,
+            )
+            is not False
+        ),
+        key=lambda each: (each.offset_m, each.cum_m, each.lat, each.lon),
+    )
 
 
 def resupply_schedule(
@@ -167,11 +261,9 @@ def resupply_schedule(
     heat = _wbgt_by_minute(prior, segments, etas)
     gaps = {name: _gaps(sorted(marks), total_min, heat) for name, marks in open_at.items()}
     longest = {name: max(found, key=lambda g: g.minutes) for name, found in gaps.items()}
-    water_hard = ctx.standing.floors.dry_gap_hard_min
-    # Never looser than the floor, which a runner may have raised past their own soft line, and
-    # never under zero: a profile may set a tolerance of none at all.
-    water_max = max(min(float(ctx.profile.water_gap_max_min.value), water_hard), 0.0)
-    toilet_max = max(float(ctx.profile.toilet_gap_max_min.value), 0.0)
+    water_max, water_hard, _ = limits_of("water", ctx)
+    assert water_hard is not None
+    toilet_max = limits_of("toilet", ctx).soft
     # The gap nearest its own limit, which in the heat need not be the longest.
     tightest = max(
         gaps["water"], key=lambda g: g.minutes / max(heat_scaled(water_max, g.wbgt), 1.0)
@@ -225,6 +317,7 @@ def resupply_schedule(
         water_max=water_max,
         water_hard=water_hard,
         toilet_max=toilet_max,
+        beside=lambda ground, category: _nearest_off(route, etas, ctx, ground, category),
     )
     if ctx.profile.carry_capacity_ml.provenance == Provenance.STATED:
         _flag_capacity(result, segments, longest["water"].minutes, carry_ml, capacity_ml)
@@ -268,8 +361,7 @@ def _gaps(
     bounds = [0.0, *marks, total_min]
     out: list[_Gap] = []
     for start, end in zip(bounds[:-1], bounds[1:], strict=True):
-        met = [wbgt for lo, hi, wbgt in heat if hi > start and lo < end]
-        out.append(_Gap(start, end, max(met, default=None)))
+        out.append(_Gap(start, end, _hottest(heat, start, end)))
     return out
 
 
@@ -348,11 +440,12 @@ def _flag_gaps(
     water_max: float,
     water_hard: float,
     toilet_max: float,
+    beside: Callable[[Span, WaypointKind], str] = lambda ground, category: "",
 ) -> None:
     """One flag per exceeded gap, about the stretch that is dry.
 
     Scope 8.4 puts the dry gap in the physiological tier - the same tier as heat, and for
-    the same reason.
+    the same reason. `beside` says what there is off the line, for a gap that is flagged.
     """
     if not segments:
         return
@@ -364,43 +457,65 @@ def _flag_gaps(
 
     for gap in water:
         soft, hard_limit = (heat_scaled(limit, gap.wbgt) for limit in (water_max, water_hard))
-        if gap.minutes <= soft:
+        if (said := judged(gap.minutes, Limits(soft, hard_limit, hard_limit))) is None:
             continue
-        hard = gap.minutes > hard_limit
+        kind, severity = said
+        hard = kind is FlagKind.HARD
+        ground = _stretch(gap, route, etas)
         limit = f", over the hard limit of {hard_limit:.0f}" if hard else f" against {soft:.0f}"
         note = f" (scaled for WBGT {gap.wbgt:.1f} C)" if gap.wbgt and soft < water_max else ""
         result.flags.append(
             Flag(
                 scorer=name,
                 segment_id=starts_in(gap),
-                kind=FlagKind.HARD if hard else FlagKind.SOFT,
+                kind=kind,
                 tier=Tier.PHYSIOLOGICAL,
-                severity=min(gap.minutes / max(hard_limit, 1.0), 1.0),
+                severity=severity,
                 reason_code="dry_gap_above_hard_floor" if hard else "dry_gap_above_tolerance",
                 detail=(
                     f"{gap.minutes:.0f} min without open water{limit} min{note}, "
                     f"from {gap.start_min:.0f} min in{_sold_on_the_way(gap, food)}"
+                    f"{beside(ground, 'water')}"
                 ),
-                ground_m=(_stretch(gap, route, etas),),
+                ground_m=(ground,),
             )
         )
     for gap in toilet:
         soft = heat_scaled(toilet_max, gap.wbgt)
-        if gap.minutes <= soft:
+        if (said := judged(gap.minutes, Limits(soft, None, soft * 2.0))) is None:
             continue
+        kind, severity = said
+        ground = _stretch(gap, route, etas)
         result.flags.append(
             Flag(
                 scorer=name,
                 segment_id=starts_in(gap),
-                kind=FlagKind.SOFT,
+                kind=kind,
                 tier=Tier.COMFORT,
-                severity=min(gap.minutes / max(soft * 2.0, 1.0), 1.0),
+                severity=severity,
                 reason_code="toilet_gap_above_tolerance",
                 detail=f"{gap.minutes:.0f} min without an open toilet, from {gap.start_min:.0f} "
-                "min in",
-                ground_m=(_stretch(gap, route, etas),),
+                f"min in{beside(ground, 'toilet')}",
+                ground_m=(ground,),
             )
         )
+
+
+def _nearest_off(
+    route: Route, etas: list[datetime], ctx: ScorerContext, ground: Span, category: WaypointKind
+) -> str:
+    """Where the nearest place off the line is that would break a gap, or that none is mapped.
+
+    What a runner told to carry 1.6 L asks next, whether or not the planner found a way there.
+    """
+    what = "open water" if category == "water" else "open toilet"
+    near = next(iter(off_the_line(route, etas, ctx, ground, category)), None)
+    if near is None:
+        return f"; no {what} is mapped within {LOOK_M / 1000:g} km of it"
+    return (
+        f"; the nearest {what} off the line is {near.offset_m:.0f} m from it, "
+        f"at km {near.cum_m / 1000:.1f}"
+    )
 
 
 def _sold_on_the_way(gap: _Gap, food: list[float]) -> str:
@@ -422,11 +537,18 @@ def _sold_on_the_way(gap: _Gap, food: list[float]) -> str:
 score = resupply_schedule
 
 __all__ = [
+    "GAP_CODES",
     "HEAT_SCALE_AT_FLOOR",
+    "LOOK_M",
     "ML_PER_MINUTE",
+    "Limits",
     "heat_scaled",
+    "hottest",
     "is_open",
+    "judged",
+    "limits_of",
     "name",
+    "off_the_line",
     "refills_needed",
     "resupply_schedule",
     "score",
