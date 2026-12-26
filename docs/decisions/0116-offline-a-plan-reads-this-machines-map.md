@@ -56,7 +56,7 @@ refused, and how. The same request offline takes each decision and meets each re
 
 **It fails, with exit 5, where that cannot be done.** An answer that is gone is named. What comes out
 is compared with what came out then: the line, the start, the turns, the stretches tried and the hard
-flags. If any is another, no plan is written. That happens when a later plan has renewed a forecast.
+flags. If any is another, no plan is written.
 A cache filled before this record was kept is refused as well: the plan could be made with a warning
 that it may differ, but what a runner wants of a replay is the line they have, and nothing would
 say whether this was it.
@@ -69,3 +69,40 @@ and newest answers were given. Each coverage line that rests on a dated answer c
 
 Measured: 30 km, 48 km and 8 km in San Francisco, planned online and then again offline at once. The
 GPX was the same byte for byte, and the sheets differed in the plan's id, the dates and the time spent.
+
+## Second addendum, 2026-12-26: what the plan read, and not only how it came out
+
+A reviewer found two replays that ended with exit 0 and were not the plan, and several that said
+less than they knew.
+
+**The record names each answer the plan read**, by a short hash of the question and one of the answer
+as it is stored. An answer with another hash was renewed by a later plan, and the replay fails and
+names it, for which day. Before, only the line, the start and three counts were compared: a forecast
+8 C warmer left all of them as they were and put its own heat on the sheet. An answer the record does
+not name was asked for later and is not used. This is about 35 bytes for each answer.
+
+**A line of the runner's own is scored as given only where nothing was drawn for it.** With another
+request, another profile or no record, `repair --offline` gave the line back as it came, said that
+nobody had improved it, and exited 0, when this cache held the better one. It now fails as `plan`
+does. A cache with a router's lines in it and no note of what they were for cannot say, and counts as
+drawn.
+
+**Live alerts and predictions are in the replay**, with their date. They were never read offline, so a
+stop closed that evening was open in the replay and the ways out of the run went by it, which moved
+the line. A plan now has one live moment, taken at its first question, where it had asked each feed
+again for every minute it took: 75 requests for a 12 km loop in Boston and not 106. Offline with no
+plan to follow, no feed is read, and a coverage line of its own says so (`transit_live`, not checked).
+
+**So are the pages a plan searched for** (ADR 0080): which were found, what was read off them, and why
+one was not. This takes no model and no key.
+
+**A plan that failed is followed too**: no route, the router down or the calls spent end offline with
+the same words and the same exit code. A failure is never kept over a plan.
+
+**A partial refresh does not make the rest new.** What it brings along keeps the date it was answered,
+the result carries it as well as the manifest, and the first warning says which parts are old, online
+too. "It has no answer about closures, weather or alerts" is said only where none is held.
+
+**Two runs of one plan could differ with nothing changed.** The database returns rows in no fixed order,
+and a crossing between carriageways of two names was called by whichever came first. Rows are now
+sorted by their way or their shape as they are read, live too.
