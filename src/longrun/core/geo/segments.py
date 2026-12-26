@@ -17,6 +17,7 @@ last ends at the final point.
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -159,27 +160,52 @@ def corridor_polygon(corridor: Corridor) -> Any:
 
 #: How far the strip's centre line may stray from the route when it is thinned before
 #: buffering, in metres. Added back to the buffer, so nothing within `buffer_m` is ever lost.
-STRIP_TOLERANCE_M = 5.0
+STRIP_TOLERANCE_M = 2.0
+
+#: Corners a quarter circle of the strip's edge is drawn with. A query is dearer for each.
+_STRIP_ARCS = 8
+
+#: UTM's metres are up to this much longer than those on the ground, at the edge of a zone.
+_UTM_STRETCH = 1.002
+
+#: Longest step, in degrees and in metres, that is taken over from one projection to the other as
+#: straight. A step of 40 km along a parallel is 25 m off its middle; of one of these, millimetres.
+_STRAIGHT_DEG = 0.005
+_STRAIGHT_M = 500.0
 
 
 @lru_cache(maxsize=64)
 def _strip(corridor: Corridor) -> Any:
-    from pyproj import CRS
-    from shapely.geometry import LineString
-    from shapely.ops import transform as shapely_transform
+    """Everything within `buffer_m` of the line, whatever the line does (ADR 0126).
 
+    Proved for each strip, against the line as it was given. One that cannot be drawn whole is
+    the box: slow, and with all of it in.
+    """
+    import numpy as np
+    import shapely
+    from pyproj import CRS
+
+    from longrun.core.geo.around import around, is_whole
     from longrun.core.geo.projections import transformer_from, transformer_to, utm_epsg
 
-    assert corridor.line is not None
     centre_lat = (corridor.bbox.min_lat + corridor.bbox.max_lat) / 2
     centre_lon = (corridor.bbox.min_lon + corridor.bbox.max_lon) / 2
     crs = CRS.from_epsg(utm_epsg(centre_lat, centre_lon))
-    lons, lats = zip(*corridor.line, strict=True)
-    xs, ys = transformer_to(crs).transform(lons, lats)
-    line = LineString(list(zip(xs, ys, strict=True))).simplify(STRIP_TOLERANCE_M)
-    strip = line.buffer(corridor.buffer_m + STRIP_TOLERANCE_M, quad_segs=4)
-    to_wgs = transformer_from(crs)
-    return shapely_transform(lambda x, y: to_wgs.transform(x, y), strip)
+    given = shapely.linestrings(np.array(corridor.line))
+    # A line that never leaves its first point is that point, and has no step to cut.
+    given = (
+        shapely.segmentize(given, _STRAIGHT_DEG) if given.length else shapely.get_point(given, 0)
+    )
+    line = shapely.transform(given, transformer_to(crs).transform, interleaved=False)
+    least_m = corridor.buffer_m * _UTM_STRETCH
+    thin_m = least_m + STRIP_TOLERANCE_M
+    # Past the arcs, which are drawn inside the circle.
+    reach_m = thin_m / math.cos(math.pi / (4 * _STRIP_ARCS)) + 0.01
+    strip = around(line.simplify(STRIP_TOLERANCE_M), reach_m, _STRIP_ARCS, least=thin_m)
+    if not is_whole(strip, line, least_m):
+        return _box(corridor)
+    strip = shapely.segmentize(strip, _STRAIGHT_M)
+    return shapely.transform(strip, transformer_from(crs).transform, interleaved=False)
 
 
 def _box(corridor: Corridor) -> Any:

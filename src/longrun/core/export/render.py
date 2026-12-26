@@ -395,6 +395,8 @@ def _visible(canvas: Any, at: list[tuple[float, float]]) -> list[Any]:
 def _stroke(canvas: Any, lines: list[Any], stroke: Stroke, *, casing: bool) -> None:
     from shapely.ops import substring
 
+    from longrun.core.geo.around import around
+
     width = stroke.width_px  # Half of it, at twice the size.
     if stroke.dashed:
         lines = [
@@ -406,9 +408,9 @@ def _stroke(canvas: Any, lines: list[Any], stroke: Stroke, *, casing: bool) -> N
         inner, outer = (RAIL_GAP, RAIL_GAP + 2 * width)
         if casing:
             inner, outer = inner - 2, outer + 2
-        shapes = [line.buffer(outer).difference(line.buffer(inner)) for line in lines]
+        shapes = [around(line, outer).difference(around(line, inner)) for line in lines]
     else:
-        shapes = [line.buffer(width + 3 if casing else width) for line in lines]
+        shapes = [around(line, width + 3 if casing else width) for line in lines]
     _burn(canvas, shapes, (255, 255, 255) if casing else _rgb(stroke.colour))
 
 

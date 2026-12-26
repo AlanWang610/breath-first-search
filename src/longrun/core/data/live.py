@@ -257,7 +257,7 @@ class RegionLayerStore:
         from pandas import RangeIndex
 
         began = 0.0 if self._budget is None else self._budget.elapsed_s
-        wanted = geometry.buffer(FETCH_MARGIN_DEG, quad_segs=2).simplify(AREA_TOLERANCE_DEG)
+        wanted = _ground(geometry, FETCH_MARGIN_DEG)
         fresh = self.source.ask(lambda: self._db.fetch(layer, wanted, held=area))
         if len(fresh) or not pieces:
             # Row labels stay unique across the pieces, as they were in one frame.
@@ -268,6 +268,22 @@ class RegionLayerStore:
         if self._budget is not None:
             self._budget.held_s += self._budget.elapsed_s - began
         return pieces
+
+
+def _ground(geometry: Any, margin_deg: float) -> Any:
+    """What to fetch for a question: what it asks about, with a margin, drawn coarsely.
+
+    Held to have all of the question in it, because it is then kept as ground that was read: what
+    a buffer left out of a line that doubles back would never have been asked for (ADR 0126).
+    """
+    import shapely
+
+    from longrun.core.geo.around import around
+
+    wanted = around(geometry, margin_deg, quad_segs=2).simplify(AREA_TOLERANCE_DEG)
+    if wanted.covers(geometry):
+        return wanted
+    return shapely.box(*geometry.bounds).buffer(margin_deg)
 
 
 #: The rows of one fetch, and the box they lie in.

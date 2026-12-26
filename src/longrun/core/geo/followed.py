@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import shapely
 
+from longrun.core.geo.around import around
+
 if TYPE_CHECKING:  # pragma: no cover
     from geopandas import GeoDataFrame
 
@@ -36,7 +38,7 @@ def runs_along(line: Any, ways: Any, tree: Any, within_m: float) -> list[tuple[f
 
     All of it in metres of one projection; `tree` is over `ways`.
     """
-    band = shapely.buffer(line, within_m)
+    band = around(line, within_m)
     near = ways[tree.query(band, predicate="intersects")]
     parts = shapely.get_parts(shapely.intersection(near, band))
     parts = parts[shapely.length(parts) > 0]

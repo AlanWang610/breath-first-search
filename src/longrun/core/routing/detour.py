@@ -128,6 +128,7 @@ def detour_area(
     from shapely.geometry import LineString, Point, mapping
     from shapely.ops import transform as shapely_transform
 
+    from longrun.core.geo.around import around
     from longrun.core.geo.projections import transformer_from, transformer_to, utm_epsg
 
     start_index = index_at_distance(route, start_m)
@@ -144,7 +145,7 @@ def detour_area(
     # A buffered line, not the span's bounding box. A box around a diagonal 800 m span is
     # a quarter of a square kilometre of closed city - it takes the parallel street with
     # it, which is the street the detour was going to use.
-    local = (LineString(coords) if len(coords) > 1 else Point(coords[0])).buffer(pad_m)
+    local = around(LineString(coords) if len(coords) > 1 else Point(coords[0]), pad_m)
 
     geometry = mapping(shapely_transform(lambda x, y: to_wgs.transform(x, y), local))
     return {
