@@ -253,12 +253,12 @@ scores for itself from `tests/golden/routes/` (ADR 0041 — nothing is committed
 | **after a run** | "fewer hills" is noted from one run and inferred from two, the entry keeps its value, no label is written, and one press on the profile undoes it |
 | **the start slider** | an hour's outcomes against the sweep's row, and using it moves the plan's start, carrying what does not read the clock |
 | **the form** | a loop, a window, a range of distances, vias, streets and limits in the body as the server spells them; a validation refusal shown as its sentence |
-| **preferences for one run** | a change on the form goes out as an override and the saved profile is untouched |
+| **preferences for one run** | a change on the form goes out as an override and the saved profile is untouched; a surface goes with how strongly |
 | **a long run** | a 55 km line at 1280 and 390 px: unbroken, red above the rest, a 48 m hard crossing visible, places as dots; the frame follows the map's size until the map is moved |
 | **a phone** | 390 px wide: map first, nothing off the side, a tap selects |
 | **re-route** | on a repaired plan the button is off and the reason is on the page; the redraw itself is the API tests' (stubbed router) and the contract tier's (a live one) |
 | **chat** | a message changes nothing until its button is pressed; a preference is saved only by its own button; "this" is the selection; the no-key notice |
-| **preferences** | an edit saved as `stated`; a floor refused in the server's words; the plan re-scored against the saved profile |
+| **preferences** | an edit saved as `stated`; how strongly a surface is wanted, and how much another entry counts, with none offered where it takes none; a floor refused in the server's words; the plan re-scored against the saved profile |
 | **plan list** | an edit leaves a version and the two compare; each export button downloads its file |
 | **the camera across a write** | a pan survives a lock, its poll and its re-render; `Fit to route` brings it back; a different plan still refits |
 

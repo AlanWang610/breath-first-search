@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { AxisTable, Profile } from "../api";
 import { draftOf, overridesOf, type Draft } from "../lib/profile";
-import { Control } from "./PreferencePanel";
+import { Controls, CountsToggle } from "./PreferencePanel";
 
 export type Drafts = Record<string, Draft>;
 
@@ -22,6 +22,7 @@ export function RunPreferences({
   onDrafts: (table: AxisTable, drafts: Drafts) => void;
 }) {
   const [table, setTable] = useState<AxisTable | null>(null);
+  const [counts, setCounts] = useState(false);
   useEffect(() => {
     api
       .axes()
@@ -30,11 +31,13 @@ export function RunPreferences({
   }, []);
   if (!table) return null;
   const { overrides, problems } = overridesOf(table.axes, profile, drafts);
-  const count = Object.keys(overrides).length;
+  // `surface` and `surface.weight` are one preference.
+  const count = new Set(Object.keys(overrides).map((key) => key.split(".")[0])).size;
   return (
     <details className="more run-preferences">
       <summary>Preferences for this run only{count > 0 && ` (${count} changed)`}</summary>
       <p className="muted small">Starts from what you have saved, and saves nothing.</p>
+      <CountsToggle axes={table.axes} profile={profile} on={counts} onChange={setCounts} />
       {table.axes.map((axis) => {
         const entry = profile[axis.key];
         if (!entry) return null;
@@ -43,16 +46,13 @@ export function RunPreferences({
           <fieldset key={axis.key} className="pref-axis" title={axis.help}>
             <legend>{axis.label}</legend>
             <div className="axis-parts">
-              {axis.parts.map((part) => (
-                <Control
-                  key={part.part ?? ""}
-                  part={part}
-                  value={draft[part.part ?? ""]!}
-                  onChange={(value) =>
-                    onDrafts(table, { ...drafts, [axis.key]: { ...draft, [part.part ?? ""]: value } })
-                  }
-                />
-              ))}
+              <Controls
+                axis={axis}
+                entry={entry}
+                draft={draft}
+                counts={counts}
+                onDraft={(next) => onDrafts(table, { ...drafts, [axis.key]: next })}
+              />
             </div>
           </fieldset>
         );

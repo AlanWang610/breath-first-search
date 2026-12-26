@@ -355,11 +355,21 @@ export interface AxisPart {
   choices: string[];
 }
 
+/** How much an entry counts, for one whose weight something reads (ADR 0132). */
+export interface AxisWeight extends AxisPart {
+  /** What a value named with no weight gets, where nobody has stated one. */
+  starts: number | null;
+  /** Values of the entry that nothing weighs. */
+  not_for: string[];
+}
+
 export interface Axis {
   key: string;
   label: string;
   help: string;
   parts: AxisPart[];
+  /** `null` for an entry that takes none. */
+  weight: AxisWeight | null;
 }
 
 export interface AxisTable {

@@ -168,7 +168,7 @@ refresh the scope sets.
 | 6.1 Address, transit stop, coordinates, loop | met | "24 Beacon Street, Boston, MA"; `stop:Harvard`; SF. The names of one request are placed together, in one region, in any order; it was San Francisco's Harvard St unless a Boston point came first (ADR 0123, `test_placing.py`) |
 | 6.1 Date, start time or window | met | REQ took 15:30 from 15:00-17:00 and said why |
 | 6.1 Target distance or range | met | SF: 20-24 km asked, 21.9 km drawn |
-| 6.1 Overrides for one run | met | REQ; nothing saved until `profile keep`. On the page: "Preferences for this run only" on the plan form (GEST: `vector`) |
+| 6.1 Overrides for one run | met | REQ; nothing saved until `profile keep`. `<entry>.weight` sets how much one counts (`--set surface.weight=0.8`), on an entry that takes a weight. On the page: "Preferences for this run only" on the plan form, a surface with how strongly, the other weights behind a box (GEST: `vector`) |
 | 6.2 FIT files | test | `test_history_readers.py`; my made-up files were GPX |
 | 6.2 Strava zip, Garmin export | met | HIST |
 | 6.2 Strava OAuth | changed | Strava is out |
@@ -176,12 +176,12 @@ refresh the scope sets.
 | 6.2 HR against pace | test | `test_history.py` |
 | 6.2 Surface and descent sensitivity | met | HIST: descents 0.93x; surface says too few strides off pavement |
 | 6.2 Roads run twice or more | met | HIST: 200 ways, matched on Boston's router with no address given (new here) |
-| 6.2 Start times and walk breaks | met | HIST: usual start 07:30, used by the commands, the MCP tools and the page's form where no hour is given. Walk breaks: `test_run_habits.py` |
+| 6.2 Start times and walk breaks | met | HIST: usual start 07:30, used by the commands, the MCP tools and the page's form where no hour is given; the form says which hour that is. Walk breaks: `test_run_habits.py` |
 | 6.2 Race, half-distance, 500 m trimmed | met | HIST names the likely race, says "longer than 23 km is extrapolation"; `test_history.py` for the trim |
 | 6.2 Minetti with drift when there is none | met | SF's warnings |
-| 6.3 Profile file: value, weight, provenance, updated | met | `profile show`, which says what each weight does. One that nothing would read is refused (ADR 0132) |
+| 6.3 Profile file: value, weight, provenance, updated | met | `profile show`, which says what each weight does. One that nothing would read is refused (ADR 0132), and the page offers none there |
 | 6.3 Every key in the table, with its default | met | `profile show` prints the eleven and pacing; carry is 500 ml, sun 0 / 0 / 22 |
-| 6.3 Sun is not assumed bad; WBGT counts anyway | met | SF: 0% shade, no sun flag. Phoenix golden: WBGT hard on every stretch |
+| 6.3 Sun is not assumed bad; WBGT counts anyway | met | SF: 0% shade, no sun flag. Phoenix golden: WBGT hard on every stretch. A sun weight that no temperature was read for is a warning, with how much of the run (`test_past_the_floors.py`) |
 | 6.3 Overrides do not persist unless kept | met | REQ, then `profile keep` made both `stated`. "Keep that", "keep it" and "keep my changes" in the page's chat, `longrun chat` and MCP `read_reply` propose the same, one preference to a button, and nothing is saved without it; MCP `profile_keep` writes with `confirmed=true`. With a stretch selected the answer adds how to lock it, and offers the lock where the plan was run with nothing of its own. "Keep segment 14" and "lock this" are a lock (`test_chat.py`, `test_library.py`) |
 | 6.3 A remark becomes a proposal, confirmed before saving | met | with no model, only the chat reads it: the page's pane, `longrun chat` and MCP `read_reply` propose "I don't mind sun when it's cool", and nothing is saved without `--save`. `profile say` and MCP `profile_say` need a model and refuse without one |
 | 6.3 Stated over inferred | met | HIST with a stated surface leaves it (`test_cli_profile.py`) |
@@ -301,7 +301,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | Bailout and crew points with times | met | SF, BOS |
 | Cue sheet | met | LIVE: every turn names its street or its kind of way (footpath, sidewalk along ...). 62% to 78% of those in a city have no street name of their own, being on footways |
 | Coverage, with confidence | met | SF |
-| Warnings | met | LIVE: pacing, sidewalks, who was not asked, a safer way left for its length. Those that say whether to run it at all are above the distance too, traffic and heat past a safety floor among them (ADR 0117): `test_sheet_sections.py` |
+| Warnings | met | LIVE: pacing, sidewalks, who was not asked, a safer way left for its length. Those that say whether to run it at all are above the distance too, traffic, heat and a dry gap past a safety floor among them (ADR 0117): `test_sheet_sections.py`, `test_past_the_floors.py` |
 | Manifest | met | SF |
 | Stored plan for later refresh and diff | met | EDIT |
 
@@ -323,7 +323,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 10.3 Choose, drag, lock, draw an area; only what is affected re-runs | met | GEST: `edits`, `drag`, `choose`. A way passed over that goes against what was asked since (an area or a street to avoid, a point to go by) is not offered, and a line put in by hand through a drawn area says how far and where |
 | 10.3 Timeline, all series, scrubbing | met | GEST: `timeline`, `layers` |
 | 10.3 Start slider | met | GEST: `drag`; API moved a start in 39 s. An hour that breaks one of the run's time limits says so before it is used |
-| 10.3 Preference panel | met | GEST: `library` |
+| 10.3 Preference panel | met | value, how strongly a surface is wanted, and on request how much each other entry counts; one that is not the usual is always shown. GEST: `library` |
 | 10.3 Chat beside the map | met | GEST: `library`; API answered "why is segment 123 flagged" |
 | 10.3 Plan list, refresh, diff, exports | met | GEST: `library` |
 | 10.3 Region status | met | GEST: `library`; API. Ages and the graph are worked out when asked, as `longrun region-status` does. It says "not built on this machine" where the manifest is another checkout's |

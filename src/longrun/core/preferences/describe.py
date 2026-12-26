@@ -20,7 +20,8 @@ from longrun.core.preferences.floors import (
     MAX_TRAFFIC_TOLERANCE,
     SafetyFloors,
 )
-from longrun.core.preferences.store import STATABLE, STATED_RANGE
+from longrun.core.preferences.store import STATABLE, STATED_RANGE, STATED_SURFACE_WEIGHT
+from longrun.core.preferences.wording import WEIGHT_MEANINGS, WEIGHT_ONLY_ADDS
 
 
 class AxisPart(BaseModel):
@@ -37,11 +38,24 @@ class AxisPart(BaseModel):
     choices: list[str] = Field(default_factory=list)
 
 
+class AxisWeight(AxisPart):
+    """How much an entry counts, for one whose weight something reads (ADR 0132)."""
+
+    part: str | None = "weight"
+    #: What a value named with no weight is given, where nobody has stated one. Only an entry
+    #: whose weight is half of what it says has this, and a panel shows it beside the value.
+    starts: float | None = None
+    #: Values of the entry that nothing weighs.
+    not_for: list[str] = Field(default_factory=list)
+
+
 class Axis(BaseModel):
     key: str
     label: str
     help: str
     parts: list[AxisPart]
+    #: `None` for an entry that takes none: `sun` has its strength in its parts.
+    weight: AxisWeight | None = None
 
 
 class Floor(BaseModel):
@@ -96,7 +110,8 @@ _AXES: dict[str, tuple[str, str, list[AxisPart]]] = {
     ),
     "surface": (
         "Surface",
-        "What you would rather run on.",
+        "What you would rather run on, and how strongly: 1 is the most, 0 not at all, and below "
+        "0 keeps off it. Mixed has no view.",
         [AxisPart(label="prefer", control="choice", choices=["paved", "dirt", "mixed"])],
     ),
     "grade": (
@@ -139,9 +154,26 @@ def describe_axes() -> list[Axis]:
             label=_AXES[key][0],
             help=_AXES[key][1],
             parts=[_ranged(key, part) for part in _AXES[key][2]],
+            weight=_weight_of(key),
         )
         for key in STATABLE
     ]
+
+
+def _weight_of(key: str) -> AxisWeight | None:
+    if key not in WEIGHT_MEANINGS:
+        return None
+    low = 0.0 if key in WEIGHT_ONLY_ADDS else -1.0
+    if key != "surface":
+        return AxisWeight(label="counts", low=low, high=1.0, step=0.1)
+    return AxisWeight(
+        label="how strongly (0 to 1)",
+        low=low,
+        high=1.0,
+        step=0.1,
+        starts=STATED_SURFACE_WEIGHT,
+        not_for=["mixed"],
+    )
 
 
 def _ranged(key: str, part: AxisPart) -> AxisPart:
@@ -180,6 +212,7 @@ def describe_floors(floors: SafetyFloors = DEFAULT_FLOORS) -> list[Floor]:
 __all__ = [
     "Axis",
     "AxisPart",
+    "AxisWeight",
     "Floor",
     "describe_axes",
     "describe_floors",

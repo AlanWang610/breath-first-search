@@ -9,7 +9,7 @@
  */
 import type { Axis, AxisPart, Profile } from "../api";
 
-/** Form fields by part name; a plain value sits under "". Text, so "0." survives typing. */
+/** Form fields by part name; a plain value sits under "", and how much it counts under "weight". Text, so "0." survives typing. */
 export type Draft = Record<string, string | boolean>;
 
 type Entry = Profile[string];
@@ -26,7 +26,43 @@ export function draftOf(axis: Axis, entry: Entry): Draft {
     const value = held(part, entry.value);
     draft[nameOf(part)] = part.control === "toggle" ? Boolean(value) : String(value ?? "");
   }
+  if (axis.weight) draft.weight = String(entry.weight);
   return draft;
+}
+
+/** Whether anything reads this entry's weight with that value: nothing does for "mixed". */
+const weighs = (axis: Axis, value: unknown) =>
+  axis.weight !== null && !axis.weight.not_for.includes(String(value));
+
+/**
+ * Whether to show how much an entry counts: always for a surface, which is only half said
+ * without it, and for the others when asked for, or when it is not what everybody has.
+ */
+export function showsWeight(axis: Axis, entry: Entry, draft: Draft, asked: boolean): boolean {
+  if (axis.weight === null || !weighs(axis, draft[""])) return false;
+  return asked || axis.weight.starts !== null || entry.weight !== 0 || draft.weight !== "0";
+}
+
+/**
+ * The draft with one field set.
+ *
+ * A surface picked where none was stated takes the weight the server would give it, so that
+ * the field says what will be used. The 0.1 it had is that of "mixed".
+ */
+export function withField(
+  axis: Axis,
+  entry: Entry,
+  draft: Draft,
+  name: string,
+  value: string | boolean,
+): Draft {
+  const next = { ...draft, [name]: value };
+  const starts = axis.weight?.starts ?? null;
+  if (starts === null || name !== "" || entry.provenance === "stated") return next;
+  const given = (chosen: unknown) =>
+    String(chosen === entry.value || !weighs(axis, chosen) ? entry.weight : starts);
+  if (draft.weight === given(draft[""])) next.weight = given(value);
+  return next;
 }
 
 /**
@@ -43,33 +79,58 @@ export function rebase(axis: Axis, before: Entry, after: Entry, draft: Draft): D
     const name = nameOf(part);
     out[name] = draft[name] === was[name] ? now[name]! : draft[name]!;
   }
+  if (axis.weight) out.weight = draft.weight === was.weight ? now.weight! : draft.weight!;
   return out;
 }
 
-/** The parts that differ from what is stored, as `PUT /api/profile/{key}` takes them. */
+/** What is typed in a number field, or `null` where it is not a number. */
+function numberIn(typed: string | boolean | undefined): number | null {
+  const value = Number(typed);
+  return String(typed).trim() === "" || !Number.isFinite(value) ? null : value;
+}
+
+/**
+ * What differs from what is stored, as `PUT /api/profile/{key}` takes it. A weight changed
+ * alone has no `value`.
+ */
 export function changeOf(
   axis: Axis,
   entry: Entry,
   draft: Draft,
-): { value: unknown } | { problem: string } | null {
+): { value?: unknown; weight?: number } | { problem: string } | null {
   const parts: Record<string, unknown> = {};
+  const wrong = (typed: unknown) => ({ problem: `${axis.label}: "${String(typed)}" is not a number.` });
   for (const part of axis.parts) {
     const typed = draft[nameOf(part)];
     let value: unknown = typed;
     if (part.control === "number") {
-      value = Number(typed);
-      if (String(typed).trim() === "" || !Number.isFinite(value)) {
-        return { problem: `${axis.label}: "${String(typed)}" is not a number.` };
-      }
+      value = numberIn(typed);
+      if (value === null) return wrong(typed);
     }
     if (value !== held(part, entry.value)) parts[nameOf(part)] = value;
   }
-  if (Object.keys(parts).length === 0) return null;
-  return { value: axis.parts[0]?.part === null ? parts[""] : parts };
+  const change: { value?: unknown; weight?: number } = {};
+  if (Object.keys(parts).length > 0) change.value = axis.parts[0]?.part === null ? parts[""] : parts;
+  if (draft.weight !== undefined && weighs(axis, draft[""])) {
+    const weight = numberIn(draft.weight);
+    if (weight === null) return wrong(draft.weight);
+    // With a new surface its weight goes too, or the server gives it one of its own.
+    if (weight !== entry.weight || ("value" in change && axis.weight?.starts != null)) {
+      change.weight = weight;
+    }
+  }
+  return Object.keys(change).length > 0 ? change : null;
+}
+
+/** A change as what is saved: the value as it is where only the weight was changed. */
+export function statedOf(axis: Axis, entry: Entry, change: { value?: unknown; weight?: number }) {
+  const same = axis.parts[0]?.part === null ? entry.value : {};
+  return { value: "value" in change ? change.value : same, weight: change.weight ?? null };
 }
 
 /**
- * What was changed for one run, as `POST /api/plans` takes it: `{"sun_preference.hot": -1}`.
+ * What was changed for one run, as `POST /api/plans` takes it: `{"sun.hot": -1}`, and
+ * `{"surface.weight": 0.8}` for how much an entry counts.
  *
  * One part at a time where a value has parts, so the rest of it stays the profile's.
  */
@@ -84,8 +145,13 @@ export function overridesOf(
     const [entry, draft] = [profile[axis.key], drafts[axis.key]];
     const change = entry && draft && changeOf(axis, entry, draft);
     if (!change) continue;
-    if ("problem" in change) problems.push(change.problem);
-    else if (axis.parts[0]?.part === null) overrides[axis.key] = change.value;
+    if ("problem" in change) {
+      problems.push(change.problem);
+      continue;
+    }
+    if (change.weight !== undefined) overrides[`${axis.key}.weight`] = change.weight;
+    if (!("value" in change)) continue;
+    if (axis.parts[0]?.part === null) overrides[axis.key] = change.value;
     else {
       for (const [part, value] of Object.entries(change.value as Record<string, unknown>)) {
         overrides[`${axis.key}.${part}`] = value;
@@ -117,7 +183,11 @@ export function differsFromPlan(axes: Axis[], saved: Profile, plan: Profile | nu
   return axes
     .filter((axis) => {
       const [mine, its] = [saved[axis.key], plan[axis.key]];
-      return mine && its && axis.parts.some((p) => held(p, mine.value) !== held(p, its.value));
+      if (!mine || !its) return false;
+      return (
+        axis.parts.some((p) => held(p, mine.value) !== held(p, its.value)) ||
+        (weighs(axis, mine.value) && mine.weight !== its.weight)
+      );
     })
     .map((axis) => axis.label);
 }
