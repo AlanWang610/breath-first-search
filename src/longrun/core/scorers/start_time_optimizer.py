@@ -67,10 +67,10 @@ from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
 from longrun.core.models.request import TimeWindow
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, eta_at
-from longrun.core.scorers._hours import is_open, sun_at
+from longrun.core.scorers._hours import sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.heat import WEATHER, segment_altitude, segment_means, segment_wbgt
-from longrun.core.scorers.services import find_services
+from longrun.core.scorers.services import find_services, open_when
 from longrun.core.scorers.sun import irradiance
 from longrun.core.scorers.transit import (
     ENDPOINT_REACH_M,
@@ -332,7 +332,7 @@ def _evaluate(
     horizons: Any,
     offset: float,
     forecast: Any,
-    water: list[tuple[float, str | None]] | None,
+    water: list[tuple[float, dict[str, Any]]] | None,
 ) -> dict[str, Any]:
     """One row of the table. Everything here is a lookup against work already done."""
     lat, lon = route.points[0].lat, route.points[0].lon
@@ -353,8 +353,8 @@ def _evaluate(
         sun = sun_at(lat, lon, offset)
         open_now = sum(
             1
-            for cum_m, hours in water
-            if is_open(hours, eta_at(route, etas, cum_m), sun) is not False
+            for cum_m, tags in water
+            if open_when(tags, eta_at(route, etas, cum_m), sun) is not False
         )
 
     return {
@@ -436,17 +436,13 @@ def _best(rows: list[dict[str, Any]]) -> dict[str, str]:
     return out
 
 
-def _water_points(route: Route, ctx: ScorerContext) -> list[tuple[float, str | None]] | None:
-    """Water and food points along the route as (distance, opening hours)."""
+def _water_points(route: Route, ctx: ScorerContext) -> list[tuple[float, dict[str, Any]]] | None:
+    """Water and food points along the route as (distance, what its tags say)."""
     try:
         services = find_services(route, ctx)
     except (LayerNotFound, FileNotFoundError):
         return None
-    out: list[tuple[float, str | None]] = []
-    for service in services:
-        hours = service.tags.get("opening_hours")
-        out.append((service.cum_m, None if hours is None else str(hours)))
-    return out
+    return [(service.cum_m, service.tags) for service in services]
 
 
 def _finish_stop(route: Route, ctx: ScorerContext) -> tuple[dict[str, Any] | None, float] | None:

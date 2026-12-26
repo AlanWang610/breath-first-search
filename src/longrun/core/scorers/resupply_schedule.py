@@ -23,6 +23,10 @@ soft threshold, halved at the 30 °C hard floor, linear between. Stated rather t
 so that when it is wrong it is wrong somewhere legible. Each gap is scaled by the heat met
 **during that gap** (ADR 0074): a hot last hour does not make a cool first one drier.
 
+**A tap says its season too.** One that is on in `spring;summer;autumn` is shut in January, and
+one that says only that it is seasonal is shut from November to March. A private one is not a
+service at all (`services.category_of`).
+
 A gap past its limit says where the nearest open place *off* the line is (ADR 0137). `off_the_line`
 finds it, and is what the planner chooses from when it tries a way past water.
 """
@@ -48,7 +52,7 @@ from longrun.core.models.profile import Provenance
 from longrun.core.models.waypoint import PlanWaypoint, WaypointKind
 from longrun.core.preferences.floors import WBGT_HARD_C
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
-from longrun.core.scorers._hours import is_open, sun_at
+from longrun.core.scorers._hours import sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import NODES_LAYER
 from longrun.core.scorers.heat import WBGT_SOFT_C
@@ -57,6 +61,8 @@ from longrun.core.scorers.services import (
     MEDICAL_REACH_M,
     Service,
     find_services,
+    for_customers,
+    open_when,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -192,7 +198,8 @@ def off_the_line(
     within_m: float = LOOK_M,
 ) -> list[Service]:
     """Places of a kind too far off a stretch of the line to count as on it, the nearest first,
-    and open when the run comes by or not said to be shut (scope 8.1 step 6; ADR 0137)."""
+    and open when the run comes by or not said to be shut (scope 8.1 step 6; ADR 0137). None that
+    is for customers: that is counted where the run goes by it, and is no reason to go there."""
     sun = _sun(route, etas, ctx)
     found = find_services(route, ctx, buffer_m=within_m, categories=(category,), ground=ground)
     return sorted(
@@ -200,8 +207,9 @@ def off_the_line(
             each
             for each in found
             if each.offset_m > DEFAULT_BUFFER_M
-            and is_open(
-                each.tags.get("opening_hours"),
+            and not for_customers(each.tags)
+            and open_when(
+                each.tags,
                 etas[0] + timedelta(minutes=_minutes_at(route, etas, each.cum_m)),
                 sun,
             )
@@ -236,7 +244,7 @@ def resupply_schedule(
         category, cum_m = service.category, service.cum_m
         minutes = _minutes_at(route, etas, cum_m)
         arrival = etas[0] + timedelta(minutes=minutes)
-        state = is_open(service.tags.get("opening_hours"), arrival, sun)
+        state = open_when(service.tags, arrival, sun)
         if state is None:
             unknown_hours += 1
         if state is not False:
@@ -253,7 +261,8 @@ def resupply_schedule(
                     scorer=name,
                     offset_m=round(service.offset_m, 1),
                     eta=arrival,
-                    detail="open at arrival" if state else "hours not recorded; may be shut",
+                    detail=("open at arrival" if state else "hours not recorded; may be shut")
+                    + ("; for customers" if for_customers(service.tags) else ""),
                 )
             )
 
@@ -544,7 +553,6 @@ __all__ = [
     "Limits",
     "heat_scaled",
     "hottest",
-    "is_open",
     "judged",
     "limits_of",
     "name",

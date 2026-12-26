@@ -59,12 +59,14 @@ from longrun.core.scorers._common import (
     route_frame,
     tagged_rows,
 )
+from longrun.core.scorers._hours import is_open
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import NODES_LAYER
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.features import FeatureKind, FeatureSet
+    from longrun.core.scorers._hours import SunOn
 
 name = "services_along"
 
@@ -97,6 +99,24 @@ DRINKABLE_IF_TAGGED = frozenset({"fountain", "water_tap"})
 
 #: Tags by which OSM says a source is or is not for drinking.
 DRINKABLE_TAGS = ("drinking_water", "drinkable")
+
+#: What OSM's `access` says of a tap or a toilet that a runner going by may not use.
+NOT_FOR_RUNNERS = frozenset(
+    "private no permit residents employees staff guests members students passengers key".split()
+)
+
+#: The months of each season, as OSM's `seasonal` names them.
+SEASONS = {
+    "winter": (12, 1, 2),
+    "spring": (3, 4, 5),
+    "summer": (6, 7, 8),
+    "autumn": (9, 10, 11),
+    "fall": (9, 10, 11),
+}
+
+#: When a place that says it is seasonal, and not which season, is taken to be shut: the months
+#: in which a pipe out of doors is drained.
+DRAINED = (11, 12, 1, 2, 3)
 
 #: Scope 7.5's `buffer_m`. 200 m off the line is a 400 m round trip: a detour a runner
 #: will take for water and would not take for a view.
@@ -168,7 +188,8 @@ def category_of(tags: dict[str, Any]) -> WaypointKind | None:
 
     None too for a water source nobody may drink from, a fountain nobody says is for
     drinking, a clinic or hospital that does not say it takes emergencies, and a place whose own
-    name says it is closed.
+    name says it is closed. And for a tap, a toilet or a shop that is private, broken or gone:
+    a runner told to carry less for one goes without (ADR 0137).
     """
     if SAYS_SHUT.search(str(tags.get("name", "") or "")):
         return None
@@ -182,8 +203,44 @@ def category_of(tags: dict[str, Any]) -> WaypointKind | None:
             return None
         if category == "medical" and not _takes_walk_ins(matched, tags):
             return None
+        if category in RESUPPLY_CATEGORIES and not _to_be_used(tags):
+            return None
         return category
     return None
+
+
+def _said(tags: dict[str, Any], key: str) -> set[str]:
+    """The values of a tag, of which OSM allows several: `spring;summer;autumn`."""
+    words = str(tags.get(key, "") or "").lower().split(";")
+    return {word.strip() for word in words} - {"", "nan"}
+
+
+def _to_be_used(tags: dict[str, Any]) -> bool:
+    access = _said(tags, "access")
+    if access and access <= NOT_FOR_RUNNERS:
+        return False
+    return "yes" not in _said(tags, "disused") and not (
+        {"broken", "closed", "out_of_order"} & _said(tags, "operational_status")
+    )
+
+
+def for_customers(tags: dict[str, Any]) -> bool:
+    """Whether a place is for those who buy something there."""
+    return _said(tags, "access") == {"customers"}
+
+
+def open_when(tags: dict[str, Any], when: datetime, sun: SunOn | None = None) -> bool | None:
+    """Whether a place is open, by its season and by its hours. As `is_open`: `None` where what
+    it says is not understood."""
+    season = _said(tags, "seasonal") - {"no"}
+    if season and season <= SEASONS.keys():
+        if not any(when.month in SEASONS[each] for each in season):
+            return False
+    elif season == {"yes"} and when.month in DRAINED:
+        return False
+    hours = tags.get("opening_hours")
+    state = is_open(None if hours is None else str(hours), when, sun)
+    return None if state and season - SEASONS.keys() - {"yes"} else state
 
 
 def _drinkable(kind: str, tags: dict[str, Any]) -> bool:

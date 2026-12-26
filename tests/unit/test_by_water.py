@@ -70,14 +70,17 @@ def straight(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("longrun.core.routing.cached.CachedRouter", lambda inner, *_, **__: inner)
 
 
-def _places(root: Path, *places: tuple[str, float, float, str | None]) -> None:
-    """`(kind, metres along the street, metres off it, opening hours)`."""
+def _places(
+    root: Path, *places: tuple[str, float, float, str | None], **tags: list[str | None]
+) -> None:
+    """`(kind, metres along the street, metres off it, opening hours)`, and more tags by name."""
     rows = [*places]
     if not any(kind == "toilets" for kind, *_ in places):
         # On the street itself, so that what is looked for is water and nothing else.
         rows += [("toilets", m, 0.0, None) for m in range(3_000, LONG_M, 3_000)]
     gpd.GeoDataFrame(
-        {"kind": [r[0] for r in rows], "opening_hours": [r[3] for r in rows]},
+        {"kind": [r[0] for r in rows], "opening_hours": [r[3] for r in rows]}
+        | {key: [*said, *[None] * (len(rows) - len(said))] for key, said in tags.items()},
         geometry=[Point(LON0 + r[2] * EAST, LAT0 + r[1] * NORTH) for r in rows],
         crs="EPSG:4326",
     ).to_file(root / "amenities.gpkg", driver="GPKG")
@@ -186,6 +189,27 @@ def test_water_that_is_shut_when_the_run_gets_there_is_not_gone_by(tmp_path: Pat
         ("drinking_water", 10_000, 500, "Mo-Su 06:00-20:00"),
     )
     plan, _ = _repair(tmp_path)
+    assert _off(plan, 10_000, 500) < 5 and _off(plan, 13_000, 300) > 250
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        {"access": "private"},
+        {"access": "no"},
+        {"access": "customers"},
+        {"seasonal": "spring;summer;autumn"},
+        {"seasonal": "yes"},
+        {"operational_status": "broken"},
+    ],
+)
+def test_nobody_is_sent_to_water_they_may_not_use(tmp_path: Path, tags: dict[str, str]) -> None:
+    """In Boston a run was taken 208 m off its line to a tap marked private, and told to carry
+    less for it. The run here is in January."""
+    near = ("drinking_water", 13_000, 300, None)
+    further = ("drinking_water", 10_000, 500, None)
+    _places(tmp_path, near, further, **{key: [said] for key, said in tags.items()})
+    plan, _ = _repair(tmp_path, "--date", "2026-01-15")
     assert _off(plan, 10_000, 500) < 5 and _off(plan, 13_000, 300) > 250
 
 

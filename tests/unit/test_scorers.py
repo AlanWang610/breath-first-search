@@ -1599,3 +1599,32 @@ def test_worst_orders_hard_safety_flags_first(
     for result in results:
         ordered = result.worst(10)
         assert [f.kind for f in ordered] == sorted([f.kind for f in ordered], key=lambda k: -int(k))
+
+
+def test_a_tap_that_is_private_broken_or_gone_is_no_service() -> None:
+    from longrun.core.scorers.services import category_of
+
+    def tap(**tags: str) -> str | None:
+        return category_of({"kind": "drinking_water", **tags})
+
+    assert tap() == tap(access="yes") == tap(access="customers") == "water"
+    # Of several values one that lets a runner in is enough.
+    assert tap(access="private;yes") == tap(access="unknown") == "water"
+    for said in ("private", "no", "Permit", "residents;guests"):
+        assert tap(access=said) is None
+    assert tap(disused="yes") is None and tap(operational_status="broken") is None
+    # An emergency room behind a gate still takes who is hurt.
+    assert category_of({"kind": "emergency_department", "access": "private"}) == "medical"
+
+
+def test_a_tap_is_shut_out_of_its_season() -> None:
+    from longrun.core.scorers.services import open_when
+
+    january, july, october = (datetime(2027, month, 10, 9) for month in (1, 7, 10))
+    warm = {"seasonal": "spring;summer;autumn"}
+    assert [open_when(warm, at) for at in (january, july, october)] == [False, True, True]
+    assert [open_when({"seasonal": "yes"}, at) for at in (january, july)] == [False, True]
+    assert open_when({"seasonal": "no"}, january) is True
+    # Not understood is unknown, and never makes a shut one open.
+    assert open_when({"seasonal": "wet_season"}, january) is None
+    assert open_when({"seasonal": "x", "opening_hours": "18:00-20:00"}, january) is False
