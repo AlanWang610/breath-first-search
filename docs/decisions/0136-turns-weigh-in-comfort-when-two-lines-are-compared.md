@@ -56,7 +56,12 @@ MCP answer and the page. A model that writes the trade-off sentence is told the 
 * A shorter way with three turns more is no longer taken for its length alone: something is against it.
 * The ten recorded plans are the same.
 
-LIVE
+Five live plans of 10 to 17 km, one each in Kansas City, San Francisco, Portland, Boston and Phoenix, were
+drawn with the old rule and the new on one forecast. Each is the same line: a safety flag or a larger
+comfort difference decided first. In Kansas City, San Francisco and Phoenix ways of 3 to 10 turns more were
+passed over, before without a word of them, and now with it. In Portland `longrun edit alternatives` had two
+ways of the same length at the same +0.03 in comfort, and now tells them apart: one has four turns more and
+the other three.
 
 ## What was not done
 
