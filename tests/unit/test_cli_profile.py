@@ -126,6 +126,10 @@ def test_a_weight_nothing_would_read_is_refused_and_show_says_what_the_others_do
     assert "no flag" in _longrun(
         "profile", "set", "detour_tolerance_pct", "5", "--weight", "1", code=2
     )
+    # As `--set grade.weight=0.5` has it for one run. It was "should be 'paved', 'dirt' or 'mixed'".
+    assert "2, weight +0.5" in _longrun("profile", "set", "stops_tolerance.weight", "0.5")
+    assert "hills 0, weight +0.5" in _longrun("profile", "set", "grade.weight", "0.5")
+    assert "no weight" in _longrun("profile", "set", "sun.weight", "0.5", code=2)
     refused = _longrun("profile", "set", "water_gap_max_min", "60", "--weight", "-0.5", code=2)
     assert "never for less" in refused
     _longrun("profile", "set", "water_gap_max_min", "60", "--weight", "0.5")

@@ -27,7 +27,13 @@ from longrun.core.models.verification import VerifyReport
 from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short, tries, why_stopped
 from longrun.core.plan.lengths import a_way_round_clears
 from longrun.core.plan.unverified import unverified_in
-from longrun.core.plan.warnings import closed_first, in_the_summary, kept_line, offenders_said
+from longrun.core.plan.warnings import (
+    closed_first,
+    in_the_summary,
+    kept_line,
+    offenders_said,
+    sun_unread,
+)
 from longrun.core.plan.weighting import weights_said
 from longrun.core.verify.checks import gap_indices
 
@@ -1139,24 +1145,10 @@ def _sun_heat_section(plan: Plan) -> list[str]:
 
 
 def _sun_weighed(plan: Plan) -> str:
-    """What the runner's own weight for sun was held against: where a temperature was read, since
-    it is one weight when cool and another when hot."""
+    """What the runner's own weight for sun was held against, and where it could not be."""
     said = "your profile gives sun a weight, and that is what any sun flag uses."
-    result = plan.result("sun_exposure")
-    unread = [] if result is None else result.unread_m.get("cloud_cover", [])
-    missed_m = sum(end - start for start, end in unread)
-    if missed_m <= 0:
-        return said
-    if missed_m >= plan.route.length_m - 1.0:
-        return (
-            "your profile gives sun a weight, and it was applied to none of this run: it goes by "
-            "the temperature, and there is no forecast of that yet."
-        )
-    return (
-        f"{said} It was not applied to {missed_m / 1000:.1f} of the "
-        f"{plan.route.length_m / 1000:.1f} km: it goes by the temperature, and there is no "
-        "forecast of that there yet."
-    )
+    missed = sun_unread(plan.results, plan.segments)
+    return " ".join([said, *missed])
 
 
 def _air_quality_lines(plan: Plan) -> list[str]:

@@ -106,7 +106,7 @@ def undo(
 
 @profile_app.command("set", context_settings=_SIGNED)
 def set_command(
-    key: str = typer.Argument(..., help="An entry, or a part of one: surface, sun.hot."),
+    key: str = typer.Argument(..., help="An entry, or a part: surface, sun.hot, surface.weight."),
     value: str = typer.Argument(..., help="Its value: dirt, 3, true, -0.5."),
     weight: float | None = typer.Option(
         None,
@@ -117,11 +117,17 @@ def set_command(
     profile_path: Path | None = _PROFILE,
 ) -> None:
     """State one preference."""
-    from longrun.core.preferences.store import load_profile, state_entry
+    from longrun.core.preferences.store import load_profile, state_entry, state_overrides
 
     axis, _, part = key.partition(".")
     parsed: Any = yaml.safe_load(value)
     with _refusals():
+        if part == "weight":  # as `--set surface.weight=0.8` has it for one run
+            if weight is not None:
+                raise typer.BadParameter("give the weight once", param_hint="--weight")
+            stated, _kept = state_overrides(load_profile(profile_path), {key: parsed}, on=_today())
+            _save(stated, axis, profile_path)
+            return
         stated = state_entry(
             load_profile(profile_path),
             axis,

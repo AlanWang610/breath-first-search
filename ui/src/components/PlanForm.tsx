@@ -9,7 +9,7 @@
 import { useState } from "react";
 import type { AxisTable, Profile } from "../api";
 import { overridesOf } from "../lib/profile";
-import { today, type RequestForm } from "../lib/request";
+import { startWithNone, today, type RequestForm } from "../lib/request";
 import { effectiveChoice, vectorOptions, type VectorChoice } from "../lib/vector";
 import { RunPreferences, type Drafts } from "./RunPreferences";
 
@@ -109,7 +109,7 @@ export function PlanForm({
           <label>
             Start{" "}
             <input type="time" value={fields.startTime} onChange={(e) => set("startTime", e.target.value)} />
-            <span className="muted small">Empty: when you usually start, or 07:00.</span>
+            <span className="muted small">{startWithNone(profile?.pacing?.value)}</span>
           </label>
         ) : (
           <div className="pair">

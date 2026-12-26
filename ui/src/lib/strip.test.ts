@@ -9,7 +9,7 @@ import PASSED_OVER from "./fixtures/passed-over.json";
 import { selectionAfter } from "../components/EditPanel";
 import { askedOptions, compareTiers, deltaText, headline, kmText, passedOver, signed } from "./alternatives";
 import { countPlaces, hostilityColour, overlayColours, placeText, sunColour, UNKNOWN_COLOUR } from "./layers";
-import { refusalText, requestBody, today, type RequestForm } from "./request";
+import { refusalText, requestBody, startWithNone, today, type RequestForm } from "./request";
 import { currentRow, limitsBroken, noSweepReason, outcomes, startRows, winner } from "./sweep";
 import {
   distanceTicks,
@@ -446,6 +446,13 @@ describe("the plan form's request", () => {
     expect(requestBody(blank)).not.toHaveProperty("overrides");
     const overrides = { "sun.hot": -1 };
     expect(requestBody({ ...blank, overrides }).overrides).toEqual(overrides);
+  });
+
+  it("says which hour a start left empty is", () => {
+    expect(startWithNone({ habits: { typical_start: "06:10" } })).toBe("Empty: 06:10, when you usually start.");
+    for (const none of [undefined, {}, { habits: { typical_start: null } }]) {
+      expect(startWithNone(none)).toBe("Empty: 07:00.");
+    }
   });
 
   it("opens on the runner's own date", () => {

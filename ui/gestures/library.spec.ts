@@ -135,6 +135,43 @@ test("saving one preference leaves what is typed in another", async ({ app }) =>
   await expect(row("Sun").getByRole("button", { name: "Save as stated" })).toBeVisible();
 });
 
+test("how strongly a surface is wanted, and what else counts for more, are saved", async ({ app }) => {
+  await app.open();
+  const row = (name: string) => app.page.getByRole("form", { name, exact: true });
+  const saved = async (key: string) =>
+    ((await profile(app)) as unknown as Record<string, { value: unknown; weight: number }>)[key]!;
+  const surface = row("Surface");
+  const strength = surface.getByLabel("how strongly (0 to 1)");
+
+  await expect(strength).toHaveCount(0); // "mixed" has no view
+  await surface.getByLabel("prefer").selectOption("dirt");
+  await expect(strength).toHaveValue("0.5");
+  await strength.fill("0.8");
+  await surface.getByRole("button", { name: "Save as stated" }).click();
+  await expect(surface.locator(".prov")).toHaveText("stated");
+  expect(await saved("surface")).toMatchObject({ value: "dirt", weight: 0.8 });
+
+  const stops = row("Stops");
+  await expect(stops.getByLabel("counts")).toHaveCount(0);
+  const panel = app.page.locator("section.preferences");
+  await panel.getByLabel("Set how much each one counts").check();
+  await expect(row("Sun").getByLabel("counts")).toHaveCount(0); // it takes none
+  await stops.getByLabel("counts").fill("-1");
+  await stops.getByRole("button", { name: "Save as stated" }).click();
+  await expect(stops.locator(".prov")).toHaveText("stated");
+  expect(await saved("stops_tolerance")).toMatchObject({ weight: -1 });
+
+  await row("Water").getByLabel("counts").fill("-1");
+  await row("Water").getByRole("button", { name: "Save as stated" }).click();
+  await expect(row("Water").getByRole("alert")).toContainText("never for less");
+
+  // Shut again, it still shows the one that is not the usual.
+  await panel.getByLabel("Set how much each one counts").uncheck();
+  await expect(stops.getByLabel("counts")).toHaveValue("-1");
+  await expect(panel.getByText("1 counts double")).toBeVisible();
+  await expect(row("Darkness").getByLabel("counts")).toHaveCount(0);
+});
+
 test("an edit leaves a version, and the two are compared on the page", async ({ app }) => {
   await app.open();
   const open = app.page.locator(".open-plan");

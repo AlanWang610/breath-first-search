@@ -86,6 +86,7 @@ def explicit_warnings(
         *private_ends(results, segments),
         *heat_unread(results, segments),
         *past_the_floors(results, segments),
+        *sun_unread(results, segments),
         *_said_to_be_shut(results),
         *_dry(results),
         *_old(results),
@@ -665,6 +666,25 @@ def heat_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) ->
     ]
 
 
+def sun_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
+    """What to say where the runner has a weight for sun and nobody could apply it: it is one
+    weight when cool and another when hot, and no temperature was read there."""
+    sun = next((r for r in results if r.name == "sun_exposure"), None)
+    unread_m = sum(end - start for start, end in sun.unread_m.get("cloud_cover", [])) if sun else 0
+    if unread_m <= 0:
+        return []
+    total_m = sum(s.length_m for s in segments)
+    where = (
+        "any of this run"
+        if unread_m >= total_m - 1.0
+        else f"{unread_m / 1000:.1f} of the {total_m / 1000:.1f} km"
+    )
+    return [
+        f"Your preference for sun or shade was not applied to {where}: it goes by the "
+        "temperature, and none was read there."
+    ]
+
+
 def past_the_floors(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
     """Roads and heat past a safety floor (scope 6.3), which no check of the ten fails for.
 
@@ -1043,6 +1063,7 @@ __all__ = [
     "runner_must_know",
     "said_of_the_start",
     "still_told",
+    "sun_unread",
     "told_apart",
     "with_failed_checks",
 ]

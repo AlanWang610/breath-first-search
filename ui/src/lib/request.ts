@@ -53,6 +53,13 @@ export function today(now = new Date()): string {
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
 }
 
+/** When a run starts that was given no hour, as the server has it (`start_or_usual`). */
+export function startWithNone(pacing: unknown): string {
+  const usual = (pacing as { habits?: { typical_start?: string | null } } | undefined)?.habits
+    ?.typical_start;
+  return usual ? `Empty: ${usual}, when you usually start.` : "Empty: 07:00.";
+}
+
 /** One entry per line: a coordinate has a comma in it, and so do some place names. */
 export function lines(text: string): string[] {
   return text

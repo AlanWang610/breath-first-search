@@ -12,7 +12,16 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Axis, AxisPart, AxisTable, Plan, Profile } from "../api";
-import { changeOf, differsFromPlan, draftOf, rebase, type Draft } from "../lib/profile";
+import {
+  changeOf,
+  differsFromPlan,
+  draftOf,
+  rebase,
+  showsWeight,
+  statedOf,
+  withField,
+  type Draft,
+} from "../lib/profile";
 import { inferredText } from "../lib/feedback";
 import { drawnWithLine } from "../lib/vector";
 
@@ -27,6 +36,7 @@ interface Props {
 
 export function PreferencePanel({ profile, plan, busy, onProfile, onApply }: Props) {
   const [table, setTable] = useState<AxisTable | null>(null);
+  const [counts, setCounts] = useState(false);
   useEffect(() => {
     api
       .axes()
@@ -38,8 +48,15 @@ export function PreferencePanel({ profile, plan, busy, onProfile, onApply }: Pro
   return (
     <section className="panel preferences">
       <h2>Preferences</h2>
+      <CountsToggle axes={table.axes} profile={profile} on={counts} onChange={setCounts} />
       {table.axes.map((axis) => (
-        <AxisRow key={axis.key} axis={axis} entry={profile[axis.key]!} onProfile={onProfile} />
+        <AxisRow
+          key={axis.key}
+          axis={axis}
+          entry={profile[axis.key]!}
+          counts={counts}
+          onProfile={onProfile}
+        />
       ))}
       {/* Measured or fitted, so there is nothing to type; a runner still gets to see them. */}
       {(["pacing", "routing"] as const).map((key) =>
@@ -75,6 +92,36 @@ export function PreferencePanel({ profile, plan, busy, onProfile, onApply }: Pro
         ))}
       </ul>
     </section>
+  );
+}
+
+/** What asks for how much each entry counts, and says what the numbers do (ADR 0132). */
+export function CountsToggle({
+  axes,
+  profile,
+  on,
+  onChange,
+}: {
+  axes: Axis[];
+  profile: Profile;
+  on: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  // One that is not the usual is shown unasked, and its number needs the same words.
+  const shown = axes.some((axis) => axis.weight?.starts === null && profile[axis.key]?.weight);
+  return (
+    <>
+      <label className="toggle small">
+        <input type="checkbox" checked={on} onChange={(event) => onChange(event.target.checked)} />
+        Set how much each one counts
+      </label>
+      {(on || shown) && (
+        <p className="muted small">
+          When two ways are compared: 0 is the usual, 1 counts double, -1 not at all. Water never
+          counts for less than usual.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -119,10 +166,12 @@ function Inferred({
 function AxisRow({
   axis,
   entry,
+  counts,
   onProfile,
 }: {
   axis: Axis;
   entry: Profile[string];
+  counts: boolean;
   onProfile: (profile: Profile) => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(axis, entry));
@@ -145,7 +194,8 @@ function AxisRow({
     setSaid(null);
     setNote(null);
     try {
-      const saved = await api.state(axis.key, change.value);
+      const { value, weight } = statedOf(axis, entry, change);
+      const saved = await api.state(axis.key, value, weight);
       onProfile(saved.profile);
       setNote(saved.notes[0] ?? null);
     } catch (e) {
@@ -168,17 +218,16 @@ function AxisRow({
         <Provenance of={entry.provenance} />
       </div>
       <div className="axis-parts">
-        {axis.parts.map((part) => (
-          <Control
-            key={part.part ?? ""}
-            part={part}
-            value={draft[part.part ?? ""]!}
-            onChange={(value) => {
-              setSaid(null);
-              setDraft((now) => ({ ...now, [part.part ?? ""]: value }));
-            }}
-          />
-        ))}
+        <Controls
+          axis={axis}
+          entry={entry}
+          draft={draft}
+          counts={counts}
+          onDraft={(next) => {
+            setSaid(null);
+            setDraft(next);
+          }}
+        />
       </div>
       {change && (
         <div className="row">
@@ -206,7 +255,35 @@ function AxisRow({
   );
 }
 
-export function Control({
+/** The fields of one entry, and how much it counts where that is to be shown. */
+export function Controls({
+  axis,
+  entry,
+  draft,
+  counts,
+  onDraft,
+}: {
+  axis: Axis;
+  entry: Profile[string];
+  draft: Draft;
+  counts: boolean;
+  onDraft: (draft: Draft) => void;
+}) {
+  const weight = showsWeight(axis, entry, draft, counts) ? axis.weight : null;
+  return [...axis.parts, ...(weight ? [weight] : [])].map((part) => {
+    const name = part.part ?? "";
+    return (
+      <Control
+        key={name}
+        part={part}
+        value={draft[name]!}
+        onChange={(value) => onDraft(withField(axis, entry, draft, name, value))}
+      />
+    );
+  });
+}
+
+function Control({
   part,
   value,
   onChange,

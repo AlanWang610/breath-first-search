@@ -180,6 +180,36 @@ def test_every_stated_axis_is_described_and_every_floor_is_listed(client: Any) -
         assert set(parts) == (set(value) if isinstance(value, dict) else {None})
 
 
+def test_a_panel_offers_a_weight_only_where_one_is_read_and_what_it_offers_is_taken(
+    client: Any, profile: Path
+) -> None:
+    from longrun.core.preferences.wording import NO_WEIGHT
+
+    axes = {axis["key"]: axis for axis in client.get("/api/profile/axes").json()["axes"]}
+    assert {key for key, axis in axes.items() if axis["weight"] is None} == set(NO_WEIGHT)
+    held = client.get("/api/profile").json()
+    for key, axis in axes.items():
+        if axis["weight"] is None:
+            continue
+        # Changed alone, it goes with the value as it is: `{}` for one that has parts.
+        same = held[key]["value"]
+        same = {} if isinstance(same, dict) else same
+        low, high = axis["weight"]["low"], axis["weight"]["high"]
+        for weight, status in ((high, 200), (low, 200), (low - 0.5, 422)):
+            said = client.put(f"/api/profile/{key}", json={"value": same, "weight": weight})
+            assert said.status_code == status, (key, weight, said.text)
+        assert (said := client.get("/api/profile").json()[key])["weight"] == low
+        assert said["value"] == held[key]["value"]
+
+
+def test_the_weight_a_panel_starts_a_surface_at_is_the_one_it_would_be_given(
+    client: Any, profile: Path
+) -> None:
+    axes = {axis["key"]: axis for axis in client.get("/api/profile/axes").json()["axes"]}
+    saved = client.put("/api/profile/surface", json={"value": "dirt"}).json()["surface"]
+    assert saved["weight"] == axes["surface"]["weight"]["starts"]
+
+
 def test_the_panel_lists_the_floors_the_runner_raised(client: Any, profile: Path) -> None:
     from longrun.core.preferences.standing import FLOORS_FILE
 
@@ -629,6 +659,51 @@ def test_keep_that_is_saved_from_the_page_the_shell_and_a_chat_client(
     assert (load_profile().sun.value.hot, load_profile().traffic_tolerance.value) == (-1.0, 2)
     assert "saved traffic_tolerance" in run(cli, ["chat", str(path), "keep that", "--save"]).output
     assert load_profile().traffic_tolerance.value == traffic["value"] == 3
+
+
+def test_a_weight_given_for_one_run_is_kept_from_every_surface(
+    client: Any, tools: dict[str, Any], path: Path, profile: Path
+) -> None:
+    """`surface.weight` was "surface takes 'paved', 'dirt' or 'mixed'" to whoever kept it."""
+    plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    given = {"surface": "dirt", "surface.weight": 0.8, "stops_tolerance.weight": 1}
+    given["grade.weight"] = -0.5
+    request = plan.request.model_copy(update={"overrides": given})
+    path.write_text(
+        plan.model_copy(update={"request": request}).model_dump_json(), encoding="utf-8"
+    )
+    before, shipped = profile.read_bytes(), load_profile()
+
+    def held() -> list[tuple[Any, float]]:
+        now = load_profile()
+        entries = (now.surface, now.stops_tolerance, now.grade)
+        return [(entry.value, entry.weight) for entry in entries]
+
+    kept = [("dirt", 0.8), (shipped.stops_tolerance.value, 1.0), (shipped.grade.value, -0.5)]
+
+    page = client.post("/api/plans/p1/messages", json={"text": "keep that"}).json()["proposals"]
+    assert {p["key"]: p["weight"] for p in page} == {
+        "grade": -0.5,
+        "stops_tolerance": 1.0,
+        "surface": 0.8,
+    }
+    assert profile.read_bytes() == before
+    for each in page:  # what its button sends
+        said = {"value": each["value"], "weight": each["weight"]}
+        assert client.put(f"/api/profile/{each['key']}", json=said).status_code == 200
+    assert held() == kept
+
+    profile.write_bytes(before)
+    changes = tools["profile_keep"](str(path))["changes"]
+    assert any("dirt, weight +0.8" in change["now"] for change in changes)
+    assert profile.read_bytes() == before
+    assert tools["profile_keep"](str(path), confirmed=True)["saved"] is True
+    assert held() == kept
+
+    profile.write_bytes(before)
+    said = CliRunner().invoke(cli, ["profile", "keep", str(path)])
+    assert said.exit_code == 0, said.output
+    assert held() == kept
 
 
 def test_versions_prints_paths_that_diff_takes(path: Path) -> None:

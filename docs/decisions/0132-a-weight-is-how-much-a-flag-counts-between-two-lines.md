@@ -59,6 +59,12 @@ on the sheet. A changed weight makes the scorer due again in a refresh, as a cha
 What the sheet says of a line is what was measured: severities and counts are not multiplied in it.
 `longrun profile show`, and the `profile` tool, say what the weight of each entry does.
 
+**On the page** (2026-12-26, first coverage round) a surface has "how strongly" beside it, since "dirt" is
+half said without it, and not for "mixed", which nothing weighs. The other seven are behind one box, "Set how
+much each one counts": few runners want them, and seven more numbers in the list would hide the values. One
+that is not 0 is shown with the box shut, or a weight set from a shell would be used and not seen. The three
+that take none have no field. For one run it is `<entry>.weight`, as `--set` has it.
+
 ## What would make us revisit it
 
 A fit of position or profile weights to a runner's own answers. `longrun tune` fits the router's six
