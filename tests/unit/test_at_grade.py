@@ -182,14 +182,26 @@ def test_a_yard_is_one_place_and_a_rail_bridge_is_none(ctx: Any, drawn: bool, fo
     assert [f.reason_code for f in result.flags].count("rail_at_grade") == found
 
 
-def test_a_route_with_one_unknown_way_is_not_a_drawn_one() -> None:
+def test_only_where_a_way_is_unknown_can_nobody_say() -> None:
+    """One bare point used to answer for the whole line: a stretch put in at km 49 of a run made
+    the freeway it passes under at km 18 a hard crossing (results/175)."""
     route = _east(drawn=True)
-    points = [*route.points[:-1], route.points[-1].model_copy(update={"way_id": None})]
     road = _road(410, node_on_line=False)["geometry"]
     at = (-94.5 + 410 * M_LON, LAT)
     assert RouteFrame(route).meets_at_a_node(road, *at) is False
-    mixed = RouteFrame(route.model_copy(update={"points": points}))
-    assert mixed.meets_at_a_node(road, *at) is None
+
+    def without(index: int) -> RouteFrame:
+        points = list(route.points)
+        points[index] = points[index].model_copy(update={"way_id": None})
+        return RouteFrame(route.model_copy(update={"points": points}))
+
+    # The road is over the edge that leaves the point at 400 m.
+    assert without(8).meets_at_a_node(road, *at) is None
+    for elsewhere in (7, 9, 0):
+        assert without(elsewhere).meets_at_a_node(road, *at) is False
+    corner = (-94.5 + 400 * M_LON, LAT)
+    assert without(7).meets_at_a_node(road, *corner) is None, "it ends at that corner"
+    assert RouteFrame(_east(drawn=False)).meets_at_a_node(road, *at) is None
 
 
 TUNNEL = {"railway": "subway", "tunnel": "yes", "layer": "-1"}
