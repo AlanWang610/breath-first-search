@@ -145,7 +145,7 @@ refresh the scope sets.
 | Overture buildings, quarterly | met | all six regions, release of 16 December |
 | Places, weekly | met | all six, 32 thousand, the same release |
 | PAD-US, NHD, TIGER, yearly | met | 42 thousand, 113 thousand and 395 rows in the six regions |
-| GTFS, weekly | met | the Ozarks have none to load. Every feed of the Mobility Database whose box meets a region was looked at on 25 December; each spec lists what it leaves out, and why (ADR 0122). Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
+| GTFS, weekly | met | the Ozarks have none to load. Every feed of the Mobility Database whose box meets a region was looked at on 25 December; each spec lists the active ones with a stop in its box that it leaves out, and why (ADR 0122). Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
 | DEM, canopy | met | staged by region (ADR 0089); LIVE: gain on every sheet, canopy checked |
 | Sky view factor tiles | changed | ADR 0005; kept as skylines per point |
 | Weather, air, closures cache | met | forecasts, AirNow and closures in SF's manifest: 173 calls |
