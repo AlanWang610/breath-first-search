@@ -246,7 +246,8 @@ def test_a_plan_says_once_what_became_of_every_name() -> None:
         (
             SOURCE,
             True,
-            "'Union Station' is Union Station, KC, chosen from 2 matches; 'Elm Park' is Elm Park, KC",
+            "'Union Station' is Union Station, KC, chosen from 2 matches; "
+            "'Elm Park' is Elm Park, KC",
         ),
         (SOURCE, False, "'The Pit' could not be looked up: Timeout; no match for 'Nowhere'"),
     ]
