@@ -237,7 +237,12 @@ export interface Plan {
     loop?: boolean;
     start_window?: { earliest: string; latest: string } | null;
     /** Local times with no zone, on the day they are about. */
-    time_constraints?: { arrive_by?: string | null; earliest_start?: string | null };
+    time_constraints?: {
+      arrive_by?: string | null;
+      earliest_start?: string | null;
+      /** ISO 8601, as `PT5H45M`. */
+      total_budget?: string | null;
+    };
     /** What the person asked for on the map, drawn back on it until a re-route obeys it. */
     via?: { lat: number; lon: number }[];
     avoid_polygons?: { type: "Feature"; geometry: unknown }[];

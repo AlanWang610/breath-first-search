@@ -163,9 +163,10 @@ def _resupply_lines(result: ScorerResult) -> list[str]:
             out.append(f"Longest without {what}: {gap:.0f} min.")
     carry, holds = route.get("suggested_carry_ml"), route.get("carry_capacity_ml")
     if isinstance(carry, int | float):
+        held = isinstance(holds, int | float)
         out.append(
             f"The driest stretch takes about {carry:.0f} ml"
-            + (f"; you carry {holds:.0f} ml." if isinstance(holds, int | float) else ".")
+            + (f"; the profile has you carrying {holds:.0f} ml." if held else ".")
         )
     return out
 

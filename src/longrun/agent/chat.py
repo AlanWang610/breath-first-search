@@ -471,6 +471,11 @@ class _Reader:
             found = found or self._router_offers(start_m, end_m)
         chosen = next((offer for offer in found if offer.option == letter), None)
         if chosen is None:
+            if tried and self._listed_here(int(tried), letter, start_m, end_m):
+                raise CannotDo(
+                    f"{tried}{letter} is a way from an earlier line of this plan, and it no longer "
+                    "leaves and joins the line as it is now, so it cannot be put in."
+                )
             have = ", ".join(offer.option for offer in found)
             raise CannotDo(
                 f"There is no {tried}{letter} for {self._stretch(start_m, end_m)}: "
@@ -532,6 +537,16 @@ class _Reader:
             )
             for o in shown.options
         ]
+
+    def _listed_here(self, tried: int, letter: str, start_m: float, end_m: float) -> bool:
+        """Whether the sheet lists this way for this stretch, whether or not it still fits."""
+        return any(
+            option.option == letter
+            for attempt in (self.plan.attempts[tried - 1 : tried] if tried > 0 else [])
+            if attempt.start_m is not None and attempt.end_m is not None
+            if attempt.start_m < end_m and attempt.end_m > start_m
+            for option in attempt.options
+        )
 
     def _stored_offers(self, start_m: float, end_m: float, tried: int | None = None) -> list[Offer]:
         """The lines the loop passed over here, as the sheet letters them (scope 9).

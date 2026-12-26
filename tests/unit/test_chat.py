@@ -163,6 +163,17 @@ def test_a_line_passed_over_goes_by_its_try_and_its_letter_as_the_sheet_and_the_
     assert "Use 2B" in proposal.summary and "+90 m" in proposal.summary
     assert "There is no 1B" in _read("use 1B for segment 14", plan, offers=_offer).text
 
+    # The sheet lists it here, and the line has since moved off both its ends (results/166).
+    listed = plan.attempts[1]
+    moved = [
+        option.model_copy(update={"points": [(0.0, 0.0), (0.0, 0.1)]}) for option in listed.options
+    ]
+    gone = plan.model_copy(
+        update={"attempts": [elsewhere, listed.model_copy(update={"options": moved})]}
+    )
+    said = _read("use 2B for segment 14", gone, offers=_offer).text
+    assert "from an earlier line of this plan" in said
+
 
 def test_b_on_the_map_wins_over_b_on_the_sheet_while_the_line_is_the_same() -> None:
     from longrun.core.plan.alternatives import (
@@ -675,4 +686,4 @@ def test_how_is_the_water_is_answered_in_minutes() -> None:
     )
     said = _read("how is the water", _plan().model_copy(update={"results": [dry]})).text
     assert "Longest without open water: 47 min." in said and "food" not in said
-    assert "about 474 ml; you carry 500 ml." in said
+    assert "about 474 ml; the profile has you carrying 500 ml." in said

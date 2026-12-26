@@ -216,7 +216,7 @@ function Compare({
           <p>
             {diff.spans.length === 0
               ? "The same line."
-              : `${diff.spans.length} place${diff.spans.length > 1 ? "s" : ""} differ, ` +
+              : `${diff.spans.length} ${diff.spans.length > 1 ? "places differ" : "place differs"}, ` +
                 `${diff.length_delta_m >= 0 ? "+" : ""}${diff.length_delta_m.toFixed(0)} m.`}
           </p>
           <ul>

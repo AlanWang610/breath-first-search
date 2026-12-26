@@ -93,7 +93,7 @@ export function LayerBar({
             </label>
           );
         })}
-        {counts.size > 0 && <span className="muted small">Dots until you zoom in.</span>}
+        {counts.size > 0 && <span className="muted small">Dots when zoomed out, icons close in.</span>}
         {counts.size === 0 && <span className="muted">This plan carries no places to mark.</span>}
       </div>
     </section>

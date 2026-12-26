@@ -101,6 +101,9 @@ function Built({ region }: { region: Region }) {
           {late(region)}
         </span>
       </summary>
+      <p className="muted small">
+        As built {region.updated_at?.slice(0, 10) ?? "at an unrecorded time"}; how old it is today is below.
+      </p>
       <table className="region-layers small">
         <thead>
           <tr>
@@ -157,9 +160,6 @@ function Built({ region }: { region: Region }) {
           </ul>
         </details>
       )}
-      <p className="muted small">
-        Built {region.updated_at?.slice(0, 10) ?? "at an unrecorded time"}
-      </p>
     </details>
   );
 }

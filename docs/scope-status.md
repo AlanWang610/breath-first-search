@@ -305,7 +305,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 10.1 `refresh plan.json` | test | the plan's own day and hour without `--date` and `--start`; `test_refresh.py`, `test_doors.py` |
 | 10.1 `export plan.json --fit` | met | EDIT; a course needs `--out` |
 | 10.1 Goldens run through the CLI | met | SUITE |
-| 10.2 "use B for segment 14" | met | `longrun chat`: "replaces km 0.44 to 0.87 (+88 m), locks it", and the score differences; "2B" names a line the planner passed over, as the sheet and the page do |
+| 10.2 "use B for segment 14" | met | `longrun chat`: "replaces km 0.44 to 0.87 (+88 m), locks it", and the score differences where the map is showing the line or the planner passed over it: a line asked of the router there and then is said to be unscored until it is used; "2B" names a line the planner passed over, as the sheet and the page do |
 | 10.2 "avoid Foothill Expressway" | met | the same with "Longfellow Bridge" and `--yes` drew 5.8 km without it |
 | 10.2 "I don't mind sun when it's cool" | met | in the chat; not through `profile say` without a model, see 6.3 above |
 | 10.2 From an MCP client | met | `read_reply`, `edit_plan`, `explain_plan`, `profile_say`. Other wordings need a model: person |

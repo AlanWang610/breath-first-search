@@ -224,7 +224,7 @@ describe("alternatives", () => {
     expect(options).toHaveLength(1);
     // Not a bare "C", which is a line somebody asked for: the sheet's name, by try and letter.
     expect(options[0].label).toBe("1C");
-    expect(options[0].changes).toEqual(["crossings: +1 hard, ±0 soft"]);
+    expect(options[0].changes).toEqual(["crossings (safety): +1 hard, ±0 soft"]);
     expect(options[0].better).toBe(false);
     expect(passedOver(plan([]))).toEqual([]);
     const unscored = { ...attempt.options[0], score_deltas: [], aside: "target" as const };
@@ -342,6 +342,14 @@ describe("the start-time slider", () => {
       "Starts 15 min before the earliest start you gave, 07:45.",
     ]);
     expect(of({}, "23:00", "23:40")).toEqual([]);
+
+    // The total time is the same at every hour, so it is broken at every hour or at none.
+    const within = (total_budget: string) => ({ request: { date: "2026-09-15", time_constraints: { total_budget } } });
+    expect(of(within("PT40M"), "07:00", "07:40")).toEqual([]);
+    for (const [start, finish] of [["07:00", "07:40"], ["09:00", "09:40"]] as const) {
+      expect(of(within("PT25M"), start, finish)).toEqual(["Takes 15 min more than the total time you gave."]);
+    }
+    expect(of(within("P1DT2H"), "07:00", "07:40")).toEqual([]);
 
     // 00:30 in a window that opens in the evening is the day after the plan's own.
     const night = {

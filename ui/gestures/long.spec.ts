@@ -117,4 +117,18 @@ test("a map nobody has moved is fitted again when its box changes, and a moved o
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.waitForTimeout(700);
   expect((await extent()).top, "the zoom was thrown away").toBeLessThan(5);
+
+  // A wheel's zoom too: MapLibre starts a slow notch from a timer, with no event of a person's.
+  await page.getByRole("button", { name: "Fit to route" }).click();
+  await expect.poll(async () => (await extent()).top).toBeGreaterThan(35);
+  await page.locator("canvas.maplibregl-canvas").hover();
+  for (let notch = 0; notch < 5; notch += 1) {
+    await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(600);
+  }
+  await expect.poll(async () => (await extent()).top).toBeLessThan(5);
+  await page.waitForTimeout(500);
+  await page.setViewportSize({ width: 1270, height: 900 });
+  await page.waitForTimeout(700);
+  expect((await extent()).top, "the wheel's zoom was thrown away").toBeLessThan(5);
 });

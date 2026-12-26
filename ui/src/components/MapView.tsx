@@ -603,6 +603,8 @@ export function MapView({
     };
 
     instance.on("movestart", onMoveStart);
+    // MapLibre starts a slow wheel's zoom from a timer, with no event behind it.
+    instance.on("wheel", () => (framed.current = false));
     instance.on("resize", onResize);
     instance.on("click", onClick);
     instance.on("mousemove", onMove);

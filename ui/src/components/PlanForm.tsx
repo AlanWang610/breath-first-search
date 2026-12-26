@@ -186,6 +186,10 @@ export function PlanForm({
             </label>
           ))}
         </fieldset>
+        {/* Said here too: the section that says it may be closed. */}
+        {asked.problems.length > 0 && (
+          <p className="bad small">Not planned until this is right, under “Preferences for this run only”: {asked.problems.join(" ")}</p>
+        )}
         <button type="submit" disabled={busy}>
           {busy ? "planning…" : "Plan"}
         </button>
