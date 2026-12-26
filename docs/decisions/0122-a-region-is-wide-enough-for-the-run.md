@@ -118,7 +118,9 @@ The Bay Area's 117 is not for want of ground.
   and KCATA's own file begins on 3 January. A feed is a week's work and not a fact: it is fetched
   again by `--refresh gtfs`. The feed's calendar runs to 15 January, which is the ninth route's, so
   the calendar is judged at the stop: one whose services have all ended, or none of whose has begun,
-  is "not established" and names the day, and is no finish without a bus. A stop where some still
+  is "not established" and names the day, and is no finish without a bus. The day is the service
+  day: the bus at 25:58 of the last evening is given at 01:58 the next morning, and only what comes
+  after it is not known. A stop where some still
   run gives their times and says which routes have none after which day. `region-status` and the
   build's report name the day most of a feed's routes end, when it is within 30 days.
 

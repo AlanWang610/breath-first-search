@@ -92,7 +92,8 @@ gtfs:
 #   - Brockton's second publication (ntd-10004): the same buses, and the file does not open
 #   - Bay State Cruise (mdb-435): no sailing before May
 #   - intercity coaches and trains, whose few stops in the box are for leaving it: Amtrak, Plymouth &
-#     Brockton, Yankee Line, Blue Apple and Boston Express
+#     Brockton, Yankee Line, Blue Apple, Boston Express, and the Burlington coach in the Vermonter's
+#     file (mdb-2297), which calls at South Station and Woburn
 
 # What the build found of the Charles basin alone, 2026-09-13:
 #

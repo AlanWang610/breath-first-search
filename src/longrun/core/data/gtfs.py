@@ -1368,8 +1368,8 @@ def departure_times(
 ) -> dict[str, list[datetime]]:
     """When these services leave each stop that is in the timetable, earliest first.
 
-    `runs` is `timetable.service_runs`: a "feed:service_id", its day's midnight, and the seconds
-    after it to look between.
+    `runs` is `timetable.service_runs`: a "feed:service_id", the time its seconds are counted from,
+    and the seconds after it to look between.
     """
     keys = sorted(set(stop_keys))
     with connection.cursor() as cursor:

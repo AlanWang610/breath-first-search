@@ -28,7 +28,9 @@ and is never read as service.
 **Outside the calendar is judged at the stop** (ADR 0122). One route with dates to 15 January keeps
 the calendar of a feed whose other routes end on 31 December, and on 4 January "nothing runs" at
 their stops would be a guess about a timetable nobody has published yet. A stop all of whose
-services have ended, or none of whose has begun, is not known for that date.
+services have ended, or none of whose has begun, is not known for that date. A service's day is
+not the calendar's: GTFS writes the 01:58 after its last evening as 25:58 of that evening. So a
+departure the timetable holds is always given, and only its absence is left unsaid.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -292,11 +295,8 @@ class _Index:
         return self._active[key]
 
 
-def _why_unread(
-    feed: SliceFeed, arrive_at: datetime, utc_offset_hours: float | None
-) -> tuple[UnreadReason, str] | None:
-    """Why nothing can be said of this feed's stops on this date and clock, or `None`."""
-    day = arrive_at.date()
+def _why_outside(feed: SliceFeed, day: date) -> tuple[UnreadReason, str] | None:
+    """Why this feed's calendar says nothing of a day, or `None`."""
     if (feed.calendar_start is not None and day < feed.calendar_start) or (
         feed.calendar_end is not None and day > feed.calendar_end
     ):
@@ -305,6 +305,13 @@ def _why_unread(
             f"{feed.called}'s calendar runs {feed.calendar_start} to {feed.calendar_end}, "
             f"and {day} is outside it",
         )
+    return None
+
+
+def _why_clock(
+    feed: SliceFeed, arrive_at: datetime, utc_offset_hours: float | None
+) -> tuple[UnreadReason, str] | None:
+    """Why an arrival cannot be put on this feed's clock, or `None`."""
     if utc_offset_hours is None:
         return (
             "route_clock_unresolved",
@@ -347,13 +354,32 @@ def why_out_of_dates(
     return f"{feed.called}'s services at this stop begin {span[0]}, after {day}"
 
 
+def _nights(arrive_at: datetime) -> tuple[date, ...]:
+    """The service days a runner's hour can belong to: the date, and in the small hours the one
+    before it too, whose last departures are written past 24:00."""
+    day = arrive_at.date()
+    return (day, day - timedelta(days=1)) if arrive_at.time() < NIGHT_ENDS else (day,)
+
+
 def stop_unread_days(
     index: _Index, feed: SliceFeed, services: Iterable[str], start: datetime, end: datetime
 ) -> dict[date, str]:
-    """Each date from `start` to `end` that a stop's own services do not reach, and why."""
+    """Each date from the day before `start` to `end` that the feed's calendar or the stop's own
+    services do not reach, and why."""
     held = tuple(services)
-    days = (start.date() + timedelta(days=n) for n in range((end.date() - start.date()).days + 1))
-    return {day: why for day in days if (why := why_out_of_dates(index, feed, held, day))}
+    found: dict[date, str] = {}
+    for day in _dates(start, end):
+        outside = _why_outside(feed, day)
+        why = outside[1] if outside else why_out_of_dates(index, feed, held, day)
+        if why is not None:
+            found[day] = why
+    return found
+
+
+def _dates(start: datetime, end: datetime) -> list[date]:
+    """The service days that can have a departure between two times, by GTFS's 24:57."""
+    first = start.date() - timedelta(days=1)
+    return [first + timedelta(days=n) for n in range((end.date() - first).days + 1)]
 
 
 def _why_partial(feed: SliceFeed) -> tuple[UnreadReason, str] | None:
@@ -378,52 +404,116 @@ class StopTimes:
 
     #: Local wall-clock times, earliest first.
     times: Sequence[datetime]
-    #: The dates in those hours that this feed says nothing of, and why.
+    #: The service days in those hours that this stop's timetable does not reach, and why. A time
+    #: that is there is still a departure; none is not a no.
     unread: dict[date, str] = field(default_factory=dict)
     #: Why the times are not all there are. One of them is still a departure; none is not a no.
     partial: str | None = None
+    #: From when to when an arrival is not on the agency's clock, and why. Nothing is said then.
+    off_clock: tuple[tuple[datetime, datetime, str], ...] = ()
+
+    @property
+    def idle(self) -> bool:
+        """Nothing leaves in all the hours asked about, and that is known."""
+        return not (self.times or self.unread or self.partial or self.off_clock)
 
     def served(self, arrive_at: datetime) -> bool | None:
         """Whether something leaves within a board's horizon of `arrive_at`; `None`: not known.
 
         The board's own question, so a stop called served has a board with a time on it.
         """
-        if arrive_at.date() in self.unread:
+        if self._off_clock(arrive_at) is not None:
             return None
         at = bisect_left(self.times, arrive_at)
         if at < len(self.times):
             if self.times[at] <= arrive_at + timedelta(minutes=HORIZON_MIN):
                 return True
-        return None if self.partial else False
+        return None if self._unread(arrive_at) or self.partial else False
 
     def why(self, arrive_at: datetime) -> str | None:
-        return self.unread.get(arrive_at.date()) or self.partial
+        return self._unread(arrive_at) or self._off_clock(arrive_at) or self.partial
+
+    def _unread(self, arrive_at: datetime) -> str | None:
+        return next((self.unread[day] for day in _nights(arrive_at) if day in self.unread), None)
+
+    def _off_clock(self, arrive_at: datetime) -> str | None:
+        return next((why for a, b, why in self.off_clock if a <= arrive_at <= b), None)
 
 
-def unread_days(
+def off_clock(
     feed: SliceFeed, start: datetime, end: datetime, utc_offset_hours: float | None
-) -> dict[date, str]:
-    """Each date from `start` to `end` that `feed` cannot answer for, and why."""
-    found: dict[date, str] = {}
-    for n in range((end.date() - start.date()).days + 1):
-        noon = datetime.combine(start.date() + timedelta(days=n), time(12))
-        # The clock is asked at an hour on the route, not at a noon it may not reach.
-        why = _why_unread(feed, min(max(noon, start), end), utc_offset_hours)
+) -> tuple[tuple[datetime, datetime, str], ...]:
+    """The hours from `start` to `end` in which the agency's clock is not the route's, and why.
+
+    Asked by the hour, because clocks change in a night: a run that sets out before the change
+    has the departures up to it.
+    """
+    found: list[tuple[datetime, datetime, str]] = []
+    at = start
+    while True:
+        until = min(at.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1), end)
+        why = _why_clock(feed, at, utc_offset_hours)
         if why is not None:
-            found[noon.date()] = why[1]
-    return found
+            joined = found and found[-1][1] >= at - timedelta(microseconds=1)
+            since = found.pop()[0] if joined else at
+            # Up to the next hour and not into it, which may be on the route's clock.
+            last = until if until == end else until - timedelta(microseconds=1)
+            found.append((since, last, why[1]))
+        if until >= end:
+            break
+        at = until
+    return tuple(found)
+
+
+@lru_cache(maxsize=512)
+def _clocks_change(zone: str | None, day: date) -> tuple[int, int] | None:
+    """When the clocks change in the night after a service day: the seconds after its midnight, and
+    how many the clock then jumps. `None` on every other night.
+
+    A GTFS time is counted from the service day's midnight and not read off a clock: 26:30 on the
+    evening summer time begins is 03:30, and no clock shows 02:30.
+    """
+    noon = datetime.combine(day, time(12))
+    before, after = _offset(zone, noon), _offset(zone, noon + timedelta(days=1))
+    if before is None or after is None or before == after:
+        return None
+    midnight = datetime.combine(day, time(), tzinfo=UTC) - timedelta(hours=before)
+    for hour in range(24, 37):
+        there = (midnight + timedelta(hours=hour)).astimezone(ZoneInfo(str(zone)))
+        if there.utcoffset() == timedelta(hours=after):
+            return hour * 3600, round((after - before) * 3600)
+    return None
+
+
+def _wall(service_day: date, seconds: int, change: tuple[int, int] | None) -> datetime:
+    """What the clock shows at a GTFS time, across a night the clocks change."""
+    if change is not None and seconds >= change[0]:
+        seconds += change[1]
+    return datetime.combine(service_day, time()) + timedelta(seconds=seconds)
 
 
 def service_runs(
     index: _Index, feed: str, start: datetime, end: datetime
 ) -> list[tuple[str, datetime, int, int]]:
-    """What of `feed` runs between two times: each service with its day's midnight, and the
-    seconds after it that lie between them. The day before counts, for GTFS's 24:57."""
+    """What of `feed` runs between two times: each service with the time its seconds are counted
+    from, and the seconds after it that lie between them. The day before counts, for GTFS's 24:57,
+    and in two parts when the clocks change in its night."""
     found: list[tuple[str, datetime, int, int]] = []
-    for n in range(-1, (end.date() - start.date()).days + 1):
-        midnight = datetime.combine(start.date() + timedelta(days=n), time())
-        low, high = (int((edge - midnight).total_seconds()) for edge in (start, end))
-        found += [(s, midnight, low, high) for s in sorted(index.active(feed, midnight.date()))]
+    zone = index.slice.feeds[feed].timezone if feed in index.slice.feeds else None
+    for day in _dates(start, end):
+        services = sorted(index.active(feed, day))
+        midnight = datetime.combine(day, time())
+        change = _clocks_change(zone, day)
+        cut, jump = change or (None, 0)
+        parts = [(midnight, 0, None if cut is None else cut - 1)]
+        if cut is not None:
+            parts.append((midnight + timedelta(seconds=jump), cut, None))
+        for base, first, last in parts:
+            low, high = (int((edge - base).total_seconds()) for edge in (start, end))
+            low = max(low, first)
+            high = high if last is None else min(high, last)
+            if low <= high:
+                found += [(service, base, low, high) for service in services]
     return found
 
 
@@ -440,7 +530,7 @@ def leaving(
     if index is None:
         return found
     runs: dict[str, dict[str, list[tuple[datetime, int, int]]]] = {}
-    unread: dict[str, dict[date, str]] = {}
+    clocks: dict[str, tuple[tuple[datetime, datetime, str], ...]] = {}
     for key in stop_keys:
         name = key.partition(":")[0]
         feed = index.slice.feeds.get(name)
@@ -450,13 +540,14 @@ def leaving(
             runs[name] = defaultdict(list)
             for service, midnight, low, high in service_runs(index, name, start, end):
                 runs[name][service].append((midnight, low, high))
-            unread[name] = unread_days(feed, start, end, utc_offset_hours)
+            clocks[name] = off_clock(feed, start, end, utc_offset_hours)
         if key not in index.slice.stops:
             # A date outside the calendar is outside it for every stop of the feed, in the
             # slice or not. Otherwise a stop the slice left out is not at hand.
-            if unread[name]:
+            outside = stop_unread_days(index, feed, (), start, end)
+            if clocks[name] or any(day >= start.date() for day in outside):
                 left_out = f"{key} is not in the frozen timetable"
-                found[key] = StopTimes((), unread[name], left_out)
+                found[key] = StopTimes((), outside, left_out, clocks[name])
             continue
         times = sorted(
             midnight + timedelta(seconds=seconds)
@@ -468,8 +559,9 @@ def leaving(
         services = {service for service, *_ in index.by_stop.get(key, ())}
         found[key] = StopTimes(
             times,
-            stop_unread_days(index, feed, services, start, end) | unread[name],
+            stop_unread_days(index, feed, services, start, end),
             None if partial is None else partial[1],
+            clocks[name],
         )
     return found
 
@@ -524,35 +616,47 @@ def board(
     def no(code: Any, reason: str) -> DepartureBoard:
         return unread(code, reason, station=stop.name).model_copy(update=terms)
 
-    why = _why_unread(feed, arrive_at, utc_offset_hours) or _why_partial(feed)
+    day, night = arrive_at.date(), min(_nights(arrive_at))
+    outside = _why_outside(feed, day) or _why_outside(feed, night)
+    why = _why_clock(feed, arrive_at, utc_offset_hours) or _why_partial(feed)
     if why is not None:
-        return no(*why)
-    day = arrive_at.date()
+        return no(*(outside or why))
 
     cluster = _cluster(index, feed_name, stop_key, stop)
     services = {service for key in cluster for service, *_ in index.by_stop.get(key, ())}
-    gone = why_out_of_dates(index, feed, services, day)
-    if gone is not None:
-        return no("date_outside_calendar", gone)
     departures = _candidates(index, feed_name, cluster, day)
+    scheduled = departures
     amended: dict[str, Any] = {}
     if live is not None and utc_offset_hours is not None:
         departures, amended = _amend(
             index, feed, cluster, departures, arrive_at, utc_offset_hours, live
         )
-    departures = _each_trip_once(departures, stop_key, arrive_at)
-    candidates = [(d.when, d.pattern) for d in departures]
     horizon = arrive_at + timedelta(minutes=HORIZON_MIN)
-    tonight = datetime.combine(day + timedelta(days=1), NIGHT_ENDS)
-    caveats = _ended_lines(index, cluster, day)
-    if (feed.declared_start is not None and day < feed.declared_start) or (
-        feed.declared_end is not None and day > feed.declared_end
-    ):
-        caveats.insert(
-            0,
-            f"outside the window {feed.called} declares, {feed.declared_start} to "
-            f"{feed.declared_end}; read from its calendar",
+    leaves = any(arrive_at <= one.when <= horizon for one in (*scheduled, *departures))
+    if not leaves:
+        # Nothing the timetable holds, which is an answer only for days it reaches.
+        if outside is not None:
+            return no(*outside)
+        gone = why_out_of_dates(index, feed, services, day) or why_out_of_dates(
+            index, feed, services, night
         )
+        if gone is not None:
+            return no("date_outside_calendar", gone)
+    departures = _each_trip_once(departures, stop_key, arrive_at)
+    ended = _ended_lines(
+        index, cluster, night, {one.pattern for one in departures if one.when >= arrive_at}
+    )
+    candidates = [(d.when, d.pattern) for d in departures]
+    tonight = datetime.combine(day + timedelta(days=1), NIGHT_ENDS)
+    caveats = []
+    if (feed.declared_start is not None and day < feed.declared_start) or (
+        feed.declared_end is not None and night > feed.declared_end
+    ):
+        caveats.append(
+            f"outside the window {feed.called} declares, {feed.declared_start} to "
+            f"{feed.declared_end}; read from its calendar"
+        )
+    caveats += ended
     after = sorted(t for t, _ in candidates if t > arrive_at)
     answered = DepartureBoard(
         stop_key=stop_key,
@@ -566,7 +670,7 @@ def board(
         **amended,
     )
 
-    if not any(t.date() == day for t, _ in candidates):
+    if not leaves and not any(t.date() == day for t, _ in candidates):
         return answered.model_copy(
             update={
                 "reason_code": "no_service_on_date",
@@ -640,8 +744,9 @@ def _cluster(index: _Index, feed: str, stop_key: str, stop: SliceStop) -> list[s
     ]
 
 
-def _ended_lines(index: _Index, cluster: list[str], day: date) -> list[str]:
-    """The routes at a cluster of stops whose every service has ended by `day`, by the day it did.
+def _ended_lines(index: _Index, cluster: list[str], day: date, leaving: set[int]) -> list[str]:
+    """The routes at a cluster of stops whose every service has ended by the service day `day`, by
+    the day it did. Not one of a pattern still `leaving`: its last night runs into this morning.
 
     Said beside the times there are: they are the other routes', and what takes over from these is
     not published here.
@@ -651,9 +756,10 @@ def _ended_lines(index: _Index, cluster: list[str], day: date) -> list[str]:
         for service, _seconds, pattern, _trip in index.by_stop.get(key, ()):
             routes[index.slice.patterns[pattern][0]].add(service)
     ended: dict[date, list[str]] = defaultdict(list)
+    still = {index.slice.patterns[pattern][0] for pattern in leaving}
     for route, services in sorted(routes.items()):
         span = _span(index, services)
-        if span is not None and span[1] < day:
+        if span is not None and span[1] < day and route not in still:
             ended[span[1]].append(route or "an unnamed line")
     return [f"no times after {last} for {', '.join(ended[last])}" for last in sorted(ended)]
 
@@ -671,11 +777,11 @@ def _candidates(index: _Index, feed: str, cluster: list[str], day: date) -> list
         running = index.active(feed, service_day)
         if not running:
             continue
-        midnight = datetime.combine(service_day, time())
+        change = _clocks_change(index.slice.feeds[feed].timezone, service_day)
         for key in cluster:
             for service, seconds, pattern, trip in index.by_stop.get(key, ()):
                 if service in running:
-                    when = midnight + timedelta(seconds=seconds)
+                    when = _wall(service_day, seconds, change)
                     found.append(_Departure(when, pattern, key, trip, service_day))
     return found
 

@@ -278,6 +278,116 @@ def test_a_day_between_two_services_is_a_day_nothing_runs(tmp_path: Path) -> Non
     assert (board.checked, board.reason_code) == (True, "no_service_on_date")
 
 
+# --- the night after a last day, and before a first (review #125) ------------------------
+
+
+def _said(tmp_path: Path, at: datetime, stop: str = "t:P1", **values: Any) -> tuple[Any, ...]:
+    """The times on the board, its reason and caveat, and whether the stop is called served."""
+    board = _board(tmp_path, at, stop=stop, **values)
+    times = _leaving(tmp_path, at, stop, **values)
+    assert times is not None
+    served = times.served(at)
+    assert (served is True) == bool(board.lines), "a stop called served has a time on its board"
+    assert (served is None) == (not board.checked)
+    listed = sorted(f"{when:%H:%M}" for line in board.lines for when in line.next)
+    return listed, board.reason_code, board.caveat, served
+
+
+def _nights(*seconds: int, **override: Any) -> dict[str, Any]:
+    values = _new_year(**override)
+    late = [("t:P1", "t:LOCAL", s, 0) for s in seconds]
+    return values | {"departures": [*values["departures"], *late], "offset": -8.0}
+
+
+LAST_NIGHT = datetime(2027, 1, 1, 1, 30)
+H = 3600
+
+
+def test_the_last_nights_buses_run_into_the_morning_after(tmp_path: Path) -> None:
+    """25:58 on 31 December is 01:58 on 1 January. MBTA's 116 was on the board under "no times
+    after 2027-04-02 for 116", and other stops were refused with a bus eight minutes off."""
+    values = _nights(24 * H + 1200, 25 * H + 58 * 60)
+    assert _said(tmp_path, LAST_NIGHT, **values) == (["01:58"], None, None, True)
+    assert _said(tmp_path, LAST_NIGHT.replace(hour=0, minute=12), **values)[0] == ["00:20", "01:58"]
+    # 401 is the only route here, and what follows its last bus nobody has published.
+    gone = (None, False)
+    for hour in (2, 9, 18):
+        listed, code, _, served = _said(tmp_path, LAST_NIGHT.replace(hour=hour), **values)
+        assert (listed, code, served) == ([], "date_outside_calendar", None), gone
+
+    # The same night at the end of the feed's whole calendar.
+    feed = values["feeds"]["t"].model_copy(update={"calendar_end": date(2026, 12, 31)})
+    whole = values | {"feeds": {"t": feed}}
+    assert _said(tmp_path, LAST_NIGHT, **whole) == (["01:58"], None, None, True)
+    board = _board(tmp_path, LAST_NIGHT.replace(hour=9), **whole)
+    assert "calendar runs 2026-08-10 to 2026-12-31" in (board.reason or "")
+
+
+def test_a_route_is_not_said_to_have_ended_while_its_last_bus_is_to_come(tmp_path: Path) -> None:
+    values = _nights()
+    values["departures"] += [("t:FAR", "t:LOCAL", 28 * H + 1800, 0), ("t:FAR", "t:LONG", 5 * H, 1)]
+    early = datetime(2027, 1, 1, 4, 10)
+    assert _said(tmp_path, early, "t:FAR", **values) == (["04:30"], None, None, True)
+    # New Year's Eve's service day lasts into the small hours, and the next one's is another.
+    assert _said(tmp_path, LAST_NIGHT, "t:FAR", **values)[2] is None
+    after = _said(tmp_path, datetime(2027, 1, 5, 4, 10), "t:FAR", **values)
+    assert after == (["05:00"], None, "no times after 2026-12-31 for 401", True)
+
+
+def test_the_night_before_a_first_day_has_that_days_first_bus(tmp_path: Path) -> None:
+    begins = {"begins": date(2027, 1, 11), "ends": date(2027, 4, 30)}
+    values = _nights(15 * 60, **begins)
+    eve = datetime(2027, 1, 10, 23, 30)
+    assert _said(tmp_path, eve, **values) == (["00:15"], None, None, True)
+    assert _said(tmp_path, eve.replace(hour=20), **values)[1:] == (
+        "date_outside_calendar",
+        None,
+        None,
+    )
+    # After it, the rest of the night belongs to a service day nobody has published.
+    small_hours = datetime(2027, 1, 11, 0, 30)
+    assert _said(tmp_path, small_hours, **values)[3] is None
+    assert _said(tmp_path, small_hours.replace(hour=9), **values)[1] == "nothing_within_horizon"
+
+
+@pytest.mark.parametrize(
+    ("last", "at", "offset", "listed"),
+    [
+        # Summer time begins at 02:00 on 14 March: 25:58 is before it, and 26:30 is 03:30.
+        (date(2027, 3, 13), datetime(2027, 3, 14, 1, 30), -8.0, ["01:58", "03:30"]),
+        (date(2027, 3, 13), datetime(2027, 3, 14, 3, 5), -7.0, ["03:30"]),
+        # It ends at 02:00 on 7 November: 26:30 is the second 01:30, and an hour that comes twice
+        # is read as its first, on summer time.
+        (date(2027, 11, 6), datetime(2027, 11, 7, 1, 10), -7.0, ["01:30", "01:58"]),
+    ],
+)
+def test_a_last_night_the_clocks_change_in(
+    tmp_path: Path, last: date, at: datetime, offset: float, listed: list[str]
+) -> None:
+    values = _nights(25 * H + 58 * 60, 26 * H + 1800, ends=last)
+    values["services"]["t:LOCAL"] = SliceService(days="0000010", start=last, end=last)
+    feed = values["feeds"]["t"].model_copy(update={"calendar_end": last})
+    values |= {"feeds": {"t": feed}, "offset": offset}
+    assert _said(tmp_path, at, **values) == (listed, None, None, True)
+
+
+def test_a_run_into_a_clock_change_has_the_departures_up_to_it(tmp_path: Path) -> None:
+    """The night was refused whole, for the clock it would have after 02:00."""
+    values = _nights(24 * H + 1800, ends=date(2027, 4, 30))
+    values["services"]["t:LOCAL"] = SliceService(days="1111111", start=None, end=None)
+    feed = values["feeds"]["t"].model_copy(update={"calendar_end": date(2027, 4, 30)})
+    timetable = _timetable(
+        tmp_path,
+        _slice(**{k: v for k, v in values.items() if k != "offset"} | {"feeds": {"t": feed}}),
+    )
+    start, end = datetime(2027, 3, 13, 21, 0), datetime(2027, 3, 14, 9, 0)
+    times = timetable.leaving(["t:P1"], start, end, utc_offset_hours=-8.0)["t:P1"]
+    assert times.served(datetime(2027, 3, 14, 0, 20)) is True
+    assert times.served(datetime(2027, 3, 14, 1, 0)) is False
+    late = datetime(2027, 3, 14, 4, 0)
+    assert times.served(late) is None and "UTC-7" in (times.why(late) or "")
+
+
 def test_an_agency_on_another_clock_is_refused_rather_than_converted(tmp_path: Path) -> None:
     eastern = _slice().feeds["t"].model_copy(update={"timezone": "America/New_York"})
     board = _board(tmp_path, datetime(2026, 9, 12, 18, 9), feeds={"t": eastern})

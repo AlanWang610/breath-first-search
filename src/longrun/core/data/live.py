@@ -27,7 +27,7 @@ from __future__ import annotations
 import math
 import socket
 from contextlib import suppress
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from threading import Event, Timer
 from typing import TYPE_CHECKING, Any
 
@@ -40,9 +40,9 @@ from longrun.core.data.timetable import (
     _Index,
     _why_partial,
     board,
+    off_clock,
     service_runs,
     stop_unread_days,
-    unread_days,
 )
 from longrun.core.geo.segments import corridor_polygon
 
@@ -300,6 +300,10 @@ def _bounds(frame: GeoDataFrame) -> tuple[float, float, float, float]:
     return (min_x, min_y, max_x, max_y)
 
 
+#: By when the last departure of the day before has gone, in every feed read so far: Muni's owls run
+#: to 06:52 of the next morning.
+NIGHT_IS_OVER = time(8)
+
 #: How much more than it was asked `RegionTimetable.leaving` reads, before and after.
 HOURS_SPARE = timedelta(hours=1)
 
@@ -419,19 +423,22 @@ class RegionTimetable:
             for run in service_runs(self._calendars[name], name, start, end)
         ]
         times = departure_times(self._connection, keys, runs)
-        unread = {
-            name: unread_days(feed, start, end, utc_offset_hours)
+        clocks = {
+            name: off_clock(feed, start, end, utc_offset_hours)
             for name, feed in terms.items()
             if feed is not None
         }
         # A stop with a time by day on each of the dates has a service that reaches them, which is
-        # most stops of a plan by day: what calls at the others is asked. A time in the small
-        # hours may be the last of a service that ended the day before.
+        # most stops of a plan by day: what calls at the others is asked. A time before then may be
+        # the last of a service that ended the day before, and an arrival in the small hours asks
+        # after that day too.
         dates = {start.date() + timedelta(n) for n in range((end.date() - start.date()).days + 1)}
+        if start.time() < NIGHT_ENDS:
+            dates.add(start.date() - timedelta(days=1))
         quiet = [
             key
             for key, leaves in times.items()
-            if dates - {at.date() for at in leaves if at.time() >= NIGHT_ENDS}
+            if dates - {at.date() for at in leaves if at.time() >= NIGHT_IS_OVER}
         ]
         calling = stop_services(self._connection, quiet)
         found: dict[str, StopTimes | None] = {}
@@ -443,9 +450,11 @@ class RegionTimetable:
                 continue
             partial = _why_partial(feed)
             services = calling.get(key, ())
-            out = stop_unread_days(self._calendars[name], feed, services, start, end)
             found[key] = StopTimes(
-                times[key], out | unread[name], None if partial is None else partial[1]
+                times[key],
+                stop_unread_days(self._calendars[name], feed, services, start, end),
+                None if partial is None else partial[1],
+                clocks[name],
             )
         return found
 
