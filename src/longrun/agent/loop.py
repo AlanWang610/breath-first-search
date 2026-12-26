@@ -984,7 +984,7 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
         if search.has_tried(middle, shut=_is_shut(flag)):
             if _is_shut(flag):
                 pieces.append(item)
-            elif _is_dangerous_road(flag) and search.misses[flag.scorer] < MAX_MISSES_PER_SCORER:
+            elif _is_dangerous_road(flag):  # past the scorer's misses too: its pieces used them
                 dangers.append(item)
             continue
         if search.misses[flag.scorer] >= MAX_MISSES_PER_SCORER:

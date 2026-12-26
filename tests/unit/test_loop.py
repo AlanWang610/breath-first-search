@@ -2802,6 +2802,25 @@ def test_pieces_of_dangerous_road_with_one_way_round_them_are_asked_about_joined
     assert any(wide) == (left == 0) and not any(wide[:2]), "after each was asked about alone"
 
 
+def test_pieces_of_dangerous_road_are_joined_where_each_had_a_useless_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As in Kansas City: each piece had a way round that was no better, which is a miss where no
+    way at all is none, and the three of them used up the scorer's."""
+    missed = loop._Search.missed
+    monkeypatch.setattr(
+        loop._Search,
+        "missed",
+        lambda self, stretch, scored_any: missed(self, stretch, scored_any=True),
+    )
+    pieces = [(10_000.0, 10_100.0), (10_300.0, 10_400.0), (10_700.0, 10_800.0)]
+    assert len(pieces) == loop.MAX_MISSES_PER_SCORER
+    _shut_and_bad(monkeypatch, shut=[], bad=pieces)
+    outcome = _repaired(tmp_path, _OnlyFor(300, lambda a, b: a <= 10_000 and b >= 10_800))
+    assert outcome.plan is not None
+    assert not places(hard_ground(outcome.plan.results, outcome.plan.segments))
+
+
 def test_joined_pieces_of_dangerous_road_are_asked_about_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
