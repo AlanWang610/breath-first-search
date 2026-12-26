@@ -197,11 +197,17 @@ def _length_changed(
         less.append(f"{fewer} fewer hard-flagged place{'s' if fewer > 1 else ''}")
     if gone_m >= 50:
         less.append(f"{gone_m / 1000:.1f} km less with a hard flag")
+    # With no less of it the line was left for something else: a ferry goes over no flagged ground
+    # and fails a check (results/179).
+    why = (
+        f"It goes round flagged ground, and has {' and '.join(less)}"
+        if less
+        else "The first line failed a check or had flagged ground, and this one has no less with a "
+        "hard flag"
+    )
     return (
         f"{said}{now_m / 1000:.1f} km, from a first line of {first_m / 1000:.1f} km "
-        f"({now_m / first_m - 1:+.0%}). It goes round flagged ground, and has "
-        f"{' and '.join(less) or 'no less with a hard flag'}. Give a target distance to hold it "
-        "to one."
+        f"({now_m / first_m - 1:+.0%}). {why}. Give a target distance to hold it to one."
     )
 
 

@@ -97,7 +97,7 @@ def _flags(seed: int, name: str, tier: Tier, route: Route, segment: Any) -> list
     ]
 
 
-def _city(seed: int, cuts: list[str]) -> Any:
+def _city(seed: int, cuts: list[str], silent: str | None = None) -> Any:
     def score(route: Route, request: Any, ctx: Any, *, enough: Any = None, **kw: Any) -> Any:
         segments = segment_route(route, max_len_m=2500.0)
 
@@ -112,6 +112,8 @@ def _city(seed: int, cuts: list[str]) -> Any:
             )
 
         def asked(name: str, tier: Tier) -> ScorerResult:
+            if name == silent and len({p.lat for p in route.points}) > 1:
+                return unavailable(name, "no answer for this ground")
             return ScorerResult(
                 name=name,
                 flags=[f for s in segments for f in _flags(seed, name, tier, route, s)],
@@ -132,10 +134,12 @@ def _city(seed: int, cuts: list[str]) -> Any:
     return score
 
 
-def _planned(tmp_path: Path, seed: int, *, short: bool) -> tuple[LoopOutcome, list[str]]:
+def _planned(
+    tmp_path: Path, seed: int, *, short: bool, silent: str | None = None
+) -> tuple[LoopOutcome, list[str]]:
     cuts: list[str] = []
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(loop, "score_once", _city(seed, cuts))
+        mp.setattr(loop, "score_once", _city(seed, cuts, silent))
         mp.setattr(loop._Search, "is_short", lambda self, budget: short)
         outcome = plan_route(
             _request(), _ctx(tmp_path), start_at=START, route=_route(n=121), router=Grid()
@@ -169,10 +173,27 @@ def test_the_line_and_what_was_tried_are_those_of_a_plan_that_scored_it_all(
                     continue
                 # What it was left for is on the record, and that the rest was not looked at.
                 assert mine.score_deltas and mine.not_compared == []
-                assert "ruled out for its safety" in mine.difference
+                assert "ruled out by its safety" in mine.difference
                 looked = {name for name, _, first in SCORERS if first}
                 assert mine.score_deltas == [d for d in other.score_deltas if d.scorer in looked]
     assert left > 20 and rerouted > 20, "the seeds have to have had something to say"
+
+
+def test_a_better_way_nobody_could_check_is_told_of_beside_one_that_is_out(tmp_path: Path) -> None:
+    """The way left for its safety was listed, and the sentence about the other one went."""
+    silent = next(name for name, _, first in SCORERS if not first)
+    told = left = 0
+    for seed in range(40):
+        full, _ = _planned(tmp_path, seed, short=False, silent=silent)
+        first, cuts = _planned(tmp_path, seed, short=True, silent=silent)
+        assert full.plan is not None and first.plan is not None
+        assert first.plan.route.points == full.plan.route.points, seed
+        assert first.plan.manifest.degradation == full.plan.manifest.degradation, seed
+        assert first.plan.warnings == full.plan.warnings, seed
+        said = [*full.plan.manifest.degradation, *full.plan.warnings]
+        told += any("could not be checked" in each for each in said)
+        left += len(cuts)
+    assert told > 5 and left > 5, "the seeds have to have had something to say"
 
 
 def test_a_line_that_is_out_after_the_safety_scorers_is_asked_nothing_more(

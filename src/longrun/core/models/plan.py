@@ -276,7 +276,7 @@ class Alternative(BaseModel):
             why = LEFT_FOR_SAID[self.left_for]
             lines = [*lines, why] if lines else [f"the same flags, and {why}"]
         if self.safety_only:
-            lines.append("ruled out for its safety, so nothing else was scored")
+            lines.append("ruled out by its safety or a failed check, so nothing else was scored")
         said = "; ".join(lines)
         if not self.not_compared:
             return said or "no scorer differs"

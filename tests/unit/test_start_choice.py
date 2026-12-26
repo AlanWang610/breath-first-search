@@ -298,3 +298,24 @@ def test_a_choice_is_made_when_no_clear_hour_has_all_that_another_has() -> None:
     other["mean_temp_c"] = None
     choice = _pick([warned, one, other], warned=((None, DAY.replace(hour=12)),))
     assert choice is not None and choice.start.hour in (13, 14)
+
+
+def test_the_reason_names_the_transit_that_some_hours_lack() -> None:
+    """At 01:30 cooler and with more shops, 02:00 was taken for its train and nothing said so."""
+    served = _row("08:00", water_open=66, finish_served=True)
+    picked = _pick([_row("07:00", water_open=68, finish_served=False), served])
+    assert picked.start.hour == 8
+    assert "a departure within 2 h of the finish, which not every start has" in picked.reason
+    alike = _pick([_row("07:00", finish_served=True), served])
+    assert "departure" not in alike.reason, "it settled nothing"
+
+
+def test_a_run_that_grew_names_flagged_ground_only_where_there_is_less_of_it() -> None:
+    from longrun.core.plan.lengths import got_longer
+
+    less = got_longer(11_300, 10_000, [(1000.0, 1400.0)], [])
+    assert (
+        "It goes round flagged ground, and has 1 fewer hard-flagged place and 0.4 km less" in less
+    )
+    ferry = got_longer(11_300, 2_300, [], [(500.0, 900.0)])
+    assert "goes round" not in ferry and "failed a check or had flagged ground" in ferry

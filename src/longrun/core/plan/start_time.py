@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from datetime import datetime, time, timedelta
 from typing import Any
 
+from longrun.core.data.timetable import HORIZON_MIN
 from longrun.core.geo.solar import HIGH_SUN_DEG
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import ScorerResult
@@ -95,6 +96,10 @@ def choose_start(
     key, best = first(remarks=True)
     start = _at(best, etas[0], window)
     reason = _why(best, key, constraints, unforecast)
+    if best.get("finish_served") and any(row.get("finish_served") is False for row in rows):
+        reason += (
+            f", a departure within {HORIZON_MIN // 60} h of the finish, which not every start has"
+        )
     if all_warned:
         reason += ", and a weather warning is in force at every start in the window"
     elif len(clear) < considered:

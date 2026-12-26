@@ -124,7 +124,7 @@ export function outcomes(row: StartRow): { label: string; value: string }[] {
     { label: "In the dark", value: say(row.darkMinutes, (v) => `${Math.round(v)} min`) },
     { label: "Water and food not shut", value: say(row.waterOpen, (v) => String(v)) },
     {
-      label: "Transit at the finish",
+      label: "Transit within 2 h of the finish",
       value: row.finishServed === null ? "not measured" : row.finishServed ? "running" : "none",
     },
   ];

@@ -1165,6 +1165,7 @@ def _start_time_section(plan: Plan) -> list[str]:
     either side of the requested start - "when, within these hours" against "would earlier
     be better". The sheet must not present the second as though the runner had asked it.
     """
+    from longrun.core.data.timetable import HORIZON_MIN
     from longrun.core.scorers.start_time_optimizer import CANDIDATE_PREFIX
 
     result = plan.result("start_time_optimizer")
@@ -1193,7 +1194,8 @@ def _start_time_section(plan: Plan) -> list[str]:
         if window is None
         else f"Within the window you gave, {window.earliest:%H:%M} to {window.latest:%H:%M}.",
         "",
-        "| Start | Finish | Sunlit | Dark min | Peak WBGT | Food, water not shut | Transit after |",
+        "| Start | Finish | Sunlit | Dark min | Peak WBGT | Food, water not shut | "
+        f"Transit within {HORIZON_MIN // 60} h |",
         "|---|---|---|---|---|---|---|",
     ]
     requested = plan.etas[0].strftime("%H:%M") if plan.etas else None

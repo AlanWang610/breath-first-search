@@ -125,7 +125,8 @@ clock. The new code comes to the same `course.gpx`, byte for byte, leaving the u
 The old were measured at load 32 to 40 with an empty cache, the new at load 20 to 26 with a full one,
 so part of that is the machine. In processor seconds: 176 to 78, 291 to 148, 364 to 169 and 557 to 258. A
 fifth plan, Boston at 102 km, was stopped in the old run by the 200 outside calls; every try before that is
-the same. Beside the line, every part of `plan.json` but the times is the same, except the two things
+the same. Beside the line, every part of `plan.json` but the times and the order of the coverage entries
+is the same, except the two things
 named above and the forecast where an hour had passed.
 
 An offline replay gives the same `course.gpx` as the live run, byte for byte, for Kansas City 39 km,
