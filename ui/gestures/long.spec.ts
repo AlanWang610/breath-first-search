@@ -104,6 +104,10 @@ test("a map nobody has moved is fitted again when its box changes, and a moved o
     const lined = rows.flatMap((count, y) => (count > 0 ? [y] : []));
     return { top: lined[0] ?? -1, bottom: height - (lined[lined.length - 1] ?? height) };
   };
+  // The map is taller before a plan opens than after, and it was framed for the taller one.
+  await expect.poll(async () => (await extent()).top, "framed for another box").toBeGreaterThan(35);
+  await expect.poll(async () => (await extent()).bottom, "framed for another box").toBeGreaterThan(35);
+
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(async () => (await extent()).top).toBeGreaterThan(35);
   await expect.poll(async () => (await extent()).top).toBeLessThan(60);
