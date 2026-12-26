@@ -49,6 +49,7 @@ from longrun.core.plan.explain import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.data.geocode import Place
     from longrun.core.models.context import Budget
     from longrun.core.models.coverage import CoverageEntry
     from longrun.core.models.geometry import LatLon, RoutePoint, Segment
@@ -1019,12 +1020,13 @@ def apply(proposal: Proposal, path: Path, settings: ToolSettings, report: Any) -
 
         return edits.reroute(path, settings, report, change=with_name, must_honour=[name])
     if op == "via":
-        point, looked_up = _place(_given(proposal.place, "via", "a place"), path, settings)
+        point, looked_up, called = _place(_given(proposal.place, "via", "a place"), path, settings)
 
         def with_via(plan: Plan) -> tuple[Plan, str]:
             via, index = insert_via(plan.request.via, point, plan.route)
             plan = told_of(edits.with_request(plan, via=via), looked_up)
-            return plan, f"via {index + 1} of {len(via)}"
+            where = f", {called}" if called else ""
+            return plan, f"via {index + 1} of {len(via)}{where}"
 
         return edits.reroute(path, settings, report, change=with_via)
 
@@ -1115,17 +1117,21 @@ def _length(points: Sequence[tuple[float, float]]) -> float:
     return normalize([(lat, lon, None) for lat, lon in points])[-1].cum_dist_m
 
 
-def _place(text: str, path: Path, settings: ToolSettings) -> tuple[LatLon, list[CoverageEntry]]:
-    """A via as `lat,lon`, or a name looked up the way a sentence's places are, and what the plan
-    should say of the lookup."""
+def _place(
+    text: str, path: Path, settings: ToolSettings
+) -> tuple[LatLon, list[CoverageEntry], str | None]:
+    """A via as `lat,lon`, or a name looked up the way a sentence's places are; what the plan
+    should say of the lookup, and what the name was taken for."""
     from longrun.agent.edits import load_plan
     from longrun.core.data.geocode import geocode, to_latlon
+    from longrun.core.data.street_names import spelled
     from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon
+    from longrun.core.routing.avoid import GROUNDS
     from longrun.runtime import runners_cache
 
     if match := re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*", text):
-        return LatLon(lat=float(match.group(1)), lon=float(match.group(2))), []
+        return LatLon(lat=float(match.group(1)), lon=float(match.group(2))), [], None
 
     class Lookups:
         def __init__(self, cache: Any) -> None:
@@ -1134,29 +1140,53 @@ def _place(text: str, path: Path, settings: ToolSettings) -> tuple[LatLon, list[
 
     route = load_plan(path).route
     reach_m = max(route.length_m, 5000.0)
-    around = _box_round(route.points, reach_m)
+
+    def away(place: Place) -> float:
+        return min(haversine_m(place.lat, place.lon, p.lat, p.lon) for p in route.points)
+
+    def named(place: Place) -> str:
+        return spelled(place.name.partition(",")[0])
+
+    # The nearest of the matches, because there is a Union Station in every other city. A via that
+    # is still far off would draw a line across the state rather than fail.
+    #
+    # Round the route first: of a name every city has, the first five in the world may all be
+    # somewhere else. What is found there has the name somewhere in it, as the bridge to Oakland
+    # has, so one that is not called just that is taken only where no town is, and only a park or
+    # the like: a shop is named after places it is not at.
+    wanted = spelled(text.partition(",")[0])
     with runners_cache(settings.cache_path, offline=settings.offline, root=settings.root) as cache:
-        # Round the route first: of a name every city has, the first five in the world may all be
-        # somewhere else. Then anywhere, so that a refusal can say how far off it is.
-        found = geocode(text, Lookups(cache), viewbox=around)
-        if not found.places and not found.failed:
-            found = geocode(text, Lookups(cache))
-    if not found.places:
+        found = geocode(text, Lookups(cache), viewbox=_box_round(route.points, reach_m))
+        here = sorted((p for p in found.places if away(p) <= reach_m), key=away)
+        used = next((p for p in here if named(p) == wanted), None)
+        if used is None:
+            found_near, found = found, geocode(text, Lookups(cache))
+            used = min(found.places, key=away, default=None)
+            if used is None or away(used) > reach_m:
+                town = any(p.kind in _TOWNS and named(p) == wanted for p in found.places)
+                # In the geocoder's own order, the best known first.
+                longer = [
+                    p
+                    for p in found_near.places
+                    if p in here and p.category in GROUNDS and named(p).startswith(f"{wanted} ")
+                ]
+                if longer and not (town or found.failed):
+                    used, found = longer[0], found_near
+    if used is None:
         raise CannotDo(f"{text!r} could not be found: {found.reason or 'no match'}.")
-    # The nearest of the matches, because there is a Union Station in every other city. A via
-    # that is still far off would draw a line across the state rather than fail.
-
-    def away(at: LatLon) -> float:
-        return min(haversine_m(at.lat, at.lon, p.lat, p.lon) for p in route.points)
-
-    used = min(found.places, key=lambda place: away(to_latlon(place)))
-    nearest = to_latlon(used)
-    if away(nearest) > reach_m:
+    if away(used) > reach_m:
+        said = f", but there is {here[0].name!r}; give that name to go there" if here else ""
         raise CannotDo(
-            f"The nearest {text!r} that was found is {away(nearest) / 1000:,.0f} km from "
-            "this route."
+            f"The nearest {text!r} that was found is {away(used) / 1000:,.0f} km from "
+            f"this route{said}."
         )
-    return nearest, [found.coverage(used.name)]
+    return to_latlon(used), [found.coverage(used.name)], used.name
+
+
+#: `Place.kind` of somewhere people live, which a runner who gives its name means.
+_TOWNS = frozenset(
+    "administrative city town village hamlet suburb municipality county state".split()
+)
 
 
 def _box_round(points: Sequence[RoutePoint], reach_m: float) -> tuple[float, ...]:

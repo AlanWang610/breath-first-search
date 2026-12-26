@@ -178,6 +178,28 @@ def as_counted(results: Sequence[ScorerResult]) -> list[ScorerResult]:
     return out
 
 
+def weights_said(*lines: Sequence[ScorerResult]) -> str | None:
+    """That flags of these lines count for more or less as the runner weighs them, and by how much,
+    or `None` where none does. Beside numbers that are as measured (`as_counted`): a way with 26
+    flags fewer that "scores no better" is otherwise a riddle.
+    """
+    factors: dict[str, float] = {}
+    for result in (each for results in lines for each in results):
+        for flag in result.flags:
+            if (factor := profile_weight(flag, result.judged_by)) != 1.0:
+                factors[ANSWERS_TO[(flag.scorer, flag.reason_code)]] = factor
+    if not factors:
+        return None
+    counts = [
+        f"{axis.replace('_', ' ')} {f'{factor:.3g} times' if factor else 'not at all'}"
+        for axis, factor in sorted(factors.items())
+    ]
+    return (
+        f"By the weights in your preferences, flags for these counted so in the choice: "
+        f"{', '.join(counts)}. The numbers here are as measured."
+    )
+
+
 def weighted_severity(
     flag: Flag, fraction: float, judged_by: Mapping[str, Any] | None = None
 ) -> float:

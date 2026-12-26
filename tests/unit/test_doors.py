@@ -787,6 +787,45 @@ def test_a_via_is_looked_for_round_the_route_before_anywhere_else(
         house.tool("edit_plan", plan_path=path, operation="via", place="Times Square")
 
 
+def test_a_town_beside_the_route_is_not_taken_for_a_bridge_named_after_it(
+    house: House, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ "Oakland" from San Francisco was the Bay Bridge, and 3.15 km was redrawn as 133.28."""
+    here = PLACES["the middle"][0][1]
+    near = {"lat": str(here.lat), "lon": str(here.lon)}
+    found = {
+        "oakland": (
+            "Oakland Bridge West Span, Main Street",
+            "Oakland, California",
+            "administrative",
+        ),
+        "palo alto": ("Palo Alto Hotel, Main Street", "Palo Alto, California", "town"),
+        "washington square": (
+            "Washington Square Park, here",
+            "Washington Square, New York",
+            "square",
+        ),
+    }
+
+    def answered(args: Any, contact: str) -> list[dict[str, Any]]:
+        by, far, kind = found[args["q"]]
+        if args.get("viewbox"):
+            shop = {"display_name": f"{by} Grill", "category": "amenity", **near}
+            return [shop, {"display_name": by, "category": "leisure", **near}]
+        return [{"display_name": far, "type": kind, "lat": "10.8", "lon": "-10.0"}]
+
+    monkeypatch.setenv("LONGRUN_NOMINATIM_USER_AGENT", "a test")
+    monkeypatch.setattr("longrun.core.data.geocode._get", answered)
+    path, before = str(house.path), house.path.read_bytes()
+    for town, by in (("Oakland", "Oakland Bridge West Span"), ("Palo Alto", "Palo Alto Hotel")):
+        with pytest.raises(Exception, match=f"km from this route, but there is '{by}"):
+            house.tool("edit_plan", plan_path=path, operation="via", place=town)
+    assert house.path.read_bytes() == before
+    # One that is called that and more is taken where no town is, and the answer says for what.
+    made = house.tool("edit_plan", plan_path=path, operation="via", place="Washington Square")
+    assert "Washington Square Park, here" in str(made)
+
+
 def test_the_geocode_tool_says_whose_answer_it_is(house: House, geocoder: None) -> None:
     answer = house.tool("geocode", query="The Finish")
     assert len(answer["places"]) == 2

@@ -34,6 +34,9 @@ read and the file gives its date. No terms were accepted, and nothing was signed
 
 * **`redistribution` was added to none of them.** Eleven have terms that would support it. It is still a
   grant the repository's owner makes by name (ADR 0066), and that line is what lets a slice be committed.
+* **Three have terms that may not allow this use, and a person should read them**: Stanford's website terms
+  (personal, non-commercial), VTA's (no changes, nothing passed to a third party) and TriMet's, whose leave
+  to redistribute names its web services and not the timetable file.
 * A notice the terms give word for word is printed word for word, long as it is.
 * **A credit goes where the times go.** A GPX and a TCX carry an agency's departures, so they carry its
   credit: in the GPX's description and not in `<copyright>`, which names one licence, the map's. A FIT

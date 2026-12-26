@@ -509,6 +509,36 @@ def test_the_sheet_says_what_was_tried_and_what_it_would_have_cost() -> None:
     assert "crossings -2 soft; against the line as it was then" in after("earlier")
 
 
+def test_what_was_tried_says_how_the_runner_has_flags_count() -> None:
+    """14 stretches of stops fewer "scored no better", with the weight on them -1 and not said."""
+    flag = Flag(
+        scorer="stop_density",
+        segment_id="s00001",
+        kind=FlagKind.SOFT,
+        tier=Tier.COMFORT,
+        severity=0.5,
+        reason_code="stops_per_km_above_tolerance",
+    )
+    tried = Attempt(
+        round=1,
+        segment_id="s00001",
+        start_m=0.0,
+        end_m=500.0,
+        scorer="crossings",
+        reason_code="unsignalized_crossing",
+        outcome="kept",
+        options=[],
+    )
+
+    def sheet(weight: float) -> str:
+        judged = {"stops_tolerance": {"value": 2, "weight": weight}}
+        result = ScorerResult(name="stop_density", flags=[flag], judged_by=judged)
+        return render_markdown(_plan(attempts=[tried], results=[result]))
+
+    assert "counted so in the choice: stops tolerance not at all." in sheet(-1.0)
+    assert "counted so" not in sheet(0.0)
+
+
 def test_a_hard_flag_nothing_was_tried_for_is_named_with_what_ended_the_looking() -> None:
     """Boston, 28 December: two crossings of a primary at 0.5 km, and why they were left was
     said only among the manifest's figures."""

@@ -16,6 +16,8 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Iterable
+
     from longrun.core.models.plan import Plan
     from longrun.core.models.transit import DepartureBoard
 
@@ -104,11 +106,15 @@ def feed_credits(plan: Plan) -> list[str]:
     publishes none says so in its `licence`; only one nobody has looked for is "not recorded"
     (ADR 0135).
     """
+    return credits_of(board for result in plan.results for board in result.departures)
+
+
+def credits_of(boards: Iterable[DepartureBoard]) -> list[str]:
+    """The same for boards that are on no plan, once for each feed."""
     seen: dict[str, DepartureBoard] = {}
-    for result in plan.results:
-        for board in result.departures:
-            if board.vintage and board.vintage not in seen:
-                seen[board.vintage] = board
+    for board in boards:
+        if board.vintage:
+            seen.setdefault(board.vintage, board)
     lines: list[str] = []
     for vintage in sorted(seen):
         board = seen[vintage]
@@ -120,4 +126,4 @@ def feed_credits(plan: Plan) -> list[str]:
     return lines
 
 
-__all__ = ["BailoutRow", "bailout_rows", "feed_credits", "finish_board", "unread"]
+__all__ = ["BailoutRow", "bailout_rows", "credits_of", "feed_credits", "finish_board", "unread"]

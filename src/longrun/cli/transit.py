@@ -29,6 +29,7 @@ def transit_at(
     fixture. For a time in the next two hours, amended by the agency's live feed where it has
     one (ADR 0079). Exits 1 when neither has a timetable for the point.
     """
+    from longrun.core.export.departures import credits_of
     from longrun.core.models.transit import bound_for, last_said, line_times
     from longrun.tools.base import ToolSettings, start_of
     from longrun.tools.logistics import boards_at
@@ -58,6 +59,8 @@ def transit_at(
         for note in board.notes():
             typer.echo(f"  note: {note}")
     typer.echo(f"timetable {vintage}")
+    for credit in credits_of(board for board, _ in found):
+        typer.echo(credit)
 
 
 def register(app: typer.Typer) -> None:

@@ -29,7 +29,7 @@ WEIGHT_MEANINGS: dict[str, str] = {
     "toilet_gap_max_min": "stretches past this",
     "carry_capacity_ml": "dry stretches past what you carry, never less than once",
     "traffic_tolerance": "roads busier than this, short of the highest level",
-    "surface": "how strongly you want it; below 0 avoids it",
+    "surface": "how strongly you want it, and unlike the others below 0 avoids it",
     "grade": "climbs and descents past the limits; hills have their own number",
     "stops_tolerance": "stretches with more stops than this",
     "darkness_tolerance": "unlit stretches in the dark",

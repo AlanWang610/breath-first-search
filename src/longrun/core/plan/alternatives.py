@@ -44,6 +44,7 @@ from longrun.core.plan.avoided import open_if_shut, past_a_via
 from longrun.core.plan.edits import avoid_areas, carrier, scored_at, splice
 from longrun.core.plan.refresh import rescore_plan, unreached
 from longrun.core.plan.warnings import STOPPED_SAID
+from longrun.core.plan.weighting import weights_said
 from longrun.core.routing.avoid import not_honoured
 from longrun.core.routing.base import NoRouteError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, index_at_distance
@@ -351,6 +352,9 @@ def score_alternatives(
             )
         baseline = _candidate(as_is, without)
         candidate = _candidate(plan, without, baseline)
+        weighed = weights_said(baseline.results, candidate.results)
+        if weighed and weighed not in found.notes:
+            found.notes.append(weighed)
         found.options.append(
             ScoredAlternative(
                 option=option,

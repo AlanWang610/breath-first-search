@@ -28,6 +28,7 @@ from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short, tries, why_sto
 from longrun.core.plan.lengths import a_way_round_clears
 from longrun.core.plan.unverified import unverified_in
 from longrun.core.plan.warnings import closed_first, in_the_summary, kept_line, offenders_said
+from longrun.core.plan.weighting import weights_said
 from longrun.core.verify.checks import gap_indices
 
 WORST_N = 5
@@ -590,6 +591,8 @@ def _tried_section(plan: Plan) -> list[str]:
                 else f"passed over: {option.length_delta_m:+.0f} m; {option.difference}"
             )
             out.append(f"  - `{at + 1}{option.option}` {name}, {said}")
+    if weighed := weights_said(plan.results):
+        out += ["", weighed]
     count = tries(plan.attempts)
     out += ["", f"{count}. Every change is the passed-over line less the one kept.", ""]
     return [*out, *untried]

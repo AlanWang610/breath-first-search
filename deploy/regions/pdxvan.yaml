@@ -44,7 +44,8 @@ gtfs:
     path: ../../data/gtfs/pdxvan/trimet-portland-streetcar.zip
     url: https://developer.trimet.org/schedule/gtfs.zip
     # Read 2026-12-26: the site's content may be used, and any other use, "including reproduction,
-    # modification, distribution", needs TriMet's written consent. They ask for no credit.
+    # modification, distribution", needs TriMet's written consent. Section 5 grants redistribution of
+    # what its web services answer, and does not name this file. They ask for no credit.
     licence: TriMet developer Terms of Use
     licence_url: https://developer.trimet.org/terms_of_use.shtml
   ride-connection:  # Ride Connection, mdb-mdb-253
