@@ -19,7 +19,15 @@
  * through the middle of one. An edit's new ground is read from the terrain model (ADR 0084),
  * and a machine without one, or a line that leaves its coverage, still has the gap.
  */
-import { FLAG_KIND, TIER, type Flag, type Plan, type RoutePoint, type Segment } from "../api";
+import {
+  FLAG_KIND,
+  TIER,
+  type Flag,
+  type Plan,
+  type PlanVersion,
+  type RoutePoint,
+  type Segment,
+} from "../api";
 
 /**
  * Flags by segment id, worst first — what the map colours a segment by.
@@ -47,6 +55,23 @@ export function flagsBySegment(plan: Plan): Map<string, Flag[]> {
     list.sort((a, b) => (a.kind === b.kind ? b.severity - a.severity : b.kind - a.kind));
   }
   return out;
+}
+
+/**
+ * The segments in the order to draw them, worst flag last: `sheet_html.worst_last`'s order.
+ *
+ * On a long run seen whole a crossing is a pixel or two, and in route order the next street's
+ * colour is drawn over it.
+ */
+export function worstLast(segments: Segment[], flags: Map<string, Flag[]>): Segment[] {
+  const rank = (segment: Segment): [number, number, number] => {
+    const worst = flags.get(segment.id)?.[0];
+    return worst ? [worst.kind, -worst.tier, worst.severity] : [-1, 0, 0];
+  };
+  return segments
+    .map((segment) => ({ segment, rank: rank(segment) }))
+    .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.rank[2] - b.rank[2])
+    .map((each) => each.segment);
 }
 
 /**
@@ -119,6 +144,25 @@ export function flagText(plan: Plan, flag: Flag): string {
   const since = keptSince(plan, flag);
   const old = since ? ` (from ${since}, not checked again)` : "";
   return `${flag.scorer} ${kindName(flag.kind)} (${tierName(flag.tier)}) — ${flag.detail ?? flag.reason_code}${old}`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * An earlier version of a plan as one line. What tells two apart comes first: five versions of
+ * an evening have one length and one count of flags. The time is when the next one replaced it.
+ */
+export function versionText(version: PlanVersion): string {
+  const at = new Date(version.written_at);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const until = `${at.getDate()} ${MONTHS[at.getMonth()]} ${two(at.getHours())}:${two(at.getMinutes())}`;
+  const length = version.length_m === null ? "—" : `${(version.length_m / 1000).toFixed(1)} km`;
+  return [
+    `${version.number}, until ${until}`,
+    `run ${version.date ?? "on no day"}${version.start ? ` ${version.start}` : ""}`,
+    length,
+    `${version.hard} hard, ${version.soft} soft${version.unverified ? `, ${version.unverified} unverified` : ""}`,
+  ].join(" · ");
 }
 
 /** The flags about the whole line and no part of it, worst first: a flood warning, a carry. */

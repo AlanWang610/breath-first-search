@@ -35,6 +35,8 @@ import {
   tierName,
   unmeasuredMetres,
   unsaidRouteFlags,
+  versionText,
+  worstLast,
 } from "./plan";
 
 function point(index: number, ele: number | null): RoutePoint {
@@ -160,6 +162,42 @@ describe("unsaidRouteFlags", () => {
   it("keeps a flag that no failed check is about", () => {
     const said = ["Failed check 7, the distance asked for: 2 km short.", "Flood warning until 18:00."];
     expect(left(said).sort()).toEqual(["budget", "flood_warning"]);
+  });
+});
+
+describe("worstLast", () => {
+  it("draws a hard safety flag over everything beside it", () => {
+    const flag = (id: number, kind: number, tier: number, severity: number) => ({
+      scorer: "x", segment_id: `s0000${id}`, kind, tier, severity, reason_code: "a",
+    });
+    const flagged = plan([
+      {
+        name: "x",
+        flags: [
+          flag(0, FLAG_KIND.HARD, TIER.SAFETY, 0.5),
+          flag(1, FLAG_KIND.SOFT, TIER.SAFETY, 1),
+          flag(3, FLAG_KIND.HARD, TIER.COMFORT, 1),
+          flag(4, FLAG_KIND.HARD, TIER.SAFETY, 0.2),
+        ],
+      },
+    ]);
+    const segments = [0, 1, 2, 3, 4].map((index) => segment(index, index * 100, 100));
+    const order = worstLast(segments, flagsBySegment(flagged)).map((each) => each.index);
+    expect(order).toEqual([2, 1, 3, 4, 0]);
+    expect(segments.map((each) => each.index), "the plan's own order is left").toEqual([0, 1, 2, 3, 4]);
+  });
+});
+
+describe("versionText", () => {
+  it("tells two versions of one line apart by their times", () => {
+    const version = {
+      number: 3, current: false, written_at: "2026-12-26T14:05:00", date: "2026-12-28",
+      start: "07:00", length_m: 5100, hard: 1, soft: 75, unverified: 0, readable: true,
+    };
+    expect(versionText(version)).toBe(
+      "3, until 26 Dec 14:05 · run 2026-12-28 07:00 · 5.1 km · 1 hard, 75 soft",
+    );
+    expect(versionText({ ...version, start: null, length_m: null, unverified: 2 })).toContain("— · 1 hard, 75 soft, 2 unverified");
   });
 });
 

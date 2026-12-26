@@ -34,7 +34,8 @@
  * edit round-trips through a job and a poll, so the first lock a user set would have
  * thrown away the pan they set it from. Fitted once per plan **id** now, with a button for
  * when they want it back. A camera the user moved is state, and a re-render is not a
- * reason to discard state.
+ * reason to discard state. One nobody has moved since is fitted again when the map changes
+ * size, which it does as the first plan opens and its panels take their room.
  *
  * **What else it draws, and in what order** (ADR 0085). Bottom to top: the basemap, the two
  * overlays as bands either side of the line, the route, the selection, other ways past a
@@ -43,6 +44,10 @@
  * reading for another. Places are canvas images on a symbol layer, not DOM markers and not
  * text: this style has no glyphs (`BLANK_STYLE` says why), and a hundred crew points as DOM
  * nodes would each take the clicks meant for the route under them.
+ *
+ * **A long run seen whole is its line and its flags.** Hundreds of icons drawn over it are all
+ * there is to see, so below `NEAR` places are dots under the line, as on the HTML sheet
+ * (`sheet.js`), and the worst flags are drawn last. A via stays an icon: the runner put it there.
  *
  * **Dragging the line adds a via.** Only a press that lands on the route starts one, so
  * everywhere else a drag still pans; the press is remembered as a distance, because which
@@ -64,6 +69,7 @@ import {
   pointAtDistance,
   segmentRange,
   tierColour,
+  worstLast,
   type Vertex,
 } from "../lib/plan";
 
@@ -111,6 +117,8 @@ const OVERLAY_LAYERS: { overlay: Overlay; offset: number }[] = [
   { overlay: "hostility", offset: -9 },
   { overlay: "sun", offset: 9 },
 ];
+/** The zoom from which places are drawn over the line, about 7 m to a pixel: `sheet.js`'s own. */
+const NEAR = 13;
 /** How far a press on the line has to travel before it is a drag and not a click. */
 const DRAG_PX = 5;
 /** How long a finger rests on the line before moving it means the line and not the map. */
@@ -120,7 +128,7 @@ type Collection = Parameters<maplibregl.GeoJSONSource["setData"]>[0];
 
 function segmentFeatures(plan: Plan) {
   const flags = flagsBySegment(plan);
-  return plan.segments.map((segment) => {
+  return worstLast(plan.segments, flags).map((segment) => {
     const own = flags.get(segment.id) ?? [];
     const worst = own[0];
     const { startM, endM } = segmentRange(segment);
@@ -156,6 +164,26 @@ function segmentFeatures(plan: Plan) {
       },
     };
   });
+}
+
+/** Each hard flag as a point too. A line needs two different pixels, and a crossing seen from a
+ *  whole run away has not got them: MapLibre drops it, and with it the reason not to go there. */
+function hardFeatures(plan: Plan): Collection {
+  const flags = flagsBySegment(plan);
+  return collection(
+    worstLast(plan.segments, flags).flatMap((segment) => {
+      const worst = flags.get(segment.id)?.[0];
+      if (worst?.kind !== FLAG_KIND.HARD) return [];
+      const at = plan.route.points[Math.floor((segment.start_idx + segment.end_idx) / 2)];
+      return [
+        {
+          type: "Feature",
+          properties: { colour: tierColour(worst.tier) },
+          geometry: { type: "Point", coordinates: [at.lon, at.lat] },
+        },
+      ];
+    }),
+  );
 }
 
 function emptyCollection() {
@@ -230,12 +258,12 @@ function placeFeatures(plan: Plan, shown: Set<string>): Collection {
     .filter((place) => shown.has(place.kind))
     .map((place) => ({
       type: "Feature",
-      properties: { kind: place.kind, text: placeText(place) },
+      properties: { kind: place.kind, filled: isFilled(place.kind), text: placeText(place) },
       geometry: { type: "Point", coordinates: [place.position.lon, place.position.lat] },
     }));
   const vias = (plan.request?.via ?? []).map((via, index) => ({
     type: "Feature",
-    properties: { kind: "via", text: `Via ${index + 1}: the route has to pass through here` },
+    properties: { kind: "via", filled: true, text: `Via ${index + 1}: the route has to pass through here` },
     geometry: { type: "Point", coordinates: [via.lon, via.lat] },
   }));
   return collection([...places, ...vias]);
@@ -255,6 +283,9 @@ function optionFeatures(options: Option[], activeKey: string | null): Collection
     })),
   );
 }
+
+/** Light on the dark ground: what the runner drinks and stops at, and the points they set. */
+const isFilled = (kind: string) => kind === "water" || kind === "toilet" || kind === "via";
 
 /**
  * One place kind's icon, drawn rather than fetched.
@@ -356,6 +387,8 @@ export function MapView({
   const popup = useRef<maplibregl.Popup | null>(null);
   const cursor = useRef<maplibregl.Marker | null>(null);
   const fittedFor = useRef<string | null>(null);
+  /** Whether the camera is still where a fit put it, and nobody has moved it since. */
+  const framed = useRef(false);
   /** Whether the style has loaded, which happens once. `isStyleLoaded()` goes false again
    *  whenever a tile is on its way, and `load` does not come a second time. */
   const styled = useRef(false);
@@ -372,6 +405,13 @@ export function MapView({
   useEffect(() => {
     latest.current = now;
   });
+
+  const frame = (instance: maplibregl.Map, of: Plan) => {
+    const bounds = new maplibregl.LngLatBounds();
+    for (const point of of.route.points) bounds.extend([point.lon, point.lat]);
+    instance.fitBounds(bounds, { padding: 48, duration: 0 });
+    framed.current = true;
+  };
 
   useEffect(() => {
     if (!container.current || map.current) return;
@@ -541,7 +581,7 @@ export function MapView({
         return;
       }
       const hits = instance.queryRenderedFeatures(event.point, {
-        layers: ["segments", "options-hit", "places-crowded", "places"],
+        layers: ["segments", "options-hit", "places-far", "places-crowded", "places", "places-via"],
       });
       const body = popupBody(hits);
       if (!body) {
@@ -553,6 +593,17 @@ export function MapView({
       popup.current?.setLngLat(event.lngLat).setDOMContent(body).addTo(instance);
     };
 
+    // Only a person's own movement has an event behind it; a fit has none.
+    const onMoveStart = (event: { originalEvent?: Event }) => {
+      if (event.originalEvent) framed.current = false;
+    };
+    const onResize = () => {
+      const current = latest.current.plan;
+      if (framed.current && current) frame(instance, current);
+    };
+
+    instance.on("movestart", onMoveStart);
+    instance.on("resize", onResize);
     instance.on("click", onClick);
     instance.on("mousemove", onMove);
     instance.on("mousedown", onDown);
@@ -578,6 +629,8 @@ export function MapView({
       // an effect twice in development, so a cleanup that leaves listeners behind makes
       // the second registration a silent duplicate — every gesture fired twice, which in
       // M12 means two vias for one click.
+      instance.off("movestart", onMoveStart);
+      instance.off("resize", onResize);
       instance.off("click", onClick);
       instance.off("mousemove", onMove);
       instance.off("mousedown", onDown);
@@ -609,7 +662,7 @@ export function MapView({
       } else {
         // Bottom to top, and the order is the module docstring's.
         const line = { "line-cap": "round", "line-join": "round" } as const;
-        for (const source of ["areas", "overlays", "options", "places", "grab"]) {
+        for (const source of ["areas", "overlays", "hard", "options", "places", "grab"]) {
           instance.addSource(source, { type: "geojson", data: emptyCollection() });
         }
         instance.addLayer({
@@ -617,6 +670,17 @@ export function MapView({
           type: "fill",
           source: "areas",
           paint: { "fill-color": "#d1495b", "fill-opacity": 0.12, "fill-outline-color": "#d1495b" },
+        });
+        instance.addLayer({
+          id: "places-far",
+          type: "circle",
+          source: "places",
+          maxzoom: NEAR,
+          filter: ["!=", ["get", "kind"], "via"],
+          paint: {
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 1.5, NEAR, 3.5],
+            "circle-color": ["case", ["get", "filled"], "#f2f6f9", OPTION_MUTED],
+          },
         });
         for (const { overlay, offset } of OVERLAY_LAYERS) {
           instance.addLayer({
@@ -628,7 +692,9 @@ export function MapView({
             paint: { "line-color": ["get", "colour"], "line-width": 6, "line-offset": offset },
           });
         }
-        instance.addSource("segments", { type: "geojson", data });
+        // No tolerance: with the default one a segment shorter than a pixel is left out, and a
+        // long run seen whole is a line with holes in it.
+        instance.addSource("segments", { type: "geojson", data, tolerance: 0 });
         // An unflagged stretch is a thin grey line, and on aerial imagery it needs an edge.
         instance.addLayer({
           id: "segments-edge",
@@ -643,6 +709,13 @@ export function MapView({
           source: "segments",
           layout: { "line-cap": "round", "line-join": "round" },
           paint: { "line-color": ["get", "colour"], "line-width": ["get", "width"] },
+        });
+        instance.addLayer({
+          id: "hard-far",
+          type: "circle",
+          source: "hard",
+          maxzoom: NEAR,
+          paint: { "circle-color": ["get", "colour"], "circle-radius": 3.5 },
         });
         instance.addSource("selection", { type: "geojson", data: emptyCollection() });
         instance.addLayer({
@@ -677,32 +750,39 @@ export function MapView({
           paint: { "line-color": "#000000", "line-opacity": 0, "line-width": 14 },
         });
         for (const { kind, glyph } of [...PLACE_KINDS, { kind: "via", glyph: "V" }]) {
-          const image = placeIcon(glyph, kind === "water" || kind === "toilet" || kind === "via");
+          const image = placeIcon(glyph, isFilled(kind));
           if (image) instance.addImage(`place-${kind}`, image, { pixelRatio: 2 });
         }
         // Two layers because `icon-allow-overlap` is one value per layer. A crew point every
         // parking lot is a crowd, and thinning it by zoom loses nothing; a tap hidden under
         // another icon is a tap the runner is not told about.
         const crowded = ["in", ["get", "kind"], ["literal", ["crew", "food"]]];
+        const via = ["==", ["get", "kind"], "via"];
         instance.addLayer({
           id: "places-crowded",
           type: "symbol",
           source: "places",
+          minzoom: NEAR,
           filter: crowded as maplibregl.FilterSpecification,
           layout: { "icon-image": ["concat", "place-", ["get", "kind"]], "icon-size": 0.8 },
         });
-        instance.addLayer({
-          id: "places",
-          type: "symbol",
-          source: "places",
-          filter: ["!", crowded] as maplibregl.FilterSpecification,
-          layout: {
-            "icon-image": ["concat", "place-", ["get", "kind"]],
-            "icon-allow-overlap": true,
-            // All drawn, so a long route seen whole would be a string of them: smaller there.
-            "icon-size": ["interpolate", ["linear"], ["zoom"], 11, 0.55, 14, 1],
-          },
-        });
+        for (const [id, minzoom, filter] of [
+          ["places", NEAR, ["!", ["any", crowded, via]]],
+          ["places-via", 0, via],
+        ] as const) {
+          instance.addLayer({
+            id,
+            type: "symbol",
+            source: "places",
+            minzoom,
+            filter: filter as maplibregl.FilterSpecification,
+            layout: {
+              "icon-image": ["concat", "place-", ["get", "kind"]],
+              "icon-allow-overlap": true,
+              "icon-size": ["interpolate", ["linear"], ["zoom"], 11, 0.55, 14, 1],
+            },
+          });
+        }
         instance.addLayer({
           id: "grab-line",
           type: "line",
@@ -742,9 +822,7 @@ export function MapView({
       // round-trips through a job and a poll, so refitting here would throw away the pan
       // the user made the edit from.
       if (fittedFor.current !== plan.id) {
-        const bounds = new maplibregl.LngLatBounds();
-        for (const point of plan.route.points) bounds.extend([point.lon, point.lat]);
-        instance.fitBounds(bounds, { padding: 48, duration: 0 });
+        frame(instance, plan);
         fittedFor.current = plan.id;
       }
     };
@@ -779,6 +857,7 @@ export function MapView({
   useEffect(() => {
     if (!ready || !plan) return;
     fill("overlays", overlayFeatures(plan));
+    fill("hard", hardFeatures(plan));
     fill("areas", collection(plan.request?.avoid_polygons ?? []));
   }, [plan, ready]);
 
@@ -847,11 +926,7 @@ export function MapView({
         <button
           className="map-fit"
           onClick={() => {
-            const instance = map.current;
-            if (!instance) return;
-            const bounds = new maplibregl.LngLatBounds();
-            for (const point of plan.route.points) bounds.extend([point.lon, point.lat]);
-            instance.fitBounds(bounds, { padding: 48, duration: 0 });
+            if (map.current) frame(map.current, plan);
           }}
         >
           Fit to route
