@@ -196,6 +196,7 @@ def test_with_none_near_the_sheet_says_so_and_the_router_is_not_asked(tmp_path: 
     assert _Straight.asked == []
     [tried] = plan.attempts
     assert tried.outcome == "no_stop" and tried.options == []
+    assert "0 stretch(es) tried, 0 rerouted" in sheet
     assert "no stop within 1 km of the line" in sheet.split("## What was tried")[1]
     [warning] = [w for w in plan.warnings if w.startswith("A long way without open water")]
     assert "the nearest open water off the line is 1601 m from it, at km 13.0" in warning

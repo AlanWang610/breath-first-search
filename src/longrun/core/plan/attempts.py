@@ -161,7 +161,9 @@ def tries(attempts: Sequence[Attempt]) -> str:
     """How many stretches a plan tried and how many it rerouted. The one count of them, for the
     terminal, the sheet, the page and the notes: each had its own, taken at another moment."""
     done = sum(each.outcome == "rerouted" for each in attempts)
-    return f"{len(attempts)} stretch(es) tried, {done} rerouted"
+    # A gap with no stop near it was looked at, and nothing was tried on it.
+    tried = sum(each.outcome != "no_stop" for each in attempts)
+    return f"{tried} stretch(es) tried, {done} rerouted"
 
 
 #: Why the rounds ended when the clock ended them, whichever rounds those were.
