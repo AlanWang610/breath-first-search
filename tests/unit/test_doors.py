@@ -757,7 +757,9 @@ def test_a_stretch_replaced_after_the_preferences_changed_is_not_said_to_be_draw
     assert said is not None and said.text.startswith(
         f"{first.text}; a stretch was replaced later, when"
     )
-    assert "paths and footways preferred" in said.text
+    assert said.text.endswith(
+        "when your profile added: paths and footways preferred 1.8 to 1 for scenery"
+    )
     # Another choice adds nothing to it, and a line drawn anew has only its own words.
     (REDRAWS | RESCORES)[door](house)
     assert house.plan().manifest.drawn_with == said

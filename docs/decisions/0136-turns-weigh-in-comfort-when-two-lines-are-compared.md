@@ -40,7 +40,7 @@ difference in three. So the number is an estimate, and is said as one.
 
 **0.05 for each turn past those two.** Up to four turns more, with nothing else between two lines, is a
 close call (under 0.15) and is said to be one. All of them together weigh 0.2 at most. A bad crossing
-or a busy road weighs 0.4 and more, so not even between a way with many turns fewer and one with many more
+or a busy road the runner has not run weighs 0.4 and more, so not even between a way with many turns fewer and one with many more
 do turns buy one. Counting them from
 nothing keeps two ways that are one turn apart close to each other. With 0.15 at the third turn and nothing
 at the second, a plan in San Francisco lost two of its close calls from the sheet. No weight for the place along the run (8.2): the number is a difference between two lines and not a

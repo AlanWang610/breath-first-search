@@ -468,7 +468,7 @@ _FROM_PROFILE = "; from your profile: "
 
 #: That the words before it are not about all of the line, and what they had become by then. True
 #: of whatever was put in: another way, one passed over when the plan was made, a line by hand.
-_CHOSEN = "; a stretch was replaced later, when your preferences asked for: "
+_CHOSEN = "; a stretch was replaced later, when your profile added: "
 
 #: The head of the line where there is no vector, when nothing is sent and when something is.
 _NEUTRAL = "neutral (stock foot_priority; the six scope 7.1 parameters are unfitted)"
@@ -603,12 +603,14 @@ def drawn_again(drawn: DrawnWith | None, profile: PreferenceProfile | None) -> D
 
 def with_choice(drawn: DrawnWith, profile: PreferenceProfile | None) -> DrawnWith:
     """`drawn`, for a line with a stretch of it replaced. The rest is as it was drawn, so those
-    words stay, and what the profile would have asked for by now (`drawn_again`) is added to them
-    where it has been renewed since."""
-    asked = drawn_again(drawn, profile).text
-    if asked in drawn.text.split(_CHOSEN):
+    words stay, and what the profile adds by now is said after them where it has been renewed.
+    Of the profile alone: the vector is the plan's own, and hills are weighed on whole lines."""
+    then = re.search(rf"{_FROM_PROFILE}[^;]*", drawn.text.partition(_CHOSEN)[0])
+    now = _from_profile(drawn.params, profile)
+    clause = f"{_CHOSEN}{now.removeprefix(_FROM_PROFILE) or 'nothing'}"
+    if now == (then.group() if then else "") or clause in drawn.text:
         return drawn
-    return drawn.model_copy(update={"text": f"{drawn.text}{_CHOSEN}{asked}"})
+    return drawn.model_copy(update={"text": f"{drawn.text}{clause}"})
 
 
 def costing(

@@ -47,6 +47,7 @@ from longrun.core.routing.custom_model import (
     hills_unused,
     on_graph,
     to_custom_model,
+    with_choice,
     with_hills,
 )
 from longrun.core.routing.graphhopper import NO_FERRY, route_body
@@ -647,3 +648,20 @@ def test_a_vector_that_leaves_the_term_alone_asks_no_graph_about_sidewalks() -> 
         assert on_graph(drawn_with(profile), profile, graph) == drawn_with(profile)
     assert on_graph(drawn_with(_wary(), neutral=True), _wary(), graph).sidewalks is None
     assert graph.asked == 0
+
+
+def test_a_replaced_stretch_adds_words_only_where_the_profile_adds_others() -> None:
+    """Hills that were dropped for a busier road are tried again on a redraw, and any choice said
+    that the preferences had asked for them since (results/219)."""
+    hilly = _stating(grade={"hills": 1.0})
+    dropped = hills_unused(drawn_with(hilly), "busier-roads", "it put the line on 5 m more")
+    assert with_choice(dropped, hilly) == dropped
+
+    dirt = _stating(surface="dirt")
+    once = with_choice(drawn_with(None), dirt)
+    assert "; a stretch was replaced later, when your profile added: unpaved ways" in once.text
+    assert with_choice(once, dirt) == once and with_choice(drawn_with(dirt), dirt).text == (
+        drawn_with(dirt).text
+    )
+    back = with_choice(drawn_with(dirt), load_defaults())
+    assert back.text.endswith("when your profile added: nothing")
