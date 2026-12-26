@@ -8,6 +8,7 @@ the next street's direction that was compared (results/114).
 from __future__ import annotations
 
 import json
+import tracemalloc
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -170,13 +171,22 @@ RAMP: Way = (1, {"highway": "motorway_link"}, ((-300, 0), (300, 0)))
 STREET: Way = (1, {"highway": "secondary"}, ((-300, 0), (300, 0)))
 BRIDGE = {"bridge": "yes", "layer": "1"}
 TUNNEL = {"tunnel": "yes", "layer": "-1"}
+#: Two real trunk roads with `foot=no` that people walk along, on the pavement (results/130).
+ARMOUR_ROAD = {"highway": "trunk", "foot": "no", "sidewalk:right": "separate"}
+ROSS_ISLAND = {"highway": "trunk", "foot": "no", "sidewalk": "left", **BRIDGE}
 #: Forty metres beside the road, and over or under it.
 OVER = ((0, 14), (60, 14), (60, -200))
 BESIDE = ((-200, 14), (200, 14))
 
 
-def _along_by_the_map(tmp_path: Path, ways: list[Way], run: tuple[XY, ...], on: int | None) -> bool:
-    """Whether a run on one way of a map is along the road that is shut from -300 to 300."""
+def _along_by_the_map(
+    tmp_path: Path,
+    ways: list[Way],
+    run: tuple[XY, ...],
+    on: int | None,
+    closed: tuple[XY, ...] = ((-300, 0), (300, 0)),
+) -> bool:
+    """Whether a run on one way of a map is along the road that is shut, from -300 to 300."""
     rows = [
         {
             "type": "Feature",
@@ -192,7 +202,7 @@ def _along_by_the_map(tmp_path: Path, ways: list[Way], run: tuple[XY, ...], on: 
     frame = RouteFrame(route)
     ctx: Any = SimpleNamespace(layers=FileLayerStore(tmp_path))
     roads = Roads(route, frame, segment_route(route, [on] * len(route.points)), ctx)
-    shut = _shut((-300, 0), (300, 0))
+    shut = _shut(*closed)
     assert runs_along(shut, frame)[0], "the lines alone say that it is"
     return bool(runs_along(shut, frame, roads)[0])
 
@@ -211,7 +221,9 @@ def _way(tags: dict[str, str], line: tuple[XY, ...], way_id: int = 2) -> Way:
             {"highway": "construction", "construction": "motorway"},
             _way({"highway": "path"}, BESIDE),
         ),
-        ({"highway": "trunk", "foot": "no"}, _way({"highway": "footway"}, BESIDE)),
+        ({"highway": "motorway"} | BRIDGE, _way({"highway": "tertiary"} | BRIDGE, BESIDE)),
+        ({"highway": "motorway"} | BRIDGE, _way({"highway": "cycleway"}, BESIDE)),
+        (RAMP[1] | BRIDGE, _way({"highway": "footway"} | BRIDGE, OVER)),
         ({"highway": "trunk", "motorroad": "yes"}, _way({"highway": "footway"}, BESIDE)),
         (STREET[1], _way({"highway": "footway"} | BRIDGE, OVER)),
         (STREET[1], _way({"highway": "footway"} | TUNNEL, OVER)),
@@ -222,7 +234,9 @@ def _way(tags: dict[str, str], line: tuple[XY, ...], way_id: int = 2) -> Way:
         "a footway beside a ramp",
         "a street beside a motorway",
         "a motorway that is being rebuilt",
-        "a trunk road nobody may walk on",
+        "a street's bridge beside a motorway's",
+        "a cycleway on the ground beside a motorway's bridge",
+        "a footbridge over a ramp that is on a bridge",
         "a motorroad",
         "a footbridge over a street",
         "a subway under a street",
@@ -255,6 +269,16 @@ def test_a_road_the_run_is_not_on_closes_nothing(
             BESIDE,
             2,
         ),
+        ([(1, ARMOUR_ROAD, STREET[2]), _way({"highway": "footway"}, BESIDE)], BESIDE, 2),
+        ([(1, ROSS_ISLAND, STREET[2]), _way({"highway": "footway"} | BRIDGE, BESIDE)], BESIDE, 2),
+        (
+            [
+                (1, {"highway": "motorway"} | BRIDGE, STREET[2]),
+                _way({"highway": "cycleway"} | BRIDGE, BESIDE),
+            ],
+            BESIDE,
+            2,
+        ),
         ([(1, STREET[1] | BRIDGE, STREET[2]), _way({"highway": "footway"}, BESIDE)], BESIDE, 2),
         ([STREET, _way({"highway": "footway"} | BRIDGE, BESIDE)], BESIDE, 2),
         ([RAMP], RAMP[2], 1),
@@ -278,6 +302,9 @@ def test_a_road_the_run_is_not_on_closes_nothing(
         "a cycleway beside a street",
         "the pavement of a trunk road people may walk along",
         "the pavement of a trunk road that is being rebuilt",
+        "Armour Road's pavement in North Kansas City",
+        "the walkway of the Ross Island Bridge in Portland",
+        "a cycleway on a motorway's bridge",
         "a bridge's pavement that is not said to be on it",
         "a footbridge over a creek beside a street",
         "on the ramp itself",
@@ -293,6 +320,32 @@ def test_a_road_the_run_may_be_on_is_closed_as_before(
     tmp_path: Path, ways: list[Way], run: tuple[XY, ...], on: int | None
 ) -> None:
     assert _along_by_the_map(tmp_path, ways, run, on)
+
+
+def test_a_divided_street_that_is_drawn_down_its_middle(tmp_path: Path) -> None:
+    """Fashion Island Boulevard in San Mateo goes under a freeway. Where that is over the middle of
+    a street it is nearer to a line drawn there than either side of the street is."""
+    freeway = (1, {"highway": "motorway"} | BRIDGE, STREET[2])
+    half = {"highway": "primary", "oneway": "yes", "name": "Fashion Island Boulevard"}
+    north, south = ((-300, 9), (300, 9)), ((300, -9), (-300, -9))
+    ways = [freeway, _way(half, north), _way(half, south, 3)]
+    assert _along_by_the_map(tmp_path, ways, north, 2)
+    assert _along_by_the_map(tmp_path, ways, south, 3)
+    # Two streets, one on each side, are no divided one, and neither is one side by itself.
+    ways[2] = _way(half | {"name": "Mariners Island Boulevard"}, south, 3)
+    assert not _along_by_the_map(tmp_path, ways, north, 2)
+    assert not _along_by_the_map(tmp_path, ways[:2], north, 2)
+
+
+def test_a_closure_as_long_as_a_long_run(tmp_path: Path) -> None:
+    """Every place on the run against every place on the closure was 2 GB for 48 km."""
+    line = ((-300.0, 0.0), (40_000.0, 0.0))
+    ways = [(1, STREET[1], line), _way({"highway": "footway"}, ((-300, 14), (40_000, 14)))]
+    tracemalloc.start()
+    assert _along_by_the_map(tmp_path, ways, ((-300, 14), (40_000, 14)), 2, line)
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert most < 300e6
 
 
 def test_the_mouth_of_a_ramp_is_the_ramps(tmp_path: Path) -> None:
