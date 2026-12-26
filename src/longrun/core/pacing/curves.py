@@ -143,7 +143,8 @@ class PacingCurves(BaseModel):
 
         Within the longest effort the measured slowdown is what happened. A runner who held
         pace there by working harder shows none, and the cost is in the heart rate - so past
-        the distances they have covered, heart-rate drift takes over where it is larger.
+        the distances they have covered, heart-rate drift takes over where it is larger, and it is
+        never less there than the population's.
         """
         # Read here as well as where they are measured: a profile keeps the curves it was given.
         long_enough = self.longest_effort_m is None or self.longest_effort_m >= DRIFT_FROM_M
@@ -154,7 +155,9 @@ class PacingCurves(BaseModel):
         factor = fatigue_factor(
             distance_m, drift_pct_per_10km=pace_drift, onset_m=self.fatigue_onset_m
         )
-        extra = heart_drift - pace_drift
+        # And everybody tires on ground they have never covered: one long run at an even pace took
+        # the fatigue out of every longer plan.
+        extra = max(heart_drift, DEFAULT_FATIGUE_DRIFT_PCT_PER_10KM) - pace_drift
         if extra <= 0 or self.longest_effort_m is None:
             return factor
         beyond = fatigue_factor(

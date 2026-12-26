@@ -175,6 +175,15 @@ def test_a_profile_that_kept_such_a_drift_is_not_paced_by_it() -> None:
     assert long.speed_ms(0.0, 44_000.0) == most.speed_ms(0.0, 44_000.0)
 
 
+def test_a_steady_long_run_does_not_promise_a_steady_marathon() -> None:
+    """One 16 km run at an even pace: no fatigue as far as that, and most people's beyond."""
+    curves = derive([_run(metres=16_000.0)]).curves
+    assert curves.fatigue_drift_pct_per_10km == 0.0
+    assert curves.speed_ms(0.0, 15_000.0) == pytest.approx(curves.speed_ms(0.0, 0.0))
+    tired = curves.speed_ms(0.0, 42_000.0) / curves.speed_ms(0.0, 0.0)
+    assert tired == pytest.approx(0.896, rel=0.01)
+
+
 class _Graph:
     """A router that lays every track on way 7, the second half of it dirt."""
 

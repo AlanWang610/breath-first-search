@@ -87,5 +87,6 @@ read at the wrong times.
 
 It is now read from runs of 15 km or more (`DRIFT_FROM_M`), and is the population's where there is none.
 It is never more than 10% per 10 km (`MAX_DRIFT_PCT_PER_10KM`), which has a marathon end a third slower
-than it began. The same holds for heart-rate drift. Both are applied where the curve is used as well,
+than it began. Beyond the longest run it is never less than the population's 4%: one 16 km run at an even
+pace took the fatigue out of every longer plan. The limits hold for heart-rate drift as well. Both are applied where the curve is used as well,
 because a profile keeps the curve it was given.

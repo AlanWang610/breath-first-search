@@ -19,7 +19,7 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 1. **Nothing that needs a model has been run live**: reading a sentence (`plan --say`, 8.1 step 1), the
    trade-off sentence (8.4), tier-4 extraction and search (7.10), the imagery check (8.1 step 8), free chat
    (10.2). There is no API key. Each says so and falls back.
-2. **8.2, "converges in 2-3 rounds".** Not so at length. Runs of 50 to 100 km make 3 to 10 tries in
+2. **8.2, "converges in 2-3 rounds".** Not so at length. Runs of 50 to 100 km make 1 to 10 tries in
    180 s, and most are ended by the clock (ADR 0090, ADR 0125). On a machine with twice the work it has cores
    for they make 0 to 7, and all are.
 3. **8.3, "hazards: hard, any".** Partly. A National Weather Service flood or red-flag Warning in force

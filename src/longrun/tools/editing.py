@@ -139,6 +139,9 @@ def register(server: Any, settings: ToolSettings) -> None:
                 }
                 for s in full.spans
             ]
+            # What the spans leave of the whole. Without it a crossing a span adds and the rest
+            # of the line takes away reads as one more.
+            out["elsewhere"] = [delta.model_dump(mode="json") for delta in full.elsewhere]
         return out
 
     @server.tool(

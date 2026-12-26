@@ -202,7 +202,8 @@ def line_times(line: BoardLine) -> list[str]:
 
 def last_said(line: BoardLine) -> str:
     """The last departure of the day, where the board knows it. A bus can stop at nine."""
-    if line.last is None:
+    if line.last is None or any(when > line.last for when in line.next):
+        # A line that runs all night has no last one: at 03:45 the 04:20 came after it.
         return ""
     evening = line.last.hour >= EVENING_FROM or line.last.hour < NIGHT_UNTIL
     return f"last {'tonight' if evening else 'today'} {line.last:%H:%M}"

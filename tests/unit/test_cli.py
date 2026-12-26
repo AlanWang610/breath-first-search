@@ -744,6 +744,7 @@ def test_a_saved_fit_is_the_model_a_plan_asks_the_router_for(
     )
     from longrun.core.preferences.store import save_profile
     from longrun.core.routing.custom_model import CustomModelParams, to_custom_model
+    from longrun.core.routing.graphhopper import NO_FERRY
 
     fitted = CustomModelParams(lts3=0.25, path_bonus=0.5)
     profile = PreferenceProfile(
@@ -771,9 +772,10 @@ def test_a_saved_fit_is_the_model_a_plan_asks_the_router_for(
     assert (fitted_run.exit_code, neutral_run.exit_code) == (4, 4)
     # More than one request each: a refused route is asked about again, pair by pair, to say
     # where the gap is. Every one of them carries the vector the run was asked for.
-    asked_fitted = to_custom_model(fitted, profile)
-    assert sent[0] == asked_fitted and sent[-1] is None
-    assert all(model in (asked_fitted, None) for model in sent)
+    asked_fitted = {"priority": [*to_custom_model(fitted, profile)["priority"], NO_FERRY]}
+    neutral = {"priority": [NO_FERRY]}
+    assert sent[0] == asked_fitted and sent[-1] == neutral
+    assert all(model in (asked_fitted, neutral) for model in sent)
     assert "drawn with fitted for runner-1 from 50 pairs" in fitted_run.output
     assert "was not used" in neutral_run.output
 

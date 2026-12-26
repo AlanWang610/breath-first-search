@@ -47,8 +47,10 @@ def register(server: Any, settings: ToolSettings) -> None:
         path: str | None = None,
         points: list[list[float]] | None = None,
         profile: str = "foot",
+        gpx_path: str | None = None,
     ) -> dict[str, Any]:
         """`path` is scope 7.2's `cue_sheet(gpx)`; `points` are [lat, lon] to route between.
+        `gpx_path` is `path` under the name the other tools have for it.
 
         A GPX has no turns in it, so its line is matched to the graph and the turns are the
         matched line's. A stored plan answers from the cue sheet it holds. Until M34 only
@@ -62,6 +64,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.routing.base import NoRouteError, RouterUnavailable
         from longrun.runtime import today_at
 
+        path = path or gpx_path
         if (path is None) == (points is None):
             return unavailable("cue_sheet", "give either `path` or `points`")
         cross_at = None

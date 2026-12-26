@@ -152,7 +152,7 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         Name the part in metres (`start_m`, `end_m`) or as `segment_idx`, the number in a
         segment's id on the plan sheet. With neither, whole-route alternatives between the
-        same two ends. Each candidate is written as a GPX of its own.
+        same two ends. Each candidate is written as a GPX of its own. `k` is the most to give.
         """
         from longrun.core.models.geometry import LatLon
         from longrun.core.plan.avoided import open_if_shut, readings
@@ -177,13 +177,13 @@ def register(server: Any, settings: ToolSettings) -> None:
         def others(areas: list[dict[str, Any]] | None) -> list[Route]:
             if around is None:
                 drawn = router.alternatives(
-                    line, None, k=k, avoid_polygons=areas, custom_model=model
+                    line, None, k=k + 1, avoid_polygons=areas, custom_model=model
                 )
                 join = joiner(router, areas, model)
                 found = [without_doubling(without_spurs(each), join) for each in drawn]
             else:
                 found = variants(
-                    router, line, *around, k=k, custom_model=model, avoid_polygons=areas or []
+                    router, line, *around, k=k + 1, custom_model=model, avoid_polygons=areas or []
                 )
             if not found:
                 raise NoRouteError(ends[0], ends[1])
@@ -196,6 +196,10 @@ def register(server: Any, settings: ToolSettings) -> None:
             found, policy = open_if_shut(policy, points or ends, others, all_along=around is None)
         except NoRouteError:
             found = []
+        # The router counts its first line among them, and that is most often this one. Taken out
+        # here and not before: a street is opened where there is no line, not for want of another.
+        found = [each for each in found if not _same_line(line, each)][: max(k, 0)]
+        if not found:
             part = "" if around is None else f" for km {around[0] / 1000:g} to {around[1] / 1000:g}"
             kept = " that stays off what it is to avoid" if policy.avoid_polygons else ""
             reason = f"the router has no other line{part}{kept}"
@@ -264,6 +268,13 @@ def register(server: Any, settings: ToolSettings) -> None:
             # gets times without the extrapolation warning has the least useful half.
             "caveats": list(etas.caveats),
         }
+
+
+def _same_line(line: Route, other: Route) -> bool:
+    from longrun.core.plan.diff import SAME_LINE_M, route_diff
+
+    apart = route_diff(line, other)
+    return not apart.spans and not apart.added and abs(apart.length_delta_m) <= SAME_LINE_M
 
 
 def _along(

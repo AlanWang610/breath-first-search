@@ -135,9 +135,12 @@ SAYS_EMERGENCY = re.compile(
     re.IGNORECASE,
 )
 
+#: A hospital of the Department of Veterans Affairs, by its name. A town's own "Veterans Memorial
+#: Hospital" is not one.
+VETERANS = re.compile(r"\bVA\b|\bveterans\b(?! memorial)", re.IGNORECASE)
+FOR_CHILDREN = re.compile(r"\bchildren(['’]?s)?\b|\bpa?ediatric", re.IGNORECASE)
+
 #: A clinician's degree, after a name: "Florence Bourgeois, MD, MPH", "Adrienne Hughes, M.D.".
-#: A hospital of the Department of Veterans Affairs, by its name.
-VETERANS = re.compile(r"\bVA\b|\bveterans\b", re.IGNORECASE)
 DEGREE = re.compile(r"[\s,](M\.? ?[Dd]|D\.?O|D\.?P\.?M|PA-C|[AFP]?\.?N\.?P)\.?(?=$|[\s,:|])")
 
 #: The adapter kind that holds a city's own fountains and toilets, and what coverage calls it.
@@ -555,7 +558,9 @@ def _add_medical(
 
 def who_for(label: str) -> str:
     """Whom a hospital takes, where that is not everybody who walks in."""
-    return " (veterans; anybody in an emergency)" if VETERANS.search(label) else ""
+    whom = {"veterans": VETERANS, "children": FOR_CHILDREN}
+    named = [who for who, says in whom.items() if says.search(label)]
+    return f" ({' and '.join(named)}; anybody in an emergency)" if named else ""
 
 
 def _urgent_care(service: Service) -> str:

@@ -690,6 +690,26 @@ def test_a_carrier_with_no_signal_on_the_line_is_named_on_both_sheets() -> None:
     assert "Phone signal: not established - did not run." in render_markdown(_plan())
 
 
+def test_a_carrier_whose_map_was_not_read_is_said_to_be_unknown() -> None:
+    """It was left off the line, and with none read the line said the scorer "did not run"."""
+    unread = CoverageEntry(source="fcc_lte", kind="cell_coverage", checked=False, reason="part of")
+    for longest, lost, said in (
+        (
+            "AT&T 0.0 km",
+            "Verizon",
+            "AT&T: no gap of 1 km; Verizon: not known, that part of",
+        ),
+        (None, "AT&T, Verizon", "Phone signal: not established - part of."),
+    ):
+        values = {"longest_gap_by_carrier": longest, "carriers_not_read": lost}
+        phone = ScorerResult(
+            name="cell_coverage",
+            measurements=[SegmentMeasurement(segment_id="route", values=values)],
+            coverage=[unread],
+        )
+        assert said in render_markdown(_plan(results=[phone]))
+
+
 def test_air_nobody_measured_is_said_to_be_not_established() -> None:
     assert "Air quality: not established." in render_markdown(_plan())
     assert "Air quality: not established." in render_markdown(_plan(results=[_air(us_aqi=None)]))

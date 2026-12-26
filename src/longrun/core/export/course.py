@@ -216,8 +216,12 @@ class Selection[Point: (PlanWaypoint, CoursePoint)]:
         stop = self.turns_until_m
         if stop is not None:
             turns = sum(p.kind == "turn" for p in self.dropped)
+            # Food, water and a way out come first, and on a long run can take every place.
+            some = any(p.kind == "turn" for p in self.kept)
             out.append(
                 f"every turn from {stop / 1000:.1f} km on ({turns}); before that none is missing"
+                if some
+                else f"every turn ({turns})"
             )
         markers = sum(p.kind == "marker" for p in self.dropped)
         if markers:

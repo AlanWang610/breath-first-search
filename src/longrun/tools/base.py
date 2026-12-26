@@ -136,10 +136,13 @@ def score_with(
     The scorer list lives in `core/scorers/registry.py`, which M5.1 moved out of `cli/` for
     exactly this: the tool layer and the agent loop need the same list and may not import
     a CLI command.
+
+    That scorer and what it reads, and no other: the four of scope 7.2 on a 99 km line took six
+    minutes, most of it the shade of a run nobody had asked the shade of.
     """
     from longrun.core.plan.pipeline import score_once
     from longrun.core.plan.unverified import sentences, unverified
-    from longrun.core.scorers.registry import SCORERS, load_scorer
+    from longrun.core.scorers.registry import SCORERS, closure, load_scorer
 
     module_path = SCORERS.get(scorer)
     if module_path is None:
@@ -150,7 +153,9 @@ def score_with(
     route = read_route(gpx_path)
     start_at = start_of(date, start)
     with scoring_context(settings, route, start_at, window=window) as ctx:
-        scored = score_once(route, _request(route, start_at), ctx, start_at=start_at)
+        scored = score_once(
+            route, _request(route, start_at), ctx, start_at=start_at, only=closure([scorer])
+        )
     result = next((r for r in scored.results if r.name == scorer), None)
     if result is None:  # pragma: no cover
         return unavailable(scorer, "the pass produced no result for this scorer")

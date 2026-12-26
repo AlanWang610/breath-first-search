@@ -86,6 +86,7 @@ def ingest_history(
             "--remote-rasters to grade on the 3DEP terrain a plan is scored on"
         )
 
+    from longrun.core.pacing.population import DRIFT_FROM_M
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.regions.routers import RegionRouters
 
@@ -97,7 +98,12 @@ def ingest_history(
     typer.echo(f"provenance: {curves.provenance}")
     typer.echo(f"longest effort: {(curves.longest_effort_m or 0) / 1000:.1f} km")
     typer.echo(f"flat speed: {curves.flat_speed_ms:.3f} m/s ({_pace(curves.flat_speed_ms)})")
-    typer.echo(f"fatigue drift: {curves.fatigue_drift_pct_per_10km:.2f}% per 10 km")
+    whose = (
+        ""
+        if (curves.longest_effort_m or 0) >= DRIFT_FROM_M
+        else (f" (most people's: yours shows in runs of {DRIFT_FROM_M / 1000:.0f} km or more)")
+    )
+    typer.echo(f"fatigue drift: {curves.fatigue_drift_pct_per_10km:.2f}% per 10 km{whose}")
     typer.echo(
         f"measured grade bins: {len(curves.speed_by_grade_bin)}"
         + (f" (on {curves.grade_elevation} elevation)" if curves.grade_elevation else "")

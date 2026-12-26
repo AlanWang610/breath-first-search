@@ -368,4 +368,7 @@ def test_the_route_diff_tool_scores_plans_and_says_when_it_could_not(tmp_path: P
     scored = tool.fn(a=str(a), b=str(b))
     assert scored["scored"] is True
     assert scored["spans"][0]["scores"][0]["soft"] == -1
+    assert scored["elsewhere"] == []
+    b.write_text(_plan(_bent(6, 12), _flag("late", segment="s00025")).model_dump_json(), "utf-8")
+    assert tool.fn(a=str(a), b=str(b))["elsewhere"][0]["soft"] == 1, "as the CLI says it"
     assert tool.fn(a=str(a), b=str(line))["scored"] is False

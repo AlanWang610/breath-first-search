@@ -334,6 +334,7 @@ _SKIPPED_FOR = {
 #: What `CLOSED_SAID` says with the places: no ground closed to people on foot, and no closure.
 _OF_CLOSED_GROUND = (5, 6)
 _ILLEGAL_WAYS = 5
+_PRIVATE_END = "a private way"
 
 #: What each check of `verify.checks` is for, to somebody who has not read scope 7.9.
 _CHECKED = {
@@ -420,9 +421,14 @@ def of_the_checks(
     """What to say of a report's checks that the warnings `beside` it have not said."""
     if verify is None:
         return []
+    said_of: tuple[int, ...] = ()
     if any(text.startswith(CLOSED_SAID) for text in beside):
-        left = [check for check in verify.results if check.number not in _OF_CLOSED_GROUND]
-        verify = verify.model_copy(update={"results": left})
+        said_of = _OF_CLOSED_GROUND
+    elif any(_PRIVATE_END in text for text in beside):
+        # The runner's own drive, most often, and all there is or it would say not to run.
+        said_of = (_ILLEGAL_WAYS,)
+    left = [check for check in verify.results if check.number not in said_of]
+    verify = verify.model_copy(update={"results": left})
     told = {
         number
         for start, numbers in _SKIPPED_FOR.items()
@@ -539,7 +545,7 @@ def private_ends(results: Sequence[ScorerResult], segments: Sequence[Segment]) -
     """
     return [
         f"This run {'starts' if s.start_m <= _AT_THE_END_M else 'ends'} with "
-        f"{max(1, round(s.shut_m))} m on a private way ({'; '.join(s.why)}). That is "
+        f"{max(1, round(s.shut_m))} m on {_PRIVATE_END} ({'; '.join(s.why)}). That is "
         "fine if it is yours or you may use it. If not, use the street."
         for s in _shut(results, segments)
         if _own_drive(s, segments)

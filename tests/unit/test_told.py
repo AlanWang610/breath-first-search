@@ -528,6 +528,17 @@ def test_closed_ground_is_said_once_with_the_places() -> None:
     assert with_failed_checks(plan).warnings == [f"{CLOSED_SAID} Motorway.", short]
 
 
+def test_a_run_from_the_runners_own_drive_has_not_failed_in_bold() -> None:
+    """The note about a private way at an end was under Warnings, and "Failed check 5, no ground
+    closed to people on foot" above the distance (results/150)."""
+    drive = "This run starts with 35 m on a private way (why). That is fine if it is yours."
+    seven = CheckResult(number=7, name="distance", status="failed", detail="2 km short")
+    report = _report(_closed(5), seven)
+    short = "Failed check 7, the distance asked for: 2 km short."
+    assert of_the_checks(report, SEGMENTS, [drive]) == [short]
+    assert len(of_the_checks(report, SEGMENTS, [])) == 2
+
+
 def test_a_line_that_goes_by_boat_says_so_before_anything_else() -> None:
     """A supplied GPX over the East Boston ferry had "sign 9" in its turn list and nothing else:
     0.9 km of harbour, paced as running (ADR 0130)."""

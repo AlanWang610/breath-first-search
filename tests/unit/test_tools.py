@@ -662,6 +662,44 @@ def test_alternatives_takes_a_segment_by_its_number_on_the_sheet(
     assert none["reason"] == f"no segment 99: the route has {len(drawn['ways'])}"
 
 
+def test_one_other_line_can_be_asked_for(
+    routing_tools: dict[str, Any], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The router counts its first line, which is the one given, so `k=1` was answered with "the
+    router has no other line" where it had one (results/158)."""
+    out = tmp_path / "mine.gpx"
+    routing_tools["route"](points=[[39.0, -94.6], [39.003, -94.6]], destination=str(out))
+
+    def alternatives(self: Any, line: Any, around: Any = None, k: int = 3, **_: Any) -> list[Any]:
+        return [line, _beside(line), _beside(line)][:k]
+
+    monkeypatch.setattr(_Graph, "alternatives", alternatives, raising=False)
+    for k in (1, 2):
+        answer = routing_tools["alternatives"](gpx_path=str(out), k=k, neutral=True)
+        assert answer["count"] == k, answer
+        assert {each["id"] for each in answer["candidates"]} == {"beside"}
+
+
+def test_a_tool_for_one_scorer_runs_that_one(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.core.plan import pipeline
+    from longrun.core.scorers.registry import closure
+    from longrun.tools.base import ToolSettings, score_with
+
+    asked: list[Any] = []
+    whole = pipeline.score_once
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        asked.append(kwargs.get("only"))
+        return whole(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "score_once", spy)
+    line = str(KC / "route.gpx")
+    answer = score_with(ToolSettings(root=tmp_path), "crossings", line, "2026-09-12", "07:00")
+    assert answer["name"] == "crossings" and asked == [closure(["crossings"])]
+
+
 def test_the_services_command_with_no_layers_says_so_and_does_not_crash(tmp_path: Path) -> None:
     from typer.testing import CliRunner
 
@@ -794,6 +832,15 @@ def test_the_cue_sheet_of_a_stored_plan_says_which_signals_to_cross_at(tmp_path:
     assert answer["checked"] and answer["cross_at"] == [{"cum_dist_m": 50.0, "text": said}]
 
 
+def _beside(line: Any) -> Any:
+    """Another line between the same ends: a block to the east first, and then this one."""
+    first, rest = line.points[0], [p for p in line.points if p.lat >= 39.0008]
+    out = first.model_copy(update={"lon": first.lon + 0.0006, "cum_dist_m": 52.0})
+    up = out.model_copy(update={"lat": rest[0].lat, "cum_dist_m": 52.0 + rest[0].cum_dist_m})
+    on = [p.model_copy(update={"cum_dist_m": p.cum_dist_m + 104.0}) for p in rest]
+    return line.model_copy(update={"id": "beside", "points": [first, out, up, *on]})
+
+
 def test_other_lines_for_a_plan_whose_street_had_to_be_opened(
     routing_tools: dict[str, Any], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -804,7 +851,7 @@ def test_other_lines_for_a_plan_whose_street_had_to_be_opened(
         return any("multiply_by" not in area["properties"] for area in areas or [])
 
     def alternatives(self: Any, line: Any, *around: Any, **kwargs: Any) -> list[Any]:
-        return [] if closed(kwargs["avoid_polygons"]) else [line]
+        return [] if closed(kwargs["avoid_polygons"]) else [line, _beside(line)]
 
     monkeypatch.setattr(_Graph, "alternatives", alternatives, raising=False)
     out = tmp_path / "mine.gpx"
@@ -846,7 +893,7 @@ def test_alternatives_stay_off_what_the_plan_behind_the_line_was_to_stay_off(
 
     def alternatives(self: Any, line: Any, *around: Any, **kwargs: Any) -> list[Any]:
         asked.append(kwargs["avoid_polygons"])
-        return [line]
+        return [_beside(line)]
 
     monkeypatch.setattr(_Graph, "alternatives", alternatives, raising=False)
     out = tmp_path / "mine.gpx"

@@ -1187,7 +1187,7 @@ def _start_time_section(plan: Plan) -> list[str]:
         if window is None
         else f"Within the window you gave, {window.earliest:%H:%M} to {window.latest:%H:%M}.",
         "",
-        "| Start | Finish | Sunlit | Dark min | Peak WBGT | Shops and taps open | Transit after |",
+        "| Start | Finish | Sunlit | Dark min | Peak WBGT | Food, water not shut | Transit after |",
         "|---|---|---|---|---|---|---|",
     ]
     requested = plan.etas[0].strftime("%H:%M") if plan.etas else None
@@ -1299,7 +1299,8 @@ def _phone_line(plan: Plan) -> list[str]:
     summary = _summary_of(plan, "cell_coverage")
     longest = (summary or {}).get("longest_gap_by_carrier")
     if result is None or not longest:
-        return [f"Phone signal: not established - {_not_run(plan, 'cell_coverage')}."]
+        why = next((c.reason for c in (result.coverage if result else ()) if not c.checked), None)
+        return [f"Phone signal: not established - {why or _not_run(plan, 'cell_coverage')}."]
     gaps = {}
     for each in str(longest).split("; "):
         carrier, _, gap = each.removesuffix(" km").rpartition(" ")
@@ -1313,6 +1314,8 @@ def _phone_line(plan: Plan) -> list[str]:
     said += [f"{name} has none for {km:.1f} km in one stretch" for name, km in some.items()]
     if rest := [name for name in gaps if name not in none and name not in some]:
         said.append(f"{', '.join(rest)}: no gap of {PHONE_GAP_KM:.0f} km")
+    if lost := (summary or {}).get("carriers_not_read"):
+        said.append(f"{lost}: not known, that part of the map could not be read")
     of = " in May 2021" if any(c.source == "fcc_lte" for c in result.coverage) else ""
     return [f"Phone signal, as the carriers filed it{of}: {'; '.join(said)}."]
 

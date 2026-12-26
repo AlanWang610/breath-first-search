@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import date, datetime, timedelta
+from importlib.resources import files
 from typing import Any
 
 import pytest
@@ -429,3 +430,11 @@ def test_a_strip_of_one_value_is_one_bar_with_its_kilometres() -> None:
     assert ">2 km</text>" in flat and ">4</text>" in flat
     varied = _band_svg(plan, "WBGT", {s.id: float(s.index) for s in plan.segments}, "#000")
     assert varied.count("<rect") == 3 and "0.0 to 2.0" in varied
+
+
+def test_the_background_map_goes_under_every_place() -> None:
+    """Put under the ways not taken, it covered the dots a long run is opened with (results/170)."""
+    script = (files("longrun.core.export") / "assets" / "sheet.js").read_text(encoding="utf-8")
+    ids = [each for each in re.findall(r'id: "([a-z-]+)"', script) if each != "ground"]
+    under = re.search(r'id: "tiles".*\}, "([a-z-]+)"\)', script)
+    assert under is not None and under[1] == ids[0], "the lowest layer there is"

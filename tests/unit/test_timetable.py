@@ -310,6 +310,14 @@ def test_a_last_bus_in_the_morning_is_not_tonights(last: tuple[int, int], said: 
     assert last_said(line) == said
 
 
+def test_a_line_that_runs_all_night_has_no_last_bus() -> None:
+    from longrun.core.models.transit import BoardLine, last_said
+
+    times = [datetime(2027, 1, 12, 3, 50), datetime(2027, 1, 12, 4, 20)]
+    line = BoardLine(route="38", mode="bus", headsign="", next=times, last=times[0])
+    assert last_said(line) == ""
+
+
 def test_a_date_past_the_calendar_is_unread_and_names_the_window(tmp_path: Path) -> None:
     """boston-winter's case: a January route read against a fall timetable."""
     # January is Pacific *Standard* time: a summer offset here would be a clock mismatch.

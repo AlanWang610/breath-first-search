@@ -181,6 +181,7 @@ def cell_coverage(
         for carrier, marks in covered.items()
         if None not in marks
     }
+    lost = [carrier for carrier, marks in covered.items() if None in marks]
     result.measurements.append(
         SegmentMeasurement(
             segment_id=ROUTE_SUMMARY_ID,
@@ -193,6 +194,7 @@ def cell_coverage(
                     f"{carrier} {gap / 1000:.1f} km" for carrier, gap in longest.items()
                 )
                 or None,
+                **({"carriers_not_read": ", ".join(lost)} if lost else {}),
             },
             confidence=confidence,
         )

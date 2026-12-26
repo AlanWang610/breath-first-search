@@ -121,8 +121,8 @@ def export_plan(
             return written
         if parts > 1:
             advice = (
-                f"note: split into {parts} parts (`--parts auto`), only food and meeting points "
-                f"can be left out"
+                f"note: this is one file. `--parts auto` would write {parts}, and only food and "
+                f"meeting points could be left out of those"
             )
             return replace(written, notes=(*written.notes, advice))
     return written

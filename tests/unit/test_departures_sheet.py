@@ -149,6 +149,8 @@ def test_the_sheet_names_the_nearest_urgent_care_with_its_distance() -> None:
     ("name", "whom"),
     [
         ("San Francisco VA Medical Center", " (veterans; anybody in an emergency)"),
+        ("Veterans Memorial Hospital", ""),
+        ("UCSF Benioff Children's Hospital", " (children; anybody in an emergency)"),
         ("Nevada Regional Medical Center", ""),
     ],
 )

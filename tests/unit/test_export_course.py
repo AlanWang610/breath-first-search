@@ -20,7 +20,9 @@ import pytest
 from longrun.core.export.course import (
     DEVICE_COURSE_POINT_MAX,
     NAME_PREFIX,
+    CoursePoint,
     ExportError,
+    Selection,
     at_distance,
     choose,
     course_points,
@@ -411,6 +413,13 @@ def test_the_cap_drops_turns_before_water_and_says_how_many() -> None:
     kinds = Counter(kind for kind, _ in _course_points(data))
     assert kinds == {"water": 10, "left": DEVICE_COURSE_POINT_MAX - 10}
     assert "every turn from 7.6 km on (60); before that none is missing" in notes[0]
+
+
+def test_a_course_with_no_room_for_a_turn_says_every_turn_is_missing() -> None:
+    """It said "every turn from 0.0 km on (445); before that none is missing" (results/158)."""
+    turns = [CoursePoint("turn", i * 40.0, "Main", None, "left") for i in range(3)]
+    water = CoursePoint("water", 10.0, "tap", None, None)
+    assert Selection(kept=[water], dropped=turns).lines() == ["every turn (3)"]
 
 
 def _along(kind: str, count: int, length_m: float) -> list[PlanWaypoint]:

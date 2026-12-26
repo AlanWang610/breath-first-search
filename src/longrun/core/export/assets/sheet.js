@@ -237,7 +237,8 @@
     });
   });
 
-  // The one thing here that needs a connection, and only when the reader asks for it.
+  // The one thing here that needs a connection, and only when the reader asks for it. Under
+  // everything: "places-far" is the lowest layer, and tiles above it hid each place on it.
   var background = document.getElementById("background");
   background.parentElement.hidden = false;
   background.addEventListener("change", function () {
@@ -252,6 +253,6 @@
       tileSize: 256,
       maxzoom: data.background.maxzoom,
     });
-    map.addLayer({ id: "tiles", type: "raster", source: "tiles" }, "options");
+    map.addLayer({ id: "tiles", type: "raster", source: "tiles" }, "places-far");
   });
 })();
