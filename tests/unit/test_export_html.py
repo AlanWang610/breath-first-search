@@ -444,3 +444,12 @@ def test_the_sheets_map_keeps_a_stretch_shorter_than_a_pixel() -> None:
     script = (files("longrun.core.export") / "assets" / "sheet.js").read_text(encoding="utf-8")
     sources = script[script.index("function features(") :]
     assert "tolerance: 0" in sources[: sources.index("function boundsOf(")]
+
+
+def test_a_flag_says_where_it_is_without_the_map() -> None:
+    """Printed, or with no JavaScript, an ID alone finds nothing (results/172)."""
+    plan = _stretched(_plan(), 40.0)
+    table = _ours(render_html(plan)).split("Severity</th>")[1].split("</table>")[0]
+    rows = re.findall(r"<td class='num'><code[^>]*>(s\d+)[^<]*</code><br>([\d.]+)( to| km)", table)
+    starts = {s.id: f"{s.cum_start_m / 1000:.1f}" for s in plan.segments}
+    assert rows and all(km == starts[segment] for segment, km, _ in rows)

@@ -57,16 +57,22 @@ def _next_day(plan: Plan, start: datetime) -> str:
     return "" if start.date() == plan.request.date else f" on {start:%Y-%m-%d}"
 
 
+def at_km(plan: Plan, stretch: Stretch) -> str:
+    """Where a flagged stretch is along the line, so that it is found without the map."""
+    on = [s for s in plan.segments if s.id in stretch.ids]
+    if not on:
+        return ""
+    if len(on) == 1:
+        return f"{on[0].cum_start_m / 1000:.1f} km"
+    return f"{on[0].cum_start_m / 1000:.1f} to {on[-1].cum_end_m / 1000:.1f} km"
+
+
 def _flag_line(plan: Plan, stretch: Stretch) -> str:
     flag = stretch.worst
     mark = "HARD" if flag.kind is FlagKind.HARD else "soft"
     detail = f" — {stretch.detail}" if stretch.detail else ""
     on = [s for s in plan.segments if s.id in stretch.ids]
-    where = ""
-    if len(on) == 1:
-        where = f" at {on[0].cum_start_m / 1000:.1f} km"
-    elif on:
-        where = f" at {on[0].cum_start_m / 1000:.1f} to {on[-1].cum_end_m / 1000:.1f} km"
+    where = f" at {km}" if (km := at_km(plan, stretch)) else ""
     line = (
         f"  - `{stretch.label}`{where} [{mark}/{Tier(flag.tier).name.lower()}] "
         f"`{flag.reason_code}` severity {flag.severity:.2f}{detail}{old_mark(plan, flag)}"

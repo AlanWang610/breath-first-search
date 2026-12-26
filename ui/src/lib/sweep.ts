@@ -103,7 +103,7 @@ export function outcomes(row: StartRow): { label: string; value: string }[] {
     { label: "Peak WBGT", value: say(row.peakWbgtC, (v) => `${v.toFixed(1)} °C`) },
     { label: "In the sun", value: say(row.sunlitFraction, (v) => `${Math.round(v * 100)}%`) },
     { label: "In the dark", value: say(row.darkMinutes, (v) => `${Math.round(v)} min`) },
-    { label: "Water and food open", value: say(row.waterOpen, (v) => String(v)) },
+    { label: "Water and food not shut", value: say(row.waterOpen, (v) => String(v)) },
     {
       label: "Transit at the finish",
       value: row.finishServed === null ? "not measured" : row.finishServed ? "running" : "none",

@@ -356,7 +356,7 @@ describe("the start-time slider", () => {
 
   it("says an outcome was not measured rather than printing a zero", () => {
     const said = outcomes(startRows(swept)[0]);
-    expect(said.find((each) => each.label === "Water and food open")?.value).toBe("not measured");
+    expect(said.find((each) => each.label === "Water and food not shut")?.value).toBe("not measured");
     expect(said.find((each) => each.label === "In the dark")?.value).toBe("0 min");
   });
 

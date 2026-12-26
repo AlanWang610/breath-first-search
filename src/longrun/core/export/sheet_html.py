@@ -629,7 +629,7 @@ def _empty() -> ScorerResult:
 
 
 def _flags_table(plan: Plan) -> str:
-    from longrun.core.export.sheet_md import flags_from_pace
+    from longrun.core.export.sheet_md import at_km, flags_from_pace
     from longrun.core.plan.warnings import heat_unread
 
     said = flags_from_pace(plan)
@@ -647,7 +647,7 @@ def _flags_table(plan: Plan) -> str:
             cut = f" ({_e(CUT_SHORT_SAID)})" if clock_ended(plan, flag) else ""
             rows.append(
                 f"<tr><td class='num'><code data-segment=\"{_e(flag.segment_id)}\">"
-                f"{_e(stretch.label)}</code></td>"
+                f"{_e(stretch.label)}</code><br>{_e(at_km(plan, stretch))}</td>"
                 f'<td><span class="pill {_tier_class(flag.tier)}">{kind}</span></td>'
                 f"<td class='num'>{flag.severity:.2f}</td>"
                 f"<td><code>{_e(flag.reason_code)}</code><br>{_e(stretch.detail)}"

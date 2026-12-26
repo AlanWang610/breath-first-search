@@ -266,7 +266,11 @@ def _why(
         if row.get("sunlit_fraction") is not None:
             parts.append(f"{float(row['sunlit_fraction']):.0%} of the line in the sun")
     if row.get("water_open") is not None:
-        parts.append(f"{row['water_open']} water or food stop(s) open on arrival")
+        # Counted once, here: a line rerouted later has its own count in the start-time table.
+        parts.append(
+            f"{row['water_open']} water or food stop(s) not shut on arrival, counted when the "
+            "hour was chosen"
+        )
     # Not the finish: the line may be rerouted after this is written, and the summary has it.
     return ", ".join(parts)
 
