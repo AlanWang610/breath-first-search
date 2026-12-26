@@ -22,8 +22,10 @@ import respx
 from longrun.core.data.cache import STATIC_DAY, CacheMiss, SqliteCache, args_hash
 from longrun.core.models.context import Budget
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
+from longrun.core.plan.cues import cues_for
 from longrun.core.routing.base import NoRouteError, RouterTooSlow, RouterUnavailable
 from longrun.core.routing.cached import (
+    LEAST_TURNS_WAIT_S,
     LEAST_WAIT_S,
     LINE_WAIT_S,
     MATCH_TOOL,
@@ -34,6 +36,7 @@ from longrun.core.routing.cached import (
 )
 from longrun.core.routing.graphhopper import (
     FOOT_PROFILE,
+    MATCH_NODES,
     WAY_ID_DETAIL,
     GraphHopperRouter,
     no_route,
@@ -639,6 +642,83 @@ def test_a_long_line_is_matched_whole_and_in_one_request(
     assert set(router.map_match(line)[1]) == {7}
     assert router.match_cues(line).checked
     assert sent == [4_000, 4_000] and budget.api_calls_used == 2
+
+
+def _close_set(gap_m: float = 50.0) -> Route:
+    return Route(
+        id="t",
+        points=[
+            RoutePoint(lat=37.8 + i / 2000, lon=-122.4, cum_dist_m=i * gap_m) for i in range(9)
+        ],
+        source="generated",
+    )
+
+
+class MatchServer:
+    """Answers `/match`, and with a limit on how far it looks only when `reaches` says so."""
+
+    def __init__(self, reaches: bool) -> None:
+        self.reaches = reaches
+        self.asked: list[tuple[Any, float]] = []
+
+    def post(self, url: str, *, params: Any, timeout: float, **_: Any) -> httpx.Response:
+        limit = params.get("max_visited_nodes")
+        self.asked.append((limit, timeout))
+        request = httpx.Request("POST", url)
+        if limit and not self.reaches:
+            return httpx.Response(400, json={"message": "Sequence is broken"}, request=request)
+        path = {
+            "points": {"coordinates": [[-122.4, 37.8], [-122.4, 37.804]]},
+            "instructions": [{"sign": 0, "text": "Continue", "interval": [0, 1]}],
+        }
+        return httpx.Response(200, json={"paths": [path]}, request=request)
+
+
+@pytest.mark.parametrize(
+    ("gap_m", "reaches", "limits"),
+    [(50.0, True, [MATCH_NODES]), (50.0, False, [MATCH_NODES, None]), (500.0, True, [None])],
+    ids=["a drawn line", "one that needs a long way round", "points far apart"],
+)
+def test_a_match_looks_no_further_than_it_has_to(
+    cache: Any, monkeypatch: pytest.MonkeyPatch, gap_m: float, reaches: bool, limits: list[Any]
+) -> None:
+    """The 3 km where a plan left Boston by ferry took the server 18 s, and it had no turns.
+    A line the limit keeps from being matched is asked about as it always was, and counted."""
+    server = MatchServer(reaches)
+    monkeypatch.setattr(httpx, "post", server.post)
+    monkeypatch.setattr(GraphHopperRouter, "_bounds", lambda self: None)
+    budget = Budget()
+    router = CachedRouter(GraphHopperRouter("http://here"), cache, budget, graph="g")
+    assert router.match_cues(_close_set(gap_m)).checked
+    assert [limit for limit, _ in server.asked] == limits
+    assert budget.api_calls_used == len(limits)
+    assert sum(wait for _, wait in server.asked[1:]) <= server.asked[0][1]
+
+
+def test_a_second_match_is_not_made_past_the_plans_calls(
+    cache: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = MatchServer(reaches=False)
+    monkeypatch.setattr(httpx, "post", server.post)
+    monkeypatch.setattr(GraphHopperRouter, "_bounds", lambda self: None)
+    router = CachedRouter(
+        GraphHopperRouter("http://here"), cache, Budget(api_calls_max=1), graph="g"
+    )
+    sheet = cues_for(_close_set(), router)
+    assert not sheet.checked and "budget exhausted" in str(sheet.reason)
+    assert len(server.asked) == 1 and cache.keys() == []
+
+
+def test_the_turns_are_waited_for_when_the_plans_clock_has_run_out(
+    cache: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = MatchServer(reaches=True)
+    monkeypatch.setattr(httpx, "post", server.post)
+    budget = Budget(latency_budget_s=0.0)
+    router = CachedRouter(GraphHopperRouter("http://here"), cache, budget, graph="g")
+    router.map_match(_close_set())
+    assert router.match_cues(_close_set()).checked
+    assert [wait for _, wait in server.asked] == [LEAST_WAIT_S, LEAST_TURNS_WAIT_S]
 
 
 def test_a_detour_between_two_ends_in_one_place_is_no_detour(cache: Any) -> None:
