@@ -256,7 +256,7 @@ export function tierText({ tier, hard, severity }: TierDelta): string | null {
   return `${tierName(tier)} ${[`${signed(hard, 0)} hard`, ...(moved ? [moved] : [])].join(", ")}`;
 }
 
-type Said = Pick<Option, "lengthDeltaM" | "tiers" | "hardGroundM" | "leftFor" | "unscored" | "earlier">;
+type Said = Pick<Option, "lengthDeltaM" | "tiers" | "hardGroundM" | "leftFor" | "unscored" | "earlier" | "against">;
 
 /**
  * The label on the map: the length, and the first tier that moved.
@@ -267,6 +267,7 @@ type Said = Pick<Option, "lengthDeltaM" | "tiers" | "hardGroundM" | "leftFor" | 
  */
 export function headline(option: Said): string {
   const km = `${signed(option.lengthDeltaM / 1000, 2)} km`;
+  if (option.against) return `${km} · leaves out a via`;
   if (option.earlier) return `${km} · scored before a change here`;
   if (option.hardGroundM) return `${km} · ${signed(option.hardGroundM, 0)} m hard ground`;
   const first = [...option.tiers].sort((a, b) => a.tier - b.tier).find((tier) => tierText(tier) !== null);
@@ -282,6 +283,7 @@ export function deltaText(option: Said): string {
   const tiers = option.tiers.map(tierText).filter((text) => text !== null);
   if (option.hardGroundM) tiers.unshift(`${signed(option.hardGroundM, 0)} m of hard-flagged ground`);
   if (tiers.length === 0) tiers.push(option.unscored ? "not scored" : "scores the same");
+  if (option.against) tiers.unshift("leaves out a via");
   if (option.leftFor) tiers.push(LEFT_FOR_SAID[option.leftFor]);
   if (option.earlier) tiers.push("against the line as it was then");
   return [`${signed(option.lengthDeltaM / 1000, 2)} km`, ...tiers].join(" · ");

@@ -303,7 +303,10 @@ describe("alternatives", () => {
   it("carries what an option asked for would undo", () => {
     const against = "it goes past via point 2 (37.77600, -122.44500) and not by it";
     const found = { options: [{ option: "C", tiers: [], better: false, against }] } as unknown as FoundAlternatives;
-    expect(askedOptions(found)[0].against).toBe(against);
+    const [option] = askedOptions({ options: [{ ...found.options[0], length_delta_m: -250 }] } as unknown as FoundAlternatives);
+    expect(option.against).toBe(against);
+    expect(headline(option)).toBe("−0.25 km · leaves out a via");
+    expect(deltaText(option)).toBe("−0.25 km · leaves out a via · scores the same");
   });
 
   it("names the one place of a dead end, and both ends of a stretch", () => {

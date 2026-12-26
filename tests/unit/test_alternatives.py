@@ -236,6 +236,8 @@ def test_a_line_that_leaves_out_a_via_says_so_and_is_not_called_better(
             assert option.better is (said is None)
             assert option.against is None if said is None else said in (option.against or "")
             assert option.verdict.startswith("scores better" if said is None else "goes against")
+            late = option.model_copy(update={"without": ["closures"]})
+            assert late.verdict.endswith("was compared without closures")
 
 
 def test_a_comparison_made_with_less_than_the_plan_had_says_so(

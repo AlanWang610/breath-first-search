@@ -172,6 +172,8 @@ class Offer(BaseModel):
     length_delta_m: float
     #: What taking it would change, or that nobody has scored it. The length alone is accepted
     #: blind.
+    #: What it would undo of what was asked for: a point it no longer goes by.
+    against: str | None = None
     says: str = 'Nobody has scored it yet: "Find other ways" on the map does'
 
 
@@ -501,11 +503,10 @@ class _Reader:
         def clears(offers: list[Offer]) -> list[Offer]:
             return [o for o in offers if o.start_m <= start_m + 1 and o.end_m >= end_m - 1]
 
-        found = (
-            clears(self._shown_offers(start_m, end_m))
-            or clears(self._stored_offers(start_m, end_m))
-            or clears(self._router_offers(start_m, end_m))
-        )
+        known = [*self._shown_offers(start_m, end_m), *self._stored_offers(start_m, end_m)]
+        found = clears(known) or clears(self._router_offers(start_m, end_m))
+        # One that keeps every point asked for before one that does not.
+        found.sort(key=lambda offer: offer.against is not None)
         where = self._stretch(start_m, end_m)
         if not found:
             raise CannotDo(f"No other line past {where} was found, so the plan cannot avoid it.")
@@ -1018,6 +1019,7 @@ def router_offers(path: Path, settings: ToolSettings) -> Offers:
                 end_m=line.end_m,
                 points=line.points,
                 length_delta_m=_length(line.points) - (line.end_m - line.start_m),
+                against=line.against,
                 says=f"It goes against what you asked for: {line.against}. {_UNSCORED}"
                 if line.against
                 else _UNSCORED,

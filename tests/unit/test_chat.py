@@ -98,6 +98,20 @@ def test_use_b_for_segment_14_shows_the_line_it_would_take() -> None:
     assert "Nobody has scored it yet" in proposal.summary, "the length alone is not the choice"
 
 
+def test_the_way_round_keeps_every_point_asked_for_where_one_does() -> None:
+    """The first that cleared the stretch was taken, though it left out a via (results/188)."""
+
+    def offers(start_m: float, end_m: float) -> list[Offer]:
+        [one] = _offer(start_m, end_m)
+        past = one.model_copy(update={"against": "it goes past via point 1 and not by it"})
+        return [past, one.model_copy(update={"option": "C"})]
+
+    (proposal,) = _read("avoid segment 14", offers=offers).proposals
+    assert "by C" in proposal.summary
+    (only,) = _read("avoid segment 14", offers=lambda *at: offers(*at)[:1]).proposals
+    assert "by B" in only.summary
+
+
 def test_avoid_foothill_expressway() -> None:
     (proposal,) = _read("Avoid Foothill Expressway.").proposals
     assert (proposal.operation, proposal.place) == ("avoid", "Foothill Expressway")

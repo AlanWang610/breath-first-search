@@ -101,10 +101,12 @@ class ScoredAlternative(BaseModel):
 
     @property
     def verdict(self) -> str:
+        partly = f"was compared without {', '.join(self.without)}" if self.without else None
         if self.against:
-            return f"goes against what you asked for: {self.against}"
-        if self.without:
-            return f"was compared without {', '.join(self.without)}"
+            said = f"goes against what you asked for: {self.against}"
+            return f"{said}; {partly}" if partly else said
+        if partly:
+            return partly
         return "scores better" if self.better else "scores no better"
 
 
