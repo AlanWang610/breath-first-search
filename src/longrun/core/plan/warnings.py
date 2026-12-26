@@ -376,9 +376,11 @@ def found_at(check: CheckResult, segments: Sequence[Segment]) -> tuple[list[floa
 
     A segment's id is for the planner to reroute. Nobody can find `s00228` on a road.
     """
+    if check.at_m:
+        return check.at_m, []
     begins = {segment.id: segment.cum_start_m for segment in segments}
     named = {begins[each] for each in check.offenders if each in begins}
-    return check.at_m or sorted(named), [each for each in check.offenders if each not in begins]
+    return sorted(named), [each for each in check.offenders if each not in begins]
 
 
 def offenders_said(check: CheckResult, segments: Sequence[Segment]) -> list[str]:
@@ -682,27 +684,28 @@ NO_BOARD_SAID = "Departures at the finish could not be read"
 
 
 def _no_board(results: Sequence[ScorerResult]) -> list[str]:
-    """That nobody knows when the last train or bus leaves the finish, where one stops near it.
+    """That nobody knows when the last train or bus leaves the finish.
 
     The sheet had it in one line two hundred lines down, where the times would have been.
     """
-    from longrun.core.scorers.transit import ENDPOINT_REACH_M
-
     return [
-        f"{NO_BOARD_SAID} for that day, from {board.station or 'the nearest stop'}: "
-        f"{(board.reason or 'no reason given').rstrip('.')}. Look them up if you mean to go home "
-        "by bus or train."
+        f"{NO_BOARD_SAID} for that day, from {board.station or 'the nearest stop'}"
+        f"{_walk(result)}: {(board.reason or 'no reason given').rstrip('.')}. Look them up if you "
+        "mean to go home by bus or train."
         for result in results
         if result.name == "transit"
         for board in result.departures[:1]
-        if not board.checked and _walk_m(result) <= ENDPOINT_REACH_M
+        if not board.checked
     ]
 
 
-def _walk_m(result: ScorerResult) -> float:
+def _walk(result: ScorerResult) -> str:
     """How far from the finish the stop is that its board is of."""
     found = (m.values.get("finish_stop_m") for m in result.measurements)
-    return next((float(each) for each in found if isinstance(each, (int, float))), 0.0)
+    metres = next((float(each) for each in found if isinstance(each, (int, float))), None)
+    if metres is None:
+        return ""
+    return f", {metres:.0f} m away" if metres < 1000.0 else f", {metres / 1000.0:.1f} km away"
 
 
 def _said_to_be_shut(results: Sequence[ScorerResult]) -> list[str]:

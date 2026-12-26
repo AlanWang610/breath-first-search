@@ -83,9 +83,8 @@ be at km 12.0, where its street begins, and the checklist called it `s00228`. Th
 thing it found is (`CheckResult.at_m`), and the warning, both sheets and `gpx_verify` say that. The segments'
 ids stay in the plan, for the planner to reroute by. A plan stored before says where the segment begins.
 
-**A finish with a stop near it, whose departures could not be read for that day, is a warning.** A plan for
-4 January had it on line 161 of its sheet, where the times would have been. The stop has to be near enough
-to walk to (`ENDPOINT_REACH_M`), since a further one is a flag already.
+**A finish whose departures could not be read for that day is a warning.** A plan for 4 January had it on
+line 161 of its sheet, where the times would have been. It says how far the stop is: in that plan 1.7 km.
 
 ## What would make us revisit it
 

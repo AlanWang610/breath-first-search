@@ -244,15 +244,17 @@ def test_a_skipped_check_is_not_shown_as_a_pass() -> None:
 
 
 def test_a_failed_check_names_what_failed_it() -> None:
-    """Scope 7.9 asks for the offending segments, and the page gave only their number."""
+    """Scope 7.9 asks for the offending segments, and the page gave only their number. It says them
+    by kilometre: nobody can find `s00003` on a road."""
     failed = CheckResult(
         number=8,
         name="no_dangerous_crossings",
         status="failed",
         offenders=[f"s{i:05d}" for i in range(7)],
+        at_m=[i * 400.0 for i in range(7)],
     )
     html = render_html(_plan().model_copy(update={"verify": VerifyReport(results=[failed])}))
-    assert all(f"<li>s{i:05d}</li>" in html for i in range(7))
+    assert all(f"<li>at km {i * 0.4:.2f}</li>" in html for i in range(7))
     assert "<summary>2 more</summary>" in html
 
 
