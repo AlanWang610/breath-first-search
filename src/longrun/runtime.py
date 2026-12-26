@@ -239,7 +239,10 @@ def region_database(root: Path) -> Iterator[Any | None]:
             keepalives_idle=10,
             keepalives_interval=5,
             keepalives_count=3,
-            options="-c default_transaction_read_only=on "
+            # Every query is planned for the place it asks about. Left to itself the server plans
+            # one for any place at its eleventh asking, and the signals along 100 km, a quarter
+            # of a second ten times over, were then given up on after twenty (ADR 0125).
+            options="-c default_transaction_read_only=on -c plan_cache_mode=force_custom_plan "
             f"-c statement_timeout={STATEMENT_LIMIT_S * 1000:.0f}",
         )
     except psycopg.OperationalError:

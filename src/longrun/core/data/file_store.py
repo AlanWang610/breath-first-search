@@ -314,7 +314,19 @@ def _window(source: str, bbox: BBox, *, clip: bool) -> RasterWindow:
         # elevation sample. Snapping makes the transform describe the array.
         window = from_bounds(*bounds, transform=src.transform)
         window = window.round_offsets(op="floor").round_lengths(op="ceil")
-        array = src.read(1, window=window, boundless=True, fill_value=src.nodata)
+        # Asked past an edge, rasterio reads through a virtual raster, which gives the same
+        # values several times slower. Nearly every window is inside the file (ADR 0125).
+        inside = (
+            window.col_off >= 0
+            and window.row_off >= 0
+            and window.col_off + window.width <= src.width
+            and window.row_off + window.height <= src.height
+        )
+        array = (
+            src.read(1, window=window)
+            if inside
+            else src.read(1, window=window, boundless=True, fill_value=src.nodata)
+        )
         return RasterWindow(
             array=array,
             transform=src.window_transform(window),

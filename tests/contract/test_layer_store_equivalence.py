@@ -27,7 +27,7 @@ from typing import Any
 
 import geopandas as gpd
 import pytest
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 
 from longrun.core.data.file_store import FileLayerStore, LayerNotFound
 from longrun.core.data.postgis import PostGISLayerStore
@@ -288,6 +288,28 @@ def test_a_name_is_folded_alike_by_the_database_and_here(postgis_store: PostGISL
         with postgis_store._conn.cursor() as cur:
             cur.execute(f"SELECT {said}", params)
             assert cur.fetchone()[0] == folded(name)
+
+
+@pytest.mark.parametrize("layer", ["ways", "nodes", "amenities", "parks"])
+def test_ground_asked_for_in_pieces_brings_what_asking_for_all_of_it_would(
+    postgis_store: PostGISLayerStore, layer: str
+) -> None:
+    """Little of an area new, or an area that is many tiles, is asked of the index a piece at
+    a time (ADR 0125). The rows are those the exact question finds, and held ones stay out."""
+    key = {"ways": "way_id", "parks": "unit_id"}.get(layer, "node_id")
+    near, far = box(-122.3945, 37.7945, -122.3855, 37.7965), box(-122.394, 37.809, -122.389, 37.811)
+    both = near.union(far)
+    whole = _ids(postgis_store.fetch(layer, both), key)
+    assert whole == _ids(postgis_store.fetch(layer, both, scattered=True), key)
+    assert len(whole) >= 2
+
+    held = box(-122.42, 37.79, -122.38, 37.80)
+    area = held.union(far.buffer(-0.0005))
+    fresh = _ids(postgis_store.fetch(layer, area, held=held), key)
+    assert fresh == _ids(postgis_store.fetch(layer, area), key) - _ids(
+        postgis_store.fetch(layer, held), key
+    )
+    assert fresh, "the far one is on the new ground"
 
 
 def test_the_same_ways_are_beside_a_line(

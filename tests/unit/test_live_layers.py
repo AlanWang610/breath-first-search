@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import socket
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +21,10 @@ from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, LayerNotFound
 from longrun.core.data.frames import frame_tags, tagged_rows
 from longrun.core.data.live import RegionLayerStore, RegionSource, RegionTimetable
+from longrun.core.data.timetable import StopTimes
 from longrun.core.geo.segments import corridor
 from longrun.core.models.context import Budget
-from longrun.core.models.geometry import LatLon, Route, RoutePoint
+from longrun.core.models.geometry import BBox, Corridor, LatLon, Route, RoutePoint
 from longrun.core.models.plan import SnapshotPins
 from longrun.runtime import _layers_for, pin_snapshot, reads_files, region_database
 
@@ -50,14 +51,16 @@ class _Tables:
         )
         self._vintage = vintage
         self.fetches: list[list[int]] = []
+        self.areas: list[tuple[Any, bool]] = []
 
     def has_layer(self, layer: str) -> bool:
-        return layer == "amenities"
+        return layer in ("amenities", "ways")
 
     def vintage(self, layer: str) -> str | None:
         return self._vintage
 
-    def fetch(self, layer: str, area: Any, *, held: Any = None) -> Any:
+    def fetch(self, layer: str, area: Any, *, held: Any = None, scattered: bool = False) -> Any:
+        self.areas.append((area, scattered))
         keep = self.rows.intersects(area)
         if held is not None:
             keep &= ~self.rows.intersects(held)
@@ -87,13 +90,49 @@ def test_ground_is_fetched_once_and_a_detour_fetches_only_what_is_new() -> None:
     assert tables.fetches == [[1, 2], [3]], "only the new ground was asked for"
 
 
+def test_the_tiles_of_a_long_route_are_one_question_and_then_none() -> None:
+    """Fifty tiles were fifty questions (ADR 0125)."""
+    tables = _Tables()
+    store = _store(tables)
+    boxes = [
+        BBox(min_lon=lon - 0.003, min_lat=38.99, max_lon=lon + 0.003, max_lat=39.01)
+        for lon in (-94.5, -94.48, -94.4)
+    ]
+    store.hold("amenities", boxes[:2])
+    assert tables.fetches == [[1, 2]] and tables.areas[0][1], "in pieces, and said to be"
+    for box in boxes[:2]:
+        assert (
+            len(
+                store.polygons_intersecting(
+                    Corridor(route_id="tile", buffer_m=0.0, bbox=box), "amenities"
+                )
+            )
+            == 1
+        )
+    assert len(tables.fetches) == 1
+    store.hold("amenities", boxes)
+    assert tables.fetches == [[1, 2], [3]]
+    with pytest.raises(LayerNotFound):
+        store.hold("canopy", boxes)
+
+
+def test_the_ways_are_read_once_for_the_line_and_for_its_crew() -> None:
+    """`crew_points` looks 1,200 m either side of the line, and everybody else 400."""
+    tables = _Tables()
+    store = _store(tables)
+    route = _route(-94.505, -94.475)
+    store.ways_in_corridor(corridor(route, buffer_m=400.0))
+    store.ways_in_corridor(corridor(route, buffer_m=1200.0))
+    assert len(tables.areas) == 1
+
+
 def test_reading_the_map_is_work_the_plan_holds() -> None:
     """A round is priced from the first pass, and an 82 km plan had 66 s left and tried none."""
 
     class _Slow(_Tables):
-        def fetch(self, layer: str, area: Any, *, held: Any = None) -> Any:
+        def fetch(self, layer: str, area: Any, **how: Any) -> Any:
             time.sleep(0.05)
-            return super().fetch(layer, area, held=held)
+            return super().fetch(layer, area, **how)
 
     budget = Budget()
     store = RegionLayerStore(connection=None, region="kcmetro", budget=budget)
@@ -340,6 +379,37 @@ def test_a_database_that_says_nothing_is_given_up_and_not_waited_for(
     assert len(notes) == 1 and "kcmetro did not answer in" in notes[0]
 
 
+def test_two_scorers_with_hours_of_their_own_do_not_have_the_stops_read_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One asks about the hours before the start and one about the run, in every round. Only the
+    last hours were held, so 800 stops were read again each time (ADR 0125)."""
+    read: list[tuple[int, datetime, datetime]] = []
+
+    def times(_self: Any, keys: list[str], start: datetime, end: datetime, _: Any) -> Any:
+        read.append((len(keys), start, end))
+        return {key: StopTimes((start, end)) for key in keys}
+
+    monkeypatch.setattr(RegionTimetable, "_read_times", times)
+    table = RegionTimetable(None, present=True)
+    seven = datetime(2026, 12, 28, 7, 0)
+
+    def asked(keys: list[str], start: datetime, hours: float) -> dict[str, StopTimes]:
+        return table.leaving(keys, start, start + timedelta(hours=hours), utc_offset_hours=-8.0)
+
+    for late_min in (0, 7):
+        before = asked(["t:1"], seven - timedelta(hours=2), 2)
+        during = asked(["t:1", "t:2"], seven, 15 + late_min / 60)
+        assert before["t:1"].times[0] == seven - timedelta(hours=3)
+        assert during["t:1"].times[0] == seven - timedelta(hours=1)
+    assert [n for n, *_ in read] == [1, 2]
+
+    asked(["t:3"], seven, 15)
+    assert [n for n, *_ in read] == [1, 2, 1], "a new stop is asked about alone"
+    asked(["t:1"], seven, 17)
+    assert [n for n, *_ in read] == [1, 2, 1, 1], "past the hours held, it is read again"
+
+
 def test_the_server_is_told_how_long_one_statement_may_take(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -354,3 +424,6 @@ def test_the_server_is_told_how_long_one_statement_may_take(
     with region_database(tmp_path) as connection:
         assert connection is None
     assert "statement_timeout=20000" in asked["options"]
+    # A plan made for any place at all took the signals of 100 km from a quarter of a second to
+    # past the limit, from the eleventh asking on (ADR 0125).
+    assert "plan_cache_mode=force_custom_plan" in asked["options"]

@@ -85,6 +85,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict
 
 from longrun.core.data.ddl import ensure, fetched_at
@@ -1199,15 +1200,30 @@ def timetable_slice(
             (asked,),
         )
         seeds = cursor.fetchall()
+        # The feeds' stops in one reading: a question for each stop asked about was 250 of them
+        # on a hundred kilometres, and a feed has a few thousand stops in all (ADR 0125).
+        cursor.execute(
+            f"SELECT feed, stop_key, station_key, station_name, lat, lon FROM {schema}.stations "
+            "WHERE feed = ANY(%s)",
+            (sorted({feed for _key, feed, *_ in seeds}),),
+        )
+        of_feed: dict[str, list[Any]] = {}
+        for feed, *row in cursor.fetchall():
+            of_feed.setdefault(feed, []).append(row)
+        where = {
+            feed: np.array([row[3:] for row in rows], dtype=float) for feed, rows in of_feed.items()
+        }
+        platforms: dict[tuple[str, str], list[int]] = {}
+        for feed, rows in of_feed.items():
+            for index, row in enumerate(rows):
+                platforms.setdefault((feed, row[1]), []).append(index)
         stops: dict[str, SliceStop] = {}
         for _key, feed, station, _name, lat, lon in seeds:
-            cursor.execute(
-                f"SELECT stop_key, station_key, station_name, lat, lon FROM {schema}.stations "
-                "WHERE feed = %s AND (station_key = %s OR "
-                "(lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s))",
-                (feed, station, lat - margin, lat + margin, lon - margin, lon + margin),
-            )
-            for key, other_station, name, other_lat, other_lon in cursor.fetchall():
+            if feed not in where:
+                continue  # taken out since the last question, by somebody loading it again
+            beside = (np.abs(where[feed] - (lat, lon)) <= margin).all(axis=1).nonzero()[0]
+            for index in sorted({*platforms.get((feed, station), ()), *beside.tolist()}):
+                key, other_station, name, other_lat, other_lon = of_feed[feed][index]
                 if (
                     other_station == station
                     or haversine_m(lat, lon, other_lat, other_lon) <= CLUSTER_M

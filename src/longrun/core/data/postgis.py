@@ -102,6 +102,14 @@ AADT_TABLE = "osm.way_aadt"
 #: `meta.layer_vintage`'s name for a region's routing graph, whose one row is its ground.
 GRAPH_SCHEMA = "graph"
 
+#: Added round the ground still to be read, so that nothing on its edge is lost to the rounding
+#: of cutting it out: a tenth of a millimetre. What it brings too much is dropped again.
+_A_HAIR_DEG = 1e-9
+
+#: The share of an area below which only what is missing of it is asked for, a piece at a time.
+#: Above it the pieces are most of the ground, and asking for each cost more than it saved.
+_A_LITTLE = 0.05
+
 #: Layers that share a schema with another source's layer, and the source that is theirs. A
 #: vintage is recorded per schema and source, and buildings are not as old as places.
 LAYER_SOURCES = {"buildings": "overture_buildings", "places": "overture_places"}
@@ -255,7 +263,9 @@ class PostGISLayerStore:
         line = "LINESTRING(" + ", ".join(f"{p.lon} {p.lat}" for p in route.points) + ")"
         return self._intersecting(layer, line)
 
-    def fetch(self, layer: str, area: Any, *, held: Any = None) -> GeoDataFrame:
+    def fetch(
+        self, layer: str, area: Any, *, held: Any = None, scattered: bool = False
+    ) -> GeoDataFrame:
         """Every row touching `area` and not already touching `held` (M34).
 
         What `RegionLayerStore` grows its in-memory window with. The exclusion is by geometry,
@@ -264,9 +274,21 @@ class PostGISLayerStore:
         with every fetch, and the server tested each row against all of it - a tenth of a
         second for the first tile of a long route and four for the thirtieth (ADR 0090).
 
+        Where little of it is not held, only that is asked about. A detour adds a street or two
+        to a strip a hundred kilometres long, and the whole strip was read again for them:
+        106,000 ways for 74 new ones, in every round (ADR 0125).
+
+        `scattered` says the area is in pieces of its own, as the tiles of a long route are.
+
         `tags` stays the one column it is in the table, a dict per row: `frame_tags` reads it.
         """
-        frame = self._intersecting(layer, area.wkt, spread=False)
+        missing = (area if held is None else area.difference(held)).buffer(_A_HAIR_DEG)
+        if not missing.is_empty and (scattered or missing.area < _A_LITTLE * area.area):
+            frame = self._intersecting(layer, missing.wkt, spread=False, scattered=True)
+            shapely.prepare(area)
+            frame = frame[shapely.intersects(frame.geometry.to_numpy(), area)]
+        else:
+            frame = self._intersecting(layer, area.wkt, spread=False)
         if held is None or frame.empty:
             return frame
         shapely.prepare(held)
@@ -278,22 +300,35 @@ class PostGISLayerStore:
         geometry_wkt: str,
         kinds: list[str] | None = None,
         spread: bool = True,
+        scattered: bool = False,
     ) -> GeoDataFrame:
         """Index pass then exact predicate, which is what `ST_Intersects` plans to.
 
         The GIST index answers the bounding-box stage and the exact predicate filters what
         survives - the same two-stage shape `FileLayerStore._clip` imitates with an STRtree.
+
+        `scattered` is for an area in pieces far apart, whose one box is most of a city: the
+        index is asked about each piece, and the answer is the rows whose own box meets one.
+        The caller drops what only came near. The server would hold every corner of a forest
+        against each piece of ground: two seconds, for the 8 rows of 40 it left out.
         """
         table = self._require_table(layer)
         columns = self._columns(table)
         selected = [c for c in columns if c != GEOM_COLUMN]
 
         projection = ", ".join(f'"{c}"' for c in selected)
+        where = f'ST_Intersects("{GEOM_COLUMN}", ST_GeomFromText(%s, {WGS84}))'
+        if scattered:
+            where = (
+                f"ctid = ANY(ARRAY(SELECT DISTINCT row.ctid "
+                f"FROM (SELECT ST_Subdivide(ST_GeomFromText(%s, {WGS84}), 8) AS piece) pieces "
+                f'JOIN {table} row ON row."{GEOM_COLUMN}" && pieces.piece))'
+            )
         sql = (
             f"SELECT {projection + ', ' if projection else ''}"
             f'ST_AsBinary("{GEOM_COLUMN}") AS wkb '
             f"FROM {table} "
-            f'WHERE ST_Intersects("{GEOM_COLUMN}", ST_GeomFromText(%s, {WGS84}))'
+            f"WHERE {where}"
         )
         params: list[Any] = [geometry_wkt]
         if kinds and "kind" in columns:

@@ -359,19 +359,29 @@ class RouteForecast(BaseModel):
     def along(
         self, field: str, cum_dist_m: Sequence[float], etas: Sequence[datetime]
     ) -> np.ndarray:
-        """`at_distance(...).field` at every place and its ETA at once, NaN where it is None.
+        """`at_distance(...).field` at every place and its ETA at once, NaN where it is None."""
+        return self.all_along((field,), cum_dist_m, etas)[field]
+
+    def all_along(
+        self,
+        fields: Sequence[str],
+        cum_dist_m: Sequence[float],
+        etas: Sequence[datetime] | np.ndarray,
+    ) -> dict[str, np.ndarray]:
+        """`along` for several fields, which are at one place and hour and looked up once. The
+        ETAs may be an array of them already, for a caller that has the same ones to shift.
 
         The start-time sweep asks this of every route point at every candidate hour, and one
         reading at a time that was a sixth of what scoring a detour costs (ADR 0090). The
         arithmetic is `_blend`'s, for a field that is mixed and not taken from the nearer
         hour.
         """
-        out = np.full(len(cum_dist_m), np.nan)
+        out = {field: np.full(len(cum_dist_m), np.nan) for field in fields}
         sites = [s for s in self.sites if s.hours]
         if not sites or self.utc_offset_hours is None or not len(cum_dist_m):
             return out
-        when = np.array(
-            [to_utc(eta, self.utc_offset_hours) for eta in etas], dtype="datetime64[us]"
+        when = np.asarray(etas, dtype="datetime64[us]") - np.timedelta64(
+            timedelta(hours=self.utc_offset_hours), "us"
         )
         away = np.abs(
             np.asarray(cum_dist_m, dtype=float)[:, None] - [s.site.cum_dist_m for s in sites]
@@ -380,9 +390,6 @@ class RouteForecast(BaseModel):
         for index in np.unique(nearest):
             hours = sorted(sites[index].hours, key=lambda h: h.time)
             stamps = np.array([h.time for h in hours], dtype="datetime64[us]")
-            values = np.array(
-                [np.nan if (v := getattr(h, field)) is None else v for h in hours], dtype=float
-            )
             mine = nearest == index
             asked = when[mine]
             after = np.searchsorted(stamps, asked, side="right")
@@ -394,7 +401,6 @@ class RouteForecast(BaseModel):
             )
             later = np.minimum(after, len(hours) - 1)
             earlier = np.maximum(after - 1, 0)
-            a, b = values[earlier], values[later]
             span = (stamps[later] - stamps[earlier]).astype(float) / 1e6
             weight = np.divide(
                 (asked - stamps[earlier]).astype(float) / 1e6,
@@ -402,8 +408,13 @@ class RouteForecast(BaseModel):
                 out=np.zeros(len(asked)),
                 where=span > 0,
             )
-            mixed = np.where(np.isnan(a), b, np.where(np.isnan(b), a, a + (b - a) * weight))
-            out[mine] = np.where(inside, mixed, np.nan)
+            for field in fields:
+                values = np.array(
+                    [np.nan if (v := getattr(h, field)) is None else v for h in hours], dtype=float
+                )
+                a, b = values[earlier], values[later]
+                mixed = np.where(np.isnan(a), b, np.where(np.isnan(b), a, a + (b - a) * weight))
+                out[field][mine] = np.where(inside, mixed, np.nan)
         return out
 
     def gap_to_nearest_m(self, cum_dist_m: float) -> float | None:

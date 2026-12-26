@@ -236,6 +236,21 @@ class _Index:
             (service, day): added for service, day, added in timetable.exceptions
         }
         self._active: dict[tuple[str, date], set[str]] = {}
+        #: The stops boarded together with a stop, and what leaves them around a day. A plan
+        #: reads one board again for every way round it tries, a few minutes on.
+        self._beside: dict[str, list[str]] = {}
+        self._leaving: dict[tuple[str, date], list[_Departure]] = {}
+
+    def scheduled(
+        self, feed: str, stop_key: str, stop: SliceStop, day: date
+    ) -> tuple[list[str], list[_Departure]]:
+        """`_cluster` and its `_candidates`, worked out once."""
+        if stop_key not in self._beside:
+            self._beside[stop_key] = _cluster(self, feed, stop_key, stop)
+        cluster = self._beside[stop_key]
+        if (stop_key, day) not in self._leaving:
+            self._leaving[stop_key, day] = _candidates(self, feed, cluster, day)
+        return cluster, self._leaving[stop_key, day]
 
     def active(self, feed: str, day: date) -> set[str]:
         """The services of `feed` that run on `day`.
@@ -465,8 +480,7 @@ def board(
         return no(*why)
     day = arrive_at.date()
 
-    cluster = _cluster(index, feed_name, stop_key, stop)
-    departures = _candidates(index, feed_name, cluster, day)
+    cluster, departures = index.scheduled(feed_name, stop_key, stop, day)
     amended: dict[str, Any] = {}
     if live is not None and utc_offset_hours is not None:
         departures, amended = _amend(
@@ -544,7 +558,7 @@ def board(
     return answered.model_copy(update={"lines": lines})
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Departure:
     """One departure on one service day, amended by a live feed or not."""
 
@@ -609,12 +623,20 @@ def _each_trip_once(
             calls[one.trip, one.service_day].setdefault(one.stop_key, []).append(one.when)
     kept: dict[tuple[str, date], str] = {}
     for run, stops in calls.items():
+        if len(stops) == 1:
+            continue  # it calls at one of them, which is the one
         ahead = {
             k: min(t) for k, whens in stops.items() if (t := [w for w in whens if w >= arrive_at])
         }
         choice = ahead or {k: min(whens) for k, whens in stops.items()}
         kept[run] = stop_key if stop_key in choice else min(choice, key=lambda k: (choice[k], k))
-    return [d for d in departures if not d.trip or kept[d.trip, d.service_day] == d.stop_key]
+    if not kept:
+        return departures
+    return [
+        d
+        for d in departures
+        if not d.trip or kept.get((d.trip, d.service_day), d.stop_key) == d.stop_key
+    ]
 
 
 def _amend(
