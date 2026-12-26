@@ -354,6 +354,7 @@ _CHECKED = {
     10: "locked stretches unchanged",
     11: "the places asked for are passed",
     12: "no flood or fire-weather warning",
+    13: "off the ground you asked to avoid",
 }
 
 

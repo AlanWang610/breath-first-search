@@ -186,7 +186,7 @@ refresh the scope sets.
 | 6.3 Floors: raised, never lowered | met | `profile floor` refuses 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here). A refresh applies today's floors to a stored plan by CLI, API and MCP: `test_refresh_settings.py` |
 | 6.3 Ask in context, at most 3; two at first use | changed | ADR 0067 |
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
-| 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117). A line that still runs along such a street or through a drawn area says so |
+| 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117). A line the runner brought is taken off both by `repair`, before its flags; one that still runs along such a street or through a drawn area fails check 13 and says where, how far and why (ADR 0134, `test_avoid_in_repair.py`) |
 | 6.4 Locks and pins | met | FIX, EDIT. Where a lock and a via point cannot both be kept the lock is, and a warning says how far off the point is (ADR 0118) |
 | 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114). Plans of 80 to 100 km try 4 to 13 stretches in that time, where they tried 2 to 9 (ADR 0125, ADR 0129). `--minutes`, on every surface, gives one plan 1 to 10 minutes and the calls to match, 200 for each 3 (ADR 0131) |
 | 6.4 The ray-cast coarsens before time runs out | met | `test_raycast.py`. No run of 20 to 100 km needed it: shade took 11 to 37 s (ADR 0090). An 80 km plan given 26 s and 16 s cast at reduced and minimal resolution, and the sheet said so (ADR 0125) |
@@ -228,7 +228,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and red-flag warnings, and no other kind of warning (item 3). A Warning in force during the run is hard, wherever on the line it is; silence counts for three days ahead (ADR 0110): `test_weather_warnings`. A railway in its own tunnel or on its own bridge is not a crossing |
 | 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston, Johnson County until 31 December; Kansas City's own buses from 3 January, and until then every board there says they are not on it (ADR 0065) |
 | 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible. LIVE: next departures at each |
-| 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router |
+| 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router the run has: a repair, the region's own and `serve --router` as well (ADR 0134) |
 | 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |
 | 7.7 `start_time_optimizer(gpx, date, window)` | met | MCP (new here: it took no window); in a plan with `--start-window`. With no forecast the sun and the dark choose the hour, and the reason says so: 05:30 and not 10:00 for 48 km in Portland in July (ADR 0115) |
 | 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via` |
@@ -247,7 +247,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 8 no dangerous crossing | met | BOS fails it, by name, at 1.63 km |
 | 9 time limits | met | see 6.4 |
 | 10 locks unchanged | met | FIX with two locks. After an edit it is `skipped`: `reroute` itself puts a locked stretch back, or says which it could not keep (OPS) |
-| (ours) 11 passes the points asked for, 12 no weather warning | test | neither is in 7.9; `test_weather_warnings` (ADR 0011) |
+| (ours) 11 passes the points asked for, 12 no weather warning, 13 off the ground to avoid | test | none is in 7.9; `test_weather_warnings` (ADR 0011), `test_avoid_in_repair` (ADR 0134) |
 | 7.9 `imagery_tile`, about 10 a plan | met | MCP: a USGS tile; cap of 10 in the manifest |
 | 7.9 `render` | test | `test_render.py`; CLI and MCP (ADR 0082) |
 | 7.10 Plug-in modules by jurisdiction, kind, tier | met | `longrun adapter-coverage` |
@@ -292,7 +292,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | Sun, heat by hour, daylight | met | SF, BOS |
 | Start-time table | met | SF, REQ |
 | Trade-offs in one line | met | BOS |
-| Bailout and crew points with times | met | SF, BOS |
+| Bailout and crew points with times | met | SF, BOS. Of more than 12 meet points the table shows some, with the drive between those shown (ADR 0134) |
 | Cue sheet | met | LIVE: every turn names its street or its kind of way (footpath, sidewalk along ...). 62% to 78% of those in a city have no street name of their own, being on footways |
 | Coverage, with confidence | met | SF |
 | Warnings | met | LIVE: pacing, sidewalks, who was not asked, a safer way left for its length. Those that say whether to run it at all are above the distance too (ADR 0117): `test_sheet_sections.py` |
@@ -304,7 +304,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | Clause | State | Evidence |
 |---|---|---|
 | 10.1 `plan request.yaml` | met | REQ; `minutes` is a key of it too (ADR 0131) |
-| 10.1 `repair route.gpx` | met | FIX |
+| 10.1 `repair route.gpx` | met | FIX; `--avoid-name` and `--avoid-polygon` take the line off that ground (ADR 0134) |
 | 10.1 `build-region poly.geojson` | met | run to the end on Columbia, Missouri |
 | 10.1 `refresh plan.json` | test | the plan's own day and hour without `--date` and `--start`; `test_refresh.py`, `test_doors.py` |
 | 10.1 `export plan.json --fit` | met | EDIT; a course needs `--out` |
@@ -426,7 +426,7 @@ On LIVE and OPS, with a test each:
   not a feed" and no longer "JSONDecodeError".
 * `edit choose` took an alternative that does not reach the line, without a word, and so did the map and MCP
   after it. All of them have the warning now (ADR 0117).
-* `edit via` and `edit avoid` on a repaired plan said to re-route, which such a plan cannot. They say what works.
+* `edit via` and `edit avoid` on a repaired plan said to re-route, which such a plan cannot. They say what works, and so does check 11 (ADR 0134).
 * A line given to `edit choose` by its corners failed check 3 along straight streets.
 
 Before that:

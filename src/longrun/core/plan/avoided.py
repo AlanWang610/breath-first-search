@@ -18,6 +18,7 @@ they expected; and that the name was read as another, because none here is spell
 from __future__ import annotations
 
 import math
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -29,6 +30,7 @@ from longrun.core.data.frames import frame_tags
 from longrun.core.geo.gpx import haversine_m, normalize, off_line_m
 from longrun.core.geo.projections import local_crs, transformer_to
 from longrun.core.geo.segments import corridor, corridor_polygon
+from longrun.core.geo.unmoved import joined
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.routing import RoutingPolicy
@@ -47,7 +49,7 @@ from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.hills import CheckedHills
 from longrun.core.routing.street_block import RUN_M, steps_beside
 from longrun.core.routing.street_match import BESIDE_M, beside_m, own_rows
-from longrun.core.verify.checks import MAX_MISS_M
+from longrun.core.verify.checks import MAX_MISS_M, check_13_off_avoided_ground
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable, Mapping, Sequence
@@ -56,6 +58,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.plan import Alternative, Attempt
     from longrun.core.models.request import PlanRequest
+    from longrun.core.models.verification import VerifyReport
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.routing.base import CostingModel, Router
 
@@ -409,6 +412,113 @@ def _within(route: Route, areas: Sequence[dict[str, Any]]) -> list[tuple[float, 
     return runs
 
 
+def avoided_spans(
+    route: Route,
+    request: PlanRequest,
+    layers: LayerStore | None,
+    read: Mapping[str, str] | None = None,
+) -> list[tuple[float, float]]:
+    """Where the route is on ground it was asked to stay off, by name or by area: from metre to
+    metre, in order, and none that overlap."""
+    streets = _runs_by_name(route, request.avoid_names, layers, read or {})
+    spans = [(at, at + length) for _, runs in streets for at, length in runs]
+    return joined([*spans, *_inside(route, request.avoid_polygons)])
+
+
+def _inside(route: Route, areas: Sequence[dict[str, Any]]) -> list[tuple[float, float]]:
+    """The metres between which the line is inside an area. `_within` says how many there are of a
+    step that is partly in, and not which."""
+    if not areas:
+        return []
+    ground = shapely.union_all([drawn_ground(area) for area in areas])
+    shapely.prepare(ground)
+    out: list[tuple[float, float]] = []
+    for a, b in pairwise(route.points):
+        step = shapely.linestrings([(a.lon, a.lat), (b.lon, b.lat)])
+        if not shapely.length(step) or not shapely.intersects(ground, step):
+            continue
+        for part in shapely.get_parts(shapely.intersection(ground, step)):
+            if not shapely.length(part):
+                continue  # It touches the edge.
+            ends = shapely.line_locate_point(step, shapely.points(part.coords), normalized=True)
+            metres = b.cum_dist_m - a.cum_dist_m
+            out.append(
+                (a.cum_dist_m + min(ends) * metres, a.cum_dist_m + max(ends) * metres),
+            )
+    return joined(out)
+
+
+#: How the statement begins that a repair left the line on avoided ground, and why.
+STILL_THERE_SAID = "Still on ground you asked to avoid: "
+
+
+def still_there(left: Sequence[tuple[tuple[float, float], str]]) -> list[str]:
+    """What became of the search for a way round, for each stretch the line still has: by reason,
+    with its kilometres and metres."""
+    by_reason: dict[str, list[str]] = {}
+    for (start, end), why in left:
+        place = f"km {start / 1000:.1f} to {end / 1000:.1f} ({end - start:.0f} m)"
+        by_reason.setdefault(why, []).append(place)
+    if not by_reason:
+        return []
+    said = []
+    for why, places in by_reason.items():
+        more = f" and {len(places) - 5} more" if len(places) > 5 else ""
+        said.append(f"{', '.join(places[:5])}{more}: {why}")
+    return [f"{STILL_THERE_SAID}{'; '.join(said)}."]
+
+
+def with_avoided_check(
+    report: VerifyReport | None,
+    route: Route,
+    request: PlanRequest,
+    layers: LayerStore | None,
+    read: Mapping[str, str] | None = None,
+    unread: Sequence[str] = (),
+) -> VerifyReport | None:
+    """`report` with check 13: whether the line is off what the runner asked it to stay off.
+
+    Of the line the plan ends with, drawn or supplied. `unread` is why a name closed nothing.
+    Without `layers` no street can be looked for, and what an earlier check found of them stands.
+    """
+    if report is None:
+        return None
+    was = next((check for check in report.results if check.number == 13), None)
+    rest = [check for check in report.results if check.number != 13]
+    if not (request.avoid_names or request.avoid_polygons):
+        return report if was is None else report.model_copy(update={"results": rest})
+    found: list[str] = []
+    unread = list(unread)
+    if layers is not None:
+        read = read or {}
+        for name, runs in _runs_by_name(route, request.avoid_names, layers, read):
+            found.append(f"{sum(m for _, m in runs):.0f} m along {_shown(name, read)}")
+        if request.avoid_names and not _has_ways(route, layers):
+            unread.append("there is no map here to look for the streets to avoid on")
+    elif was is not None:
+        found += [each for each in was.offenders if not each.endswith(_IN_AN_AREA)]
+        unread += [was.detail] if was.status == "skipped" and was.detail else []
+    elif request.avoid_names:
+        unread.append("nobody has looked for the streets to avoid on this line")
+    if runs := _within(route, request.avoid_polygons):
+        found.append(f"{max(1.0, sum(m for _, m in runs)):.0f} m{_IN_AN_AREA}")
+    made = check_13_off_avoided_ground(found, "; ".join(dict.fromkeys(unread)) or None)
+    return report.model_copy(
+        update={"results": sorted([*rest, made], key=lambda check: check.number)}
+    )
+
+
+_IN_AN_AREA = " in an area to avoid"
+
+
+def _has_ways(route: Route, layers: LayerStore) -> bool:
+    try:
+        layers.ways_in_corridor(corridor(route, buffer_m=2 * BESIDE_M))
+    except (LayerNotFound, FileNotFoundError, KeyError):
+        return False
+    return True
+
+
 def marked_against(
     attempts: Sequence[Attempt],
     route: Route,
@@ -571,7 +681,11 @@ def cost_of_avoiding(
 
 
 __all__ = [
+    "STILL_THERE_SAID",
     "THROUGH_SAID",
+    "avoided_spans",
+    "still_there",
+    "with_avoided_check",
     "marked_against",
     "through_areas",
     "AVOID_SAID",

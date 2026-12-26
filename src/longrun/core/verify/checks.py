@@ -1,5 +1,5 @@
 """The ten `gpx_verify` checks (scope 7.9), one for the points a runner asked to pass, and one
-for the weather warnings that are hard (ADR 0011).
+for the weather warnings that are hard (ADR 0011), and one for what they asked to avoid (ADR 0134).
 
 Each returns structured offenders rather than a boolean, because scope 8.1 step 9 sends a
 failure back to rerouting with the failing segment — a bare False would leave the loop
@@ -537,6 +537,20 @@ def check_12_no_weather_warning(warnings: list[str], unheard: str | None) -> Che
     if unheard:
         return _skip(12, "no_weather_warning", unheard)
     return _result(12, "no_weather_warning", [])
+
+
+def check_13_off_avoided_ground(found: list[str], unread: str | None) -> CheckResult:
+    """The line is off the ways and areas it was asked to stay off (scope 6.4, ADR 0134).
+
+    Not one of scope 7.9's ten. Scope 6.4 has a place to pass and a place to avoid in one list of
+    hard constraints, and check 11 fails for the first. `unread` is why a name could not be looked
+    for, which clears nothing.
+    """
+    if found:
+        return _result(13, "off_avoided_ground", found)
+    if unread:
+        return _skip(13, "off_avoided_ground", unread)
+    return _result(13, "off_avoided_ground", [])
 
 
 def _inside_any(point: LatLon, areas: list[dict[str, Any]]) -> bool:

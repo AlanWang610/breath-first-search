@@ -18,13 +18,12 @@ from typing import Any
 import typer
 
 from longrun.agent.loop import MAX_ROUNDS
-from longrun.cli.repair import load_snapshot, write_outputs
+from longrun.cli.repair import avoid_areas, load_snapshot, write_outputs
 from longrun.core.data.cache import CacheMiss, offline_from_env
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
-from longrun.core.routing.avoid import area_from_polygon
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.planning import (
     DEFAULT_START,
@@ -169,7 +168,7 @@ def plan(
         "target_km": target_km,
         "tolerance_pct": tolerance_pct,
         "avoid_names": avoid_name,
-        "avoid_polygons": _avoid_areas(
+        "avoid_polygons": avoid_areas(
             avoid_polygon or [Path(p) for p in _paths(filed.get("avoid_polygons"))]
         ),
         "utc_offset_hours": utc_offset,
@@ -348,37 +347,6 @@ def _paths(value: Any) -> list[str]:
     if not all(isinstance(item, str) for item in items):
         _refuse(f"could not read avoid_polygons {value!r}; expected GeoJSON file names")
     return items
-
-
-def _avoid_areas(paths: list[Path]) -> list[dict[str, Any]]:
-    """Each `--avoid-polygon` file as an area the router will not enter (scope 6.4).
-
-    Rounded at `AREA_PRECISION` and size-checked here, before anything is routed, for the
-    reasons `avoid.area_from_polygon` gives: an unrounded coordinate poisons the routing
-    cache key (M5.13), and an over-cap area closes the parallel streets a detour was going
-    to use.
-
-    An over-cap or unreadable polygon **stops the plan** rather than being dropped with a
-    note, and that is the one place this differs from `avoid_names`. A name that will not
-    geocode is a note because the runner gave prose and prose is ambiguous; a polygon is a
-    shape they drew, there is nothing to be uncertain about, and routing through it after
-    they asked otherwise is the outcome scope 6.4 rules out.
-    """
-    import json
-
-    out: list[dict[str, Any]] = []
-    for index, path in enumerate(paths):
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            typer.echo(f"error: could not read {path}: {exc}", err=True)
-            raise typer.Exit(code=2) from exc
-        area, refusal = area_from_polygon(raw, area_id=f"avoid-{index}")
-        if area is None:
-            typer.echo(f"error: {path}: {refusal}", err=True)
-            raise typer.Exit(code=2)
-        out.append(area)
-    return out
 
 
 def register(app: typer.Typer) -> None:

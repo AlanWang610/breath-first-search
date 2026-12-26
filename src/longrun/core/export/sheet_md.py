@@ -638,7 +638,7 @@ def _tried_head(each: Attempt) -> str:
     )
     why = f" for `{each.reason_code}` ({each.scorer})" if each.reason_code else ""
     ended = _OUTCOMES[each.outcome]
-    if each.scorer == "gpx_verify" and each.outcome == "kept":
+    if each.scorer in ("gpx_verify", "avoided") and each.outcome == "kept":
         ended = "kept the line; no alternative passed every check it has to"
     return f"{where}{why}: {ended}"
 
