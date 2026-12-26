@@ -360,6 +360,30 @@ def test_boundaries_that_failed_on_the_last_state_are_still_the_old_ones(
     conn.rollback()
 
 
+def test_a_column_to_add_shuts_nobody_out_while_the_files_are_downloaded(
+    conn: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #144, B1: its lock was held over every download, and a plan has 20 s for a read."""
+    import psycopg
+
+    from longrun.core.data import national
+
+    load = _boundaries(conn, monkeypatch, "Lenexa 2039075", "Joplin 2937592")
+    load(HERE)
+    conn.execute(f"ALTER TABLE {SCHEMA}.boundaries DROP COLUMN name")
+    conn.commit()
+    given, read = national.download, []
+
+    def download(url: str, *args: Any, **kwargs: Any) -> Path:
+        with psycopg.connect(DSN, options="-c statement_timeout=2000") as reader:
+            read.append(reader.execute(f"SELECT count(*) FROM {SCHEMA}.boundaries").fetchone())
+        return given(url, *args, **kwargs)
+
+    monkeypatch.setattr(national, "download", download)
+    load(HERE)
+    assert read == [(2,), (2,)]
+
+
 def test_a_state_two_regions_share_is_loaded_for_both(
     conn: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

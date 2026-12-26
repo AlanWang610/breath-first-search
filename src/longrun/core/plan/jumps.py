@@ -97,6 +97,25 @@ def moved(loose: Sequence[LooseStretch], to: Callable[[float], float]) -> list[L
     ]
 
 
+def after_a_cut(
+    loose: Sequence[LooseStretch], line: Route, start_m: float, end_m: float, delta_m: float
+) -> list[LooseStretch]:
+    """`loose` on `line`, in which `start_m` to `end_m` was replaced by what is `delta_m` longer.
+
+    A stretch that lost one end to it stops where the new ground does. Its old end is on the line no
+    more, and the place nearest to that could be on the other way past.
+    """
+    out = []
+    for each in moved(loose, lambda at_m: at_m + delta_m if at_m >= end_m else at_m):
+        cut: dict[str, Any] = {}
+        if each.begins_m is not None and start_m < each.begins_m < end_m:
+            cut |= {"begins_m": end_m + delta_m, "begins": at_metres(line, end_m + delta_m)}
+        if each.ends_m is not None and start_m < each.ends_m < end_m:
+            cut |= {"ends_m": start_m, "ends": at_metres(line, start_m)}
+        out.append(each.model_copy(update=cut))
+    return out
+
+
 def now_at(before: Route, after: Route) -> Callable[[float], float]:
     """Where a metre of `before` is on `after`, by the points that both have, in their order."""
     # To a metre, since a GPX file rounds what the plan has whole.
@@ -233,6 +252,7 @@ def _place(point: RoutePoint) -> LatLon:
 
 __all__ = [
     "JUMP_M",
+    "after_a_cut",
     "at_metres",
     "loose_stretch",
     "moved",

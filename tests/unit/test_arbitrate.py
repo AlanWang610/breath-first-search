@@ -649,6 +649,8 @@ def test_a_way_left_for_its_length_is_said_to_be_where_nothing_else_is() -> None
     assert left_for_length(longer, kept, Distance(target_m=TOTAL_M)) == "distance"
     assert left_for_length(longer, kept, Distance(target_m=TOTAL_M + 400)) == "longer"
     assert left_for_length(kept, longer, Distance(target_m=TOTAL_M)) is None
+    alike = _line(TOTAL_M + 40, _road(300.0))
+    assert left_for_length(alike, kept, Distance()) is None, "said to be longer, at +0 m"
     assert left_for_length(_line(TOTAL_M + 400, _road(300.0), stop), kept, Distance()) is None
     assert left_for_length(_line(TOTAL_M + 400, _road(500.0)), kept, Distance()) is None
     dear = _line(TOTAL_M + 400, _road(200.0))

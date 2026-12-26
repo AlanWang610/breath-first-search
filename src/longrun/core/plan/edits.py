@@ -31,7 +31,7 @@ from longrun.core.geo.follow import Track
 from longrun.core.geo.gpx import haversine_m, joined, off_line_m
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.request import LockedRange, LockSource, PlanRequest
-from longrun.core.plan.jumps import loose_stretch, moved, outside
+from longrun.core.plan.jumps import after_a_cut, loose_stretch, outside
 from longrun.core.routing.base import NoRouteError
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -529,10 +529,8 @@ def with_chosen(
         source="user",
     )
     request = plan.request.model_copy(update={"locked": locked})
-    loose = moved(
-        outside(plan.loose, plan.route, start_m, end_m),
-        lambda at_m: at_m + delta_m if at_m >= end_m else at_m,
-    )
+    left = outside(plan.loose, plan.route, start_m, end_m)
+    loose = after_a_cut(left, line, start_m, end_m, delta_m)
     if new := loose_stretch(plan.route, line, start_m, end_m, replacement, end_m + delta_m):
         loose.append(new)
     return plan.model_copy(update={"request": request, "loose": loose}), line

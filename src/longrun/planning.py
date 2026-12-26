@@ -861,7 +861,7 @@ def run_plan(
         tape = None  # until it is known which plan this is
     else:
         tape = Tape()
-    if not loose and route is not None and over is not None:
+    if not loose and route is not None and over is not None and over.loose:
         # Its own GPX, handed back without what the plan knows of it.
         loose = moved(over.loose, now_at(over.route, route))
     given = _Given(rounds, neutral, avoid_high_stress, alternatives, _on_disk(profile, standing))

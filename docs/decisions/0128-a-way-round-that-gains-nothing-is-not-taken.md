@@ -23,8 +23,9 @@ things (`gains`, in `arbitrate.py`):
 
 1. *It scores better, and a scorer says so.* The first tier that tells the two lines apart decides,
    and in that tier the way has a flag fewer or a milder one, or less ground under a hard flag. A
-   tier in which nobody tells them apart decides nothing. "Tells apart" is what the sheet has words
-   for: a flag, or 0.005 of severity.
+   tier in which nobody tells them apart never wins it for the way. The drift in one can still lose
+   it, since the weights are compared as well (last section). "Tells apart" is what the sheet has
+   words for: a flag, or 0.005 of severity.
 2. *It spares dangerous road, for no more metres than that road is long.* This is the reverse of the
    drift: near the start a longer way makes every flag after it weigh more, and it loses. Two runs in
    the Ozarks kept 219 m of hard-flagged highway for that, where the way round added 99 m. So where
@@ -158,4 +159,5 @@ comparison a little, those that are right as well.
 ## What would make us revisit it
 
 A way that is better in comfort and loses on the safety tier by the same drift, because it is longer
-and has flags after it. It was seen once in 74, for 0.67 of severity in stops and 170 m.
+and has flags after it. It was seen once in 74, for 0.67 of severity in stops and 170 m, and in
+Leawood.

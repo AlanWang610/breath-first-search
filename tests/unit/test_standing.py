@@ -145,6 +145,10 @@ def test_a_note_covers_a_way_a_circle_or_a_polygon() -> None:
     crossed = PlaceNote(id="n4", note="x", area=[ring[i] for i in (0, 1, 3, 2)])
     for off in (-0.8e-4, 0.8e-4):
         assert crossed.covers(None, [mid.model_copy(update={"lat": mid.lat + off})]), off
+    # Gone round twice in the middle, which is no hole in it.
+    twice = [(-2, -2), (-2, 2), (2, 2), (2, -2), (-1, -2.5), (-1, 1), (1, 1), (1, -1)]
+    area = [LatLon(lat=mid.lat + a * 1e-4, lon=mid.lon + b * 1e-4) for a, b in twice]
+    assert PlaceNote(id="n5", note="x", area=area).covers(None, [mid])
 
 
 # --- the hostility priors ---------------------------------------------------------

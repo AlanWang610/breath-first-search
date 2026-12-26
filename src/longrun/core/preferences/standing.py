@@ -91,8 +91,10 @@ class PlaceNote(BaseModel):
         from shapely import make_valid
         from shapely.geometry import LineString, Point, Polygon
 
-        # Drawn by hand, its edges may cross, and `buffer(0)` kept one side of it.
-        ring = make_valid(Polygon([(p.lon, p.lat) for p in self.area]))
+        # Drawn by hand, its edges may cross, and `buffer(0)` kept one side of it. By
+        # "structure", since the default makes a hole of what the outline goes round twice.
+        drawn = Polygon([(p.lon, p.lat) for p in self.area])
+        ring = make_valid(drawn, method="structure", keep_collapsed=False)
         coords = [(p.lon, p.lat) for p in points]
         line = LineString(coords) if len(coords) > 1 else Point(coords[0])
         return bool(ring.intersects(line))

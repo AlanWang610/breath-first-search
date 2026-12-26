@@ -693,6 +693,13 @@ def load_tiger(
     archives: list[Path] = []
     url = ""
 
+    # By itself and first: a new column shuts every reader out until it is committed, and the
+    # rows are not until the last download is in.
+    with connection.cursor() as cursor:
+        for statement in create_statements(TIGER):
+            ensure(cursor, statement)
+    connection.commit()
+
     for level in levels or list(TIGER_LEVELS):
         kind, scope = TIGER_LEVELS[level]
         if scope is not None:

@@ -1322,7 +1322,7 @@ def _distance(pad: Scratchpad, search: _Search) -> Distance:
 
 
 def _left_for(
-    weighed: Mapping[str, Candidate], kept: str, distance: Distance, **said: LeftFor
+    weighed: Mapping[str, Candidate], kept: str, distance: Distance, said: Mapping[str, LeftFor]
 ) -> dict[str, LeftFor]:
     """Why each line was left for a way that was taken, where its scores do not say it."""
     if kept == "original":
@@ -1331,7 +1331,7 @@ def _left_for(
     for label, each in weighed.items():
         if label != kept and (why := left_for_length(each, weighed[kept], distance)):
             found[label] = why
-    return found | said
+    return found | dict(said)
 
 
 def _left_out(
@@ -1718,7 +1718,7 @@ def _arbitrate(
         tier=stretch.tier,
         aside=aside,
         weighed=weighed,
-        left_for=_left_for(weighed, kept, distance, **remarks),
+        left_for=_left_for(weighed, kept, distance, remarks),
     )
     if adopted is None:
         search.refused += [each.route for each in scoredby.values()]
@@ -1953,6 +1953,7 @@ def _verify_rounds(
         taken: tuple[str, _Proposal, ScoredRoute] | None = None
         doubts: list[str] = []
         taken_is_lesser = False
+        mending: dict[str, LeftFor] = {}
         for index, proposal in enumerate(ways_round):
             label = f"alternative {index + 1}"
             tried = _score_in_time(
@@ -1978,6 +1979,8 @@ def _verify_rounds(
             opens = _opens(pad, tried)
             weighed = stretch.runnable and not opens
             mended = stretch.runnable or opens or _mends(check, stretch, scored, tried)
+            if not mended:
+                mending[label] = "check"
             if _newly_failed(tried, failed, weighed=weighed) or not mended:
                 passed.append((label, tried.route, tried.results))
                 continue
@@ -2022,7 +2025,8 @@ def _verify_rounds(
         if taken is not None:
             label, proposal, tried = taken
             by_weight = any(each.label == label and each.weighed for each in fit)
-            mending: dict[str, LeftFor] = {} if by_weight else {"original": "check"}
+            if not by_weight:
+                mending["original"] = "check"
             if doubts:
                 ctx.budget.note(_less_known(stretch.widest, doubts))
             pad.attempts = [
@@ -2030,7 +2034,7 @@ def _verify_rounds(
                 record(
                     kept=(label, tried.route, tried.results),
                     passed_over=[line, *passed, *dropped],
-                    left_for=_left_for(compared, label, distance, **mending),
+                    left_for=_left_for(compared, label, distance, mending),
                 ),
             ]
             if number == GAPS_CHECK:

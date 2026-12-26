@@ -288,6 +288,13 @@ def test_a_jump_on_the_way_home_is_not_looked_for_on_the_way_out() -> None:
 
     there = [pytest.approx(4200 + grew, abs=2), pytest.approx(ends + grew, abs=2)]
     assert replaces(after.loose) == there
+    # An edit over one end of it: what is left begins where the new ground ends, on the way home.
+    beyond = route([(0.0, 3900.0), (400.0, 3900.0), (400.0, 3790.0), (90.0, 3790.0)])
+    over, line2 = with_chosen(stored, 4100.0, 4300.0, beyond, "z")
+    [said] = said_of(still_loose(over.loose, line2, None), line2)
+    begins, last = (int(m) for m in re.findall(r"Replace (\d+) to (\d+) m", said)[0])
+    new_ends = 4300 + line2.length_m - line.length_m
+    assert begins == pytest.approx(new_ends, abs=2) and begins < last < new_ends + 400, said
     # And where a round of `repair` made the line longer, which no edit measured.
     assert replaces(moved(stored.loose, now_at(line, longer))) == there
 

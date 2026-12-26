@@ -428,6 +428,8 @@ def left_for_length(
     said = worth_saying(score_deltas(kept.results, other.results))
     if any(max(d.hard, d.soft, d.severity) > 0 for d in said) or ground_to_say_m(other, kept) > 0:
         return None
+    if abs(other.length_m - kept.length_m) <= ALIKE_M:
+        return None
     if distance.miss_m(other.length_m) - distance.miss_m(kept.length_m) <= 0:
         # Nearer to the distance asked for, which the line kept is near enough to.
         return "longer" if distance.target_m and other.length_m > kept.length_m else None

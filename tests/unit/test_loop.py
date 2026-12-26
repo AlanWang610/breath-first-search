@@ -3931,3 +3931,24 @@ def test_a_line_left_because_it_fails_a_check_is_said_to(
     assert plan is not None
     [option] = plan.attempts[0].options
     assert option.difference.startswith("it fails the check this was for")
+
+
+def test_so_is_a_way_that_did_not_mend_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review #144, A1: "-600 m; no scorer differs" of a way that jumps the same gap."""
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    shut = _route().length_m + 600
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        made = _scored(route, [])
+        gaps = [] if route.length_m > shut else [made.segments[4].id]
+        status = "failed" if gaps else "passed"
+        check = CheckResult(number=3, name="no_gaps", status=status, segment_ids=gaps)
+        return replace(made, verify=VerifyReport(results=[check]))
+
+    monkeypatch.setattr(loop, "score_once", fake)
+    plan = _verified(tmp_path, _Ways(300.0, 900.0)).plan
+    assert plan is not None and plan.route.length_m > shut
+    options = plan.attempts[0].options
+    assert {each.label for each in options} == {"original", "alternative 1"}
+    assert all(each.difference.startswith("it fails the check") for each in options), options
