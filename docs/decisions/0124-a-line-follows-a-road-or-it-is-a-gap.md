@@ -50,7 +50,8 @@ or one that hops 90 m from street to street, passes both. So the line itself is 
 15 m of it is inside buildings, the plan says how much and where. It is asked of every line a router did
 not draw: a supplied one, an edited one, a refreshed one, and by MCP's `gpx_verify`. Of random lines with
 over 15 m in buildings that pass checks 2 and 3 it finds 54-75% (four of the cities); the rest run beside a street for most of
-their way. No line drawn on the ways is said to, 2 of 32 are with a watch's noise of 4 m (sigma), 10 of 32
+their way. Where a gap is in such a stretch, only the gap is left to check 3. Where there is no map of the ways or of
+the buildings, the plan says that nobody looked. No line drawn on the ways is said to, 2 of 32 are with a watch's noise of 4 m (sigma), 10 of 32
 with 6 m and 28 of 32 with 10 m. Those tracks do go through buildings, and the warning says that the watch may have been off.
 
 It is no failed check: scope 7.9 says what the checks are, and a round would take a recorded track apart
@@ -59,9 +60,11 @@ for its noise. Against the live map some goldens are such lines: `bay-urban`, `k
 
 **The plan keeps where a chosen stretch jumps, and each pass looks whether the line still does**
 (`Plan.loose`, `plan.jumps`). The jump is a straight run between two places. It is still there while the
-line runs along half of it, whatever was edited elsewhere, and its metres are those the line now has. It
-goes when the line no longer does, when the runner replaces that stretch, and when the run is along a
-street: then nothing is jumped, which is also how a straight street mends one.
+line runs along half of it, whatever was edited elsewhere, and its metres are those the line now has. Where
+the line comes by that place more than once, it is the pass nearest to where it last was. `repair` of a
+stored plan takes the jumps over as every edit does. One goes when the line no longer makes it, when the
+runner replaces that stretch, and when the run is along a street: then nothing is jumped, which is also how
+a straight street mends one.
 
 ## What would make us revisit it
 

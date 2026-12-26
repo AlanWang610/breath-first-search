@@ -3,6 +3,7 @@
 Status: **accepted**, 2026-12-25. Amends 0003 (the shade grid), 0005 (skylines are kept), 0067
 and 0070 (what a round costs), 0068 (how a length is found), 0074 and 0075 (where weather is
 asked) and 0089 (a route that leaves its region).
+Amended by [ADR 0126](0126-the-ground-round-a-line-is-proved-to-hold-it.md): the strip is proved to hold the line.
 
 ## Context
 

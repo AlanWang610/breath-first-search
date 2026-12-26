@@ -37,6 +37,26 @@ is held against (ADR 0124), and the line on the picture.
 What buffers one way of the map, or one record of a survey, does not. Of 230,000 ways in Kansas City and
 Boston, buffered at four widths, no way had a point outside.
 
+## What had been missed
+
+Of 146 lines a router drew in six cities, taken there and back, 13 had points outside their own 400 m strip,
+up to a quarter of the line. At 1,200 m, which is where a crew is looked for, it was 45, with up to 98% of
+the line outside. One way none had. Now none has.
+
+Six plans there and back, and the 22 lines of `tests/bench/lines`, scored before and after:
+
+| line | flags | what changed |
+|---|---|---|
+| Kansas City, 13 km | 127 to 152 | `stop_density` 121 to 150, `segment_hostility` 4 to 0; checks 2 and 3 had failed on mapped streets |
+| Bay Area, 16 km | 217 to 223 | two tunnels, a level 3 road and three stretches of stops; checks 2 and 3 as above |
+| Boston, 16 km; Phoenix, 24 km | 306 to 304; 280 to 278 | "no transit at the start" and "at the finish", where there is some |
+| Portland, 21 km; Ozarks, 24 km | none | |
+| bench, `ozarks-highway-out-back` | 36 to 38 | `segment_hostility` 4 to 6; checks 2 and 3 as above |
+| bench, the other 21 | none | |
+
+None of these had a closure or an illegal road on the ground that was missed. Nothing kept that from
+happening. No golden changed.
+
 ## Cost
 
 | line | before | now |
