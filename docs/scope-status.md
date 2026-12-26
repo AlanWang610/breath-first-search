@@ -23,7 +23,9 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
    tries in 180 s where they made 2 to 9, and 4 of 16 end by themselves where 1 did; at 40 to 60 km, 5 of 8 where 2
    did. They end where the old code came to with no clock, after 5 to 6 rounds and not 2 to 3. From an empty cache the
    end takes 110 to 290 s at 80 km and 200 to 330 s at 100, so 180 s is short by up to 150, and at 100 km the
-   200 outside calls can run out first. The budget is the scope's and was left alone (ADR 0129).
+   200 outside calls can run out first. The budget is the scope's and stays the default (ADR 0129). A runner who
+   will wait asks for more, `--minutes 6` and up to 10, and the sheet of a search that was cut short says so: seven
+   plans of 80 to 102 km then all ended by themselves, in 164 to 274 s (ADR 0131).
 3. **8.3, "hazards: hard, any".** Partly. A National Weather Service flood or red-flag Warning in force
    during the run is hard and fails check 12, and the sheet says to pick another day or place. A watch, a level
    crossing, a tunnel, a ford, a cattle grid and a windy bridge are soft by ADR 0011. That is a choice, and it
@@ -186,7 +188,7 @@ refresh the scope sets.
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
 | 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117) |
 | 6.4 Locks and pins | met | FIX, EDIT. Where a lock and a via point cannot both be kept the lock is, and a warning says how far off the point is (ADR 0118) |
-| 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114). Plans of 80 to 100 km try 4 to 13 stretches in that time, where they tried 2 to 9 (ADR 0125, ADR 0129) |
+| 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114). Plans of 80 to 100 km try 4 to 13 stretches in that time, where they tried 2 to 9 (ADR 0125, ADR 0129). `--minutes`, on every surface, gives one plan 1 to 10 minutes and the calls to match, 200 for each 3 (ADR 0131) |
 | 6.4 The ray-cast coarsens before time runs out | met | `test_raycast.py`. No run of 20 to 100 km needed it: shade took 11 to 37 s (ADR 0090). An 80 km plan given 26 s and 16 s cast at reduced and minimal resolution, and the sheet said so (ADR 0125) |
 | 6.4 Snapshot pins | met | SF's manifest: OSM date, feed versions, graph. Adapters: each one asked, by a hash of its code or its catalogue row (nothing wrote them until 26 December) |
 | 6.4 No route names the pair that failed | met | Boston to a harbour island: names the two points and why. No route goes by ferry (ADR 0130) |
@@ -211,7 +213,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 7.2 `crossings` | test | `test_crossings_by_place`: by which side of the road the route is on, so one it also runs along counts. At a signal on a followed stretch only if the sheet, the cue sheet and the course files say which, and it is on that road (ADR 0111) |
 | 7.2 `stop_density` | met | MCP. One stop per junction the runner goes through (ADR 0127) |
 | 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person |
-| 7.2 `cue_sheet` | met | MCP: 47 turns, 41 ambiguous, on the BOS course. A plan with no turns has a warning (ADR 0114) |
+| 7.2 `cue_sheet` | met | MCP: 47 turns, 41 ambiguous, on the BOS course. A plan with no turns has a warning (ADR 0114). At 98 to 102 km in four regions the list has 387 to 525 turns and takes 4 to 8 s. The one that never came was of a line by ferry, which none is now (ADR 0130), and a stored one like it has its turns too (ADR 0131) |
 | 7.3 `pacing_model` | met | MCP |
 | 7.4 `sun_exposure` | met | MCP; footprints, heights and canopy |
 | 7.4 `heat_stress` | met | MCP; WBGT from sun, wind and humidity (ADR 0074) |
@@ -267,7 +269,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 8.1 step 9 verify and go back | met | the loop picks a failing check's stretch (`test_loop.py`); a way round a dangerous crossing (check 8) is weighed like any other (ADR 0097). A gap in a supplied line is asked about itself, each kind of failure has a round, and a gap the runner locked says so; a line with two gaps used to keep one (ADR 0123) |
 | 8.1 step 10 outputs | met | section 9 |
 | 8.2 1.0 to 40%, then up to 2.0; heat to 1.5; not legality | test | `test_arbitrate.py` |
-| 8.2 Settles in 2-3 rounds | **no** | item 2 above: 5 to 6 rounds, and at 80 to 100 km the clock ends 12 of 16 plans before that (ADR 0129) |
+| 8.2 Settles in 2-3 rounds | **no** | item 2 above: 5 to 6 rounds, and at 80 to 100 km the clock ends 12 of 16 plans before that (ADR 0129); with `--minutes 6` it ended none of 7 (ADR 0131) |
 | 8.3 Hostility, dry gap, heat, grade, daylight, time | met | codes seen in BOS, SF and the goldens; floors in `preferences/floors.py` |
 | 8.3 Crossings | met | item 4 above; `test_crossings_by_place.py` |
 | 8.3 Hazards hard | partly | item 3 above |
@@ -301,7 +303,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 
 | Clause | State | Evidence |
 |---|---|---|
-| 10.1 `plan request.yaml` | met | REQ |
+| 10.1 `plan request.yaml` | met | REQ; `minutes` is a key of it too (ADR 0131) |
 | 10.1 `repair route.gpx` | met | FIX |
 | 10.1 `build-region poly.geojson` | met | run to the end on Columbia, Missouri |
 | 10.1 `refresh plan.json` | test | the plan's own day and hour without `--date` and `--start`; `test_refresh.py`, `test_doors.py` |
