@@ -86,6 +86,7 @@ def explicit_warnings(
         *private_ends(results, segments),
         *heat_unread(results, segments),
         *_said_to_be_shut(results),
+        *_dry(results),
         *_old(results),
         *sentences(unverified(results, segments)),
         *_sidewalks(results, segments),
@@ -103,6 +104,9 @@ SHUT_SAID = "This line runs along a road said to be closed"
 
 #: And how the one about heat nobody read does.
 HEAT_SAID = "HEAT WAS NOT CHECKED"
+
+#: How the one about a run too far from water begins.
+WATER_SAID = "A long way without open water:"
 
 #: Stretches closer than this are said as one: a ramp's end between two parts of a motorway.
 _ONE_STRETCH_M = 200.0
@@ -732,6 +736,41 @@ def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
         f"({unknown_m / total_m:.0%}): OpenStreetMap does not say whether those roads have a "
         f"sidewalk. No flag there means unknown, not safe."
     ]
+
+
+def _dry(results: Sequence[ScorerResult]) -> list[str]:
+    """A run further without water than anybody should, with what to carry.
+
+    Six hours of it in the Ozarks was one line among the flags, and `plan` printed none.
+    """
+    from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+
+    for result in results:
+        if result.name != "resupply_schedule":
+            continue
+        gaps = [f for f in result.flags if f.reason_code == "dry_gap_above_hard_floor"]
+        carry = next(
+            (
+                m.values.get("suggested_carry_ml")
+                for m in result.measurements
+                if m.segment_id == ROUTE_SUMMARY_ID
+            ),
+            None,
+        )
+        if not gaps:
+            return []
+        places = [
+            "".join(f"km {a / 1000:.1f} to {b / 1000:.1f}, " for a, b in gap.ground_m)
+            + (gap.detail or "longer than anybody should go")
+            for gap in gaps
+        ]
+        take = (
+            f" Carry about {carry / 1000:.1f} L, or have someone meet you with it."
+            if isinstance(carry, int | float)
+            else ""
+        )
+        return [f"{WATER_SAID} {'; '.join(places)}.{take}"]
+    return []
 
 
 def _lighting(results: Sequence[ScorerResult]) -> list[str]:

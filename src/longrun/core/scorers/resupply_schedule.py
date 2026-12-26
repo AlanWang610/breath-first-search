@@ -367,6 +367,7 @@ def _flag_gaps(
         if gap.minutes <= soft:
             continue
         hard = gap.minutes > hard_limit
+        limit = f", over the hard limit of {hard_limit:.0f}" if hard else f" against {soft:.0f}"
         note = f" (scaled for WBGT {gap.wbgt:.1f} C)" if gap.wbgt and soft < water_max else ""
         result.flags.append(
             Flag(
@@ -377,7 +378,7 @@ def _flag_gaps(
                 severity=min(gap.minutes / max(hard_limit, 1.0), 1.0),
                 reason_code="dry_gap_above_hard_floor" if hard else "dry_gap_above_tolerance",
                 detail=(
-                    f"{gap.minutes:.0f} min without open water against {soft:.0f} min{note}, "
+                    f"{gap.minutes:.0f} min without open water{limit} min{note}, "
                     f"from {gap.start_min:.0f} min in{_sold_on_the_way(gap, food)}"
                 ),
                 ground_m=(_stretch(gap, route, etas),),

@@ -52,7 +52,7 @@ def test_a_hot_afternoon_does_not_shorten_a_cool_mornings_gap() -> None:
     wbgt: list[float | None] = [15.0] * 6 + [30.0] * 4
     flags = _flags([85.0, 170.0, 180.0, 265.0], wbgt)
     assert [f.segment_id for f in flags] == ["s00006"]
-    assert "45 min" in flags[0].detail and "30.0 C" in flags[0].detail
+    assert "over the hard limit of 75 min" in flags[0].detail and "30.0 C" in flags[0].detail
     assert flags[0].kind is FlagKind.HARD
     # All of the dry stretch, from three hours in to the end, and not the segment it starts in:
     # an edit that takes the line past a tap in the middle of it takes the flag off.

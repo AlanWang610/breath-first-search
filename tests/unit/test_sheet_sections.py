@@ -363,6 +363,79 @@ def test_a_closure_nobody_asked_about_again_says_when_it_was_known() -> None:
     assert "bridge out (as of 2026-03-10 07:00, not checked again)." in line
 
 
+def _hostile(segment: Segment, severity: float = 1.0, kind: FlagKind = FlagKind.HARD) -> Flag:
+    return Flag(
+        scorer="segment_hostility",
+        segment_id=segment.id,
+        kind=kind,
+        tier=Tier.SAFETY,
+        severity=severity,
+        reason_code="lts_4",
+    )
+
+
+def test_every_dangerous_road_left_on_a_line_is_named_and_the_longest_first() -> None:
+    """Portland, 100 km: the five named were 700 m together, and 2.4 km of a 45 mph road was on
+    neither sheet (results/180)."""
+    segments = [
+        Segment(
+            id=f"s{i:05d}",
+            index=i,
+            start_idx=i,
+            end_idx=i + 1,
+            cum_start_m=i * 100.0,
+            length_m=100.0,
+        )
+        for i in range(20)
+    ]
+    short = [0, 2, 4, 6, 8, 10]
+    flags = [_hostile(segments[i]) for i in [*short, 14, 15, 16]]
+    flags.append(_hostile(segments[18], 0.4, FlagKind.SOFT))
+    plan = _plan(segments=segments, results=[ScorerResult(name="segment_hostility", flags=flags)])
+    for sheet in (render_markdown(plan), render_html(plan)):
+        listed = sheet.partition("Flagged segments")[2]
+        assert 0 < listed.index("s00014 to s00016") < listed.index("s00000")
+        assert "and 2 more hard: 0.8 km, 1.0 km, and 1 more soft" in listed
+
+
+def test_nobody_is_told_to_look_for_a_way_round_a_want_of_water() -> None:
+    """Eminence, 50 km: "`longrun repair plan.json` goes on from here", of a gap no repair is
+    for, and after one "try 4, 5", which were for a crossing (results/180)."""
+    dry = Flag(
+        scorer="resupply_schedule",
+        segment_id="s00001",
+        kind=FlagKind.HARD,
+        tier=Tier.PHYSIOLOGICAL,
+        severity=1.0,
+        reason_code="dry_gap_above_hard_floor",
+        detail="348 min without open water, over the hard limit of 150 min, from 0 min in",
+        ground_m=((500.0, 2000.0),),
+    )
+    carry = SegmentMeasurement(
+        segment_id="route", values={"max_dry_gap_min": 348.0, "suggested_carry_ml": 3480.0}
+    )
+    result = ScorerResult(name="resupply_schedule", flags=[dry], measurements=[carry])
+    tried = Attempt(
+        round=1,
+        segment_id="s00001",
+        start_m=500.0,
+        end_m=1000.0,
+        scorer="crossings",
+        reason_code="unsignalized_primary_crossing",
+        outcome="rerouted",
+    )
+    warnings = explicit_warnings([result, _surface(*["no"] * 4)], SEGMENTS, CoverageManifest())
+    [said] = warnings
+    assert said.startswith("A long way without open water: km 0.5 to 2.0, 348 min")
+    assert "Carry about 3.5 L" in said
+    sheet = render_markdown(
+        _plan(results=[result], residual_flags=[dry], attempts=[tried], warnings=warnings)
+    )
+    assert "- Longest without open water: 348 min, about 3480 ml to carry" in sheet
+    assert "no way round looked for" not in sheet
+    assert "(try 1, below)" not in sheet
+
+
 # --- what was tried ---------------------------------------------------------
 
 

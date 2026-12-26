@@ -1,7 +1,10 @@
 """The worst of one scorer's flags, those on ground that runs on said as one.
 
 `stop_density` flags every segment of a downtown, and the sheet's five lines for it were the same
-hundred metres five times over: the second busiest place on the line was never on it.
+hundred metres five times over: the second busiest place on the line was never on it. And of five
+that are as bad as each other the longest come first: a Portland run of 100 km named 700 m of a
+dangerous road by its first streets, and not the 2.4 km of it further on (scope 8.2 has it that a
+place counts for its length).
 """
 
 from __future__ import annotations
@@ -10,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from longrun.core.models.geometry import Segment
-from longrun.core.models.measurement import Flag, ScorerResult
+from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 
 
 @dataclass(frozen=True)
@@ -19,6 +22,12 @@ class Stretch:
 
     worst: Flag
     ids: tuple[str, ...]
+    #: Metres of it that are flagged: of the segments, or of the one thing on one.
+    length_m: float = 0.0
+
+    @property
+    def hard(self) -> bool:
+        return self.worst.kind is FlagKind.HARD
 
     @property
     def detail(self) -> str:
@@ -31,8 +40,10 @@ class Stretch:
         return self.ids[0] if len(self.ids) == 1 else f"{self.ids[0]} to {self.ids[-1]}"
 
 
-def worst_stretches(result: ScorerResult, segments: Sequence[Segment], n: int = 5) -> list[Stretch]:
-    """The n worst, in `ScorerResult.worst`'s order.
+def worst_stretches(
+    result: ScorerResult, segments: Sequence[Segment], n: int | None = 5
+) -> list[Stretch]:
+    """The n worst, or all of them: by tier, hard before soft, severity, and then the longest.
 
     A flag about one thing - a crossing, a closure, a note - is never joined to the next one's:
     it says where that thing is, and two of them are two things.
@@ -63,10 +74,23 @@ def worst_stretches(result: ScorerResult, segments: Sequence[Segment], n: int = 
         if (words := (ids, _same(flag), flag.detail)) in listed:
             continue
         listed.add(words)
-        out.append(Stretch(flag, ids))
-        if len(out) == n:
-            break
-    return out
+        joined = len(run) > 1 or beside.get(at.get(flag.segment_id, -1)) is flag
+        length_m = (
+            sum(segments[at[each]].length_m for each in ids)
+            if joined
+            else sum(end - start for start, end in flag.ground_m)
+        )
+        out.append(Stretch(flag, ids, length_m))
+    # Sorted is stable, so what ties on length as well stays in `ScorerResult.worst`'s order.
+    out.sort(
+        key=lambda s: (
+            int(s.worst.tier),
+            -int(s.worst.kind),
+            -round(s.worst.severity, 2),
+            -s.length_m,
+        )
+    )
+    return out[:n]
 
 
 def _of_all(flag: Flag, segment: Segment) -> bool:

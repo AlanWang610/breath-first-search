@@ -630,13 +630,14 @@ def _empty() -> ScorerResult:
 
 
 def _flags_table(plan: Plan) -> str:
-    from longrun.core.export.sheet_md import at_km, flags_from_pace
+    from longrun.core.export.sheet_md import at_km, flags_from_pace, rest_of_them
     from longrun.core.plan.warnings import heat_unread
 
     said = flags_from_pace(plan)
     rows = []
     for result in sorted(plan.results, key=lambda r: r.name):
-        worst = worst_stretches(result, plan.segments, WORST_N)
+        every = worst_stretches(result, plan.segments, None)
+        worst = every[:WORST_N]
         if not worst:
             continue
         rows.append(
@@ -654,6 +655,8 @@ def _flags_table(plan: Plan) -> str:
                 f"<td><code>{_e(flag.reason_code)}</code><br>{_e(stretch.detail)}"
                 f"{_e(old_mark(plan, flag))}{cut}</td></tr>"
             )
+        if (rest := rest_of_them(plan, every)) is not None:
+            rows.append(f'<tr><td colspan="4">{_e(rest)}</td></tr>')
     for doubt in unverified_in(plan):
         first = _e(doubt.segment_ids[0])
         ids = doubt.segment_ids[0] + (

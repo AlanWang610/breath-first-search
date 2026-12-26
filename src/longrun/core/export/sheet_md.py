@@ -67,6 +67,24 @@ def at_km(plan: Plan, stretch: Stretch) -> str:
     return f"{on[0].cum_start_m / 1000:.1f} to {on[-1].cum_end_m / 1000:.1f} km"
 
 
+def rest_of_them(plan: Plan, stretches: Sequence[Stretch]) -> str | None:
+    """What a list of the worst leaves out. Every hard one by its place: what is left on a line is
+    always listed (scope 8.4), and "51 segments" is nothing a runner can find."""
+    rest = stretches[WORST_N:]
+    if not rest:
+        return None
+    hard = sorted((s for s in rest if s.hard), key=lambda s: _starts_at(plan, s))
+    places = list(dict.fromkeys(km for each in hard if (km := at_km(plan, each))))
+    said = [f"{len(hard)} more hard: {', '.join(places) or 'nowhere on this line'}"] if hard else []
+    if soft := len(rest) - len(hard):
+        said.append(f"{soft} more soft")
+    return "and " + ", and ".join(said)
+
+
+def _starts_at(plan: Plan, stretch: Stretch) -> float:
+    return next((s.cum_start_m for s in plan.segments if s.id in stretch.ids), 0.0)
+
+
 def _flag_line(plan: Plan, stretch: Stretch) -> str:
     flag = stretch.worst
     mark = "HARD" if flag.kind is FlagKind.HARD else "soft"
@@ -151,7 +169,13 @@ _BESIDE_M = 60.0
 
 
 def attempts_for(plan: Plan, segment: Segment, flag: Flag) -> list[Attempt]:
-    """What was tried for a flag: on its own ground, or for the same reason right beside it."""
+    """What was tried for a flag: on its own ground, or for the same reason right beside it.
+
+    Nothing ever is for want of water or a late finish: the tries on that ground were for a
+    crossing there.
+    """
+    if flag.scorer in NOT_A_DETOURS_BUSINESS:
+        return []
     start, end = segment.cum_start_m, segment.cum_start_m + segment.length_m
     here = attempts_on(plan, segment)
     return here or [
@@ -253,6 +277,10 @@ def _summary_section(plan: Plan, elevation: ElevationProfile | None) -> list[str
         )
     else:
         out.append("- Projected duration: not computed")
+    water = _summary_of(plan, "resupply_schedule") or {}
+    dry, carry = water.get("max_dry_gap_min"), water.get("suggested_carry_ml")
+    if isinstance(dry, int | float) and isinstance(carry, int | float):
+        out.append(f"- Longest without open water: {dry:.0f} min, about {carry:.0f} ml to carry")
     out.append("")
     return out
 
@@ -455,12 +483,14 @@ def _flags_section(plan: Plan) -> list[str]:
 
     any_flags = False
     for result in sorted(plan.results, key=lambda r: r.name):
-        worst = worst_stretches(result, plan.segments, WORST_N)
+        worst = worst_stretches(result, plan.segments, None)
         if not worst:
             continue
         any_flags = True
         out.append(f"- **{result.name}** ({len(result.flags)} flagged)")
-        out.extend(_flag_line(plan, each) for each in worst)
+        out.extend(_flag_line(plan, each) for each in worst[:WORST_N])
+        if (rest := rest_of_them(plan, worst)) is not None:
+            out.append(f"  - {rest}")
     doubts = unverified_in(plan)
     if doubts:
         out.append(f"- **not verified** ({len(doubts)} stretch(es), neither flagged nor cleared)")
@@ -631,6 +661,7 @@ def _untried(plan: Plan) -> list[str]:
         segments[f.segment_id].cum_start_m
         for f in plan.residual_flags
         if f.kind is FlagKind.HARD
+        and f.scorer not in NOT_A_DETOURS_BUSINESS
         and f.segment_id in segments
         and not attempts_for(plan, segments[f.segment_id], f)
     )

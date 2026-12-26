@@ -97,7 +97,7 @@ the 180 s, which it no longer does (ADR 0090).
 | A sentence becomes a verified route and a sheet | person | `plan --say` with no key says why and stops. `kc-say` replays a recorded reading |
 | A supplied GPX becomes one | met | FIX |
 | The example itself | met | SFSJ kept off the street by name, but 12 of 23 scorers ran. It now takes 138 s with all of them (ADR 0090), and "South El Camino Real" and its kind are avoided too |
-| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). Since Kansas City and Portland were widened (ADR 0122), 42 to 102 km between two places and an 80 km loop in each: ten runs, 125 to 171 s. Boston since 26 December: Hopkinton to Copley Square, to Salem and round by the Blue Hills, 45 to 102 km, and loops of 20, 40, 60, 80 and 100 km that come out at 20, 42, 59, 76 and 97: nine runs, 119 to 174 s but for the 102 km, which took 185 on a busy machine and 179 by itself. At 80 and 100 km between two places there was no time then to improve the first line; since ADR 0125 there are 3 to 7 tries, and 0 to 3 on a busy machine. Most long runs keep a crossing of a busy road with no signal, named on the sheet. |
+| Point-to-point and loops of 20-100 km | met | 18 runs of 20 to 100 km, each under 170 s (ADR 0090). Since Kansas City and Portland were widened (ADR 0122), 42 to 102 km between two places and an 80 km loop in each: ten runs, 125 to 171 s. Boston since 26 December: Hopkinton to Copley Square, to Salem and round by the Blue Hills, 45 to 102 km, and loops of 20, 40, 60, 80 and 100 km that come out at 20, 42, 59, 76 and 97: nine runs, 119 to 174 s but for the 102 km, which took 185 on a busy machine and 179 by itself. At 80 and 100 km between two places there was no time then to improve the first line; since ADR 0125 there is (item 2 has the counts), and `--minutes` gives it longer (ADR 0131). Most long runs keep a crossing of a busy road with no signal, named on the sheet. |
 | Anywhere in the United States | met | the default sources are national. A place in no region is refused, and told `longrun build-region AREA.geojson` |
 
 ## 2. Non-goals
@@ -275,7 +275,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 8.3 Hazards hard | partly | item 3 above |
 | 8.4 By tier, then a weighted sum | test | `test_arbitrate.py` |
 | 8.4 Never silent, one line on the trade | met | "kept original over alternative 1", with the length and the flags it would have cost (new here: it said "within 0.15") |
-| 8.4 What is left is always listed | met | every sheet |
+| 8.4 What is left is always listed | met | both sheets: the five worst of each scorer in full, the longest first where they are as bad as each other, and every other hard one by its kilometre. The soft ones after those are counted, and drawn on the maps |
 
 ## 9. Outputs
 

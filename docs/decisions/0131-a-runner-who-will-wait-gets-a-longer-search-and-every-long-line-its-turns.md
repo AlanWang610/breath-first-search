@@ -91,7 +91,10 @@ would have lost the list of a plan its clock had ended.
 ## Measured
 
 `--minutes 6` from an empty cache, two plans at a time on a machine with a load of 14 to 26. All seven
-ended by themselves. That is not the same as clean: the flags left are those no way round was found for.
+ended by themselves. That is not the same as clean. Some of the flags left had no way round, and some
+were never looked at: a search also ends after five rounds, however long it was given (scope 8.1). The
+sheet lists those under "Hard flags with no way round looked for", and `longrun repair plan.json` goes
+on with them.
 
 | plan | took | tries | calls | turns | hard flags left |
 |---|---|---|---|---|---|
