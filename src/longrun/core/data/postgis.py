@@ -30,6 +30,8 @@ fixture reads them, for the region its route is in (ADR 0090).
 from __future__ import annotations
 
 import os
+from itertools import groupby
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 
 import shapely
@@ -308,7 +310,8 @@ class PostGISLayerStore:
             cur.execute(sql, params)
             rows = cur.fetchall()
 
-        return _to_geodataframe(rows, [*selected, "wkb", *joined], spread=spread)
+        names = [*selected, "wkb", *joined]
+        return _to_geodataframe(_in_one_order(rows, names), names, spread=spread)
 
     def _with_way_inputs(self, sql: str) -> tuple[str, list[str]]:
         """The `ways` query, with the LTS inputs a region build merged beside OSM (M18).
@@ -419,6 +422,22 @@ class PostGISLayerStore:
 
     def set_vintage(self, layer: str, vintage: str) -> None:
         self._vintages[layer] = vintage
+
+
+def _in_one_order(rows: list[Any], names: Sequence[str]) -> list[Any]:
+    """The rows by their way, or else by their shape, whichever order the server found them in.
+
+    It has none of its own: four times the same question of Portland's ways came back in four
+    orders. Whatever a scorer settles by the first of two that are equal, as what to call a road
+    with two carriageways of two names, was another thing on the next run of the same plan.
+    """
+    key = itemgetter(names.index("way_id" if "way_id" in names else "wkb"))
+    out: list[Any] = []
+    for _, same in groupby(sorted(rows, key=key), key):
+        # Two buildings on one outline, or two nodes in one place: by all they say.
+        alike = list(same)
+        out += alike if len(alike) == 1 else sorted(alike, key=repr)
+    return out
 
 
 def _to_geodataframe(rows: list[Any], columns: list[str], *, spread: bool = True) -> GeoDataFrame:
