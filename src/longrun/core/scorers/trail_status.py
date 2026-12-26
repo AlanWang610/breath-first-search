@@ -31,7 +31,13 @@ from longrun.core.geo.unmoved import Span, joined
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.pacing.model import eta_at_distance
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_at, vertices
+from longrun.core.scorers._common import (
+    ROUTE_SUMMARY_ID,
+    RouteFrame,
+    route_frame,
+    segment_at,
+    vertices,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Sequence
@@ -137,7 +143,7 @@ def trail_status(
     found = clock.found
     result.coverage += found.coverage(name)
 
-    frame = RouteFrame(route)
+    frame = route_frame(route, ctx)
     counts: dict[str, dict[str, int]] = {}
 
     for notice in _notices(found.features, frame, scan):

@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from longrun.core.preferences.standing import NOTHING_STANDING, Standing
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Callable
+
     from longrun.core.data.base import Cache, FeatureSource, LayerStore, RasterStore, Timetable
     from longrun.core.data.replay import Tape
     from longrun.core.geo.skylines import SkylineStore
@@ -291,6 +293,29 @@ class Budget:
 
 
 @dataclass
+class WorkedOut:
+    """Answers about one line, by what was asked."""
+
+    route: Any
+    answers: dict[Any, Any] = field(default_factory=dict)
+
+
+def once_a_pass[T](ctx: Any, route: Any, what: Any, work: Callable[[], T]) -> T:
+    """`work()`, or what it gave earlier in this scoring of `route` (ADR 0129).
+
+    For a question several scorers put about one line, whose answer none of them changes.
+    Outside a pass, and of any other line, it is asked each time. What raises is not kept.
+    """
+    held: WorkedOut | None = getattr(ctx, "worked_out", None)
+    if held is None or held.route is not route:
+        return work()
+    if what not in held.answers:
+        held.answers[what] = work()
+    found: T = held.answers[what]
+    return found
+
+
+@dataclass
 class ScorerContext:
     """Everything a scorer may reach for, and nothing else."""
 
@@ -364,6 +389,8 @@ class ScorerContext:
     #: beside the profile (ADR 0071). Read from disk by `runtime.open_context`; empty here,
     #: so a scorer never has to ask whether it was given one.
     standing: Standing = NOTHING_STANDING
+    #: What has been worked out of the line being scored, while it is (`once_a_pass`).
+    worked_out: WorkedOut | None = None
 
     @property
     def from_own_cache(self) -> bool:

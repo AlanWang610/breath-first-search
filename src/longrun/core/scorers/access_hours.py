@@ -88,6 +88,7 @@ from longrun.core.scorers._common import (
     ROUTE_SUMMARY_ID,
     WAYS_LAYER,
     RouteFrame,
+    route_frame,
     segment_at,
     vertices,
     way_tags_in_corridor,
@@ -251,7 +252,7 @@ def _gates(
     found = clock.found
     result.coverage += found.coverage(name)
 
-    frame = RouteFrame(route)
+    frame = route_frame(route, ctx)
     shifts: list[float] = []
 
     for rules in _by_gate(found.features):

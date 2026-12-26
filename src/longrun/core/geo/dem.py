@@ -14,15 +14,17 @@ travel reads as 20%, which would flag a flat street as a wall.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, Field
 
 from longrun.core.models.geometry import Route
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
-    from longrun.core.data.base import RasterStore
+    from longrun.core.data.base import RasterStore, RasterWindow
+    from longrun.core.models.geometry import BBox
 
 #: Below this the profile is noise, not terrain; used for gain/loss accumulation.
 DEFAULT_GAIN_THRESHOLD_M = 3.0
@@ -79,6 +81,13 @@ def sample_elevation(route: Route, rasters: RasterStore, layer: str = "dem") -> 
     """
     from longrun.core.geo.projections import bbox_of
 
+    box = bbox_of(route, pad_deg=0.01)
+    held = _HELD.get(rasters, {}).get(layer)
+    if held is not None and held.box == box:
+        near = held.values(route)
+        if near is not None:
+            return near
+
     # `read_window_meta` rather than `read_window`, which is a wrapper that returns the
     # array and transform and **throws the nodata value away**. That omission made this
     # function contradict its own docstring for four milestones: a windowed read is
@@ -87,30 +96,90 @@ def sample_elevation(route: Route, rasters: RasterStore, layer: str = "dem") -> 
     # route that left its corridor into 1,000,012 m of descent. Found by reading the sheet
     # the M5.5 loop produced on a router-drawn route, which was the first route in this
     # project's history not cut to fit the DEM frozen for it.
-    window = rasters.read_window_meta(layer, bbox_of(route, pad_deg=0.01))
+    window = rasters.read_window_meta(layer, box)
     if window is None:
         return [None] * len(route.points)
+    ground = _Ground(box, window, route)
+    _HELD.setdefault(rasters, {})[layer] = ground
     return _sample_window(route, window.array, window.transform, window.nodata)
+
+
+#: Cells to a side of the squares that are kept of a window, a whole number of them.
+_SQUARE = 64
+
+
+class _Ground:
+    """What a window has near the line it was read for, for the next line in the same box.
+
+    A detour of a hundred kilometres seldom moves the run's box, and reading that box again was
+    a second or more of scoring each way round (ADR 0129). The squares the line is in and those
+    beside them are kept, half a kilometre each of a 10 m model. The box itself is 160 MB.
+    """
+
+    def __init__(self, box: BBox, window: RasterWindow, route: Route) -> None:
+        self.box, self._transform, self._nodata = box, window.transform, window.nodata
+        array = window.array
+        self._band = array[0] if array.ndim == 3 else array
+        self._shape = self._band.shape
+        mine = {
+            (r // _SQUARE + down, c // _SQUARE + right)
+            for r, c in _cells(route, self._transform, self._shape)
+            if r >= 0
+            for down in (-1, 0, 1)
+            for right in (-1, 0, 1)
+        }
+        self._squares = {
+            (down, right): self._band[
+                down * _SQUARE : (down + 1) * _SQUARE, right * _SQUARE : (right + 1) * _SQUARE
+            ].copy()
+            for down, right in mine
+            if down >= 0 and right >= 0
+        }
+        del self._band
+
+    def values(self, route: Route) -> list[float | None] | None:
+        """One value per route point, as the window has them, or `None` where the line has gone
+        where nothing of it was kept."""
+        out: list[float | None] = []
+        for r, c in _cells(route, self._transform, self._shape):
+            if r < 0:
+                out.append(None)
+                continue
+            square = self._squares.get((r // _SQUARE, c // _SQUARE))
+            if square is None:
+                return None
+            out.append(_known(float(square[r % _SQUARE, c % _SQUARE]), self._nodata))
+        return out
+
+
+#: The last window's ground, per raster store - so per plan - and layer.
+_HELD: WeakKeyDictionary[Any, dict[str, _Ground]] = WeakKeyDictionary()
+
+
+def _cells(route: Route, transform: Any, shape: tuple[int, ...]) -> Iterator[tuple[int, int]]:
+    """The row and column each route point is in, or -1 and -1 outside."""
+    inverse = ~transform
+    rows, cols = shape
+    for point in route.points:
+        col, row = inverse @ (point.lon, point.lat)
+        r, c = int(row), int(col)
+        yield (r, c) if 0 <= r < rows and 0 <= c < cols else (-1, -1)
+
+
+def _known(value: float, nodata: float | None) -> float | None:
+    missing = value != value or (nodata is not None and value == nodata)
+    return None if missing else value  # `!=` itself is the NaN check
 
 
 def _sample_window(
     route: Route, array: Any, transform: Any, nodata: float | None = None
 ) -> list[float | None]:
     """Read one value per route point, `None` where the raster has nothing to say."""
-    inverse = ~transform
-    out: list[float | None] = []
-    rows, cols = array.shape[-2], array.shape[-1]
     band = array[0] if array.ndim == 3 else array
-    for point in route.points:
-        col, row = inverse @ (point.lon, point.lat)
-        r, c = int(row), int(col)
-        if 0 <= r < rows and 0 <= c < cols:
-            value = float(band[r, c])
-            missing = value != value or (nodata is not None and value == nodata)
-            out.append(None if missing else value)  # `!=` itself is the NaN check
-        else:
-            out.append(None)
-    return out
+    return [
+        None if r < 0 else _known(float(band[r, c]), nodata)
+        for r, c in _cells(route, transform, band.shape)
+    ]
 
 
 def spikes(

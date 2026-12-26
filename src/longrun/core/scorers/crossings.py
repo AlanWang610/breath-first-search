@@ -70,6 +70,7 @@ from longrun.core.scorers._common import (
     WAYS_LAYER,
     RouteFrame,
     frame_tags_by_way,
+    route_frame,
     segment_at,
     tagged_rows,
 )
@@ -201,8 +202,10 @@ def _signals(route: Route, ctx: ScorerContext, frame: RouteFrame) -> list[_Signa
     except LayerNotFound:
         return None
     found: list[_Signal] = []
-    for tags, geometry in tagged_rows(points):
-        if not is_signalized(tags) or geometry is None or geometry.is_empty:
+    if len(points) == 0:
+        return found
+    for tags, geometry in tagged_rows(points[frame.goes_near(points.geometry, SIGNAL_RADIUS_M)]):
+        if not is_signalized(tags):
             continue
         here = LatLon(lat=geometry.y, lon=geometry.x)
         found += [
@@ -499,11 +502,11 @@ def crossings(
     except LayerNotFound:
         return unavailable(name, "no ways layer: crossings not established")
 
-    route_frame = RouteFrame(route)
+    along = route_frame(route, ctx)
     near = _near(frame, route)
-    lines = route_frame.local(near.geometry.values)
+    lines = along.local(near.geometry.values)
     keys = way_keys(near)
-    on_way = _ways_run_along(route, segments, route_frame, lines, keys)
+    on_way = _ways_run_along(route, segments, along, lines, keys)
     run_along = set(on_way)
     by_way = frame_tags_by_way(near[[key in run_along for key in keys]])
     classes = frame_tags(near, only=("highway",))
@@ -511,14 +514,14 @@ def crossings(
     road_keys = [keys[i] for i in roads]
     road_tags = [tags for tags, _ in tagged_rows(near.iloc[roads])]
     met = meetings(
-        route_frame,
+        along,
         [
             Way(lines[i], keys[i], tags.get("name"))
             for i, tags in zip(roads, road_tags, strict=True)
         ],
         on_way,
     )
-    signals = _signals(route, ctx, route_frame)
+    signals = _signals(route, ctx, along)
     ground = [(lines[i], tags) for i, tags in zip(roads, road_tags, strict=True)]
 
     counts: dict[str, int] = {s.id: 0 for s in segments}
@@ -536,7 +539,7 @@ def crossings(
             road_tags,
             _tags_there(meeting, segment, road_keys, by_way),
             floor_kph,
-            _no_node_there(meeting, route_frame, lines, roads),
+            _no_node_there(meeting, along, lines, roads),
         )
         for meeting, segment in here
         if segment is not None
@@ -574,7 +577,7 @@ def crossings(
                     f"{crossing.cum_m / 1000:.2f} km{crossing.speed}"
                 ),
                 ground_m=tuple(
-                    joined([g for m in crossing.meetings for g in route_frame.passes_at(m.x, m.y)])
+                    joined([g for m in crossing.meetings for g in along.passes_at(m.x, m.y)])
                 ),
             )
         )

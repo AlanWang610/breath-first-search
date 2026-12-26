@@ -19,9 +19,11 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 1. **Nothing that needs a model has been run live**: reading a sentence (`plan --say`, 8.1 step 1), the
    trade-off sentence (8.4), tier-4 extraction and search (7.10), the imagery check (8.1 step 8), free chat
    (10.2). There is no API key. Each says so and falls back.
-2. **8.2, "converges in 2-3 rounds".** Not so at length. Runs of 50 to 100 km make 1 to 10 tries in
-   180 s, and most are ended by the clock (ADR 0090, ADR 0125). On a machine with twice the work it has cores
-   for they make 0 to 7, and all are.
+2. **8.2, "converges in 2-3 rounds".** Not so at length, and nearer than it was. Plans of 80 to 100 km make 4 to 13
+   tries in 180 s where they made 2 to 9, and 4 of 16 end by themselves where 1 did; at 40 to 60 km, 5 of 8 where 2
+   did. They end where the old code came to with no clock, after 5 to 6 rounds and not 2 to 3. From an empty cache the
+   end takes 110 to 290 s at 80 km and 200 to 330 s at 100, so 180 s is short by up to 150, and at 100 km the
+   200 outside calls can run out first. The budget is the scope's and was left alone (ADR 0129).
 3. **8.3, "hazards: hard, any".** Partly. A National Weather Service flood or red-flag Warning in force
    during the run is hard and fails check 12, and the sheet says to pick another day or place. A watch, a level
    crossing, a tunnel, a ford, a cattle grid and a windy bridge are soft by ADR 0011. That is a choice, and it
@@ -184,7 +186,7 @@ refresh the scope sets.
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
 | 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117) |
 | 6.4 Locks and pins | met | FIX, EDIT. Where a lock and a via point cannot both be kept the lock is, and a warning says how far off the point is (ADR 0118) |
-| 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114). Plans of 80 to 100 km get 2 to 6 rounds in that time, where they got none to 5 (ADR 0125) |
+| 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114). Plans of 80 to 100 km try 4 to 13 stretches in that time, where they tried 2 to 9 (ADR 0125, ADR 0129) |
 | 6.4 The ray-cast coarsens before time runs out | met | `test_raycast.py`. No run of 20 to 100 km needed it: shade took 11 to 37 s (ADR 0090). An 80 km plan given 26 s and 16 s cast at reduced and minimal resolution, and the sheet said so (ADR 0125) |
 | 6.4 Snapshot pins | met | SF's manifest: OSM date, feed versions, graph. Adapters: each one asked, by a hash of its code or its catalogue row (nothing wrote them until 26 December) |
 | 6.4 No route names the pair that failed | met | Boston to a harbour island: names the two points and why. No route goes by ferry (ADR 0130) |
@@ -265,7 +267,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 8.1 step 9 verify and go back | met | the loop picks a failing check's stretch (`test_loop.py`); a way round a dangerous crossing (check 8) is weighed like any other (ADR 0097). A gap in a supplied line is asked about itself, each kind of failure has a round, and a gap the runner locked says so; a line with two gaps used to keep one (ADR 0123) |
 | 8.1 step 10 outputs | met | section 9 |
 | 8.2 1.0 to 40%, then up to 2.0; heat to 1.5; not legality | test | `test_arbitrate.py` |
-| 8.2 Settles in 2-3 rounds | **no** | item 2 above |
+| 8.2 Settles in 2-3 rounds | **no** | item 2 above: 5 to 6 rounds, and at 80 to 100 km the clock ends 12 of 16 plans before that (ADR 0129) |
 | 8.3 Hostility, dry gap, heat, grade, daylight, time | met | codes seen in BOS, SF and the goldens; floors in `preferences/floors.py` |
 | 8.3 Crossings | met | item 4 above; `test_crossings_by_place.py` |
 | 8.3 Hazards hard | partly | item 3 above |

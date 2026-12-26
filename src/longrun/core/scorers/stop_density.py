@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.segments import corridor
+from longrun.core.models.context import once_a_pass
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import (
     Flag,
@@ -44,6 +45,7 @@ from longrun.core.scorers._common import (
     ROUTE_SUMMARY_ID,
     SAME_NODE_M,
     RouteFrame,
+    route_frame,
     segment_at,
     tagged_rows,
 )
@@ -113,12 +115,21 @@ class _Node:
 def stops_on_route(
     route: Route, segments: Sequence[Segment], ctx: ScorerContext, frame: RouteFrame
 ) -> list[tuple[float, str]]:
-    """`(cum_dist_m, "signal" | "gate")` for every time the runner comes to a stop, in order."""
+    """`(cum_dist_m, "signal" | "gate")` for every time the runner comes to a stop, in order.
+
+    The pacing asks, and then `stop_density` of the same line."""
+    asked = ("stops", id(segments))
+    return [*once_a_pass(ctx, route, asked, lambda: _stops(route, segments, ctx, frame))]
+
+
+def _stops(
+    route: Route, segments: Sequence[Segment], ctx: ScorerContext, frame: RouteFrame
+) -> list[tuple[float, str]]:
     points = ctx.layers.points_in_corridor(corridor(route), list(STOP_KINDS), layer=NODES_LAYER)
     near: list[_Node] = []
-    for tags, geometry in tagged_rows(points):
-        if geometry is None or geometry.is_empty:
-            continue
+    if len(points) == 0:
+        return []
+    for tags, geometry in tagged_rows(points[frame.goes_near(points.geometry, ON_ROUTE_M)]):
         if is_signalized(tags):
             kind = "signal"
         elif is_gate(tags):
@@ -265,7 +276,7 @@ def stop_density(
     etas: list[datetime] | None = None,
 ) -> ScorerResult:
     """Junctions with a signal, and gates, per km, flagged against `stops_tolerance` (scope 7.2)."""
-    frame = RouteFrame(route)
+    frame = route_frame(route, ctx)
     try:
         stops = stops_on_route(route, segments, ctx, frame)
     except LayerNotFound:

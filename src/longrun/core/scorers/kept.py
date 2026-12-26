@@ -404,6 +404,28 @@ def nothing_kept(
     return all(held.of(flag) is None for flag in _met_now(old_flags, etas))
 
 
+def nothing_to_keep(was: ScorerResult, now: ScorerResult, *, unmoved: bool) -> bool:
+    """`nothing_kept`, where that is so wherever the old flags now are: everybody who raised one
+    has answered again, and there is no ground this pass has no reading of. Finding the ground
+    of each on the new line is what a detour's comparison spent its time on (ADR 0129). No is
+    "ask `nothing_kept`"."""
+    if went_silent(was, now, unmoved=unmoved):
+        return False
+    if not scored(was):
+        return True
+    if not scored(now) or now.unread_m:
+        return False
+    key = READING.get(now.name)
+    if key is not None and any(key in m.values and m.values[key] is None for m in now.measurements):
+        return False
+    answered = heard(now)
+    if any(not _spoke(name, answered) for flag in now.flags for name in flag.sources):
+        return False
+    return all(
+        flag.sources and all(_spoke(name, answered) for name in flag.sources) for flag in was.flags
+    )
+
+
 def _left_behind(was: ScorerResult, now: ScorerResult) -> set[str]:
     """Who answered only for places the line has left, so is not asked and never will be.
 

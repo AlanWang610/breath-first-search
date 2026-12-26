@@ -40,7 +40,13 @@ from longrun.core.pacing.model import eta_at_distance
 from longrun.core.scorers._alongside import along
 from longrun.core.scorers._closed_road import Roads
 from longrun.core.scorers._closure_said import Teller
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, segment_at, vertices
+from longrun.core.scorers._common import (
+    ROUTE_SUMMARY_ID,
+    RouteFrame,
+    route_frame,
+    segment_at,
+    vertices,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable, Sequence
@@ -246,7 +252,7 @@ def closures(
     found: FeatureSet = clock.found
     result.coverage += found.coverage(name)
 
-    frame = RouteFrame(route)
+    frame = route_frame(route, ctx)
     teller = Teller(route, frame, ctx)
     roads = Roads(route, frame, segments, ctx)
     counts: dict[str, dict[str, int]] = {}

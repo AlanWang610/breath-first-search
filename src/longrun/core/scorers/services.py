@@ -47,11 +47,18 @@ from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.jurisdictions import UNNAMED_PARK
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.geo.segments import DEFAULT_CORRIDOR_BUFFER_M, corridor
+from longrun.core.models.context import once_a_pass
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
 from longrun.core.models.waypoint import PlanWaypoint, WaypointKind
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID, RouteFrame, frame_tags, tagged_rows
+from longrun.core.scorers._common import (
+    ROUTE_SUMMARY_ID,
+    RouteFrame,
+    frame_tags,
+    route_frame,
+    tagged_rows,
+)
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import NODES_LAYER
 
@@ -236,7 +243,18 @@ def find_services(
     OSM's copy is the one kept: it may carry opening hours, which Overture's cannot, and
     somebody has stood in front of it.
     """
-    frame = frame or RouteFrame(route)
+    asked = ("services", buffer_m, tuple(categories))
+    line = frame or route_frame(route, ctx)
+    return [*once_a_pass(ctx, route, asked, lambda: _find(route, ctx, buffer_m, categories, line))]
+
+
+def _find(
+    route: Route,
+    ctx: ScorerContext,
+    buffer_m: float,
+    categories: Sequence[WaypointKind],
+    frame: RouteFrame,
+) -> list[Service]:
     around, kinds = corridor(route, buffer_m=buffer_m), all_kinds(categories)
     found = _located(
         ctx.layers.points_in_corridor(around, kinds), frame, buffer_m, categories, "amenities"
@@ -300,7 +318,7 @@ def _facilities(
     buffer_m: float,
     categories: Collection[WaypointKind],
 ) -> list[Service]:
-    out: list[Service] = []
+    out: list[tuple[WaypointKind, float, float, dict[str, Any]]] = []
     for feature in listed.found.features if listed is not None else ():
         if feature.geometry.get("type") != "Point":
             continue
@@ -313,30 +331,31 @@ def _facilities(
         if category is None or category not in categories:
             continue
         lon, lat = (float(v) for v in feature.geometry["coordinates"][:2])
-        out.extend(_passed(category, lon, lat, frame, buffer_m, tags, FACILITY_KIND))
-    return out
+        out.append((category, lon, lat, tags))
+    return _passed(out, frame, buffer_m, FACILITY_KIND)
 
 
 def _passed(
-    category: WaypointKind,
-    lon: float,
-    lat: float,
+    asked: Sequence[tuple[WaypointKind, float, float, dict[str, Any]]],
     frame: RouteFrame,
     buffer_m: float,
-    tags: dict[str, Any],
     layer: str,
 ) -> list[Service]:
-    """One place, once for each time the route comes by it.
+    """Each place, once for each time the route comes by it.
 
     Every pass, because a shop shut at kilometre 10 may be open at kilometre 70 and a tap
     beside an out-and-back is met twice (ADR 0090). Urgent care is asked how near it is and
     not when it is met, so a clinic is one clinic.
     """
-    if category in RESUPPLY_CATEGORIES:
-        near = frame.passes(lon, lat, buffer_m)
-    else:
-        near = [at for at in (frame.locate(lon, lat),) if at[1] <= buffer_m]
-    return [Service(category, lat, lon, cum_m, offset_m, tags, layer) for cum_m, offset_m in near]
+    lons, lats = [lon for _, lon, _, _ in asked], [lat for _, _, lat, _ in asked]
+    out: list[Service] = []
+    for (category, lon, lat, tags), near in zip(
+        asked, frame.all_passes(lons, lats, buffer_m), strict=True
+    ):
+        if category not in RESUPPLY_CATEGORIES:
+            near = [at for at in (frame.locate(lon, lat),) if at[1] <= buffer_m]
+        out += [Service(category, lat, lon, cum_m, off_m, tags, layer) for cum_m, off_m in near]
+    return out
 
 
 def _located(
@@ -346,16 +365,16 @@ def _located(
     categories: Collection[WaypointKind],
     layer: str,
 ) -> list[Service]:
-    out: list[Service] = []
-    for tags, geometry in tagged_rows(points):
-        if geometry is None or geometry.is_empty:
-            continue
+    if len(points) == 0:
+        return []
+    out: list[tuple[WaypointKind, float, float, dict[str, Any]]] = []
+    for tags, geometry in tagged_rows(points[frame.goes_near(points.geometry, buffer_m)]):
         category = category_of(tags)
         if category is None or category not in categories:
             continue
         # `geometry.y` is the latitude and `.x` the longitude: the layers are WGS84.
-        out.extend(_passed(category, geometry.x, geometry.y, frame, buffer_m, tags, layer))
-    return out
+        out.append((category, geometry.x, geometry.y, tags))
+    return _passed(out, frame, buffer_m, layer)
 
 
 #: No two places this far apart in latitude alone are one, whatever they are called.
@@ -471,7 +490,7 @@ def services_along(
     """
     wanted = tuple(c for c in SERVICE_CATEGORIES if types is None or c in types)
     resupply = tuple(c for c in wanted if c in RESUPPLY_CATEGORIES)
-    frame = RouteFrame(route)
+    frame = route_frame(route, ctx)
     try:
         found = find_services(route, ctx, buffer_m=buffer_m, categories=resupply, frame=frame)
     except LayerNotFound:

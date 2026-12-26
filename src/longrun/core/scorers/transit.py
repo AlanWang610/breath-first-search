@@ -150,6 +150,8 @@ def nearest_stop(frame: Any, lat: float, lon: float, route: Route) -> tuple[dict
     Distances go through the route's local metric CRS, never degrees — scope's units rule,
     and at this latitude a degree of longitude is 79% of a degree of latitude.
     """
+    import numpy as np
+    import shapely
     from shapely.geometry import Point
 
     from longrun.core.geo.projections import local_crs, transformer_to
@@ -160,17 +162,16 @@ def nearest_stop(frame: Any, lat: float, lon: float, route: Route) -> tuple[dict
     to_local = transformer_to(local_crs(route))
     here = Point(*to_local.transform(lon, lat))
 
-    best: tuple[int, float] | None = None
-    for index, geometry in enumerate(frame.geometry):
-        if geometry is None or geometry.is_empty:
-            continue
-        there = Point(*to_local.transform(geometry.x, geometry.y))
-        distance = here.distance(there)
-        if best is None or distance < best[1]:
-            best = (index, distance)
-    if best is None:
+    shapes = np.asarray(frame.geometry, dtype=object)
+    some = np.flatnonzero(~(shapely.is_missing(shapes) | shapely.is_empty(shapes)))
+    if not some.size:
         return None
-    return dict(frame.iloc[best[0]].drop(labels=[frame.geometry.name])), best[1]
+    there = to_local.transform(shapely.get_x(shapes[some]), shapely.get_y(shapes[some]))
+    away = shapely.distance(shapely.points(*there), here)
+    # The first of those as near, as the layer has them.
+    best = int(np.argmin(away))
+    row = frame.iloc[int(some[best])].drop(labels=[frame.geometry.name])
+    return dict(row), float(away[best])
 
 
 def departure_board(

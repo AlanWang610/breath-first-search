@@ -21,13 +21,14 @@ import shapely
 
 from longrun.core.data import file_store, postgis, timetable
 from longrun.core.data.cache import SqliteCache
-from longrun.core.data.file_store import FileLayerStore, FileRasterStore
+from longrun.core.data.file_store import FileLayerStore, FileRasterStore, LayerNotFound
 from longrun.core.data.forecast import ForecastSite, HourlyPoint, RouteForecast, SiteForecast
 from longrun.core.data.postgis import PostGISLayerStore
 from longrun.core.data.timetable import SliceFeed, SliceStop, TimetableSlice
 from longrun.core.geo import dsm, solar
-from longrun.core.geo.segments import segment_route
-from longrun.core.models.context import Budget, FrozenClock, ScorerContext
+from longrun.core.geo.projections import local_crs
+from longrun.core.geo.segments import corridor_polygon, segment_route
+from longrun.core.models.context import Budget, FrozenClock, ScorerContext, WorkedOut, once_a_pass
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.features import Feature
 from longrun.core.models.geometry import BBox, LatLon, Route, RoutePoint
@@ -107,6 +108,47 @@ def test_a_place_is_measured_against_the_edges_near_it_alone(
     assert np.mean(edges) < len(route.points) / 4
 
 
+def test_many_places_are_passed_as_each_of_them_is() -> None:
+    route = _winding()
+    frame = RouteFrame(route)
+    rng = random.Random(2)
+    lons = [p.lon + rng.uniform(-0.004, 0.004) for p in route.points[::3]] + [LON + 1.0]
+    lats = [p.lat + rng.uniform(-0.004, 0.004) for p in route.points[::3]] + [LAT]
+    for reach in (15.0, 400.0):
+        each = [_measured_whole(frame, *at, reach) for at in zip(lons, lats, strict=True)]
+        assert frame.all_passes(lons, lats, reach) == each
+        assert each[-1] == [] and any(len(one) > 1 for one in each)
+    assert frame.all_passes([], [], 15.0) == []
+
+
+def test_a_place_gone_by_once_needs_no_circle_drawn_round_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    route = _winding()
+    frame = RouteFrame(route)
+    rng = random.Random(3)
+    drawn: list[Any] = []
+    beside = frame._beside
+    monkeypatch.setattr(frame, "_beside", lambda *a: (drawn.append(a), beside(*a))[1])
+    several = 0
+    for point in route.points[::2]:
+        lon, lat = (at + rng.uniform(-0.0004, 0.0004) for at in (point.lon, point.lat))
+        for reach in (15.0, 40.0):
+            place = shapely.Point(*frame._to_local.transform(lon, lat))
+            at = frame._edges_within(place, reach)
+            marks = shapely.line_locate_point(frame._edges[at], place, normalized=True)
+            away = shapely.distance(frame._edges[at], place)
+            near = list(zip(away.tolist(), frame._cum_on(at, marks).tolist(), strict=True))
+            each = [
+                [one for one in near if a - 0.1 <= one[1] <= b + 0.1]
+                for a, b in beside(place, reach * 1.02)
+            ]
+            expected = [min(found)[1] for found in each if found]
+            assert frame.going_by(lon, lat, reach) == expected
+            several += len(expected) > 1
+    assert several > 10 and 0 < len(drawn) < len(route.points) - 100
+
+
 def test_a_closure_out_of_reach_is_not_measured_corner_by_corner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -171,6 +213,50 @@ def test_the_nearest_stops_are_the_sorted_ones_and_a_tie_keeps_the_layers_order(
     ]
     assert away.tolist() == pytest.approx(each, abs=1e-6)
     assert found == sorted(range(60), key=lambda n: (away[n], n))[:size]
+
+
+def test_stops_a_timetable_cannot_speak_for_are_passed_over_once() -> None:
+    """A run before the city's calendar begins comes past every stop of it at every segment."""
+    line = RouteFrame(_winding(40))
+    n = 300
+    rng = random.Random(6)
+    frame = gpd.GeoDataFrame(
+        {"stop_key": [f"k{i}" for i in range(n)]},
+        geometry=[
+            shapely.Point(LON + rng.uniform(-0.05, 0.05), LAT + rng.uniform(-0.05, 0.05))
+            for _ in range(n)
+        ],
+        crs="EPSG:4326",
+    )
+    at = datetime(2026, 8, 1, 9)
+    # One stop in a hundred has a departure; of the others nothing is known, or nothing leaves.
+    boards = {
+        f"k{i}": timetable.StopTimes([at + timedelta(hours=1)])
+        if i % 100 == 7
+        else timetable.StopTimes([], unread={} if i % 9 == 0 else {at.date(): f"why {i}"})
+        for i in range(n)
+    }
+
+    class Counted(bailouts._Stops):
+        asked = 0
+
+        def _served(self, *a: Any) -> Any:
+            self.asked += 1
+            return super()._served(*a)
+
+    class LongWay(Counted):
+        def _ask(self, *a: Any) -> None:
+            super()._ask(*a)
+            self._mute.clear()
+
+    wheres, reached = list(line.xy[::2]), [at] * len(line.xy[::2])
+    wheres = [shapely.Point(*each) if not hasattr(each, "x") else each for each in wheres]
+    asking = lambda keys: {key: boards[key] for key in keys}  # noqa: E731
+    short, long = (kind(frame, line._to_local) for kind in (Counted, LongWay))
+    assert short.nearest_served(wheres, reached, asking) == long.nearest_served(
+        wheres, reached, asking
+    )
+    assert short.asked * 10 < long.asked
 
 
 def _timetable() -> TimetableSlice:
@@ -680,3 +766,219 @@ def test_an_old_answer_is_carried_over_only_when_some_of_it_might_stand(
     assert carried == (["closures"] if opened else [])
     monkeypatch.setattr(registry, "nothing_kept", lambda *_a, **_k: False)
     assert short.model_dump() == scored().model_dump()
+
+
+# --- what a pass asks of its line (ADR 0129) ----------------------------------------------
+
+
+def test_what_a_line_does_not_go_near_is_left_out_and_nothing_it_does() -> None:
+    line, rng = RouteFrame(_winding(200, seed=9)), random.Random(5)
+    lat, lon = zip(*[(p.lat, p.lon) for p in _winding(200, seed=9).points], strict=True)
+    places = [
+        shapely.Point(
+            rng.uniform(min(lon) - 0.02, max(lon) + 0.02),
+            rng.uniform(min(lat) - 0.02, max(lat) + 0.02),
+        )
+        for _ in range(600)
+    ]
+    for within in (15.0, 30.0, 400.0):
+        near = line.goes_near([*places, None, shapely.Point()], within)
+        met = [bool(line.passes(p.x, p.y, within)) for p in places]
+        gone_by = [bool(line.going_by(p.x, p.y, within)) for p in places]
+        assert not near[-2:].any(), "a row with no place is near nothing"
+        assert not any(m and not n for m, n in zip(met, near, strict=False))
+        assert not any(g and not n for g, n in zip(gone_by, near, strict=False))
+        assert any(met) and near.sum() < len(places)
+
+
+def test_a_line_is_asked_a_thing_once_a_pass_and_no_other_line_is_answered_for_it() -> None:
+    ctx = ScorerContext(
+        layers=FileLayerStore(Path("nowhere")),
+        rasters=FileRasterStore(Path("nowhere")),
+        cache=SqliteCache(offline=True),
+        clock=FrozenClock(datetime(2026, 8, 10)),
+        coverage=CoverageManifest(),
+        profile=PreferenceProfile(),
+    )
+    one, other = _winding(20), _winding(20)
+    asked: list[int] = []
+
+    def work() -> int:
+        asked.append(len(asked))
+        return asked[-1]
+
+    assert [once_a_pass(ctx, one, "q", work) for _ in range(2)] == [0, 1], "no pass is on"
+    ctx.worked_out = WorkedOut(one)
+    assert [once_a_pass(ctx, one, "q", work) for _ in range(3)] == [2, 2, 2]
+    assert once_a_pass(ctx, one, "another", work) == 3
+    assert once_a_pass(ctx, other, "q", work) == 4, "as like it as it is, it is not that line"
+
+
+class _Hills:
+    """A raster store with one model in it, that counts its readings."""
+
+    def __init__(self, box: BBox) -> None:
+        from rasterio.transform import from_origin
+
+        rng = np.random.default_rng(3)
+        self.array = rng.uniform(200, 300, (3000, 3000)).astype("float32")
+        self.array[::7, ::5] = -9999.0
+        self.at = from_origin(box.min_lon - 0.05, box.max_lat + 0.05, 1 / 10800, 1 / 10800)
+        self.read = 0
+
+    def read_window_meta(self, layer: str, bbox: BBox) -> Any:
+        from longrun.core.data.base import RasterWindow
+
+        self.read += 1
+        return RasterWindow(
+            array=self.array, transform=self.at, crs=None, nodata=-9999.0, res_m=10.0
+        )
+
+
+def test_the_heights_of_a_way_round_come_from_the_ground_already_read() -> None:
+    from longrun.core.geo import dem
+    from longrun.core.geo.projections import bbox_of
+
+    line = _winding(300, seed=8)
+    box = bbox_of(line)
+    inner = [
+        i
+        for i, p in enumerate(line.points)
+        if box.min_lat + 2e-4 < p.lat < box.max_lat - 2e-4
+        and box.min_lon + 2e-4 < p.lon < box.max_lon - 2e-4
+    ][100:120]
+    moved = [
+        p.model_copy(update={"lat": p.lat + 1e-4, "lon": p.lon - 1e-4}) if i in inner else p
+        for i, p in enumerate(line.points)
+    ]
+    way = Route(id="way", points=moved)
+    assert bbox_of(way) == box
+    hills = _Hills(box)
+    first, second = (dem.sample_elevation(each, hills) for each in (line, way))
+    assert hills.read == 1
+    assert (first, second) == tuple(
+        dem.sample_elevation(each, _Hills(box))
+        for each in (line, way)  # type: ignore[arg-type]
+    )
+    assert None in first and first != second
+
+    far = Route(id="far", points=[p.model_copy(update={"lat": p.lat + 0.03}) for p in line.points])
+    assert dem.sample_elevation(far, hills) == dem.sample_elevation(far, _Hills(box))
+    assert hills.read == 2, "another box is another reading"
+
+
+def test_a_car_park_is_as_far_from_a_road_as_the_nearest_of_them_all() -> None:
+    from longrun.core.scorers import crew_points
+
+    rng, route = random.Random(12), _winding(60, seed=3)
+    line = RouteFrame(route)
+
+    def somewhere() -> tuple[float, float]:
+        return LON + rng.uniform(-0.012, 0.012), LAT + rng.uniform(-0.012, 0.012)
+
+    ways = gpd.GeoDataFrame(
+        {"highway": [rng.choice(["residential", "footway"]) for _ in range(120)]},
+        geometry=[
+            shapely.LineString([(x, y), (x + rng.uniform(0, 0.002), y + rng.uniform(0, 0.002))])
+            for x, y in (somewhere() for _ in range(120))
+        ],
+        crs="EPSG:4326",
+    )
+
+    class Layers:
+        def ways_in_corridor(self, corridor: Any) -> Any:
+            return ways
+
+    class Ctx:
+        layers = Layers()
+
+    places = [shapely.Point(*somewhere()) for _ in range(80)]
+    found = crew_points._drivable(route, Ctx(), line, places)  # type: ignore[arg-type]
+    assert found is not None
+    roads = [line.local(g) for g in ways.geometry[ways.highway == "residential"]]
+    for place, away in zip(places, found, strict=True):
+        nearest = min(line.local(place).distance(road) for road in roads)
+        if nearest <= crew_points.ROAD_REACH_M:
+            assert away == pytest.approx(nearest, abs=1e-6)
+        else:
+            assert away > crew_points.ROAD_REACH_M
+    ways["highway"] = "footway"
+    assert crew_points._drivable(route, Ctx(), line, places) is None  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_the_way_out_is_the_one_all_the_roads_have_and_few_are_read(seed: int) -> None:
+    """As if the widest strip had been read for every segment, as it was for one with none."""
+    rng = random.Random(seed)
+    points = [
+        RoutePoint(lat=LAT, lon=LON + i * 200 / 86_400, cum_dist_m=200.0 * i) for i in range(200)
+    ]
+    route = Route(id="straight", points=points)
+    line = RouteFrame(route)
+    crs = local_crs(route)
+    # Streets thick at one end of the line, a few beside the middle, and none by the other end.
+    starts = [(rng.uniform(0, 12), rng.uniform(-0.5, 0.5)) for _ in range(60)]
+    starts += [(rng.uniform(12, 25), rng.uniform(-7, 7)) for _ in range(12)]
+    at = [(LON + 1000 * x / 86_400, LAT + 1000 * y / 111_195) for x, y in starts]
+    ways = gpd.GeoDataFrame(
+        {
+            "way_id": range(len(at)),
+            "highway": [rng.choice(("residential", "service", "motorway", "path")) for _ in at],
+            "name": [f"way {i}" for i in range(len(at))],
+        },
+        geometry=[shapely.LineString([(x, y), (x + 0.001, y + 0.001)]) for x, y in at],
+        crs="EPSG:4326",
+    )
+    read: list[float] = []
+
+    class Layers:
+        def ways_in_corridor(self, corridor: Any) -> Any:
+            strip = corridor_polygon(corridor)
+            read.append(strip.area)
+            return ways[ways.intersects(strip)]
+
+    class Ctx:
+        layers = Layers()
+
+    places = list(range(200))
+    middles = [shapely.Point(*xy) for xy in line.xy]
+    ok, found = bailouts._ways_out(route, Ctx(), crs, places, middles)  # type: ignore[arg-type]
+    asked, read[:] = list(read), []
+    expected = [bailouts._WayOut()] * len(places)
+    assert ok and bailouts._look(
+        route,
+        Ctx(),  # type: ignore[arg-type]
+        crs,
+        bailouts.SEARCH_BUFFER_M,
+        places,
+        middles,
+        expected,
+    )
+
+    def said(one: Any) -> Any:
+        best = one.pickup
+        return one.road_m, best and (best.distance_m, best.plausibility, best.label)
+
+    assert [said(one) for one in found] == [said(one) for one in expected]
+    assert max(one.pickup.distance_m for one in found if one.pickup) > bailouts.SEARCH_BUFFER_M
+    assert min(one.pickup.distance_m for one in found if one.pickup) < 400
+    assert len(asked) > 2
+
+
+def test_ways_that_are_lost_midway_are_not_said_to_have_been_read() -> None:
+    route = _winding(50)
+    answers = [gpd.GeoDataFrame({"highway": []}, geometry=[], crs="EPSG:4326")]
+
+    class Layers:
+        def ways_in_corridor(self, corridor: Any) -> Any:
+            if not answers:
+                raise LayerNotFound("the database stopped answering")
+            return answers.pop()
+
+    class Ctx:
+        layers = Layers()
+
+    middles = [shapely.Point(*xy) for xy in RouteFrame(route).xy]
+    places = list(range(len(middles)))
+    ok, found = bailouts._ways_out(route, Ctx(), local_crs(route), places, middles)  # type: ignore[arg-type]
+    assert not ok and set(found) == {bailouts._WayOut()}

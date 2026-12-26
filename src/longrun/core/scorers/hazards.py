@@ -49,6 +49,7 @@ from longrun.core.scorers._common import (
     ROUTE_SUMMARY_ID,
     WAYS_LAYER,
     RouteFrame,
+    route_frame,
     segment_at,
     segment_tags,
     tagged_rows,
@@ -299,7 +300,7 @@ def hazards(
 ) -> ScorerResult:
     """Rail, water, tunnels, bridges, cattle grids, snow and NWS alerts (scope 7.6)."""
     result = ScorerResult(name=name)
-    frame = RouteFrame(route)
+    frame = route_frame(route, ctx)
     line = wgs84_line(route)
     counts: dict[str, dict[str, int]] = {s.id: {} for s in segments}
     lowered: set[str] = set()

@@ -91,7 +91,13 @@ from longrun.core.plan.lengths import (
     shut_ground,
     worth_m,
 )
-from longrun.core.plan.pipeline import build_plan, filled_along_roads, record_spend, score_once
+from longrun.core.plan.pipeline import (
+    build_plan,
+    filled_along_roads,
+    record_spend,
+    score_late,
+    score_once,
+)
 from longrun.core.plan.refresh import standing as stands_on
 from longrun.core.plan.refresh import still_failing
 from longrun.core.plan.scratchpad import Scratchpad
@@ -106,6 +112,7 @@ from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_d
 from longrun.core.routing.hills import CheckedHills
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.scorers.evidence import unanswered
+from longrun.core.scorers.registry import LATE
 from longrun.core.verify.checks import MAX_MISS_M, gap_indices
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -180,6 +187,9 @@ THROUGH_M = MAX_MISS_M
 #: Seconds of the plan's clock that no detour may use: the cue sheet, the checks, the files,
 #: and the second or two a busy machine takes to start (ADR 0090).
 WRITE_UP_S = 15.0
+
+#: How many times as long a way takes that is scored in full as one left for its safety.
+CUT_SHARE = 2.0
 
 #: What a metre of hard-flagged road is worth in metres of way round it, once the run is past
 #: the length it may be: one. As a priority, half, because a router that is to pay one metre
@@ -435,6 +445,10 @@ def plan_route(
     # Once now, so the rounds fix what is wrong at the hour the run will happen, and once
     # more before the last round, where scope 8.1 step 7 puts it: the line has moved since.
     settle_start()
+    if request.start_window is None:
+        # In a window the sweep is what the start is chosen by, and so a part of every pass.
+        took = {call.tool: call.elapsed_s for call in manifest.tool_calls}
+        search.put_off(ctx.budget, sum(took.get(name, 0.0) for name in LATE))
     settled = False
     while True:
         stretch = None if pad.round >= max_rounds else _next_stretch(pad, search)
@@ -457,7 +471,6 @@ def plan_route(
             search.joined.append(tried[0])
         winner = None
         if proposals:
-            began = ctx.budget.elapsed_s
             winner, scored = _arbitrate(
                 pad,
                 search,
@@ -471,7 +484,6 @@ def plan_route(
                 stretch=stretch,
                 sites=sites,
             )
-            search.saw_pass((ctx.budget.elapsed_s - began) / len(proposals))
         elif search.spent is None or search.off_target:
             assert pad.route is not None
             dropped, aside = _off_target_ways(pad, search, stretch, after=0)
@@ -506,6 +518,9 @@ def plan_route(
     if (why := search.spent or search.out_of_time) is not None:
         ctx.budget.note(stopped_improving(pad.attempts, why))
     request = pad.request
+    if scored.waiting:
+        scored = score_late(scored, ctx, manifest)
+        _adopt(pad, scored)
     scored = _checked_against_the_first_line(scored, first_line, first_locks, request.locked)
 
     observations = _spot_check(pad, ctx, sites, manifest)
@@ -592,6 +607,9 @@ class _Search:
     #: on the same ground is offered them again.
     refused: list[Route] = field(default_factory=list)
     timed: bool = False
+    #: What the scorers take that are asked of the line that is kept and of no way round, once
+    #: they are put off. Nought while every way is asked everything.
+    later_s: float = 0.0
     tried: list[_Tried] = field(default_factory=list)
     #: Of those, the pieces that were asked about joined.
     joined: list[_Tried] = field(default_factory=list)
@@ -618,6 +636,16 @@ class _Search:
         self.pass_s = max(self.pass_s, seconds) if self.timed else seconds
         self.timed = True
 
+    def saw_cut(self, seconds: float) -> None:
+        """What a way left for its safety took, until one scored in full says what that takes.
+
+        The estimate from the first pass is the dearest thing there is to go by: three plans of
+        80 to 100 km whose first ways were all left stopped with 30 to 40 s in hand. A pass that
+        does not fit after all is set aside, and those seconds had no other use.
+        """
+        if not self.timed:
+            self.pass_s = min(self.pass_s, CUT_SHARE * seconds)
+
     def missed(self, stretch: _Stretch, *, scored_any: bool) -> None:
         self.tries += 1
         self.shut_tries += not stretch.runnable
@@ -641,6 +669,16 @@ class _Search:
             return True
         return self.tries >= MAX_TRIES or sum(self.misses.values()) >= MAX_MISSES
 
+    def is_short(self, budget: Budget) -> bool:
+        """Whether the clock may end the search before `MAX_TRIES` do. A way that is out for its
+        safety is then not scored further (ADR 0129); with time to spare the sheet has it all."""
+        return budget.decided("short", self._passes_left(budget) < MAX_TRIES)
+
+    def put_off(self, budget: Budget, seconds: float) -> None:
+        """Leave the `LATE` scorers for the end, where that saves what there is too little of."""
+        if not self.later_s and self.is_short(budget):
+            self.later_s = max(seconds, 0.1)
+
     def time_for(self, budget: Budget, passes: int) -> bool:
         """Whether that many more passes fit beside the write-up."""
         return self.passes_left(budget) >= passes
@@ -655,7 +693,7 @@ class _Search:
         # estimate before that errs high by about as much, and a detour that runs out is set
         # aside (`_score_in_time`), so trying the first one loses nothing.
         spare = 1.3 if self.timed else 1.0
-        return int(max(0.0, budget.time_left_s - WRITE_UP_S) / (spare * self.pass_s))
+        return int(max(0.0, budget.time_left_s - WRITE_UP_S - self.later_s) / (spare * self.pass_s))
 
 
 # --- the steps ---------------------------------------------------------------
@@ -1594,8 +1632,16 @@ def _arbitrate(
     weighed = {"original": field[0]}
     aside: dict[str, Aside] = {}
     before = _failed_checks(scored)
+    #: What each way scored in full took. One left for its safety says nothing of the next.
+    took: list[float] = []
+    enough = (
+        _out_for_safety(pad, field[0], before, runnable=stretch.runnable)
+        if search.is_short(ctx.budget)
+        else None
+    )
     for index, candidate in enumerate(candidates):
         label = f"alternative {index + 1}"
+        began = ctx.budget.elapsed_s
         pass_result = _score_in_time(
             candidate,
             pad,
@@ -1606,7 +1652,13 @@ def _arbitrate(
             manifest=manifest,
             standing=scored,
             original=pad.route,
+            enough=enough,
+            later_s=search.later_s,
         )
+        if pass_result is None or not pass_result.cut:
+            took.append(ctx.budget.elapsed_s - began)
+        else:
+            search.saw_cut(ctx.budget.elapsed_s - began)
         # Scope 7.9: a line that fails a check this one passes is not an improvement.
         if pass_result is None:
             continue
@@ -1617,6 +1669,10 @@ def _arbitrate(
             label, pass_result.results, pass_result.segments, pass_result.route.length_m
         ).model_copy(update={"drawn": line_digest(pass_result.route)})
         weighed[label] = entry
+        if pass_result.cut:
+            scoredby[label] = pass_result
+            field.append(entry)
+            continue
         better = gains(entry, field[0], distance)
         # And one that a scorer got no answer for only *looks* clean.
         silent, doubts = _silent(scored, pass_result, opens=opens)
@@ -1635,6 +1691,9 @@ def _arbitrate(
             continue
         scoredby[label] = pass_result
         field.append(entry)
+
+    if took:
+        search.saw_pass(sum(took) / len(took))
 
     doubted: dict[str, list[str]] = {}
     known = [scoredby[e.label] for e in field[1:] if e.label in gaining]
@@ -1754,6 +1813,8 @@ def _score_in_time(
     standing: ScoredRoute,
     original: Route | None,
     otherwise: str = "the last detour tried was set aside: the plan ran out before it was scored",
+    enough: Callable[[ScoredRoute], bool] | None = None,
+    later_s: float = 0.0,
 ) -> ScoredRoute | None:
     """One more scoring - a detour's, or this line's at another hour - or `None` when time or
     calls ran out before it was finished. `otherwise` is then what the sheet says.
@@ -1763,10 +1824,11 @@ def _score_in_time(
     is about the attempt, so the sheet does not claim the kept line went unscored.
 
     `original` is what lets check 10 mean anything for a detour: a candidate is a proposal to
-    move the line, and a lock says which parts of it may not move.
+    move the line, and a lock says which parts of it may not move. `enough` is `score_once`'s.
+    With `later_s` the `LATE` scorers wait for the line that is kept, and that is kept for them.
     """
     noted = len(manifest.degradation)
-    ctx.budget.reserve_s = WRITE_UP_S
+    ctx.budget.reserve_s = WRITE_UP_S + later_s
     try:
         scored = score_once(
             candidate,
@@ -1779,7 +1841,11 @@ def _score_in_time(
             **stands_on(standing),
             # The untouched stretches keep the heights the last pass gave them.
             elevations=None if router is not None else _heights(candidate, ctx),
+            enough=enough,
+            stand_ins={r.name: r for r in standing.results if later_s and r.name in LATE},
         )
+        if enough is not None and scored.cut:
+            return scored
         spent = ctx.budget.decided(
             "spent", ctx.budget.time_left_s <= 0 or not ctx.budget.api_calls_left
         )
@@ -1807,6 +1873,36 @@ def _newly_failed(made: ScoredRoute, before: frozenset[int], *, weighed: bool) -
     """
     new = _failed_checks(made) - before
     return new if weighed else new - {CROSSINGS_CHECK}
+
+
+def _out_for_safety(
+    pad: Scratchpad,
+    standing: Candidate,
+    before: frozenset[int],
+    *,
+    runnable: bool,
+    by_flags: bool = True,
+) -> Callable[[ScoredRoute], bool]:
+    """Whether a way is refused whatever the scorers that have not looked at it yet would say
+    (ADR 0129). Asked of `score_once` when the safety scorers and the checks have been.
+
+    It fails a check that rules it out; or it has a hard safety flag more than the whole of the
+    standing line. The scorers to come can only add to those, and they are the first thing
+    compared (scope 8.4), so nothing else has a say. `by_flags` is whether flags decide here: a
+    line nobody can follow is mended whatever its flags. A way off shut ground is always scored
+    in full, because for some of those they do not.
+    """
+
+    def enough(made: ScoredRoute) -> bool:
+        if _opens(pad, made):
+            return False
+        if _newly_failed(made, before, weighed=runnable):
+            return True
+        entry = score_candidate("", made.results, made.segments, made.route.length_m)
+        safety = int(Tier.SAFETY)
+        return by_flags and entry.tiers[safety].hard_count > standing.tiers[safety].hard_count
+
+    return enough
 
 
 def _less_known(span: tuple[float, float], silent: Iterable[str]) -> str:
@@ -1949,6 +2045,15 @@ def _verify_rounds(
             aside=aside,
             weighed=compared,
         )
+        enough = None
+        if search.is_short(ctx.budget):
+            enough = _out_for_safety(
+                pad,
+                standing,
+                _failed_checks(scored),
+                runnable=stretch.runnable,
+                by_flags=stretch.runnable,
+            )
         fit: list[_Fit] = []
         taken: tuple[str, _Proposal, ScoredRoute] | None = None
         doubts: list[str] = []
@@ -1966,6 +2071,8 @@ def _verify_rounds(
                 manifest=pad.manifest,
                 standing=scored,
                 original=pad.route,
+                enough=enough,
+                later_s=search.later_s,
             )
             if tried is None:
                 continue
@@ -1981,7 +2088,7 @@ def _verify_rounds(
             mended = stretch.runnable or opens or _mends(check, stretch, scored, tried)
             if not mended:
                 mending[label] = "check"
-            if _newly_failed(tried, failed, weighed=weighed) or not mended:
+            if tried.cut or not mended or _newly_failed(tried, failed, weighed=weighed):
                 passed.append((label, tried.route, tried.results))
                 continue
             # Nobody can follow a line across a gap, so it is closed whatever a timetable has to
