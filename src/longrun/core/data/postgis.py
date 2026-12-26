@@ -120,6 +120,10 @@ LAYER_SOURCES = {"buildings": "overture_buildings", "places": "overture_places"}
 #: Schemas whose rows are joined to a layer's own as it is read (`_with_way_inputs`).
 JOINED_SCHEMAS = {"ways": ("hpms", "speed_survey")}
 
+#: Layers loaded by the whole state. Two regions in one state read the same rows, so a load by
+#: either is a load for both: Kansas City and the Ozarks share Missouri's places.
+WHOLE_STATE_LAYERS = frozenset({"boundaries", "cell_coverage"})
+
 #: Column holding OSM tags as `jsonb`, expanded into flat columns on read. Absent on
 #: layers that have no tags (PAD-US units, TIGER boundaries), which is not an error.
 
@@ -469,10 +473,17 @@ class PostGISLayerStore:
         with self._conn.cursor() as cur:
             cur.execute(
                 "SELECT source, region, vintage, extract(epoch FROM loaded_at), xmin::text "
-                "FROM meta.layer_vintage WHERE region IN (%s, '') AND "
+                "FROM meta.layer_vintage WHERE (region IN (%s, '') OR %s) AND "
                 "((layer_schema = %s AND (%s::text IS NULL OR source = %s)) "
                 "OR layer_schema = ANY(%s)) ORDER BY source, region",
-                (self._region or "", schema, only, only, list(JOINED_SCHEMAS.get(layer, ()))),
+                (
+                    self._region or "",
+                    layer in WHOLE_STATE_LAYERS,
+                    schema,
+                    only,
+                    only,
+                    list(JOINED_SCHEMAS.get(layer, ())),
+                ),
             )
             found: dict[str, list[Any]] = {}
             for source, *load in cur.fetchall():

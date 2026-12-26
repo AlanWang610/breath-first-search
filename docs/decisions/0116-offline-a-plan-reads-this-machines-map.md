@@ -133,7 +133,13 @@ ways. A timetable is the feeds of the region's stops, each with its own load. A 
 layer file is known by its size and the time it was written, since terrain is too large to read.
 
 What this refuses and need not: the same data loaded twice, and a database restored from a dump.
-What it does not see: a load of another region whose ground overlaps this one. None of the six do.
+Boundaries and cell coverage are loaded by the whole state, and Kansas City and the Ozarks both read
+Missouri's. A load of them by any region therefore counts for every region. That refuses more than it
+must, and they are loaded about once a year. The boundaries of all levels and states are now committed
+at once, with their row: they were committed one by one, so a load that failed on its last download
+had changed names on the sheet and no row said so.
+What it does not see: a load of another region whose OSM box, parks or streams overlap this one's. The
+boxes of the six do not.
 A database that went away during one of the two plans, and not the other, is refused too.
 
 **What a service says of its own sending is no part of its answer**: how long Open-Meteo took, the

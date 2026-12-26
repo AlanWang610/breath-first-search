@@ -786,6 +786,13 @@ def load_extract(
             "vintage = EXCLUDED.vintage, source_url = EXCLUDED.source_url, loaded_at = now()",
             (schema, "openstreetmap", region, vintage, source_url),
         )
+        if truncate:
+            # Every region's rows went, so each of them has another map now (ADR 0116).
+            cursor.execute(
+                "UPDATE meta.layer_vintage SET vintage = vintage "
+                "WHERE layer_schema = %s AND source = 'openstreetmap' AND region <> %s",
+                (schema, region),
+            )
     connection.commit()
 
     report.elapsed_s = time.perf_counter() - started
