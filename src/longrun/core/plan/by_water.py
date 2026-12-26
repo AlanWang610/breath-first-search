@@ -53,6 +53,10 @@ if TYPE_CHECKING:  # pragma: no cover
 #: up to three kilometres, and nobody goes further out of their way for a drink.
 REACH_M = 1000.0
 
+#: How much of a gap may be left in one piece by a stop that takes no flag off and only makes them
+#: milder. A toilet 1.5 km into 39 in the Ozarks cost three passes to find that out (ADR 0137).
+LEFT_WHOLE = 0.75
+
 #: Metres by the streets for each metre in a straight line, to tell how long the trip takes
 #: before anything is drawn. Nine taps in Phoenix were 1.0 to 2.6 (ADR 0137).
 BY_STREET = 1.5
@@ -175,8 +179,9 @@ def _worth_trying(flag: Flag, pad: Scratchpad, ctx: ScorerContext) -> list[Stop]
         return []
     wbgt = hottest(pad.results, pad.segments, etas, start_min, end_min)
     limits = limits_of(category, ctx, wbgt)
-    now = _weight([end_min - start_min], limits)
-    metres_a_minute = (end_m - start_m) / (end_min - start_min)
+    gap = end_min - start_min
+    hard_now, flags_now, severity_now = _weight([gap], limits)
+    metres_a_minute = (end_m - start_m) / gap
     held = [(lock.start_m, lock.end_m) for lock in pad.locked]
     closed = [drawn_ground(area) for area in pad.request.avoid_polygons]
 
@@ -187,17 +192,20 @@ def _worth_trying(flag: Flag, pad: Scratchpad, ctx: ScorerContext) -> list[Stop]
         for at_m, off_m in _leaves_at(place, route, held, start_m, end_m):
             walk = off_m * BY_STREET / metres_a_minute
             parts = [minutes(at_m) - start_min + walk, end_min - minutes(at_m) + walk]
-            hard, severity = _weight(parts, limits)
-            if hard < now[0] or (hard == now[0] and severity < now[1] - TOO_SMALL_TO_SAY):
+            hard, flags, severity = _weight(parts, limits)
+            fewer = hard < hard_now or (hard == hard_now and flags < flags_now)
+            milder = hard == hard_now and severity < severity_now - TOO_SMALL_TO_SAY
+            if fewer or (milder and max(parts) <= LEFT_WHOLE * gap):
                 ranked.append((max(parts) + 2 * walk, Stop(flag, place, at_m, off_m)))
     ranked.sort(key=lambda each: (each[0], each[1].at_m, each[1].place.lat, each[1].place.lon))
     return [stop for _, stop in ranked]
 
 
-def _weight(gaps: Iterable[float], limits: Limits) -> tuple[int, float]:
-    """The hard flags these gaps would have, and how severe all of them are together."""
+def _weight(gaps: Iterable[float], limits: Limits) -> tuple[int, int, float]:
+    """The hard flags these gaps would have, how many in all, and how severe together."""
     said = [each for gap in gaps if (each := judged(gap, limits)) is not None]
-    return sum(kind is FlagKind.HARD for kind, _ in said), sum(severity for _, severity in said)
+    hard = sum(kind is FlagKind.HARD for kind, _ in said)
+    return hard, len(said), sum(severity for _, severity in said)
 
 
 def _leaves_at(

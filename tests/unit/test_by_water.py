@@ -180,6 +180,14 @@ def test_water_at_the_very_end_of_a_gap_is_not_worth_a_try(tmp_path: Path) -> No
     assert _Straight.asked == [] and [a.outcome for a in plan.attempts] == ["no_stop"]
 
 
+def test_a_toilet_that_leaves_the_gap_nearly_whole_is_not_worth_a_try(tmp_path: Path) -> None:
+    """One 1.5 km into 39 in the Ozarks made the gap 3 minutes milder on paper, and took a pass."""
+    taps = [("drinking_water", m, 0.0, None) for m in range(2_000, LONG_M, 2_000)]
+    _places(tmp_path, *taps, ("toilets", 2_000, 250, None))
+    plan, _ = _repair(tmp_path, "--set", "toilet_gap_max_min=80")
+    assert _Straight.asked == [] and [a.outcome for a in plan.attempts] == ["no_stop"]
+
+
 def test_a_locked_stretch_is_not_left_for_water(tmp_path: Path) -> None:
     _places(tmp_path, ("drinking_water", 13_000, 300, None))
     plan, _ = _repair(tmp_path, "--lock", "9000-17000")
