@@ -234,6 +234,7 @@ turn at the place, so the way to it and the way from it are both tried.
 
 * **Less than 30 m of that is a crossing.** A run over a staggered crossroads is on the shut street for as
   long as the stagger, and gets across. A closure shorter than that is on the line when half of it is.
+  (Changed: see the next addendum.)
 * **Past the end of a closure is not along it.** One that begins where the run ends, or where it turns off,
   was "along" it, and a tier-1 feed would have failed a line that is on none of it.
 * **An area is run along inside it**, except for a strip crossed from side to side, which is how a city draws
@@ -242,3 +243,56 @@ turn at the place, so the way to it and the way from it are both tried.
   then. It was wherever the two came nearest, which could be the far end.
 
 A closure given as one point is as it was: placed, and never along the line.
+
+## Addendum, 2026-12-26: a crossing is not a closed street, and neither is a freeway's ramp
+
+The rule of the addendum before this finds the runs along closed streets: 175 of 249 router lines drawn end
+to end over live full closures, where the old one found 97. It also closed streets that a runner only crosses.
+Over the same closures, 155 of 2,545 router lines across one were called along when run there and back, and
+not when run once. In Phoenix one of them, under a closed freeway's bridge, was sent over a motorway link
+posted at 45 mph.
+
+**Each stretch is judged by itself.** The 30 m were added up over the whole run, so two crossings of 20 m were
+"along". Stretches up to 6 m apart are one, because a trace shakes. At 8 m the two halves of a street corner
+were joined, and two lines over it were called along. Of the 155, 24 are left on the lines alone: most end on
+the closed street and turn round there, and the rest are 30 m or just over it on the way back. All 175 stay.
+
+**A closure shorter than 38 m is on the line when four fifths of it is run**, and not half. Half of a 40 m block
+is what a crossing with a 12 m stagger does.
+
+**A closed motorway or ramp closes nothing to a runner on another way**, nor does a trunk road that people may
+not walk on. Nobody runs on those, so their closure is no news of a bridge over them, a street under them or a
+footway beside a ramp's mouth. It stays `closure_nearby`, with its dates. The same holds for any road where the
+way run on goes over or under it: one of the two is on a bridge or in a tunnel, the other is not at its level,
+and their lines cross on the map.
+
+* **The map says which road it is, not the record's words** (`_closed_road.py`): of the ways that go the
+  closure's way within 20 m of its line, the nearest, and any within 5 m of being as near. The run has to be
+  apart from all of them.
+* **At a ramp's mouth the street goes the same way for some tens of metres**, and it could be either. There the
+  closure is on what it is plainly on nearest along its own line, up to 100 m each way, if the two sides agree.
+* **What cannot be told counts, as before**: no map, a way run on that is not known, no way under the line, a
+  street and a ramp side by side all along. So does a run on the motorway or a ramp itself, and a closure drawn
+  as an area.
+* **A path or sidewalk beside a closed ordinary street is still closed.** So is a bridge's own sidewalk where the
+  map does not say that it is on the bridge, and a footbridge over a creek beside the street. A record that says
+  the footway is shut is taken at its word, whatever road it is beside.
+
+With the map, 148 of the 249 lines are along a closure. The other 27 are on streets and paths beside closed ramps
+or a freeway: North McDonnell Road beside a ramp of US 101, the frontage road of the 202 in Phoenix. No line
+along an ordinary street was lost.
+
+**The place that is named is where the run is on the street while it is shut.** The first way along it can be
+before it shuts, and that was the kilometre given. A closure that begins and ends while the runner is on one
+long stretch is found as well: only the two ends of a stretch were looked at.
+
+### A closure given as one point stays as it is
+
+A road said to be shut and given as one coordinate is `closure_nearby` and check 6 passes over it. The street's
+name was looked at as a way to do better, and it would not. In force inside the six regions there were 7 such
+records of 36 full closures on 25 December, and 1 of 31 for 28 December, all of them California's. No full closure
+given as a point has a name in the snapshot (103 of Caltrans, 37 of Arizona, 17 of Kansas), and Caltrans's text names
+the route: the one on a street that can be run is called `I-80 ... Surface Street`, 1 m from Appian Way, and a match
+by name would miss it. Six of the seven are on a motorway, a ramp or a footway. Worth another look if the work-zone
+adapters fill in `name` from the feed's `road_names`. One given as its two ends is measured along the straight line
+between them; of twelve or thirteen in force, one is longer than 200 m.
