@@ -93,8 +93,9 @@ joined (ADR 0097); dangerous road never was. Now pieces that are up to 500 m apa
 been tried and before anything that is not a hard flag about safety. They are also when the scorer has had its
 three misses, because three pieces with a useless way each are three misses. 500 m is twice as far as a way
 round may begin from what it is for; at 200 m, the figure for closed ground, this one is not found. The line
-then has no hard place left, for 313 m more: 12.7 km, from two places and 1036 m. A dangerous crossing is not
-joined to another. The two are not left by one way round for being near.
+then has no hard place left, for 313 m more: 12.7 km, from two places and 1036 m. (ADR 0128 now chooses
+another way earlier on this line, and 50 m of a trunk road stay.) A dangerous crossing is not joined to
+another. The two are not left by one way round for being near.
 
 ## What it costs
 

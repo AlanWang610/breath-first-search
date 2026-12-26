@@ -18,36 +18,66 @@ the start a longer way loses by it.
 
 ## Decision
 
-**A way is better only where something measured on it is.** It still has to come out ahead by the
-tiers. The first tier that tells the two lines apart decides, and in that tier a scorer has to have
-a flag fewer or a milder one, or there has to be less ground under a hard flag. A tier in which
-nobody tells them apart decides nothing. "Tells apart" is what the sheet has words for: a flag, or
-0.005 of severity.
+**A way is taken for something measured on it, never for coming out ahead alone.** One of three
+things (`gains`, in `arbitrate.py`):
 
-**Ground under hard flags counts by the metre, and is said.** A flag is one, be it about 200 m of a
-dangerous road or 34. On 80 km out of Kansas City a way 1.2 km longer took 165 m of such road off
-the run under the same number of flags. It is taken as before, and "What was tried" now says it:
-"+165 m of hard-flagged ground" for the line it left. The web map says it too, of that line: it had
-only the flags, and "scores the same". From 50 m, which is what the loop already calls the same
-(`ALIKE_M`).
+1. *It scores better, and a scorer says so.* The first tier that tells the two lines apart decides,
+   and in that tier the way has a flag fewer or a milder one, or less ground under a hard flag. A
+   tier in which nobody tells them apart decides nothing. "Tells apart" is what the sheet has words
+   for: a flag, or 0.005 of severity.
+2. *It spares dangerous road, for no more metres than that road is long.* This is the reverse of the
+   drift: near the start a longer way makes every flag after it weigh more, and it loses. Two runs in
+   the Ozarks kept 219 m of hard-flagged highway for that, where the way round added 99 m. So where
+   the flags of the deciding tier are the same, the metres under its hard ones decide, whatever the
+   tiers below it say.
+3. *Its length is better, and nothing is against it.* With a distance asked for, the better length is
+   the nearer to it; without one, the shorter, down to the first line drawn less the tolerance.
+   Against it is a flag more or a worse one in any tier, more ground under hard flags, or a scorer
+   that answered for one line alone. A runner's own line is not moved for its length, unless it is
+   off the distance they asked for.
 
-**Less dangerous road is worth as many metres as it is long.** The reverse of the drift: near the
-start a longer way makes every flag after it weigh more, and it loses. Two runs in the Ozarks kept
-219 m of hard-flagged highway for that, where the way round added 99 m. So where the flags of a tier
-are the same, a way with less ground under its hard ones is taken when it adds no more metres than
-it takes off, whatever the tiers below it say.
+Lengths, and metres of dangerous road, within 50 m of each other are the same (`ALIKE_M`, which the
+loop already used for that).
 
-**What nobody tells apart is chosen by its length.** A way more than 50 m shorter (`TRIFLE_M`) is
-taken, while the run stays as long as it was asked to be: the target distance and its tolerance, or
-the first line drawn less that tolerance. A runner's own line is not moved for it, because nothing
-is wrong there.
+**A run at its distance stays there.** Until now a shorter way was taken as long as the run stayed
+inside the tolerance, so a run exactly at its distance was moved off it for nothing.
 
-**A run that is off the distance asked for is still brought nearer to it.** Metres in that direction
-are something gained, and such a way is taken when it comes out ahead or when nobody tells the two
-apart.
+**Of several ways that gain, the best is the same one whatever order the router gave them in.** They
+were ranked by weight, so the drift chose between them: of two that no scorer told apart, one
+119 m longer was taken. "Not told apart" does not carry over from one pair to the next, so they are
+not compared pair by pair down a list (`best_of`). Tier by tier, those go out that
 
-**The same rule wherever two lines are compared:** in the rounds, in the round after check 8 fails,
-and where `longrun alternatives` marks a line as the better one.
+- have a hard flag more than the fewest;
+- have another way beside them that is better by every scorer that tells the two apart;
+- are told apart from the lightest;
+- run on dangerous road that another spares for no more metres than it is long.
+
+The best length of what is left wins. Three ways can each beat the next in a ring, the first by its
+road and the others by their lengths. Dangerous road is asked about before length, so that settles
+it.
+
+**Ground under hard flags is said.** A flag is one, be it about 200 m of a dangerous road or 34. On
+80 km out of Kansas City a way 1.2 km longer took 165 m of such road off the run under the same
+number of flags. "What was tried" says "+165 m of hard-flagged ground" for the line it left, and so
+do the close calls, the web map and `longrun alternatives`. The metres are those of the tier that
+decided, they come first, and they are said whenever that tier's count of hard flags did not move.
+Tiers are not added together: 300 m of highway less and 280 m of hot road more are not 20 m less.
+
+**A line that was left always has a reason beside it.** Where its scores give none, the entry says
+what did: "the same flags, and longer", "the same flags, and further from the distance asked for",
+"it fails the check this was for", or "what you said after earlier runs settled it".
+
+**A flag that only changed its place is no reason.** The same hard flag near the start weighs less
+than near the finish, so scope 8.2 prefers the first line. Between two ways round one stretch that is
+a matter of some hundred metres, and it cannot be told from the drift. Neither is taken for it.
+
+**The rounds and the round after check 8 fails use the same two functions.** After check 8 the first
+way that was better used to be taken; now all are scored and the best one is. A line that cannot be
+followed (a gap, shut ground) is still mended by the first way that mends it, whatever its scores.
+
+**`longrun alternatives` uses the first two of the three.** It marks a line as the better one for its
+scores or for the dangerous road it spares. It does not for its length alone: the runner asked to
+see other lines, both lengths are printed, and "scores better" would not be true.
 
 What was not taken is an attempt like any other: "kept the line; no alternative scored better", with
 the way and its metres.
@@ -87,6 +117,34 @@ km: ADR 0097's table is of the two together.
 The golden `kc-long-loop` had taken a way 31 m longer with no scorer telling it apart, in its second
 round. That round now looks at the next stretch. On the merged branch the same request is rerouted
 once, so the golden asks for a kilometre more, where it is rerouted in both rounds (its README).
+
+### The choice among several ways, and by length
+
+The same six plans, a Kansas City point to point and the 21 lines, with the rule as it was before
+"the best is the same one" and "a run at its distance stays there", and after. Without a clock. Four
+of the six plans and 17 of the 21 lines are the same line.
+
+| | length, km, old / new | what else moved |
+|---|---|---|
+| Kansas City point to point | 41.57 / 41.42 | nothing |
+| Kansas City loop | 81.61 / 81.92 | 1 soft crossing and 1 hostile road less, 2 hazards more |
+| Portland, 100 km | 101.41 / 101.41 | 7 stops less |
+| `kcmetro-leawood-midtown` | 12.66 / 12.45 | 15 stops less, 50 m of dangerous road more |
+| `kcmetro-north-out-back` | 18.75 / 18.21 | 2 soft crossings and 3 hazards less, 6 soft hostile roads more; 8.6 km run back where it was 3.7 |
+| `phoenix-camelback` | 11.46 / 11.48 | 15 stops less, 9 soft closures more |
+| `phoenix-tempe-out-back` | 14.90 / 14.90 | 124 m less dangerous road |
+
+Two of these are not better.
+
+*The Kansas City loop takes the 261 m of the first paragraph again.* It was asked to be 76 to 84 km,
+which is kept as 80 and 5%. The first line is 76.25, so the way is nearer to 80 with nothing against
+it. A round goes to it, and later rounds add 5.4 km for dangerous road and take the run past 80.
+What is mended is the same.
+
+*Leawood keeps 50 m of a trunk road.* Of two ways with the same dangerous road the first round used
+to take the longer, which has 6 stops more. The one it takes now joins the line 2.5 m inside that
+road's segment. Ground a round has drawn is locked, by whole segments, so no later round may ask
+about it.
 
 ## What was not done
 

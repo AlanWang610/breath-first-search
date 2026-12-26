@@ -113,8 +113,8 @@ one is a road run there and back, and six are ordinary city runs drawn on foot:
 |---|---|---|---|---|
 | `bayarea-san-jose` | 7.7 → 8.3 (+9%) | 2 (357 m) → 2 (137 m) | 0 → 0 | 0.0 → 0.0 |
 | `bayarea-san-jose-every-25m` | 7.5 → 8.2 (+9%) | 2 (358 m) → 2 (139 m) | 0 → 0 | 0.0 → 0.0 |
-| `kcmetro-leawood-midtown` | 12.0 → 12.7 (+5%) | 4 (3194 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
-| `kcmetro-north-out-back` | 17.7 → 18.7 (+6%) | 2 (16079 m) → 4 (482 m) | 9500 → 0 | 4.7 → 3.7 |
+| `kcmetro-leawood-midtown` | 12.0 → 12.5 (+4%) | 4 (3194 m) → 1 (50 m) | 0 → 0 | 0.0 → 0.0 |
+| `kcmetro-north-out-back` | 17.7 → 18.2 (+3%) | 2 (16079 m) → 4 (482 m) | 9500 → 0 | 4.7 → 8.6 |
 | `kcmetro-raytown-independence` | 11.6 → 12.3 (+6%) | 2 (896 m) → 1 (4 m) | 0 → 0 | 0.0 → 0.0 |
 | `ordinary-bayarea-golden-gate-park` | 5.3 → 5.3 (+0%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
 | `ordinary-bayarea-oakland-berkeley` | 5.5 → 5.9 (+7%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
@@ -132,11 +132,12 @@ one is a road run there and back, and six are ordinary city runs drawn on foot:
 | `ozarks-winona` | 8.3 → 8.3 (+0%) | 0 (0 m) → 0 (0 m) | 0 → 0 | 0.0 → 0.0 |
 | `phoenix-camelback` | 10.7 → 11.5 (+7%) | 2 (9612 m) → 6 (197 m) | 4474 → 0 | 0.0 → 0.0 |
 | `phoenix-north` | 11.9 → 16.5 (+39%) | 1 (11224 m) → 7 (1096 m) | 0 → 0 | 0.0 → 0.1 |
-| `phoenix-tempe-out-back` | 12.7 → 14.9 (+17%) | 4 (7672 m) → 6 (3436 m) | 0 → 0 | 5.0 → 2.0 |
+| `phoenix-tempe-out-back` | 12.7 → 14.9 (+17%) | 4 (7672 m) → 5 (3312 m) | 0 → 0 | 5.0 → 2.0 |
 
 No line stopped on the clock. `kcmetro-leawood-midtown` used to, and kept 241 to 1086 m by the load on
-the machine; it has none left since pieces of a dangerous road are asked about together (ADR 0127). Where
-the number of places went up and the metres down, one long place became a few short ones.
+the machine; it has 50 m left since pieces of a dangerous road are asked about together (ADR 0127), and
+ADR 0128 says why those are. Where the number of places went up and the metres down, one long place
+became a few short ones.
 
 Before there was any rule, `ozarks-highway-out-back` came back as 21.0 km, `ozarks-eminence-north-east`
 as 19.7 and `ozarks-foot-north` as 16.5.
