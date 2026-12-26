@@ -319,3 +319,70 @@ def test_a_layer_is_of_its_own_sources_and_of_what_is_read_beside_it(conn: Any) 
     conn.commit()
     moved = _loads(conn, "transit_stops", "stops")
     assert {name for name in stops if stops[name] != moved[name]} == {"gtfs_bus"}
+
+
+def _boundaries(conn: Any, monkeypatch: pytest.MonkeyPatch, *names: str) -> Any:
+    """The real `load_tiger` over a scratch table; a state with no name fails to download."""
+    from longrun.core.data import national
+
+    def download(url: str, *_: Any, **__: Any) -> Path:
+        name = dict(zip(("20", "29"), names, strict=False)).get(url.split("_")[2])
+        if name is None:
+            raise ConnectionError(url)
+        return Path(name)
+
+    def read(path: Path) -> gpd.GeoDataFrame:
+        row = {"GEOID": f"{path}"[-7:], "NAME": f"{path}"[:-8]}
+        return gpd.GeoDataFrame([row], geometry=[box(0.1, 0.1, 0.2, 0.2)], crs="EPSG:4326")
+
+    monkeypatch.setattr(national, "TIGER", replace(national.TIGER, schema=SCHEMA))
+    monkeypatch.setattr(national, "download", download)
+    monkeypatch.setattr(national, "read_zipped_vector", read)
+    monkeypatch.setattr(national, "fetched_at", lambda *_: datetime(2026, 12, 1, tzinfo=UTC))
+    return lambda region: national.load_tiger(conn, region, ["20", "29"], levels=["place"])
+
+
+def test_boundaries_that_failed_on_the_last_state_are_still_the_old_ones(
+    conn: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #141, 1: the names had changed, on a sheet that said it was the same map."""
+    import psycopg
+
+    _boundaries(conn, monkeypatch, "Lenexa 2039075", "Joplin 2937592")(HERE)
+    first = _loads(conn, "boundaries", "boundaries")
+    load = _boundaries(conn, monkeypatch, "Rose City 2039075")
+    with pytest.raises(ConnectionError):
+        load(HERE)
+    with psycopg.connect(DSN) as reader:
+        names = reader.execute(f"SELECT name FROM {SCHEMA}.boundaries ORDER BY 1").fetchall()
+        assert [name for (name,) in names] == ["Joplin", "Lenexa"]
+        assert _loads(reader, "boundaries", "boundaries") == first
+    conn.rollback()
+
+
+def test_a_state_two_regions_share_is_loaded_for_both(
+    conn: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #141, 2: Kansas City and the Ozarks read one set of Missouri's places."""
+    load = _boundaries(conn, monkeypatch, "Lenexa 2039075", "Joplin 2937592")
+    load(HERE)
+    first = _loads(conn, "boundaries", "boundaries")
+    load(THERE)
+    assert _loads(conn, "boundaries", "boundaries") != first
+    assert _loads(conn, "parks", "boundaries").keys() == first.keys(), "and only for these layers"
+
+
+def test_every_regions_map_is_another_when_the_tables_were_emptied(
+    conn: Any, tmp_path: Path
+) -> None:
+    from longrun.core.data.osm import load_extract
+
+    here = _extract(tmp_path / "here.osm.pbf", HERE_BOX, {1: 0.2})
+    there = _extract(tmp_path / "there.osm.pbf", THERE_BOX, {9: 10.5})
+    load_extract(here, conn, region=HERE, schema=SCHEMA)
+    first = _loads(conn, "ways", "ways")
+    load_extract(there, conn, region=THERE, schema=SCHEMA)
+    assert _loads(conn, "ways", "ways") == first
+    load_extract(there, conn, region=THERE, schema=SCHEMA, truncate=True)
+    assert _ids(conn, "ways", "way_id") == [9]
+    assert _loads(conn, "ways", "ways") != first

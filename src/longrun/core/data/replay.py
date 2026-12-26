@@ -74,7 +74,7 @@ def _meant(tool: str, text: str, given: datetime) -> str:
     listed = envelope.get("data_sources")
     for each in (envelope, *(listed if isinstance(listed, list) else ())):
         if isinstance(each, dict) and _alive(each.get("update_date"), given):
-            del each["update_date"]
+            each["update_date"] = "alive"  # and not absent, which leaves the closures unchecked
     return f"{text[: found.end()]}{json.dumps(envelope)}{text[end:]}"
 
 

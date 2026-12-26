@@ -265,6 +265,9 @@ def test_a_feed_that_is_alive_is_the_same_whenever_it_was_asked(envelope: str) -
     for stopped in ("2026-12-01T00:00:00Z", "2027-01-26T00:00:00Z", "yesterday", ""):
         assert _again(first, _feed(envelope, stopped, "2026-12-26", "a"), tool, *at), stopped
         assert _again(first, _feed(envelope, "2026-12-26", stopped, "a"), tool, *at), stopped
+    undated = _feed(envelope, "", "2026-12-26", "a")
+    del undated[envelope]["update_date"]
+    assert _again(first, undated, tool, *at), "its closures are no longer checked"
 
 
 def test_a_feed_date_is_news_when_the_closures_are_no_longer_checked_for_it() -> None:
