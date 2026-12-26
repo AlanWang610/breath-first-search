@@ -166,8 +166,11 @@ def load_floors(directory: Path | None = None) -> SafetyFloors:
         raise FloorViolation(f"{path}: {exc}") from exc
 
 
-def raise_floor(name: str, value: float, directory: Path | None = None) -> SafetyFloors:
-    """Make one floor stricter, for good. `FloorViolation` when it would loosen it.
+def raise_floor(
+    name: str, value: float, directory: Path | None = None, *, save: bool = True
+) -> SafetyFloors:
+    """Make one floor stricter, for good. `FloorViolation` when it would loosen it. Without
+    `save` it answers the same and writes nothing.
 
     Against the shipped floor and against the one already in the file: a limit somebody set to
     keep themselves safe is not taken back by the command that raises it.
@@ -181,11 +184,12 @@ def raise_floor(name: str, value: float, directory: Path | None = None) -> Safet
             f"{name} was raised to {held:g}, and {value:g} would loosen it; a floor set by "
             f"mistake is corrected by hand in {path}"
         )
-    _write(
-        path,
-        {key: getattr(floors, key) for key in raw},
-        "Safety floors raised above the shipped ones. A looser value is refused when read.",
-    )
+    if save:
+        _write(
+            path,
+            {key: getattr(floors, key) for key in raw},
+            "Safety floors raised above the shipped ones. A looser value is refused when read.",
+        )
     return floors
 
 

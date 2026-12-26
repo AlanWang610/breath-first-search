@@ -16,7 +16,7 @@ Planned modules:
                      distance_markers, refresh_plan, place_notes, export
     conversation.py  explain_plan, read_reply, edit_plan, plan_versions, region_status:
                      what a chat client needs for scope 10.2
-    profile.py       profile, profile_set, profile_say, profile_keep, feedback,
+    profile.py       profile, profile_set, profile_say, profile_keep, profile_floor, feedback,
                      undo_inferred (scope 6.3)
     io.py            gpx_read, gpx_write, gpx_verify, imagery_tile, render
 """

@@ -142,6 +142,22 @@ def test_a_weight_nothing_would_read_is_refused_and_show_says_what_the_others_do
     assert entries["sun"]["weight_means"] is None
 
 
+def test_a_floor_is_raised_by_a_tool_on_a_yes_and_never_loosened() -> None:
+    raise_it = _tool("profile_floor")
+    asked = raise_it("dry_gap_hard_min", 60)
+    assert (asked["was"], asked["now"], asked["saved"]) == (150.0, 60.0, False)
+    assert "plans use 60, not 90" in asked["preferences"][0]
+    assert load_standing().floors.dry_gap_hard_min == 150.0, "shown, and not written"
+
+    assert raise_it("dry_gap_hard_min", 60, confirmed=True)["saved"] is True
+    assert load_standing().floors.dry_gap_hard_min == 60.0
+    for value in (100, 200):
+        refused = raise_it("dry_gap_hard_min", value, confirmed=True)
+        assert refused["checked"] is False and "saved" not in refused
+    assert "no floor called" in raise_it("traffic_tolerance", 1, confirmed=True)["reason"]
+    assert load_standing().floors.dry_gap_hard_min == 60.0
+
+
 # --- say --------------------------------------------------------------------------
 
 

@@ -138,6 +138,40 @@ def register(server: Any, settings: ToolSettings) -> None:
         }
 
     @server.tool(
+        name="profile_floor",
+        description=(
+            "Scope 6.3: make one safety floor stricter on every plan: wbgt_hard_c, lts_hard, "
+            "crossing_hard_speed_kph or dry_gap_hard_min. A stricter limit is a lower number, and "
+            "one that would loosen it is refused. Answers what would change; writes only with "
+            "confirmed=true, after the runner has said yes: no tool takes it back."
+        ),
+    )
+    def profile_floor(name: str, value: float, confirmed: bool = False) -> dict[str, Any]:
+        from longrun.core.preferences.floors import past_a_floor
+        from longrun.core.preferences.standing import load_floors, raise_floor
+        from longrun.core.preferences.store import load_profile
+
+        try:
+            was = load_floors()
+            now = raise_floor(name, value, save=confirmed)
+            held = load_profile()
+        except (OSError, ValueError) as exc:
+            return unavailable("profile_floor", str(exc))
+        said = [
+            past_a_floor(key, getattr(held, key).value, now)
+            for key in ("water_gap_max_min", "traffic_tolerance")
+        ]
+        return {
+            "name": "profile_floor",
+            "checked": True,
+            "floor": name,
+            "was": getattr(was, name),
+            "now": getattr(now, name),
+            "saved": confirmed,
+            "preferences": [line for line in said if line],
+        }
+
+    @server.tool(
         name="profile_say",
         description=(
             "Scope 6.3: read what the runner said into one proposed profile change. Saves "

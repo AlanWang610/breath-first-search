@@ -36,6 +36,9 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
    reading (ADR 0002, addendum). In mph, a primary road posted at 56 km/h would not be a hard flag.
 5. **GraphHopper in Docker (4.4)** is written and has never been started: this account may not open the
    Docker socket. The routers run from the jar, as user services.
+6. **3.9, "any capability exists as a tool and a CLI path".** Some commands have no tool: `ingest-history`, `tune`, `pages`, what
+   builds and looks after a region, and `label`, which must not have one. Only `label` has a control in the page.
+   The row says why.
 
 ## What waits for a person
 
@@ -116,7 +119,7 @@ Respected: no navigation, lodging, training plan, sharing, watch app or push to 
 | 3.6 Say what was not checked | met | BOS lists 21 sources not checked, each with a reason; every MCP tool answers with a reason |
 | 3.7 History stays local | met | HIST writes curves, habits and way ids and copies no track. Matching asks the router on this machine unless an address is set elsewhere |
 | 3.8 Router behind an interface | met | only `core/routing/` knows GraphHopper; the tests plan with a stand-in |
-| 3.9 Tool and command before a control | met | each control in the page has a command. `ingest-history` has a command and no tool, and no control either |
+| 3.9 Tool and command before a control | partly | each control in the page has a command, and what plans, scores, edits or explains a run, or changes the profile, has a tool too: raising a floor (`profile_floor`), keeping a run's preferences (`profile_keep`) and `metrics` since 26 December. A command and **no tool**: `ingest-history` (it reads a whole archive of the runner's own runs) and `tune` (the vector a runner's lines are drawn with is theirs to adopt, ADR 0051), neither built for a chat client; `metrics --write`, since the tool only reads; `pages` (adopting a page is a person's decision); building and looking after a region, its data and its router (`build-region`, `region-init`, `region-config`, `load-*`, `router-*`, `jurisdiction-table`, `nps-units`) and what a developer runs (`freeze-*`, `promote-adapter`, `adapter-coverage`, `survey-portal`), which are done on the machine and not in a chat; and `serve` and `api`, which start the tools and the page. `label` never will have one (ADR 0048). None of these but `label` has a control in the page |
 
 ## 4. Architecture
 
@@ -176,14 +179,14 @@ refresh the scope sets.
 | 6.2 Start times and walk breaks | met | HIST: usual start 07:30. Walk breaks: `test_run_habits.py` |
 | 6.2 Race, half-distance, 500 m trimmed | met | HIST names the likely race, says "longer than 23 km is extrapolation"; `test_history.py` for the trim |
 | 6.2 Minetti with drift when there is none | met | SF's warnings |
-| 6.3 Profile file: value, weight, provenance, updated | met | `profile show` |
+| 6.3 Profile file: value, weight, provenance, updated | met | `profile show`, which says what each weight does. One that nothing would read is refused (ADR 0132) |
 | 6.3 Every key in the table, with its default | met | `profile show` prints the eleven and pacing; carry is 500 ml, sun 0 / 0 / 22 |
 | 6.3 Sun is not assumed bad; WBGT counts anyway | met | SF: 0% shade, no sun flag. Phoenix golden: WBGT hard on every stretch |
 | 6.3 Overrides do not persist unless kept | met | REQ, then `profile keep` made both `stated`. "Keep that", "keep it" and "keep my changes" in the page's chat, `longrun chat` and MCP `read_reply` propose the same, one preference to a button, and nothing is saved without it; MCP `profile_keep` writes with `confirmed=true`. With a stretch selected the answer adds how to lock it, and offers the lock where the plan was run with nothing of its own. "Keep segment 14" and "lock this" are a lock (`test_chat.py`, `test_library.py`) |
 | 6.3 A remark becomes a proposal, confirmed before saving | met | with no model, only the chat reads it: the page's pane, `longrun chat` and MCP `read_reply` propose "I don't mind sun when it's cool", and nothing is saved without `--save`. `profile say` and MCP `profile_say` need a model and refuse without one |
 | 6.3 Stated over inferred | met | HIST with a stated surface leaves it (`test_cli_profile.py`) |
 | 6.3 Inferred only from feedback after a run | changed | `longrun feedback`, the page, the API and MCP (ADR 0095, `test_feedback.py`). An uploaded history infers too (ADR 0073), and keeps its say. A remark counts once two runs agree, and then only settles draws; finish times that agree move the pace, and flags that read the clock follow it |
-| 6.3 Floors: raised, never lowered | met | `profile floor` refuses 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here). A refresh applies today's floors to a stored plan by CLI, API and MCP: `test_refresh_settings.py` |
+| 6.3 Floors: raised, never lowered | met | `profile floor`, and MCP `profile_floor` with `confirmed=true`, refuse 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here). A refresh applies today's floors to a stored plan by CLI, API and MCP: `test_refresh_settings.py` |
 | 6.3 Ask in context, at most 3; two at first use | changed | ADR 0067 |
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails |
 | 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117). A line that still runs along such a street or through a drawn area says so |
@@ -273,7 +276,7 @@ All are on MCP. Those marked CLI have a command of their own; the rest are in ev
 | 8.3 Hostility, dry gap, heat, grade, daylight, time | met | codes seen in BOS, SF and the goldens; floors in `preferences/floors.py` |
 | 8.3 Crossings | met | item 4 above; `test_crossings_by_place.py` |
 | 8.3 Hazards hard | partly | item 3 above |
-| 8.4 By tier, then a weighted sum | test | `test_arbitrate.py` |
+| 8.4 By tier, then a weighted sum | met | severity x w(d) x (1 + the entry's weight), for the soft flags that answer to an entry; water never counts for less, and `surface`, `sun`, `scenery` and `hills` have their strength in the severity (ADR 0132). Tried: Kansas City, 4.8 km, `profile set stops_tolerance 2 --weight -1`: no round goes to stops, and the line keeps clear of the crossing it took at 0. `test_arbitrate.py`, `test_loop.py`, `test_alternatives.py`, `test_start_choice.py` |
 | 8.4 Never silent, one line on the trade | met | "kept original over alternative 1", with the length and the flags it would have cost (new here: it said "within 0.15") |
 | 8.4 What is left is always listed | met | both sheets: the five worst of each scorer in full, the longest first where they are as bad as each other, and every other hard one by its kilometre. The soft ones after those are counted, and drawn on the maps |
 
