@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, time
 from typing import Any
 
@@ -76,6 +76,7 @@ from longrun.core.plan.warnings import (
 )
 from longrun.core.plan.ways import on_its_ways, ways_for, with_way_ids
 from longrun.core.routing.avoid import READ_AS_SAID, not_near
+from longrun.core.scorers.crew_points import with_shown_drives
 from longrun.core.scorers.evidence import unanswered
 from longrun.core.scorers.freshness import rescore_set
 from longrun.core.scorers.registry import SCORERS, closure
@@ -430,7 +431,7 @@ def rescore_plan(
     A caller that means to keep the plan's own preferences puts them on the context.
 
     `router` is only ever asked about an edited line: which ways it is on, and its turns, and
-    the crew's drives where a router drew the plan. Nothing is routed, and the line stays the
+    the crew's drives where the plan had a router. Nothing is routed, and the line stays the
     one it was handed.
 
     `policy` is what a redrawn line was drawn under, for what the sheet says of the streets it
@@ -440,7 +441,7 @@ def rescore_plan(
 
     What `stored.loose` says of a chosen stretch holds until the line no longer jumps there.
     """
-    if router is not None and ctx.router is None and stored.manifest.drawn_with is not None:
+    if router is not None and ctx.router is None and stored.had_router:
         ctx.router = router
     given, stored = stored.route, with_way_ids(stored)
     if route is not None and route.points == given.points:
@@ -541,6 +542,10 @@ def rescore_plan(
     )
 
     loose = still_loose(stored.loose, scored.route, ctx.layers)
+    cues = _cues(stored, scored.route, router, ctx)
+    if "crew_points" in wanted:
+        crewed = with_shown_drives(scored.results, scored.route.length_m, ctx)
+        scored = replace(scored, results=crewed)
     built = build_plan(
         scored,
         request,
@@ -550,7 +555,7 @@ def rescore_plan(
         # A refresh restates the same plan as of a new date; it does not mint a new one.
         plan_id=stored.id,
         avoid_read=read,
-        cues=_cues(stored, scored.route, router, ctx),
+        cues=cues,
         warnings=[
             *past_day(request.date, ctx.made_at, scored.route.points[0], ctx.again_at),
             *made_offline(ctx, scored.results),

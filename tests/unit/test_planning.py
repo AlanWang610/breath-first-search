@@ -22,6 +22,7 @@ import pytest
 from typer.testing import CliRunner
 
 from longrun.cli.main import app
+from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import gpx_write, haversine_m, normalize
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.plan import Plan
@@ -531,11 +532,9 @@ def _drives(plan: Plan) -> tuple[list[float | None], bool]:
     return [m.get("drive_min") for m in meets][1:], asked
 
 
-@pytest.mark.parametrize("door", ["shell", "mcp", "chat", "slider", "edit"])
-def test_a_drawn_plan_keeps_its_crews_drives_through_every_re_score(
-    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, door: str
-) -> None:
-    """Only the planner's own pass had a router, so the first refresh lost every driving time."""
+def _driving(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A router that has a car's time for each leg as well: four minutes."""
+    drawn_as = Engine.paths
 
     def driving(self: Engine, body: dict[str, Any], waypoints: list[LatLon]) -> list[Any]:
         (path,) = drawn_as(self, body, waypoints)
@@ -547,8 +546,62 @@ def test_a_drawn_plan_keeps_its_crews_drives_through_every_re_score(
             }
         return [path]
 
-    drawn_as = Engine.paths
     monkeypatch.setattr(Engine, "paths", driving)
+
+
+@pytest.mark.parametrize("door", ["shell", "mcp"])
+@pytest.mark.parametrize("line", ["gpx", "plan"])
+def test_a_repair_has_its_crews_drives_from_the_router_it_reroutes_on(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line: str, door: str
+) -> None:
+    """The loop asked the region's router for its detours and told the crew there was none: a drawn
+    plan lost its Drive column to `repair plan.json` (ADR 0134)."""
+    _driving(monkeypatch)
+    monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
+    _car_parks(tmp_path / "empty")
+    plan, _ = _plan(tmp_path, "--from", FERRY, "--to", PARK, "--start", "08:00", "--rounds", "0")
+    assert plan is not None
+    given = tmp_path / "out" / ("course.gpx" if line == "gpx" else "plan.json")
+    out = tmp_path / "again"
+    if door == "shell":
+        args = ["repair", str(given), "--date", DAY, "--rounds", "1", "--out", str(out)]
+        said = runner.invoke(app, [*args, "--fixtures", str(tmp_path / "empty")])
+        assert said.exit_code == 0, said.output
+    else:
+        pytest.importorskip("mcp.server.mcpserver", reason="the `tools` extra is not installed")
+        from longrun.tools.server import build_server
+
+        tools = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}
+        made = tools["repair"](gpx_path=str(given), date=DAY, out_dir=str(out), rounds=1)
+        assert made["checked"], made
+    again = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    assert _drives(again) == ([4.0, 4.0], True)
+    assert "| Drive |" in render_markdown(again)
+
+
+def test_the_crew_tool_asks_the_router_of_the_region(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.tools.base import ToolSettings, score_with
+
+    _driving(monkeypatch)
+    monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
+    _car_parks(tmp_path / "empty")
+    plan, _ = _plan(tmp_path, "--from", FERRY, "--to", PARK, "--rounds", "0")
+    line = str(tmp_path / "out" / "course.gpx")
+    settings = ToolSettings(root=tmp_path / "empty")
+    answer = score_with(settings, "crew_points", line, DAY, "08:00")
+    meets = [m["values"] for m in answer["measurements"] if m["segment_id"].startswith("meet#")]
+    assert [m.get("drive_min") for m in meets] == [None, 4.0, 4.0]
+
+
+@pytest.mark.parametrize("door", ["shell", "mcp", "chat", "slider", "edit"])
+def test_a_drawn_plan_keeps_its_crews_drives_through_every_re_score(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, door: str
+) -> None:
+    """Only the planner's own pass had a router, so the first refresh lost every driving time."""
+
+    _driving(monkeypatch)
     monkeypatch.delenv("LONGRUN_GRAPHHOPPER_URL")
     _car_parks(tmp_path / "empty")
     plan, _ = _plan(tmp_path, "--from", FERRY, "--to", PARK, "--start", "08:00", "--rounds", "0")

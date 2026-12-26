@@ -646,3 +646,61 @@ def test_a_router_that_is_down_and_no_router_are_different_reasons() -> None:
     assert not down.checked and "no GraphHopper here" in down.reason
     none = _drive_coverage(_crew_with(None))
     assert not none.checked and "no router in repair mode" in none.reason
+
+
+# --- the drives of a table that has no room for every point (ADR 0134) --------
+
+
+def _many_car_parks(router: Any) -> tuple[Any, Any, Any]:
+    """An 18 km run with a car park every kilometre, as a scoring pass leaves it."""
+    from longrun.core.geo.gpx import normalize
+
+    raw = [(LAT, LON + i * 0.00114, None) for i in range(181)]
+    route = Route(id="long", points=normalize(raw))
+    at = [Point(LON + i * 0.00114, LAT) for i in range(3, 180, 10)]
+    parks = [{"kind": "parking", "tags": {"amenity": "parking"}} for _ in at]
+    ctx = _ctx(_Layers(amenities=_frame(parks, at)))
+    ctx.router = router
+    return crew.crew_points(route, _segments(route), ctx, _etas(route)), route, ctx
+
+
+def _table(result: Any, route: Any) -> str:
+    from longrun.core.export.sheet_md import _logistics_section
+    from longrun.core.models.plan import Plan
+
+    plan = Plan.model_construct(results=[result], route=route, request=None, segments=[])
+    return "\n".join(_logistics_section(plan))
+
+
+def test_a_thinned_table_has_the_drive_between_the_points_it_shows() -> None:
+    router = _Drives()
+    result, route, ctx = _many_car_parks(router)
+    assert len(_meets(result)) > crew.MEET_ROWS
+    assert "Drive" not in _table(result, route), "past the points between is another drive"
+
+    [again] = crew.with_shown_drives([result], route.length_m, ctx)
+    shown = crew.shown_of(again, route.length_m)
+    assert router.asked == [len(_meets(result)), len(shown)], "one more request, for those shown"
+    assert "| Drive |" in _table(again, route)
+    assert _table(again, route).count("4 min") == len(shown) - 1
+    assert "Drive is from the row above" in _table(again, route)
+
+
+def test_a_thinned_table_with_no_answer_is_as_it_was() -> None:
+    """A recorded plan has no answer for a question nobody asked when it was recorded."""
+    from longrun.core.data.cache import CacheMiss
+
+    result, route, ctx = _many_car_parks(_Drives())
+    ctx.router = _Drives(error=CacheMiss("graphhopper.route", "k", "2026-03-15"))
+    [again] = crew.with_shown_drives([result], route.length_m, ctx)
+    assert again == result and "Drive" not in _table(again, route)
+    assert len(ctx.router.asked) <= crew.MEET_ROWS
+
+
+def test_a_short_table_asks_for_nothing_more() -> None:
+    router = _Drives()
+    result = _crew_with(router)
+    ctx = _ctx(_three_car_parks()[0])
+    ctx.router = router
+    assert crew.with_shown_drives([result], _route().length_m, ctx) == [result]
+    assert router.asked == [3]

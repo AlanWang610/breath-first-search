@@ -12,10 +12,10 @@ from data a region build holds:
   a router. It is a free-flow time - the graph knows speed limits and not traffic - and the
   sheet says so.
 
-Repair mode need not have a router: scope 6.1 lets the user supply the geometry precisely so
-that none is required. Then the drive is reported as **unknown**, in the coverage manifest,
-with the reason, because a crew table with a made-up drive time is worse than one that says
-the drive was not computed. The distance along the route since the last point is there
+A line that is only scored need not have a router: scope 6.1 lets the user supply the geometry
+precisely so that none is required. Then the drive is reported as **unknown**, in the coverage
+manifest, with the reason, because a crew table with a made-up drive time is worse than one that
+says the drive was not computed. The distance along the route since the last point is there
 either way.
 
 **Only for supported runs**, so nothing here flags. A route with no parking near it is not
@@ -26,6 +26,7 @@ unsupported run in the system. The measurement is there for the runs that want i
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -87,8 +88,17 @@ MEET_PREFIX = "meet#"
 #: enough to make it do. Each is a request, so a city's two hundred are not all asked.
 MAX_SINGLE_LEGS = 20
 
+#: Meet points a sheet's table shows before it is thinned by spacing. One golden route has 201 of
+#: them, and a table of all 201 is a table nobody reads.
+MEET_ROWS = 12
+
 #: What a car park with no name is called.
 UNNAMED = "unnamed parking"
+
+#: On a meet point that a thinned table shows: the drive to it from the one shown before it, and
+#: which one that was.
+SHOWN_DRIVE_MIN = "shown_drive_min"
+SHOWN_DRIVE_FROM = "shown_drive_from"
 
 #: Confidence for a meet point whose road access could not be checked.
 NO_ROADS_CONFIDENCE = 0.5
@@ -280,10 +290,65 @@ def _worth(item: dict[str, Any]) -> tuple[bool, float]:
     return item["name"] == UNNAMED, float(item["offset_m"])
 
 
+def shown_of(result: ScorerResult, length_m: float) -> list[SegmentMeasurement]:
+    """The meet points a table has room for: all of a few, and of many the first in each twelfth of
+    the run. Thinned and not cut off, so that the crew sees the whole of it."""
+    meets = [m for m in result.measurements if m.segment_id.startswith(MEET_PREFIX)]
+    if len(meets) <= MEET_ROWS:
+        return meets
+    spacing = length_m / MEET_ROWS
+    shown: list[SegmentMeasurement] = []
+    last = -spacing - 1.0
+    for meet in meets:
+        at = meet.values.get("cum_dist_m")
+        if isinstance(at, int | float) and float(at) - last >= spacing:
+            shown.append(meet)
+            last = float(at)
+    return shown
+
+
+def with_shown_drives(
+    results: Sequence[ScorerResult], length_m: float, ctx: ScorerContext
+) -> list[ScorerResult]:
+    """`results`, with the drive to each meet point a thinned table shows from the one shown before.
+
+    Asked of the router and never added up: the legs between them go by every car park that is not
+    shown (ADR 0134). Asked once, of the line that is kept, since no way round is chosen by it.
+    Where there is no answer the results are as they were, and the table has no drives.
+    """
+    return [_with_shown_drives(r, length_m, ctx) if r.name == name else r for r in results]
+
+
+def _with_shown_drives(result: ScorerResult, length_m: float, ctx: ScorerContext) -> ScorerResult:
+    meets = [m for m in result.measurements if m.segment_id.startswith(MEET_PREFIX)]
+    shown = shown_of(result, length_m)
+    if len(shown) == len(meets) or len(result.waypoints) != len(meets):
+        return result
+    if not any("drive_min" in m.values for m in meets):
+        return result  # No router, or none that answered for any two of them.
+    at = {m.segment_id: w.position for m, w in zip(meets, result.waypoints, strict=True)}
+    stops = [{"lat": at[m.segment_id].lat, "lon": at[m.segment_id].lon} for m in shown]
+    legs, _ = _drive_legs(ctx, stops, singly=MEET_ROWS - 1)
+    drives = {
+        there.segment_id: {
+            SHOWN_DRIVE_MIN: round(leg.seconds / 60.0, 1),
+            SHOWN_DRIVE_FROM: here.segment_id,
+        }
+        for here, there, leg in zip(shown, shown[1:], legs, strict=False)
+        if leg is not None
+    }
+    measured = [
+        m.model_copy(update={"values": {**m.values, **drives.get(m.segment_id, {})}})
+        for m in result.measurements
+    ]
+    return result.model_copy(update={"measurements": measured})
+
+
 def _drive_legs(
-    ctx: ScorerContext, found: list[dict[str, Any]]
+    ctx: ScorerContext, found: list[dict[str, Any]], *, singly: int = MAX_SINGLE_LEGS
 ) -> tuple[list[DriveLeg | None], str | None]:
-    """The drive to each meet point from the one before, and why it is missing if it is."""
+    """The drive to each meet point from the one before, and why it is missing if it is. Where one
+    of them cannot be driven to, the first `singly` drives are each asked for alone."""
     from longrun.core.data.cache import CacheMiss
     from longrun.core.models.context import BudgetExceeded
 
@@ -311,7 +376,7 @@ def _drive_legs(
     legs = []
     for start, end in zip(stops[:-1], stops[1:], strict=True):
         try:
-            answer = ask([start, end]) if len(legs) < MAX_SINGLE_LEGS else []
+            answer = ask([start, end]) if len(legs) < singly else []
         except (CacheMiss, RoutingError, BudgetExceeded):
             answer = []
         legs.append(answer[0] if answer else None)
@@ -384,10 +449,13 @@ score = crew_points
 __all__ = [
     "MEET_PREFIX",
     "MEET_REACH_M",
+    "MEET_ROWS",
     "PARKING_KINDS",
     "ROAD_REACH_M",
     "crew_points",
     "is_parking",
     "name",
     "score",
+    "shown_of",
+    "with_shown_drives",
 ]

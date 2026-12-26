@@ -113,6 +113,7 @@ from longrun.core.routing.base import NoRouteError, RoutingError
 from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
 from longrun.core.routing.hills import CheckedHills
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
+from longrun.core.scorers.crew_points import with_shown_drives
 from longrun.core.scorers.evidence import unanswered
 from longrun.core.scorers.registry import LATE
 from longrun.core.verify.checks import MAX_MISS_M, gap_indices
@@ -385,6 +386,9 @@ def plan_route(
         # A line scored once and never improved does not claim steps 6 to 8 at all.
         _note_imagery(manifest)
     matcher = None if keep_line else router
+    if router is not None:
+        # The crew's drives are asked of the roads, whoever drew the line (ADR 0134).
+        ctx.router = router
 
     began, held_s = ctx.budget.elapsed_s, ctx.budget.held_s
     scored = _score(
@@ -530,6 +534,8 @@ def plan_route(
     pad.status = "complete"
     # Last, because only now is this the line the runner gets.
     cues = cues_for(scored.route, router, ctx.layers, ctx.budget)
+    crewed = with_shown_drives(scored.results, scored.route.length_m, ctx)
+    scored = replace(scored, results=crewed)
     record_spend(manifest, ctx.budget)
     if loose and route is not None:
         loose = moved(loose, now_at(route, scored.route))
@@ -1319,7 +1325,8 @@ def _silent(scored: ScoredRoute, made: ScoredRoute, *, opens: bool) -> tuple[lis
     City's began a week after the run, and 3 km of dangerous road was kept because the way round
     it passed a stop (ADR 0090). Heat, traffic and closures nobody read always do.
     """
-    silent = unanswered(scored, made)
+    # A crew's drives flag nothing, so a way they are not known for looks no better for it.
+    silent = [name for name in unanswered(scored, made) if name != "crew_points"]
     if TIMETABLES.issuperset(silent) and (opens or _on_better_ground(made, scored)):
         return [], silent
     return silent, []

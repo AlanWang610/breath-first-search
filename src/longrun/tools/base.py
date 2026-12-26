@@ -143,6 +143,8 @@ def score_with(
     from longrun.core.plan.pipeline import score_once
     from longrun.core.plan.unverified import sentences, unverified
     from longrun.core.scorers.registry import SCORERS, closure, load_scorer
+    from longrun.regions.routers import covering
+    from longrun.runtime import is_replay
 
     module_path = SCORERS.get(scorer)
     if module_path is None:
@@ -153,6 +155,10 @@ def score_with(
     route = read_route(gpx_path)
     start_at = start_of(date, start)
     with scoring_context(settings, route, start_at, window=window) as ctx:
+        if scorer == "crew_points" and not is_replay(settings.root, settings.offline):
+            # There is no plan here to have had a router, and the drives are half of the question.
+            graph = settings.snapshot.graph_identity
+            ctx.router = covering(route, ctx, graph=graph, explicit=settings.router_url)
         scored = score_once(
             route, _request(route, start_at), ctx, start_at=start_at, only=closure([scorer])
         )

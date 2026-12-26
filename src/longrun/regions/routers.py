@@ -302,8 +302,10 @@ def router_along(
     return CachedRouter(GraphHopperRouter(chosen.url), ctx.cache, ctx.budget, graph=graph)
 
 
-def covering(line: Route, ctx: ScorerContext, *, graph: str | None) -> CachedRouter | None:
-    """The router to ask which ways a supplied line is on, or `None` when none covers it.
+def covering(
+    line: Route, ctx: ScorerContext, *, graph: str | None, explicit: str | None = None
+) -> CachedRouter | None:
+    """The router to ask about a supplied line, or `None` when none covers it.
 
     Never the default one: it answers for some other city.
     """
@@ -313,9 +315,10 @@ def covering(line: Route, ctx: ScorerContext, *, graph: str | None) -> CachedRou
     if not line.points:
         return None
     ends = [LatLon(lat=p.lat, lon=p.lon) for p in (line.points[0], line.points[-1])]
-    if resolve(ends).region is None and not os.environ.get(URL_ENV_VAR, "").strip():
+    named = explicit or os.environ.get(URL_ENV_VAR, "").strip()
+    if not named and resolve(ends).region is None:
         return None
-    return router_along(line, ctx, graph=graph)
+    return router_along(line, ctx, graph=graph, explicit=explicit)
 
 
 class RegionRouters:
