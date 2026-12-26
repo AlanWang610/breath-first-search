@@ -78,6 +78,13 @@ says that the whole of it is under Warnings, where all of them stay. `DO NOT RUN
 none of them has the Summary it had. The HTML sheet has its Warnings right under the distance, so only `DO NOT
 RUN` stands above it there, as before.
 
+**A hard flag that still stands when the time ran out says so itself** (2026-12-26). The plan's note, "stopped
+improving after 9 stretch(es) tried", is on the last lines of the sheet, and a dangerous crossing on its first
+page read as if there were no way round it. On both sheets the flag has "the search for a way round was cut
+short by the clock" beside it, after the tries that were made for it, and so has the warning of a failed check
+5, 6 or 8. Nothing is said beside a flag no detour is ever drawn for (a time limit, cell coverage), nor when
+something other than the clock ended the search. The note stays where it is.
+
 **A place is said by its kilometre** (2026-12-26). A crossing that failed check 8 at 12.13 km was said to
 be at km 12.0, where its street begins, and the checklist called it `s00228`. The check now keeps where each
 thing it found is (`CheckResult.at_m`), and the warning, both sheets and `gpx_verify` say that. The segments'

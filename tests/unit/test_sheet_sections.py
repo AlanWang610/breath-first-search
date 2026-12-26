@@ -14,7 +14,7 @@ import pytest
 from longrun.core.export.sheet_html import render_html
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.dem import ElevationProfile
-from longrun.core.models.context import Budget
+from longrun.core.models.context import DEADLINE_REASON, Budget
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
 from longrun.core.models.measurement import (
@@ -34,6 +34,7 @@ from longrun.core.models.plan import (
     delta_lines,
 )
 from longrun.core.models.request import PlanRequest
+from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.pipeline import record_spend
 from longrun.core.plan.warnings import (
     CHECK_SAID,
@@ -44,6 +45,7 @@ from longrun.core.plan.warnings import (
     closed_first,
     closed_to_runners,
     explicit_warnings,
+    with_failed_checks,
 )
 
 START = datetime(2026, 3, 15, 7, 30)
@@ -436,6 +438,43 @@ def test_a_hard_flag_nothing_was_tried_for_is_named_with_what_ended_the_looking(
     assert "no way round" not in near
     unstopped = plan.model_copy(update={"manifest": Manifest()})
     assert f"{said}." in render_markdown(unstopped)
+    # Beside the flag as well, and not of a soft one, nor where something else ended it.
+    hard, soft = FlagKind.HARD, FlagKind.SOFT
+    flags = [flag("s00001", hard), flag("s00002", soft), flag("s00003", hard)]
+    asked = plan.model_copy(
+        update={
+            "results": [ScorerResult(name="crossings", flags=flags)],
+            "verify": VerifyReport(
+                results=[
+                    CheckResult(
+                        number=8, name="crossings", status="failed", offenders=["s00001", "s00003"]
+                    )
+                ]
+            ),
+        }
+    )
+    cut = "the search for a way round was cut short by the clock"
+    lines = [x for x in render_markdown(asked).splitlines() if "unsignalized" in x]
+    assert not any("cut short" in x for x in lines if "[soft" in x)
+    assert [x.partition("severity 1.00")[2] for x in lines if "[HARD" in x] == [
+        f" (try 1, below; {cut})",
+        f" ({cut})",
+    ]
+    assert render_html(asked).count(f"({cut})") == 2
+    (check,) = with_failed_checks(asked).warnings
+    assert check == f"Failed check 8, no dangerous crossing: at km 0.5, 1.5. T{cut[1:]}."
+    calls = stopped.replace("the time left would not score another candidate", "200 calls used")
+    for other in (Manifest(), Manifest(degradation=[calls])):
+        uncut = asked.model_copy(update={"manifest": other})
+        sheets = (render_markdown(uncut), render_html(uncut), *with_failed_checks(uncut).warnings)
+        assert not any("cut short" in each for each in sheets)
+    ended = stopped.replace(
+        "the time left would not score another candidate", f"{DEADLINE_REASON} (180 s)"
+    )
+    late = asked.model_copy(update={"manifest": Manifest(degradation=[ended])})
+    assert render_markdown(late).count(cut) == 2
+    edited = asked.route.model_copy(update={"source": "edited"})
+    assert cut not in render_markdown(asked.model_copy(update={"route": edited}))
     scored_only = plan.model_copy(
         update={"attempts": [], "request": PlanRequest(mode="repair", date=date(2026, 3, 15))}
     )

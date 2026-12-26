@@ -434,7 +434,10 @@ def _added_to(value: ast.expr | None) -> list[ast.expr]:
 
 
 #: What is given the list to read, and puts nothing on it.
-_ONLY_READ = {"told_apart", "still_told", "list", "len", "'; '.join"}
+_ONLY_READ = {
+    *("told_apart", "still_told", "why_stopped", "cut_short", "of_the_checks"),
+    *("list", "len", "'; '.join"),
+}
 
 #: How something is put on a list, but for `+=`.
 _PUTS = {"append", "extend", "insert"}

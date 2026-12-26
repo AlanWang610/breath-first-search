@@ -30,6 +30,7 @@ from longrun.core.models.coverage import CoverageEntry, CoverageManifest, name_a
 from longrun.core.models.geometry import Route, RoutePoint, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.models.routing import CueSheet
+from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short
 from longrun.core.plan.lengths import SHUT_SCORERS
 from longrun.core.plan.unverified import sentences, unverified
 from longrun.core.scorers.closures import closed_on_line
@@ -350,8 +351,15 @@ _CHECKED = {
 }
 
 
-def failed_checks(verify: VerifyReport | None, segments: Sequence[Segment]) -> list[str]:
-    """A sentence for each check that failed, by place where it is about places.
+#: The checks that fail on a stretch of the line, for which the rounds look for a way round.
+_ON_A_STRETCH = (5, 6, 8)
+
+
+def failed_checks(
+    verify: VerifyReport | None, segments: Sequence[Segment], notes: Sequence[str] = ()
+) -> list[str]:
+    """A sentence for each check that failed, by place where it is about places. `notes` are the
+    plan's, which say whether its time ran out before a way round had been looked for enough.
 
     A plan that failed two of them was "complete" on the terminal, and on the web page nothing
     said that there are checks.
@@ -367,7 +375,10 @@ def failed_checks(verify: VerifyReport | None, segments: Sequence[Segment]) -> l
         said += [check.detail] if check.detail else []
         what = "; ".join(each.rstrip(".") for each in said)
         name = _CHECKED.get(check.number, check.name.replace("_", " "))
-        out.append(f"{CHECK_SAID}{check.number}, {name}" + (f": {what}." if what else "."))
+        said_of_it = f"{CHECK_SAID}{check.number}, {name}" + (f": {what}." if what else ".")
+        if check.number in _ON_A_STRETCH and cut_short(notes):
+            said_of_it += f" {CUT_SHORT_SAID[:1].upper()}{CUT_SHORT_SAID[1:]}."
+        out.append(said_of_it)
     return out
 
 
@@ -400,7 +411,10 @@ def _first(items: Sequence[str]) -> list[str]:
 
 
 def of_the_checks(
-    verify: VerifyReport | None, segments: Sequence[Segment], beside: Sequence[str]
+    verify: VerifyReport | None,
+    segments: Sequence[Segment],
+    beside: Sequence[str],
+    notes: Sequence[str] = (),
 ) -> list[str]:
     """What to say of a report's checks that the warnings `beside` it have not said."""
     if verify is None:
@@ -423,13 +437,14 @@ def of_the_checks(
         and not check.undecided  # by place, in `unverified.sentences`
     ]
     unmade = [f"{SKIPPED_SAID}{'; '.join(skipped)}. The checklist says why."] if skipped else []
-    return [*failed_checks(verify, segments), *unmade]
+    return [*failed_checks(verify, segments, notes), *unmade]
 
 
 def with_failed_checks(plan: Plan) -> Plan:
     """`plan` with its warnings naming the checks its report says failed, and no others."""
     rest = [text for text in plan.warnings if not text.startswith((CHECK_SAID, SKIPPED_SAID))]
-    said = closed_first([*of_the_checks(plan.verify, plan.segments, rest), *rest])
+    notes = plan.manifest.degradation
+    said = closed_first([*of_the_checks(plan.verify, plan.segments, rest, notes), *rest])
     return plan if said == plan.warnings else plan.model_copy(update={"warnings": said})
 
 

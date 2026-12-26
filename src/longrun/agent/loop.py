@@ -45,7 +45,14 @@ from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.models.plan import LooseStretch, Observation, Plan, TradeOff
 from longrun.core.models.request import TOUCH_M
 from longrun.core.plan.arbitrate import arbitrate, in_numbers, rank_flags, score_candidate
-from longrun.core.plan.attempts import Aside, Scored, attempt, carried, stopped_improving
+from longrun.core.plan.attempts import (
+    NO_TIME_SAID,
+    Aside,
+    Scored,
+    attempt,
+    carried,
+    stopped_improving,
+)
 from longrun.core.plan.avoided import (
     along_avoided,
     draw_staying_off,
@@ -187,9 +194,6 @@ SHUT_CHECKS = (5, 6)
 #: supplied line can jump more than one gap; the clock stops them sooner on a long run. As many as
 #: there are checks that fail on a place (2, 3, 5, 6 and 8), so that each can have one.
 MAX_VERIFY_ROUNDS = 5
-
-#: Why the rounds ended when the clock ended them, whichever rounds those were.
-NO_TIME_SAID = "the time left would not score another candidate"
 
 
 class IntentUnavailable(RuntimeError):

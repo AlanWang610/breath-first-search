@@ -40,9 +40,10 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.data.tiles import USGS_TOPO
 from longrun.core.export.attribution import render as render_attribution
 from longrun.core.export.attribution import sources_of
-from longrun.core.export.sheet_md import WORST_N, old_mark, sections, title_of
+from longrun.core.export.sheet_md import WORST_N, clock_ended, old_mark, sections, title_of
 from longrun.core.export.worst import worst_stretches
 from longrun.core.models.measurement import FlagKind, Tier
+from longrun.core.plan.attempts import CUT_SHORT_SAID
 from longrun.core.plan.unverified import Unverified, unverified_in
 from longrun.core.plan.warnings import offenders_said
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
@@ -591,13 +592,14 @@ def _flags_table(plan: Plan) -> str:
         for stretch in worst:
             flag = stretch.worst
             kind = "HARD" if flag.kind is FlagKind.HARD else "soft"
+            cut = f" ({_e(CUT_SHORT_SAID)})" if clock_ended(plan, flag) else ""
             rows.append(
                 f"<tr><td class='num'><code data-segment=\"{_e(flag.segment_id)}\">"
                 f"{_e(stretch.label)}</code></td>"
                 f'<td><span class="pill {_tier_class(flag.tier)}">{kind}</span></td>'
                 f"<td class='num'>{flag.severity:.2f}</td>"
                 f"<td><code>{_e(flag.reason_code)}</code><br>{_e(stretch.detail)}"
-                f"{_e(old_mark(plan, flag))}</td></tr>"
+                f"{_e(old_mark(plan, flag))}{cut}</td></tr>"
             )
     for doubt in unverified_in(plan):
         first = _e(doubt.segment_ids[0])

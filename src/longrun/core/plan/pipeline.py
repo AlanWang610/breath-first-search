@@ -434,7 +434,9 @@ def build_plan(
         manifest=manifest,
         pacing_caveats=scored.caveats,
         waypoints=merge_waypoints(scored.results),
-        warnings=closed_first([*of_the_checks(scored.verify, scored.segments, beside), *beside]),
+        warnings=closed_first(
+            [*of_the_checks(scored.verify, scored.segments, beside, notes), *beside]
+        ),
         # `None` means the caller did not say, which is not the same as asking and getting
         # nothing back.
         cues=cues if cues is not None else CueSheet(checked=False, reason=NOT_REQUESTED),

@@ -24,7 +24,8 @@ from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
-from longrun.core.plan.attempts import tries
+from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short, tries, why_stopped
+from longrun.core.plan.lengths import NOT_A_DETOURS_BUSINESS
 from longrun.core.plan.unverified import unverified_in
 from longrun.core.plan.warnings import closed_first, in_the_summary, kept_line, offenders_said
 from longrun.core.verify.checks import gap_indices
@@ -69,7 +70,23 @@ def _flag_line(plan: Plan, stretch: Stretch) -> str:
     )
     tried = [each for segment in on for each in attempts_for(plan, segment, flag)]
     tries = [str(at) for at, each in enumerate(plan.attempts, 1) if each in tried]
-    return line + (f" (try {', '.join(tries)}, below)" if tries else "")
+    said = [f"try {', '.join(tries)}, below"] if tries else []
+    said += [CUT_SHORT_SAID] if clock_ended(plan, flag) else []
+    return line + (f" ({'; '.join(said)})" if said else "")
+
+
+def clock_ended(plan: Plan, flag: Flag) -> bool:
+    """Whether a hard flag still stands when the plan's time ran out, and not the ways round it.
+
+    Said beside the flag. The note at the end of the sheet says it of the plan, far below a
+    dangerous crossing (ADR 0117). Of an edited line nothing was tried, so no clock ended that.
+    """
+    return (
+        flag.kind is FlagKind.HARD
+        and flag.scorer not in NOT_A_DETOURS_BUSINESS
+        and plan.route.source != "edited"
+        and cut_short(plan.manifest.degradation)
+    )
 
 
 def old_mark(plan: Plan, flag: Flag) -> str:
@@ -589,10 +606,6 @@ def _tried_head(each: Attempt) -> str:
     return f"{where}{why}: {ended}"
 
 
-#: How the loop begins the note it leaves when it stops with stretches still to try.
-_STOPPED = "stopped improving after "
-
-
 def _untried(plan: Plan) -> list[str]:
     """The hard flags no way round was looked for, the gaps no way across was, and what ended
     the looking.
@@ -614,8 +627,8 @@ def _untried(plan: Plan) -> list[str]:
         ("Hard flags with no way round looked for", left),
         ("Gaps in the line with no way across looked for", _untried_gaps(plan)),
     ]
-    ended = next((n for n in plan.manifest.degradation if n.startswith(_STOPPED)), None)
-    why = f": {ended.partition(': ')[2]}" if ended else ""
+    ended = why_stopped(plan.manifest.degradation)
+    why = f": {ended}" if ended else ""
     done = sum(a.outcome == "rerouted" for a in plan.attempts)
     if plan.route.source == "edited":
         # An edit scores the line it is given and tries nothing, so the rounds are not the reason.

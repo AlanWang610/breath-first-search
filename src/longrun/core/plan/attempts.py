@@ -9,9 +9,10 @@ move it, so every stretch in the stored plan is measured along the line that pla
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Literal, NamedTuple
 
+from longrun.core.models.context import DEADLINE_REASON
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.plan import Alternative, Attempt
@@ -117,9 +118,29 @@ def tries(attempts: Sequence[Attempt]) -> str:
     return f"{len(attempts)} stretch(es) tried, {done} rerouted"
 
 
+#: Why the rounds ended when the clock ended them, whichever rounds those were.
+NO_TIME_SAID = "the time left would not score another candidate"
+
+
+#: How that is said of a hard flag that still stands.
+CUT_SHORT_SAID = "the search for a way round was cut short by the clock"
+
+
 def stopped_improving(attempts: Sequence[Attempt], why: str) -> str:
     """The note a plan leaves when it stops with stretches still to try."""
     return f"stopped improving after {tries(attempts)}: {why}"
+
+
+def why_stopped(notes: Iterable[str]) -> str | None:
+    """What ended the tries, from the note above, or `None` when nothing was left to try."""
+    begins = "stopped improving after "
+    return next((n.partition(": ")[2] for n in notes if n.startswith(begins)), None)
+
+
+def cut_short(notes: Iterable[str]) -> bool:
+    """Whether the clock ended the tries. What is wrong with the line may then have a way round
+    that nobody looked for, which is not to be read as that there is none."""
+    return (why_stopped(notes) or "").startswith((NO_TIME_SAID, DEADLINE_REASON))
 
 
 def carried(attempts: Sequence[Attempt], before: Route, after: Route) -> list[Attempt]:
@@ -169,4 +190,13 @@ def _stretch(route: Route, kept: Route) -> list[tuple[float, float]]:
     return [(p.lat, p.lon) for p in route.points if start <= p.cum_dist_m <= end]
 
 
-__all__ = ["Aside", "alternative", "attempt", "carried", "stopped_improving", "tries"]
+__all__ = [
+    "Aside",
+    "alternative",
+    "attempt",
+    "carried",
+    "cut_short",
+    "stopped_improving",
+    "tries",
+    "why_stopped",
+]
