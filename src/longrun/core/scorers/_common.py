@@ -31,6 +31,7 @@ from longrun.core.data.frames import frame_tags, tagged_rows
 from longrun.core.geo.projections import local_crs, transformer_to
 from longrun.core.geo.segments import DEFAULT_CORRIDOR_BUFFER_M, corridor
 from longrun.core.geo.unmoved import UNMOVED_M, Span, joined
+from longrun.core.models.context import once_a_pass
 from longrun.core.models.geometry import Route, Segment
 
 # Re-exported: they moved beside `lts_from_tags` when a way's LTS inputs got one reader
@@ -109,6 +110,11 @@ def frame_tags_by_way(frame: Any) -> dict[int, dict[str, Any]]:
     return by_way
 
 
+def route_frame(route: Route, ctx: ScorerContext) -> RouteFrame:
+    """The line in its own metres, drawn once a pass for all who measure along it."""
+    return once_a_pass(ctx, route, RouteFrame, lambda: RouteFrame(route))
+
+
 #: The last few corridors' tags per layer store. Six scorers read the same corridor in one
 #: pass, and the tags they share are read and never written.
 _BY_WAY: WeakKeyDictionary[Any, OrderedDict[Any, dict[int, dict[str, Any]]]] = WeakKeyDictionary()
@@ -179,6 +185,25 @@ class RouteFrame:
         self._edges = shapely.linestrings(np.stack([self.xy[:-1], self.xy[1:]], axis=1))
         self._tree = shapely.STRtree(self._edges)
         self._cum_m = np.asarray(self.cum, dtype=float)
+
+    def goes_near(self, geometries: Any, within_m: float) -> Any:
+        """Which of these WGS84 points the route may come within `within_m` of, as one array.
+
+        Never without one that it does: a strip along 100 km has thousands of car parks and
+        signals, `passes` and `going_by` ask of each, and nearly all of them are no (ADR 0129).
+        """
+        import shapely
+
+        out = np.zeros(len(geometries), dtype=bool)
+        points = np.asarray(geometries, dtype=object)
+        some = np.flatnonzero(~(shapely.is_missing(points) | shapely.is_empty(points)))
+        if some.size:
+            places = shapely.points(
+                *self._to_local.transform(shapely.get_x(points[some]), shapely.get_y(points[some]))
+            )
+            near = self._tree.query(places, predicate="dwithin", distance=within_m + 1.0)[0]
+            out[some[np.unique(near)]] = True
+        return out
 
     def locate(self, lon: float, lat: float) -> tuple[float, float]:
         """`(cum_dist_m of the nearest point on the route, perpendicular distance in m)`."""

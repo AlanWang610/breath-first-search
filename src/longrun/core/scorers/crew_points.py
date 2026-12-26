@@ -25,6 +25,7 @@ unsupported run in the system. The measurement is there for the runs that want i
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -41,6 +42,7 @@ from longrun.core.scorers._common import (
     RouteFrame,
     eta_at,
     frame_tags,
+    route_frame,
     tagged_rows,
 )
 from longrun.core.scorers.bailouts import ACCESS_TAGS, is_drivable
@@ -119,21 +121,16 @@ def crew_points(
     except (LayerNotFound, FileNotFoundError):
         return unavailable(name, "no amenities layer: meet points not established")
 
-    from shapely.geometry import Point
-
-    from longrun.core.geo.projections import local_crs, transformer_to
-
-    crs = local_crs(route)
-    to_local = transformer_to(crs)
-    positions = RouteFrame(route)
+    positions = route_frame(route, ctx)
     result = ScorerResult(name=name)
 
-    roads = _drivable(route, ctx, crs)
+    if len(frame):
+        frame = frame[positions.goes_near(frame.geometry, MEET_REACH_M)]
+    beside = tagged_rows(frame)
+    road_from = _drivable(route, ctx, positions, [place for _, place in beside])
     found: list[dict[str, Any]] = []
 
-    for tags, geometry in tagged_rows(frame):
-        if geometry is None or geometry.is_empty:
-            continue
+    for at, (tags, geometry) in enumerate(beside):
         if not is_parking(tags):
             continue
         visits = positions.passes(geometry.x, geometry.y, MEET_REACH_M)
@@ -141,10 +138,9 @@ def crew_points(
             continue
 
         road_m: float | None = None
-        if roads is not None:
-            here = Point(*to_local.transform(geometry.x, geometry.y))
-            road_m = _nearest(roads, here)
-            if road_m is not None and road_m > ROAD_REACH_M:
+        if road_from is not None:
+            road_m = road_from[at]
+            if road_m > ROAD_REACH_M:
                 # Mapped parking with no road within 150 m is an artefact often enough
                 # that including it would put a crew on a track they cannot drive.
                 continue
@@ -206,7 +202,7 @@ def crew_points(
                         }
                     ),
                 },
-                confidence=1.0 if roads is not None else NO_ROADS_CONFIDENCE,
+                confidence=1.0 if road_from is not None else NO_ROADS_CONFIDENCE,
             )
         )
         result.waypoints.append(
@@ -229,7 +225,7 @@ def crew_points(
                 "meet_points": len(found),
                 "car_parks_in_reach": len(in_reach),
                 "reach_m": MEET_REACH_M,
-                "road_access_checked": roads is not None,
+                "road_access_checked": road_from is not None,
                 "largest_gap_m": _largest_gap(route, in_reach),
             },
             confidence=1.0,
@@ -242,7 +238,7 @@ def crew_points(
         kind="crew_parking",
         vintage=ctx.layers.vintage(AMENITIES_LAYER),
     )
-    if roads is None:
+    if road_from is None:
         result.coverage.append(
             CoverageEntry(
                 source=WAYS_LAYER,
@@ -330,23 +326,40 @@ def _detail(road_m: float | None, leg: DriveLeg | None) -> str | None:
     return "; ".join(said) or None
 
 
-def _drivable(route: Route, ctx: ScorerContext, crs: Any) -> Any | None:
+def _drivable(
+    route: Route, ctx: ScorerContext, line: RouteFrame, places: list[Any]
+) -> list[float] | None:
+    """How far each place is from a road a car can use, or infinity where that is farther than
+    `ROAD_REACH_M`. `None` where there are no such roads to ask about.
+
+    The roads near a place and not all there are in the strip: a hundred kilometres have 60,000,
+    and every one was put into metres to find the nearest of each car park (ADR 0129).
+    """
+    import numpy as np
+    import shapely
+
     try:
         frame = ctx.layers.ways_in_corridor(corridor(route, buffer_m=MEET_REACH_M * 3))
     except (LayerNotFound, FileNotFoundError):
         return None
-    from shapely.strtree import STRtree
-
-    keep = [is_drivable(tags) for tags in frame_tags(frame, only=ACCESS_TAGS)]
-    geometries = list(frame.loc[keep].to_crs(crs.to_epsg()).geometry)
-    return STRtree(geometries) if geometries else None
-
-
-def _nearest(tree: Any, where: Any) -> float | None:
-    index = tree.nearest(where)
-    if index is None:
+    keep = np.array([is_drivable(tags) for tags in frame_tags(frame, only=ACCESS_TAGS)], dtype=bool)
+    ways = frame.geometry.to_numpy()[keep] if len(frame) else np.empty(0, dtype=object)
+    if not len(ways):
         return None
-    return float(tree.geometries[int(index)].distance(where))
+    away = [math.inf] * len(places)
+    if not places:
+        return away
+    # In degrees, and only to leave out what is nowhere near.
+    widest = max(abs(place.y) for place in places)
+    reach = 1.1 * ROAD_REACH_M / (111_000.0 * max(math.cos(math.radians(widest)), 0.01))
+    which, near = shapely.STRtree(ways).query(places, predicate="dwithin", distance=reach)
+    if len(near):
+        asked, back = np.unique(near, return_inverse=True)
+        here, roads = line.local(np.asarray(places, dtype=object)), line.local(ways[asked])
+        metres = shapely.distance(here[which], roads[back])
+        for at, each in zip(which.tolist(), metres.tolist(), strict=True):
+            away[at] = min(away[at], each)
+    return away
 
 
 def _largest_gap(route: Route, found: list[dict[str, Any]]) -> float:

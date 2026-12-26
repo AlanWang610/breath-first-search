@@ -28,7 +28,7 @@ from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, Regrounded, ScorerResult
 from longrun.core.models.plan import Manifest, ToolCall
 from longrun.core.scorers.base import NOT_NEEDED, unavailable
-from longrun.core.scorers.kept import attributed, keep, marks, nothing_kept
+from longrun.core.scorers.kept import attributed, keep, marks, nothing_kept, nothing_to_keep
 from longrun.core.scorers.rests_on import judged_by
 
 #: Scorer name -> module path. Scope 8.1 step 5's list, minus the ones whose milestone
@@ -400,6 +400,8 @@ def run_scorers(
         if was is None or as_of is None or onto is None:
             return fresh
         unmoved = not onto.moved or onto.same_line
+        if nothing_to_keep(was, fresh, unmoved=unmoved):
+            return fresh
         # Every source has answered again on nearly every pass, and carrying a long line's
         # thousands of measurements to find that out was a tenth of scoring it (ADR 0125).
         flags = [now for _, now in _flags_onto(was.flags, onto)]

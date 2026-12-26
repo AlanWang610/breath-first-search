@@ -28,7 +28,7 @@ from longrun.core.geo.dem import elevation_profile, sample_elevation
 from longrun.core.geo.followed import follow_a_way
 from longrun.core.geo.matching import assign_way_ids
 from longrun.core.geo.segments import corridor, segment_route
-from longrun.core.models.context import Budget, ScorerContext
+from longrun.core.models.context import Budget, ScorerContext, WorkedOut
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint, Segment
 from longrun.core.models.measurement import ScorerResult
@@ -177,6 +177,7 @@ def score_once(
         return replace(scored, coverage=ctx.coverage)
     finally:
         ctx.coverage = outer
+        ctx.worked_out = None
 
 
 def _score_pass(
@@ -256,6 +257,8 @@ def _score_pass(
         }
     )
 
+    # What the pacing and the scorers each ask of this line is worked out once.
+    ctx.worked_out = WorkedOut(route)
     # The runner's curve, the unpaved stretches and the stops on the line (scope 7.3).
     eta_vector = pace_route(route, segments, ctx, start_at, elevations)
 

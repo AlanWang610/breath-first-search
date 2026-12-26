@@ -27,7 +27,7 @@ from longrun.core.data.postgis import PostGISLayerStore
 from longrun.core.data.timetable import SliceFeed, SliceStop, TimetableSlice
 from longrun.core.geo import dsm, solar
 from longrun.core.geo.segments import segment_route
-from longrun.core.models.context import Budget, FrozenClock, ScorerContext
+from longrun.core.models.context import Budget, FrozenClock, ScorerContext, WorkedOut, once_a_pass
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.features import Feature
 from longrun.core.models.geometry import BBox, LatLon, Route, RoutePoint
@@ -724,3 +724,141 @@ def test_an_old_answer_is_carried_over_only_when_some_of_it_might_stand(
     assert carried == (["closures"] if opened else [])
     monkeypatch.setattr(registry, "nothing_kept", lambda *_a, **_k: False)
     assert short.model_dump() == scored().model_dump()
+
+
+# --- what a pass asks of its line (ADR 0129) ----------------------------------------------
+
+
+def test_what_a_line_does_not_go_near_is_left_out_and_nothing_it_does() -> None:
+    line, rng = RouteFrame(_winding(200, seed=9)), random.Random(5)
+    lat, lon = zip(*[(p.lat, p.lon) for p in _winding(200, seed=9).points], strict=True)
+    places = [
+        shapely.Point(
+            rng.uniform(min(lon) - 0.02, max(lon) + 0.02),
+            rng.uniform(min(lat) - 0.02, max(lat) + 0.02),
+        )
+        for _ in range(600)
+    ]
+    for within in (15.0, 30.0, 400.0):
+        near = line.goes_near([*places, None, shapely.Point()], within)
+        met = [bool(line.passes(p.x, p.y, within)) for p in places]
+        gone_by = [bool(line.going_by(p.x, p.y, within)) for p in places]
+        assert not near[-2:].any(), "a row with no place is near nothing"
+        assert not any(m and not n for m, n in zip(met, near, strict=False))
+        assert not any(g and not n for g, n in zip(gone_by, near, strict=False))
+        assert any(met) and near.sum() < len(places)
+
+
+def test_a_line_is_asked_a_thing_once_a_pass_and_no_other_line_is_answered_for_it() -> None:
+    ctx = ScorerContext(
+        layers=FileLayerStore(Path("nowhere")),
+        rasters=FileRasterStore(Path("nowhere")),
+        cache=SqliteCache(offline=True),
+        clock=FrozenClock(datetime(2026, 8, 10)),
+        coverage=CoverageManifest(),
+        profile=PreferenceProfile(),
+    )
+    one, other = _winding(20), _winding(20)
+    asked: list[int] = []
+
+    def work() -> int:
+        asked.append(len(asked))
+        return asked[-1]
+
+    assert [once_a_pass(ctx, one, "q", work) for _ in range(2)] == [0, 1], "no pass is on"
+    ctx.worked_out = WorkedOut(one)
+    assert [once_a_pass(ctx, one, "q", work) for _ in range(3)] == [2, 2, 2]
+    assert once_a_pass(ctx, one, "another", work) == 3
+    assert once_a_pass(ctx, other, "q", work) == 4, "as like it as it is, it is not that line"
+
+
+class _Hills:
+    """A raster store with one model in it, that counts its readings."""
+
+    def __init__(self, box: BBox) -> None:
+        from rasterio.transform import from_origin
+
+        rng = np.random.default_rng(3)
+        self.array = rng.uniform(200, 300, (3000, 3000)).astype("float32")
+        self.array[::7, ::5] = -9999.0
+        self.at = from_origin(box.min_lon - 0.05, box.max_lat + 0.05, 1 / 10800, 1 / 10800)
+        self.read = 0
+
+    def read_window_meta(self, layer: str, bbox: BBox) -> Any:
+        from longrun.core.data.base import RasterWindow
+
+        self.read += 1
+        return RasterWindow(
+            array=self.array, transform=self.at, crs=None, nodata=-9999.0, res_m=10.0
+        )
+
+
+def test_the_heights_of_a_way_round_come_from_the_ground_already_read() -> None:
+    from longrun.core.geo import dem
+    from longrun.core.geo.projections import bbox_of
+
+    line = _winding(300, seed=8)
+    box = bbox_of(line)
+    inner = [
+        i
+        for i, p in enumerate(line.points)
+        if box.min_lat + 2e-4 < p.lat < box.max_lat - 2e-4
+        and box.min_lon + 2e-4 < p.lon < box.max_lon - 2e-4
+    ][100:120]
+    moved = [
+        p.model_copy(update={"lat": p.lat + 1e-4, "lon": p.lon - 1e-4}) if i in inner else p
+        for i, p in enumerate(line.points)
+    ]
+    way = Route(id="way", points=moved)
+    assert bbox_of(way) == box
+    hills = _Hills(box)
+    first, second = (dem.sample_elevation(each, hills) for each in (line, way))
+    assert hills.read == 1
+    assert (first, second) == tuple(
+        dem.sample_elevation(each, _Hills(box))
+        for each in (line, way)  # type: ignore[arg-type]
+    )
+    assert None in first and first != second
+
+    far = Route(id="far", points=[p.model_copy(update={"lat": p.lat + 0.03}) for p in line.points])
+    assert dem.sample_elevation(far, hills) == dem.sample_elevation(far, _Hills(box))
+    assert hills.read == 2, "another box is another reading"
+
+
+def test_a_car_park_is_as_far_from_a_road_as_the_nearest_of_them_all() -> None:
+    from longrun.core.scorers import crew_points
+
+    rng, route = random.Random(12), _winding(60, seed=3)
+    line = RouteFrame(route)
+
+    def somewhere() -> tuple[float, float]:
+        return LON + rng.uniform(-0.012, 0.012), LAT + rng.uniform(-0.012, 0.012)
+
+    ways = gpd.GeoDataFrame(
+        {"highway": [rng.choice(["residential", "footway"]) for _ in range(120)]},
+        geometry=[
+            shapely.LineString([(x, y), (x + rng.uniform(0, 0.002), y + rng.uniform(0, 0.002))])
+            for x, y in (somewhere() for _ in range(120))
+        ],
+        crs="EPSG:4326",
+    )
+
+    class Layers:
+        def ways_in_corridor(self, corridor: Any) -> Any:
+            return ways
+
+    class Ctx:
+        layers = Layers()
+
+    places = [shapely.Point(*somewhere()) for _ in range(80)]
+    found = crew_points._drivable(route, Ctx(), line, places)  # type: ignore[arg-type]
+    assert found is not None
+    roads = [line.local(g) for g in ways.geometry[ways.highway == "residential"]]
+    for place, away in zip(places, found, strict=True):
+        nearest = min(line.local(place).distance(road) for road in roads)
+        if nearest <= crew_points.ROAD_REACH_M:
+            assert away == pytest.approx(nearest, abs=1e-6)
+        else:
+            assert away > crew_points.ROAD_REACH_M
+    ways["highway"] = "footway"
+    assert crew_points._drivable(route, Ctx(), line, places) is None  # type: ignore[arg-type]

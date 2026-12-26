@@ -181,6 +181,9 @@ THROUGH_M = MAX_MISS_M
 #: and the second or two a busy machine takes to start (ADR 0090).
 WRITE_UP_S = 15.0
 
+#: How many times as long a way takes that is scored in full as one left for its safety.
+CUT_SHARE = 2.0
+
 #: What a metre of hard-flagged road is worth in metres of way round it, once the run is past
 #: the length it may be: one. As a priority, half, because a router that is to pay one metre
 #: more to stay off a metre of road must count that metre twice (ADR 0097).
@@ -615,6 +618,16 @@ class _Search:
         """
         self.pass_s = max(self.pass_s, seconds) if self.timed else seconds
         self.timed = True
+
+    def saw_cut(self, seconds: float) -> None:
+        """What a way left for its safety took, until one scored in full says what that takes.
+
+        The estimate from the first pass is the dearest thing there is to go by: three plans of
+        80 to 100 km whose first ways were all left stopped with 30 to 40 s in hand. A pass that
+        does not fit after all is set aside, and those seconds had no other use.
+        """
+        if not self.timed:
+            self.pass_s = min(self.pass_s, CUT_SHARE * seconds)
 
     def missed(self, stretch: _Stretch, *, scored_any: bool) -> None:
         self.tries += 1
@@ -1621,6 +1634,8 @@ def _arbitrate(
         )
         if pass_result is None or not pass_result.cut:
             took.append(ctx.budget.elapsed_s - began)
+        else:
+            search.saw_cut(ctx.budget.elapsed_s - began)
         # Scope 7.9: a line that fails a check this one passes is not an improvement.
         if pass_result is None:
             continue

@@ -47,12 +47,12 @@ def pace_route(
     the mapped stops, the difference spread evenly: a fountain and a shoelace have no place on
     a map, and the lights that do are part of the same habit.
     """
-    from longrun.core.scorers._common import RouteFrame
+    from longrun.core.scorers._common import route_frame
     from longrun.core.scorers.stop_density import stops_on_route
 
     curves = ctx.profile.pacing.value
     try:
-        waits = stop_waits(stops_on_route(route, segments, ctx, RouteFrame(route)))
+        waits = stop_waits(stops_on_route(route, segments, ctx, route_frame(route, ctx)))
         mapped = True
     except (LayerNotFound, FileNotFoundError):
         waits, mapped = [], False

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import math
 import socket
+from collections import OrderedDict
 from contextlib import suppress
 from datetime import datetime, time, timedelta
 from threading import Event, Timer
@@ -171,6 +172,9 @@ class RegionLayerStore:
         self._pieces: dict[str, list[_Piece]] = {}
         self._areas: dict[str, Any] = {}
         self._present: dict[str, bool] = {}
+        #: The last answers, by layer and by the shape asked about, which is kept so that no other
+        #: can take its number.
+        self._clipped: OrderedDict[tuple[str, int], tuple[Any, GeoDataFrame]] = OrderedDict()
 
     # --- what this region has -------------------------------------------------
 
@@ -245,6 +249,18 @@ class RegionLayerStore:
         return self._clip(layer, LineString([(p.lon, p.lat) for p in route.points]))
 
     def _clip(self, layer: str, geometry: Any) -> GeoDataFrame:
+        """The layer's rows that touch a shape. Twenty scorers ask about one strip, so an answer
+        is kept for the next of them, who reads it and never writes to it (ADR 0129)."""
+        key = (layer, id(geometry))
+        if (held := self._clipped.get(key)) is not None:
+            return held[1]
+        rows = self._cut(layer, geometry)
+        self._clipped[key] = (geometry, rows)
+        while len(self._clipped) > _CLIPS_KEPT:
+            self._clipped.popitem(last=False)
+        return rows
+
+    def _cut(self, layer: str, geometry: Any) -> GeoDataFrame:
         import numpy as np
         import pandas as pd
 
@@ -339,6 +355,9 @@ def _bounds(frame: GeoDataFrame) -> tuple[float, float, float, float]:
     min_x, min_y, max_x, max_y = (float(v) for v in frame.total_bounds)
     return (min_x, min_y, max_x, max_y)
 
+
+#: How many answers a layer store keeps: about what one pass over a line asks.
+_CLIPS_KEPT = 24
 
 #: By when the last departure of the day before has gone, in every feed read so far: Muni's owls run
 #: to 06:52 of the next morning.
