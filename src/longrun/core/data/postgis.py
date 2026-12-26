@@ -118,6 +118,17 @@ LAYER_SOURCES = {"buildings": "overture_buildings", "places": "overture_places"}
 #: layers that have no tags (PAD-US units, TIGER boundaries), which is not an error.
 
 
+def _still_to_read(area: Any, held: Any) -> Any:
+    """The part of `area` not in `held`, or None where that cannot be shown to be all of it.
+
+    A buffer can leave out a part of what it is drawn round and not say so. Ground lost here would
+    be kept as read, and its rows missed for the whole plan, so it is proved (ADR 0125, 0126).
+    """
+    rest = area if held is None else area.difference(held)
+    missing = shapely.buffer(rest, _A_HAIR_DEG)
+    return missing if not rest.is_empty and missing.covers(rest) else None
+
+
 class PostGISLayerStore:
     """Vector layers read from PostGIS. Satisfies `core.data.base.LayerStore`."""
 
@@ -282,8 +293,8 @@ class PostGISLayerStore:
 
         `tags` stays the one column it is in the table, a dict per row: `frame_tags` reads it.
         """
-        missing = (area if held is None else area.difference(held)).buffer(_A_HAIR_DEG)
-        if not missing.is_empty and (scattered or missing.area < _A_LITTLE * area.area):
+        missing = _still_to_read(area, held)
+        if missing is not None and (scattered or missing.area < _A_LITTLE * area.area):
             frame = self._intersecting(layer, missing.wkt, spread=False, scattered=True)
             shapely.prepare(area)
             frame = frame[shapely.intersects(frame.geometry.to_numpy(), area)]

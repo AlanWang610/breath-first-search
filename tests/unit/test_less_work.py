@@ -512,6 +512,30 @@ def test_only_the_ground_not_held_is_asked_about_and_the_rows_are_the_same() -> 
     assert [(a.equals(area), pieces) for a, pieces in store.asked] == [(True, False)] * 2
 
 
+@pytest.mark.parametrize("scattered", [False, True])
+def test_where_a_piece_of_the_missing_ground_is_lost_all_of_it_is_asked_about(
+    monkeypatch: pytest.MonkeyPatch, scattered: bool
+) -> None:
+    """GEOS leaves parts out of a buffer and does not say so. The rows there would be missed for the
+    whole plan, because the ground is then held as read."""
+    held = shapely.box(LON, LAT - 0.01, LON + 1.0, LAT + 0.01)
+    bulges = [shapely.Point(LON + x, LAT + 0.012).buffer(0.004) for x in (0.3, 0.7)]
+    area = shapely.union_all([held, *bulges])
+    rows = gpd.GeoDataFrame(
+        {"way_id": [1, 2]},
+        geometry=[shapely.Point(LON + x, LAT + 0.014) for x in (0.3, 0.7)],
+        crs="EPSG:4326",
+    )
+    whole = shapely.buffer
+    monkeypatch.setattr(postgis.shapely, "buffer", lambda *a, **k: _parts(whole(*a, **k))[0])
+    store = _Rows(rows)
+
+    found = store.fetch("ways", area, held=held, scattered=scattered)
+
+    assert found["way_id"].tolist() == [1, 2]
+    assert [(asked.equals(area), pieces) for asked, pieces in store.asked] == [(True, False)]
+
+
 def test_a_scattered_question_goes_to_the_index_piece_by_piece(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
