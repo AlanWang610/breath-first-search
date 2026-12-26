@@ -764,8 +764,10 @@ def create_app(
         """Which regions are built and what they loaded (scope 10.3's region status).
 
         Read from each region's build manifest, which `build-region` writes and step 5's
-        coverage report fills. A region with no manifest is listed as unbuilt rather than
-        omitted - "not built" and "does not exist" are different answers.
+        coverage report fills, but for how old the sources are and whether the graph is of
+        them: those are asked now, as `longrun region-status` asks them. A region with no
+        manifest is listed as unbuilt rather than omitted - "not built" and "does not
+        exist" are different answers.
         """
         import anyio
 
@@ -1228,9 +1230,9 @@ def _length_of(plan: dict[str, Any]) -> float | None:
 
 
 def _regions() -> list[dict[str, Any]]:
-    from longrun.regions.status import region_statuses, router_answers
+    from longrun.regions.status import region_statuses_now
 
-    return [status.model_dump(mode="json") for status in region_statuses(probe=router_answers)]
+    return [status.model_dump(mode="json") for status in region_statuses_now()]
 
 
 __all__ = ["DEFAULT_PLANS_DIR", "JobView", "PlanSubmission", "create_app"]
