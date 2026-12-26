@@ -22,7 +22,7 @@ from longrun.core.export.worst import Stretch, worst_stretches
 from longrun.core.geo.dem import ElevationProfile
 from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, Tier
-from longrun.core.models.plan import Attempt, Manifest, Plan
+from longrun.core.models.plan import TAKEN_SAID, Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
 from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short, tries, why_stopped
 from longrun.core.plan.lengths import NOT_A_DETOURS_BUSINESS
@@ -558,10 +558,12 @@ def _tried_section(plan: Plan) -> list[str]:
         out.append(f"- {_numbered(ats)}, {heads[at]}{times}.")
         for option in each.options:
             name = "the line as it was" if option.label == "original" else option.label
-            out.append(
-                f"  - `{at + 1}{option.option}` {name}, passed over: "
-                f"{option.length_delta_m:+.0f} m; {option.difference}"
+            said = (
+                TAKEN_SAID
+                if option.since == "taken"
+                else f"passed over: {option.length_delta_m:+.0f} m; {option.difference}"
             )
+            out.append(f"  - `{at + 1}{option.option}` {name}, {said}")
     count = tries(plan.attempts)
     out += ["", f"{count}. Every change is the passed-over line less the one kept.", ""]
     return [*out, *untried]

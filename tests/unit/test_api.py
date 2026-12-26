@@ -293,6 +293,11 @@ def test_a_submission_asking_for_two_vectors_is_refused(client: Any) -> None:
     assert "two vectors" in response.text
 
 
+def test_true_is_not_one_minute_to_search(client: Any) -> None:
+    asked = {"start": "37.7955,-122.3937", "end": "37.7715,-122.4686", "date": "2026-09-15"}
+    assert client.post("/api/plans", json={**asked, "minutes": True}).status_code == 422
+
+
 @pytest.mark.parametrize(
     ("flags", "source", "has_terms"),
     [

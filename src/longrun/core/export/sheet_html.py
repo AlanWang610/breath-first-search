@@ -333,7 +333,8 @@ def worst_last(plan: Plan, worst: dict[str, Flag]) -> list[Segment]:
 
 
 def passed_over(plan: Plan) -> list[dict[str, Any]]:
-    """Every line the loop passed over, named as "What was tried" names it."""
+    """Every line the loop passed over, named as "What was tried" names it, less any that the line
+    has been moved to since."""
     return [
         {
             "name": f"{at}{option.option}",
@@ -345,7 +346,7 @@ def passed_over(plan: Plan) -> list[dict[str, Any]]:
         }
         for at, each in enumerate(plan.attempts, 1)
         for option in each.options
-        if len(option.points) > 1
+        if len(option.points) > 1 and option.since != "taken"
     ]
 
 

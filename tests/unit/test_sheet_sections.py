@@ -392,6 +392,13 @@ def test_the_sheet_says_what_was_tried_and_what_it_would_have_cost() -> None:
     assert "no alternative scored better" in sheet
     assert "`2B` alternative 1, passed over: +240 m; crossings -2 soft" in sheet
 
+    def after(since: str) -> str:
+        option = passed_over.model_copy(update={"since": since})
+        return render_markdown(_plan(attempts=[tried.model_copy(update={"options": [option]})]))
+
+    assert "`1B` alternative 1, not taken then, and the line runs it now" in after("taken")
+    assert "crossings -2 soft; against the line as it was then" in after("earlier")
+
 
 def test_a_hard_flag_nothing_was_tried_for_is_named_with_what_ended_the_looking() -> None:
     """Boston, 28 December: two crossings of a primary at 0.5 km, and why they were left was

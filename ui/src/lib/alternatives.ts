@@ -34,6 +34,8 @@ export interface Option {
   without: string[];
   /** The planner left it out unscored, so its empty numbers are not "the same". */
   unscored?: boolean;
+  /** The line has changed there since, so its scores are against ground no longer on it. */
+  earlier?: boolean;
 }
 
 /** `core.models.plan.LEFT_FOR_SAID`. */
@@ -154,13 +156,15 @@ function spliceEnds(
  *
  * An attempt with no `start_m` is about a stretch a later round moved: there is nowhere on
  * the present line to draw it from, and nothing to splice it into. The same goes for an
- * option whose own ends are off the line now.
+ * option whose own ends are off the line now, and one that the line has been moved to is no
+ * longer passed over.
  */
 export function passedOver(plan: Plan | null): Option[] {
   return (plan?.attempts ?? []).flatMap((attempt, index) => {
     if (plan === null || attempt.start_m === null || attempt.end_m === null) return [];
     const flagged = { startM: attempt.start_m, endM: attempt.end_m };
     return attempt.options.flatMap((option): Option[] => {
+      if (option.since === "taken") return [];
       const ends = spliceEnds(plan.route.points, option.points, option.length_delta_m, flagged);
       if (ends === null) return [];
       const tiers = Object.values(TIER).map((tier) => {
@@ -185,7 +189,8 @@ export function passedOver(plan: Plan | null): Option[] {
         changes: option.score_deltas
           .filter((delta) => delta.hard !== 0 || delta.soft !== 0)
           .map((delta) => `${delta.scorer} (${tierName(delta.tier)}): ${signed(delta.hard, 0)} hard, ${signed(delta.soft, 0)} soft`),
-        better: compareTiers(tiers) < 0 && hardGroundM <= 0,
+        better: compareTiers(tiers) < 0 && hardGroundM <= 0 && option.since !== "earlier",
+        earlier: option.since === "earlier",
         without: [],
         unscored: option.aside === "target",
       }];
@@ -215,7 +220,7 @@ export function tierText({ tier, hard, severity }: TierDelta): string | null {
   return `${tierName(tier)} ${[`${signed(hard, 0)} hard`, ...(moved ? [moved] : [])].join(", ")}`;
 }
 
-type Said = Pick<Option, "lengthDeltaM" | "tiers" | "hardGroundM" | "leftFor" | "unscored">;
+type Said = Pick<Option, "lengthDeltaM" | "tiers" | "hardGroundM" | "leftFor" | "unscored" | "earlier">;
 
 /**
  * The label on the map: the length, and the first tier that moved.
@@ -226,6 +231,7 @@ type Said = Pick<Option, "lengthDeltaM" | "tiers" | "hardGroundM" | "leftFor" | 
  */
 export function headline(option: Said): string {
   const km = `${signed(option.lengthDeltaM / 1000, 2)} km`;
+  if (option.earlier) return `${km} · scored before a change here`;
   if (option.hardGroundM) return `${km} · ${signed(option.hardGroundM, 0)} m hard ground`;
   const first = [...option.tiers].sort((a, b) => a.tier - b.tier).find((tier) => tierText(tier) !== null);
   const moved = first && (first.hard !== 0 ? `${signed(first.hard, 0)} hard` : wayText(first.severity));
@@ -241,5 +247,6 @@ export function deltaText(option: Said): string {
   if (option.hardGroundM) tiers.unshift(`${signed(option.hardGroundM, 0)} m of hard-flagged ground`);
   if (tiers.length === 0) tiers.push(option.unscored ? "not scored" : "scores the same");
   if (option.leftFor) tiers.push(LEFT_FOR_SAID[option.leftFor]);
+  if (option.earlier) tiers.push("against the line as it was then");
   return [`${signed(option.lengthDeltaM / 1000, 2)} km`, ...tiers].join(" · ");
 }

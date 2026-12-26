@@ -170,6 +170,8 @@ export interface Attempt {
     left_for?: LeftFor | null;
     /** `target`: it takes the run off the distance asked for, and was never scored. */
     aside?: "length" | "target" | null;
+    /** What an edit made of it: the line runs it now, or is not the one it was scored against. */
+    since?: "taken" | "earlier";
   }[];
 }
 

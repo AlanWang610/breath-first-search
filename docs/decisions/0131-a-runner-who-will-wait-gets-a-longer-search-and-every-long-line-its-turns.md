@@ -44,7 +44,12 @@ next. Every line a plan draws has one at least every 50 m.
 That is point for point and word for word, and it was so for 22 lines of 39 to 104 km as they were
 drawn, and for 4 of 5 more with 8 m of noise put on every point, as a watch records them.
 
-**The limit has never given another answer. It gives the same one or a refusal.** The fifth noisy line
+**A line as it was drawn gets the same answer with the limit or a refusal.** So did 67 more in four
+regions, with loops, out-and-backs and river crossings among them. A noisy recording can get another
+line: the server drops a step it cannot make within the limit and takes the next best. That was so for
+about 1 or 2 noisy recordings in 100, by up to a tenth of the length, and either answer could be the one
+nearer the truth. Turns are asked for of drawn lines, so this meets the import of a runner's history and
+the MCP tool `map_match`, and nothing on a plan. The fifth noisy line
 was refused. So were lines thinned to a point every 500 m with a limit of 500, and every 1 to 3 km with
 one of 3000; at 200 m none was. That is why it is not sent with points far apart, and why a line that is
 refused with it is asked about again without it, in what is left of the same time. The second request is

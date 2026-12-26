@@ -637,9 +637,10 @@ class GraphHopperRouter:
         """What `/match` says of a line, raising whatever kept it from being an answer.
 
         A line whose points are close together is asked about with a limit on how far the server
-        looks between two of them. That limit never changed an answer, only refused one: a line
-        that leaves the streets, or a noisy recording, may need a long way round to be matched
-        at all. So a refusal is asked again without it, in the time the first one left.
+        looks between two of them. A line that was drawn gets the same answer with it. One that
+        leaves the streets, or a noisy recording, may need a long way round to be matched at all,
+        so a refusal is asked again without it, in the time the first one left. On about one noisy
+        recording in fifty it answers with another line, and neither is the better one (ADR 0131).
         """
         if not _is_close_set(track):
             return self._match_once(track, self.timeout_s, asked)

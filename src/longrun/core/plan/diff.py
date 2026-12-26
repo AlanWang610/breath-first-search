@@ -194,11 +194,17 @@ def place_along(route: Route, lat: float, lon: float, near_m: float) -> float | 
     On the line and not at one of its points: in the middle of a long straight bridge there is
     none within reach, and a detour that left from there was said to leave at the start.
     """
+    found = places_along(route, lat, lon)
+    return min(found, key=lambda place: abs(place - near_m)) if found else None
+
+
+def places_along(route: Route, lat: float, lon: float) -> list[float]:
+    """Every place along `route` where it passes a point: two of them on an out-and-back."""
     scale = np.array([np.cos(np.radians(lat)) * _M_PER_DEGREE, _M_PER_DEGREE])
     line = (np.array([(p.lon, p.lat) for p in route.points]) - (lon, lat)) * scale
     along = np.array([p.cum_dist_m for p in route.points])
     if len(line) < 2:
-        return float(along[0]) if np.hypot(*line[0]) <= SAME_LINE_M else None
+        return [float(along[0])] if np.hypot(*line[0]) <= SAME_LINE_M else []
     begins, runs = line[:-1], np.diff(line, axis=0)
     lengths = (runs**2).sum(axis=1)
     part = np.clip(-(begins * runs).sum(axis=1) / np.where(lengths > 0, lengths, 1.0), 0.0, 1.0)
@@ -206,12 +212,42 @@ def place_along(route: Route, lat: float, lon: float, near_m: float) -> float | 
     at = along[:-1] + part * np.diff(along)
     near = np.flatnonzero(away <= SAME_LINE_M)
     if not len(near):
-        return None
+        return []
     # Each time the line comes by is a run of edges within reach. The closest it comes there is
     # where the point is; past the turn of an out-and-back that is so twice.
     passes = np.split(near, np.flatnonzero(np.diff(near) > 1) + 1)
-    found = [float(at[i]) for each in passes for i in each if away[i] <= away[each].min() + 1.0]
-    return min(found, key=lambda place: abs(place - near_m))
+    return [float(at[i]) for each in passes for i in each if away[i] <= away[each].min() + 1.0]
+
+
+def runs(route: Route, points: Sequence[tuple[float, float]]) -> bool:
+    """Whether `route` runs these `(lat, lon)` points as a stretch, from the first to the last.
+
+    Being near all of them is not enough: an out-and-back passes every point of a way that would
+    turn round sooner, and runs further between its ends.
+    """
+    if len(points) < 2:
+        return False
+    scale = np.array([np.cos(np.radians(points[0][0])) * _M_PER_DEGREE, _M_PER_DEGREE])
+    way = np.array([(lon, lat) for lat, lon in points]) * scale
+    way_m = float(np.hypot(*np.diff(way, axis=0).T).sum())
+    if way_m == 0:
+        return False
+    drawn = shapely.linestrings(way)
+    slack_m = max(SAME_LINE_M, way_m / 100)
+    along = np.array([p.cum_dist_m for p in route.points])
+    line = np.array([(p.lon, p.lat) for p in route.points]) * scale
+    for leaves in places_along(route, *points[0]):
+        for joins in places_along(route, *points[-1]):
+            if joins <= leaves or abs(joins - leaves - way_m) > slack_m:
+                continue
+            inside = along[(along > leaves) & (along < joins)]
+            at = np.concatenate([[leaves], inside, [joins]])
+            there = np.column_stack([np.interp(at, along, line[:, i]) for i in (0, 1)])
+            if (shapely.distance(shapely.points(there), drawn) <= SAME_LINE_M).all() and (
+                shapely.distance(shapely.points(way), shapely.linestrings(there)) <= SAME_LINE_M
+            ).all():
+                return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -590,9 +626,11 @@ __all__ = [
     "SpanDelta",
     "not_compared",
     "place_along",
+    "places_along",
     "plan_diff",
     "result_diff",
     "route_diff",
+    "runs",
     "score_deltas",
     "scored",
 ]

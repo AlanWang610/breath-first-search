@@ -227,6 +227,13 @@ LEFT_FOR_SAID = {
 }
 
 
+#: Said of a passed-over way where the line it was scored against has changed since.
+EARLIER_SAID = "against the line as it was then, which has changed here since"
+
+#: Said of one that the line now runs.
+TAKEN_SAID = "not taken then, and the line runs it now"
+
+
 class Alternative(BaseModel):
     """A line the loop scored and did not keep, for the stretch where it differs.
 
@@ -263,6 +270,12 @@ class Alternative(BaseModel):
     #: `[lat, lon]` of the hard-flagged ground this way leaves, on the line as it then stood. What
     #: of it the final line still has is what the runner is told of (`core.plan.lengths`).
     goes_round: list[tuple[float, float]] = Field(default_factory=list)
+    #: What became of it after its try. `taken`: the line runs it now, so there is nothing left to
+    #: choose. `earlier`: the line between its ends has changed, and what is said of it here is
+    #: against the line as it was.
+    since: Literal["taken", "earlier"] | None = Field(
+        default=None, exclude_if=lambda since: since is None
+    )
 
     @property
     def difference(self) -> str:
@@ -277,11 +290,12 @@ class Alternative(BaseModel):
             lines = [*lines, why] if lines else [f"the same flags, and {why}"]
         if self.safety_only:
             lines.append("ruled out by its safety or a failed check, so nothing else was scored")
-        said = "; ".join(lines)
-        if not self.not_compared:
-            return said or "no scorer differs"
-        missing = f"not scored on both lines: {', '.join(self.not_compared)}"
-        return f"{said}; {missing}" if said else missing
+        if self.not_compared:
+            lines.append(f"not scored on both lines: {', '.join(self.not_compared)}")
+        lines = lines or ["no scorer differs"]
+        if self.since == "earlier":
+            lines.append(EARLIER_SAID)
+        return "; ".join(lines)
 
 
 class Attempt(BaseModel):

@@ -15,10 +15,17 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from longrun.core.models.context import PLAN_MINUTES_MAX, PLAN_MINUTES_MIN
 from longrun.core.models.measurement import FlagKind
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.versions import store_plan
 from longrun.tools.base import ToolSettings
+
+#: In the description, because that is all of a tool's own text that a client is shown.
+_MINUTES = (
+    f"`minutes` is how long the search for a better line may take, {PLAN_MINUTES_MIN:g} to "
+    f"{PLAN_MINUTES_MAX:g}: 3 when left out, and a run of 80 km or more often needs 6."
+)
 
 
 def register(server: Any, settings: ToolSettings) -> None:
@@ -26,7 +33,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         name="plan",
         description=(
             "Scope 8.1: draw a run between points, or a loop of a target distance, improve it, "
-            "score it, and write plan.json. Places are 'lat,lon', a name, or 'stop:NAME'."
+            "score it, and write plan.json. Places are 'lat,lon', a name, or 'stop:NAME'. "
+            + _MINUTES
         ),
     )
     def plan(
@@ -51,10 +59,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         rounds: int = 5,
         minutes: float | None = None,
     ) -> dict[str, Any]:
-        """`overrides` are for this plan only. Nothing here changes the runner's profile.
-
-        `minutes` is how long the search for a better line may take, 1 to 10. Left out it is 3,
-        and a run of 80 km or more often needs 6."""
+        """`overrides` are for this plan only. Nothing here changes the runner's profile."""
         from longrun.core.routing.avoid import area_from_polygon
 
         areas = []
@@ -87,7 +92,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         name="repair",
         description=(
             "Scope 6.1 repair mode: improve a GPX where it is flagged, keep the rest of the "
-            "line as given, score it, and write plan.json. score_only reroutes nothing."
+            "line as given, score it, and write plan.json. score_only reroutes nothing. " + _MINUTES
         ),
     )
     def repair(
@@ -116,7 +121,6 @@ def register(server: Any, settings: ToolSettings) -> None:
         `date` is then optional. That is how a `lock_segment` takes effect. A `pin_waypoint` off
         the line only fails check 11 here: `longrun edit reroute` draws a line through it.
         `forget` names fields of that plan which no longer hold, such as `overrides`.
-        `minutes` is how long the search may take, 1 to 10; left out it is 3.
         """
         fields = {
             "date": date,

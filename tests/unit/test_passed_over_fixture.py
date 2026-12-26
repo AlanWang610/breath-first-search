@@ -14,9 +14,13 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from longrun.core.geo.gpx import normalize
 from longrun.core.models.geometry import Route
-from longrun.core.plan.attempts import attempt
+from longrun.core.models.plan import Attempt
+from longrun.core.plan.attempts import attempt, carried
+from longrun.core.plan.diff import place_along, runs
 from longrun.core.plan.edits import splice
 
 FIXTURE = Path(__file__).parents[2] / "ui" / "src" / "lib" / "fixtures" / "passed-over.json"
@@ -97,6 +101,61 @@ def test_the_fixture_shows_the_difference_it_is_for() -> None:
         (option,) = case["attempts"][0]["options"]
         replacement = Route(id="o", points=normalize([(*p, None) for p in option["points"]]))
         assert splice(kept, *span, replacement).length_m > other.length_m + 500
+
+
+def _tried(name: str) -> tuple[Route, Route, Attempt]:
+    kept, other, _ = _cases()[name]
+    (case,) = [each for each in _built() if each["name"] == name]
+    return kept, other, Attempt.model_validate(case["attempts"][0])
+
+
+def _since(attempts: list[Attempt]) -> str | None:
+    return attempts[0].options[0].since
+
+
+@pytest.mark.parametrize("name", list(_cases()))
+def test_a_way_the_line_was_moved_to_is_no_longer_passed_over(name: str) -> None:
+    """San Francisco to Palo Alto: "Use 6B and lock it", and 6B was still "passed over, comfort
+    better", to be used and locked again (results/181)."""
+    kept, _, tried = _tried(name)
+    (option,) = tried.options
+    leaves = place_along(kept, *option.points[0], tried.start_m or 0.0)
+    joins = place_along(kept, *option.points[-1], tried.end_m or 0.0)
+    assert leaves is not None and joins is not None
+    chosen = Route(id="o", points=normalize([(*p, None) for p in option.points]))
+    moved = splice(kept, leaves, joins, chosen)
+
+    taken = carried([tried], kept, moved)
+    assert _since(taken) == "taken"
+    # Put back, it is a way to choose again, and what it scored was against a line now gone twice.
+    assert _since(carried(taken, moved, kept)) == "earlier"
+
+
+@pytest.mark.parametrize("name", list(_cases()))
+def test_a_change_elsewhere_leaves_a_passed_over_way_as_it_was(name: str) -> None:
+    kept, _, tried = _tried(name)
+    start = kept.points[2]
+    aside = [(start.lat, start.lon), (start.lat - 3 * NORTH, start.lon + EAST)]
+    beside = Route(id="o", points=normalize([(*p, None) for p in aside]))
+    assert _since(carried([tried], kept, splice(kept, 100.0, 200.0, beside))) is None
+
+
+def test_a_change_within_its_ends_makes_what_it_scored_of_an_earlier_line() -> None:
+    kept, _, tried = _tried("around a block")
+    between = [(LAT - 3 * NORTH, LON + e * EAST, None) for e in (15, 17)]
+    below = Route(id="o", points=normalize(between))
+    (after,) = carried([tried], kept, splice(kept, 740.0, 860.0, below))
+    assert _since([after]) == "earlier"
+    assert "against the line as it was then" in after.options[0].difference
+
+
+def test_a_way_that_turns_round_sooner_is_not_taken_for_the_line_that_passes_it() -> None:
+    """Every point of a shorter out-and-back is on the longer one."""
+    longer = _line([*_row(0, 40, 0), *_row(39, 0, 0)])
+    shorter = _line([*_row(0, 30, 0), *_row(29, 0, 0)])
+    turns = [(p.lat, p.lon) for p in shorter.points[25:36]]
+    assert not runs(longer, turns)
+    assert runs(shorter, turns)
 
 
 if __name__ == "__main__":

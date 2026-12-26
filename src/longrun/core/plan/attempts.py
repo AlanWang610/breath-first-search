@@ -23,7 +23,7 @@ from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.plan import Alternative, Attempt
 from longrun.core.plan.arbitrate import Candidate, ground_to_say_m
-from longrun.core.plan.diff import not_compared, place_along, route_diff, score_deltas
+from longrun.core.plan.diff import not_compared, place_along, route_diff, runs, score_deltas
 from longrun.core.scorers.base import left_early
 
 #: `A` is always the line that was kept.
@@ -192,11 +192,17 @@ def carried(attempts: Sequence[Attempt], before: Route, after: Route) -> list[At
 
     A stretch runs from the first of its points the new line still passes to the last. When
     it passes none of them the ground is gone, and the attempt says so with `None` rather
-    than pointing somewhere else.
+    than pointing somewhere else. An option says what became of it (`Alternative.since`): one the
+    runner had put in was still offered, with what it had scored against the line it replaced.
     """
     drift = after.length_m - before.length_m
     out = []
     for each in attempts:
+        options = [
+            option.model_copy(update={"since": _since(option, each, before, after)})
+            for option in each.options
+        ]
+        each = each.model_copy(update={"options": options})
         if each.start_m is None or each.end_m is None:
             out.append(each)
             continue
@@ -210,6 +216,24 @@ def carried(attempts: Sequence[Attempt], before: Route, after: Route) -> list[At
             )
         )
     return out
+
+
+def _since(
+    option: Alternative, tried: Attempt, before: Route, after: Route
+) -> Literal["taken", "earlier"] | None:
+    """What a change of the line from `before` to `after` makes of a way passed over."""
+    if runs(after, option.points):
+        return "taken"
+    if option.since is not None:
+        return "earlier"
+    if tried.start_m is None or tried.end_m is None or len(option.points) < 2:
+        return None
+    leaves = place_along(before, *option.points[0], tried.start_m)
+    joins = place_along(before, *option.points[-1], tried.end_m)
+    if leaves is None or joins is None or joins <= leaves:
+        return None
+    ground = [(p.lat, p.lon) for p in before.points if leaves <= p.cum_dist_m <= joins]
+    return None if len(ground) < 2 or runs(after, ground) else "earlier"
 
 
 def _first_place(ground: Sequence[RoutePoint], after: Route, drift_m: float) -> float | None:

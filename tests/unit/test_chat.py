@@ -174,6 +174,18 @@ def test_a_line_passed_over_goes_by_its_try_and_its_letter_as_the_sheet_and_the_
     said = _read("use 2B for segment 14", gone, offers=_offer).text
     assert "from an earlier line of this plan" in said
 
+    # Put in, and asked for again: it was to replace itself for "-432 m" (results/181).
+    def since(what: str) -> Plan:
+        options = [option.model_copy(update={"since": what}) for option in listed.options]
+        now = listed.model_copy(update={"options": options})
+        return plan.model_copy(update={"attempts": [elsewhere, now]})
+
+    said = _read("use 2B for segment 14", since("taken"), offers=_offer).text
+    assert "2B is the way the line runs there now" in said
+    (proposal,) = _read("use 2B for segment 14", since("earlier"), offers=_offer).proposals
+    assert "+90 m" not in proposal.summary, "that was against the line as it was"
+    assert "against the line as it was then" in proposal.summary
+
 
 def test_b_on_the_map_wins_over_b_on_the_sheet_while_the_line_is_the_same() -> None:
     from longrun.core.plan.alternatives import (

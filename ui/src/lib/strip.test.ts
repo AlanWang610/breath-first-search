@@ -227,6 +227,14 @@ describe("alternatives", () => {
     expect(options[0].changes).toEqual(["crossings (safety): +1 hard, ±0 soft"]);
     expect(options[0].better).toBe(false);
     expect(passedOver(plan([]))).toEqual([]);
+    // One the line was moved to is the line, and one it changed under was scored against another.
+    const after = (since: "taken" | "earlier") =>
+      passedOver(plan([], { attempts: [{ ...attempt, options: [{ ...attempt.options[0], since, score_deltas: [{ scorer: "crossings", tier: TIER.SAFETY, hard: -1, soft: 0, severity: -0.9 }] }] }] }));
+    expect(after("taken")).toEqual([]);
+    const [older] = after("earlier");
+    expect(older.better).toBe(false);
+    expect(deltaText(older)).toMatch(/safety −1 hard, −0.90 · against the line as it was then$/);
+    expect(headline(older)).toMatch(/ km · scored before a change here$/);
     const unscored = { ...attempt.options[0], score_deltas: [], aside: "target" as const };
     const [left] = passedOver(plan([], { attempts: [{ ...attempt, options: [unscored] }] }));
     expect(deltaText(left)).toContain("not scored");

@@ -81,7 +81,8 @@ class PlanSubmission(Body):
     overrides: dict[str, Any] = Field(default_factory=dict)
     rounds: int = Field(default=5, ge=0)
     #: `longrun plan --minutes`: how long the search may take. The usual three when left out.
-    minutes: float | None = None
+    #: Strict, or `true` is one minute.
+    minutes: float | None = Field(default=None, strict=True)
     avoid_high_stress: bool = False
     #: `longrun plan --neutral` (M24): stock `foot_priority` for this plan, over the vector
     #: the runner's profile holds. Here because the CLI has it, which is this model's rule.

@@ -97,7 +97,9 @@ def _flags(seed: int, name: str, tier: Tier, route: Route, segment: Any) -> list
     ]
 
 
-def _city(seed: int, cuts: list[str], silent: str | None = None) -> Any:
+def _city(seed: int, cuts: list[str], silent: str | None = None, *, nearest: bool = False) -> Any:
+    """`silent` has no answer for a way round, or with `nearest` for the nearest one only."""
+
     def score(route: Route, request: Any, ctx: Any, *, enough: Any = None, **kw: Any) -> Any:
         segments = segment_route(route, max_len_m=2500.0)
 
@@ -112,7 +114,8 @@ def _city(seed: int, cuts: list[str], silent: str | None = None) -> Any:
             )
 
         def asked(name: str, tier: Tier) -> ScorerResult:
-            if name == silent and len({p.lat for p in route.points}) > 1:
+            off = max(p.lat for p in route.points) - min(p.lat for p in route.points)
+            if name == silent and (0 < off < 0.0007 if nearest else off > 0):
                 return unavailable(name, "no answer for this ground")
             return ScorerResult(
                 name=name,
@@ -135,11 +138,11 @@ def _city(seed: int, cuts: list[str], silent: str | None = None) -> Any:
 
 
 def _planned(
-    tmp_path: Path, seed: int, *, short: bool, silent: str | None = None
+    tmp_path: Path, seed: int, *, short: bool, silent: str | None = None, nearest: bool = False
 ) -> tuple[LoopOutcome, list[str]]:
     cuts: list[str] = []
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(loop, "score_once", _city(seed, cuts, silent))
+        mp.setattr(loop, "score_once", _city(seed, cuts, silent, nearest=nearest))
         mp.setattr(loop._Search, "is_short", lambda self, budget: short)
         outcome = plan_route(
             _request(), _ctx(tmp_path), start_at=START, route=_route(n=121), router=Grid()
@@ -194,6 +197,23 @@ def test_a_better_way_nobody_could_check_is_told_of_beside_one_that_is_out(tmp_p
         told += any("could not be checked" in each for each in said)
         left += len(cuts)
     assert told > 5 and left > 5, "the seeds have to have had something to say"
+
+
+def test_a_worse_way_does_not_hide_that_a_better_one_could_not_be_checked(tmp_path: Path) -> None:
+    """The nearest way was clean and one scorer had no answer for it. With a second way, three
+    hard flags worse, nothing was said of the first (results/182)."""
+    silent = next(name for name, _, first in SCORERS if not first)
+    told = 0
+    for seed in range(40):
+        full, _ = _planned(tmp_path, seed, short=False, silent=silent, nearest=True)
+        first, _ = _planned(tmp_path, seed, short=True, silent=silent, nearest=True)
+        assert full.plan is not None and first.plan is not None
+        assert first.plan.route.points == full.plan.route.points, seed
+        assert first.plan.manifest.degradation == full.plan.manifest.degradation, seed
+        beside = any(len(each.options) > 0 for each in full.plan.attempts)
+        said = any("could not be checked" in n for n in full.plan.manifest.degradation)
+        told += beside and said
+    assert told > 5, "the seeds have to have had something to say"
 
 
 def test_a_line_that_is_out_after_the_safety_scorers_is_asked_nothing_more(

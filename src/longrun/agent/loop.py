@@ -1707,8 +1707,8 @@ def _arbitrate(
         doubted[entry.label] = doubts
         field.append(entry)
 
-    # A way that is out for its safety is no answer to why the better one was not taken.
-    if unchecked and all(e is field[0] or scoredby[e.label].cut for e in field):
+    # A way no better than the line is no answer to why the better one was not taken.
+    if unchecked and not any(e.label in gaining for e in field):
         ctx.budget.note(_unchecked(span, unchecked))
     dropped, for_target = _off_target_ways(pad, search, stretch, after=len(candidates))
     aside |= for_target

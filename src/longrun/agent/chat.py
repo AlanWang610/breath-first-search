@@ -30,6 +30,7 @@ from collections.abc import Callable, Sequence
 from datetime import date as date_type
 from datetime import datetime
 from datetime import time as time_type
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -37,6 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from longrun.agent import prompts
 from longrun.agent.model import ask, build_agent, settings_from_env
+from longrun.core.geo.gpx import haversine_m
 from longrun.core.plan.explain import (
     explain_close_calls,
     explain_plan,
@@ -49,7 +51,7 @@ from longrun.core.plan.explain import (
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon, Segment
-    from longrun.core.models.plan import Plan
+    from longrun.core.models.plan import Alternative, Plan
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.plan.alternatives import StretchAlternatives
     from longrun.tools.base import ToolSettings
@@ -471,7 +473,10 @@ class _Reader:
             found = found or self._router_offers(start_m, end_m)
         chosen = next((offer for offer in found if offer.option == letter), None)
         if chosen is None:
-            if tried and self._listed_here(int(tried), letter, start_m, end_m):
+            listed = self._listed_here(int(tried), letter, start_m, end_m) if tried else None
+            if listed is not None and listed.since == "taken":
+                raise CannotDo(f"{tried}{letter} is the way the line runs there now.")
+            if listed is not None:
                 raise CannotDo(
                     f"{tried}{letter} is a way from an earlier line of this plan, and it no longer "
                     "leaves and joins the line as it is now, so it cannot be put in."
@@ -538,14 +543,20 @@ class _Reader:
             for o in shown.options
         ]
 
-    def _listed_here(self, tried: int, letter: str, start_m: float, end_m: float) -> bool:
-        """Whether the sheet lists this way for this stretch, whether or not it still fits."""
-        return any(
-            option.option == letter
-            for attempt in (self.plan.attempts[tried - 1 : tried] if tried > 0 else [])
-            if attempt.start_m is not None and attempt.end_m is not None
-            if attempt.start_m < end_m and attempt.end_m > start_m
-            for option in attempt.options
+    def _listed_here(
+        self, tried: int, letter: str, start_m: float, end_m: float
+    ) -> Alternative | None:
+        """The way the sheet lists by this name for this stretch, whether or not it still fits."""
+        return next(
+            (
+                option
+                for attempt in (self.plan.attempts[tried - 1 : tried] if tried > 0 else [])
+                if attempt.start_m is not None and attempt.end_m is not None
+                if attempt.start_m < end_m and attempt.end_m > start_m
+                for option in attempt.options
+                if option.option == letter
+            ),
+            None,
         )
 
     def _stored_offers(self, start_m: float, end_m: float, tried: int | None = None) -> list[Offer]:
@@ -567,18 +578,22 @@ class _Reader:
                 continue
             found = []
             for option in attempt.options:
-                if len(option.points) < 2:
+                if len(option.points) < 2 or option.since == "taken":
                     continue
                 leaves = place_along(route, *option.points[0], begins)
                 joins = place_along(route, *option.points[-1], ends)
                 if leaves is not None and joins is not None and leaves < joins:
+                    more_m = option.length_delta_m
+                    if option.since == "earlier":
+                        way = pairwise(option.points)
+                        more_m = sum(haversine_m(*a, *b) for a, b in way) - (joins - leaves)
                     found.append(
                         Offer(
                             option=option.option,
                             start_m=max(0.5, leaves),
                             end_m=min(route.length_m - 0.5, joins),
                             points=option.points,
-                            length_delta_m=option.length_delta_m,
+                            length_delta_m=more_m,
                             says=f"The planner passed it over: {option.difference}",
                         )
                     )

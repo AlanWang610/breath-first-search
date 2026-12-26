@@ -275,9 +275,11 @@ export function EditPanel({
                         ? `Not fully compared: time ran out before ${option.without.join(", ")}.`
                         : option.unscored
                           ? "Not scored: it takes the run off the distance asked for."
-                          : option.better
-                            ? "Scores better than the line it replaces."
-                            : "Scores no better than the line it replaces."}
+                          : option.earlier
+                            ? "The line has changed here since this was scored. “Find other ways” scores against the line as it is."
+                            : option.better
+                              ? "Scores better than the line it replaces."
+                              : "Scores no better than the line it replaces."}
                     </p>
                     <button
                       disabled={busy}
