@@ -170,7 +170,7 @@ def _run(
     said: list[str] = []
     try:
         profile = profile_in_use()
-        route, stored = read_line(Path(gpx)) if gpx is not None else (None, None)
+        route, stored, loose = read_line(Path(gpx)) if gpx is not None else (None, None, [])
         with SqliteCache(
             settings.cache_path or cache_path_from_env(), offline=settings.offline
         ) as cache:
@@ -190,6 +190,7 @@ def _run(
                 profile=profile,
                 route=route,
                 over=already_there(Path(out_dir) / "plan.json", route),
+                loose=loose,
                 rounds=rounds,
                 neutral=neutral,
                 report=said.append,

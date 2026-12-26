@@ -579,6 +579,15 @@ def test_a_jump_is_said_through_every_edit_until_it_is_mended(
     assert refreshed.exit_code == 0, refreshed.output
     assert jumps() == [first], "and once"
 
+    # `repair` reads the plan and writes another, whose line is this one with the locks on it.
+    for rounds in (["--score-only"], []):
+        out = tmp_path / f"repaired{len(rounds)}"
+        done = runner.invoke(app, ["repair", stored, "--out", str(out), *rounds, *fixtures])
+        assert done.exit_code == 0, done.output
+        again = _plan(out / "plan.json")
+        assert [text for text in again.warnings if text.startswith("The line jumps ")] == [first]
+        assert len(again.loose) == 1, "for the next pass to look at"
+
     [loose] = _plan(plan_file).loose
     ends = re.search(r"Replace (\d+) to (\d+) m", first)
     assert ends and len(loose.jumps) == 2

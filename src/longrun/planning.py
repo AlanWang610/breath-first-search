@@ -40,7 +40,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
     from longrun.core.data.base import Cache
     from longrun.core.models.context import Budget, ScorerContext
-    from longrun.core.models.plan import Plan
+    from longrun.core.models.plan import LooseStretch, Plan
     from longrun.core.models.profile import PreferenceProfile
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.preferences.standing import Standing
@@ -308,8 +308,9 @@ def _standing(
     return {k: v for k, v in out.items() if v not in ([], {})}
 
 
-def read_line(path: Path) -> tuple[Route, PlanRequest | None]:
-    """A line to improve: a GPX, or a stored `plan.json` with the request behind it.
+def read_line(path: Path) -> tuple[Route, PlanRequest | None, list[LooseStretch]]:
+    """A line to improve: a GPX, or a stored `plan.json` with the request behind it and where a
+    chosen stretch jumps to its line.
 
     A lock set on a stored plan (`edit lock`, `lock_segment`) had nothing to protect it from:
     no command ever ran the loop on that plan again. `repair plan.json` is that command.
@@ -323,14 +324,14 @@ def read_line(path: Path) -> tuple[Route, PlanRequest | None]:
 
     if path.suffix.lower() != ".json":
         try:
-            return gpx_read(path, route_id=path.stem), None
+            return gpx_read(path, route_id=path.stem), None, []
         except GpxError as exc:
             raise BadRequest(str(exc)) from exc
     try:
         plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise BadRequest(f"{path} is not a stored plan: {exc}") from exc
-    return with_way_ids(plan).route, plan.request
+    return with_way_ids(plan).route, plan.request, plan.loose
 
 
 def read_point(text: str) -> LatLon:
@@ -832,6 +833,7 @@ def run_plan(
     alternatives: int = 0,
     sites: CallSites | None = None,
     report: Report = lambda line: None,
+    loose: Sequence[LooseStretch] = (),
 ) -> Ran:
     """Draw (or take) a line, run scope 8.1 on it, and return what came of it.
 
@@ -839,7 +841,8 @@ def run_plan(
     pair, `BudgetExceeded` before the first line was drawn, or `CacheMiss`. Anything short of that
     is a plan with a note on it.
 
-    `over` is the stored plan `route` is scored again in place of (`already_there`).
+    `over` is the stored plan `route` is scored again in place of (`already_there`). `loose` is
+    where `route` jumps to a stretch the runner chose, said for as long as the line still does.
 
     Offline, from a runner's own cache, this is the plan the same request made online: what its
     clock and its refusals decided is followed (`data.replay`). Where that cannot be done the plan
@@ -870,6 +873,7 @@ def run_plan(
             sites=sites,
             report=report,
             tape=tape,
+            loose=loose,
         )
     finally:
         cache.tape = budget.tape = None
@@ -908,6 +912,7 @@ def _run_plan(
     sites: CallSites | None,
     report: Report,
     tape: Tape | None,
+    loose: Sequence[LooseStretch],
 ) -> Ran:
     from longrun.agent.loop import (
         MAX_ROUNDS,
@@ -1030,6 +1035,7 @@ def _run_plan(
                 max_rounds=rounds,
                 keep_line=route is not None,
                 over=over,
+                loose=loose,
                 **shared,
             )
         except CacheMiss as miss:

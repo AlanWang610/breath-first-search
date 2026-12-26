@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,7 +16,7 @@ from longrun.core.export.render import sheet_segments
 from longrun.core.export.sheet_html import render_html
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.export.worst import worst_stretches
-from longrun.core.geo.gpx import joined
+from longrun.core.geo.gpx import joined, normalize
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
 from longrun.core.models.measurement import (
@@ -206,7 +208,7 @@ def test_a_jump_that_was_mended_is_not_said() -> None:
     end = loose.jumps[1]
     half = [p for p in line.points if p.lon == line.points[0].lon or p.cum_dist_m > 700.0]
     [left] = still_loose([loose], line.model_copy(update={"points": joined(half)}), None)
-    assert left.jumps == [end]
+    assert [jump.line for jump in left.jumps] == [end.line]
 
     # Replaced by what the runner drew over the jumps: that is theirs to be told of afresh.
     ends = loose.jumps[1].line
@@ -227,7 +229,32 @@ def test_a_jump_along_a_street_is_none() -> None:
 
     streets: Any = _Streets()
     [left] = still_loose([loose], line, streets)
-    assert left.jumps == [loose.jumps[1]]
+    assert [jump.line for jump in left.jumps] == [loose.jumps[1].line]
+
+
+def test_a_jump_where_the_line_comes_by_again_keeps_its_own_metres() -> None:
+    """The runner was told to replace 443 to 2136 m of a 2 km loop, for a stretch of 5 to 443 m."""
+    side, off = 500.0, 90.0
+    around = [(0.0, 0.0), (0.0, side), (side, side), (side, 0.0), (0.0, 0.0)]
+    square = [(a, b) for a, b in zip(around[:-1], around[1:], strict=True)]
+    north, east = 1 / 111_195, 1 / (111_195 * math.cos(math.radians(37.78)))
+
+    def route(metres: list[tuple[float, float]]) -> Route:
+        places = [(37.78 + y * north, -122.4 + x * east, None) for x, y in metres]
+        return Route(id="square", points=normalize(places))
+
+    steps = [i / 25 for i in range(25)]
+    loop = [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for a, b in square for t in steps]
+    plan = _plan().model_copy(update={"route": route([*loop, (0.0, 0.0)])})
+    # Its way in lies on the last side, which the line comes home along.
+    inside = route([(off, y) for y in range(0, 301, 20)])
+    stored, line = with_chosen(plan, 5.0, 300.0, inside, "x")
+    for _ in range(2):  # As each pass leaves it for the next.
+        stored = stored.model_copy(update={"loose": still_loose(stored.loose, line, None)})
+    [said] = said_of(stored.loose, line)
+    assert "The line jumps 90 m at km 0.00 and 90 m at km 0.4" in said
+    begins, ends = (int(m) for m in re.findall(r"Replace (\d+) to (\d+) m", said)[0])
+    assert (begins, ends) == (5, pytest.approx(485, abs=15))
 
 
 # --- failed checks ----------------------------------------------------------
