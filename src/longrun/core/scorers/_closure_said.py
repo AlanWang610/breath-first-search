@@ -8,7 +8,7 @@ so both are said here, of every feed (ADR 0119).
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
@@ -100,12 +100,26 @@ class Teller:
         days = {self._local(feature.start), self._local(feature.end)}
         return {f"{day.month}/{day.day}/{day.year}" for day in days} <= set(_DAY.findall(told))
 
+    def whole_day(self, feature: Feature) -> Feature:
+        """A record as it was meant: one from a midnight to the same midnight is for that day.
+
+        Phoenix's feeds write a closure of one day so. Read as it stands it is over as it begins,
+        and a run on the very day was told nothing.
+        """
+        if feature.start is None or feature.start != feature.end:
+            return feature
+        if self._local(feature.start).time() != time():
+            return feature
+        return feature.model_copy(update={"end": feature.start + timedelta(days=1)})
+
     def dates(self, feature: Feature) -> str:
         """From when to when, on the clock of the place."""
         if feature.start is None and feature.end is None:
             return "" if feature.tier >= _PROSE_TIER else "with no dates given"
         start = self._local(feature.start) if feature.start else None
         end = self._local(feature.end) if feature.end else None
+        if start is not None and start.time() == time() and end == start + timedelta(days=1):
+            return f"on {start:%Y-%m-%d}"
         if start is not None and end is not None and end - start < _BY_THE_HOUR:
             return f"{start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M}"
         if end is None:

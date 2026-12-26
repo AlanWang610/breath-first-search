@@ -331,6 +331,27 @@ def test_points_near_one_stretch_are_one_note_whoever_gave_them(tmp_path: Path) 
     assert "sewer" in (flag.detail or "") and "; 1 more like it" in (flag.detail or "")
 
 
+def test_a_point_a_detour_comes_close_to_is_not_told_of_twice(tmp_path: Path) -> None:
+    """It has a flag of its own then. The note kept for the silent city went on naming it, as the
+    city's, and the city's own point was named nowhere."""
+    culvert = _shut((440, 110), detail="culvert")
+    past_it = _route(_along(0, 400) + _along(400, 700, 150.0) + _along(700, 1600))
+    for off, named in ((-90, "sewer"), (-130, "culvert")):
+        sewer = _shut((390, off), detail="sewer")
+        city, state = Feed("city.sf", SF, [sewer]), Feed("wzdx.state", CA, [culvert])
+        desk = Desk(tmp_path, city, state)
+        (note,) = _flags(plan := desk.first(_route(_along(0, 1600))))
+        assert (note.detail or "").startswith(named) and "; 1 more like it" in (note.detail or "")
+        # The detour is near enough to the state's point for a flag of its own.
+        city.up = False
+        own, kept = sorted(_flags(desk.again(plan, past_it)), key=lambda f: f.reason_code)
+        assert (own.about, own.reason_code) == (culvert.identity, "closure_nearby")
+        assert (kept.about, kept.reason_code) == (sewer.identity, "closure_point_nearby")
+        assert kept.sources == ("city.sf",) and "more like it" not in (kept.detail or "")
+        told = "sewer" if named == "sewer" else "another closure"
+        assert (kept.detail or "").startswith(told)
+
+
 def test_points_the_new_answer_has_all_of_are_the_new_note(tmp_path: Path) -> None:
     sewer, culvert = _shut((500, 100), detail="sewer"), _shut((520, 90), detail="culvert")
     city, state = Feed("city.sf", SF, [sewer]), Feed("wzdx.state", CA, [])

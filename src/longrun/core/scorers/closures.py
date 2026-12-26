@@ -253,7 +253,7 @@ def closures(
     wide = 0
     points: dict[str, list[_Near]] = {}
 
-    for feature in found.features:
+    for feature in map(teller.whole_day, found.features):
         if not vertices(feature.geometry):
             # A record about a whole jurisdiction ("every trail in the county is closed
             # through the 30th"). It was dropped here as off-route, which made a portal's or
@@ -316,6 +316,9 @@ def _is_shut_point(feature: Feature) -> bool:
     return len(vertices(feature.geometry)) == 1 and blocks_pedestrians(feature)
 
 
+#: How a note on a closure given as a point goes on, after what is closed.
+ONE_POINT = " (given as one point"
+
 #: How a note on several points ends.
 _MORE = re.compile(r"; \d+ more like it near here\)$")
 
@@ -342,7 +345,7 @@ def _point_flag(segment_id: str, near: list[_Near], teller: Teller) -> Flag:
         severity=round(POINT_SEVERITY * max(f.confidence for _, f, _ in near), 3),
         reason_code="closure_point_nearby",
         detail=of_several(
-            f"{teller.said(feature)} (given as one point, "
+            f"{teller.said(feature)}{ONE_POINT}, "
             f"{offset_m:.0f} m from the route, tier {feature.tier}; how far the closure runs is "
             "not stated, so it may or may not reach the route)",
             len(near),

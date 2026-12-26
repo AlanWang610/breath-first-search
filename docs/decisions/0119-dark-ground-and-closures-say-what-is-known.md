@@ -19,6 +19,8 @@ an untagged way has said nothing.
 gives one. Otherwise it is the street the works run along on the map, and the words "by the map" say
 so. The dates are on the clock of the place in the season they fall in, so works from 1 July do not
 begin on 30 June. A feed that gives no dates is said to give none, and one with no end "no end given".
+One from a midnight to the same midnight is for that day: Phoenix's two feeds write a one-day closure so,
+and a run on the very morning was told nothing, since it was over as it began.
 Prose read from a page has its dates in its words already. A detour is called one, with the road it
 goes round.
 

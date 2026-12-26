@@ -307,6 +307,7 @@ def keep(
         if left is None:
             continue
         said_by, ground = left
+        flag = _less_the_given(flag, said_by, flags)
         rest = _read_again(flag, said_by, ground, flags, since)
         if rest is not None:
             if not rest:
@@ -543,6 +544,35 @@ def _read_again(
         flags[same[0]] = flags[same[0]].model_copy(update={"ground_m": whole_of_it})
         return ()
     return rest
+
+
+def _less_the_given(flag: Flag, said_by: tuple[str, ...], flags: list[Flag]) -> Flag:
+    """A kept note on several points, without those that have a flag of their own now.
+
+    A detour can bring one of them near enough for that. The note goes on about the others, and the
+    new flag waits for the silent source as well, which may have been one that gave this point.
+    """
+    if flag.reason_code != _POINTS:
+        return flag
+    from longrun.core.scorers.closures import ONE_POINT, of_several
+
+    things = _things(flag)
+    given = [
+        i
+        for i, each in enumerate(flags)
+        if each.scorer == flag.scorer and each.reason_code != _POINTS and each.about in things
+    ]
+    left = things - {flags[i].about or "" for i in given}
+    if not given or not left:
+        return flag
+    detail = flag.detail or ""
+    if any((flags[i].detail or "").startswith(detail.partition(ONE_POINT)[0]) for i in given):
+        # A note names the nearest of its points only, and that is the one given now.
+        detail = f"another closure{ONE_POINT}; an earlier reading had it, and not by name)"
+    for i in given:
+        flags[i] = flags[i].model_copy(update={"sources": _with(flags[i], said_by)})
+    left_of_it = {"about": "+".join(sorted(left)), "detail": of_several(detail, len(left))}
+    return flag.model_copy(update=left_of_it)
 
 
 def _things(flag: Flag) -> set[str]:

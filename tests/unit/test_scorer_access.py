@@ -379,6 +379,31 @@ def test_a_closure_is_read_at_the_runners_arrival_there_not_at_an_earlier_point(
     assert [f.kind for f in result.flags] == [FlagKind.HARD]
 
 
+def test_a_closure_from_a_midnight_to_the_same_one_is_for_that_day(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Phoenix's two feeds write a one-day closure so, a parade among them. A run that morning
+    began after its end, and was told nothing."""
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    etas = [START + timedelta(minutes=5 * i) for i in range(len(route.points))]
+    midnight = datetime(START.year, START.month, START.day) + timedelta(hours=7)  # in UTC
+
+    def told(at: datetime, **more: Any) -> list[Any]:
+        ctx = ctx_factory([_feature(geometry=_along(), start=at, end=at, **more)])
+        return cl.closures(route, segments, ctx, etas).flags
+
+    (shut,) = told(midnight)
+    assert shut.kind is FlagKind.HARD and f"on {START:%Y-%m-%d} (" in shut.detail
+    (beside,) = told(midnight, category="some-lanes-closed")
+    assert beside.reason_code == "closure_nearby"
+    for days in (-1, 1):
+        assert told(midnight + timedelta(days=days)) == []
+    # At any other hour it is a record that is over as it begins.
+    assert told(midnight + timedelta(hours=3)) == []
+
+
 def test_works_that_are_over_or_begin_after_the_finish_are_not_told_of(
     ctx_factory: Any, tmp_path: Any
 ) -> None:
