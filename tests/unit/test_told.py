@@ -172,6 +172,30 @@ def _report(*failed: CheckResult) -> VerifyReport:
     return VerifyReport(results=list(failed))
 
 
+def test_the_terminal_says_that_a_road_of_the_line_is_shut(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`plan` and `repair` printed how long a line was and what they wrote, and nothing of a street
+    on it that is shut (results/121). They write by one function, and the others that leave a plan
+    print its warnings by the same one."""
+    from longrun.agent.loop import LoopOutcome, Scratchpad
+    from longrun.cli.repair import write_outputs
+
+    said = [
+        "This run got longer: 2.0 km.",
+        f"{HEAT_SAID}: no weather was read.",
+        f"{SHUT_SAID} while you are on it: km 0.4, Construction: North 12th Street, by a portal.",
+        f"{CLOSED_SAID} Part of it is closed to people on foot: km 0.0 to 0.3. Why: x.",
+    ]
+    plan = _plan(warnings=said)
+    pad = Scratchpad(plan_id=plan.id, request=plan.request)
+    outcome = LoopOutcome(plan=plan, scratchpad=pad)
+    for out in (tmp_path / "out", None):
+        write_outputs(outcome, out, rounds=0)
+        lines = [x for x in capsys.readouterr().err.splitlines() if x.startswith("warning: ")]
+        assert lines == [f"warning: {said[i]}" for i in (3, 2, 1, 0)]
+
+
 def test_a_failed_check_is_a_warning_by_what_it_is_for_and_where() -> None:
     check = CheckResult(
         number=8, name="no_dangerous_crossing", status="failed", offenders=["s00002", "s00001"]
