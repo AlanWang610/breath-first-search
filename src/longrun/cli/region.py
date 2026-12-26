@@ -843,6 +843,7 @@ def router_import(
         ground_grid,
         import_launch,
         java_executable,
+        marks_no_sidewalk,
         run_import,
         settle,
         tagged_as,
@@ -887,6 +888,11 @@ def router_import(
     except ImportFailed as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=exc.code or 1) from exc
+    if not marks_no_sidewalk(launch.graph):
+        typer.echo(
+            "no road in this graph is marked as having no sidewalk: nobody mapped one here, or "
+            "the extract was tagged before that was written, and `build-region` tags it again"
+        )
 
 
 def _extract_ground(region: str) -> tuple[Path, str]:

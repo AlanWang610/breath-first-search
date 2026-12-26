@@ -848,11 +848,15 @@ def own_roads_coverage(covered: list[Jurisdiction]) -> int:
         )
 
 
-def record_elevation(connection: Any, region: str, vintage: str | None) -> None:
+def record_elevation(
+    connection: Any, region: str, vintage: str | None, *, sidewalks: bool = False
+) -> None:
     """The ground a region's graph has its slopes from, where `pin_region` finds it.
 
     A route drawn with a hills term depends on it, so it is part of what a recorded route is
     keyed on, and a graph rebuilt over newer ground does not answer with the old one's routes.
+    So is whether it knows which roads have no sidewalk: what a graph holds is kept under its
+    name, and one rebuilt from the same streets would be remembered as not knowing (ADR 0133).
     """
     from longrun.core.data.postgis import GRAPH_SCHEMA
 
@@ -866,6 +870,12 @@ def record_elevation(connection: Any, region: str, vintage: str | None) -> None:
                 "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage) "
                 "VALUES (%s, 'elevation', %s, %s)",
                 (GRAPH_SCHEMA, region, vintage),
+            )
+        if sidewalks:
+            cursor.execute(
+                "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage) "
+                "VALUES (%s, 'sidewalks', %s, 'sidewalks')",
+                (GRAPH_SCHEMA, region),
             )
     connection.commit()
 
@@ -889,7 +899,9 @@ def step_graph(ctx: BuildContext) -> StepRecord:
         graph_elevation,
         graph_identity,
         graph_location,
+        holds_sidewalks,
         is_finished,
+        lacking,
         require_importer,
         settle,
         tagged_as,
@@ -933,9 +945,11 @@ def step_graph(ctx: BuildContext) -> StepRecord:
     before = ctx.manifest.steps.get("graph")
     asked = ctx.refresh or (before is not None and before.status in ("pending", "failed"))
     if is_finished(graph) and not ctx.force:
-        if held == identity and graph_elevation(graph) == elevation:
+        same = held == identity and graph_elevation(graph) == elevation
+        if same and not lacking(graph, entry.config_path):
             # Again, because a build can die between the graph and this.
-            record_elevation(ctx.connection, ctx.spec.name, elevation)
+            walks = holds_sidewalks(graph)
+            record_elevation(ctx.connection, ctx.spec.name, elevation, sidewalks=walks)
             return StepRecord(status="done", detail=f"{graph} is already built from {identity}")
         if held is None and not asked:
             return StepRecord(
@@ -957,7 +971,8 @@ def step_graph(ctx: BuildContext) -> StepRecord:
         return StepRecord(status="failed", detail=str(exc))
     except LaunchError as exc:
         return StepRecord(status="blocked", detail=str(exc))
-    record_elevation(ctx.connection, ctx.spec.name, elevation)
+    walks = holds_sidewalks(graph)
+    record_elevation(ctx.connection, ctx.spec.name, elevation, sidewalks=walks)
     size_mb = sum(f.stat().st_size for f in graph.rglob("*") if f.is_file()) / 1e6
     return StepRecord(
         status="done",
@@ -970,6 +985,7 @@ def step_graph(ctx: BuildContext) -> StepRecord:
             "graph_mb": round(size_mb),
             "roads": tagged.roads,
             "roads_unscored": tagged.missing,
+            "roads_no_sidewalk": tagged.no_sidewalk,
         },
     )
 

@@ -8,10 +8,11 @@ import com.graphhopper.routing.ev.ImportRegistry;
 import com.graphhopper.routing.ev.ImportUnit;
 import com.graphhopper.routing.ev.IntEncodedValueImpl;
 import com.graphhopper.routing.ev.MaxSlope;
+import com.graphhopper.routing.ev.SimpleBooleanEncodedValue;
 
 /**
- * An {@link ImportRegistry} that knows one extra encoded value, {@code lts}, and delegates
- * every other name to {@link DefaultImportRegistry}. Given the region's ground it also fills
+ * An {@link ImportRegistry} that knows two extra encoded values, {@code lts} and
+ * {@code no_sidewalk}, and delegates every other name to {@link DefaultImportRegistry}. Given the region's ground it also fills
  * GraphHopper's own slope encoded values from it ({@link GroundSlopeParser}).
  *
  * <p>Two things make this work without forking GraphHopper:
@@ -21,14 +22,16 @@ import com.graphhopper.routing.ev.MaxSlope;
  *       {@code GraphHopper.setImportRegistry} is public, so the registry is replaceable from
  *       outside. It is consulted only by {@code GraphHopper.prepareImport()}, i.e. only on the
  *       import path.
- *   <li>The encoded value is a stock {@link IntEncodedValueImpl}, not a custom subclass. The
+ *   <li>Each encoded value is a stock class ({@link IntEncodedValueImpl},
+ *       {@link SimpleBooleanEncodedValue}), not a custom subclass. The
  *       built graph serialises it into {@code properties} and
  *       {@code EncodingManager.fromProperties} reconstructs it on load with no registry
  *       involved -- so an unmodified {@code graphhopper-web} jar can serve a graph that
- *       contains {@code lts}.
+ *       contains them.
  * </ol>
  *
  * <p>3 bits store 0..7. 0 means "no lts tag on this way"; 1..4 are the Furth levels.
+ * {@code no_sidewalk} is false on a road nobody has tagged: unknown is not missing.
  */
 public final class LtsImportRegistry implements ImportRegistry {
 
@@ -36,6 +39,8 @@ public final class LtsImportRegistry implements ImportRegistry {
     public static final int MIN_LTS = 1;
     public static final int MAX_LTS = 4;
     private static final int BITS = 3;
+
+    public static final String NO_SIDEWALK = "no_sidewalk";
 
     /** The unit GraphHopper's slope encoded values name as the parser that fills them. */
     private static final String SLOPES = "slope_calculator";
@@ -55,6 +60,12 @@ public final class LtsImportRegistry implements ImportRegistry {
                     KEY,
                     props -> new IntEncodedValueImpl(KEY, BITS, false),
                     (lookup, props) -> new OSMLtsParser(lookup.getIntEncodedValue(KEY)));
+        }
+        if (NO_SIDEWALK.equals(name)) {
+            return ImportUnit.create(
+                    NO_SIDEWALK,
+                    props -> new SimpleBooleanEncodedValue(NO_SIDEWALK),
+                    (lookup, props) -> new OSMNoSidewalkParser(lookup.getBooleanEncodedValue(NO_SIDEWALK)));
         }
         if (SLOPES.equals(name) && ground != null) {
             return ImportUnit.create(

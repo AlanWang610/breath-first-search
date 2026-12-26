@@ -82,6 +82,21 @@ def test_a_graph_of_what_is_here_is_current(region: dict[str, Any]) -> None:
     assert _graph() == ("current", f"{Path('data/graphhopper/here-gh')}, of {LEVELS}")
 
 
+def test_a_graph_without_a_value_its_config_asks_for_is_behind(region: dict[str, Any]) -> None:
+    """ADR 0133: the next build makes it again, and until then the graph answers as it did."""
+    config = Path("deploy/graphhopper/config-here-lts.yml")
+    config.write_text(config.read_text() + "  graph.encoded_values: lts, no_sidewalk\n")
+    held = Path("data/graphhopper/here-gh/properties.txt")
+    assert _graph()[0] == "current", "one that does not say what it holds is taken at its word"
+    held.write_text('graph.encoded_values=["{\\"name\\":\\"lts\\"}"]')
+    word, why = _graph()
+    assert word == "STALE" and "before its config asked for no_sidewalk" in why
+    held.write_text(
+        'graph.encoded_values=["{\\"name\\":\\"lts\\"}","{\\"name\\":\\"no_sidewalk\\"}"]'
+    )
+    assert _graph()[0] == "current"
+
+
 @pytest.mark.parametrize(
     ("moved", "to", "word", "why"),
     [
@@ -257,7 +272,7 @@ def test_an_import_that_fails_in_a_build_is_tried_again_by_the_next(
     from longrun.regions import build, graphhopper, lts, tags, terrain
 
     class Tagged:
-        roads = missing = 0
+        roads = missing = no_sidewalk = 0
 
     class Rolled:
         def rollback(self) -> None: ...
