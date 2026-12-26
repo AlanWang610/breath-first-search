@@ -120,17 +120,17 @@ def test_an_answer_past_its_age_is_said_to_be_again(tmp_path: Path) -> None:
     def down() -> Any:
         raise RuntimeError("down")
 
-    path = tmp_path / "c.sqlite"
+    path, today = tmp_path / "c.sqlite", date.today()
     with SqliteCache(path) as cache:
-        fetch(cache, "a.feed", {}, date.today(), lambda: {"x": 1})
+        fetch(cache, "a.feed", {}, today, lambda: {"x": 1})
         cache._conn.execute("UPDATE cache SET stored_at = datetime('now', '-5 hours')")
         cache.tape = Tape()
-        fetch(cache, "a.feed", {}, date.today(), down)
+        fetch(cache, "a.feed", {}, today, down)
         kept, old = cache.tape.to_keep(), cache.calls[-1].as_of
     assert old is not None
     with SqliteCache(path, offline=True) as cache:
         cache.tape = Tape(kept)
-        fetch(cache, "a.feed", {}, date.today(), down)
+        fetch(cache, "a.feed", {}, today, down)
         assert cache.calls[-1].as_of == old
 
 
