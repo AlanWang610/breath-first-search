@@ -720,3 +720,94 @@ def test_how_is_the_water_is_answered_in_minutes() -> None:
     own = plan.profile.model_copy(update={"carry_capacity_ml": entry})
     said = _read("how is the water", plan.model_copy(update={"results": [dry], "profile": own}))
     assert "about 474 ml; you carry 500 ml." in said.text
+
+
+# --- "keep that" (scope 6.3) ---------------------------------------------------------------
+
+
+def _run_with(**overrides: Any) -> Plan:
+    plan = _plan()
+    request = plan.request.model_copy(update={"overrides": overrides})
+    return plan.model_copy(update={"request": request})
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "keep that",
+        "Keep it.",
+        "please keep this",
+        "keep my changes",
+        "yes, keep those settings",
+        "keep that for next time",
+    ],
+)
+@pytest.mark.parametrize("selected", [False, True])
+def test_keep_that_is_what_the_plan_alone_was_run_with(said: str, selected: bool) -> None:
+    plan = _run_with(**{"sun.hot": -1, "sun.cool": 0.5, "traffic_tolerance": 3})
+    here = plan.segments[3]
+    on = Selection(start_m=here.cum_start_m + 1, end_m=here.cum_start_m + 2) if selected else None
+    reply = _read(said, plan, selection=on)
+
+    assert reply.read_by == "exact"
+    assert [(p.operation, p.key, p.value) for p in reply.proposals] == [
+        ("preference", "sun", {"cool": 0.5, "hot": -1}),
+        ("preference", "traffic_tolerance", 3),
+    ]
+    assert "for this run only" in reply.text and "every plan" in reply.text
+    # The words could have meant the stretch, so the answer says how to have that.
+    could_be_ground = selected and said.lower().rstrip(".").endswith(("that", "it", "this", "time"))
+    assert ("lock this" in reply.text) is could_be_ground
+    assert load_profile() == load_defaults(), "read, and not saved"
+
+
+def test_keep_that_with_nothing_to_keep_says_so_and_offers_the_selected_stretch() -> None:
+    alone = _read("keep that")
+    assert alone.proposals == [] and "no preference to keep" in alone.text
+
+    here = _plan().segments[3]
+    on = Selection(start_m=here.cum_start_m + 1, end_m=here.cum_start_m + 2)
+    reply = _read("keep that", selection=on)
+    (lock,) = reply.proposals
+    assert lock.operation == "lock" and "no preference to keep" in reply.text
+    assert "Lock s00003" in reply.text
+    assert _read("keep my changes", selection=on).proposals == [], "those words name no ground"
+
+    # A line redrawn since leaves the selection nowhere, which is no reason to refuse the words.
+    gone = Selection(start_m=90_000, end_m=90_010)
+    assert "no preference to keep" in _read("keep that", selection=gone).text
+
+
+@pytest.mark.parametrize(
+    "said", ["keep segment 14", "keep km 1 to 1.5", "lock this", "keep this stretch", "lock that"]
+)
+def test_a_place_that_is_kept_is_still_a_lock(said: str) -> None:
+    on = Selection(start_m=1, end_m=2)
+    (proposal,) = _read(said, _run_with(traffic_tolerance=3), selection=on).proposals
+    assert proposal.operation == "lock"
+
+
+def test_what_is_kept_already_is_not_offered_again() -> None:
+    from longrun.core.preferences.store import state_entry
+
+    held = state_entry(load_defaults(), "traffic_tolerance", 3, on=TODAY - timedelta(days=9))
+    plan = _run_with(**{"traffic_tolerance": 3, "stops_tolerance": 5})
+    (only,) = read_message("keep that", plan, held, today=TODAY).proposals
+    assert only.key == "stops_tolerance"
+    done = state_entry(held, "stops_tolerance", 5, on=TODAY)
+    reply = read_message("keep that", plan, done, today=TODAY)
+    assert reply.proposals == [] and "already says" in reply.text
+
+
+def test_keep_that_cannot_save_past_a_floor() -> None:
+    reply = _read("keep that", _run_with(**{"stops_tolerance": 5, "traffic_tolerance": 4}))
+    assert reply.proposals == [] and "hard flag" in reply.text
+
+
+def test_other_words_for_keep_that_go_through_the_same_answer(model: Any) -> None:
+    _, answers = model
+    answers.append({"reply": "Of course.", "operations": [{"operation": "keep"}]})
+    reply = _read("I liked it like this, do it that way always", _run_with(stops_tolerance=5))
+    (proposal,) = reply.proposals
+    assert (proposal.operation, proposal.key) == ("preference", "stops_tolerance")
+    assert reply.read_by == "model" and "for this run only" in reply.text

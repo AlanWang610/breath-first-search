@@ -179,7 +179,7 @@ refresh the scope sets.
 | 6.3 Profile file: value, weight, provenance, updated | met | `profile show` |
 | 6.3 Every key in the table, with its default | met | `profile show` prints the eleven and pacing; carry is 500 ml, sun 0 / 0 / 22 |
 | 6.3 Sun is not assumed bad; WBGT counts anyway | met | SF: 0% shade, no sun flag. Phoenix golden: WBGT hard on every stretch |
-| 6.3 Overrides do not persist unless kept | met | REQ, then `profile keep` made both `stated` |
+| 6.3 Overrides do not persist unless kept | met | REQ, then `profile keep` made both `stated`. "Keep that", "keep it" and "keep my changes" in the page's chat, `longrun chat` and MCP `read_reply` propose the same, one preference to a button, and nothing is saved without it; MCP `profile_keep` writes with `confirmed=true`. With a stretch selected the answer adds how to lock it, and offers the lock where the plan was run with nothing of its own. "Keep segment 14" and "lock this" are a lock (`test_chat.py`, `test_library.py`) |
 | 6.3 A remark becomes a proposal, confirmed before saving | met | with no model, only the chat reads it: the page's pane, `longrun chat` and MCP `read_reply` propose "I don't mind sun when it's cool", and nothing is saved without `--save`. `profile say` and MCP `profile_say` need a model and refuse without one |
 | 6.3 Stated over inferred | met | HIST with a stated surface leaves it (`test_cli_profile.py`) |
 | 6.3 Inferred only from feedback after a run | changed | `longrun feedback`, the page, the API and MCP (ADR 0095, `test_feedback.py`). An uploaded history infers too (ADR 0073), and keeps its say. A remark counts once two runs agree, and then only settles draws; finish times that agree move the pace, and flags that read the clock follow it |

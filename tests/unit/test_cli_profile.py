@@ -494,6 +494,29 @@ def test_keep_takes_parts_of_an_entry_and_saves_all_or_none(plan_file: Path) -> 
     assert (held.sun.value.hot, held.sun.value.cool) == (-1.0, 0.5)
 
 
+def test_keep_by_a_tool_shows_the_change_and_writes_on_a_yes(plan_file: Path) -> None:
+    keep = _tool("profile_keep")
+    nothing = keep(str(plan_file), confirmed=True)
+    assert (nothing["checked"], nothing["changes"], nothing["saved"]) == (True, [], False)
+
+    plan = Plan.model_validate_json(plan_file.read_text(encoding="utf-8"))
+    given = {"sun.hot": -1, "stops_tolerance": 6}
+    request = plan.request.model_copy(update={"overrides": given})
+    text = plan.model_copy(update={"request": request}).model_dump_json()
+    plan_file.write_text(text, encoding="utf-8")
+
+    asked = keep(str(plan_file))
+    assert asked["saved"] is False and load_profile() == load_defaults()
+    assert [change["key"] for change in asked["changes"]] == ["stops_tolerance", "sun"]
+    assert "hot -1" in asked["changes"][1]["now"] and "hot 0" in asked["changes"][1]["was"]
+
+    assert keep(str(plan_file), confirmed=True)["saved"] is True
+    held = load_profile()
+    assert (held.sun.value.hot, held.stops_tolerance.value) == (-1.0, 6.0)
+    assert "nothing to keep" in _longrun("profile", "keep", str(plan_file)), "it is kept already"
+    assert keep("no/such/plan.json")["checked"] is False
+
+
 def test_a_model_that_did_not_answer_is_not_a_sentence_with_nothing_in_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

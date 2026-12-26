@@ -301,6 +301,39 @@ def state_entry(
     return _check_floors(stated)
 
 
+def state_overrides(
+    profile: PreferenceProfile, overrides: Mapping[str, Any], on: date | None = None
+) -> tuple[PreferenceProfile, dict[str, tuple[Any, float | None]]]:
+    """What a plan was run with for that run only, as standing preferences (scope 6.3, "keep that").
+
+    The profile with all of them stated, and for each entry the value and weight to state. Writes
+    nothing: `save_entry` does, once the runner has confirmed. One that is refused raises, so that
+    none is saved without the others. An entry that is as the runner stated it already is left out.
+    """
+    named: dict[str, tuple[Any, float | None]] = {}
+    for key in sorted(overrides):  # the order a plan applies them in
+        given = overrides[key]
+        axis, _, part = key.partition(".")
+        whole = isinstance(given, dict) and "value" in given
+        value = given["value"] if whole else given
+        before, weight = named.get(axis, ({}, None))
+        if part:
+            value = {**(before if isinstance(before, dict) else {}), part: value}
+        named[axis] = value, given.get("weight") if whole else weight
+    stated = profile
+    for axis, (value, weight) in named.items():
+        stated = state_entry(stated, axis, value, weight, on=on)
+
+    def as_said(entry: PreferenceEntry[Any]) -> dict[str, Any]:
+        return entry.model_dump(exclude={"updated", "inferred_from"})
+
+    return stated, {
+        axis: said
+        for axis, said in named.items()
+        if as_said(getattr(stated, axis)) != as_said(getattr(profile, axis))
+    }
+
+
 def describe_entry(entry: PreferenceEntry[Any]) -> str:
     """One entry on one line: its value, its strength where it has one, and who said so."""
     value = entry.value

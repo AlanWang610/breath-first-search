@@ -67,6 +67,15 @@ MAX_TURNS = 6
 #: Flags described to the model. A 100 km plan can carry a thousand.
 _DIGEST_FLAGS = 60
 
+#: "Keep that": what this one plan was run with, and not a place on it. "Keep segment 14" and
+#: "keep this stretch" name a place, and are a lock.
+_KEEP = (
+    r"(?:(?:yes|ok|okay)[ ,]+)?keep\s+(?:(that|this|it)|them|these|those"
+    r"|(?:my|the|this|these|those) (?:changes?|overrides?|preferences?|settings?))"
+    r"(?:\s+(?:in|to|on) my profile|\s+for (?:next time|good|every run|all my runs)"
+    r"|\s+from now on)?"
+)
+
 Operation = Literal["lock", "unlock", "choose", "avoid", "via", "reroute", "refresh", "preference"]
 
 
@@ -132,7 +141,7 @@ class Reply(BaseModel):
 class ReadOperation(BaseModel):
     """One operation as the model read it: names and numbers, nothing resolved."""
 
-    operation: Operation
+    operation: Operation | Literal["keep"]
     segment: int | None = Field(None, description="The segment number, when one was named.")
     last_segment: int | None = Field(None, description="For 'segments 3 to 6': 6.")
     from_km: float | None = Field(None, description="Only for a stretch given in distances.")
@@ -231,6 +240,7 @@ What I can read exactly:
 - reroute
 - refresh for 2026-10-04 at 06:30
 - set water gap to 60, set traffic tolerance to 3, I don't mind sun when it's cool
+- keep that (the preferences this plan alone was run with, for every plan from now on)
 Nothing changes until you press the button beside it."""
 
 
@@ -337,6 +347,8 @@ class _Reader:
         text = re.sub(
             r"[\s,]+(?:please|pls|thanks|thank you)$", "", text.rstrip(" .!?"), flags=re.I
         )
+        if match := re.fullmatch(_KEEP, text.lower()):  # "yes, keep that" is one instruction
+            return self.keep(place=match.group(1) is not None)
         if _COMPOUND.search(text):
             return None
         return self._question(text) or self._instruction(text)
@@ -686,6 +698,58 @@ class _Reader:
             + (f" But {held_back}." if held_back else ""),
         )
 
+    def keep(self, *, place: bool = False) -> Reply:
+        """Scope 6.3's "keep that": this plan's own overrides, each a preference to save.
+
+        `place` is whether the words could also mean ground: "keep that" with a stretch selected.
+        The preferences come first where there are any, and the answer says how to lock instead.
+        Where there are none the stretch is all that is left to mean, so the lock is offered, and
+        the answer says that it is one. Either way nothing happens until the runner presses it.
+        """
+        from longrun.core.preferences.floors import FloorViolation
+        from longrun.core.preferences.store import ProfileError, state_overrides
+
+        ground: Proposal | None = None
+        if place and self.selection is not None:
+            try:
+                ground = self.lock(*_extent(self._selected()))
+            except CannotDo:  # the line has moved out from under it
+                pass
+        overrides = self.plan.request.overrides
+        try:
+            _, kept = state_overrides(self.profile, overrides, on=self.today)
+        except (ProfileError, FloorViolation) as exc:
+            raise CannotDo(f"What this plan was run with cannot be saved: {exc}.") from exc
+        if not kept:
+            said = (
+                "Your profile already says what this plan was run with"
+                if overrides
+                else "This plan was run with your profile as it stands"
+            )
+            if ground is None:
+                return Reply(
+                    text=f"{said}, so there is no preference to keep. To hold a stretch of the "
+                    'line where it is, say "lock segment 14".'
+                )
+            return Reply(
+                text=f"{said}, so there is no preference to keep. The stretch you have selected "
+                f"can be held where it is.\n{ground.summary}",
+                proposals=[ground],
+            )
+        found = [self.preference(key, value, weight) for key, (value, weight) in kept.items()]
+        what = "a preference" if len(found) == 1 else f"{len(found)} preferences"
+        lines = [
+            f"This plan was run with {what} for this run only. What you save here holds for every "
+            "plan after it."
+        ]
+        if len(found) == 1:
+            lines.append(found[0].summary)
+        if ground is not None:
+            assert ground.start_m is not None and ground.end_m is not None
+            where = self._stretch(ground.start_m, ground.end_m)
+            lines.append(f'To hold {where} where it is instead, say "lock this".')
+        return Reply(text="\n".join(lines), proposals=found)
+
     def _preference(self, text: str) -> Reply | None:
         low = text.lower()
         # "set water gap to 60", or with the "to" left out when a number says where it was.
@@ -828,6 +892,11 @@ def _ask_model(said: str, reader: _Reader, history: Sequence[Turn], budget: Budg
     proposals: list[Proposal] = []
     for operation in reading.operations:
         try:
+            if operation.operation == "keep":
+                kept = reader.keep()
+                text.append(kept.text)
+                proposals += kept.proposals
+                continue
             found = _resolve(operation, reader, budget)
         except CannotDo as exc:
             text.append(str(exc))

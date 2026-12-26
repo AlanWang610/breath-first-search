@@ -172,26 +172,20 @@ def keep(
     profile_path: Path | None = _PROFILE,
 ) -> None:
     """Make the overrides one plan was run with your standing preferences (scope 6.3)."""
-    from longrun.core.preferences.store import load_profile, state_entry
+    from longrun.core.preferences.store import load_profile, state_overrides
 
     plan = _read_plan(plan_path)
     if not plan.request.overrides:
         typer.echo("that plan was made with your profile as it stands; nothing to keep")
         return
     with _refusals():
-        stated = load_profile(profile_path)
-        axes: list[str] = []
-        # All of them stated before any is saved, so one that is refused leaves the file alone.
-        for key, given in plan.request.overrides.items():
-            axis, _, part = key.partition(".")
-            whole = isinstance(given, dict) and "value" in given
-            value = given["value"] if whole else given
-            weight = given.get("weight") if whole else None
-            value = {part: value} if part else value
-            stated = state_entry(stated, axis, value, weight, on=_today())
-            axes.append(axis)
-        for axis in dict.fromkeys(axes):
+        stated, kept = state_overrides(
+            load_profile(profile_path), plan.request.overrides, on=_today()
+        )
+        for axis in kept:
             _save(stated, axis, profile_path)
+    if not kept:
+        typer.echo("your profile already says what that plan was run with; nothing to keep")
 
 
 @profile_app.command("floor")

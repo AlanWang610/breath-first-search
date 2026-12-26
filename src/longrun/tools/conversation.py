@@ -11,7 +11,7 @@ the loop resumes; a finished plan is not one.
 sentence over. `edit_plan` does one thing it proposed, or one thing the client worked out.
 
 **No tool here writes a preference.** `read_reply` can propose one; `edit_plan` refuses it, and
-saving it is `profile_set`'s, which writes only when told the runner said yes.
+saving it is `profile_set`'s and `profile_keep`'s, which write only when told the runner said yes.
 
 No tool here records a verdict or an answer to a pair, and none may (ADR 0022).
 """
