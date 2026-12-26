@@ -145,7 +145,10 @@ def open_context(
             budget=budget,
             snapshot=snapshot.layer_vintages,
             features=build_registry(
-                cache, budget, offline=offline, extractor=plan_extractor(search=not offline)
+                cache,
+                budget,
+                offline=offline,
+                extractor=plan_extractor(search=not offline, budget=budget),
             ),
             utc_offset_hours=utc_offset,
             start_window=start_window,
@@ -406,6 +409,9 @@ def plan_extractor(*, search: bool = False, budget: Budget | None = None) -> Any
 
     `search` lets it look for a page where nobody has decided one (scope 7.10, ADR 0080). Off
     for a recording: what a search found, nobody reviewed, and a cassette is committed.
+
+    `budget` is the plan's, which knows whether it follows another: that plan's pages and readings
+    are then had again, with no model and whether or not there is a key for one here.
     """
     from longrun.adapters.extraction.model import ModelExtractor
     from longrun.adapters.extraction.pages import default_book
@@ -429,6 +435,8 @@ def plan_extractor(*, search: bool = False, budget: Budget | None = None) -> Any
         read=read,
         search=searcher,
         unavailable=unavailable,
+        searched_then=budget is not None
+        and budget.decided("tier 4 searches", searcher is not None and read is not None),
     )
 
 
