@@ -245,6 +245,8 @@ def closures(
         beside = offset_m > CLOSURE_BUFFER_M * 3
         if beside and not (_is_shut_point(feature) and offset_m <= POINT_REACH_M):
             continue  # not on this route at all; the adapter answered about a polygon
+        if _outside_the_run(feature, clock, etas):
+            continue
         # On the first stretch the runner is on while it is shut: a street can be gone along twice,
         # before it opens and after.
         places = [m for stretch in stretches for m in stretch] or [cum_m]
@@ -348,13 +350,8 @@ def _note_jurisdiction_wide(
     """
     if feature.tier < JURISDICTION_WIDE_MIN_TIER:
         return False
-    if etas:
-        start, finish = clock.to_utc(etas[0]), clock.to_utc(etas[-1])
-        if start is not None and finish is not None:
-            if (feature.end is not None and feature.end < start) or (
-                feature.start is not None and feature.start > finish
-            ):
-                return False
+    if _outside_the_run(feature, clock, etas):
+        return False
     detail = feature.detail or feature.category or "closure"
     if when := teller.dates(feature):
         detail = f"{detail.rstrip('.')}, {when}"
@@ -373,6 +370,22 @@ def _note_jurisdiction_wide(
         )
     )
     return True
+
+
+def _outside_the_run(feature: Feature, clock: RouteFeatures, etas: list[datetime] | None) -> bool:
+    """Whether this was over before the run began, or begins after it is done.
+
+    Two Phoenix feeds still publish works of September 2024 on Mill Avenue, and a run in
+    December 2026 was flagged for each of them. Not known without a clock, so it is said then.
+    """
+    if not etas:
+        return False
+    start, finish = clock.to_utc(etas[0]), clock.to_utc(etas[-1])
+    if start is None or finish is None:
+        return False
+    return (feature.end is not None and feature.end < start) or (
+        feature.start is not None and feature.start > finish
+    )
 
 
 def _eta_for(route: Route, etas: list[datetime] | None, cum_m: float) -> datetime | None:

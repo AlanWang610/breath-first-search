@@ -326,14 +326,17 @@ def _metrics_section(plan: Plan) -> list[str]:
         "- Length at LTS 3 or worse: " + ("not measured" if fraction is None else f"{fraction:.1%}")
     )
     out.append("- LTS 4 segments: " + ("not measured" if count is None else str(count)))
+    reasons = list(plan.metrics.get("reasons") or [])
     if ratio is None or shortest is None:
-        out.append("- Detour vs shortest legal route: not measured")
+        # A reason that says so itself is the line, rather than a second one under it.
+        if not any(str(reason).startswith("detour ratio not measured") for reason in reasons):
+            out.append("- Detour vs shortest legal route: not measured")
     else:
         out.append(
             f"- Detour vs shortest legal route: {float(ratio):.3f}x "
             f"({float(shortest) / 1000:.2f} km shortest legal)"
         )
-    for reason in plan.metrics.get("reasons") or []:
+    for reason in reasons:
         out.append(f"- {reason}")
     out.append("")
     return out
@@ -1199,7 +1202,7 @@ def _departures_lines(plan: Plan) -> list[str]:
     never the exits themselves; a runner deciding at 32 km wants the station and the train.
     """
     from longrun.core.export.departures import bailout_rows, finish_board, unread
-    from longrun.core.models.transit import line_times
+    from longrun.core.models.transit import bound_for, line_times
 
     out: list[str] = []
     board = finish_board(plan)
@@ -1212,7 +1215,7 @@ def _departures_lines(plan: Plan) -> list[str]:
             for line in board.lines:
                 times = ", ".join(line_times(line))
                 last = f"; last tonight {line.last:%H:%M}" if line.last else ""
-                out.append(f"- {line.route} to {line.headsign}: {times}{last}")
+                out.append(f"- {bound_for(line.route, line.headsign)}: {times}{last}")
         else:
             out.append(f"- {board.summary()}")
         out += [f"- ({note})" for note in board.notes()]
@@ -1251,8 +1254,9 @@ def _urgent_care_line(plan: Plan) -> list[str]:
         return [f"No urgent care was found {within}."]
     others = int(read["medical_count"] or 0) - 1
     more = f"; {others} more {within}" if others > 0 else ""
+    called = "one with no name on the map" if near.label == near.kind else near.label
     return [
-        f"**Nearest urgent care:** {near.label}, {near.offset_m:.0f} m from the route "
+        f"**Nearest urgent care:** {called}, {near.offset_m:.0f} m from the route "
         f"at {near.cum_dist_m / 1000:.1f} km{more}."
     ]
 

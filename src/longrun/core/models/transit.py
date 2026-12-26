@@ -67,6 +67,15 @@ class ServiceAlert(BaseModel):
     url: str | None = None
 
 
+def bound_for(route: str, headsign: str) -> str:
+    """A line and where it goes. Kansas City's headsigns begin with the route's own number, and
+    "27 to 27 - 27th Street" is one number too many."""
+    rest = headsign.removeprefix(route).lstrip()
+    if route and rest != headsign and rest.startswith("-") and rest.strip("- "):
+        headsign = rest.lstrip("- ")
+    return f"{route} to {headsign}"
+
+
 class BoardLine(BaseModel):
     """One route and direction at a station, and when it next leaves."""
 
@@ -134,7 +143,7 @@ class DepartureBoard(BaseModel):
             return f"no departures read: {self.reason}{self._notices()}"
         if self.lines:
             parts = [
-                f"{line.route} to {line.headsign} {', '.join(line_times(line))}"
+                f"{bound_for(line.route, line.headsign)} {', '.join(line_times(line))}"
                 for line in self.lines[:3]
             ]
             text = "; ".join(parts)

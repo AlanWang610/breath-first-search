@@ -398,6 +398,15 @@ def test_one_warning_says_what_nobody_checked_of_the_same_ground() -> None:
         "Nobody checked trail conditions or opening hours in Shawnee Park and Lenexa Park. "
         "Coverage says why."
     ]
+    # A state is asked about closures and not about trails: its towns are said apart, and the
+    # parks silent about all three are read out once.
+    shut = [e.model_copy(update={"source": "closures", "kind": "closures"}) for e in asked]
+    town = shut[0].model_copy(update={"jurisdiction": "Gresham (4131250)", "parks": ()})
+    assert _jurisdictions(CoverageManifest(entries=[*shut, town, *asked, *hours]), []) == [
+        "Nobody checked road and path closures, trail conditions or opening hours in Shawnee "
+        "Park and Lenexa Park. Coverage says why.",
+        "Nobody checked road and path closures in Gresham. Coverage says why.",
+    ]
     # Where they differ, each is said of its own ground.
     assert len(_jurisdictions(CoverageManifest(entries=[*asked, hours[0]]), [])) == 2
 

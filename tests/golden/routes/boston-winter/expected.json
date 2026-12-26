@@ -324,7 +324,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "transit_service",
-      "reason": "stops found, and service at the finish not established: gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
+      "reason": "stops found, and service at the finish not established: gtfs-mbta's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
       "source": "transit_stops",
       "tier": null,
       "vintage": null
@@ -333,7 +333,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "transit_departures",
-      "reason": "1 of 1 stop(s): gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
+      "reason": "1 of 1 stop(s): gtfs-mbta's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
       "source": "transit_timetable",
       "tier": null,
       "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
@@ -342,7 +342,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "bailout_transit",
-      "reason": "25 segment(s) had a nearer stop whose service at the ETA is not established: gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
+      "reason": "25 segment(s) had a nearer stop whose service at the ETA is not established: gtfs-mbta's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
       "source": "transit_stops",
       "tier": null,
       "vintage": null
@@ -414,7 +414,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "start_time_transit",
-      "reason": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it: the finish is not compared across start times",
+      "reason": "gtfs-mbta's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it: the finish is not compared across start times",
       "source": "transit_stops",
       "tier": null,
       "vintage": null

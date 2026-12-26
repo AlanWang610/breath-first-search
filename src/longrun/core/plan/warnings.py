@@ -659,15 +659,24 @@ def _said_to_be_shut(results: Sequence[ScorerResult]) -> list[str]:
     ]
 
 
-def _where(missing: Sequence[CoverageEntry]) -> str:
+#: A place nobody answered for: parks the line goes into, then towns, then parks beside it.
+_PARK, _TOWN, _BESIDE = 0, 1, 2
+
+
+def _places(entry: CoverageEntry) -> list[tuple[int, str]]:
+    # Those beside are counted, so two towns' "City Park" are two.
+    beside = [(_BESIDE, f"{park}, {entry.jurisdiction}") for park in entry.beside]
+    parks = [(_PARK, park) for park in entry.parks] + beside
+    # The id in brackets is for the coverage section; a warning names the place.
+    return parks or [(_TOWN, name_and_id(entry.jurisdiction or "")[0])]
+
+
+def _where(places: Sequence[tuple[int, str]]) -> str:
     """The ground nobody answered for, by name: every park the line goes into, the one it ends in
     first, then the towns, then how many parks it goes past. Who runs them is in the coverage."""
-    parks = list(dict.fromkeys(park for e in missing for park in e.parks))
-    towns = sorted(
-        {name_and_id(e.jurisdiction or "")[0] for e in missing if not (e.parks or e.beside)}
-    )
-    beside = sum(len(e.beside) for e in missing)
-    named = [*parks, *towns[:_NAMED]]
+    towns = sorted(name for kind, name in places if kind == _TOWN)
+    beside = sum(kind == _BESIDE for kind, _ in places)
+    named = [name for kind, name in places if kind == _PARK] + towns[:_NAMED]
     if len(towns) > _NAMED:
         named.append(f"{len(towns) - _NAMED} more")
     if beside:
@@ -677,9 +686,10 @@ def _where(missing: Sequence[CoverageEntry]) -> str:
 
 def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) -> list[str]:
     out = []
-    # What was not checked, by where: trail conditions and opening hours are asked of one lot of
-    # managers, and most often the same ones are silent about both.
-    nobody: dict[str, list[str]] = {}
+    # What was not checked, by place and then the places by what: a city's closures are asked of
+    # its state, and trail conditions of its park agency, and a list of parks silent about all of
+    # it was read out twice with four towns more in one of them.
+    silent: dict[tuple[int, str, str], list[str]] = {}
     # "Nobody checked" is about this pass; what an earlier one found is still on the sheet.
     kept = {r.name for r in results if r.kept}
     for source, asked in _ASKED.items():
@@ -689,16 +699,24 @@ def _jurisdictions(coverage: CoverageManifest, results: Sequence[ScorerResult]) 
         if not missing:
             continue
         again = " for this start" if source in kept else ""
-        # The id in brackets is for the coverage section; a warning names the place.
-        if placed := [e for e in missing if e.jurisdiction]:
-            nobody.setdefault(f"{_where(placed)}{again}", []).append(asked)
+        placed = [e for e in missing if e.jurisdiction]
+        if placed:
+            for kind, name in dict.fromkeys(place for e in placed for place in _places(e)):
+                silent.setdefault((kind, name, again), []).append(asked)
         elif not answered:
             out.append(f"{_NOBODY}{asked} anywhere on this route{again}: {missing[0].reason}.")
+    alike: dict[tuple[str, ...], list[tuple[int, str]]] = {}
+    for (kind, name, again), what in silent.items():
+        alike.setdefault((again, *what), []).append((kind, name))
     said = [
-        f"{_NOBODY}{' or '.join(asked)} in {where}. Coverage says why."
-        for where, asked in nobody.items()
+        f"{_NOBODY}{_either(what)} in {_where(places)}{again}. Coverage says why."
+        for (again, *what), places in alike.items()
     ]
     return said + out
+
+
+def _either(things: Sequence[str]) -> str:
+    return " or ".join([*([", ".join(things[:-1])] if things[:-1] else []), things[-1]])
 
 
 def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:

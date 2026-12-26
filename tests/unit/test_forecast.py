@@ -988,8 +988,12 @@ def test_an_nws_that_hangs_or_breaks_is_asked_once_a_plan(
     """Ten seconds a question, over every site and five scorers, was the plan's whole clock."""
     import httpx
 
+    from longrun.core.data import cache as asking
     from longrun.core.data.alerts import route_alerts
 
+    # One at a time: those already in flight when the first fails are asked as well, and how many
+    # that is depends on the machine. `test_outage.py` bounds them.
+    monkeypatch.setattr(asking, "AHEAD_AT_ONCE", 1)
     asked: list[str] = []
 
     def get(url: str, **_: Any) -> httpx.Response:

@@ -242,3 +242,17 @@ turn at the place, so the way to it and the way from it are both tried.
   then. It was wherever the two came nearest, which could be the far end.
 
 A closure given as one point is as it was: placed, and never along the line.
+
+## Addendum, 2026-12-26: works that are over, or not begun, are not told of
+
+Only gate 3 read the clock, so a record that did not pass it became `closure_nearby`: "any closure
+within 60 m whatever its window". Two Phoenix feeds still publish works of September 2024, a closed
+sidewalk on Mill Avenue among them, and the sheet of a run in December 2026 had six lines of them
+among what is wrong with the line. In San Francisco a run at nine in the morning was told of lane
+closures on the next four nights.
+
+**A closure whose window ends before the run starts, or begins after it finishes, is no flag.** It is
+the rule that records about a whole jurisdiction already had. One that is shut for any part of the run
+is told of as before, wherever the runner is by then, and so is one with no dates, or a run with no
+clock to read them by. A refresh for another day asks the feeds again, so what is over on Monday and
+not on Sunday comes back with the date.

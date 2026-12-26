@@ -45,7 +45,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field
 
 from longrun.core.geo.gpx import haversine_m
-from longrun.core.models.transit import BoardLine, DepartureBoard, UnreadReason
+from longrun.core.models.transit import BoardLine, DepartureBoard, UnreadReason, bound_for
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Iterable, Sequence
@@ -113,7 +113,13 @@ class SliceFeed(BaseModel):
 
     @property
     def vintage(self) -> str:
-        return f"gtfs-{self.feed}@{self.version}"
+        return f"{self.called}@{self.version}"
+
+    @property
+    def called(self) -> str:
+        """What a sentence calls it. The version is a timestamp for some agencies, and it stands
+        on the sheet's schedule credit rather than in the middle of every reason."""
+        return f"gtfs-{self.feed}"
 
 
 class SliceStop(BaseModel):
@@ -296,7 +302,7 @@ def _why_unread(
     ):
         return (
             "date_outside_calendar",
-            f"{feed.vintage}'s calendar runs {feed.calendar_start} to {feed.calendar_end}, "
+            f"{feed.called}'s calendar runs {feed.calendar_start} to {feed.calendar_end}, "
             f"and {day} is outside it",
         )
     if utc_offset_hours is None:
@@ -313,7 +319,7 @@ def _why_unread(
         )
         return (
             "timezone_mismatch",
-            f"{feed.vintage} keeps {clock} and the route is UTC{utc_offset_hours:+g}",
+            f"{feed.called} keeps {clock} and the route is UTC{utc_offset_hours:+g}",
         )
     return None
 
@@ -337,8 +343,8 @@ def why_out_of_dates(
     if span is None or span[0] <= day <= span[1]:
         return None
     if day > span[1]:
-        return f"{feed.vintage}'s services at this stop ended {span[1]}, before {day}"
-    return f"{feed.vintage}'s services at this stop begin {span[0]}, after {day}"
+        return f"{feed.called}'s services at this stop ended {span[1]}, before {day}"
+    return f"{feed.called}'s services at this stop begin {span[0]}, after {day}"
 
 
 def stop_unread_days(
@@ -355,12 +361,12 @@ def _why_partial(feed: SliceFeed) -> tuple[UnreadReason, str] | None:
     if feed.uses_frequencies:
         return (
             "frequency_based",
-            f"{feed.vintage} defines trips by headway that are not expanded in this timetable",
+            f"{feed.called} defines trips by headway that are not expanded in this timetable",
         )
     if feed.untimed_rows:
         return (
             "untimed_departures",
-            f"{feed.vintage} has {feed.untimed_rows} stop times with no time, "
+            f"{feed.called} has {feed.untimed_rows} stop times with no time, "
             "which this reader does not interpolate",
         )
     return None
@@ -544,7 +550,7 @@ def board(
     ):
         caveats.insert(
             0,
-            f"outside the window {feed.vintage} declares, {feed.declared_start} to "
+            f"outside the window {feed.called} declares, {feed.declared_start} to "
             f"{feed.declared_end}; read from its calendar",
         )
     after = sorted(t for t, _ in candidates if t > arrive_at)
@@ -741,7 +747,9 @@ def _amend(
                     at_stop = (update or {}).get("stops", {}).get(one.stop_key[len(prefix) :], {})
                     if update is not None and (update["cancelled"] or at_stop.get("skipped")):
                         route, _mode, headsign = index.slice.patterns[one.pattern]
-                        cancelled.append((one.when, f"{one.when:%H:%M} {route} to {headsign}"))
+                        cancelled.append(
+                            (one.when, f"{one.when:%H:%M} {bound_for(route, headsign)}")
+                        )
                         continue
                     when = one.when
                     if at_stop.get("time") is not None:
